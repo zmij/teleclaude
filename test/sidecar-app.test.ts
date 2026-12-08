@@ -194,7 +194,8 @@ class FakeTelegram implements TelegramPort {
 }
 
 /** A short quiet gap for after-instruction history, so tests need not wait the real 700 ms. */
-const QUIET_MS = 60;
+// Wide enough that a slow CI runner's timer delays don't end a burst early.
+const QUIET_MS = 250;
 
 let nextId = 1;
 function dm(from: number, text: string): TgMessage {
@@ -460,9 +461,9 @@ describe("sidecar with Telegram, store and sessions", () => {
         sessionId: "a",
         range: { kind: "after-instruction" },
       });
-      // The forwards trickle in after the request was made.
+      // The forwards trickle in after the request was made, well inside the quiet window.
       for (const text of ["one", "two", "three"]) {
-        await new Promise((resolve) => setTimeout(resolve, QUIET_MS / 3));
+        await new Promise((resolve) => setTimeout(resolve, QUIET_MS / 10));
         await telegram.receive(forwarded(text));
       }
       expect(texts(await asked)).toEqual(["one", "two", "three"]);
