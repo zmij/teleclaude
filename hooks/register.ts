@@ -416,14 +416,19 @@ export const register: Register = (on) => {
     return result.ok ? { result: "Sent." } : { deny: failure(result) };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sending failed" }));
 
-  on("tool.run", { tool: ESCALATE_TOOL_NAME }, async ($, e) => {
+  on("tool.run", { tool: ESCALATE_TOOL_NAME }, async (_$, e) => {
     const bot = botOfAgent(e.agentId);
     const last = lastMessageOf(e.agentId);
     if (bot === undefined || last === undefined) {
       return { deny: "only teleclaude's delegate agent may use this tool" };
     }
     const summary = String((e as unknown as { summary?: unknown }).summary ?? "").trim();
-    toMainSession($, last, `escalated by the ${bot} delegate agent: ${summary || "no summary"}`);
+    // A prompt submitted from here, on the agent's behalf, never reaches the
+    // main session; the delivery loop (started from the main session) sends it.
+    queueEscalation({
+      message: last,
+      note: `escalated by the ${bot} delegate agent: ${summary || "no summary"}`,
+    });
     return { result: "Passed to the developer's main session." };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: escalating failed" }));
 
@@ -876,6 +881,40 @@ export const delegations = new Map<string, Delegation>();
 const agentBots = new Map<string, string>();
 /** The latest message each delegate agent was given (for replies and escalations). */
 const agentMessages = new Map<string, IncomingMessage>();
+/** Escalations waiting for the delivery loop. */
+const pendingEscalations: { message: IncomingMessage; note: string }[] = [];
+let wakeDeliverer: (() => void) | undefined;
+let delivererRunning = false;
+
+function queueEscalation(escalation: { message: IncomingMessage; note: string }): void {
+  pendingEscalations.push(escalation);
+  wakeDeliverer?.();
+}
+
+/**
+ * Hands escalations to the main session. It must run in the main session's
+ * context (it is started from a command or a main-session tool call): a prompt
+ * submitted while handling the delegate agent's own tool call is lost.
+ */
+async function deliverEscalations($: EngineInterface): Promise<void> {
+  if (delivererRunning) {
+    return;
+  }
+  delivererRunning = true;
+  for (;;) {
+    for (
+      let next = pendingEscalations.shift();
+      next !== undefined;
+      next = pendingEscalations.shift()
+    ) {
+      toMainSession($, next.message, next.note);
+    }
+    await new Promise<void>((resolve) => {
+      wakeDeliverer = resolve;
+    });
+    wakeDeliverer = undefined;
+  }
+}
 
 /** A short description for status lines, or undefined when not delegating. */
 function describeDelegation(bot: string): string | undefined {
@@ -905,6 +944,7 @@ async function enableDelegation(
     instructions?: string | undefined;
   },
 ): Promise<string> {
+  void deliverEscalations($);
   const settings = await ctl($, ["delegate-settings"], bot);
   if (!settings.ok) {
     return `teleclaude: ${settings.message ?? settings.error ?? "cannot read the delegation settings"}`;
