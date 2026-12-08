@@ -70,6 +70,24 @@ interface CtlResult {
   commands?: string[];
   // history
   history?: { chatId: number; messages: HistoryMessage[]; truncated: boolean };
+  // contacts
+  contacts?: Contacts;
+}
+
+interface Contacts {
+  users: {
+    id: number;
+    name?: string;
+    username?: string;
+    owner?: true;
+    access: { dm: boolean; group: boolean };
+    privateMessages: number;
+    privateLastAt?: number;
+    groupMessages: number;
+    groupLastAt?: number;
+  }[];
+  groups: { id: number; type: string; title?: string; messages: number; lastAt: number }[];
+  truncated: boolean;
 }
 
 interface GroupRef {
@@ -145,6 +163,8 @@ const DELEGATE_TOOL_NAME = "mcp__teleclaude__delegate";
 const REPLY_TOOL_NAME = "mcp__teleclaude__reply";
 const HISTORY_TOOL = "history";
 const HISTORY_TOOL_NAME = "mcp__teleclaude__history";
+const CONTACTS_TOOL = "contacts";
+const CONTACTS_TOOL_NAME = "mcp__teleclaude__contacts";
 const ESCALATE_TOOL_NAME = "mcp__teleclaude__escalate";
 
 export const register: Register = (on, options) => {
@@ -272,6 +292,26 @@ export const register: Register = (on, options) => {
           to_id: { type: "integer", description: "Last message id of a range." },
           since: { type: "string", description: "Start time: 30m, 2h, 1d, or ISO." },
           until: { type: "string", description: "End time, as since; defaults to now." },
+        },
+      },
+      isDeferred: false,
+    });
+    await $.tool.register({
+      name: CONTACTS_TOOL,
+      description:
+        "Read-only: the people a teleclaude bot has received messages from (or granted access), " +
+        "and the groups it has received messages in, most recently active first, with their " +
+        "Telegram ids, access and activity. Use it to find a chat_id for send, history or info. " +
+        "Built from stored messages, so it covers the retention period; no message text.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          bot: { type: "string", description: "Bot to ask; defaults to the latest one." },
+          kind: { type: "string", enum: ["users", "groups", "all"], description: "Default all." },
+          limit: {
+            type: "integer",
+            description: "At most this many of each (default 50, up to 200).",
+          },
         },
       },
       isDeferred: false,
@@ -524,6 +564,31 @@ export const register: Register = (on, options) => {
       : { deny: failure(result) };
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: reading history failed" },
+  );
+
+  on("tool.run", { tool: CONTACTS_TOOL_NAME }, async ($, e) => {
+    const input = e as unknown as { bot?: unknown; kind?: unknown; limit?: unknown };
+    const bot =
+      botOfAgent(e.agentId) ??
+      (typeof input.bot === "string" && input.bot !== ""
+        ? input.bot
+        : (lastChat?.bot ?? (await defaultBot($))));
+    if (bot === undefined) {
+      return { deny: "no default bot for this project; name one" };
+    }
+    const args = ["contacts"];
+    if (input.kind === "users" || input.kind === "groups" || input.kind === "all") {
+      args.push(`--kind=${input.kind}`);
+    }
+    if (typeof input.limit === "number" && Number.isSafeInteger(input.limit)) {
+      args.push(`--limit=${input.limit}`);
+    }
+    const result = await ctl($, args, bot);
+    return result.ok && result.contacts
+      ? { result: formatContacts(bot, result.contacts) }
+      : { deny: failure(result) };
+  }).catch((_$, e, next) =>
+    next.called ? next(e) : { deny: "teleclaude: listing contacts failed" },
   );
 
   on("tool.run", { tool: REPLY_TOOL_NAME }, async ($, e) => {
@@ -931,6 +996,47 @@ function formatHistory(
   ].join("\n");
 }
 
+/** Contacts as the model reads them: one line per user or group. */
+function formatContacts(bot: string, contacts: Contacts): string {
+  const day = (at: number | undefined) =>
+    at === undefined ? undefined : new Date(at).toISOString().slice(0, 10);
+  const users = contacts.users.map((user) => {
+    const access = [
+      user.owner ? "owner" : "",
+      user.access.dm ? "dm" : "",
+      user.access.group ? "group" : "",
+    ]
+      .filter(Boolean)
+      .join("+");
+    const activity = [
+      user.privateMessages > 0
+        ? `${user.privateMessages} private (last ${day(user.privateLastAt)})`
+        : "",
+      user.groupMessages > 0
+        ? `${user.groupMessages} in groups (last ${day(user.groupLastAt)})`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    return (
+      `- ${user.name ?? "?"}${user.username ? ` (@${user.username})` : ""}, id ${user.id}` +
+      `; access: ${access || "none"}; ${activity || "no stored messages"}`
+    );
+  });
+  const groups = contacts.groups.map(
+    (group) =>
+      `- ${group.title ?? "(untitled)"}, id ${group.id} (${group.type}); ` +
+      `${group.messages} message(s), last ${day(group.lastAt)}`,
+  );
+  return [
+    `Contacts of @${bot} (from stored messages and grants; names are what Telegram reported, not verified):`,
+    ...(contacts.users.length > 0 ? ["Users:", ...users] : []),
+    ...(contacts.groups.length > 0 ? ["Groups:", ...groups] : []),
+    ...(users.length + groups.length === 0 ? ["(none)"] : []),
+    ...(contacts.truncated ? ["(Less recently active entries were left out.)"] : []),
+  ].join("\n");
+}
+
 async function defaultBot($: EngineInterface): Promise<string | undefined> {
   const result = await ctl($, ["bots"]);
   return result.ok && result.default ? result.default : undefined;
@@ -1272,8 +1378,14 @@ async function enableDelegation(
       prompt: agentPrompt(bot, instructions, escalation),
       tools:
         escalation === "tool"
-          ? [REPLY_TOOL_NAME, ESCALATE_TOOL_NAME, INFO_TOOL_NAME, HISTORY_TOOL_NAME]
-          : [REPLY_TOOL_NAME, INFO_TOOL_NAME, HISTORY_TOOL_NAME, "SendMessage"],
+          ? [
+              REPLY_TOOL_NAME,
+              ESCALATE_TOOL_NAME,
+              INFO_TOOL_NAME,
+              HISTORY_TOOL_NAME,
+              CONTACTS_TOOL_NAME,
+            ]
+          : [REPLY_TOOL_NAME, INFO_TOOL_NAME, HISTORY_TOOL_NAME, CONTACTS_TOOL_NAME, "SendMessage"],
       model,
       omitClaudeMd: true,
       maxTurns: 8,

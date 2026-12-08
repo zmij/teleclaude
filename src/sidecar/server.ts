@@ -4,6 +4,8 @@ import type { CommandConfig } from "../shared/config.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import {
   type ChatRef,
+  type ContactsKind,
+  type ContactsResult,
   type Delegation,
   type ErrorCode,
   type HistoryMessage,
@@ -60,6 +62,8 @@ export interface SidecarServerOptions {
     messages: HistoryMessage[];
     truncated: boolean;
   };
+  /** Answers contacts requests from the message store. */
+  contacts?: (kind: ContactsKind, limit: number) => ContactsResult;
   /** Called when the attached session's project commands change (on attach, detach, update). */
   onCommandsChange?: (commands: Record<string, CommandConfig>) => void;
 }
@@ -351,6 +355,33 @@ export class SidecarServer {
           this.#write(connection, { type: "response", id, ok: true, history: { chatId, ...page } });
         } catch (error) {
           this.#respond(connection, id, "history-failed", error as Error);
+        }
+        return;
+      }
+      case "contacts": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the attached session can list contacts",
+          );
+          return;
+        }
+        const contacts = this.#options.contacts;
+        if (contacts === undefined) {
+          this.#respond(connection, id, "contacts-failed", "this sidecar keeps no contacts");
+          return;
+        }
+        try {
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            contacts: contacts(request.kind, request.limit),
+          });
+        } catch (error) {
+          this.#respond(connection, id, "contacts-failed", error as Error);
         }
         return;
       }

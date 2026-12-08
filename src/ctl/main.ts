@@ -9,6 +9,7 @@
 //       (model, mode, instructions; the project file's text, as the plugin read it, on stdin)
 //   node ctl.mjs history --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--last N | --since-id ID | --from-id A --to-id B | --since 2h|ISO [--until …]]
+//   node ctl.mjs contacts --session <id> [--bot <name>] [--kind users|groups|all] [--limit N]
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 import { parseArgs } from "node:util";
@@ -36,6 +37,8 @@ const { values, positionals } = parseArgs({
     "to-id": { type: "string" },
     since: { type: "string" },
     until: { type: "string" },
+    kind: { type: "string" },
+    limit: { type: "string" },
   },
 });
 
@@ -110,6 +113,14 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(threadId !== undefined && { threadId }),
       };
     }
+    case "contacts": {
+      const kind = values.kind ?? "all";
+      if (kind !== "users" && kind !== "groups" && kind !== "all") {
+        throw new Error("--kind must be users, groups or all");
+      }
+      const limit = integer("limit", values.limit);
+      return { type: "contacts", sessionId, kind, limit: limit ?? 50 };
+    }
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...(chatId !== undefined && { chatId }) };
@@ -128,7 +139,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, contacts, delegation, commands, delegate-settings or bots`,
       );
   }
 }

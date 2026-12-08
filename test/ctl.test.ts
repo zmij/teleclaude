@@ -104,4 +104,15 @@ describe("ctl command line", () => {
       message: "since must be a span such as 30m, 2h or 1d, or an ISO time",
     });
   });
+
+  it("builds contacts requests and refuses an unknown kind", () => {
+    expect(run(["contacts", "--session=s", "--kind=groups", "--limit=10"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["contacts", "--session=s", "--kind=everyone"]).out).toMatchObject({
+      ok: false,
+      message: "--kind must be users, groups or all",
+    });
+  });
 });
