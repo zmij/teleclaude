@@ -47,13 +47,6 @@ Setup, build and run instructions will be expanded once the project is scaffolde
 
 Merged branches are deleted automatically.
 
-## AI agent contributions
-
-Changes made by AI coding agents are committed and pushed as the `zmij-slave[bot]`
-GitHub App rather than as a human account. That keeps authorship honest and lets the
-maintainer review and approve agent PRs like any other contributor's. See
-[AGENTS.md](AGENTS.md#agent-identity) for how this is set up.
-
 ## Code style
 
 - TypeScript in `strict` mode, ES modules.
