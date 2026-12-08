@@ -5,6 +5,17 @@ import type { BotIdentity, TgMessage } from "./routing.js";
 /** Telegram's limit for one text message, in UTF-16 code units. */
 export const MAX_MESSAGE_LENGTH = 4096;
 
+export interface MenuCommand {
+  command: string;
+  description: string;
+}
+
+/** Where a command menu applies (a subset of Telegram's `BotCommandScope`). */
+export type MenuScope =
+  | { type: "all_private_chats" }
+  | { type: "all_group_chats" }
+  | { type: "chat"; chat_id: number };
+
 /** Why polling ended. */
 export type PollingEnd =
   | { kind: "stopped" }
@@ -22,8 +33,8 @@ export interface TelegramPort {
     onEnd: (end: PollingEnd) => void,
   ): void;
   stopPolling(): Promise<void>;
-  /** Publishes the bot's command list for Telegram's command menu. */
-  setCommands(commands: { command: string; description: string }[]): Promise<void>;
+  /** Publishes a command list for Telegram's command menu, in a scope (default: everywhere). */
+  setCommands(commands: MenuCommand[], scope?: MenuScope): Promise<void>;
   readonly polling: boolean;
 }
 
@@ -59,8 +70,8 @@ export class Telegram implements TelegramPort {
     }
   }
 
-  async setCommands(commands: { command: string; description: string }[]): Promise<void> {
-    await this.#api.setMyCommands(commands);
+  async setCommands(commands: MenuCommand[], scope?: MenuScope): Promise<void> {
+    await this.#api.setMyCommands(commands, scope === undefined ? {} : { scope });
   }
 
   get polling(): boolean {

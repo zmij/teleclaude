@@ -8,7 +8,8 @@
  *
  * - Bot commands (`/status`, or `/status@bot` in groups) from the owner or any
  *   user with DM or group access are answered by the sidecar itself, in
- *   private chats and groups alike, and never reach the session.
+ *   private chats and groups alike, and never reach the session. Owner-only
+ *   commands are routed the same way; the handler checks who may run them.
  *
  * Access grants live in the message store and are managed by the owner.
  *
@@ -37,8 +38,21 @@ export interface TgEntity {
   user?: TgUser | undefined;
 }
 
+/** Where a forwarded message came from (Bot API `MessageOrigin`, simplified). */
+export interface TgForwardOrigin {
+  type: string;
+  /** Set when `type` is "user". */
+  sender_user?: TgUser | undefined;
+  /** Set when `type` is "hidden_user": the sender hides their account. */
+  sender_user_name?: string | undefined;
+}
+
 export interface TgMessage {
   message_id: number;
+  /** Set on forwarded messages. */
+  forward_origin?: TgForwardOrigin | undefined;
+  /** The message this one replies to. */
+  reply_to_message?: TgMessage | undefined;
   /** The thread or forum topic, in supergroups and private chats with threads. */
   message_thread_id?: number | undefined;
   /** Whether the message belongs to a topic (forum topic or private-chat thread). */
@@ -79,14 +93,23 @@ export type IgnoreReason =
 
 /** Commands the sidecar answers itself. */
 export const BOT_COMMANDS = {
-  status: "Show whether a Claude session is connected",
+  status: { description: "Show whether a Claude session is connected", ownerOnly: false },
+  allow: {
+    description: "Grant access: /allow dm|group|both, on a forwarded message",
+    ownerOnly: true,
+  },
+  revoke: {
+    description: "Revoke access: /revoke [dm|group], on a forwarded message",
+    ownerOnly: true,
+  },
+  users: { description: "List who has access", ownerOnly: true },
 } as const;
 
 export type BotCommand = keyof typeof BOT_COMMANDS;
 
 export type Route =
   | { action: "forward"; text: string }
-  | { action: "command"; command: BotCommand }
+  | { action: "command"; command: BotCommand; args: string }
   | { action: "refuse" }
   | { action: "ignore"; reason: IgnoreReason };
 
@@ -108,7 +131,7 @@ export function route(message: TgMessage, bot: BotIdentity, access: Access): Rou
     const allowed =
       from.id === access.ownerId || access.dmUsers.has(from.id) || access.groupUsers.has(from.id);
     if (allowed) {
-      return { action: "command", command };
+      return { action: "command", command: command.name, args: command.args };
     }
     return chat.type === "private"
       ? { action: "refuse" }
@@ -136,7 +159,10 @@ export function route(message: TgMessage, bot: BotIdentity, access: Access): Rou
  * this bot. Commands addressed to another bot, and unknown commands, are not
  * sidecar commands.
  */
-export function botCommand(message: TgMessage, bot: BotIdentity): BotCommand | undefined {
+export function botCommand(
+  message: TgMessage,
+  bot: BotIdentity,
+): { name: BotCommand; args: string } | undefined {
   const text = message.text;
   const first = message.entities?.find((entity) => entity.offset === 0);
   if (text === undefined || first?.type !== "bot_command") {
@@ -146,7 +172,10 @@ export function botCommand(message: TgMessage, bot: BotIdentity): BotCommand | u
   if (target !== undefined && target !== bot.username.toLowerCase()) {
     return undefined;
   }
-  return Object.hasOwn(BOT_COMMANDS, name) ? (name as BotCommand) : undefined;
+  if (!Object.hasOwn(BOT_COMMANDS, name)) {
+    return undefined;
+  }
+  return { name: name as BotCommand, args: text.slice(first.length).trim() };
 }
 
 /** Whether the message mentions the bot by @username or as a text mention. */

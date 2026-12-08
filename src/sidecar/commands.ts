@@ -1,0 +1,183 @@
+import {
+  BOT_COMMANDS,
+  type BotCommand,
+  senderName,
+  type TgMessage,
+  type TgUser,
+} from "./routing.js";
+import type { AccessScope, Grantee, MessageStore } from "./store.js";
+
+/**
+ * Answers sidecar commands. Pure apart from the store; the caller sends the
+ * returned text to the chat (and thread) the command came from.
+ *
+ * Owner commands identify the person by a forwarded message: the owner
+ * forwards one of their messages to the bot and replies to it with the
+ * command, or sends the command shortly after forwarding. A numeric user ID
+ * as an argument works too, for people who hide their account when forwarded.
+ */
+
+export interface CommandContext {
+  ownerId: number;
+  store: MessageStore;
+  /** Label of the attached session, if any. */
+  attachedLabel: string | undefined;
+  /** The owner's latest forwarded message, if recent enough to count. */
+  recentForward: TgMessage | undefined;
+}
+
+/** How long after forwarding a message the owner may send the command alone. */
+export const RECENT_FORWARD_MS = 10 * 60 * 1000;
+
+export function answerCommand(
+  command: BotCommand,
+  args: string,
+  message: TgMessage,
+  context: CommandContext,
+): string {
+  if (BOT_COMMANDS[command].ownerOnly) {
+    if (message.from?.id !== context.ownerId) {
+      return `Only the bot's owner can use /${command}.`;
+    }
+    if (message.chat.type !== "private") {
+      return `Use /${command} in your private chat with me.`;
+    }
+  }
+  switch (command) {
+    case "status":
+      return context.attachedLabel === undefined
+        ? "No Claude session is connected."
+        : `Connected to Claude session: ${context.attachedLabel}`;
+    case "users":
+      return listUsers(context.store);
+    case "allow":
+      return allow(args, message, context);
+    case "revoke":
+      return revoke(args, message, context);
+  }
+}
+
+const SCOPE_WORDS: Record<string, AccessScope[]> = {
+  dm: ["dm"],
+  group: ["group"],
+  groups: ["group"],
+  both: ["dm", "group"],
+  all: ["dm", "group"],
+};
+
+const ALLOW_USAGE =
+  "Forward a message from the person to me, then reply to it with /allow dm, /allow group or " +
+  "/allow both. If they hide their account when forwarded, use /allow dm <their numeric ID>.";
+
+const REVOKE_USAGE =
+  "Forward a message from the person to me and reply to it with /revoke (or /revoke dm, " +
+  "/revoke group), or use /revoke <their numeric ID>.";
+
+function allow(args: string, message: TgMessage, context: CommandContext): string {
+  const words = args.toLowerCase().split(/\s+/).filter(Boolean);
+  const scopes = SCOPE_WORDS[words[0] ?? ""];
+  if (scopes === undefined) {
+    return ALLOW_USAGE;
+  }
+  const target = findTarget(words.slice(1), message, context);
+  if (typeof target === "string") {
+    return target === "" ? ALLOW_USAGE : target;
+  }
+  if (target.id === context.ownerId) {
+    return "You always have access.";
+  }
+  for (const scope of scopes) {
+    context.store.grant(target, scope);
+  }
+  const what = scopes.map(describeScope).join(" and ");
+  return `${describe(target)} now has ${what} access.`;
+}
+
+function revoke(args: string, message: TgMessage, context: CommandContext): string {
+  const words = args.toLowerCase().split(/\s+/).filter(Boolean);
+  const named = SCOPE_WORDS[words[0] ?? ""];
+  const scopes: AccessScope[] = named ?? ["dm", "group"];
+  const target = findTarget(named === undefined ? words : words.slice(1), message, context);
+  if (typeof target === "string") {
+    return target === "" ? REVOKE_USAGE : target;
+  }
+  if (target.id === context.ownerId) {
+    return "You cannot revoke your own access.";
+  }
+  const known = context.store.grants().find((grant) => grant.userId === target.id);
+  const changed = scopes.map((scope) => context.store.revoke(target.id, scope)).some(Boolean);
+  const who = describe(known === undefined ? target : { ...target, ...fromGrant(known) });
+  const what = scopes.map(describeScope).join(" and ");
+  return changed ? `Revoked ${what} access for ${who}.` : `${who} had no ${what} access.`;
+}
+
+function listUsers(store: MessageStore): string {
+  const grants = store.grants();
+  if (grants.length === 0) {
+    return "No one besides you has access.";
+  }
+  const lines = grants.map((grant) => {
+    const scopes = [grant.dm ? "DM" : "", grant.group ? "group" : ""].filter(Boolean).join(", ");
+    return `• ${describe(fromGrant(grant))}: ${scopes}`;
+  });
+  return ["Access besides you:", ...lines].join("\n");
+}
+
+/**
+ * The person a command is about: a numeric ID argument, else the sender of
+ * the forwarded message being replied to, else of the owner's recent forward.
+ * Returns an explanation when it cannot tell (empty: nothing to go on).
+ */
+function findTarget(
+  words: string[],
+  message: TgMessage,
+  context: CommandContext,
+): Grantee | string {
+  const id = words.find((word) => /^\d+$/.test(word));
+  if (id !== undefined) {
+    const userId = Number(id);
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      return "That is not a Telegram user ID.";
+    }
+    return { id: userId };
+  }
+  const forwarded = message.reply_to_message?.forward_origin
+    ? message.reply_to_message
+    : context.recentForward;
+  const origin = forwarded?.forward_origin;
+  if (origin === undefined) {
+    return "";
+  }
+  if (origin.type === "user" && origin.sender_user !== undefined) {
+    if (origin.sender_user.is_bot) {
+      return "Bots cannot be given access.";
+    }
+    return fromUser(origin.sender_user);
+  }
+  if (origin.type === "hidden_user") {
+    const name = origin.sender_user_name ? ` (${origin.sender_user_name})` : "";
+    return (
+      `The sender${name} hides their account when their messages are forwarded, so I cannot ` +
+      "tell who they are. Ask them for their numeric Telegram ID and use it instead, " +
+      "for example /allow dm <ID>."
+    );
+  }
+  return "That message was not forwarded from a person.";
+}
+
+function fromUser(user: TgUser): Grantee {
+  return { id: user.id, name: senderName(user), username: user.username };
+}
+
+function fromGrant(grant: { userId: number; name?: string; username?: string }): Grantee {
+  return { id: grant.userId, name: grant.name, username: grant.username };
+}
+
+function describe(user: Grantee): string {
+  const handle = user.username ? `@${user.username}, ` : "";
+  return user.name ? `${user.name} (${handle}${user.id})` : `${handle}${user.id}`;
+}
+
+function describeScope(scope: AccessScope): string {
+  return scope === "dm" ? "private-chat" : "group";
+}

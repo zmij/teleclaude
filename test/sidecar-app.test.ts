@@ -22,7 +22,7 @@ class FakeTelegram implements TelegramPort {
   readonly sent: { chatId: number; text: string; threadId?: number }[] = [];
   polling = false;
   starts = 0;
-  commands: { command: string; description: string }[] = [];
+  menus: { scope: string; commands: string[] }[] = [];
   #onMessage: ((message: TgMessage) => Promise<void>) | undefined;
   #onEnd: ((end: PollingEnd) => void) | undefined;
 
@@ -45,8 +45,12 @@ class FakeTelegram implements TelegramPort {
     this.polling = false;
   }
 
-  async setCommands(commands: { command: string; description: string }[]) {
-    this.commands = commands;
+  async setCommands(
+    commands: { command: string; description: string }[],
+    scope?: { type: string; chat_id?: number },
+  ) {
+    const name = scope?.type === "chat" ? `chat:${scope.chat_id}` : (scope?.type ?? "default");
+    this.menus.push({ scope: name, commands: commands.map((c) => c.command) });
   }
 
   receive(message: TgMessage) {
@@ -147,9 +151,35 @@ describe("sidecar with Telegram, store and sessions", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("starts polling and publishes its commands", () => {
+  it("starts polling and publishes command menus by target", () => {
     expect(telegram.polling).toBe(true);
-    expect(telegram.commands.map((c) => c.command)).toEqual(["status"]);
+    expect(telegram.menus).toEqual([
+      { scope: "all_private_chats", commands: ["status"] },
+      { scope: "all_group_chats", commands: ["status"] },
+      { scope: `chat:${OWNER}`, commands: ["status", "allow", "revoke", "users"] },
+    ]);
+  });
+
+  it("lets the owner grant access by forwarding a message and sending /allow", async () => {
+    const stranger = { id: 2001, first_name: "New", username: "newbie" };
+    await telegram.receive({
+      ...dm(OWNER, "hello from newbie"),
+      forward_origin: { type: "user", sender_user: stranger },
+    });
+    await telegram.receive({
+      ...dm(OWNER, "/allow dm"),
+      entities: [{ type: "bot_command", offset: 0, length: 6 }],
+    });
+
+    expect(telegram.sent.at(-1)).toEqual({
+      chatId: OWNER,
+      text: "New (@newbie, 2001) now has private-chat access.",
+    });
+    const events = await attachedSession("a");
+    await telegram.receive(dm(2001, "hi, I'm in"));
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toMatchObject({ type: "message", text: "hi, I'm in" }),
+    );
   });
 
   describe("/status", () => {
