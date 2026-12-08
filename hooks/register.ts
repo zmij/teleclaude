@@ -215,8 +215,8 @@ export const register: Register = (on, options) => {
         "routine messages, the rest come to you), agent (a background agent answers what its " +
         "instructions allow and escalates the rest to you), agent+triage (routine messages go to " +
         "the agent, the rest straight to you). Defaults come from the bot's configuration and the " +
-        "project's .claude/teleclaude.md; instructions add to those (what the helpers may handle " +
-        "themselves).",
+        "project's .claude/teleclaude.md (optional); instructions add to those (what the helpers " +
+        "may handle themselves), or replace them with replace_instructions.",
       inputSchema: {
         type: "object",
         properties: {
@@ -226,7 +226,12 @@ export const register: Register = (on, options) => {
             description: "The bot; defaults to the latest one, else the default bot.",
           },
           model: { type: "string", description: "Model for the helpers, e.g. haiku." },
-          instructions: { type: "string", description: "Extra instructions for this session." },
+          instructions: { type: "string", description: "Instructions for this session." },
+          replace_instructions: {
+            type: "boolean",
+            description:
+              "Use only these instructions, instead of adding them to the configured and project ones.",
+          },
           escalation: {
             type: "string",
             enum: ["message", "tool"],
@@ -399,6 +404,7 @@ export const register: Register = (on, options) => {
       bot?: unknown;
       model?: unknown;
       instructions?: unknown;
+      replace_instructions?: unknown;
       escalation?: unknown;
     };
     const mode = (MODES as readonly unknown[]).includes(input.mode)
@@ -421,6 +427,7 @@ export const register: Register = (on, options) => {
             mode,
             model: typeof input.model === "string" && input.model !== "" ? input.model : undefined,
             instructions: typeof input.instructions === "string" ? input.instructions : undefined,
+            replaceInstructions: input.replace_instructions === true,
             escalation:
               input.escalation === "message" || input.escalation === "tool"
                 ? input.escalation
@@ -1068,12 +1075,22 @@ async function enableDelegation(
     mode?: Mode | undefined;
     model?: string | undefined;
     instructions?: string | undefined;
+    /** Use only `instructions`, not the configured and project ones. */
+    replaceInstructions?: boolean | undefined;
     escalation?: Escalation | undefined;
   },
 ): Promise<string> {
   const escalation = options.escalation ?? "message";
+  const replace =
+    options.replaceInstructions === true && (options.instructions ?? "").trim() !== "";
+  if (options.replaceInstructions === true && !replace) {
+    return "teleclaude: replace_instructions needs instructions to use instead";
+  }
   void deliverEscalations($);
-  const project = await readProjectFile($);
+  // The project's instructions are not needed when the session replaces them.
+  const project: { where: string; text?: string; error?: string } = replace
+    ? { where: "" }
+    : await readProjectFile($);
   if (project.error !== undefined) {
     return `teleclaude: ${project.error}`;
   }
@@ -1094,8 +1111,12 @@ async function enableDelegation(
   }
   const model = options.model ?? settings.model ?? "haiku";
   const instructions =
-    [settings.instructions?.trim(), options.instructions?.trim()].filter(Boolean).join("\n\n") ||
-    DEFAULT_INSTRUCTIONS;
+    (replace
+      ? [options.instructions?.trim()]
+      : [settings.instructions?.trim(), options.instructions?.trim()]
+    )
+      .filter(Boolean)
+      .join("\n\n") || DEFAULT_INSTRUCTIONS;
 
   const recorded = await ctl($, ["delegation", `--mode=${mode}`, `--model=${model}`], bot);
   if (!recorded.ok) {
