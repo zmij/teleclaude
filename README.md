@@ -80,6 +80,9 @@ side by side on one machine.
   Sessions can send only to your private chat and to chats where an allowed user has
   addressed the bot.
 - **No session attached:** the bot says so in the chat the message came from.
+- **Bot commands:** `/status` (in groups also `/status@your_bot`) tells whether a Claude session
+  is connected, and which one. You and anyone you have granted DM or group access can use it,
+  in a private chat or in a group; the bot answers it itself, without involving Claude.
 - **Storage:** every message the bot receives is kept in one SQLite database per bot,
   `~/.local/share/teleclaude/<bot>.sqlite` (or under `$XDG_DATA_HOME`), readable by you only,
   along with the access you have granted. Retention settings will follow.

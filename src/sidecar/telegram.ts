@@ -22,6 +22,8 @@ export interface TelegramPort {
     onEnd: (end: PollingEnd) => void,
   ): void;
   stopPolling(): Promise<void>;
+  /** Publishes the bot's command list for Telegram's command menu. */
+  setCommands(commands: { command: string; description: string }[]): Promise<void>;
   readonly polling: boolean;
 }
 
@@ -55,6 +57,10 @@ export class Telegram implements TelegramPort {
     for (const part of splitMessage(text)) {
       await this.#api.sendMessage(chatId, part, options);
     }
+  }
+
+  async setCommands(commands: { command: string; description: string }[]): Promise<void> {
+    await this.#api.setMyCommands(commands);
   }
 
   get polling(): boolean {

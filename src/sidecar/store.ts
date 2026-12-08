@@ -36,7 +36,7 @@ const SCHEMA = `
     sender_username TEXT,
     sender_name     TEXT,
     text            TEXT,
-    action          TEXT    NOT NULL,  -- forward | refuse | ignore
+    action          TEXT    NOT NULL,  -- forward | command | refuse | ignore
     reason          TEXT               -- why it was ignored
   );
   CREATE INDEX IF NOT EXISTS messages_by_chat ON messages (chat_id, action);
