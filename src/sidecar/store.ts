@@ -10,6 +10,7 @@ import type {
   HistoryRange,
   UserContact,
 } from "../shared/protocol.js";
+import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import { type Access, originName, type Route, senderName, type TgMessage } from "./routing.js";
 
@@ -31,7 +32,26 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
+
+/** Schema 4: the media table. */
+const MEDIA_SCHEMA = `
+  -- schema 4: the media a message carries (at most one per message; albums
+  -- arrive as one message each). Never downloaded unless a session asks.
+  CREATE TABLE IF NOT EXISTS media (
+    message_row    INTEGER PRIMARY KEY,  -- messages.id
+    kind           TEXT    NOT NULL,     -- photo | document | video | audio | voice | animation | sticker | video_note
+    file_id        TEXT    NOT NULL,
+    file_unique_id TEXT    NOT NULL,
+    mime           TEXT,
+    size           INTEGER,
+    file_name      TEXT,                 -- as reported by the sender: display only
+    width          INTEGER,
+    height         INTEGER,
+    duration       INTEGER,
+    emoji          TEXT
+  );
+`;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS messages (
@@ -78,7 +98,38 @@ export interface HistoryPage {
   truncated: boolean;
 }
 
-interface HistoryRow {
+const MEDIA_COLUMNS =
+  "kind, file_id, file_unique_id, mime, size, file_name, width, height, duration, emoji";
+
+interface MediaRow {
+  kind: string | null;
+  file_id: string | null;
+  file_unique_id: string | null;
+  mime: string | null;
+  size: number | null;
+  file_name: string | null;
+  width: number | null;
+  height: number | null;
+  duration: number | null;
+  emoji: string | null;
+}
+
+function toMediaInfo(row: MediaRow): MediaInfo {
+  return {
+    kind: row.kind as MediaKind,
+    fileId: row.file_id ?? "",
+    fileUniqueId: row.file_unique_id ?? "",
+    ...(row.mime !== null && { mime: row.mime }),
+    ...(row.size !== null && { size: row.size }),
+    ...(row.file_name !== null && { fileName: row.file_name }),
+    ...(row.width !== null && { width: row.width }),
+    ...(row.height !== null && { height: row.height }),
+    ...(row.duration !== null && { duration: row.duration }),
+    ...(row.emoji !== null && { emoji: row.emoji }),
+  };
+}
+
+interface HistoryRow extends MediaRow {
   message_id: number;
   sent_at: number;
   thread_id: number | null;
@@ -105,6 +156,7 @@ function toHistoryMessage(row: HistoryRow): HistoryMessage {
     ...(row.forward_from !== null && { forwardedFrom: row.forward_from }),
     ...(row.reply_to !== null && { replyTo: row.reply_to }),
     ...(row.action === "forward" && { delivered: true }),
+    ...(row.kind !== null && { media: toDescription(toMediaInfo(row)) }),
   };
 }
 
@@ -134,6 +186,7 @@ export class MessageStore {
   /** Polls the bot sent and their votes. */
   readonly polls: PollStore;
   readonly #insert;
+  readonly #insertMedia;
   readonly #forwardedInChat;
   readonly #grants;
 
@@ -146,6 +199,11 @@ export class MessageStore {
                             thread_id, forward_from, reply_to)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
+    this.#insertMedia = db.prepare(
+      `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
+                                     file_name, width, height, duration, emoji)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
     this.#forwardedInChat = db.prepare(
       "SELECT 1 FROM messages WHERE chat_id = ? AND action = 'forward' LIMIT 1",
     );
@@ -177,17 +235,20 @@ export class MessageStore {
       db.close();
       throw new Error(`${file} was written by a newer teleclaude (schema ${version})`);
     }
+    // Upgrades run in order, from any older version: SCHEMA creates a new
+    // store's tables as of schema 2 (and touches nothing that exists), then
+    // each later schema's step runs; all of them are safe to repeat.
     db.exec(SCHEMA);
-    // Schema 3 added the poll tables, which CREATE IF NOT EXISTS sets up.
-    db.exec(POLL_SCHEMA);
     if (version === 1) {
-      // Schema 1 lacked the columns history needs; earlier rows keep them empty.
+      // 1 → 2: the columns history needs; earlier rows keep them empty.
       db.exec(`
         ALTER TABLE messages ADD COLUMN thread_id INTEGER;
         ALTER TABLE messages ADD COLUMN forward_from TEXT;
         ALTER TABLE messages ADD COLUMN reply_to INTEGER;
       `);
     }
+    db.exec(POLL_SCHEMA); // 2 → 3: polls and their votes
+    db.exec(MEDIA_SCHEMA); // 3 → 4: media of messages
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -212,7 +273,35 @@ export class MessageStore {
       message.forward_origin !== undefined ? originName(message.forward_origin) : null,
       message.reply_to_message?.message_id ?? null,
     );
-    return Number(result.lastInsertRowid);
+    const row = Number(result.lastInsertRowid);
+    const media = mediaOf(message);
+    if (media !== undefined) {
+      this.#insertMedia.run(
+        row,
+        media.kind,
+        media.fileId,
+        media.fileUniqueId,
+        media.mime ?? null,
+        media.size ?? null,
+        media.fileName ?? null,
+        media.width ?? null,
+        media.height ?? null,
+        media.duration ?? null,
+        media.emoji ?? null,
+      );
+    }
+    return row;
+  }
+
+  /** The media of a stored message (latest copy, by Telegram message id in a chat). */
+  mediaFor(chatId: number, messageId: number): MediaInfo | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT ${MEDIA_COLUMNS} FROM messages JOIN media ON media.message_row = messages.id
+         WHERE chat_id = ? AND message_id = ? ORDER BY messages.id DESC LIMIT 1`,
+      )
+      .get(chatId, messageId) as MediaRow | undefined;
+    return row === undefined || row.kind === null ? undefined : toMediaInfo(row);
   }
 
   /**
@@ -285,8 +374,9 @@ export class MessageStore {
     const rows = this.#db
       .prepare(
         `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
-                action, forward_from, reply_to
-         FROM messages WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`,
+                action, forward_from, reply_to, ${MEDIA_COLUMNS}
+         FROM messages LEFT JOIN media ON media.message_row = messages.id
+         WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`,
       )
       .all(...params, limit + 1) as unknown as HistoryRow[];
     const truncated = rows.length > limit;
@@ -416,6 +506,7 @@ export class MessageStore {
   /** Deletes messages received before `before` (ms since epoch); returns how many. */
   pruneBefore(before: number): number {
     const result = this.#db.prepare("DELETE FROM messages WHERE received_at < ?").run(before);
+    this.#db.exec("DELETE FROM media WHERE message_row NOT IN (SELECT id FROM messages)");
     this.polls.pruneClosedBefore(before);
     return Number(result.changes);
   }

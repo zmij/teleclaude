@@ -13,6 +13,9 @@
 //   node ctl.mjs poll-close|poll-results --session <id> [--bot <name>] --poll <id>
 //   node ctl.mjs polls --session <id> [--bot <name>] [--open]
 //   node ctl.mjs contacts --session <id> [--bot <name>] [--kind users|groups|all] [--limit N]
+//   node ctl.mjs download --session <id> [--bot <name>] [--chat <id>] --message <id> --dir <absolute dir>
+//   node ctl.mjs send-media --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
+//       < {"files":[{"path":"/abs/file.png","kind":"photo"}],"caption":"…","silent":false,"spoiler":false}
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 import { parseArgs } from "node:util";
@@ -45,6 +48,8 @@ const { values, positionals } = parseArgs({
     open: { type: "boolean" },
     kind: { type: "string" },
     limit: { type: "string" },
+    message: { type: "string" },
+    dir: { type: "string" },
   },
 });
 
@@ -119,6 +124,41 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(threadId !== undefined && { threadId }),
       };
     }
+    case "download": {
+      const messageId = integer("message", values.message);
+      if (messageId === undefined) {
+        throw new Error("--message is required");
+      }
+      if (!values.dir) {
+        throw new Error("--dir is required: the directory to write the file to");
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "download",
+        sessionId,
+        messageId,
+        dir: values.dir,
+        ...(chatId !== undefined && { chatId }),
+      };
+    }
+    case "send-media": {
+      let body: Record<string, unknown>;
+      try {
+        body = JSON.parse(await readStdin()) as Record<string, unknown>;
+      } catch {
+        throw new Error("send-media reads a JSON object on stdin");
+      }
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      // The sidecar validates the files, caption and flags.
+      return {
+        ...body,
+        type: "send-media",
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+      } as RequestBody;
+    }
     case "poll": {
       let input: unknown;
       try {
@@ -170,7 +210,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, contacts, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, contacts, download, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
       );
   }
 }

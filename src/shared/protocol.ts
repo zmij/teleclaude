@@ -68,6 +68,9 @@ export type SessionEvent =
       command?: { name: string; args: string };
       /** Forwarded messages collected in the chat since the last delivered one (read them with history). */
       forwarded?: number;
+      /** Telegram's message id in the chat (for download). */
+      messageId?: number;
+      media?: MediaSummary;
     }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
@@ -133,7 +136,9 @@ export type Request =
    * The users the bot has talked to and the groups it has seen, from its
    * message store and access grants; for the attached session.
    */
-  | { id: number; type: "contacts"; sessionId: string; kind: ContactsKind; limit: number };
+  | { id: number; type: "contacts"; sessionId: string; kind: ContactsKind; limit: number }
+  | DownloadRequest
+  | SendMediaRequest;
 
 /** Which contacts a request wants. */
 export type ContactsKind = "users" | "groups" | "all";
@@ -175,6 +180,32 @@ export interface ContactsResult {
   truncated: boolean;
 }
 
+/**
+ * Downloads a stored message's media into `dir`, a directory the session
+ * gives (and owns, with the file written there); attached session only.
+ */
+export type DownloadRequest = {
+  id: number;
+  type: "download";
+  sessionId: string;
+  chatId?: number;
+  messageId: number;
+  dir: string;
+};
+
+/** Sends files (one, or an album of 2-10); attached session only. */
+export type SendMediaRequest = {
+  id: number;
+  type: "send-media";
+  sessionId: string;
+  files: OutgoingFile[];
+  caption?: string;
+  chatId?: number;
+  threadId?: number;
+  silent?: boolean;
+  spoiler?: boolean;
+};
+
 /** Which stored messages a history request wants. Telegram message ids; times in ms since epoch. */
 export type HistoryRange =
   /** Since the instruction before the latest one: the latest instruction and what led up to it. */
@@ -202,6 +233,41 @@ export interface HistoryMessage {
   replyTo?: number;
   /** Whether it was delivered to a session (an instruction, as opposed to stored only). */
   delivered?: true;
+  media?: MediaSummary;
+}
+
+/** The media a message carries, as sessions see it (no Telegram file ids). */
+export interface MediaSummary {
+  kind: "photo" | "document" | "video" | "audio" | "voice" | "animation" | "sticker" | "video_note";
+  /** One line for people and models, e.g. `[photo 1280×720, 210 KB]`. */
+  description: string;
+  mime?: string;
+  size?: number;
+  /** As the sender's client reported it: display only, never a path. */
+  fileName?: string;
+  width?: number;
+  height?: number;
+  duration?: number;
+  emoji?: string;
+  /** Whether a session may download it (stickers and video notes are only described). */
+  downloadable: boolean;
+}
+
+/** A file a session asks to send; the sidecar reads `path` at send time. */
+export interface OutgoingFile {
+  path: string;
+  kind?: "photo" | "document" | "video" | "audio" | "voice" | "animation";
+}
+
+/** Upper bounds for send-media requests, checked again against Telegram's limits when sending. */
+export const SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 } as const;
+
+export interface DownloadResult {
+  /** Where the file was written: a generated name in the requested directory. */
+  path: string;
+  size: number;
+  mime?: string;
+  kind: MediaSummary["kind"];
 }
 
 export interface HistoryResult {
@@ -253,7 +319,9 @@ export type ErrorCode =
   /** Telegram refused the poll, or there is no such poll. */
   | "poll-failed"
   /** This sidecar cannot list contacts. */
-  | "contacts-failed";
+  | "contacts-failed"
+  /** The message has no media, or it cannot be downloaded or written. */
+  | "download-failed";
 
 export interface StatusResult {
   registered: boolean;
@@ -322,6 +390,8 @@ export type Response =
       status?: StatusResult;
       info?: InfoResult;
       history?: HistoryResult;
+      download?: DownloadResult;
+      sent?: { messageIds: number[] };
       poll?: PollState;
       polls?: PollSummary[];
       contacts?: ContactsResult;
@@ -392,6 +462,63 @@ export function parseRequest(value: unknown): Request {
       const chatId = optionalInteger(record, "chatId");
       return { id, type, sessionId, ...(chatId !== undefined && { chatId }) };
     }
+    case "download": {
+      const chatId = optionalInteger(record, "chatId");
+      const messageId = optionalInteger(record, "messageId");
+      if (messageId === undefined) {
+        throw new ProtocolError("messageId is required");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        messageId,
+        dir: field(record, "dir", SEND_MEDIA_LIMITS.path),
+      };
+    }
+    case "send-media": {
+      const files = record.files;
+      if (!Array.isArray(files) || files.length < 1 || files.length > SEND_MEDIA_LIMITS.files) {
+        throw new ProtocolError(`files must list 1 to ${SEND_MEDIA_LIMITS.files} files`);
+      }
+      const parsed = files.map((file: unknown): OutgoingFile => {
+        if (file === null || typeof file !== "object" || Array.isArray(file)) {
+          throw new ProtocolError("each file must be an object with a path");
+        }
+        const entry = file as Record<string, unknown>;
+        const kind = entry.kind;
+        if (kind !== undefined && !OUTGOING_KINDS.includes(kind as string)) {
+          throw new ProtocolError(`kind must be one of ${OUTGOING_KINDS.join(", ")}`);
+        }
+        return {
+          path: field(entry, "path", SEND_MEDIA_LIMITS.path),
+          ...(kind !== undefined && { kind: kind as OutgoingFile["kind"] & string }),
+        };
+      });
+      const caption = record.caption;
+      if (
+        caption !== undefined &&
+        (typeof caption !== "string" || caption.length > SEND_MEDIA_LIMITS.caption)
+      ) {
+        throw new ProtocolError(
+          `caption must be a text of up to ${SEND_MEDIA_LIMITS.caption} characters`,
+        );
+      }
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      return {
+        id,
+        type,
+        sessionId,
+        files: parsed,
+        ...(typeof caption === "string" && caption !== "" && { caption }),
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+        ...(record.silent === true && { silent: true }),
+        ...(record.spoiler === true && { spoiler: true }),
+      };
+    }
     case "poll-create":
       try {
         return { id, type, sessionId, poll: parsePollSpec(record.poll) };
@@ -461,6 +588,15 @@ export function parseServerMessage(value: unknown): ServerMessage {
   }
   throw new ProtocolError("unknown message from sidecar");
 }
+
+const OUTGOING_KINDS: readonly string[] = [
+  "photo",
+  "document",
+  "video",
+  "audio",
+  "voice",
+  "animation",
+];
 
 function parseHistoryRange(value: unknown): HistoryRange {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {

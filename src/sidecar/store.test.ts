@@ -277,6 +277,115 @@ describe("MessageStore", () => {
     expect(store.contacts(OWNER, "groups", 5).users).toEqual([]);
   });
 
+  it("stores media details, describes them in history and finds them for download", () => {
+    const photo: TgMessage = {
+      ...message(OWNER),
+      message_id: 50,
+      caption: "look",
+      photo: [
+        { file_id: "FILE", file_unique_id: "UNIQ", width: 640, height: 480, file_size: 2048 },
+      ],
+    };
+    store.record(photo, { action: "forward", text: "look" });
+    expect(store.mediaFor(OWNER, 50)).toEqual({
+      kind: "photo",
+      fileId: "FILE",
+      fileUniqueId: "UNIQ",
+      mime: "image/jpeg",
+      size: 2048,
+      width: 640,
+      height: 480,
+    });
+    expect(store.mediaFor(OWNER, 51)).toBeUndefined();
+    const [stored] = store.history({
+      chatId: OWNER,
+      range: { kind: "last", count: 1 },
+      limit: 1,
+    }).messages;
+    expect(stored).toMatchObject({
+      id: 50,
+      text: "look",
+      media: { kind: "photo", description: "[photo 640×480, 2 KB]", downloadable: true },
+    });
+    expect(JSON.stringify(stored)).not.toContain("FILE");
+
+    // Pruning a message takes its media along.
+    store.pruneBefore(Date.now() + 1000);
+    expect(store.mediaFor(OWNER, 50)).toBeUndefined();
+  });
+
+  it("upgrades a schema 3 store (with polls) by adding the media table", async () => {
+    store.polls.insert({
+      id: "p1",
+      chatId: OWNER,
+      messageId: 5,
+      question: "Ship?",
+      type: "regular",
+      anonymous: false,
+      multipleAnswers: false,
+      options: [
+        { index: 0, text: "yes", votes: 0 },
+        { index: 1, text: "no", votes: 0 },
+      ],
+      createdAt: 1000,
+      notifyVotes: false,
+    });
+    store.polls.recordVote("p1", { id: 2, name: "Bo" }, true, [0], 1100);
+    store.close();
+    // Make it a schema 3 store: no media table yet.
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE media; PRAGMA user_version = 3;");
+    db.close();
+
+    store = MessageStore.open(file);
+    expect(store.polls.currentVoters("p1")).toBe(1);
+    store.record(
+      {
+        ...message(OWNER),
+        message_id: 11,
+        document: { file_id: "D", file_unique_id: "E", file_name: "a.pdf" },
+      },
+      { action: "forward", text: "" },
+    );
+    expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
+    store.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 4 });
+    check.close();
+    store = MessageStore.open(file);
+  });
+
+  it("upgrades a schema 2 store through polls (3) to media (4)", async () => {
+    store.close();
+    const old = path.join(dir, "v2.sqlite");
+    const db = new DatabaseSync(old);
+    db.exec(`CREATE TABLE messages (id INTEGER PRIMARY KEY, received_at INTEGER NOT NULL,
+      sent_at INTEGER NOT NULL, chat_id INTEGER NOT NULL, chat_type TEXT NOT NULL, chat_title TEXT,
+      message_id INTEGER NOT NULL, sender_id INTEGER, sender_username TEXT, sender_name TEXT,
+      text TEXT, action TEXT NOT NULL, reason TEXT, thread_id INTEGER, forward_from TEXT,
+      reply_to INTEGER);
+      INSERT INTO messages VALUES (1, 1, 1000, 1, 'private', NULL, 9, 1, NULL, 'Ada', 'kept',
+        'forward', NULL, NULL, NULL, NULL);
+      PRAGMA user_version = 2;`);
+    db.close();
+    store = MessageStore.open(old);
+    store.record(
+      {
+        ...message(OWNER),
+        message_id: 10,
+        voice: { file_id: "V", file_unique_id: "W", duration: 3 },
+      },
+      { action: "forward", text: "" },
+    );
+    expect(
+      store
+        .history({ chatId: OWNER, range: { kind: "last", count: 5 }, limit: 5 })
+        .messages.map((m) => m.media?.description ?? m.text),
+    ).toEqual(["kept", "[voice message 0:03]"]);
+    // The polls step ran on the way.
+    expect(store.polls.list()).toEqual([]);
+  });
+
   it("upgrades a schema 1 store in place", async () => {
     store.close();
     const old = path.join(dir, "old.sqlite");

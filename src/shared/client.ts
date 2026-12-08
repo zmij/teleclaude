@@ -3,6 +3,7 @@ import { encode, NdjsonDecoder } from "./ndjson.js";
 import type { PollState, PollSummary } from "./polls.js";
 import {
   type ContactsResult,
+  type DownloadResult,
   type ErrorCode,
   type HistoryResult,
   type InfoResult,
@@ -28,6 +29,8 @@ export interface Reply {
   status?: StatusResult;
   info?: InfoResult;
   history?: HistoryResult;
+  download?: DownloadResult;
+  sent?: { messageIds: number[] };
   poll?: PollState;
   polls?: PollSummary[];
   contacts?: ContactsResult;
@@ -121,6 +124,8 @@ export class SidecarConnection {
         ...(message.status !== undefined && { status: message.status }),
         ...(message.info !== undefined && { info: message.info }),
         ...(message.history !== undefined && { history: message.history }),
+        ...(message.download !== undefined && { download: message.download }),
+        ...(message.sent !== undefined && { sent: message.sent }),
         ...(message.poll !== undefined && { poll: message.poll }),
         ...(message.polls !== undefined && { polls: message.polls }),
         ...(message.contacts !== undefined && { contacts: message.contacts }),
