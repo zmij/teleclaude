@@ -22519,6 +22519,13 @@ function parseConfig(text, source = "config") {
   };
 }
 function parseCommands(value, where) {
+  const commands = parseCommandEntries(value, where);
+  if (!commands.has("start")) {
+    commands.set("start", { description: DEFAULT_START_DESCRIPTION });
+  }
+  return commands;
+}
+function parseCommandEntries(value, where) {
   const commands = /* @__PURE__ */ new Map();
   const entries = value === void 0 ? {} : expectMap(value, where);
   for (const [name, spec] of Object.entries(entries)) {
@@ -22544,9 +22551,6 @@ function parseCommands(value, where) {
       description: description.trim(),
       ...typeof map.response === "string" && { response: map.response }
     });
-  }
-  if (!commands.has("start")) {
-    commands.set("start", { description: DEFAULT_START_DESCRIPTION });
   }
   return commands;
 }
@@ -22988,6 +22992,7 @@ var LIMITS = {
   label: 256,
   text: 64 * 1024
 };
+var MAX_SESSION_COMMANDS = 50;
 var DELEGATION_MODES = ["off", "triage", "agent", "agent+triage"];
 var ProtocolError = class extends Error {
   name = "ProtocolError";
@@ -23026,6 +23031,20 @@ function parseRequest(value) {
         mode,
         ...typeof model === "string" && model !== "" && { model }
       };
+    }
+    case "commands": {
+      if (typeof record.commands !== "object" || record.commands === null || Array.isArray(record.commands)) {
+        throw new ProtocolError("commands must be a map of command names");
+      }
+      if (Object.keys(record.commands).length > MAX_SESSION_COMMANDS) {
+        throw new ProtocolError(`a session may add at most ${MAX_SESSION_COMMANDS} commands`);
+      }
+      try {
+        const commands = parseCommandEntries(record.commands, "commands");
+        return { id, type, sessionId, commands: Object.fromEntries(commands) };
+      } catch (error) {
+        throw new ProtocolError(error.message);
+      }
     }
     case "info": {
       const chatId = optionalInteger(record, "chatId");
@@ -23192,6 +23211,10 @@ var SidecarServer = class {
   #connections = /* @__PURE__ */ new Map();
   /** How each registered session handles messages, when it delegates them. */
   #delegations = /* @__PURE__ */ new Map();
+  /** The Telegram commands each registered session's project adds. */
+  #commands = /* @__PURE__ */ new Map();
+  /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
+  #reportedCommands = "{}";
   #options;
   #server;
   #nextConnection = 1;
@@ -23247,6 +23270,20 @@ var SidecarServer = class {
     const attached = this.#attachments.attached;
     return attached === void 0 ? void 0 : this.#delegations.get(attached.sessionId);
   }
+  /** The Telegram commands the attached session's project adds. */
+  get attachedCommands() {
+    const attached = this.#attachments.attached;
+    return (attached === void 0 ? void 0 : this.#commands.get(attached.sessionId)) ?? {};
+  }
+  /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
+  #checkCommands() {
+    const commands = this.attachedCommands;
+    const key = JSON.stringify(commands);
+    if (key !== this.#reportedCommands) {
+      this.#reportedCommands = key;
+      this.#options.onCommandsChange?.(commands);
+    }
+  }
   /** Number of registered sessions. */
   get sessions() {
     return this.#attachments.size;
@@ -23277,11 +23314,17 @@ var SidecarServer = class {
       void this.#apply(this.#attachments.unregister(connection));
       if (sessionId !== void 0 && !this.#attachments.status(sessionId).registered) {
         this.#delegations.delete(sessionId);
+        this.#commands.delete(sessionId);
       }
+      this.#checkCommands();
       this.#armIdleTimer();
     });
   }
   async #handle(connection, value) {
+    await this.#handleRequest(connection, value);
+    this.#checkCommands();
+  }
+  async #handleRequest(connection, value) {
     let request;
     try {
       request = parseRequest(value);
@@ -23349,6 +23392,15 @@ var SidecarServer = class {
             ...request.model !== void 0 && { model: request.model }
           });
         }
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "commands": {
+        if (!this.#attachments.status(sessionId).registered) {
+          this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
+        }
+        this.#commands.set(sessionId, request.commands);
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
@@ -23521,8 +23573,8 @@ function keyOf(chatId, threadId) {
 function threadOf(message) {
   return message.is_topic_message ? message.message_thread_id : void 0;
 }
-async function publishMenus(telegram, bot, log2) {
-  const configured = [...bot.commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0).map(([command, { description }]) => ({ command, description }));
+async function publishMenus(telegram, bot, commands, log2) {
+  const configured = [...commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0).map(([command, { description }]) => ({ command, description }));
   const entries = Object.entries(BOT_COMMANDS);
   const toMenu = (list) => list.map(([command, { description }]) => ({ command, description }));
   const shared = [...configured, ...toMenu(entries.filter(([, spec]) => !spec.ownerOnly))];
@@ -23532,19 +23584,27 @@ async function publishMenus(telegram, bot, log2) {
     { commands: shared, scope: { type: "all_group_chats" } },
     { commands: owners, scope: { type: "chat", chat_id: bot.ownerId } }
   ];
-  for (const { commands, scope } of menus) {
+  for (const { commands: commands2, scope } of menus) {
     try {
-      await telegram.setCommands(commands, scope);
+      await telegram.setCommands(commands2, scope);
     } catch (error) {
       log2(`publishing the ${scope.type} command menu failed: ${error.message}`);
     }
   }
+}
+function mergeCommands(configured, project) {
+  return new Map([...configured, ...Object.entries(project)]);
 }
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
   const { bot, telegram, store, log: log2 } = deps;
   const identity = await telegram.identify();
   log2(`telegram bot @${identity.username} (${identity.id})`);
+  const commands = () => mergeCommands(bot.commands, server.attachedCommands);
+  let menus = Promise.resolve();
+  const updateMenus = () => {
+    menus = menus.then(() => publishMenus(telegram, bot, commands(), log2));
+  };
   let recentForward;
   const typing = new TypingIndicator((chatId, threadId) => telegram.sendTyping(chatId, threadId), {
     ...deps.typingTimeoutMs !== void 0 && { timeoutMs: deps.typingTimeoutMs },
@@ -23554,7 +23614,7 @@ async function startSidecar(deps) {
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
     }
-    const decision = route(message, identity, store.access(bot.ownerId), bot.commands);
+    const decision = route(message, identity, store.access(bot.ownerId), commands());
     store.record(message, decision);
     if (decision.action === "ignore" && message.chat.type !== "private") {
       const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
@@ -23683,18 +23743,24 @@ async function startSidecar(deps) {
       }
     },
     describe: describe2,
+    onCommandsChange: (project) => {
+      log2(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
+      updateMenus();
+    },
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: deps.onIdle,
     log: log2
   });
   await server.listen(deps.socketPath);
-  await publishMenus(telegram, bot, log2);
+  updateMenus();
+  await menus;
   startPolling();
   return {
     server,
     async stop() {
       clearInterval(pruneTimer);
       typing.stopAll();
+      await menus;
       await telegram.stopPolling();
       await server.close();
     }

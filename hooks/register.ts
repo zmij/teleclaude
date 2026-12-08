@@ -64,6 +64,8 @@ interface CtlResult {
   model?: string;
   mode?: string;
   instructions?: string;
+  // commands: the names of the project commands sent
+  commands?: string[];
 }
 
 interface GroupRef {
@@ -117,6 +119,11 @@ const INFO_TOOL = "info";
 const INFO_TOOL_NAME = "mcp__teleclaude__info";
 const MAX_BRIDGE_RESTARTS = 5;
 const READY_TIMEOUT_MS = 20_000;
+/** Where a project keeps its Telegram commands and delegation instructions. */
+const DEFAULT_PROJECT_FILE = ".claude/teleclaude.md";
+/** Project files larger than this are not read (ctl refuses more than 64 KiB anyway). */
+const MAX_PROJECT_FILE_BYTES = 64 * 1024;
+
 const USAGE =
   "Usage: /teleclaude connect|disconnect|status|resume|info [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], or /teleclaude bots";
 
@@ -126,13 +133,21 @@ const USAGE =
 let root = "";
 let sessionId = "";
 let projectDir = "";
+/** The project file's location (the `projectFile` option), relative to the project or absolute. */
+let projectFileOption = DEFAULT_PROJECT_FILE;
 const bots = new Map<string, BotState>();
 let lastChat: { bot: string; chatId: number; threadId?: number } | undefined;
 const DELEGATE_TOOL_NAME = "mcp__teleclaude__delegate";
 const REPLY_TOOL_NAME = "mcp__teleclaude__reply";
 const ESCALATE_TOOL_NAME = "mcp__teleclaude__escalate";
 
-export const register: Register = (on) => {
+export const register: Register = (on, options) => {
+  const configured = options.projectFile;
+  projectFileOption =
+    typeof configured === "string" && configured.trim() !== ""
+      ? configured.trim()
+      : DEFAULT_PROJECT_FILE;
+
   on("session.start", async ($, e, next) => {
     const started = await next(e);
     const env = await $.process.hookEnv();
@@ -302,8 +317,14 @@ export const register: Register = (on) => {
             text: `teleclaude: the bridge for ${bot} did not come up; check the toast or the sidecar log`,
           };
         }
+        const commands = await sendProjectCommands($, bot);
         const result = await ctl($, ["attach"], bot);
-        return { text: result.ok ? `Connected to Telegram bot ${result.bot}.` : failure(result) };
+        if (!result.ok) {
+          return { text: failure(result) };
+        }
+        return {
+          text: [`Connected to Telegram bot ${result.bot}.`, commands].filter(Boolean).join("\n"),
+        };
       }
       case "disconnect": {
         const result = await ctl($, ["detach"], bot);
@@ -788,6 +809,53 @@ async function describeBots($: EngineInterface): Promise<string> {
   return ["Configured Telegram bots:", ...lines].join("\n");
 }
 
+/**
+ * Reads the project's teleclaude file: `text` is absent when there is none.
+ * The plugin owns this file; the sidecar only gets what the session sends it.
+ */
+async function readProjectFile(
+  $: EngineInterface,
+): Promise<{ where: string; text?: string; error?: string }> {
+  const where = projectFileOption.startsWith("/")
+    ? projectFileOption
+    : `${projectDir.replace(/\/+$/, "")}/${projectFileOption}`;
+  try {
+    if (!(await $.fs.exists(where))) {
+      return { where };
+    }
+    const { size } = await $.fs.stat(where);
+    if (size > MAX_PROJECT_FILE_BYTES) {
+      return { where, error: `${where} is larger than 64 KiB` };
+    }
+    return { where, text: await $.fs.read(where) };
+  } catch (error) {
+    return { where, error: `cannot read ${where}: ${(error as Error).message}` };
+  }
+}
+
+/**
+ * Tells a bot's sidecar which Telegram commands this project adds (none when
+ * it has no project file), for its menu and routing while attached. Returns
+ * a line for the connect reply: what was added, or what went wrong.
+ */
+async function sendProjectCommands($: EngineInterface, bot: string): Promise<string> {
+  const project = await readProjectFile($);
+  if (project.error !== undefined) {
+    return `Project commands not loaded: ${project.error}`;
+  }
+  const result = await ctl(
+    $,
+    ["commands", `--project-file=${project.where}`],
+    bot,
+    project.text ?? "",
+  );
+  if (!result.ok) {
+    return `Project commands not loaded: ${result.message ?? result.error ?? "request failed"}`;
+  }
+  const names = result.commands ?? [];
+  return names.length === 0 ? "" : `Project commands: ${names.map((name) => `/${name}`).join(" ")}`;
+}
+
 async function ctl(
   $: EngineInterface,
   args: string[],
@@ -1005,7 +1073,18 @@ async function enableDelegation(
 ): Promise<string> {
   const escalation = options.escalation ?? "message";
   void deliverEscalations($);
-  const settings = await ctl($, ["delegate-settings"], bot);
+  const project = await readProjectFile($);
+  if (project.error !== undefined) {
+    return `teleclaude: ${project.error}`;
+  }
+  const settings = await ctl(
+    $,
+    project.text === undefined
+      ? ["delegate-settings"]
+      : ["delegate-settings", `--project-file=${project.where}`],
+    bot,
+    project.text,
+  );
   if (!settings.ok) {
     return `teleclaude: ${settings.message ?? settings.error ?? "cannot read the delegation settings"}`;
   }
