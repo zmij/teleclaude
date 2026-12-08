@@ -5,7 +5,12 @@ const bot = { id: 900, username: "Test_Bot" };
 const OWNER = 1;
 const FRIEND = 2;
 const STRANGER = 3;
-const access: Access = { ownerId: OWNER, groupUsers: [FRIEND] };
+const PEN_PAL = 4;
+const access: Access = {
+  ownerId: OWNER,
+  dmUsers: new Set([PEN_PAL]),
+  groupUsers: new Set([FRIEND]),
+};
 
 function dm(from: number, text?: string): TgMessage {
   return {
@@ -38,7 +43,11 @@ describe("route: private chats", () => {
     expect(route(dm(OWNER, "hi"), bot, access)).toEqual({ action: "forward", text: "hi" });
   });
 
-  it("refuses anyone else, group users included", () => {
+  it("forwards users granted DM access", () => {
+    expect(route(dm(PEN_PAL, "hi"), bot, access)).toEqual({ action: "forward", text: "hi" });
+  });
+
+  it("refuses anyone else, users with only group access included", () => {
     expect(route(dm(STRANGER, "hi"), bot, access)).toEqual({ action: "refuse" });
     expect(route(dm(FRIEND, "hi"), bot, access)).toEqual({ action: "refuse" });
     expect(route(dm(STRANGER), bot, access)).toEqual({ action: "refuse" });
@@ -63,11 +72,10 @@ describe("route: groups", () => {
     expect(route(mention(FRIEND), bot, access).action).toBe("forward");
   });
 
-  it("ignores mentions from users not allowed in groups", () => {
-    expect(route(mention(STRANGER), bot, access)).toEqual({
-      action: "ignore",
-      reason: "not-allowed",
-    });
+  it("ignores mentions from users not granted group access", () => {
+    const notAllowed = { action: "ignore", reason: "not-allowed" };
+    expect(route(mention(STRANGER), bot, access)).toEqual(notAllowed);
+    expect(route(mention(PEN_PAL), bot, access)).toEqual(notAllowed);
   });
 
   it("ignores messages that do not address the bot, even from the owner", () => {

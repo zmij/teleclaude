@@ -95,6 +95,47 @@ describe("MessageStore", () => {
     expect(store.canReplyTo(-100999, OWNER)).toBe(false);
   });
 
+  it("starts with no grants: only the owner has access", () => {
+    expect(store.grants()).toEqual([]);
+    expect(store.access(OWNER)).toEqual({
+      ownerId: OWNER,
+      dmUsers: new Set(),
+      groupUsers: new Set(),
+    });
+  });
+
+  it("grants and revokes access per scope", () => {
+    store.grant({ id: 5, name: "Bea", username: "bea" }, "dm", 100);
+    store.grant({ id: 5 }, "group", 200);
+    store.grant({ id: 6, name: "Cy" }, "group", 300);
+
+    expect(store.grants()).toEqual([
+      { userId: 5, name: "Bea", username: "bea", dm: true, group: true, updatedAt: 200 },
+      { userId: 6, name: "Cy", dm: false, group: true, updatedAt: 300 },
+    ]);
+    expect(store.access(OWNER)).toEqual({
+      ownerId: OWNER,
+      dmUsers: new Set([5]),
+      groupUsers: new Set([5, 6]),
+    });
+
+    expect(store.revoke(5, "dm")).toBe(true);
+    expect(store.revoke(5, "dm")).toBe(false);
+    expect(store.access(OWNER).dmUsers).toEqual(new Set());
+    expect(store.access(OWNER).groupUsers).toEqual(new Set([5, 6]));
+
+    expect(store.revoke(6)).toBe(true);
+    expect(store.revoke(99)).toBe(false);
+    expect(store.grants().map((g) => g.userId)).toEqual([5]);
+  });
+
+  it("keeps grants across restarts", () => {
+    store.grant({ id: 5 }, "dm");
+    store.close();
+    store = MessageStore.open(file);
+    expect(store.access(OWNER).dmUsers).toEqual(new Set([5]));
+  });
+
   it("reopens an existing database", () => {
     store.record(message(OWNER, "kept"), { action: "forward", text: "kept" });
     store.close();

@@ -1,10 +1,12 @@
 /**
  * Decides what happens to each incoming Telegram message. Pure: no I/O.
  *
- * - Private chats: the owner's text messages go to the session; anyone else
- *   gets a polite refusal.
- * - Groups: only messages that mention the bot, from the owner or a configured
- *   group user, go to the session; everything else is stored only.
+ * - Private chats: text messages from the owner and from users granted DM
+ *   access go to the session; anyone else gets a polite refusal.
+ * - Groups: only messages that mention the bot, from the owner or a user
+ *   granted group access, go to the session; everything else is stored only.
+ *
+ * Access grants live in the message store and are managed by the owner.
  *
  * The Telegram shapes below are the subset of the Bot API's `Message` this
  * module reads; grammY's types are structurally compatible.
@@ -49,7 +51,10 @@ export interface BotIdentity {
 
 export interface Access {
   ownerId: number;
-  groupUsers: readonly number[];
+  /** Users besides the owner whose private messages reach the session. */
+  dmUsers: ReadonlySet<number>;
+  /** Users besides the owner whose group mentions reach the session. */
+  groupUsers: ReadonlySet<number>;
 }
 
 export type IgnoreReason =
@@ -70,7 +75,7 @@ export type Route =
   | { action: "ignore"; reason: IgnoreReason };
 
 /** What a stranger who messages the bot privately is told. */
-export const REFUSAL = "Sorry, this is a private bot; it only talks to its owner.";
+export const REFUSAL = "Sorry, this is a private bot; you are not on its list of allowed users.";
 
 export function route(message: TgMessage, bot: BotIdentity, access: Access): Route {
   const { chat, from } = message;
@@ -83,7 +88,7 @@ export function route(message: TgMessage, bot: BotIdentity, access: Access): Rou
   const text = message.text ?? message.caption;
 
   if (chat.type === "private") {
-    if (from.id !== access.ownerId) {
+    if (from.id !== access.ownerId && !access.dmUsers.has(from.id)) {
       return { action: "refuse" };
     }
     return text ? { action: "forward", text } : { action: "ignore", reason: "no-text" };
@@ -92,7 +97,7 @@ export function route(message: TgMessage, bot: BotIdentity, access: Access): Rou
   if (!mentionsBot(message, bot)) {
     return { action: "ignore", reason: "not-addressed" };
   }
-  if (from.id !== access.ownerId && !access.groupUsers.includes(from.id)) {
+  if (from.id !== access.ownerId && !access.groupUsers.has(from.id)) {
     return { action: "ignore", reason: "not-allowed" };
   }
   return text ? { action: "forward", text } : { action: "ignore", reason: "no-text" };

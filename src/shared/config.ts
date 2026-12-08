@@ -11,8 +11,7 @@ import { parse } from "yaml";
  * telegram:
  *   my_bot:                 # bot name: letters, digits, _ and -
  *     api-key: "123:ABC…"   # token from BotFather
- *     owner-id: 123456789   # numeric Telegram user ID of the owner
- *     group-users: [234567] # optional; others who may address the session from groups
+ *     owner-id: 123456789   # numeric Telegram user ID of the only accepted sender
  * default-bot: my_bot       # optional; needed only with several bots
  * projects:                 # optional; which bot a project (and its worktrees) uses
  *   ~/src/some-project: my_bot
@@ -60,8 +59,6 @@ export interface BotConfig {
   name: string;
   token: Secret;
   ownerId: number;
-  /** Users besides the owner who may address the session from groups. */
-  groupUsers: readonly number[];
 }
 
 export interface Config {
@@ -119,20 +116,16 @@ export function parseConfig(text: string, source = "config"): Config {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id", "group-users"], where);
+    rejectUnknownKeys(bot, ["api-key", "owner-id"], where);
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
     }
     const ownerId = bot["owner-id"];
-    if (!isUserId(ownerId)) {
+    if (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0) {
       throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
     }
-    const groupUsers = bot["group-users"] ?? [];
-    if (!Array.isArray(groupUsers) || !groupUsers.every(isUserId)) {
-      throw new ConfigError(`${where}: group-users must be a list of numeric Telegram user IDs`);
-    }
-    bots.set(name, { name, token: new Secret(token.trim()), ownerId, groupUsers });
+    bots.set(name, { name, token: new Secret(token.trim()), ownerId });
   }
   if (bots.size === 0) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
@@ -203,10 +196,6 @@ export function resolveBot(
     `several bots are configured (${botList(config)}); set default-bot, ` +
       "map this project under projects, or set TELECLAUDE_BOT",
   );
-}
-
-function isUserId(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 function expectMap(value: unknown, where: string): Record<string, unknown> {
