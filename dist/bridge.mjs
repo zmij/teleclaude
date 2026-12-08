@@ -7802,7 +7802,8 @@ var SidecarConnection = class _SidecarConnection {
       pending.resolve({
         ...message.status !== void 0 && { status: message.status },
         ...message.info !== void 0 && { info: message.info },
-        ...message.history !== void 0 && { history: message.history }
+        ...message.history !== void 0 && { history: message.history },
+        ...message.contacts !== void 0 && { contacts: message.contacts }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

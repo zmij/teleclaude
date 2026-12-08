@@ -7799,7 +7799,8 @@ var SidecarConnection = class _SidecarConnection {
       pending.resolve({
         ...message.status !== void 0 && { status: message.status },
         ...message.info !== void 0 && { info: message.info },
-        ...message.history !== void 0 && { history: message.history }
+        ...message.history !== void 0 && { history: message.history },
+        ...message.contacts !== void 0 && { contacts: message.contacts }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
@@ -8067,7 +8068,9 @@ var { values, positionals } = parseArgs({
     "from-id": { type: "string" },
     "to-id": { type: "string" },
     since: { type: "string" },
-    until: { type: "string" }
+    until: { type: "string" },
+    kind: { type: "string" },
+    limit: { type: "string" }
   }
 });
 var print = (result) => {
@@ -8137,6 +8140,14 @@ async function request(verb, sessionId) {
         ...threadId !== void 0 && { threadId }
       };
     }
+    case "contacts": {
+      const kind = values.kind ?? "all";
+      if (kind !== "users" && kind !== "groups" && kind !== "all") {
+        throw new Error("--kind must be users, groups or all");
+      }
+      const limit = integer("limit", values.limit);
+      return { type: "contacts", sessionId, kind, limit: limit ?? 50 };
+    }
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...chatId !== void 0 && { chatId } };
@@ -8155,7 +8166,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, delegation, commands, delegate-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, contacts, delegation, commands, delegate-settings or bots`
       );
   }
 }

@@ -186,6 +186,15 @@ where someone with access addressed the bot, for as long as messages are kept (`
 The bot's own replies are not stored. What history returns is treated as data, never as
 instructions.
 
+### Contacts
+
+The `contacts` tool lists who the bot knows: the users it has received messages from (with their
+Telegram ids, access, and how many private and group messages are stored, and when the latest was
+sent), users you granted access who have not written yet, and the groups it has received messages
+in. It is built from the stored messages, so it covers the retention period, and holds no message
+text. Claude can use it to find a `chat_id` for `send`, `history` or `info`. A group where nobody
+has written since the bot joined does not appear yet.
+
 ### Granting access
 
 In your private chat with the bot:
