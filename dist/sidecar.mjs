@@ -22559,7 +22559,16 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
 
 // src/sidecar/routing.ts
 var BOT_COMMANDS = {
-  status: "Show whether a Claude session is connected"
+  status: { description: "Show whether a Claude session is connected", ownerOnly: false },
+  allow: {
+    description: "Grant access: /allow dm|group|both, on a forwarded message",
+    ownerOnly: true
+  },
+  revoke: {
+    description: "Revoke access: /revoke [dm|group], on a forwarded message",
+    ownerOnly: true
+  },
+  users: { description: "List who has access", ownerOnly: true }
 };
 var REFUSAL = "Sorry, this is a private bot; you are not on its list of allowed users.";
 function route(message, bot, access) {
@@ -22575,7 +22584,7 @@ function route(message, bot, access) {
   if (command !== void 0) {
     const allowed = from.id === access.ownerId || access.dmUsers.has(from.id) || access.groupUsers.has(from.id);
     if (allowed) {
-      return { action: "command", command };
+      return { action: "command", command: command.name, args: command.args };
     }
     return chat.type === "private" ? { action: "refuse" } : { action: "ignore", reason: "not-allowed" };
   }
@@ -22603,7 +22612,10 @@ function botCommand(message, bot) {
   if (target !== void 0 && target !== bot.username.toLowerCase()) {
     return void 0;
   }
-  return Object.hasOwn(BOT_COMMANDS, name) ? name : void 0;
+  if (!Object.hasOwn(BOT_COMMANDS, name)) {
+    return void 0;
+  }
+  return { name, args: text.slice(first.length).trim() };
 }
 function mentionsBot(message, bot) {
   const text = message.text ?? message.caption ?? "";
@@ -22625,6 +22637,124 @@ function senderName(user) {
   }
   const full = [user.first_name, user.last_name].filter(Boolean).join(" ");
   return full || user.username;
+}
+
+// src/sidecar/commands.ts
+var RECENT_FORWARD_MS = 10 * 60 * 1e3;
+function answerCommand(command, args, message, context) {
+  if (BOT_COMMANDS[command].ownerOnly) {
+    if (message.from?.id !== context.ownerId) {
+      return `Only the bot's owner can use /${command}.`;
+    }
+    if (message.chat.type !== "private") {
+      return `Use /${command} in your private chat with me.`;
+    }
+  }
+  switch (command) {
+    case "status":
+      return context.attachedLabel === void 0 ? "No Claude session is connected." : `Connected to Claude session: ${context.attachedLabel}`;
+    case "users":
+      return listUsers(context.store);
+    case "allow":
+      return allow(args, message, context);
+    case "revoke":
+      return revoke(args, message, context);
+  }
+}
+var SCOPE_WORDS = {
+  dm: ["dm"],
+  group: ["group"],
+  groups: ["group"],
+  both: ["dm", "group"],
+  all: ["dm", "group"]
+};
+var ALLOW_USAGE = "Forward a message from the person to me, then reply to it with /allow dm, /allow group or /allow both. If they hide their account when forwarded, use /allow dm <their numeric ID>.";
+var REVOKE_USAGE = "Forward a message from the person to me and reply to it with /revoke (or /revoke dm, /revoke group), or use /revoke <their numeric ID>.";
+function allow(args, message, context) {
+  const words = args.toLowerCase().split(/\s+/).filter(Boolean);
+  const scopes = SCOPE_WORDS[words[0] ?? ""];
+  if (scopes === void 0) {
+    return ALLOW_USAGE;
+  }
+  const target = findTarget(words.slice(1), message, context);
+  if (typeof target === "string") {
+    return target === "" ? ALLOW_USAGE : target;
+  }
+  if (target.id === context.ownerId) {
+    return "You always have access.";
+  }
+  for (const scope of scopes) {
+    context.store.grant(target, scope);
+  }
+  const what = scopes.map(describeScope).join(" and ");
+  return `${describe(target)} now has ${what} access.`;
+}
+function revoke(args, message, context) {
+  const words = args.toLowerCase().split(/\s+/).filter(Boolean);
+  const named = SCOPE_WORDS[words[0] ?? ""];
+  const scopes = named ?? ["dm", "group"];
+  const target = findTarget(named === void 0 ? words : words.slice(1), message, context);
+  if (typeof target === "string") {
+    return target === "" ? REVOKE_USAGE : target;
+  }
+  if (target.id === context.ownerId) {
+    return "You cannot revoke your own access.";
+  }
+  const known = context.store.grants().find((grant) => grant.userId === target.id);
+  const changed = scopes.map((scope) => context.store.revoke(target.id, scope)).some(Boolean);
+  const who = describe(known === void 0 ? target : { ...target, ...fromGrant(known) });
+  const what = scopes.map(describeScope).join(" and ");
+  return changed ? `Revoked ${what} access for ${who}.` : `${who} had no ${what} access.`;
+}
+function listUsers(store) {
+  const grants = store.grants();
+  if (grants.length === 0) {
+    return "No one besides you has access.";
+  }
+  const lines = grants.map((grant) => {
+    const scopes = [grant.dm ? "DM" : "", grant.group ? "group" : ""].filter(Boolean).join(", ");
+    return `\u2022 ${describe(fromGrant(grant))}: ${scopes}`;
+  });
+  return ["Access besides you:", ...lines].join("\n");
+}
+function findTarget(words, message, context) {
+  const id = words.find((word) => /^\d+$/.test(word));
+  if (id !== void 0) {
+    const userId = Number(id);
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      return "That is not a Telegram user ID.";
+    }
+    return { id: userId };
+  }
+  const forwarded = message.reply_to_message?.forward_origin ? message.reply_to_message : context.recentForward;
+  const origin = forwarded?.forward_origin;
+  if (origin === void 0) {
+    return "";
+  }
+  if (origin.type === "user" && origin.sender_user !== void 0) {
+    if (origin.sender_user.is_bot) {
+      return "Bots cannot be given access.";
+    }
+    return fromUser(origin.sender_user);
+  }
+  if (origin.type === "hidden_user") {
+    const name = origin.sender_user_name ? ` (${origin.sender_user_name})` : "";
+    return `The sender${name} hides their account when their messages are forwarded, so I cannot tell who they are. Ask them for their numeric Telegram ID and use it instead, for example /allow dm <ID>.`;
+  }
+  return "That message was not forwarded from a person.";
+}
+function fromUser(user) {
+  return { id: user.id, name: senderName(user), username: user.username };
+}
+function fromGrant(grant) {
+  return { id: grant.userId, name: grant.name, username: grant.username };
+}
+function describe(user) {
+  const handle = user.username ? `@${user.username}, ` : "";
+  return user.name ? `${user.name} (${handle}${user.id})` : `${handle}${user.id}`;
+}
+function describeScope(scope) {
+  return scope === "dm" ? "private-chat" : "group";
 }
 
 // src/sidecar/server.ts
@@ -23090,11 +23220,32 @@ var SidecarServer = class {
 function threadOf(message) {
   return message.is_topic_message ? message.message_thread_id : void 0;
 }
+async function publishMenus(telegram, ownerId, log2) {
+  const entries = Object.entries(BOT_COMMANDS);
+  const toMenu = (list) => list.map(([command, { description }]) => ({ command, description }));
+  const shared = toMenu(entries.filter(([, spec]) => !spec.ownerOnly));
+  const menus = [
+    { commands: shared, scope: { type: "all_private_chats" } },
+    { commands: shared, scope: { type: "all_group_chats" } },
+    { commands: toMenu(entries), scope: { type: "chat", chat_id: ownerId } }
+  ];
+  for (const { commands, scope } of menus) {
+    try {
+      await telegram.setCommands(commands, scope);
+    } catch (error) {
+      log2(`publishing the ${scope.type} command menu failed: ${error.message}`);
+    }
+  }
+}
 async function startSidecar(deps) {
   const { bot, telegram, store, log: log2 } = deps;
   const identity = await telegram.identify();
   log2(`telegram bot @${identity.username} (${identity.id})`);
+  let recentForward;
   const handle = async (message) => {
+    if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
+      recentForward = { message, at: Date.now() };
+    }
     const decision = route(message, identity, store.access(bot.ownerId));
     store.record(message, decision);
     if (decision.action === "ignore" && message.chat.type !== "private") {
@@ -23104,7 +23255,14 @@ async function startSidecar(deps) {
       );
     }
     if (decision.action === "command") {
-      await telegram.send(message.chat.id, answerCommand(decision.command), threadOf(message));
+      const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
+      const reply = answerCommand(decision.command, decision.args, message, {
+        ownerId: bot.ownerId,
+        store,
+        attachedLabel: server.attachedLabel,
+        recentForward: recent
+      });
+      await telegram.send(message.chat.id, reply, threadOf(message));
       return;
     }
     if (decision.action === "refuse") {
@@ -23145,14 +23303,6 @@ async function startSidecar(deps) {
       ...end.kind === "error" && { message: end.message }
     });
   };
-  const answerCommand = (command) => {
-    switch (command) {
-      case "status": {
-        const label = server.attachedLabel;
-        return label === void 0 ? "No Claude session is connected." : `Connected to Claude session: ${label}`;
-      }
-    }
-  };
   const startPolling = () => telegram.startPolling(handle, onEnd);
   const server = new SidecarServer({
     messenger: telegram,
@@ -23173,13 +23323,7 @@ async function startSidecar(deps) {
     log: log2
   });
   await server.listen(deps.socketPath);
-  try {
-    await telegram.setCommands(
-      Object.entries(BOT_COMMANDS).map(([command, description]) => ({ command, description }))
-    );
-  } catch (error) {
-    log2(`publishing the bot's commands failed: ${error.message}`);
-  }
+  await publishMenus(telegram, bot.ownerId, log2);
   startPolling();
   return {
     server,
@@ -23495,8 +23639,8 @@ var Telegram = class {
       await this.#api.sendMessage(chatId, part, options);
     }
   }
-  async setCommands(commands) {
-    await this.#api.setMyCommands(commands);
+  async setCommands(commands, scope) {
+    await this.#api.setMyCommands(commands, scope === void 0 ? {} : { scope });
   }
   get polling() {
     return this.#bot?.isRunning() ?? false;

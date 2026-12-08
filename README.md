@@ -87,6 +87,20 @@ side by side on one machine.
 - **Bot commands:** `/status` (in groups also `/status@your_bot`) tells whether a Claude session
   is connected, and which one. You and anyone you have granted DM or group access can use it,
   in a private chat or in a group; the bot answers it itself, without involving Claude.
+
+### Granting access
+
+In your private chat with the bot:
+
+1. Forward any message from the person to the bot.
+2. Reply to it with `/allow dm` (their private messages reach the session), `/allow group` (their
+   mentions in groups do) or `/allow both`. Sending the command right after forwarding works too.
+
+`/revoke` (or `/revoke dm`, `/revoke group`) removes access the same way, and `/users` lists who
+has it. If someone hides their account when forwarded, use their numeric ID instead:
+`/allow dm 123456789`. Only you can use these commands; the bot's menu shows them only in your
+private chat.
+
 - **Storage:** every message the bot receives is kept in one SQLite database per bot,
   `~/.local/share/teleclaude/<bot>.sqlite` (or under `$XDG_DATA_HOME`), readable by you only,
   along with the access you have granted. Retention settings will follow.
