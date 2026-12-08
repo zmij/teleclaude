@@ -108,6 +108,10 @@ describe("answerCommand", () => {
     expect(await run("status")).toBe("No Claude session is connected.");
     context.attachedLabel = "project (abc)";
     expect(await run("status")).toBe("Connected to Claude session: project (abc)");
+    context.delegation = { mode: "agent+triage", model: "haiku" };
+    expect(await run("status")).toBe(
+      "Connected to Claude session: project (abc) (delegating: agent+triage, haiku)",
+    );
   });
 
   it("grants access to the sender of a forwarded message the owner replies to", async () => {

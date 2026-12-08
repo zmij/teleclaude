@@ -14,6 +14,12 @@ import { parse } from "yaml";
  *     owner-id: 123456789   # numeric Telegram user ID of the only accepted sender
  * default-bot: my_bot       # optional; needed only with several bots
  * retention: 1w             # optional; how long messages are kept (also per bot)
+ *
+ * A bot may also set defaults for delegating its messages (see `DelegateConfig`):
+ *     delegate:
+ *       model: haiku
+ *       instructions: ~/.config/teleclaude/agents/my_bot.md
+ *       mode: agent+triage
  * projects:                 # optional; which bot a project (and its worktrees) uses
  *   ~/src/some-project: my_bot
  * ```
@@ -97,7 +103,25 @@ export interface BotConfig {
   ownerId: number;
   /** How long received messages are kept, in milliseconds. */
   retentionMs: number;
+  /** Defaults for delegating the bot's messages, if configured. */
+  delegate?: DelegateConfig;
 }
+
+/** How a session may hand a bot's routine messages to cheaper helpers. */
+export type DelegateMode = "off" | "triage" | "agent" | "agent+triage";
+
+export const DELEGATE_MODES: readonly DelegateMode[] = ["off", "triage", "agent", "agent+triage"];
+
+export interface DelegateConfig {
+  /** Model for the delegate agent and the triage step (an alias such as `haiku`, or an id). */
+  model: string;
+  /** Mode used when delegation is switched on without naming one. */
+  mode: DelegateMode;
+  /** File with instructions on what may be handled without the main session. */
+  instructionsFile?: string;
+}
+
+export const DEFAULT_DELEGATE_MODEL = "haiku";
 
 export interface Config {
   bots: ReadonlyMap<string, BotConfig>;
@@ -158,7 +182,7 @@ export function parseConfig(text: string, source = "config"): Config {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention"], where);
+    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate"], where);
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -171,7 +195,15 @@ export function parseConfig(text: string, source = "config"): Config {
       bot.retention === undefined
         ? defaultRetentionMs
         : parseDuration(bot.retention, `${where}: retention`);
-    bots.set(name, { name, token: new Secret(token.trim()), ownerId, retentionMs });
+    const delegate =
+      bot.delegate === undefined ? undefined : parseDelegate(bot.delegate, `${where}.delegate`);
+    bots.set(name, {
+      name,
+      token: new Secret(token.trim()),
+      ownerId,
+      retentionMs,
+      ...(delegate !== undefined && { delegate }),
+    });
   }
   if (bots.size === 0) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
@@ -244,6 +276,31 @@ export function resolveBot(
   );
 }
 
+function parseDelegate(value: unknown, where: string): DelegateConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["model", "mode", "instructions"], where);
+  const model = map.model ?? DEFAULT_DELEGATE_MODEL;
+  if (typeof model !== "string" || model.trim() === "") {
+    throw new ConfigError(`${where}.model must be a model name such as haiku`);
+  }
+  const mode = map.mode ?? "agent";
+  if (typeof mode !== "string" || !DELEGATE_MODES.includes(mode as DelegateMode)) {
+    throw new ConfigError(`${where}.mode must be one of ${DELEGATE_MODES.join(", ")}`);
+  }
+  let instructionsFile: string | undefined;
+  if (map.instructions !== undefined) {
+    if (typeof map.instructions !== "string" || map.instructions === "") {
+      throw new ConfigError(`${where}.instructions must be the path of a file`);
+    }
+    instructionsFile = normaliseDir(map.instructions, `${where}.instructions`);
+  }
+  return {
+    model: model.trim(),
+    mode: mode as DelegateMode,
+    ...(instructionsFile !== undefined && { instructionsFile }),
+  };
+}
+
 function expectMap(value: unknown, where: string): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be a mapping`);
@@ -272,7 +329,7 @@ function expectBot(
 function normaliseDir(dir: string, where: string): string {
   const expanded = dir === "~" || dir.startsWith("~/") ? path.join(homedir(), dir.slice(1)) : dir;
   if (!path.isAbsolute(expanded)) {
-    throw new ConfigError(`${where}: project directories must be absolute or start with ~/`);
+    throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
   return path.resolve(expanded);
 }

@@ -3,6 +3,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import {
   type ChatRef,
+  type Delegation,
   type ErrorCode,
   type InfoResult,
   parseRequest,
@@ -61,6 +62,8 @@ export const NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 export class SidecarServer {
   readonly #attachments = new Attachments();
   readonly #connections = new Map<ConnectionId, Socket>();
+  /** How each registered session handles messages, when it delegates them. */
+  readonly #delegations = new Map<string, Delegation>();
   readonly #options: SidecarServerOptions;
   readonly #server: Server;
   #nextConnection = 1;
@@ -117,6 +120,12 @@ export class SidecarServer {
     return this.#attachments.attached?.label;
   }
 
+  /** How the attached session handles messages, when it delegates them. */
+  get attachedDelegation(): Delegation | undefined {
+    const attached = this.#attachments.attached;
+    return attached === undefined ? undefined : this.#delegations.get(attached.sessionId);
+  }
+
   /** Number of registered sessions. */
   get sessions(): number {
     return this.#attachments.size;
@@ -146,7 +155,11 @@ export class SidecarServer {
     socket.on("error", (error) => this.#log(`connection ${connection}: ${error.message}`));
     socket.on("close", () => {
       this.#connections.delete(connection);
+      const sessionId = this.#attachments.registration(connection)?.sessionId;
       void this.#apply(this.#attachments.unregister(connection));
+      if (sessionId !== undefined && !this.#attachments.status(sessionId).registered) {
+        this.#delegations.delete(sessionId);
+      }
       this.#armIdleTimer();
     });
   }
@@ -201,8 +214,25 @@ export class SidecarServer {
           status: {
             ...this.#attachments.status(sessionId),
             ...(polling !== undefined && { polling: polling.active }),
+            ...(this.attachedDelegation !== undefined && { delegation: this.attachedDelegation }),
           },
         });
+        return;
+      }
+      case "delegation": {
+        if (!this.#attachments.status(sessionId).registered) {
+          this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
+        }
+        if (request.mode === "off") {
+          this.#delegations.delete(sessionId);
+        } else {
+          this.#delegations.set(sessionId, {
+            mode: request.mode,
+            ...(request.model !== undefined && { model: request.model }),
+          });
+        }
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "info": {

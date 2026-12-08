@@ -108,6 +108,11 @@ export class Attachments {
     return this.#attached === undefined ? undefined : this.#byConnection.get(this.#attached);
   }
 
+  /** The registration of a connection, if it registered. */
+  registration(connection: ConnectionId): Registration | undefined {
+    return this.#byConnection.get(connection);
+  }
+
   /** Number of registered connections (for idle shutdown). */
   get size(): number {
     return this.#byConnection.size;

@@ -10,6 +10,8 @@ describe("parseRequest", () => {
     { id: 5, type: "send", sessionId: "s", text: "hello\nthere" },
     { id: 6, type: "send", sessionId: "s", text: "to a group", chatId: -100123 },
     { id: 7, type: "resume-polling", sessionId: "s" },
+    { id: 9, type: "delegation", sessionId: "s", mode: "agent+triage", model: "haiku" },
+    { id: 10, type: "delegation", sessionId: "s", mode: "off" },
     { id: 8, type: "send", sessionId: "s", text: "in a thread", chatId: 5, threadId: 42 },
   ])("accepts $type", (request) => {
     expect(parseRequest(request)).toEqual(request);
@@ -33,6 +35,11 @@ describe("parseRequest", () => {
     ["an empty session id", { id: 1, type: "attach", sessionId: "" }, /sessionId must be/],
     ["a register without label", { id: 1, type: "register", sessionId: "s" }, /label must be/],
     ["a send without text", { id: 1, type: "send", sessionId: "s" }, /text must be/],
+    [
+      "an unknown delegation mode",
+      { id: 1, type: "delegation", sessionId: "s", mode: "yes" },
+      /mode must be one of/,
+    ],
     [
       "a non-integer chatId",
       { id: 1, type: "send", sessionId: "s", text: "x", chatId: "-100" },

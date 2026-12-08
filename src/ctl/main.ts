@@ -5,10 +5,13 @@
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]  < text
 //   node ctl.mjs info --session <id> [--project <dir>] [--bot <name>] [--chat <id>]
 //   node ctl.mjs bots [--project <dir>]   (bot names and the default; never tokens)
+//   node ctl.mjs delegate-settings [--project <dir>] [--bot <name>]   (model, mode, instructions)
+//   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 import { parseArgs } from "node:util";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
+import { DELEGATE_MODES, type DelegateMode } from "../shared/config.js";
 import type { RequestBody } from "../shared/protocol.js";
-import { listBots, resolveTarget } from "../shared/sidecar.js";
+import { delegateSettings, listBots, resolveTarget } from "../shared/sidecar.js";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -16,6 +19,8 @@ const { values, positionals } = parseArgs({
     session: { type: "string" },
     project: { type: "string" },
     bot: { type: "string" },
+    mode: { type: "string" },
+    model: { type: "string" },
     chat: { type: "string" },
     thread: { type: "string" },
   },
@@ -52,6 +57,18 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       return { type: verb, sessionId };
     case "resume":
       return { type: "resume-polling", sessionId };
+    case "delegation": {
+      const mode = values.mode as DelegateMode | undefined;
+      if (mode === undefined || !DELEGATE_MODES.includes(mode)) {
+        throw new Error(`--mode must be one of ${DELEGATE_MODES.join(", ")}`);
+      }
+      return {
+        type: "delegation",
+        sessionId,
+        mode,
+        ...(values.model !== undefined && values.model !== "" && { model: values.model }),
+      };
+    }
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...(chatId !== undefined && { chatId }) };
@@ -70,7 +87,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, delegation, delegate-settings or bots`,
       );
   }
 }
@@ -79,6 +96,10 @@ async function main(): Promise<number> {
   const [verb = ""] = positionals;
   if (verb === "bots") {
     print({ ok: true, ...(await listBots(values.project)) });
+    return 0;
+  }
+  if (verb === "delegate-settings") {
+    print({ ok: true, ...(await delegateSettings(values.project, values.bot)) });
     return 0;
   }
   const sessionId = values.session;
