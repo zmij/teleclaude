@@ -1,0 +1,130 @@
+import { connect, type Socket } from "node:net";
+import { encode, NdjsonDecoder } from "./ndjson.js";
+import {
+  type ErrorCode,
+  parseServerMessage,
+  type RequestBody,
+  type SessionEvent,
+  type StatusResult,
+} from "./protocol.js";
+
+/** A request the sidecar refused. */
+export class SidecarError extends Error {
+  override name = "SidecarError";
+
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface Reply {
+  status?: StatusResult;
+}
+
+/** A connection to a sidecar's IPC socket. */
+export class SidecarConnection {
+  readonly #socket: Socket;
+  readonly #pending = new Map<number, { resolve(reply: Reply): void; reject(e: Error): void }>();
+  readonly #eventListeners: ((event: SessionEvent) => void)[] = [];
+  readonly #closeListeners: (() => void)[] = [];
+  #nextId = 1;
+  #closed = false;
+
+  private constructor(socket: Socket) {
+    this.#socket = socket;
+    socket.setEncoding("utf8");
+    const decoder = new NdjsonDecoder();
+    socket.on("data", (chunk: string) => {
+      try {
+        for (const value of decoder.push(chunk)) {
+          this.#dispatch(value);
+        }
+      } catch {
+        socket.destroy();
+      }
+    });
+    socket.on("error", () => {
+      // Surfaced through "close", which always follows.
+    });
+    socket.on("close", () => this.#onClose());
+  }
+
+  /** Connects to a sidecar socket; rejects if nothing is listening there. */
+  static connect(socketPath: string): Promise<SidecarConnection> {
+    return new Promise((resolve, reject) => {
+      const socket = connect(socketPath);
+      socket.once("connect", () => {
+        socket.off("error", reject);
+        resolve(new SidecarConnection(socket));
+      });
+      socket.once("error", reject);
+    });
+  }
+
+  /** Sends a request and resolves with the sidecar's reply, or rejects with a {@link SidecarError}. */
+  request(body: RequestBody): Promise<Reply> {
+    if (this.#closed) {
+      return Promise.reject(new Error("connection to the sidecar is closed"));
+    }
+    const id = this.#nextId++;
+    return new Promise((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject });
+      this.#socket.write(encode({ ...body, id }));
+    });
+  }
+
+  /** Listens for events the sidecar pushes (to a registered bridge). */
+  onEvent(listener: (event: SessionEvent) => void): void {
+    this.#eventListeners.push(listener);
+  }
+
+  /** Listens for the connection closing, from either side. */
+  onClose(listener: () => void): void {
+    this.#closeListeners.push(listener);
+  }
+
+  get closed(): boolean {
+    return this.#closed;
+  }
+
+  close(): void {
+    this.#socket.end();
+  }
+
+  #dispatch(value: unknown): void {
+    const message = parseServerMessage(value);
+    if (message.type === "event") {
+      for (const listener of this.#eventListeners) {
+        listener(message.event);
+      }
+      return;
+    }
+    const pending = this.#pending.get(message.id);
+    if (pending === undefined) {
+      return;
+    }
+    this.#pending.delete(message.id);
+    if (message.ok) {
+      pending.resolve(message.status === undefined ? {} : { status: message.status });
+    } else {
+      pending.reject(new SidecarError(message.error, message.message));
+    }
+  }
+
+  #onClose(): void {
+    if (this.#closed) {
+      return;
+    }
+    this.#closed = true;
+    for (const { reject } of this.#pending.values()) {
+      reject(new Error("connection to the sidecar closed"));
+    }
+    this.#pending.clear();
+    for (const listener of this.#closeListeners) {
+      listener();
+    }
+  }
+}

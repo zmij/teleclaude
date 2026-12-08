@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { LIMITS, ProtocolError, parseRequest, parseServerMessage } from "./protocol.js";
+
+describe("parseRequest", () => {
+  it.each([
+    { id: 1, type: "register", sessionId: "s", label: "project" },
+    { id: 2, type: "attach", sessionId: "s" },
+    { id: 3, type: "detach", sessionId: "s" },
+    { id: 4, type: "status", sessionId: "s" },
+    { id: 5, type: "send", sessionId: "s", text: "hello\nthere" },
+  ])("accepts $type", (request) => {
+    expect(parseRequest(request)).toEqual(request);
+  });
+
+  it("drops fields a request type does not use", () => {
+    expect(parseRequest({ id: 1, type: "attach", sessionId: "s", text: "x" })).toEqual({
+      id: 1,
+      type: "attach",
+      sessionId: "s",
+    });
+  });
+
+  it.each([
+    ["a non-object", "attach", /must be an object/],
+    ["an array", [], /must be an object/],
+    ["a missing id", { type: "attach", sessionId: "s" }, /id must be an integer/],
+    ["a fractional id", { id: 1.5, type: "attach", sessionId: "s" }, /id must be an integer/],
+    ["an unknown type", { id: 1, type: "shutdown", sessionId: "s" }, /unknown request type/],
+    ["a missing session id", { id: 1, type: "attach" }, /sessionId must be/],
+    ["an empty session id", { id: 1, type: "attach", sessionId: "" }, /sessionId must be/],
+    ["a register without label", { id: 1, type: "register", sessionId: "s" }, /label must be/],
+    ["a send without text", { id: 1, type: "send", sessionId: "s" }, /text must be/],
+    [
+      "an oversized text",
+      { id: 1, type: "send", sessionId: "s", text: "x".repeat(LIMITS.text + 1) },
+      /text exceeds/,
+    ],
+  ])("rejects %s", (_name, value, message) => {
+    expect(() => parseRequest(value)).toThrow(ProtocolError);
+    expect(() => parseRequest(value)).toThrow(message);
+  });
+});
+
+describe("parseServerMessage", () => {
+  it("accepts responses and events", () => {
+    const response = { type: "response", id: 1, ok: true };
+    const event = { type: "event", event: { type: "attached" } };
+    expect(parseServerMessage(response)).toEqual(response);
+    expect(parseServerMessage(event)).toEqual(event);
+  });
+
+  it.each([null, 7, { type: "response", id: 1 }, { type: "event" }, { type: "other" }])(
+    "rejects %j",
+    (value) => {
+      expect(() => parseServerMessage(value)).toThrow(ProtocolError);
+    },
+  );
+});
