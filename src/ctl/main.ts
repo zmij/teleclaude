@@ -141,7 +141,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       };
     }
     case "commands": {
-      const project = parseProjectFile(await readStdin(), projectFileName());
+      const project = parseProjectFile(await readStdin(), projectFileName(), values.project);
       return { type: "commands", sessionId, commands: project.commands };
     }
     case "history":

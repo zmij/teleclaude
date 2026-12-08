@@ -24,7 +24,15 @@ export const MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
 const FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
-export function parseProjectFile(text: string, where: string): ProjectSettings {
+/**
+ * Parses a project file. `baseDir` (the project directory) is what relative
+ * command `photo` paths are resolved against.
+ */
+export function parseProjectFile(
+  text: string,
+  where: string,
+  baseDir?: string | undefined,
+): ProjectSettings {
   if (Buffer.byteLength(text) > MAX_PROJECT_FILE_BYTES) {
     throw new ConfigError(`${where} is larger than 64 KiB`);
   }
@@ -51,6 +59,7 @@ export function parseProjectFile(text: string, where: string): ProjectSettings {
       commands = parseCommandEntries(
         (front as { commands?: unknown }).commands,
         `${where} commands`,
+        { baseDir },
       );
     }
     body = body.slice(match[0].length);

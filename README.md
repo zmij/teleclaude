@@ -117,6 +117,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     stale-after: 30m # optional: overrides the top-level stale-after for this bot
     commands: # optional: Telegram commands for the bot's menu (not Claude Code commands)
       start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
+      about: { description: "What this is", response: "Our bot.", photo: ~/pics/banner.png } # with a picture
       hello: { description: "Get a greeting" } # no response: goes to the session
       secret: { description: "Ask privately", ephemeral: true } # in groups: only sender and bot see it
     delegate: # optional: defaults for /teleclaude delegate
@@ -151,6 +152,10 @@ transcribe: # optional: voice transcription (opt-in), see docs/transcription.md
   entry under `projects`, then `default-bot`, then the only bot when just one is configured.
 - `/start` is always in the bot's menu; without a `response` it goes to the session. teleclaude's
   own commands (`help`, `status`, `allow`, `revoke`, `users`, `info`) cannot be redefined.
+- `photo:` adds a picture to a command's answer (jpg, png or webp, up to 10 MB; an absolute path or
+  `~/…`, in the project file also relative to the project). The `response` becomes its caption, or
+  follows it when longer than 1024 characters. The picture is uploaded once and then resent by
+  Telegram's id; if the file goes missing, the bot answers with the text alone.
 - `ephemeral: true` marks a command ephemeral in group menus: Telegram then sends it so only its
   sender and the bot see it, and the answer goes back the same way (see
   [ephemeral messages](docs/messages.md#ephemeral-messages)).

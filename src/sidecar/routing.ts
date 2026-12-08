@@ -162,7 +162,8 @@ interface AddressedCommand extends UserCommand {
 export type Route =
   | { action: "forward"; text: string; command?: UserCommand }
   /** Answered by the sidecar with a configured response. */
-  | { action: "respond"; text: string }
+  /** Answered by the sidecar with a configured response: text, a picture, or both. */
+  | { action: "respond"; text?: string; photo?: string }
   | { action: "command"; command: BotCommand; args: string }
   /**
    * A forwarded message from someone with access, in a private chat: stored and
@@ -185,7 +186,10 @@ export function route(
   message: TgMessage,
   bot: BotIdentity,
   access: Access,
-  responses: ReadonlyMap<string, { response?: string | undefined }> = new Map(),
+  responses: ReadonlyMap<
+    string,
+    { response?: string | undefined; photo?: string | undefined }
+  > = new Map(),
 ): Route {
   const { chat, from } = message;
   if (from === undefined || chat.type === "channel") {
@@ -233,9 +237,13 @@ export function route(
         ? { action: "refuse" }
         : { action: "ignore", reason: "not-allowed" };
     }
-    const response = responses.get(addressed.name)?.response;
-    if (response !== undefined) {
-      return { action: "respond", text: response };
+    const configured = responses.get(addressed.name);
+    if (configured?.response !== undefined || configured?.photo !== undefined) {
+      return {
+        action: "respond",
+        ...(configured.response !== undefined && { text: configured.response }),
+        ...(configured.photo !== undefined && { photo: configured.photo }),
+      };
     }
     return {
       action: "forward",

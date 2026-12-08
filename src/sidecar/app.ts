@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+import path from "node:path";
 import type { BotConfig, CommandConfig } from "../shared/config.js";
 import type {
   SenderAccess,
@@ -158,6 +160,9 @@ export const LATE_DELIVERY_MS = 60_000;
 export function staleNotice(count: number): string {
   return `I was offline; ${count} earlier message${count === 1 ? " is" : "s are"} kept for the session, but not acted on automatically.`;
 }
+
+/** Telegram's limit for a photo caption; a longer response text follows the picture. */
+export const PHOTO_CAPTION_CHARS = 1024;
 
 /** How often the sidecar deletes messages past their retention. */
 export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
@@ -437,6 +442,120 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     await sendText(message.chat.id, text, threadOf(message), "sidecar");
   };
 
+  // Telegram's file ids for configured pictures, by path, size and change
+  // time: each picture is uploaded once, then resent by id.
+  const photoIds = new Map<string, string>();
+
+  /** Sends a configured picture, by its cached file id when there is one. */
+  const sendConfiguredPhoto = async (
+    chatId: number,
+    file: string,
+    key: string,
+    options: {
+      caption?: string | undefined;
+      threadId?: number | undefined;
+      ephemeral?: EphemeralSend | undefined;
+    },
+  ): Promise<number> => {
+    const cached = photoIds.get(key);
+    if (cached !== undefined) {
+      try {
+        return (await telegram.sendPhotoFile(chatId, { fileId: cached }, options)).messageId;
+      } catch (error) {
+        // An old or foreign file id: upload the file again.
+        log(`resending a cached picture failed (${(error as Error).message}); uploading it again`);
+        photoIds.delete(key);
+      }
+    }
+    const sent = await telegram.sendPhotoFile(chatId, { path: file }, options);
+    if (sent.fileId !== undefined) {
+      photoIds.set(key, sent.fileId);
+    }
+    return sent.messageId;
+  };
+
+  /**
+   * A configured response: its text, or its picture with the text as the
+   * caption when that fits (else the text follows). A picture that cannot be
+   * read leaves the text alone, logged; an ephemeral command gets the answer
+   * ephemerally, like text answers.
+   */
+  const answerResponse = async (
+    message: TgMessage,
+    response: { text?: string | undefined; photo?: string | undefined },
+  ): Promise<void> => {
+    const { text, photo } = response;
+    if (photo === undefined) {
+      if (text !== undefined) {
+        await answerIn(message, text);
+      }
+      return;
+    }
+    let key: string;
+    try {
+      const info = await stat(photo);
+      if (!info.isFile()) {
+        throw new Error("not a file");
+      }
+      key = `${photo}:${info.size}:${info.mtimeMs}`;
+    } catch (error) {
+      log(
+        `the picture of a configured response is unavailable (${photo}: ${(error as Error).message}); answering with the text alone`,
+      );
+      if (text !== undefined) {
+        await answerIn(message, text);
+      }
+      return;
+    }
+    const chatId = message.chat.id;
+    const threadId = threadOf(message);
+    const caption = text !== undefined && text.length <= PHOTO_CAPTION_CHARS ? text : undefined;
+    let ephemeral: EphemeralSend | undefined;
+    let ephemeralTo: number | undefined;
+    if (isEphemeral(message) && message.from !== undefined) {
+      const plan = await planEphemeral(chatId, {
+        toUserId: message.from.id,
+        replyToEphemeral: message.ephemeral_message_id,
+      });
+      if ("ephemeral" in plan) {
+        ephemeral = plan.ephemeral;
+        ephemeralTo = message.from.id;
+      } else {
+        log(`answering an ephemeral command publicly: ${plan.fallback}`);
+      }
+    }
+    const describe = `[photo ${path.basename(photo)}]${caption !== undefined ? ` ${caption}` : ""}`;
+    let sent: number;
+    try {
+      sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId, ephemeral });
+    } catch (error) {
+      if (ephemeral === undefined) {
+        log(`sending the picture of a configured response failed: ${(error as Error).message}`);
+        if (text !== undefined) {
+          await sendText(chatId, text, threadId, "sidecar");
+        }
+        return;
+      }
+      log(
+        `Telegram refused an ephemeral picture (${(error as Error).message}); sending it publicly`,
+      );
+      ephemeral = undefined;
+      ephemeralTo = undefined;
+      sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId });
+    }
+    store.recordSent({
+      chatId,
+      threadId,
+      messageIds: [sent],
+      text: describe,
+      by: "sidecar",
+      ...(ephemeralTo !== undefined && { ephemeralTo }),
+    });
+    if (text !== undefined && caption === undefined) {
+      await answerIn(message, text);
+    }
+  };
+
   /**
    * Sets (or clears) the bot's reaction on a message and records it. `auto`
    * reactions are teleclaude's own: failures are logged, never thrown.
@@ -526,7 +645,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return;
     }
     if (decision.action === "respond") {
-      await answerIn(message, decision.text);
+      await answerResponse(message, decision);
       return;
     }
     const recent =
@@ -576,7 +695,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         decision.action === "command"
           ? `command:${decision.command}`
           : decision.action === "respond"
-            ? `respond:${decision.text}`
+            ? `respond:${decision.text ?? ""}:${decision.photo ?? ""}`
             : "refuse";
       backlog.answers.set(key, { message, decision });
     }
