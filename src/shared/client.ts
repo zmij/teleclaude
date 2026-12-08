@@ -2,6 +2,7 @@ import { connect, type Socket } from "node:net";
 import { encode, NdjsonDecoder } from "./ndjson.js";
 import {
   type ContactsResult,
+  type DownloadResult,
   type ErrorCode,
   type HistoryResult,
   type InfoResult,
@@ -27,6 +28,8 @@ export interface Reply {
   status?: StatusResult;
   info?: InfoResult;
   history?: HistoryResult;
+  download?: DownloadResult;
+  sent?: { messageIds: number[] };
   contacts?: ContactsResult;
 }
 
@@ -118,6 +121,8 @@ export class SidecarConnection {
         ...(message.status !== undefined && { status: message.status }),
         ...(message.info !== undefined && { info: message.info }),
         ...(message.history !== undefined && { history: message.history }),
+        ...(message.download !== undefined && { download: message.download }),
+        ...(message.sent !== undefined && { sent: message.sent }),
         ...(message.contacts !== undefined && { contacts: message.contacts }),
       });
     } else {

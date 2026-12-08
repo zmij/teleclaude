@@ -115,4 +115,29 @@ describe("ctl command line", () => {
       message: "--kind must be users, groups or all",
     });
   });
+
+  it("checks download and send-media arguments before reaching the sidecar", () => {
+    expect(run(["download", "--session=s", "--message=5"]).out).toMatchObject({
+      ok: false,
+      message: "--dir is required: the directory to write the file to",
+    });
+    expect(run(["download", "--session=s", "--dir=/tmp"]).out).toMatchObject({
+      ok: false,
+      message: "--message is required",
+    });
+    expect(run(["download", "--session=s", "--message=5", "--dir=/tmp"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["send-media", "--session=s"], "not json").out).toMatchObject({
+      ok: false,
+      message: "send-media reads a JSON object on stdin",
+    });
+    expect(
+      run(
+        ["send-media", "--session=s", "--chat=-100123"],
+        JSON.stringify({ files: [{ path: "/a.png" }] }),
+      ).out,
+    ).toMatchObject({ ok: false, error: "not-running" });
+  });
 });

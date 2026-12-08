@@ -1,6 +1,17 @@
-import { Api, Bot, GrammyError } from "grammy";
+import { createWriteStream } from "node:fs";
+import { rename, rm } from "node:fs/promises";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { Api, Bot, GrammyError, InputFile } from "grammy";
+import type {
+  InputMediaAudio,
+  InputMediaDocument,
+  InputMediaPhoto,
+  InputMediaVideo,
+} from "grammy/types";
 import type { Secret } from "../shared/config.js";
 import type { BotSettings, GroupInfo } from "../shared/protocol.js";
+import { MAX_DOWNLOAD_BYTES, type SendKind } from "./media.js";
 import type { BotIdentity, TgMessage } from "./routing.js";
 
 /** Telegram's limit for one text message, in UTF-16 code units. */
@@ -17,6 +28,21 @@ export type MenuScope =
   | { type: "all_group_chats" }
   | { type: "chat"; chat_id: number };
 
+/** A file to send, already checked by the caller. */
+export interface OutgoingMedia {
+  path: string;
+  kind: SendKind;
+}
+
+export interface SendMediaOptions {
+  /** On the single message, or on the first file of an album. */
+  caption?: string | undefined;
+  threadId?: number | undefined;
+  silent?: boolean | undefined;
+  /** Blur photos, videos and GIFs until tapped. */
+  spoiler?: boolean | undefined;
+}
+
 /** Why polling ended. */
 export type PollingEnd =
   | { kind: "stopped" }
@@ -28,6 +54,14 @@ export type PollingEnd =
 export interface TelegramPort {
   identify(): Promise<BotIdentity>;
   send(chatId: number, text: string, threadId?: number): Promise<void>;
+  /**
+   * Downloads a file by its Telegram file id to `destination` (written
+   * through a temporary name, so a partial download never stays); returns
+   * its size in bytes.
+   */
+  downloadFile(fileId: string, destination: string): Promise<number>;
+  /** Sends files: one as a single message, several as an album. Returns the sent message ids. */
+  sendMedia(chatId: number, files: OutgoingMedia[], options: SendMediaOptions): Promise<number[]>;
   /** Puts an emoji reaction on a message. */
   react(chatId: number, messageId: number, emoji: string): Promise<void>;
   /** Shows "typing…" in a chat for a few seconds. */
@@ -70,6 +104,123 @@ export class Telegram implements TelegramPort {
       throw new Error("Telegram returned no username for the bot");
     }
     return { id: me.id, username: me.username };
+  }
+
+  async downloadFile(fileId: string, destination: string): Promise<number> {
+    const file = await this.#api.getFile(fileId);
+    if (file.file_path === undefined) {
+      throw new Error(
+        "Telegram gave no download path (files over 20 MB cannot be downloaded by bots)",
+      );
+    }
+    if (file.file_size !== undefined && file.file_size > MAX_DOWNLOAD_BYTES) {
+      throw new Error("the file is larger than the 20 MB bots may download");
+    }
+    // The URL holds the token: it never goes into an error or a log line.
+    const response = await fetch(
+      `https://api.telegram.org/file/bot${this.#token.reveal()}/${file.file_path}`,
+    ).catch(() => {
+      throw new Error("could not reach Telegram to download the file");
+    });
+    if (!response.ok || response.body === null) {
+      throw new Error(`Telegram refused the download (HTTP ${response.status})`);
+    }
+    const partial = `${destination}.partial`;
+    let size = 0;
+    const limit = new Transform({
+      transform(chunk: Buffer, _encoding, done) {
+        size += chunk.length;
+        done(size > MAX_DOWNLOAD_BYTES ? new Error("the file is larger than 20 MB") : null, chunk);
+      },
+    });
+    try {
+      await pipeline(
+        Readable.fromWeb(response.body as import("node:stream/web").ReadableStream),
+        limit,
+        createWriteStream(partial, { flags: "wx", mode: 0o600 }),
+      );
+      await rename(partial, destination);
+    } catch (error) {
+      await rm(partial, { force: true });
+      throw error;
+    }
+    return size;
+  }
+
+  async sendMedia(
+    chatId: number,
+    files: OutgoingMedia[],
+    options: SendMediaOptions,
+  ): Promise<number[]> {
+    const send = (threadId: number | undefined) =>
+      files.length === 1
+        ? this.#sendOne(chatId, files[0] as OutgoingMedia, options, threadId).then((id) => [id])
+        : this.#sendAlbum(chatId, files, options, threadId);
+    try {
+      return await send(options.threadId);
+    } catch (error) {
+      if (options.threadId === undefined || !isMissingThread(error)) {
+        throw error;
+      }
+      this.#log(
+        `thread ${options.threadId} in chat ${chatId} is gone; sending to the chat instead`,
+      );
+      return send(undefined);
+    }
+  }
+
+  async #sendOne(
+    chatId: number,
+    file: OutgoingMedia,
+    options: SendMediaOptions,
+    threadId: number | undefined,
+  ): Promise<number> {
+    const input = new InputFile(file.path);
+    const common = {
+      ...(options.caption !== undefined && { caption: options.caption }),
+      ...(threadId !== undefined && { message_thread_id: threadId }),
+      ...(options.silent === true && { disable_notification: true }),
+    };
+    const spoiler = options.spoiler === true ? { has_spoiler: true } : {};
+    switch (file.kind) {
+      case "photo":
+        return (await this.#api.sendPhoto(chatId, input, { ...common, ...spoiler })).message_id;
+      case "video":
+        return (await this.#api.sendVideo(chatId, input, { ...common, ...spoiler })).message_id;
+      case "animation":
+        return (await this.#api.sendAnimation(chatId, input, { ...common, ...spoiler })).message_id;
+      case "audio":
+        return (await this.#api.sendAudio(chatId, input, common)).message_id;
+      case "voice":
+        return (await this.#api.sendVoice(chatId, input, common)).message_id;
+      case "document":
+        return (await this.#api.sendDocument(chatId, input, common)).message_id;
+    }
+  }
+
+  async #sendAlbum(
+    chatId: number,
+    files: OutgoingMedia[],
+    options: SendMediaOptions,
+    threadId: number | undefined,
+  ): Promise<number[]> {
+    const media = files.map((file, index) => {
+      const item = {
+        type: file.kind,
+        media: new InputFile(file.path),
+        ...(index === 0 && options.caption !== undefined && { caption: options.caption }),
+        ...(options.spoiler === true &&
+          (file.kind === "photo" || file.kind === "video") && { has_spoiler: true }),
+      };
+      return item as InputMediaPhoto | InputMediaVideo | InputMediaAudio | InputMediaDocument;
+    });
+    // The caller checked the album's kinds go together (media.albumProblem);
+    // grammY types each allowed combination separately.
+    const sent = await this.#api.sendMediaGroup(chatId, media as InputMediaPhoto[], {
+      ...(threadId !== undefined && { message_thread_id: threadId }),
+      ...(options.silent === true && { disable_notification: true }),
+    });
+    return sent.map((message) => message.message_id);
   }
 
   async react(chatId: number, messageId: number, emoji: string): Promise<void> {

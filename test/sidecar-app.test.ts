@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,7 +9,12 @@ import type { SessionEvent } from "../src/shared/protocol.js";
 import { type Sidecar, startSidecar } from "../src/sidecar/app.js";
 import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
 import { MessageStore } from "../src/sidecar/store.js";
-import type { PollingEnd, TelegramPort } from "../src/sidecar/telegram.js";
+import type {
+  OutgoingMedia,
+  PollingEnd,
+  SendMediaOptions,
+  TelegramPort,
+} from "../src/sidecar/telegram.js";
 
 const OWNER = 1001;
 const FRIEND = 1002;
@@ -34,6 +39,20 @@ class FakeTelegram implements TelegramPort {
 
   async send(chatId: number, text: string, threadId?: number) {
     this.sent.push({ chatId, text, ...(threadId !== undefined && { threadId }) });
+  }
+
+  readonly downloads: { fileId: string; destination: string }[] = [];
+  readonly media: { chatId: number; files: OutgoingMedia[]; options: SendMediaOptions }[] = [];
+
+  async downloadFile(fileId: string, destination: string) {
+    this.downloads.push({ fileId, destination });
+    await writeFile(destination, `contents of ${fileId}`);
+    return 11;
+  }
+
+  async sendMedia(chatId: number, files: OutgoingMedia[], options: SendMediaOptions) {
+    this.media.push({ chatId, files, options });
+    return files.map((_, index) => 500 + index);
   }
 
   async react(chatId: number, messageId: number, emoji: string) {
@@ -342,6 +361,131 @@ describe("sidecar with Telegram, store and sessions", () => {
     ]);
   });
 
+  describe("media", () => {
+    const photoMessage = (): TgMessage => ({
+      ...dm(OWNER, "x"),
+      text: undefined,
+      caption: "what is this?",
+      photo: [
+        { file_id: "PHOTO_ID", file_unique_id: "U1", width: 800, height: 600, file_size: 4096 },
+      ],
+    });
+
+    it("delivers media with a description and downloads it into the session's directory", async () => {
+      const events = await attachedSession("a");
+      const photo = photoMessage();
+      await telegram.receive(photo);
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          type: "message",
+          text: "what is this?",
+          messageId: photo.message_id,
+          media: { kind: "photo", description: "[photo 800×600, 4 KB]", downloadable: true },
+        }),
+      );
+      expect(JSON.stringify(events)).not.toContain("PHOTO_ID");
+
+      const into = path.join(dir, "session-scratch");
+      await mkdir(into);
+      const reply = await request({
+        type: "download",
+        sessionId: "a",
+        messageId: photo.message_id,
+        dir: into,
+      });
+      const written = path.join(into, `telegram-${OWNER}-${photo.message_id}-photo.jpg`);
+      expect(reply.download).toEqual({
+        path: written,
+        size: 11,
+        kind: "photo",
+        mime: "image/jpeg",
+      });
+      expect(await readFile(written, "utf8")).toBe("contents of PHOTO_ID");
+    });
+
+    it("refuses downloads it cannot do", async () => {
+      await attachedSession("a");
+      const photo = photoMessage();
+      await telegram.receive(photo);
+      const download = (body: Partial<{ messageId: number; dir: string; chatId: number }>) =>
+        request({ type: "download", sessionId: "a", messageId: photo.message_id, dir, ...body });
+
+      await expect(download({ dir: path.join(dir, "missing") })).rejects.toThrow(/not a directory/);
+      await expect(download({ dir: "relative" })).rejects.toThrow(/absolute/);
+      await expect(download({ messageId: 99999 })).rejects.toThrow(/no stored media/);
+      await expect(download({ chatId: GROUP })).rejects.toThrow(/only the owner's chat/);
+
+      // A link where the file would go is not followed.
+      await symlink(
+        "/etc/hostname",
+        path.join(dir, `telegram-${OWNER}-${photo.message_id}-photo.jpg`),
+      );
+      await expect(download({})).rejects.toThrow(/symbolic link/);
+
+      await telegram.receive({
+        ...dm(OWNER, "x"),
+        text: undefined,
+        sticker: { file_id: "S", file_unique_id: "S1", emoji: "👍" },
+      });
+      await expect(download({ messageId: nextId - 1 })).rejects.toThrow(/only be described/);
+      await telegram.receive({
+        ...dm(OWNER, "x"),
+        text: undefined,
+        document: { file_id: "BIG", file_unique_id: "B1", file_size: 30 * 1024 * 1024 },
+      });
+      await expect(download({ messageId: nextId - 1 })).rejects.toThrow(/at most 20 MB/);
+      expect(telegram.downloads).toEqual([]);
+    });
+
+    it("sends single files and albums from the session's paths", async () => {
+      await attachedSession("a");
+      const png = path.join(dir, "chart.png");
+      const mp4 = path.join(dir, "clip.mp4");
+      const ogg = path.join(dir, "note.ogg");
+      for (const file of [png, mp4, ogg]) {
+        await writeFile(file, "data");
+      }
+      const one = await request({
+        type: "send-media",
+        sessionId: "a",
+        files: [{ path: png }],
+        caption: "the chart",
+        spoiler: true,
+      });
+      expect(one.sent).toEqual({ messageIds: [500] });
+      expect(telegram.media.at(-1)).toMatchObject({
+        chatId: OWNER,
+        files: [{ path: png, kind: "photo" }],
+        options: { caption: "the chart", spoiler: true },
+      });
+
+      const album = await request({
+        type: "send-media",
+        sessionId: "a",
+        files: [{ path: png }, { path: mp4 }],
+      });
+      expect(album.sent).toEqual({ messageIds: [500, 501] });
+
+      await expect(
+        request({ type: "send-media", sessionId: "a", files: [{ path: png }, { path: ogg }] }),
+      ).rejects.toThrow(/album can mix photos and videos/);
+      await expect(
+        request({
+          type: "send-media",
+          sessionId: "a",
+          files: [{ path: path.join(dir, "nope.png") }],
+        }),
+      ).rejects.toThrow(/not a readable file/);
+      await expect(
+        request({ type: "send-media", sessionId: "a", files: [{ path: "chart.png" }] }),
+      ).rejects.toThrow(/absolute/);
+      await expect(
+        request({ type: "send-media", sessionId: "b", files: [{ path: png }] }),
+      ).rejects.toThrow(/only the attached session/);
+      expect(telegram.media).toHaveLength(2);
+    });
+  });
+
   it("lets the owner grant access by forwarding a message and sending /allow", async () => {
     const stranger = { id: 2001, first_name: "New", username: "newbie" };
     await telegram.receive({
@@ -494,7 +638,8 @@ describe("sidecar with Telegram, store and sessions", () => {
 
   it("forwards the owner's private messages with their chat", async () => {
     const events = await attachedSession("a");
-    await telegram.receive(dm(OWNER, "run the tests"));
+    const message = dm(OWNER, "run the tests");
+    await telegram.receive(message);
 
     await vi.waitFor(() =>
       expect(events.at(-1)).toEqual({
@@ -502,6 +647,7 @@ describe("sidecar with Telegram, store and sessions", () => {
         text: "run the tests",
         chat: { id: OWNER, type: "private" },
         from: { id: OWNER, name: `user${OWNER}` },
+        messageId: message.message_id,
       }),
     );
   });

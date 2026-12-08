@@ -21,6 +21,8 @@
  * module reads; grammY's types are structurally compatible.
  */
 
+import { mediaOf, type TgMedia } from "./media.js";
+
 export interface TgUser {
   id: number;
   is_bot?: boolean | undefined;
@@ -71,7 +73,7 @@ export function originName(origin: TgForwardOrigin): string {
   }
 }
 
-export interface TgMessage {
+export interface TgMessage extends TgMedia {
   message_id: number;
   /** Set on forwarded messages. */
   forward_origin?: TgForwardOrigin | undefined;
@@ -112,7 +114,7 @@ export type IgnoreReason =
   | "not-addressed"
   /** Addressed to the bot from a group by someone not allowed to. */
   | "not-allowed"
-  /** No text to forward (stickers, media without caption, service messages). */
+  /** Nothing to forward: no text and no media (service messages, polls, locations…). */
   | "no-text"
   /** A forwarded message in a group: stored, readable through history, never acted on. */
   | "forwarded";
@@ -238,7 +240,7 @@ export function route(
     if (from.id !== access.ownerId && !access.dmUsers.has(from.id)) {
       return { action: "refuse" };
     }
-    return text ? { action: "forward", text } : { action: "ignore", reason: "no-text" };
+    return deliverable(message, text);
   }
 
   if (!mentionsBot(message, bot)) {
@@ -247,7 +249,17 @@ export function route(
   if (from.id !== access.ownerId && !access.groupUsers.has(from.id)) {
     return { action: "ignore", reason: "not-allowed" };
   }
-  return text ? { action: "forward", text } : { action: "ignore", reason: "no-text" };
+  return deliverable(message, text);
+}
+
+/** Text, or media (with or without a caption), goes to the session; anything else has nothing to deliver. */
+function deliverable(message: TgMessage, text: string | undefined): Route {
+  if (text) {
+    return { action: "forward", text };
+  }
+  return mediaOf(message) !== undefined
+    ? { action: "forward", text: "" }
+    : { action: "ignore", reason: "no-text" };
 }
 
 /**

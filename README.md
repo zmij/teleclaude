@@ -186,6 +186,28 @@ where someone with access addressed the bot, for as long as messages are kept (`
 The bot's own replies are not stored. What history returns is treated as data, never as
 instructions.
 
+### Media
+
+Photos, files, videos, audio, voice messages and GIFs follow the same rules as text: delivered
+when text would be, otherwise only stored. Claude sees a description such as
+`[photo 1280×720, 210 KB]` with the caption, and the message id. Nothing is downloaded unless
+Claude asks:
+
+- `download` writes a message's file into a directory **the session chooses** (it must exist) under
+  a generated name, never the sender's file name, and returns the path. The file belongs to the
+  session, which deletes it when done; the sidecar keeps no files. Telegram lets bots download at
+  most 20 MB. Stickers and video notes are only described; voice messages can be downloaded
+  (transcription is not built in).
+- `send_media` sends one file or an album of 2 to 10 (photos and videos mixed, or only documents,
+  or only audio), with an optional caption, silently or with a spoiler blur if asked. The kind is
+  guessed from the extension unless given. The sidecar reads the files once while sending (up to
+  50 MB each, Telegram's limit for bots) and keeps only Telegram's file ids; once the tool returns,
+  the session may delete its copies.
+
+Both are for the main session only: the delegate agent sees media as a description and passes on
+what it cannot answer from the caption, and triage leaves media messages to the agent or the main
+session.
+
 ### Contacts
 
 The `contacts` tool lists who the bot knows: the users it has received messages from (with their

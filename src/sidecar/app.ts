@@ -5,6 +5,8 @@ import {
   type PollingStopReason,
 } from "../shared/protocol.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
+import { mediaOf, toDescription } from "./media.js";
+import { downloadMedia, sendMedia } from "./media-service.js";
 import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./routing.js";
 import { SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
@@ -173,6 +175,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const name = senderName(from);
     const threadId = threadOf(message);
     const forwarded = store.collectedBefore(chat.id, row);
+    const media = mediaOf(message);
     const delivered = await server.deliverMessage({
       text: decision.text,
       chat: {
@@ -188,6 +191,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
       ...(decision.command !== undefined && { command: decision.command }),
       ...(forwarded > 0 && { forwarded }),
+      messageId: message.message_id,
+      ...(media !== undefined && { media: toDescription(media) }),
     });
     if (delivered) {
       typing.start(chat.id, threadId);
@@ -274,6 +279,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     describe,
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
     history: (query) => store.history({ ...query, limit: MAX_HISTORY_MESSAGES }),
+    media: {
+      download: (request) => downloadMedia(store, telegram, request),
+      send: async (request) => {
+        // Sending is an answer, like a text reply: it ends "typing…".
+        typing.stop(request.chatId);
+        return sendMedia(telegram, request);
+      },
+    },
     onCommandsChange: (project) => {
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
       updateMenus();
