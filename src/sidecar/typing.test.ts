@@ -1,0 +1,75 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TYPING_INTERVAL_MS, TypingIndicator } from "./typing.js";
+
+describe("TypingIndicator", () => {
+  let calls: [number, number | undefined][];
+  let typing: TypingIndicator;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    calls = [];
+    typing = new TypingIndicator(
+      async (chatId, threadId) => {
+        calls.push([chatId, threadId]);
+      },
+      { timeoutMs: 60_000 },
+    );
+  });
+
+  afterEach(() => {
+    typing.stopAll();
+    vi.useRealTimers();
+  });
+
+  it("shows typing at once and keeps it up until stopped", () => {
+    typing.start(1);
+    expect(calls).toEqual([[1, undefined]]);
+    vi.advanceTimersByTime(TYPING_INTERVAL_MS * 3);
+    expect(calls).toHaveLength(4);
+
+    typing.stop(1);
+    vi.advanceTimersByTime(TYPING_INTERVAL_MS * 3);
+    expect(calls).toHaveLength(4);
+    expect(typing.activeChats).toBe(0);
+  });
+
+  it("gives up after the time limit without a reply", () => {
+    typing.start(1);
+    vi.advanceTimersByTime(60_000);
+    const shown = calls.length;
+    vi.advanceTimersByTime(TYPING_INTERVAL_MS * 5);
+    expect(calls).toHaveLength(shown);
+    expect(typing.activeChats).toBe(0);
+  });
+
+  it("keeps threads apart, and stopping a chat stops all its threads", () => {
+    typing.start(1, 10);
+    typing.start(1, 20);
+    typing.start(2);
+    expect(typing.activeChats).toBe(3);
+
+    typing.stop(1, 10);
+    expect(typing.activeChats).toBe(2);
+    typing.stop(1);
+    expect(typing.activeChats).toBe(1);
+  });
+
+  it("restarts the time limit when another message arrives", () => {
+    typing.start(1);
+    vi.advanceTimersByTime(50_000);
+    typing.start(1);
+    vi.advanceTimersByTime(50_000);
+    expect(typing.activeChats).toBe(1);
+  });
+
+  it("does not fail when Telegram refuses the status", async () => {
+    const log: string[] = [];
+    const failing = new TypingIndicator(async () => Promise.reject(new Error("blocked")), {
+      log: (line) => log.push(line),
+    });
+    failing.start(1);
+    await vi.runOnlyPendingTimersAsync();
+    expect(log[0]).toMatch(/showing "typing" in chat 1 failed: blocked/);
+    failing.stopAll();
+  });
+});

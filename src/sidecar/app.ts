@@ -5,6 +5,7 @@ import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./rout
 import { SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
 import type { MenuCommand, PollingEnd, TelegramPort } from "./telegram.js";
+import { TypingIndicator } from "./typing.js";
 
 /**
  * The thread to answer in: set only for topic messages (forum topics and
@@ -71,6 +72,8 @@ export interface SidecarDeps {
   /** Called when the sidecar has been idle long enough to exit. */
   onIdle: () => void;
   log: (line: string) => void;
+  /** How long "typing…" is shown without an answer; defaults to five minutes. */
+  typingTimeoutMs?: number;
 }
 
 export interface Sidecar {
@@ -97,6 +100,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   // The owner's latest forwarded message, so `/allow` can follow a forward.
   let recentForward: { message: TgMessage; at: number } | undefined;
+
+  // "typing…" in a chat from the moment a message goes to the session until
+  // the session answers there, or the time limit passes.
+  const typing = new TypingIndicator((chatId, threadId) => telegram.sendTyping(chatId, threadId), {
+    ...(deps.typingTimeoutMs !== undefined && { timeoutMs: deps.typingTimeoutMs }),
+    log,
+  });
 
   const handle = async (message: TgMessage): Promise<void> => {
     if (
@@ -146,7 +156,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     const name = senderName(from);
     const threadId = threadOf(message);
-    await server.deliverMessage({
+    const delivered = await server.deliverMessage({
       text: decision.text,
       chat: {
         id: chat.id,
@@ -161,6 +171,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
       ...(decision.command !== undefined && { command: decision.command }),
     });
+    if (delivered) {
+      typing.start(chat.id, threadId);
+    }
   };
 
   const onEnd = (end: PollingEnd): void => {
@@ -221,7 +234,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   pruneTimer.unref();
 
   const server = new SidecarServer({
-    messenger: telegram,
+    messenger: {
+      // Any answer to a chat ends its "typing…", in every thread.
+      send: async (chatId, text, threadId) => {
+        typing.stop(chatId);
+        await telegram.send(chatId, text, threadId);
+      },
+    },
     ownerChatId: bot.ownerId,
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
     polling: {
@@ -253,6 +272,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     server,
     async stop() {
       clearInterval(pruneTimer);
+      typing.stopAll();
       await menus;
       await telegram.stopPolling();
       await server.close();

@@ -45,7 +45,8 @@ Run `pnpm check` (typecheck, lint, tests) and `pnpm build` before pushing.
 - Linear history; PRs are **squash-merged**, so the PR title becomes the commit
   subject — make it a valid Conventional Commit.
 - All review conversations must be resolved.
-- CI (typecheck, lint, tests and build on Linux and macOS) must pass.
+- CI (typecheck, lint, tests and build) must pass on Linux. It also runs on macOS, but that job is
+  informational: macOS runners are scarce for open-source projects and can queue or time out.
 
 Merged branches are deleted automatically.
 
