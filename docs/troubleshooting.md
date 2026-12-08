@@ -7,6 +7,8 @@
   It never contains the token or message text.
 - **Status:** `/teleclaude status` in Claude Code, or `/status` to the bot in Telegram.
 - **The bot's settings:** `/teleclaude info`, or `/info` in your private chat.
+- **The plugin's start in each session:** `~/.local/state/teleclaude/plugin-start.log` (see
+  below).
 
 ## Common problems
 
@@ -41,6 +43,24 @@
   before the upgrade.
 - **The config is refused.** The error names the key. The file must be readable by you alone
   (`chmod 600`), and unknown keys are refused, so a typo shows up as an error.
+
+## `/teleclaude` is missing, or says teleclaude could not start
+
+The plugin records every session start as one JSON line in
+`~/.local/state/teleclaude/plugin-start.log` (the last 50 starts): the steps it got through,
+which environment variable _names_ the engine passed (never their values), where it found the
+plugin folder and the session id, the plugin version, and what failed.
+
+- `/teleclaude` is registered first, so it exists even when a later step fails; it then answers
+  with the failure instead of running.
+- The plugin folder normally comes from `CLAUDE_PLUGIN_ROOT`. Without it, the plugin uses the
+  installed copy listed in `~/.claude/plugins/installed_plugins.json`, or the link
+  `~/.local/share/teleclaude/plugin` if a service loads teleclaude from there (`rootFrom` says
+  which).
+- The session id normally comes from `CLAUDE_CODE_SESSION_ID`, else from the engine
+  (`sessionIdFrom`).
+- No line at all for a session start means the plugin's code did not run there (only its skill
+  was loaded); check that the plugin is enabled for that kind of session.
 
 ## Transcription
 
