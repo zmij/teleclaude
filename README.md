@@ -33,9 +33,29 @@ session reachable around the clock, see [Running Claude Code as a service](docs/
 | `/teleclaude disconnect [bot]`          | Detach this session                                            |
 | `/teleclaude status [bot]`              | Show the bot, its polling state and the attached session       |
 | `/teleclaude resume [bot]`              | Resume polling after another program took the bot              |
+| `/teleclaude delegate [bot] [mode]`     | Let triage or an agent handle routine messages (see below)     |
+| `/teleclaude undelegate [bot]`          | Take the bot's messages back                                   |
 | `/teleclaude info [bot]`                | The bot's settings, polling, retention and the groups it knows |
 | `/teleclaude group <id or title> [bot]` | The bot's role and admin rights in a group, and its settings   |
 | `/teleclaude bots`                      | List the configured bots (names only) and the default          |
+
+### Delegating routine messages
+
+While a session works on something else, it can let cheaper helpers handle a bot's routine
+messages: `/teleclaude delegate [bot] [mode]` (or Claude itself, through its `delegate` tool), and
+`/teleclaude undelegate [bot]` to take them back.
+
+| Mode           | Where messages go                                                                          |
+| -------------- | ------------------------------------------------------------------------------------------ |
+| `off`          | the main session (default)                                                                 |
+| `triage`       | a small model answers routine messages itself; the rest go to the main session             |
+| `agent`        | a background agent answers what its instructions allow and escalates the rest              |
+| `agent+triage` | the small model screens first: routine messages to the agent, the rest to the main session |
+
+What the helpers may handle comes from, combined: the bot's `delegate.instructions` file in the
+config, the project's `.claude/teleclaude.md`, and anything the session adds when delegating. The
+agent can only reply, escalate and read bot info; it cannot touch files or run commands. If it
+stops or fails, messages come back to the main session.
 
 Without a bot name the commands use the project's default bot (see below). A session can be
 connected to several bots at once; messages say which bot they came through, and Claude replies
