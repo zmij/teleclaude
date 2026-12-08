@@ -91,16 +91,39 @@ export interface SidecarDeps {
   log: (line: string) => void;
   /** How long "typing…" is shown without an answer; defaults to five minutes. */
   typingTimeoutMs?: number;
-  /** How long an instruction waits for forwarded messages sent with it; defaults to {@link FORWARD_GROUP_MS}. */
-  forwardGroupMs?: number;
+  /** Forward grouping timings (tests shorten them); defaults to {@link FORWARD_GROUPING}. */
+  forwardGrouping?: Partial<ForwardGrouping>;
+  /** The clock, in ms since epoch (tests set it). */
+  now?: () => number;
 }
 
 /**
- * How long a message waits before it is delivered, for forwarded messages
- * sent with it. Telegram sends a comment typed while forwarding first and the
- * forwarded messages right after it, as separate messages.
+ * How forwarded messages are attached to the message they go with.
+ *
+ * Forwarded with a comment, Telegram sends the comment first and then each
+ * forwarded message, as separate updates with consecutive message ids and
+ * the same `date` (whole seconds), some 50-150 ms apart. So a message for the
+ * session waits while such forwards keep coming, and they are attached to
+ * it. Forwards sent first and the instruction typed after them are attached
+ * when they are recent.
  */
-export const FORWARD_GROUP_MS = 1500;
+export interface ForwardGrouping {
+  /** Deliver once no forward of the group arrived for this long. */
+  idleMs: number;
+  /** Deliver after this long at most, however many forwards keep coming. */
+  maxMs: number;
+  /**
+   * Earlier forwards (sent before the instruction) are attached only if they
+   * arrived this recently; older ones stay collected and readable in history.
+   */
+  recentMs: number;
+}
+
+export const FORWARD_GROUPING: ForwardGrouping = {
+  idleMs: 700,
+  maxMs: 5000,
+  recentMs: 2 * 60 * 1000,
+};
 
 /** A message routed to the session, waiting for forwarded messages sent with it. */
 interface Pending {
@@ -108,6 +131,10 @@ interface Pending {
   decision: { text: string; command?: UserCommand | undefined };
   /** Forwarded messages attached to it (Telegram ids, oldest first). */
   forwarded: number[];
+  /** The message id the next forward of the group must have. */
+  nextId: number;
+  /** When it started waiting. */
+  since: number;
   timer: NodeJS.Timeout;
 }
 
@@ -152,7 +179,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       recentForward = { message, at: Date.now() };
     }
     const decision = route(message, identity, store.access(bot.ownerId), commands());
-    const row = store.record(message, decision);
+    const row = store.record(message, decision, now());
+    // Anything but a forward ends a group waiting in this chat: deliver it first.
+    if (decision.action !== "collect") {
+      await flush(chatKey(message));
+    }
     if (decision.action === "ignore" && message.chat.type !== "private") {
       // Entity types only, never text: enough to see why a mention was not recognised.
       const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
@@ -187,8 +218,23 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       } catch (error) {
         log(`reacting to a forwarded message failed: ${(error as Error).message}`);
       }
-      // Sent with a message that is still waiting: attach it.
-      pendingByChat.get(chatKey(message))?.forwarded.push(message.message_id);
+      // Sent with a message that is still waiting (same second, next id): attach
+      // it and wait a little longer. Any other forward ends that group.
+      const key = chatKey(message);
+      const pending = pendingByChat.get(key);
+      if (pending !== undefined) {
+        if (message.date === pending.message.date && message.message_id === pending.nextId) {
+          pending.forwarded.push(message.message_id);
+          pending.nextId++;
+          clearTimeout(pending.timer);
+          pending.timer = setTimeout(
+            () => void flush(key),
+            Math.max(0, Math.min(grouping.idleMs, pending.since + grouping.maxMs - now())),
+          );
+        } else {
+          await flush(key);
+        }
+      }
       return;
     }
     if (decision.action === "refuse") {
@@ -203,17 +249,21 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     // A message in this chat still waiting goes first; this one waits in its place.
     await flush(chatKey(message));
     const key = chatKey(message);
+    const at = now();
     pendingByChat.set(key, {
       message,
       decision,
-      forwarded: store.collectedIds(chat.id, row),
-      timer: setTimeout(() => void flush(key), forwardGroupMs),
+      forwarded: store.collectedIds(chat.id, row, at - grouping.recentMs),
+      nextId: message.message_id + 1,
+      since: at,
+      timer: setTimeout(() => void flush(key), grouping.idleMs),
     });
   };
 
   // Messages for the session wait briefly, per chat (and thread), so that
   // forwarded messages sent with them are attached instead of left behind.
-  const forwardGroupMs = deps.forwardGroupMs ?? FORWARD_GROUP_MS;
+  const grouping: ForwardGrouping = { ...FORWARD_GROUPING, ...deps.forwardGrouping };
+  const now = deps.now ?? Date.now;
   const pendingByChat = new Map<string, Pending>();
   const chatKey = (message: TgMessage): string => `${message.chat.id}:${threadOf(message) ?? ""}`;
 

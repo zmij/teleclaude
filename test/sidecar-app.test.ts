@@ -161,8 +161,10 @@ class FakeTelegram implements TelegramPort {
   }
 }
 
-/** A short forward-grouping window, so tests need not wait the real 1.5 s. */
+/** A short forward-grouping idle gap, so tests need not wait the real 700 ms. */
 const GROUP_WINDOW_MS = 40;
+/** Moves the sidecar's clock forward (for the recent-forwards limit). */
+let clockShift = 0;
 
 let nextId = 1;
 function dm(from: number, text: string): TgMessage {
@@ -234,6 +236,7 @@ describe("sidecar with Telegram, store and sessions", () => {
   };
 
   beforeEach(async () => {
+    clockShift = 0;
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-app-"));
     socketPath = path.join(dir, "bot.sock");
     telegram = new FakeTelegram();
@@ -246,7 +249,8 @@ describe("sidecar with Telegram, store and sessions", () => {
       store,
       socketPath,
       idleTimeoutMs: 60_000,
-      forwardGroupMs: GROUP_WINDOW_MS,
+      forwardGrouping: { idleMs: GROUP_WINDOW_MS, maxMs: GROUP_WINDOW_MS * 10 },
+      now: () => Date.now() + clockShift,
       onIdle: () => {},
       log: () => {},
     });
@@ -410,6 +414,48 @@ describe("sidecar with Telegram, store and sessions", () => {
       await telegram.receive(dm(OWNER, "now this"));
       await vi.waitFor(() => expect(messages(events)).toHaveLength(2));
       expect(messages(events)[1]).toMatchObject({ text: "now this", forwarded: [late.message_id] });
+    });
+
+    it("ends the group at a forward from another second, which stays collected", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(dm(OWNER, "look at this"));
+      const other = { ...forwarded("sent later"), date: 1_700_000_005 };
+      await telegram.receive(other);
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      expect(messages(events)[0]).not.toHaveProperty("forwarded");
+      expect(telegram.reactions.at(-1)).toMatchObject({ messageId: other.message_id });
+    });
+
+    it("attaches several forwards of the same second with consecutive ids", async () => {
+      const events = await attachedSession("a");
+      const comment = dm(OWNER, "apply these comments");
+      await telegram.receive(comment);
+      for (const text of ["one", "two", "three"]) {
+        await telegram.receive(forwarded(text));
+      }
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      expect(messages(events)[0]).toMatchObject({
+        forwarded: [comment.message_id + 1, comment.message_id + 2, comment.message_id + 3],
+      });
+    });
+
+    it("attaches earlier forwards only if they arrived within two minutes", async () => {
+      const events = await attachedSession("a");
+      const stale = forwarded("from long ago");
+      await telegram.receive(stale);
+      clockShift = 3 * 60 * 1000;
+      const fresh = forwarded("just now");
+      await telegram.receive(fresh);
+      clockShift += 60 * 1000;
+      await telegram.receive({ ...dm(OWNER, "what about these?"), date: 1_700_000_100 });
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      expect(messages(events)[0]).toMatchObject({ forwarded: [fresh.message_id] });
+      const old = await request({
+        type: "history",
+        sessionId: "a",
+        range: { kind: "list", ids: [stale.message_id] },
+      });
+      expect(old.history?.messages.map((m) => m.text)).toEqual(["from long ago"]);
     });
 
     it("delivers a waiting instruction first when another one arrives", async () => {

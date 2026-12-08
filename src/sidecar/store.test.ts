@@ -125,20 +125,42 @@ describe("MessageStore", () => {
       expect(store.collectedIds(OWNER, row + 2)).toEqual([]);
     });
 
-    it("includes forwards sent right after the latest instruction, up to the next message", () => {
+    it("includes the forwards sent with the latest instruction: same second, consecutive ids", () => {
+      const date = { date: 1_800_000_000 };
       add("old instruction", "forward");
       add("before", "collect", fwd);
-      add("comment", "forward");
-      add("after 1", "collect", fwd);
-      add("after 2", "collect", fwd);
-      add("chatter", "ignore");
-      add("late", "collect", fwd);
+      add("comment", "forward", date);
+      add("with 1", "collect", { ...fwd, ...date });
+      add("with 2", "collect", { ...fwd, ...date });
+      add("later second", "collect", { ...fwd, date: 1_800_000_001 });
+      add("chatter", "ignore", date);
       expect(texts(query({ kind: "since-instruction" }))).toEqual([
         "before",
         "comment",
-        "after 1",
-        "after 2",
+        "with 1",
+        "with 2",
       ]);
+    });
+
+    it("attaches earlier forwards only when they arrived recently", () => {
+      add("old instruction", "forward");
+      store.record(
+        { ...message(OWNER, "stale"), message_id: 500, ...fwd },
+        { action: "collect" },
+        1_000,
+      );
+      store.record(
+        { ...message(OWNER, "fresh"), message_id: 501, ...fwd },
+        { action: "collect" },
+        200_000,
+      );
+      const row = store.record(
+        { ...message(OWNER, "now"), message_id: 502 },
+        { action: "forward", text: "now" },
+        230_000,
+      );
+      expect(store.collectedIds(OWNER, row, 230_000 - 120_000)).toEqual([501]);
+      expect(store.collectedIds(OWNER, row)).toEqual([500, 501]);
     });
 
     it("selects an exact list of message ids", () => {

@@ -167,9 +167,11 @@ side by side on one machine.
   private chat with the bot (yours, or of someone with DM access) they are stored and marked 👀,
   but not passed on. Your message about them (such as "summarise these" or "apply the comments")
   goes to Claude with the ids of the forwarded messages attached to it, and Claude reads them
-  through history. Attached are the ones forwarded since your previous message, and those sent
-  with it: a comment typed while forwarding reaches the bot first, so the bot waits about 1.5
-  seconds before passing a message on. In groups, forwarded messages are only stored.
+  through history. Attached are the forwards sent with it (a comment typed while forwarding
+  reaches the bot first, followed by the forwards, so the bot waits until they stop coming: about
+  0.7 seconds after the last one, 5 seconds at most), and those you forwarded in the two minutes
+  before it. Older forwards stay readable through history. In groups, forwarded messages are only
+  stored.
 - **The bot's own commands** come from `commands` in the config, plus those of the attached
   session's [project file](#the-project-file), and appear in its menu, `/start` always among them. A command with a `response` is answered by the bot; any other command for the
   bot, from someone with access, goes to the session marked as a Telegram command (never a Claude
