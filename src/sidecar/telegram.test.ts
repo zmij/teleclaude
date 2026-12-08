@@ -2,8 +2,10 @@ import { GrammyError, HttpError } from "grammy";
 import { describe, expect, it } from "vitest";
 import {
   classifyPollingError,
+  customEmojiInfo,
   isMissingThread,
   MAX_MESSAGE_LENGTH,
+  reactionTypes,
   splitMessage,
 } from "./telegram.js";
 
@@ -88,5 +90,32 @@ describe("classifyPollingError", () => {
       message: "Network request for 'getUpdates' failed!",
     });
     expect(classifyPollingError("weird")).toEqual({ kind: "error", message: "weird" });
+  });
+});
+
+describe("reactions", () => {
+  it("maps a stored reaction to Telegram's reaction types", () => {
+    expect(reactionTypes(undefined)).toEqual([]);
+    expect(reactionTypes("👍")).toEqual([{ type: "emoji", emoji: "👍" }]);
+    expect(reactionTypes("custom:5355336107963720210")).toEqual([
+      { type: "custom_emoji", custom_emoji_id: "5355336107963720210" },
+    ]);
+  });
+
+  it("reads what a custom emoji is from its sticker", () => {
+    expect(
+      customEmojiInfo({
+        custom_emoji_id: "1",
+        emoji: "😛",
+        set_name: "CreepyEmoji",
+        is_animated: true,
+        is_video: false,
+      }),
+    ).toEqual({ id: "1", emoji: "😛", setName: "CreepyEmoji", format: "animated" });
+    expect(customEmojiInfo({ custom_emoji_id: "2", is_video: true })).toEqual({
+      id: "2",
+      format: "video",
+    });
+    expect(customEmojiInfo({ emoji: "😛" })).toBeUndefined();
   });
 });

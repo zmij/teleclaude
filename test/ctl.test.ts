@@ -195,6 +195,17 @@ describe("ctl command line", () => {
       ok: false,
       error: "not-running",
     });
+    expect(run(["react", "--session=s", "--message=5", "--custom-emoji=12345"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["react", "--session=s", "--message=5", "--custom-emoji=abc"]).out).toMatchObject({
+      ok: false,
+      message: "--custom-emoji must be a custom emoji id (digits)",
+    });
+    expect(
+      run(["react", "--session=s", "--message=5", "--emoji=👍", "--custom-emoji=1"]).out,
+    ).toMatchObject({ ok: false, message: "give --emoji or --custom-emoji, not both" });
     expect(run(["reactions-subscribe", "--session=s", "--chat=-100123"]).out).toMatchObject({
       ok: false,
       error: "not-running",

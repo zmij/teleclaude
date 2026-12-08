@@ -23,6 +23,7 @@ import {
   type ServerMessage,
   type SessionEvent,
 } from "../shared/protocol.js";
+import { customReaction } from "../shared/reactions.js";
 import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
 
 /** Which stored messages a history or history-count request asks for. */
@@ -106,7 +107,8 @@ export interface SidecarServerOptions {
   contacts?: (kind: ContactsKind, limit: number) => ContactsResult;
   /** The bot's reactions, and which messages' reactions the session hears about. */
   reactions?: {
-    react(chatId: number, messageId: number, emoji: string | undefined): Promise<void>;
+    /** `reaction`: an emoji, a custom emoji as `custom:<id>`, or `undefined` to clear. */
+    react(chatId: number, messageId: number, reaction: string | undefined): Promise<void>;
     subscribe(chatId: number, messageId?: number): void;
     unsubscribe(chatId: number, messageId?: number): number;
   };
@@ -598,7 +600,13 @@ export class SidecarServer {
         }
         if (request.type === "react") {
           try {
-            await reactions.react(chatId, request.messageId, request.emoji);
+            await reactions.react(
+              chatId,
+              request.messageId,
+              request.customEmojiId !== undefined
+                ? customReaction(request.customEmojiId)
+                : request.emoji,
+            );
           } catch (error) {
             this.#respond(connection, id, "react-failed", error as Error);
             return;

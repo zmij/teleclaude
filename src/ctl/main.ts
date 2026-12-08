@@ -4,7 +4,7 @@
 //   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>] [--bot <name>]
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--notify-reactions]  < text
-//   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍]
+//   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍 | --custom-emoji <id>]
 //       (no --emoji clears the bot's reaction)
 //   node ctl.mjs reactions-subscribe|reactions-unsubscribe --session <id> [--bot <name>] [--chat <id>]
 //       [--message <id>]   (no --message: every message in the chat)
@@ -32,6 +32,7 @@ import { historyRange } from "../shared/history.js";
 import { pollSpecFromTool } from "../shared/polls.js";
 import { parseProjectFile } from "../shared/project.js";
 import type { RequestBody } from "../shared/protocol.js";
+import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { delegateSettings, listBots, resolveTarget } from "../shared/sidecar.js";
 import { envStatus, installEnv, uninstallEnv } from "../shared/transcription-env.js";
 
@@ -62,6 +63,7 @@ const { values, positionals } = parseArgs({
     message: { type: "string" },
     dir: { type: "string" },
     emoji: { type: "string" },
+    "custom-emoji": { type: "string" },
     "notify-reactions": { type: "boolean" },
   },
 });
@@ -221,12 +223,26 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         throw new Error("--message is required");
       }
       const chatId = integer("chat", values.chat);
+      const custom = values["custom-emoji"];
+      if (custom !== undefined && custom !== "" && !CUSTOM_EMOJI_ID.test(custom)) {
+        throw new Error("--custom-emoji must be a custom emoji id (digits)");
+      }
+      if (
+        custom !== undefined &&
+        custom !== "" &&
+        values.emoji !== undefined &&
+        values.emoji !== ""
+      ) {
+        throw new Error("give --emoji or --custom-emoji, not both");
+      }
       return {
         type: "react",
         sessionId,
         messageId,
         ...(chatId !== undefined && { chatId }),
         ...(values.emoji !== undefined && values.emoji !== "" && { emoji: values.emoji }),
+        ...(values["custom-emoji"] !== undefined &&
+          values["custom-emoji"] !== "" && { customEmojiId: values["custom-emoji"] }),
       };
     }
     case "reactions-subscribe":

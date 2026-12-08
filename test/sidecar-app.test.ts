@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SidecarConnection } from "../src/shared/client.js";
 import { type BotConfig, Secret } from "../src/shared/config.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
+import type { CustomEmojiInfo } from "../src/shared/reactions.js";
 import { type Sidecar, startSidecar } from "../src/sidecar/app.js";
 import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
 import { MessageStore } from "../src/sidecar/store.js";
@@ -70,6 +71,22 @@ class FakeTelegram implements TelegramPort {
       throw new Error("Bad Request: REACTION_INVALID");
     }
     this.reactions.push({ chatId, messageId, emoji });
+  }
+
+  /** What describeCustomEmoji answers, per id; ids missing here are unknown to Telegram. */
+  customEmoji = new Map<string, CustomEmojiInfo>();
+  customEmojiLookups: string[][] = [];
+  failCustomEmoji = false;
+
+  async describeCustomEmoji(ids: readonly string[]) {
+    this.customEmojiLookups.push([...ids]);
+    if (this.failCustomEmoji) {
+      throw new Error("Bad Request: lookup failed");
+    }
+    return ids.flatMap((id) => {
+      const info = this.customEmoji.get(id);
+      return info === undefined ? [] : [info];
+    });
   }
 
   async sendTyping(chatId: number, threadId?: number) {
@@ -1268,6 +1285,102 @@ describe("sidecar with Telegram, store and sessions", () => {
       await react([], ["🔥"]);
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(events.filter((e) => e.type === "reaction")).toHaveLength(1);
+    });
+
+    it("looks up custom emoji once and describes them in events and history", async () => {
+      const events = await attachedSession("a");
+      const sent = await request({ type: "send", sessionId: "a", text: "like it?", chatId: OWNER });
+      const message = sent.sent?.messageIds[0] as number;
+      await request({
+        type: "reactions-subscribe",
+        sessionId: "a",
+        chatId: OWNER,
+        messageId: message,
+      });
+      telegram.customEmoji.set("5355336107963720210", {
+        id: "5355336107963720210",
+        emoji: "😛",
+        setName: "CreepyEmoji",
+        format: "animated",
+      });
+      const custom = (id: string, user: number) =>
+        telegram.reaction({
+          kind: "change",
+          chatId: OWNER,
+          messageId: message,
+          user: { id: user, name: `user${user}` },
+          old: [],
+          new: [{ type: "custom_emoji", custom_emoji_id: id }],
+          date: 1_700_000_200,
+        });
+      // Two reactions with the same id at once: one lookup.
+      await Promise.all([
+        custom("5355336107963720210", OWNER),
+        custom("5355336107963720210", FRIEND),
+      ]);
+      expect(telegram.customEmojiLookups).toEqual([["5355336107963720210"]]);
+      await vi.waitFor(() =>
+        expect(
+          events.filter((e) => e.type === "reaction").map((e) => e.type === "reaction" && e.new),
+        ).toEqual([["😛 (custom, CreepyEmoji)"], ["😛 (custom, CreepyEmoji)"]]),
+      );
+      // Known now: no lookup for the next one.
+      await custom("5355336107963720210", PEN_PAL);
+      expect(telegram.customEmojiLookups).toHaveLength(1);
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        range: { kind: "list", ids: [message] },
+      });
+      expect(history.history?.messages[0]?.reactions?.[0]).toMatchObject({
+        reaction: "😛 (custom, CreepyEmoji)",
+        count: 3,
+      });
+
+      // A failed lookup leaves the bare id.
+      telegram.failCustomEmoji = true;
+      await custom("777", OWNER);
+      await vi.waitFor(() =>
+        expect(events.filter((e) => e.type === "reaction").at(-1)).toMatchObject({
+          new: ["custom:777"],
+        }),
+      );
+    });
+
+    it("reacts with a custom emoji, and says plainly when Telegram refuses it", async () => {
+      const events = await attachedSession("a");
+      const instruction = dm(OWNER, "nice");
+      await telegram.receive(instruction);
+      await vi.waitFor(() => expect(delivered(events)).toHaveLength(1));
+      await request({
+        type: "react",
+        sessionId: "a",
+        chatId: OWNER,
+        messageId: instruction.message_id,
+        customEmojiId: "5355336107963720210",
+      });
+      expect(telegram.reactions.at(-1)).toEqual({
+        chatId: OWNER,
+        messageId: instruction.message_id,
+        emoji: "custom:5355336107963720210",
+      });
+      // The session chose it: answering keeps it.
+      await request({ type: "send", sessionId: "a", text: "thanks", chatId: OWNER });
+      expect(telegram.reactions.at(-1)?.emoji).toBe("custom:5355336107963720210");
+
+      telegram.failReactions = true;
+      await expect(
+        request({
+          type: "react",
+          sessionId: "a",
+          chatId: OWNER,
+          messageId: instruction.message_id,
+          customEmojiId: "42",
+        }),
+      ).rejects.toThrow(/Telegram refused this custom emoji here/);
+      await expect(
+        request({ type: "react", sessionId: "a", messageId: 1, customEmojiId: "x1" }),
+      ).rejects.toThrow(/customEmojiId must be a custom emoji id/);
     });
 
     it("subscribes at send time with notifyReactions, and to a whole chat", async () => {

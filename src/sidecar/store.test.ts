@@ -378,6 +378,56 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 50)).toBeUndefined();
   });
 
+  it("caches what custom emoji are and describes them in history", () => {
+    expect(store.customEmoji(["1"]).size).toBe(0);
+    store.saveCustomEmoji([{ id: "1", emoji: "😛", setName: "CreepyEmoji", format: "animated" }]);
+    store.saveCustomEmoji([{ id: "2", format: "static" }]);
+    expect(store.customEmoji(["1", "2", "3"])).toEqual(
+      new Map([
+        ["1", { id: "1", emoji: "😛", setName: "CreepyEmoji", format: "animated" }],
+        ["2", { id: "2", format: "static" }],
+      ]),
+    );
+    expect(store.describeReaction("custom:1")).toBe("😛 (custom, CreepyEmoji)");
+    expect(store.describeReaction("custom:2")).toBe("? (custom)");
+    expect(store.describeReaction("custom:3")).toBe("custom:3");
+    expect(store.describeReaction("👍")).toBe("👍");
+
+    store.record(message(OWNER, "a"), { action: "forward", text: "a" });
+    store.setBotReaction(OWNER, 7, "custom:1", false);
+    store.recordReaction({
+      chatId: OWNER,
+      messageId: 7,
+      user: { id: OWNER, name: "Ada" },
+      old: [],
+      new: ["custom:1", "custom:3"],
+      at: 1000,
+    });
+    const [shown] = store.history({
+      chatId: OWNER,
+      range: { kind: "last", count: 1 },
+      limit: 1,
+    }).messages;
+    expect(shown?.botReaction).toBe("😛 (custom, CreepyEmoji)");
+    expect(shown?.reactions?.map((r) => r.reaction)).toEqual([
+      "😛 (custom, CreepyEmoji)",
+      "custom:3",
+    ]);
+  });
+
+  it("upgrades a schema 6 store by adding the custom emoji cache", async () => {
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE custom_emoji; PRAGMA user_version = 6;");
+    db.close();
+    store = MessageStore.open(file);
+    store.saveCustomEmoji([{ id: "9", emoji: "🔥", format: "video" }]);
+    expect(store.customEmoji(["9"]).get("9")?.emoji).toBe("🔥");
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
+    check.close();
+  });
+
   it("upgrades a schema 4 store, taking stored forwards as read", async () => {
     store.record(
       {
@@ -404,7 +454,7 @@ describe("MessageStore", () => {
     );
     expect(store.unreadCount(OWNER)).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
     check.close();
   });
 
@@ -444,7 +494,7 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
     check.close();
     store = MessageStore.open(file);
   });
@@ -657,7 +707,7 @@ describe("MessageStore", () => {
         ["answer", null, "sidecar"],
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
       check.close();
     });
   });

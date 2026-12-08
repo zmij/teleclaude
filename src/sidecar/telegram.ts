@@ -8,10 +8,11 @@ import type {
   InputMediaDocument,
   InputMediaPhoto,
   InputMediaVideo,
+  ReactionType,
 } from "grammy/types";
 import type { Secret } from "../shared/config.js";
 import type { BotSettings, GroupInfo } from "../shared/protocol.js";
-import type { TgReactionType } from "../shared/reactions.js";
+import { type CustomEmojiInfo, customEmojiIdOf, type TgReactionType } from "../shared/reactions.js";
 import { MAX_DOWNLOAD_BYTES, type SendKind } from "./media.js";
 import type { BotIdentity, TgMessage } from "./routing.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "./tg-poll.js";
@@ -91,8 +92,13 @@ export interface TelegramPort {
   downloadFile(fileId: string, destination: string): Promise<number>;
   /** Sends files: one as a single message, several as an album. Returns the sent message ids. */
   sendMedia(chatId: number, files: OutgoingMedia[], options: SendMediaOptions): Promise<number[]>;
-  /** Sets the bot's reaction on a message to one emoji, or clears it (`undefined`). */
-  react(chatId: number, messageId: number, emoji: string | undefined): Promise<void>;
+  /**
+   * Sets the bot's reaction on a message: one emoji, or a custom emoji as
+   * `custom:<id>`; `undefined` clears it.
+   */
+  react(chatId: number, messageId: number, reaction: string | undefined): Promise<void>;
+  /** What custom emoji are: the plain emoji each stands for, its set and format. */
+  describeCustomEmoji(ids: readonly string[]): Promise<CustomEmojiInfo[]>;
   /** Shows "typing…" in a chat for a few seconds. */
   sendTyping(chatId: number, threadId?: number): Promise<void>;
   /** Sends a poll; returns its message id and the poll as Telegram created it. */
@@ -262,14 +268,31 @@ export class Telegram implements TelegramPort {
     return sent.map((message) => message.message_id);
   }
 
-  async react(chatId: number, messageId: number, emoji: string | undefined): Promise<void> {
+  async react(chatId: number, messageId: number, reaction: string | undefined): Promise<void> {
     // grammY types the emoji as a union of the ones Telegram allows; callers
     // check it against that list (see shared/reactions.ts).
     await this.#api.setMessageReaction(
       chatId,
       messageId,
-      emoji === undefined ? [] : [{ type: "emoji", emoji: emoji as "👀" }],
+      // Emoji are checked against Telegram's list by callers; grammY types them
+      // as a union of those.
+      reactionTypes(reaction) as ReactionType[],
     );
+  }
+
+  async describeCustomEmoji(ids: readonly string[]): Promise<CustomEmojiInfo[]> {
+    const result: CustomEmojiInfo[] = [];
+    // Telegram describes at most 200 custom emoji per call.
+    for (let start = 0; start < ids.length; start += 200) {
+      const stickers = await this.#api.getCustomEmojiStickers(ids.slice(start, start + 200));
+      for (const sticker of stickers) {
+        const info = customEmojiInfo(sticker);
+        if (info !== undefined) {
+          result.push(info);
+        }
+      }
+    }
+    return result;
   }
 
   async sendTyping(chatId: number, threadId?: number): Promise<void> {
@@ -517,4 +540,34 @@ export function splitMessage(text: string, max = MAX_MESSAGE_LENGTH): string[] {
     parts.push(rest);
   }
   return parts;
+}
+
+/** The Bot API reaction list for a stored reaction text (an emoji, or `custom:<id>`); empty clears. */
+export function reactionTypes(reaction: string | undefined): TgReactionType[] {
+  if (reaction === undefined) {
+    return [];
+  }
+  const customId = customEmojiIdOf(reaction);
+  return customId !== undefined
+    ? [{ type: "custom_emoji", custom_emoji_id: customId }]
+    : [{ type: "emoji", emoji: reaction }];
+}
+
+/** What a custom emoji is, from the sticker `getCustomEmojiStickers` returns for it. */
+export function customEmojiInfo(sticker: {
+  custom_emoji_id?: string | undefined;
+  emoji?: string | undefined;
+  set_name?: string | undefined;
+  is_animated?: boolean | undefined;
+  is_video?: boolean | undefined;
+}): CustomEmojiInfo | undefined {
+  if (sticker.custom_emoji_id === undefined) {
+    return undefined;
+  }
+  return {
+    id: sticker.custom_emoji_id,
+    ...(sticker.emoji !== undefined && { emoji: sticker.emoji }),
+    ...(sticker.set_name !== undefined && { setName: sticker.set_name }),
+    format: sticker.is_video ? "video" : sticker.is_animated ? "animated" : "static",
+  };
 }
