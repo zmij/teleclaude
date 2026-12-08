@@ -7,8 +7,9 @@ import { SidecarConnection } from "../src/shared/client.js";
 import { type BotConfig, Secret, type TranscribeConfig } from "../src/shared/config.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import type { CustomEmojiInfo } from "../src/shared/reactions.js";
-import { type Sidecar, startSidecar } from "../src/sidecar/app.js";
+import { type Sidecar, STALE_SETTLE_MS, staleNotice, startSidecar } from "../src/sidecar/app.js";
 import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
+import { NO_SESSION_REPLY } from "../src/sidecar/server.js";
 import { MessageStore } from "../src/sidecar/store.js";
 import type {
   EphemeralSend,
@@ -266,6 +267,8 @@ describe("sidecar with Telegram, store and sessions", () => {
     token: new Secret("1:fake"),
     ownerId: OWNER,
     retentionMs: 7 * 24 * 60 * 60 * 1000,
+    // Test messages carry a fixed 2023 date: off, except in the backlog tests.
+    staleAfterMs: 0,
     commands: new Map([
       [
         "start",
@@ -1517,9 +1520,109 @@ describe("sidecar with Telegram, store and sessions", () => {
     });
   });
 
+  describe("messages that arrive late (a backlog kept while the bot was offline)", () => {
+    const SETTLE_MS = 50;
+    const now = () => Math.floor(Date.now() / 1000);
+    const sentAgo = (message: TgMessage, seconds: number): TgMessage => ({
+      ...message,
+      date: now() - seconds,
+    });
+    const command = (from: number, text: string): TgMessage => ({
+      ...dm(from, text),
+      entities: [{ type: "bot_command", offset: 0, length: text.length }],
+    });
+
+    beforeEach(async () => {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, staleAfterMs: 10 * 60 * 1000 },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        staleSettleMs: SETTLE_MS,
+        onIdle: () => {},
+        log: () => {},
+      });
+    });
+
+    it("keeps a burst of old messages and sends one summary instead of each", async () => {
+      expect(STALE_SETTLE_MS).toBeGreaterThan(SETTLE_MS);
+      const events = await attachedSession("a");
+      const old = [3, 2, 1].map((hours) => sentAgo(dm(OWNER, `deploy ${hours}`), hours * 3600));
+      for (const message of old) {
+        await telegram.receive(message);
+      }
+      await vi.waitFor(() => expect(events.some((event) => event.type === "backlog")).toBe(true));
+      expect(events.filter((event) => event.type === "message")).toEqual([]);
+      expect(events.filter((event) => event.type === "backlog")).toEqual([
+        {
+          type: "backlog",
+          chat: { id: OWNER, type: "private" },
+          count: 3,
+          oldest: (old[0]?.date ?? 0) * 1000,
+          newest: (old[2]?.date ?? 0) * 1000,
+          ids: old.map((message) => message.message_id),
+        },
+      ]);
+      expect(telegram.sent.at(-1)).toMatchObject({ chatId: OWNER, text: staleNotice(3) });
+      // Not acted on: no "seen" reaction, no typing.
+      expect(telegram.reactions).toEqual([]);
+      expect(telegram.typing).toEqual([]);
+
+      // History shows them as late, in the order they were sent.
+      const reply = await request({
+        type: "history",
+        sessionId: "a",
+        range: { kind: "last", count: 10 },
+      });
+      const late = reply.history?.messages.filter((message) => message.stale === true) ?? [];
+      expect(late.map((message) => message.text)).toEqual(["deploy 3", "deploy 2", "deploy 1"]);
+    });
+
+    it("delivers recent messages, with their age when they took over a minute", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(sentAgo(dm(OWNER, "two minutes ago"), 120));
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({ type: "message", text: "two minutes ago" }),
+      );
+      const age = (events.at(-1) as { age?: number }).age ?? 0;
+      expect(age).toBeGreaterThanOrEqual(119);
+      expect(age).toBeLessThan(130);
+
+      await telegram.receive(sentAgo(dm(OWNER, "just now"), 0));
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ text: "just now" }));
+      expect(events.at(-1)).not.toHaveProperty("age");
+    });
+
+    it("answers a backlog of its own commands once, with the newest", async () => {
+      await attachedSession("a");
+      const before = telegram.sent.length;
+      for (const hours of [3, 2, 1]) {
+        await telegram.receive(sentAgo(command(OWNER, "/status"), hours * 3600));
+      }
+      await vi.waitFor(() => expect(telegram.sent.length).toBeGreaterThan(before));
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_MS * 3));
+      expect(telegram.sent.slice(before).filter((sent) => sent.chatId === OWNER)).toHaveLength(1);
+    });
+
+    it("tells the chat once when no session is attached", async () => {
+      const before = telegram.sent.length;
+      for (const hours of [2, 1]) {
+        await telegram.receive(sentAgo(dm(OWNER, `old ${hours}`), hours * 3600));
+      }
+      await vi.waitFor(() => expect(telegram.sent.length).toBeGreaterThan(before));
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_MS * 3));
+      expect(telegram.sent.slice(before)).toEqual([
+        expect.objectContaining({ chatId: OWNER, text: NO_SESSION_REPLY }),
+      ]);
+    });
+  });
+
   it("forwards the owner's private messages with their chat", async () => {
     const events = await attachedSession("a");
-    const message = dm(OWNER, "run the tests");
+    // Sent just now: delivered without an age.
+    const message = { ...dm(OWNER, "run the tests"), date: Math.floor(Date.now() / 1000) };
     await telegram.receive(message);
 
     await vi.waitFor(() =>

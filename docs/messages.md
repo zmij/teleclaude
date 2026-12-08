@@ -25,6 +25,25 @@ Messages reach the session between turns, never in the middle of one.
   chat, for at most five minutes. The bot also puts 👀 on the message and turns it into 👌 once
   Claude answers (see [Reactions](reactions.md)).
 
+## Messages that arrive late
+
+Telegram keeps a bot's updates for up to 24 hours while nothing is polling, so when a sidecar
+starts after a while offline it can receive a backlog: requests sent hours ago. Acting on them as
+if they were new would be wrong (a queued "deploy now" from the afternoon would run at night), so:
+
+- A message older than `stale-after` (default 10 minutes; `0` or `off` turns this off) when it
+  arrives is stored but not delivered. It gets no 👀 and no "typing…".
+- Once a chat's backlog has been quiet for a moment, the session gets one summary instead: how many
+  messages, sent between which times, and their ids to read with history. The chat is told: "I was
+  offline; N earlier messages are kept for the session, but not acted on automatically." Without
+  an attached session, the chat gets one "no session attached" notice instead.
+- The bot's own commands (`/status`, `/help`, configured responses) are still answered, once each,
+  for the newest.
+- A message that took over a minute to arrive but is not stale is delivered as usual, marked with
+  its age ("sent 4 min ago").
+- History shows late messages marked "arrived late, not acted on", and lists messages in the order
+  they were sent, so a backlog sits where it belongs among the rest.
+
 ## Forwarded messages: an unread inbox
 
 Forwarded messages are someone else's words: they are never instructions and never commands,

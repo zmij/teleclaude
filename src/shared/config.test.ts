@@ -158,6 +158,37 @@ telegram:
   });
 });
 
+describe("stale-after", () => {
+  const MINUTE = 60 * 1000;
+  const config = (top: string, bot = "") =>
+    parseConfig(`${top}
+telegram:
+  a:
+    api-key: "${TOKEN_A}"
+    owner-id: 1
+  b:
+    api-key: "${TOKEN_B}"
+    owner-id: 1
+${bot}`);
+
+  it("defaults to ten minutes", () => {
+    expect(parseConfig(twoBots).bots.get("alpha_bot")?.staleAfterMs).toBe(10 * MINUTE);
+  });
+
+  it("reads minutes (not months), overridden per bot, and turns off with 0 or off", () => {
+    const parsed = config("stale-after: 30m", "    stale-after: off");
+    expect(parsed.bots.get("a")?.staleAfterMs).toBe(30 * MINUTE);
+    expect(parsed.bots.get("b")?.staleAfterMs).toBe(0);
+    expect(config("stale-after: 0").bots.get("a")?.staleAfterMs).toBe(0);
+    expect(config("stale-after: 1h").bots.get("a")?.staleAfterMs).toBe(60 * MINUTE);
+  });
+
+  it("rejects anything else", () => {
+    expect(() => config("stale-after: 1w")).toThrow(/stale-after must be a duration/);
+    expect(() => config("stale-after: never")).toThrow(/stale-after must be a duration/);
+  });
+});
+
 describe("delegate", () => {
   const withDelegate = (body: string) =>
     `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    delegate:\n${body}`;

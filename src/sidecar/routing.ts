@@ -170,6 +170,11 @@ export type Route =
    * the session reads them through history when an instruction refers to them.
    */
   | { action: "collect" }
+  /**
+   * Set by the sidecar, never by route(): a message that would have been
+   * delivered but arrived too late (a backlog), so it is stored only.
+   */
+  | { action: "stale" }
   | { action: "refuse" }
   | { action: "ignore"; reason: IgnoreReason };
 

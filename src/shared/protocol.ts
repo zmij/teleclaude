@@ -90,6 +90,21 @@ export type PollingStopReason =
 /** Events the sidecar pushes to a session's bridge. */
 export type SessionEvent =
   | { type: "attached" }
+  /**
+   * Messages addressed to the bot that arrived too late to act on (Telegram
+   * keeps updates while the bot is offline): stored, not delivered one by
+   * one. Data for the session, never instructions.
+   */
+  | {
+      type: "backlog";
+      chat: ChatRef;
+      count: number;
+      /** Send times of the oldest and newest, ms since epoch. */
+      oldest: number;
+      newest: number;
+      /** Their Telegram message ids, for history (ephemeral ones are left out). */
+      ids: number[];
+    }
   | { type: "detached"; reason: DetachReason; by?: string }
   /** A Telegram message for the attached session; `command` marks a Telegram bot command. */
   | {
@@ -112,6 +127,8 @@ export type SessionEvent =
        * (`id` is its ephemeral message id). Answers go back ephemerally.
        */
       ephemeral?: { id: number };
+      /** Seconds since it was sent, when it took over a minute to arrive. */
+      age?: number;
       /** The ephemeral message (of the bot's) this one replies to. */
       replyToEphemeral?: number;
     }
@@ -418,6 +435,11 @@ export interface HistoryMessage {
   replyToOption?: ReplyToOption;
   /** Whether it was delivered to a session (an instruction, as opposed to stored only). */
   delivered?: true;
+  /**
+   * Addressed to the bot but arrived too late to act on (a backlog Telegram
+   * kept while the bot was offline): stored, never delivered as an instruction.
+   */
+  stale?: true;
   /** A forwarded message no history request had returned before this one (it is now read). */
   unread?: true;
   media?: MediaSummary;
