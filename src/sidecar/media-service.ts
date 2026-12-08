@@ -13,7 +13,7 @@ import {
   type SendKind,
 } from "./media.js";
 import type { MessageStore } from "./store.js";
-import type { OutgoingMedia, TelegramPort } from "./telegram.js";
+import type { EphemeralSend, OutgoingMedia, TelegramPort } from "./telegram.js";
 
 /**
  * Downloads and sends for the attached session. The session owns the files
@@ -27,6 +27,10 @@ export async function downloadMedia(
   telegram: Pick<TelegramPort, "downloadFile">,
   request: DownloadRequest & { chatId: number },
 ): Promise<DownloadResult> {
+  if (request.messageId === 0) {
+    // Ephemeral messages all have message id 0: there is no telling them apart here.
+    throw new Error("the media of an ephemeral message cannot be downloaded");
+  }
   const media = store.mediaFor(request.chatId, request.messageId);
   if (media === undefined) {
     throw new Error(`message ${request.messageId} in chat ${request.chatId} has no stored media`);
@@ -67,6 +71,7 @@ export async function downloadMedia(
 export async function sendMedia(
   telegram: Pick<TelegramPort, "sendMedia">,
   request: SendMediaRequest & { chatId: number },
+  ephemeral?: EphemeralSend,
 ): Promise<number[]> {
   const files: OutgoingMedia[] = [];
   for (const file of request.files) {
@@ -101,5 +106,6 @@ export async function sendMedia(
     threadId: request.threadId,
     silent: request.silent,
     spoiler: request.spoiler,
+    ...(ephemeral !== undefined && { ephemeral }),
   });
 }

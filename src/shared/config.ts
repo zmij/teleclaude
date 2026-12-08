@@ -159,6 +159,11 @@ export interface CommandConfig {
   description: string;
   /** If set, the sidecar answers with this text; otherwise the command goes to the session. */
   response?: string;
+  /**
+   * Marked ephemeral in group menus: Telegram then sends the command so only
+   * its sender and the bot see it, and the answer goes back the same way.
+   */
+  ephemeral?: boolean;
 }
 
 /** Telegram allows lowercase letters, digits and underscores, up to 32 characters. */
@@ -394,7 +399,7 @@ export function parseCommandEntries(value: unknown, where: string): Map<string, 
       throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
     }
     const map = spec === null ? {} : expectMap(spec, at);
-    rejectUnknownKeys(map, ["description", "response"], at);
+    rejectUnknownKeys(map, ["description", "response", "ephemeral"], at);
     const description =
       map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : undefined);
     if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
@@ -406,9 +411,13 @@ export function parseCommandEntries(value: unknown, where: string): Map<string, 
     ) {
       throw new ConfigError(`${at}.response must be a non-empty text`);
     }
+    if (map.ephemeral !== undefined && typeof map.ephemeral !== "boolean") {
+      throw new ConfigError(`${at}.ephemeral must be true or false`);
+    }
     commands.set(name, {
       description: description.trim(),
       ...(typeof map.response === "string" && { response: map.response }),
+      ...(map.ephemeral === true && { ephemeral: true }),
     });
   }
   return commands;

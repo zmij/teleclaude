@@ -75,7 +75,15 @@ export function originName(origin: TgForwardOrigin): string {
 }
 
 export interface TgMessage extends TgMedia {
+  /** 0 for ephemeral messages, which have an `ephemeral_message_id` instead. */
   message_id: number;
+  /**
+   * Set on ephemeral messages (Bot API 10.2): seen only by the sender and the
+   * receiver. It may be reused once the message is deleted or expires.
+   */
+  ephemeral_message_id?: number | undefined;
+  /** For ephemeral messages: who received it (the bot, for one sent to it). */
+  receiver_user?: TgUser | undefined;
   /** Set on forwarded messages. */
   forward_origin?: TgForwardOrigin | undefined;
   /** The message this one replies to. */
@@ -196,11 +204,14 @@ export function route(
 
   const candidate = addressedCommand(message, bot);
   // In a group, a bare /name is ours only if we know the command: Telegram
-  // adds @bot only when several bots could take it.
+  // adds @bot only when several bots could take it. An ephemeral message to
+  // the bot is addressed to it whatever it says.
+  const toBot = isEphemeralToBot(message, bot);
   const addressed =
     candidate !== undefined &&
     (chat.type === "private" ||
       candidate.explicit ||
+      toBot ||
       Object.hasOwn(BOT_COMMANDS, candidate.name) ||
       responses.has(candidate.name))
       ? candidate
@@ -247,7 +258,7 @@ export function route(
     return deliverable(message, text);
   }
 
-  if (!mentionsBot(message, bot) && !repliesToBot(message, bot)) {
+  if (!toBot && !mentionsBot(message, bot) && !repliesToBot(message, bot)) {
     return { action: "ignore", reason: "not-addressed" };
   }
   if (from.id !== access.ownerId && !access.groupUsers.has(from.id)) {
@@ -301,6 +312,16 @@ export function addressedCommand(
     return undefined;
   }
   return { name, args: text.slice(first.length).trim(), explicit: target !== undefined };
+}
+
+/** Whether a message is ephemeral (seen only by its sender and its receiver). */
+export function isEphemeral(message: TgMessage): boolean {
+  return message.ephemeral_message_id !== undefined && message.message_id === 0;
+}
+
+/** Whether a message is an ephemeral one sent to this bot (only the sender and the bot see it). */
+export function isEphemeralToBot(message: TgMessage, bot: BotIdentity): boolean {
+  return isEphemeral(message) && message.receiver_user?.id === bot.id;
 }
 
 /**

@@ -437,6 +437,103 @@ describe("MessageStore", () => {
     expect(shown.messages[0]?.media).toMatchObject({ transcription: "ok", transcript: "привет" });
   });
 
+  describe("ephemeral messages", () => {
+    const BOT = { id: 900, is_bot: true, first_name: "Bot" };
+    const ephemeral = (text: string, ephemeralId: number): TgMessage => ({
+      ...message(GROUP, text),
+      message_id: 0,
+      ephemeral_message_id: ephemeralId,
+      receiver_user: BOT,
+    });
+
+    it("keeps them apart by ephemeral id, never by their message id 0", () => {
+      store.record(ephemeral("/status", 111), { action: "command", command: "status", args: "" });
+      store.record(ephemeral("hello bot", 222), { action: "forward", text: "hello bot" }, 5_000);
+      store.recordSent({
+        chatId: GROUP,
+        messageIds: [333],
+        text: "only for Ada",
+        by: "session s",
+        ephemeralTo: OWNER,
+      });
+      store.recordSent({ chatId: GROUP, messageIds: [44], text: "for everyone", by: "session s" });
+
+      const page = store.history({ chatId: GROUP, range: { kind: "last", count: 10 }, limit: 10 });
+      expect(page.messages).toEqual([
+        expect.objectContaining({
+          id: 0,
+          text: "/status",
+          ephemeral: { id: 111, receiverId: 900 },
+        }),
+        expect.objectContaining({
+          id: 0,
+          text: "hello bot",
+          delivered: true,
+          ephemeral: { id: 222, receiverId: 900 },
+        }),
+        expect.objectContaining({
+          id: 0,
+          text: "only for Ada",
+          fromBot: "session s",
+          ephemeral: { id: 333, receiverId: OWNER },
+        }),
+        expect.objectContaining({ id: 44, text: "for everyone" }),
+      ]);
+      expect(page.messages[3]).not.toHaveProperty("ephemeral");
+      expect(store.ephemeralReceivedAt(GROUP, 222)).toBe(5_000);
+      // The bot's own ephemeral message is not one it received.
+      expect(store.ephemeralReceivedAt(GROUP, 333)).toBeUndefined();
+      expect(store.ephemeralReceivedAt(GROUP, 999)).toBeUndefined();
+    });
+
+    it("does not take a reply to an ephemeral message as a reply to message 0", () => {
+      store.record(
+        { ...ephemeral("answer", 555), reply_to_message: ephemeral("question", 444) },
+        { action: "forward", text: "answer" },
+      );
+      const page = store.history({ chatId: GROUP, range: { kind: "last", count: 1 }, limit: 1 });
+      expect(page.messages[0]).not.toHaveProperty("replyTo");
+    });
+
+    it("counts an ephemeral instruction as an instruction", () => {
+      store.record(message(GROUP, "earlier"), { action: "forward", text: "earlier" });
+      store.record(ephemeral("latest", 666), { action: "forward", text: "latest" });
+      const page = store.history({
+        chatId: GROUP,
+        range: { kind: "since-instruction" },
+        limit: 10,
+      });
+      expect(page.messages.map((m) => m.text)).toEqual(["latest"]);
+    });
+  });
+
+  it("upgrades a schema 9 store by adding the ephemeral columns", async () => {
+    store.record(message(GROUP, "before"), { action: "ignore", reason: "not-addressed" });
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec(
+      "ALTER TABLE messages DROP COLUMN ephemeral_id; ALTER TABLE messages DROP COLUMN receiver_id; PRAGMA user_version = 9;",
+    );
+    db.close();
+
+    store = MessageStore.open(file);
+    store.recordSent({
+      chatId: GROUP,
+      messageIds: [12],
+      text: "psst",
+      by: "sidecar",
+      ephemeralTo: OWNER,
+    });
+    const page = store.history({ chatId: GROUP, range: { kind: "last", count: 5 }, limit: 5 });
+    expect(page.messages.map((m) => [m.text, m.ephemeral])).toEqual([
+      ["before", undefined],
+      ["psst", { id: 12, receiverId: OWNER }],
+    ]);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    check.close();
+  });
+
   it("upgrades a schema 8 store by adding the replied poll option", async () => {
     store.record(message(GROUP, "before"), { action: "ignore", reason: "not-addressed" });
     store.close();
@@ -458,7 +555,7 @@ describe("MessageStore", () => {
       expect.objectContaining({ persistentId: "opt-b", messageId: 20, text: "about this option" }),
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
     check.close();
   });
 
@@ -481,7 +578,7 @@ describe("MessageStore", () => {
     store.saveTranscript(OWNER, 60, { ok: true, text: "kept" });
     expect(store.mediaFor(OWNER, 60)?.transcript).toEqual({ ok: true, text: "kept" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
     check.close();
   });
 
@@ -494,7 +591,7 @@ describe("MessageStore", () => {
     store.saveCustomEmoji([{ id: "9", emoji: "🔥", format: "video" }]);
     expect(store.customEmoji(["9"]).get("9")?.emoji).toBe("🔥");
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
     check.close();
   });
 
@@ -524,7 +621,7 @@ describe("MessageStore", () => {
     );
     expect(store.unreadCount(OWNER)).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
     check.close();
   });
 
@@ -564,7 +661,7 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
     check.close();
     store = MessageStore.open(file);
   });
@@ -790,7 +887,7 @@ describe("MessageStore", () => {
         ["answer", null, "sidecar"],
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
       check.close();
     });
   });

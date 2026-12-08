@@ -16,7 +16,14 @@ import type {
 import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
-import { type Access, originName, type Route, senderName, type TgMessage } from "./routing.js";
+import {
+  type Access,
+  isEphemeral,
+  originName,
+  type Route,
+  senderName,
+  type TgMessage,
+} from "./routing.js";
 
 /**
  * Per-bot state in one SQLite database per bot identity:
@@ -36,7 +43,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 /** Schema 4: the media table. */
 const MEDIA_SCHEMA = `
@@ -217,6 +224,8 @@ interface HistoryRow extends MediaRow {
   sent_by: string | null;
   bot_reaction: string | null;
   chat_id: number;
+  ephemeral_id: number | null;
+  receiver_id: number | null;
 }
 
 function toHistoryMessage(row: HistoryRow): HistoryMessage {
@@ -238,6 +247,12 @@ function toHistoryMessage(row: HistoryRow): HistoryMessage {
     ...(row.kind !== null && { media: toDescription(toMediaInfo(row)) }),
     ...(row.sent_by !== null && { fromBot: row.sent_by }),
     ...(row.bot_reaction !== null && { botReaction: row.bot_reaction }),
+    ...(row.ephemeral_id !== null && {
+      ephemeral: {
+        id: row.ephemeral_id,
+        ...(row.receiver_id !== null && { receiverId: row.receiver_id }),
+      },
+    }),
   };
 }
 
@@ -251,6 +266,8 @@ export interface SentMessage {
   text: string;
   /** Who sent it: `session <label>`, or `sidecar`. */
   by: string;
+  /** Set when sent ephemerally: `messageIds` are then ephemeral ids, seen only by this user. */
+  ephemeralTo?: number | undefined;
 }
 
 /** A change of one person's reaction, as Telegram reports it. */
@@ -300,8 +317,9 @@ export class MessageStore {
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
-                            thread_id, forward_from, reply_to, reply_to_option)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            thread_id, forward_from, reply_to, reply_to_option,
+                            ephemeral_id, receiver_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.#insertMedia = db.prepare(
       `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
@@ -388,6 +406,15 @@ export class MessageStore {
       // 8 → 9: the poll option a message replies to (its persistent id).
       db.exec("ALTER TABLE messages ADD COLUMN reply_to_option TEXT");
     }
+    if (!messageColumns.some((column) => column.name === "ephemeral_id")) {
+      // 9 → 10: ephemeral messages (Bot API 10.2) have message_id 0, so they
+      // are told apart by their ephemeral id; receiver_id is who sees them
+      // besides the sender (the bot for incoming ones, the user for the bot's).
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN ephemeral_id INTEGER;
+        ALTER TABLE messages ADD COLUMN receiver_id INTEGER;
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -410,8 +437,13 @@ export class MessageStore {
       route.action === "ignore" ? route.reason : null,
       message.is_topic_message ? (message.message_thread_id ?? null) : null,
       message.forward_origin !== undefined ? originName(message.forward_origin) : null,
-      message.reply_to_message?.message_id ?? null,
+      // A reply to an ephemeral message has no message id to point at (it is 0).
+      message.reply_to_message !== undefined && !isEphemeral(message.reply_to_message)
+        ? message.reply_to_message.message_id
+        : null,
       message.reply_to_message !== undefined ? (message.reply_to_poll_option_id ?? null) : null,
+      isEphemeral(message) ? (message.ephemeral_message_id ?? null) : null,
+      isEphemeral(message) ? (message.receiver_user?.id ?? null) : null,
     );
     const row = Number(result.lastInsertRowid);
     const media = mediaOf(message);
@@ -442,6 +474,17 @@ export class MessageStore {
       )
       .get(chatId, messageId) as MediaRow | undefined;
     return row === undefined || row.kind === null ? undefined : toMediaInfo(row);
+  }
+
+  /** When the sidecar received an ephemeral message in a chat (ms since epoch), if it did. */
+  ephemeralReceivedAt(chatId: number, ephemeralId: number): number | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT received_at FROM messages WHERE chat_id = ? AND ephemeral_id = ?
+         AND action != 'sent' ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId, ephemeralId) as { received_at: number } | undefined;
+    return row?.received_at;
   }
 
   /** The thread a stored message was in, if any. */
@@ -484,6 +527,7 @@ export class MessageStore {
    * audit trail and history. They are never unread and never instructions.
    */
   recordSent(sent: SentMessage, at = Date.now()): void {
+    const ephemeral = sent.ephemeralTo !== undefined;
     for (const messageId of sent.messageIds) {
       this.#insert.run(
         at,
@@ -491,7 +535,7 @@ export class MessageStore {
         sent.chatId,
         "sent",
         null,
-        messageId,
+        ephemeral ? 0 : messageId,
         null,
         null,
         "Bot",
@@ -501,6 +545,9 @@ export class MessageStore {
         sent.threadId ?? null,
         null,
         null,
+        null,
+        ephemeral ? messageId : null,
+        sent.ephemeralTo ?? null,
       );
       this.#db
         .prepare("UPDATE messages SET sent_by = ? WHERE id = last_insert_rowid()")
@@ -761,7 +808,7 @@ export class MessageStore {
       .prepare(
         `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
                 action, forward_from, reply_to, reply_to_option, read_at, sent_by, bot_reaction,
-                chat_id,
+                chat_id, ephemeral_id, receiver_id,
                 ${MEDIA_COLUMNS}
          FROM messages LEFT JOIN media ON media.message_row = messages.id
          WHERE ${where} ORDER BY id DESC LIMIT ?`,
@@ -769,14 +816,15 @@ export class MessageStore {
       .all(...params, limit + 1) as unknown as HistoryRow[];
     const truncated = rows.length > limit;
     const messages = rows.slice(0, limit).reverse().map(toHistoryMessage);
+    // Ephemeral messages (id 0) take no reactions.
     const reactions = this.reactionsOn(
       query.chatId,
-      messages.map((message) => message.id),
+      messages.filter((message) => message.ephemeral === undefined).map((message) => message.id),
     );
     const describe = (text: string): string =>
       describeReaction(text, (id) => this.customEmoji([id]).get(id));
     for (const message of messages) {
-      const summary = reactions.get(message.id);
+      const summary = message.ephemeral === undefined ? reactions.get(message.id) : undefined;
       if (summary !== undefined && summary.length > 0) {
         message.reactions = summary.map((entry) => ({
           ...entry,

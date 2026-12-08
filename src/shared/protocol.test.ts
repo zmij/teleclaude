@@ -68,6 +68,48 @@ describe("parseRequest", () => {
   });
 });
 
+describe("ephemeral sends", () => {
+  it("takes a user to send to, and the ephemeral message a reply answers", () => {
+    expect(
+      parseRequest({
+        id: 1,
+        type: "send",
+        sessionId: "s",
+        text: "hi",
+        chatId: -100,
+        toUserId: 7,
+        replyToEphemeral: 42,
+      }),
+    ).toEqual({
+      id: 1,
+      type: "send",
+      sessionId: "s",
+      text: "hi",
+      chatId: -100,
+      toUserId: 7,
+      replyToEphemeral: 42,
+    });
+    expect(
+      parseRequest({
+        id: 2,
+        type: "send-media",
+        sessionId: "s",
+        files: [{ path: "/f.png" }],
+        toUserId: 7,
+      }),
+    ).toMatchObject({ toUserId: 7 });
+  });
+
+  it("refuses a reply target without the user, and a non-user id", () => {
+    expect(() =>
+      parseRequest({ id: 1, type: "send", sessionId: "s", text: "hi", replyToEphemeral: 42 }),
+    ).toThrow(/replyToEphemeral needs toUserId/);
+    expect(() =>
+      parseRequest({ id: 1, type: "send", sessionId: "s", text: "hi", toUserId: -100 }),
+    ).toThrow(/toUserId must be a user id/);
+  });
+});
+
 describe("transcribe requests", () => {
   it("needs a message id and takes an optional chat and retry", () => {
     expect(parseRequest({ id: 1, type: "transcribe", sessionId: "s", messageId: 7 })).toEqual({
