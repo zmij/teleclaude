@@ -100,6 +100,50 @@ describe("route: groups", () => {
   });
 });
 
+describe("route: bot commands", () => {
+  const command = (message: TgMessage, text: string): TgMessage => ({
+    ...message,
+    text,
+    entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]?.length ?? 0 }],
+  });
+
+  it("recognises /status from anyone with access, in private chats and groups", () => {
+    const status = { action: "command", command: "status" };
+    expect(route(command(dm(OWNER), "/status"), bot, access)).toEqual(status);
+    expect(route(command(dm(PEN_PAL), "/status"), bot, access)).toEqual(status);
+    expect(route(command(dm(FRIEND), "/status"), bot, access)).toEqual(status);
+    expect(route(command(group(FRIEND, ""), "/status"), bot, access)).toEqual(status);
+    expect(route(command(group(PEN_PAL, ""), "/status@Test_Bot"), bot, access)).toEqual(status);
+  });
+
+  it("refuses strangers in private and ignores them in groups", () => {
+    expect(route(command(dm(STRANGER), "/status"), bot, access)).toEqual({ action: "refuse" });
+    expect(route(command(group(STRANGER, ""), "/status"), bot, access)).toEqual({
+      action: "ignore",
+      reason: "not-allowed",
+    });
+  });
+
+  it("does not treat other bots' or unknown commands as sidecar commands", () => {
+    expect(route(command(group(OWNER, ""), "/status@other_bot"), bot, access)).toEqual({
+      action: "ignore",
+      reason: "not-addressed",
+    });
+    expect(route(command(dm(OWNER), "/deploy now"), bot, access)).toEqual({
+      action: "forward",
+      text: "/deploy now",
+    });
+  });
+
+  it("only counts a command at the start of the message", () => {
+    const late: TgMessage = {
+      ...dm(OWNER, "please /status"),
+      entities: [{ type: "bot_command", offset: 7, length: 7 }],
+    };
+    expect(route(late, bot, access)).toEqual({ action: "forward", text: "please /status" });
+  });
+});
+
 describe("mentionsBot", () => {
   it("matches @username case-insensitively anywhere in the text", () => {
     const message = group(OWNER, "hey @TEST_BOT, ping", [

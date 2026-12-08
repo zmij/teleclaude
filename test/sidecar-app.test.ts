@@ -22,6 +22,7 @@ class FakeTelegram implements TelegramPort {
   readonly sent: { chatId: number; text: string; threadId?: number }[] = [];
   polling = false;
   starts = 0;
+  commands: { command: string; description: string }[] = [];
   #onMessage: ((message: TgMessage) => Promise<void>) | undefined;
   #onEnd: ((end: PollingEnd) => void) | undefined;
 
@@ -42,6 +43,10 @@ class FakeTelegram implements TelegramPort {
 
   async stopPolling() {
     this.polling = false;
+  }
+
+  async setCommands(commands: { command: string; description: string }[]) {
+    this.commands = commands;
   }
 
   receive(message: TgMessage) {
@@ -142,8 +147,65 @@ describe("sidecar with Telegram, store and sessions", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("starts polling", () => {
+  it("starts polling and publishes its commands", () => {
     expect(telegram.polling).toBe(true);
+    expect(telegram.commands.map((c) => c.command)).toEqual(["status"]);
+  });
+
+  describe("/status", () => {
+    const command = (message: TgMessage, text: string): TgMessage => ({
+      ...message,
+      text,
+      entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]?.length ?? 0 }],
+    });
+
+    it("tells the owner in a private chat that no session is connected", async () => {
+      await telegram.receive(command(dm(OWNER, ""), "/status"));
+      expect(telegram.sent.at(-1)).toEqual({
+        chatId: OWNER,
+        text: "No Claude session is connected.",
+      });
+    });
+
+    it("answers users with group access in the group, naming the connected session", async () => {
+      const events = await attachedSession("project-a");
+      await telegram.receive(command(inGroup(FRIEND, "", false), "/status@test_bot"));
+
+      expect(telegram.sent.at(-1)).toEqual({
+        chatId: GROUP,
+        text: "Connected to Claude session: project-a",
+      });
+      expect(events).toEqual([{ type: "attached" }]); // never forwarded to the session
+    });
+
+    it("answers users with only DM access, in their private chat", async () => {
+      await telegram.receive(command(dm(PEN_PAL, ""), "/status"));
+      expect(telegram.sent.at(-1)?.chatId).toBe(PEN_PAL);
+    });
+
+    it("answers in the thread the command came from", async () => {
+      await telegram.receive({
+        ...command(dm(OWNER, ""), "/status"),
+        message_thread_id: 9,
+        is_topic_message: true,
+      });
+      expect(telegram.sent.at(-1)).toMatchObject({ chatId: OWNER, threadId: 9 });
+    });
+
+    it("refuses strangers privately and ignores them in groups", async () => {
+      await telegram.receive(command(dm(STRANGER, ""), "/status"));
+      expect(telegram.sent.at(-1)).toEqual({ chatId: STRANGER, text: REFUSAL });
+
+      const before = telegram.sent.length;
+      await telegram.receive(command(inGroup(STRANGER, "", false), "/status"));
+      expect(telegram.sent).toHaveLength(before);
+    });
+
+    it("ignores the command when it names another bot", async () => {
+      const before = telegram.sent.length;
+      await telegram.receive(command(inGroup(OWNER, "", false), "/status@other_bot"));
+      expect(telegram.sent).toHaveLength(before);
+    });
   });
 
   it("forwards the owner's private messages with their chat", async () => {

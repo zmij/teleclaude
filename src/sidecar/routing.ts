@@ -6,6 +6,10 @@
  * - Groups: only messages that mention the bot, from the owner or a user
  *   granted group access, go to the session; everything else is stored only.
  *
+ * - Bot commands (`/status`, or `/status@bot` in groups) from the owner or any
+ *   user with DM or group access are answered by the sidecar itself, in
+ *   private chats and groups alike, and never reach the session.
+ *
  * Access grants live in the message store and are managed by the owner.
  *
  * The Telegram shapes below are the subset of the Bot API's `Message` this
@@ -73,8 +77,16 @@ export type IgnoreReason =
   /** No text to forward (stickers, media without caption, service messages). */
   | "no-text";
 
+/** Commands the sidecar answers itself. */
+export const BOT_COMMANDS = {
+  status: "Show whether a Claude session is connected",
+} as const;
+
+export type BotCommand = keyof typeof BOT_COMMANDS;
+
 export type Route =
   | { action: "forward"; text: string }
+  | { action: "command"; command: BotCommand }
   | { action: "refuse" }
   | { action: "ignore"; reason: IgnoreReason };
 
@@ -91,6 +103,18 @@ export function route(message: TgMessage, bot: BotIdentity, access: Access): Rou
   }
   const text = message.text ?? message.caption;
 
+  const command = botCommand(message, bot);
+  if (command !== undefined) {
+    const allowed =
+      from.id === access.ownerId || access.dmUsers.has(from.id) || access.groupUsers.has(from.id);
+    if (allowed) {
+      return { action: "command", command };
+    }
+    return chat.type === "private"
+      ? { action: "refuse" }
+      : { action: "ignore", reason: "not-allowed" };
+  }
+
   if (chat.type === "private") {
     if (from.id !== access.ownerId && !access.dmUsers.has(from.id)) {
       return { action: "refuse" };
@@ -105,6 +129,24 @@ export function route(message: TgMessage, bot: BotIdentity, access: Access): Rou
     return { action: "ignore", reason: "not-allowed" };
   }
   return text ? { action: "forward", text } : { action: "ignore", reason: "no-text" };
+}
+
+/**
+ * The sidecar command a message starts with: `/name`, or `/name@bot` naming
+ * this bot. Commands addressed to another bot, and unknown commands, are not
+ * sidecar commands.
+ */
+export function botCommand(message: TgMessage, bot: BotIdentity): BotCommand | undefined {
+  const text = message.text;
+  const first = message.entities?.find((entity) => entity.offset === 0);
+  if (text === undefined || first?.type !== "bot_command") {
+    return undefined;
+  }
+  const [name = "", target] = text.slice(1, first.length).toLowerCase().split("@");
+  if (target !== undefined && target !== bot.username.toLowerCase()) {
+    return undefined;
+  }
+  return Object.hasOwn(BOT_COMMANDS, name) ? (name as BotCommand) : undefined;
 }
 
 /** Whether the message mentions the bot by @username or as a text mention. */

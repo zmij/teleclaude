@@ -109,6 +109,11 @@ export class SidecarServer {
     }
   }
 
+  /** Label of the attached session, if any. */
+  get attachedLabel(): string | undefined {
+    return this.#attachments.attached?.label;
+  }
+
   /** Number of registered sessions. */
   get sessions(): number {
     return this.#attachments.size;

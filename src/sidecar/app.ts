@@ -1,6 +1,13 @@
 import type { BotConfig } from "../shared/config.js";
 import type { PollingStopReason } from "../shared/protocol.js";
-import { REFUSAL, route, senderName, type TgMessage } from "./routing.js";
+import {
+  BOT_COMMANDS,
+  type BotCommand,
+  REFUSAL,
+  route,
+  senderName,
+  type TgMessage,
+} from "./routing.js";
 import { SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
 import type { PollingEnd, TelegramPort } from "./telegram.js";
@@ -49,6 +56,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         `ignored a ${message.chat.type} message (${decision.reason}); entities: [${entities.join(", ")}]`,
       );
     }
+    if (decision.action === "command") {
+      await telegram.send(message.chat.id, answerCommand(decision.command), threadOf(message));
+      return;
+    }
     if (decision.action === "refuse") {
       log(`refused a private message from user ${message.from?.id}`);
       await telegram.send(message.chat.id, REFUSAL, threadOf(message));
@@ -89,6 +100,17 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     });
   };
 
+  const answerCommand = (command: BotCommand): string => {
+    switch (command) {
+      case "status": {
+        const label = server.attachedLabel;
+        return label === undefined
+          ? "No Claude session is connected."
+          : `Connected to Claude session: ${label}`;
+      }
+    }
+  };
+
   const startPolling = (): void => telegram.startPolling(handle, onEnd);
 
   const server = new SidecarServer({
@@ -111,6 +133,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   });
 
   await server.listen(deps.socketPath);
+  try {
+    await telegram.setCommands(
+      Object.entries(BOT_COMMANDS).map(([command, description]) => ({ command, description })),
+    );
+  } catch (error) {
+    log(`publishing the bot's commands failed: ${(error as Error).message}`);
+  }
   startPolling();
 
   return {
