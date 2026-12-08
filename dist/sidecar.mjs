@@ -23050,7 +23050,13 @@ function parseRequest(value) {
   switch (type) {
     case "register":
       return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
-    case "attach":
+    case "attach": {
+      const ifUnattached = record.ifUnattached;
+      if (ifUnattached !== void 0 && typeof ifUnattached !== "boolean") {
+        throw new ProtocolError("ifUnattached must be a boolean");
+      }
+      return { id, type, sessionId, ...ifUnattached === true && { ifUnattached } };
+    }
     case "detach":
     case "status":
     case "resume-polling":
@@ -24356,13 +24362,21 @@ var Attachments = class {
     return this.#byConnection.has(connection) ? this.#remove(connection) : [];
   }
   /** Attaches a session, atomically detaching whichever session was attached. */
-  attach(sessionId) {
+  attach(sessionId, options = {}) {
     const connection = this.#bySession.get(sessionId);
     if (connection === void 0) {
       return { ok: false, error: "not-registered", effects: [] };
     }
     if (this.#attached === connection) {
       return { ok: true, effects: [] };
+    }
+    if (options.ifUnattached === true && this.#attached !== void 0) {
+      return {
+        ok: false,
+        error: "taken",
+        effects: [],
+        attachedLabel: this.#label(this.#attached)
+      };
     }
     const label = this.#label(connection);
     const effects = [];
@@ -24372,7 +24386,10 @@ var Attachments = class {
     this.#attached = connection;
     effects.push(
       { kind: "session", connection, event: { type: "attached" } },
-      { kind: "owner", text: `Attached to ${label}.` }
+      {
+        kind: "owner",
+        text: options.ifUnattached === true ? `Attached to ${label} (reconnected).` : `Attached to ${label}.`
+      }
     );
     return { ok: true, effects };
   }
@@ -24605,8 +24622,19 @@ var SidecarServer = class {
         return;
       }
       case "attach": {
-        const result = this.#attachments.attach(sessionId);
+        const result = this.#attachments.attach(sessionId, {
+          ...request.ifUnattached === true && { ifUnattached: true }
+        });
         if (!result.ok) {
+          if (result.error === "taken") {
+            this.#respond(
+              connection,
+              id,
+              "taken",
+              `${result.attachedLabel ?? "another session"} is attached to this bot`
+            );
+            return;
+          }
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }

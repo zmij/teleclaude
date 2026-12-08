@@ -10,9 +10,14 @@
 
 ## Common problems
 
-- **"No sidecar is running" or messages stop arriving.** The session is not attached: a sidecar
-  restart or a plugin reload detaches sessions. Run `/teleclaude connect`. A sidecar with no
-  sessions exits after 15 minutes and starts again on the next connect.
+- **"No sidecar is running" or messages stop arriving.** The session is not attached. After a
+  sidecar restart a session that was attached attaches again by itself ("reconnected to … after a
+  sidecar restart", and the bot says "Attached to … (reconnected)."), unless another session
+  attached in the meantime. A plugin reload, a disconnect or a take-over still leaves the session
+  detached: run `/teleclaude connect`. A sidecar with no sessions exits after 15 minutes and starts
+  again on the next connect.
+- **`/teleclaude resume` says the session isn't attached.** Polling is back, but messages go
+  nowhere until you run `/teleclaude connect`.
 - **"Polling stopped" (conflict).** Another program polls the same bot token (another machine, a
   webhook, a second tool). The sidecar stops instead of fighting over the bot and tells the attached
   session. Stop the other program, then `/teleclaude resume`.
