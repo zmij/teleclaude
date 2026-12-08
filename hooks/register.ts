@@ -1100,6 +1100,7 @@ export const register: Register = (on, options) => {
       if (typeof input.thread_id === "number") {
         args.push(`--thread=${input.thread_id}`);
       }
+      toLatest = isLatestChat(bot, input.chat_id, input.thread_id);
     } else if (lastChat !== undefined && (bot === undefined || bot === lastChat.bot)) {
       bot = lastChat.bot;
       toLatest = true;
@@ -1382,6 +1383,7 @@ export const register: Register = (on, options) => {
       if (typeof input.thread_id === "number") {
         args.push(`--thread=${input.thread_id}`);
       }
+      toLatest = isLatestChat(bot, input.chat_id, input.thread_id);
     } else if (lastChat !== undefined && (bot === undefined || bot === lastChat.bot)) {
       bot = lastChat.bot;
       toLatest = true;
@@ -2307,6 +2309,21 @@ async function ctl(
   } catch (error) {
     return { ok: false, error: "failed", message: (error as Error).message };
   }
+}
+
+/**
+ * Whether an explicit chat (and thread) is where the latest Telegram message
+ * came from, through the same bot: an answer to it, like a send without chat_id.
+ */
+function isLatestChat(bot: string | undefined, chatId: number, threadId: unknown): boolean {
+  if (lastChat === undefined || chatId !== lastChat.chatId) {
+    return false;
+  }
+  if (bot !== undefined && bot !== lastChat.bot) {
+    return false;
+  }
+  const thread = typeof threadId === "number" ? threadId : undefined;
+  return thread === lastChat.threadId;
 }
 
 /**
