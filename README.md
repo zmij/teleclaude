@@ -1,0 +1,121 @@
+# teleclaude
+
+Talk to a running Claude Code session from Telegram.
+
+teleclaude is a Claude Code plugin with a small sidecar process per Telegram bot. You attach
+one Claude Code session to your bot; messages you send the bot are delivered to that session
+(after its current turn finishes), and the session can reply to you through the bot. Any
+number of sessions can run; only one is attached to a given bot at a time, and attaching
+another session takes over from the previous one.
+
+> **Status:** under development; the design is tracked in
+> [issue #2](https://github.com/zmij/teleclaude/issues/2).
+
+## Quick start
+
+```sh
+git clone https://github.com/zmij/teleclaude.git ~/src/teleclaude
+cd ~/src/teleclaude && corepack enable && pnpm install && pnpm build
+claude plugin marketplace add ~/src/teleclaude
+claude plugin install teleclaude@teleclaude
+```
+
+Configure your bot (below), start a Claude Code session, and run `/teleclaude connect`. To keep a
+session reachable around the clock, see [Running Claude Code as a service](docs/running-as-a-service.md).
+
+| Command                  | What it does                                                  |
+| ------------------------ | ------------------------------------------------------------- |
+| `/teleclaude connect`    | Attach this session to the bot (taking over from another one) |
+| `/teleclaude disconnect` | Detach this session                                           |
+| `/teleclaude status`     | Show the bot, its polling state and the attached session      |
+| `/teleclaude resume`     | Resume polling after another program took the bot             |
+
+## Requirements
+
+- Claude Code with mods (plugin hooks modules) enabled
+- Node.js 24 or later
+- Linux or macOS
+- A Telegram bot of your own, created with [@BotFather](https://t.me/BotFather)
+
+## Configuration
+
+teleclaude reads `~/.config/teleclaude/config.yaml` (or `$XDG_CONFIG_HOME/teleclaude/config.yaml`,
+or the path in `$TELECLAUDE_CONFIG`):
+
+```yaml
+telegram:
+  my_bot: # a name for this bot: letters, digits, _ and -
+    api-key: "123456789:AA..." # the token BotFather gave you
+    owner-id: 123456789 # your numeric Telegram user ID
+  work_bot:
+    api-key: "987654321:BB..."
+    owner-id: 123456789
+
+# Optional. Which bot a project uses. Not stored in the project, so nothing is committed;
+# a directory also covers everything below it, such as Claude Code worktrees.
+projects:
+  ~/src/side-project: my_bot
+  ~/src/day-job: work_bot
+
+# Optional. The bot for projects not listed above (not needed with a single bot).
+default-bot: my_bot
+```
+
+The bot used by a session is chosen in this order: the `TELECLAUDE_BOT` environment variable,
+the most specific matching entry under `projects`, `default-bot`, and finally the only bot when
+just one is configured.
+
+Each bot gets its own sidecar, so several bots (for example a personal and a work bot) can run
+side by side on one machine.
+
+## How the bot handles messages
+
+- **Private chats:** messages from you (the `owner-id`) and from users you have granted DM
+  access reach the attached session. Anyone else gets a polite refusal.
+- **Groups:** only messages that mention the bot (`@your_bot ...`) from you or from users you
+  have granted group access reach the session. Everything else is only stored. For the bot to
+  see group messages that do not mention it, turn off its privacy mode in BotFather
+  (`/setprivacy` → _Disable_).
+- **Replies** go back to the chat, and the thread or forum topic, the message came from.
+  Sessions can send only to your private chat and to chats where an allowed user has
+  addressed the bot.
+- **No session attached:** the bot says so in the chat the message came from.
+- **Bot commands:** `/status` (in groups also `/status@your_bot`) tells whether a Claude session
+  is connected, and which one. You and anyone you have granted DM or group access can use it,
+  in a private chat or in a group; the bot answers it itself, without involving Claude.
+- **Storage:** every message the bot receives is kept in one SQLite database per bot,
+  `~/.local/share/teleclaude/<bot>.sqlite` (or under `$XDG_DATA_HOME`), readable by you only,
+  along with the access you have granted. Retention settings will follow.
+- **Polling conflicts:** if another program polls the same bot token, the sidecar stops
+  polling and tells the attached session instead of fighting over the bot; polling resumes
+  when you ask for it.
+
+## Securing your bot
+
+A Telegram bot is public: anyone who finds its username can message it. Whoever gets messages
+into your attached session can make Claude work on your machine with your permissions and
+spend your Claude usage. Protect it in layers:
+
+1. **Restrict the bot in BotFather.** In the bot's settings, under _Access_, turn on
+   **Restrict bot usage** and leave **Allowed users** as just you. Telegram then keeps
+   other users from interacting with the bot at all.
+2. **Set `owner-id`.** teleclaude forwards only your messages, plus those of users you
+   explicitly grant access; everyone else is refused or ignored, and never reaches Claude.
+   This still protects you if the BotFather restriction is turned off or someone else is
+   added to the allowed users. Your private chat also receives teleclaude's notices.
+   To find your ID, message [@userinfobot](https://t.me/userinfobot) (or any similar bot).
+3. **Keep the token secret.** The token is full control of the bot. Keep it only in the
+   config file, which must be readable by you alone (`chmod 600`; teleclaude refuses to
+   start otherwise; keep the directory private too, with `chmod 700`). Never commit it.
+   teleclaude never logs the token or shows it to Claude. If it leaks, revoke it in
+   BotFather (`/revoke`) and update the config.
+4. **Grant access sparingly.** Anyone with DM or group access can make your attached session
+   act on their messages. If you do not use the bot in groups, disable _Allow Groups_ in
+   BotFather (`/setjoingroups`).
+5. **Mind the session's permission mode.** Messages from Telegram are handled with the
+   attached session's permissions. Attaching a session that runs with permission checks
+   bypassed lets anyone who can message it run commands unchecked.
+
+## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents: see [AGENTS.md](AGENTS.md).
