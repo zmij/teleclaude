@@ -80,6 +80,8 @@ export interface TgMessage extends TgMedia {
   forward_origin?: TgForwardOrigin | undefined;
   /** The message this one replies to. */
   reply_to_message?: TgMessage | undefined;
+  /** Set when it replies to one option of a poll: that option's persistent id. */
+  reply_to_poll_option_id?: string | undefined;
   /** The thread or forum topic, in supergroups and private chats with threads. */
   message_thread_id?: number | undefined;
   /** Whether the message belongs to a topic (forum topic or private-chat thread). */

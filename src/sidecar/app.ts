@@ -405,6 +405,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const threadId = threadOf(message);
     const unread = store.unreadCount(chat.id, threadId);
     const replyTo = message.reply_to_message?.message_id;
+    const replyToOption =
+      replyTo !== undefined && message.reply_to_poll_option_id !== undefined
+        ? store.optionReply(chat.id, replyTo, message.reply_to_poll_option_id)
+        : undefined;
     const received = mediaOf(message);
     const media =
       received === undefined
@@ -426,6 +430,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       ...(decision.command !== undefined && { command: decision.command }),
       ...(unread > 0 && { unread }),
       ...(replyTo !== undefined && { replyTo }),
+      ...(replyToOption !== undefined && { replyToOption }),
       messageId: message.message_id,
       ...(media !== undefined && { media: describeDelivered(media) }),
     });
@@ -534,6 +539,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
 
   const polls = new PollManager({
+    optionReplies: (chatId, messageId) => store.optionReplies(chatId, messageId),
     telegram: {
       // A poll is the session asking in the chat: recorded, and an answer there.
       sendPoll: async (args) => {

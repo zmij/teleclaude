@@ -133,6 +133,14 @@ export class PollStore {
     return { ...toSummary(row), voters: this.voters(id) };
   }
 
+  /** The poll the bot sent as message `messageId` in a chat, without voters. */
+  byMessage(chatId: number, messageId: number): PollSummary | undefined {
+    const row = this.#db
+      .prepare("SELECT * FROM polls WHERE chat_id = ? AND message_id = ?")
+      .get(chatId, messageId) as PollRow | undefined;
+    return row === undefined ? undefined : toSummary(row);
+  }
+
   /** Polls, latest first (at most `limit`); only open ones with `openOnly`. */
   list(openOnly = false, limit = 50): PollSummary[] {
     const rows = this.#db
