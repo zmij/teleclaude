@@ -7429,6 +7429,7 @@ import { connect } from "node:net";
 
 // src/shared/config.ts
 var import_yaml = __toESM(require_dist(), 1);
+import { statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -7633,7 +7634,7 @@ function parseCommands(value, where) {
   }
   return commands;
 }
-function parseCommandEntries(value, where) {
+function parseCommandEntries(value, where, options = {}) {
   const commands = /* @__PURE__ */ new Map();
   const entries = value === void 0 ? {} : expectMap(value, where);
   for (const [name, spec] of Object.entries(entries)) {
@@ -7647,7 +7648,7 @@ function parseCommandEntries(value, where) {
       throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
     }
     const map = spec === null ? {} : expectMap(spec, at);
-    rejectUnknownKeys(map, ["description", "response", "ephemeral"], at);
+    rejectUnknownKeys(map, ["description", "response", "photo", "ephemeral"], at);
     const description = map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : void 0);
     if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
       throw new ConfigError(`${at}.description must be a text of up to 256 characters`);
@@ -7658,13 +7659,47 @@ function parseCommandEntries(value, where) {
     if (map.ephemeral !== void 0 && typeof map.ephemeral !== "boolean") {
       throw new ConfigError(`${at}.ephemeral must be true or false`);
     }
+    const photo = map.photo === void 0 ? void 0 : checkPhoto(map.photo, `${at}.photo`, options.baseDir);
     commands.set(name, {
       description: description.trim(),
       ...typeof map.response === "string" && { response: map.response },
+      ...photo !== void 0 && { photo },
       ...map.ephemeral === true && { ephemeral: true }
     });
   }
   return commands;
+}
+var PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
+var MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+function checkPhoto(value, where, baseDir) {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new ConfigError(`${where} must be the path of an image file`);
+  }
+  const expanded = expandHome(value.trim());
+  let file;
+  if (path.isAbsolute(expanded)) {
+    file = expanded;
+  } else if (baseDir !== void 0) {
+    file = path.resolve(baseDir, expanded);
+  } else {
+    throw new ConfigError(`${where} must be an absolute path (or start with ~/)`);
+  }
+  if (!PHOTO_EXTENSIONS.includes(path.extname(file).toLowerCase())) {
+    throw new ConfigError(`${where}: ${file} must be a ${PHOTO_EXTENSIONS.join(", ")} image`);
+  }
+  let info;
+  try {
+    info = statSync(file);
+  } catch (error) {
+    throw new ConfigError(`${where}: cannot read ${file}: ${error.message}`);
+  }
+  if (!info.isFile()) {
+    throw new ConfigError(`${where}: ${file} is not a file`);
+  }
+  if (info.size > MAX_PHOTO_BYTES) {
+    throw new ConfigError(`${where}: ${file} is larger than 10 MB`);
+  }
+  return file;
 }
 function parseDelegate(value, where) {
   const map = expectMap(value, where);

@@ -109,7 +109,8 @@ group sees it: an _ephemeral_ message.
 
 - Telegram commands for the bot's menu come from `commands` in the config, plus those of the
   attached session's [project file](delegation.md#the-project-file). `/start` is always there.
-- A command with a `response` is answered by the bot. Any other command for the bot, from someone
+- A command with a `response` (or a `photo`, a picture sent with the response as its caption) is
+  answered by the bot. Any other command for the bot, from someone
   with access, goes to the session marked as a Telegram command (never a Claude Code command).
 - In groups a bare `/command` counts as the bot's when the bot declares it (Telegram adds `@bot`
   only when several bots declare the same command); `/command@your_bot` always does.

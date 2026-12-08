@@ -112,17 +112,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path7) {
-      const ctrl = callVisitor(key, node, visitor, path7);
+    function visit_(key, node, visitor, path8) {
+      const ctrl = callVisitor(key, node, visitor, path8);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path7, ctrl);
-        return visit_(key, ctrl, visitor, path7);
+        replaceNode(key, path8, ctrl);
+        return visit_(key, ctrl, visitor, path8);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path7 = Object.freeze(path7.concat(node));
+          path8 = Object.freeze(path8.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path7);
+            const ci = visit_(i, node.items[i], visitor, path8);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -133,13 +133,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path7 = Object.freeze(path7.concat(node));
-          const ck = visit_("key", node.key, visitor, path7);
+          path8 = Object.freeze(path8.concat(node));
+          const ck = visit_("key", node.key, visitor, path8);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path7);
+          const cv = visit_("value", node.value, visitor, path8);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -160,17 +160,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path7) {
-      const ctrl = await callVisitor(key, node, visitor, path7);
+    async function visitAsync_(key, node, visitor, path8) {
+      const ctrl = await callVisitor(key, node, visitor, path8);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path7, ctrl);
-        return visitAsync_(key, ctrl, visitor, path7);
+        replaceNode(key, path8, ctrl);
+        return visitAsync_(key, ctrl, visitor, path8);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path7 = Object.freeze(path7.concat(node));
+          path8 = Object.freeze(path8.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path7);
+            const ci = await visitAsync_(i, node.items[i], visitor, path8);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -181,13 +181,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path7 = Object.freeze(path7.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path7);
+          path8 = Object.freeze(path8.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path8);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path7);
+          const cv = await visitAsync_("value", node.value, visitor, path8);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -214,23 +214,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node, visitor, path7) {
+    function callVisitor(key, node, visitor, path8) {
       if (typeof visitor === "function")
-        return visitor(key, node, path7);
+        return visitor(key, node, path8);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path7);
+        return visitor.Map?.(key, node, path8);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path7);
+        return visitor.Seq?.(key, node, path8);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path7);
+        return visitor.Pair?.(key, node, path8);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path7);
+        return visitor.Scalar?.(key, node, path8);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path7);
+        return visitor.Alias?.(key, node, path8);
       return void 0;
     }
-    function replaceNode(key, path7, node) {
-      const parent = path7[path7.length - 1];
+    function replaceNode(key, path8, node) {
+      const parent = path8[path8.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -842,10 +842,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path7, value) {
+    function collectionFromPath(schema, path8, value) {
       let v = value;
-      for (let i = path7.length - 1; i >= 0; --i) {
-        const k = path7[i];
+      for (let i = path8.length - 1; i >= 0; --i) {
+        const k = path8[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -864,7 +864,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path7) => path7 == null || typeof path7 === "object" && !!path7[Symbol.iterator]().next().done;
+    var isEmptyPath = (path8) => path8 == null || typeof path8 === "object" && !!path8[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -894,11 +894,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path7, value) {
-        if (isEmptyPath(path7))
+      addIn(path8, value) {
+        if (isEmptyPath(path8))
           this.add(value);
         else {
-          const [key, ...rest] = path7;
+          const [key, ...rest] = path8;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -912,8 +912,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path7) {
-        const [key, ...rest] = path7;
+      deleteIn(path8) {
+        const [key, ...rest] = path8;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -927,8 +927,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path7, keepScalar) {
-        const [key, ...rest] = path7;
+      getIn(path8, keepScalar) {
+        const [key, ...rest] = path8;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -946,8 +946,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path7) {
-        const [key, ...rest] = path7;
+      hasIn(path8) {
+        const [key, ...rest] = path8;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -957,8 +957,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path7, value) {
-        const [key, ...rest] = path7;
+      setIn(path8, value) {
+        const [key, ...rest] = path8;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3473,9 +3473,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path7, value) {
+      addIn(path8, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path7, value);
+          this.contents.addIn(path8, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3550,14 +3550,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path7) {
-        if (Collection.isEmptyPath(path7)) {
+      deleteIn(path8) {
+        if (Collection.isEmptyPath(path8)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path7) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path8) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3572,10 +3572,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path7, keepScalar) {
-        if (Collection.isEmptyPath(path7))
+      getIn(path8, keepScalar) {
+        if (Collection.isEmptyPath(path8))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path7, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path8, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3586,10 +3586,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path7) {
-        if (Collection.isEmptyPath(path7))
+      hasIn(path8) {
+        if (Collection.isEmptyPath(path8))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path7) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path8) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3606,13 +3606,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path7, value) {
-        if (Collection.isEmptyPath(path7)) {
+      setIn(path8, value) {
+        if (Collection.isEmptyPath(path8)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path7), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path8), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path7, value);
+          this.contents.setIn(path8, value);
         }
       }
       /**
@@ -5573,9 +5573,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path7) => {
+    visit.itemAtPath = (cst, path8) => {
       let item = cst;
-      for (const [field2, index] of path7) {
+      for (const [field2, index] of path8) {
         const tok = item?.[field2];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5584,23 +5584,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path7) => {
-      const parent = visit.itemAtPath(cst, path7.slice(0, -1));
-      const field2 = path7[path7.length - 1][0];
+    visit.parentCollection = (cst, path8) => {
+      const parent = visit.itemAtPath(cst, path8.slice(0, -1));
+      const field2 = path8[path8.length - 1][0];
       const coll = parent?.[field2];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path7, item, visitor) {
-      let ctrl = visitor(item, path7);
+    function _visit(path8, item, visitor) {
+      let ctrl = visitor(item, path8);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field2 of ["key", "value"]) {
         const token = item[field2];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path7.concat([[field2, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path8.concat([[field2, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5611,10 +5611,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field2 === "key")
-            ctrl = ctrl(item, path7);
+            ctrl = ctrl(item, path8);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path7) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path8) : ctrl;
     }
     exports.visit = visit;
   }
@@ -13496,14 +13496,14 @@ var require_url_state_machine = __commonJS({
       return url.replace(/\u0009|\u000A|\u000D/g, "");
     }
     function shortenPath(url) {
-      const path7 = url.path;
-      if (path7.length === 0) {
+      const path8 = url.path;
+      if (path8.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path7.length === 1 && isNormalizedWindowsDriveLetter(path7[0])) {
+      if (url.scheme === "file" && path8.length === 1 && isNormalizedWindowsDriveLetter(path8[0])) {
         return;
       }
-      path7.pop();
+      path8.pop();
     }
     function includesCredentials(url) {
       return url.username !== "" || url.password !== "";
@@ -22372,6 +22372,7 @@ import { parseArgs } from "node:util";
 
 // src/shared/config.ts
 var import_yaml = __toESM(require_dist(), 1);
+import { statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -22550,7 +22551,7 @@ function parseCommands(value, where) {
   }
   return commands;
 }
-function parseCommandEntries(value, where) {
+function parseCommandEntries(value, where, options = {}) {
   const commands = /* @__PURE__ */ new Map();
   const entries = value === void 0 ? {} : expectMap(value, where);
   for (const [name, spec] of Object.entries(entries)) {
@@ -22564,7 +22565,7 @@ function parseCommandEntries(value, where) {
       throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
     }
     const map = spec === null ? {} : expectMap(spec, at);
-    rejectUnknownKeys(map, ["description", "response", "ephemeral"], at);
+    rejectUnknownKeys(map, ["description", "response", "photo", "ephemeral"], at);
     const description = map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : void 0);
     if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
       throw new ConfigError(`${at}.description must be a text of up to 256 characters`);
@@ -22575,13 +22576,47 @@ function parseCommandEntries(value, where) {
     if (map.ephemeral !== void 0 && typeof map.ephemeral !== "boolean") {
       throw new ConfigError(`${at}.ephemeral must be true or false`);
     }
+    const photo = map.photo === void 0 ? void 0 : checkPhoto(map.photo, `${at}.photo`, options.baseDir);
     commands.set(name, {
       description: description.trim(),
       ...typeof map.response === "string" && { response: map.response },
+      ...photo !== void 0 && { photo },
       ...map.ephemeral === true && { ephemeral: true }
     });
   }
   return commands;
+}
+var PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
+var MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+function checkPhoto(value, where, baseDir) {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new ConfigError(`${where} must be the path of an image file`);
+  }
+  const expanded = expandHome(value.trim());
+  let file;
+  if (path.isAbsolute(expanded)) {
+    file = expanded;
+  } else if (baseDir !== void 0) {
+    file = path.resolve(baseDir, expanded);
+  } else {
+    throw new ConfigError(`${where} must be an absolute path (or start with ~/)`);
+  }
+  if (!PHOTO_EXTENSIONS.includes(path.extname(file).toLowerCase())) {
+    throw new ConfigError(`${where}: ${file} must be a ${PHOTO_EXTENSIONS.join(", ")} image`);
+  }
+  let info2;
+  try {
+    info2 = statSync(file);
+  } catch (error) {
+    throw new ConfigError(`${where}: cannot read ${file}: ${error.message}`);
+  }
+  if (!info2.isFile()) {
+    throw new ConfigError(`${where}: ${file} is not a file`);
+  }
+  if (info2.size > MAX_PHOTO_BYTES) {
+    throw new ConfigError(`${where}: ${file} is larger than 10 MB`);
+  }
+  return file;
 }
 function parseDelegate(value, where) {
   const map = expectMap(value, where);
@@ -22772,6 +22807,10 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
   }
   return dir;
 }
+
+// src/sidecar/app.ts
+import { stat as stat6 } from "node:fs/promises";
+import path6 from "node:path";
 
 // src/shared/polls.ts
 var POLL_LIMITS = {
@@ -23550,8 +23589,8 @@ var EXTENSION_KINDS = {
   ogg: "voice",
   oga: "voice"
 };
-function kindForPath(path7) {
-  const extension = /\.([a-z0-9]+)$/i.exec(path7)?.[1]?.toLowerCase() ?? "";
+function kindForPath(path8) {
+  const extension = /\.([a-z0-9]+)$/i.exec(path8)?.[1]?.toLowerCase() ?? "";
   return EXTENSION_KINDS[extension] ?? "document";
 }
 function albumProblem(kinds) {
@@ -23620,9 +23659,13 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
     if (!allowedHere) {
       return chat.type === "private" ? { action: "refuse" } : { action: "ignore", reason: "not-allowed" };
     }
-    const response = responses.get(addressed.name)?.response;
-    if (response !== void 0) {
-      return { action: "respond", text: response };
+    const configured = responses.get(addressed.name);
+    if (configured?.response !== void 0 || configured?.photo !== void 0) {
+      return {
+        action: "respond",
+        ...configured.response !== void 0 && { text: configured.response },
+        ...configured.photo !== void 0 && { photo: configured.photo }
+      };
     }
     return {
       action: "forward",
@@ -25167,6 +25210,16 @@ var Telegram = class {
       return send(void 0);
     }
   }
+  async sendPhotoFile(chatId, photo, options) {
+    const input = "path" in photo ? new import_grammy.InputFile(photo.path) : photo.fileId;
+    const sent = await this.#api.sendPhoto(chatId, input, {
+      ...options.caption !== void 0 && { caption: options.caption },
+      ...options.threadId !== void 0 && { message_thread_id: options.threadId },
+      ...ephemeralParams(options.ephemeral)
+    });
+    const fileId = sent.photo?.at(-1)?.file_id;
+    return { messageId: sentId(sent, options.ephemeral), ...fileId !== void 0 && { fileId } };
+  }
   async #sendOne(chatId, file, options, threadId) {
     const input = new import_grammy.InputFile(file.path);
     const common = {
@@ -25509,8 +25562,8 @@ var MAX_ATTEMPTS = 20;
 var Lock = class {
   #path;
   #pid;
-  constructor(path7, pid) {
-    this.#path = path7;
+  constructor(path8, pid) {
+    this.#path = path8;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -26135,6 +26188,7 @@ var LATE_DELIVERY_MS = 6e4;
 function staleNotice(count) {
   return `I was offline; ${count} earlier message${count === 1 ? " is" : "s are"} kept for the session, but not acted on automatically.`;
 }
+var PHOTO_CAPTION_CHARS = 1024;
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
   const { bot, telegram, store, log: log2 } = deps;
@@ -26293,6 +26347,95 @@ async function startSidecar(deps) {
     }
     await sendText(message.chat.id, text2, threadOf(message), "sidecar");
   };
+  const photoIds = /* @__PURE__ */ new Map();
+  const sendConfiguredPhoto = async (chatId, file, key, options) => {
+    const cached = photoIds.get(key);
+    if (cached !== void 0) {
+      try {
+        return (await telegram.sendPhotoFile(chatId, { fileId: cached }, options)).messageId;
+      } catch (error) {
+        log2(`resending a cached picture failed (${error.message}); uploading it again`);
+        photoIds.delete(key);
+      }
+    }
+    const sent = await telegram.sendPhotoFile(chatId, { path: file }, options);
+    if (sent.fileId !== void 0) {
+      photoIds.set(key, sent.fileId);
+    }
+    return sent.messageId;
+  };
+  const answerResponse = async (message, response) => {
+    const { text: text2, photo } = response;
+    if (photo === void 0) {
+      if (text2 !== void 0) {
+        await answerIn(message, text2);
+      }
+      return;
+    }
+    let key;
+    try {
+      const info2 = await stat6(photo);
+      if (!info2.isFile()) {
+        throw new Error("not a file");
+      }
+      key = `${photo}:${info2.size}:${info2.mtimeMs}`;
+    } catch (error) {
+      log2(
+        `the picture of a configured response is unavailable (${photo}: ${error.message}); answering with the text alone`
+      );
+      if (text2 !== void 0) {
+        await answerIn(message, text2);
+      }
+      return;
+    }
+    const chatId = message.chat.id;
+    const threadId = threadOf(message);
+    const caption = text2 !== void 0 && text2.length <= PHOTO_CAPTION_CHARS ? text2 : void 0;
+    let ephemeral;
+    let ephemeralTo;
+    if (isEphemeral(message) && message.from !== void 0) {
+      const plan = await planEphemeral(chatId, {
+        toUserId: message.from.id,
+        replyToEphemeral: message.ephemeral_message_id
+      });
+      if ("ephemeral" in plan) {
+        ephemeral = plan.ephemeral;
+        ephemeralTo = message.from.id;
+      } else {
+        log2(`answering an ephemeral command publicly: ${plan.fallback}`);
+      }
+    }
+    const describe3 = `[photo ${path6.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
+    let sent;
+    try {
+      sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId, ephemeral });
+    } catch (error) {
+      if (ephemeral === void 0) {
+        log2(`sending the picture of a configured response failed: ${error.message}`);
+        if (text2 !== void 0) {
+          await sendText(chatId, text2, threadId, "sidecar");
+        }
+        return;
+      }
+      log2(
+        `Telegram refused an ephemeral picture (${error.message}); sending it publicly`
+      );
+      ephemeral = void 0;
+      ephemeralTo = void 0;
+      sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId });
+    }
+    store.recordSent({
+      chatId,
+      threadId,
+      messageIds: [sent],
+      text: describe3,
+      by: "sidecar",
+      ...ephemeralTo !== void 0 && { ephemeralTo }
+    });
+    if (text2 !== void 0 && caption === void 0) {
+      await answerIn(message, text2);
+    }
+  };
   const setReaction = async (chatId, messageId, reaction, auto) => {
     try {
       await telegram.react(chatId, messageId, reaction);
@@ -26351,7 +26494,7 @@ async function startSidecar(deps) {
       return;
     }
     if (decision.action === "respond") {
-      await answerIn(message, decision.text);
+      await answerResponse(message, decision);
       return;
     }
     const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
@@ -26378,7 +26521,7 @@ async function startSidecar(deps) {
     if (decision.action === "forward") {
       backlog.forwards.push(message);
     } else if (decision.action === "command" || decision.action === "respond" || decision.action === "refuse") {
-      const key = decision.action === "command" ? `command:${decision.command}` : decision.action === "respond" ? `respond:${decision.text}` : "refuse";
+      const key = decision.action === "command" ? `command:${decision.command}` : decision.action === "respond" ? `respond:${decision.text ?? ""}:${decision.photo ?? ""}` : "refuse";
       backlog.answers.set(key, { message, decision });
     }
     clearTimeout(backlog.timer);
@@ -26818,7 +26961,7 @@ async function startSidecar(deps) {
 // src/sidecar/store.ts
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import path6 from "node:path";
+import path7 from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 // src/sidecar/poll-store.ts
@@ -26993,11 +27136,11 @@ function toSummary(row) {
 
 // src/sidecar/store.ts
 function dataDir(env = process.env) {
-  const base = env.XDG_DATA_HOME || path6.join(homedir2(), ".local", "share");
-  return path6.join(base, "teleclaude");
+  const base = env.XDG_DATA_HOME || path7.join(homedir2(), ".local", "share");
+  return path7.join(base, "teleclaude");
 }
 function storePath(bot, dir = dataDir()) {
-  return path6.join(dir, `${bot}.sqlite`);
+  return path7.join(dir, `${bot}.sqlite`);
 }
 var SCHEMA_VERSION = 10;
 var MEDIA_SCHEMA = `
@@ -27168,7 +27311,7 @@ var MessageStore = class _MessageStore {
   }
   /** Opens (creating if needed) a store file in a directory only this user can enter. */
   static open(file) {
-    const dir = path6.dirname(file);
+    const dir = path7.dirname(file);
     mkdirSync(dir, { recursive: true, mode: 448 });
     const info2 = lstatSync(dir);
     if (!info2.isDirectory()) {
