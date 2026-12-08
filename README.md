@@ -68,6 +68,10 @@ projects:
 
 # Optional. The bot for projects not listed above (not needed with a single bot).
 default-bot: my_bot
+
+# Optional. How long received messages are kept: h, d, w, m (months) or y. Default: 1w.
+# A bot can override it with its own `retention:` key.
+retention: 1w
 ```
 
 The bot used by a session is chosen in this order: the `TELECLAUDE_BOT` environment variable,
@@ -108,7 +112,8 @@ private chat.
 
 - **Storage:** every message the bot receives is kept in one SQLite database per bot,
   `~/.local/share/teleclaude/<bot>.sqlite` (or under `$XDG_DATA_HOME`), readable by you only,
-  along with the access you have granted. Retention settings will follow.
+  along with the access you have granted. Messages older than the bot's `retention` (one week by
+  default) are deleted; access you have granted is kept until you revoke it.
 - **Polling conflicts:** if another program polls the same bot token, the sidecar stops
   polling and tells the attached session instead of fighting over the bot; polling resumes
   when you ask for it.

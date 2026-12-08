@@ -7564,6 +7564,25 @@ import path from "node:path";
 import { inspect } from "node:util";
 var BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
+var DAY_MS = 24 * 60 * 60 * 1e3;
+var DEFAULT_RETENTION_MS = 7 * DAY_MS;
+var DURATION_UNITS = {
+  h: 60 * 60 * 1e3,
+  d: DAY_MS,
+  w: 7 * DAY_MS,
+  m: 30 * DAY_MS,
+  // months, approximated as 30 days
+  y: 365 * DAY_MS
+};
+function parseDuration(value, where = "duration") {
+  const match = typeof value === "string" ? /^\s*(\d+)\s*([hdwmy])\s*$/i.exec(value) : null;
+  const amount = Number(match?.[1]);
+  const unit = DURATION_UNITS[match?.[2]?.toLowerCase() ?? ""];
+  if (unit === void 0 || !Number.isSafeInteger(amount) || amount <= 0) {
+    throw new ConfigError(`${where} must be a duration such as 12h, 1d, 1w, 2m (months) or 1y`);
+  }
+  return amount * unit;
+}
 var ConfigError = class extends Error {
   name = "ConfigError";
 };
@@ -7619,7 +7638,8 @@ function parseConfig(text, source = "config") {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
   const root = expectMap(raw, source);
-  rejectUnknownKeys(root, ["telegram", "default-bot", "projects"], source);
+  rejectUnknownKeys(root, ["telegram", "default-bot", "projects", "retention"], source);
+  const defaultRetentionMs = root.retention === void 0 ? DEFAULT_RETENTION_MS : parseDuration(root.retention, `${source}: retention`);
   const telegram = expectMap(root.telegram, `${source}: telegram`);
   const bots = /* @__PURE__ */ new Map();
   for (const [name, value] of Object.entries(telegram)) {
@@ -7628,7 +7648,7 @@ function parseConfig(text, source = "config") {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id"], where);
+    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention"], where);
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -7637,7 +7657,8 @@ function parseConfig(text, source = "config") {
     if (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0) {
       throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
     }
-    bots.set(name, { name, token: new Secret(token.trim()), ownerId });
+    const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
+    bots.set(name, { name, token: new Secret(token.trim()), ownerId, retentionMs });
   }
   if (bots.size === 0) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
