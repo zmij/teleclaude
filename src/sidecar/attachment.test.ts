@@ -54,6 +54,28 @@ describe("Attachments", () => {
     expect(registry.status("session-b").attached).toBe(true);
   });
 
+  it("re-attaches only while nobody else is attached, and says it reconnected", () => {
+    registry.attach("session-b");
+    expect(registry.attach("session-a", { ifUnattached: true })).toEqual({
+      ok: false,
+      error: "taken",
+      effects: [],
+      attachedLabel: "project-b",
+    });
+    expect(registry.attached?.sessionId).toBe("session-b");
+
+    registry.detach("session-b");
+    expect(registry.attach("session-a", { ifUnattached: true })).toEqual({
+      ok: true,
+      effects: [
+        { kind: "session", connection: A, event: { type: "attached" } },
+        { kind: "owner", text: "Attached to project-a (reconnected)." },
+      ],
+    });
+    // Already attached: still a no-op.
+    expect(registry.attach("session-a", { ifUnattached: true })).toEqual({ ok: true, effects: [] });
+  });
+
   it("treats attaching an already attached session as a no-op", () => {
     registry.attach("session-a");
     expect(registry.attach("session-a")).toEqual({ ok: true, effects: [] });

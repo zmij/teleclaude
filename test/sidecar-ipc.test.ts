@@ -191,6 +191,24 @@ describe("sidecar IPC with several sessions", () => {
     });
   });
 
+  it("refuses a re-attach while another session is attached, and allows it when free", async () => {
+    const a = await session("a");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "b" });
+
+    await expect(ctl({ type: "attach", sessionId: "a", ifUnattached: true })).rejects.toMatchObject(
+      {
+        code: "taken",
+        message: "project-b is attached to this bot",
+      },
+    );
+    await ctl({ type: "detach", sessionId: "b" });
+    await ctl({ type: "attach", sessionId: "a", ifUnattached: true });
+
+    await vi.waitFor(() => expect(a.events).toEqual([{ type: "attached" }]));
+    expect(owner.sent.at(-1)).toBe("Attached to project-a (reconnected).");
+  });
+
   it("refuses to attach a session without a live bridge", async () => {
     const error = await ctl({ type: "attach", sessionId: "ghost" }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SidecarError);

@@ -25,7 +25,15 @@ export interface Registration {
 
 export type AttachResult =
   | { ok: true; effects: Effect[] }
-  | { ok: false; error: "not-registered"; effects: [] };
+  | { ok: false; error: "not-registered" | "taken"; effects: []; attachedLabel?: string };
+
+export interface AttachOptions {
+  /**
+   * Re-attach after a sidecar restart: succeed only while no other session is
+   * attached, so a session that took the bot over meanwhile keeps it.
+   */
+  ifUnattached?: boolean;
+}
 
 export interface Status {
   registered: boolean;
@@ -64,13 +72,21 @@ export class Attachments {
   }
 
   /** Attaches a session, atomically detaching whichever session was attached. */
-  attach(sessionId: string): AttachResult {
+  attach(sessionId: string, options: AttachOptions = {}): AttachResult {
     const connection = this.#bySession.get(sessionId);
     if (connection === undefined) {
       return { ok: false, error: "not-registered", effects: [] };
     }
     if (this.#attached === connection) {
       return { ok: true, effects: [] };
+    }
+    if (options.ifUnattached === true && this.#attached !== undefined) {
+      return {
+        ok: false,
+        error: "taken",
+        effects: [],
+        attachedLabel: this.#label(this.#attached),
+      };
     }
     const label = this.#label(connection);
     const effects: Effect[] = [];
@@ -80,7 +96,13 @@ export class Attachments {
     this.#attached = connection;
     effects.push(
       { kind: "session", connection, event: { type: "attached" } },
-      { kind: "owner", text: `Attached to ${label}.` },
+      {
+        kind: "owner",
+        text:
+          options.ifUnattached === true
+            ? `Attached to ${label} (reconnected).`
+            : `Attached to ${label}.`,
+      },
     );
     return { ok: true, effects };
   }
