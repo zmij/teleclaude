@@ -10,7 +10,10 @@ export const TYPING_INTERVAL_MS = 4000;
 /** How long the status is shown at most without a reply. */
 export const TYPING_TIMEOUT_MS = 5 * 60 * 1000;
 
-export type SendTyping = (chatId: number, threadId?: number) => Promise<void>;
+/** The chat action shown: "typing…", or "recording a voice/video message" while transcribing. */
+export type ChatAction = "typing" | "record_voice" | "record_video_note";
+
+export type SendTyping = (chatId: number, threadId?: number, action?: ChatAction) => Promise<void>;
 
 interface Active {
   interval: NodeJS.Timeout;
@@ -33,11 +36,11 @@ export class TypingIndicator {
   }
 
   /** Starts (or extends) the status in a chat and thread. */
-  start(chatId: number, threadId?: number): void {
+  start(chatId: number, threadId?: number, action: ChatAction = "typing"): void {
     const key = keyOf(chatId, threadId);
     this.#clear(key);
     const send = () => {
-      this.#send(chatId, threadId).catch((error: unknown) => {
+      this.#send(chatId, threadId, action).catch((error: unknown) => {
         this.#log(`showing "typing" in chat ${chatId} failed: ${(error as Error).message}`);
       });
     };

@@ -186,6 +186,17 @@ describe("ctl command line", () => {
     ).toMatchObject({ ok: false, error: "not-running" });
   });
 
+  it("checks transcribe arguments before reaching the sidecar", () => {
+    expect(run(["transcribe", "--session=s"]).out).toMatchObject({
+      ok: false,
+      message: "--message is required",
+    });
+    expect(run(["transcribe", "--session=s", "--message=5", "--retry"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+  });
+
   it("checks react and reaction subscription arguments before reaching the sidecar", () => {
     expect(run(["react", "--session=s", "--emoji=👍"]).out).toMatchObject({
       ok: false,

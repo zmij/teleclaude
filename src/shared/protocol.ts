@@ -209,6 +209,7 @@ export type Request =
       messageId?: number;
     }
   | DownloadRequest
+  | TranscribeRequest
   | SendMediaRequest;
 
 /** Which contacts a request wants. */
@@ -263,6 +264,32 @@ export type DownloadRequest = {
   messageId: number;
   dir: string;
 };
+
+/**
+ * The text of a stored voice note (or video note, when enabled): from the
+ * store if it was transcribed before, else by running the configured
+ * transcriber. `retry` runs it again after a failed attempt.
+ */
+export type TranscribeRequest = {
+  id: number;
+  type: "transcribe";
+  sessionId: string;
+  chatId?: number;
+  messageId: number;
+  retry?: boolean;
+};
+
+/** A transcript, as a transcribe request returns it. */
+export interface TranscribeResult {
+  chatId: number;
+  messageId: number;
+  kind: "voice" | "video_note";
+  /** Seconds. */
+  duration?: number;
+  text: string;
+  /** Whether it came from the store (transcribed before) rather than a new run. */
+  stored: boolean;
+}
 
 /** Sends files (one, or an album of 2-10); attached session only. */
 export type SendMediaRequest = {
@@ -350,6 +377,11 @@ export interface MediaSummary {
   emoji?: string;
   /** Whether a session may download it (stickers and video notes are only described). */
   downloadable: boolean;
+  /** For voice and video notes transcribed before: whether it worked, and the text. */
+  transcription?: "ok" | "failed";
+  transcript?: string;
+  /** Set on delivered messages when the transcribe request can turn it into text. */
+  transcribable?: boolean;
 }
 
 /** A file a session asks to send; the sidecar reads `path` at send time. */
@@ -430,7 +462,9 @@ export type ErrorCode =
   /** The message has no media, or it cannot be downloaded or written. */
   | "download-failed"
   /** Telegram refused the reaction, or the request was not valid. */
-  | "react-failed";
+  | "react-failed"
+  /** Transcription is not set up or not ready, or the transcriber failed. */
+  | "transcribe-failed";
 
 export interface StatusResult {
   registered: boolean;
@@ -505,6 +539,7 @@ export type Response =
       history?: HistoryResult;
       count?: HistoryCount;
       download?: DownloadResult;
+      transcript?: TranscribeResult;
       sent?: { messageIds: number[] };
       poll?: PollState;
       polls?: PollSummary[];
@@ -589,6 +624,24 @@ export function parseRequest(value: unknown): Request {
         ...(chatId !== undefined && { chatId }),
         messageId,
         dir: field(record, "dir", SEND_MEDIA_LIMITS.path),
+      };
+    }
+    case "transcribe": {
+      const chatId = optionalInteger(record, "chatId");
+      const messageId = optionalInteger(record, "messageId");
+      if (messageId === undefined) {
+        throw new ProtocolError("messageId is required");
+      }
+      if (record.retry !== undefined && typeof record.retry !== "boolean") {
+        throw new ProtocolError("retry must be true or false");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        messageId,
+        ...(record.retry === true && { retry: true }),
       };
     }
     case "send-media": {

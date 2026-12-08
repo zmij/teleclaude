@@ -61,6 +61,40 @@ describe("parseRequest", () => {
   });
 });
 
+describe("transcribe requests", () => {
+  it("needs a message id and takes an optional chat and retry", () => {
+    expect(parseRequest({ id: 1, type: "transcribe", sessionId: "s", messageId: 7 })).toEqual({
+      id: 1,
+      type: "transcribe",
+      sessionId: "s",
+      messageId: 7,
+    });
+    expect(
+      parseRequest({
+        id: 2,
+        type: "transcribe",
+        sessionId: "s",
+        messageId: 7,
+        chatId: -100,
+        retry: true,
+      }),
+    ).toEqual({
+      id: 2,
+      type: "transcribe",
+      sessionId: "s",
+      messageId: 7,
+      chatId: -100,
+      retry: true,
+    });
+    expect(() => parseRequest({ id: 3, type: "transcribe", sessionId: "s" })).toThrow(
+      "messageId is required",
+    );
+    expect(() =>
+      parseRequest({ id: 4, type: "transcribe", sessionId: "s", messageId: 7, retry: "yes" }),
+    ).toThrow("retry must be true or false");
+  });
+});
+
 describe("parseServerMessage", () => {
   it("accepts responses and events", () => {
     const response = { type: "response", id: 1, ok: true };

@@ -3,8 +3,9 @@
  *
  * - Private chats: text messages from the owner and from users granted DM
  *   access go to the session; anyone else gets a polite refusal.
- * - Groups: only messages that mention the bot, from the owner or a user
- *   granted group access, go to the session; everything else is stored only.
+ * - Groups: only messages that mention the bot or reply to one of its
+ *   messages, from the owner or a user granted group access, go to the
+ *   session; everything else is stored only.
  *
  * - Bot commands (`/status`, or `/status@bot` in groups) from the owner or any
  *   user with DM or group access are answered by the sidecar itself, in
@@ -243,7 +244,7 @@ export function route(
     return deliverable(message, text);
   }
 
-  if (!mentionsBot(message, bot)) {
+  if (!mentionsBot(message, bot) && !repliesToBot(message, bot)) {
     return { action: "ignore", reason: "not-addressed" };
   }
   if (from.id !== access.ownerId && !access.groupUsers.has(from.id)) {
@@ -297,6 +298,19 @@ export function addressedCommand(
     return undefined;
   }
   return { name, args: text.slice(first.length).trim(), explicit: target !== undefined };
+}
+
+/**
+ * Whether the message replies to one of the bot's own messages (any kind of
+ * message: text, voice, media). In a forum topic every message "replies" to
+ * the topic's first message, which is not a reply to the bot.
+ */
+export function repliesToBot(message: TgMessage, bot: BotIdentity): boolean {
+  const target = message.reply_to_message;
+  if (target === undefined || target.from?.id !== bot.id) {
+    return false;
+  }
+  return !(message.is_topic_message === true && target.message_id === message.message_thread_id);
 }
 
 /** Whether the message mentions the bot by @username or as a text mention. */

@@ -415,6 +415,51 @@ describe("MessageStore", () => {
     ]);
   });
 
+  it("keeps a voice note's transcript, or the failure, and shows it in history", () => {
+    const voice = (messageId: number): TgMessage => ({
+      ...message(OWNER),
+      message_id: messageId,
+      voice: { file_id: "f", file_unique_id: "u", duration: 12, file_size: 4000 },
+    });
+    store.record(voice(50), { action: "forward", text: "" });
+    store.record(voice(51), { action: "forward", text: "" });
+    expect(store.saveTranscript(OWNER, 50, { ok: true, text: "привет" })).toBe(true);
+    expect(store.saveTranscript(OWNER, 51, { ok: false, error: "exit 1" })).toBe(true);
+    expect(store.saveTranscript(OWNER, 99, { ok: true, text: "x" })).toBe(false);
+
+    expect(store.mediaFor(OWNER, 50)?.transcript).toEqual({ ok: true, text: "привет" });
+    expect(store.mediaFor(OWNER, 51)?.transcript).toEqual({ ok: false, error: "exit 1" });
+    const shown = store.history({ chatId: OWNER, range: { kind: "last", count: 5 }, limit: 5 });
+    expect(shown.messages.map((m) => m.media?.description)).toEqual([
+      "[voice message 0:12, transcribed] привет",
+      "[voice message 0:12, transcription failed]",
+    ]);
+    expect(shown.messages[0]?.media).toMatchObject({ transcription: "ok", transcript: "привет" });
+  });
+
+  it("upgrades a schema 7 store by adding transcript columns", async () => {
+    store.record(
+      {
+        ...message(OWNER),
+        message_id: 60,
+        voice: { file_id: "f", file_unique_id: "u", duration: 3 },
+      },
+      { action: "forward", text: "" },
+    );
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec(`ALTER TABLE media DROP COLUMN transcript; ALTER TABLE media DROP COLUMN transcript_status;
+      ALTER TABLE media DROP COLUMN transcribed_at; PRAGMA user_version = 7;`);
+    db.close();
+    store = MessageStore.open(file);
+    expect(store.mediaFor(OWNER, 60)?.transcript).toBeUndefined();
+    store.saveTranscript(OWNER, 60, { ok: true, text: "kept" });
+    expect(store.mediaFor(OWNER, 60)?.transcript).toEqual({ ok: true, text: "kept" });
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+    check.close();
+  });
+
   it("upgrades a schema 6 store by adding the custom emoji cache", async () => {
     store.close();
     const db = new DatabaseSync(file);
@@ -424,7 +469,7 @@ describe("MessageStore", () => {
     store.saveCustomEmoji([{ id: "9", emoji: "🔥", format: "video" }]);
     expect(store.customEmoji(["9"]).get("9")?.emoji).toBe("🔥");
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
     check.close();
   });
 
@@ -454,7 +499,7 @@ describe("MessageStore", () => {
     );
     expect(store.unreadCount(OWNER)).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
     check.close();
   });
 
@@ -494,7 +539,7 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
     check.close();
     store = MessageStore.open(file);
   });
@@ -707,7 +752,7 @@ describe("MessageStore", () => {
         ["answer", null, "sidecar"],
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
       check.close();
     });
   });

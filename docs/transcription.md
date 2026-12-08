@@ -13,10 +13,6 @@ There are two ways to set it up:
 - **Your own command**: you install a speech-to-text tool yourself (for example system-wide) and
   tell teleclaude how to run it.
 
-> **Status:** installing, checking and removing the environment works today. Transcribing messages
-> (the transcribe tool, automatic transcription, the behaviour described under
-> [How transcription behaves](#how-transcription-behaves)) is coming next.
-
 ## Choosing a model
 
 Whisper understands about 100 languages, Russian included. Use the multilingual models (not the
@@ -141,8 +137,7 @@ that program's own configuration, not in teleclaude's.
 
 ## How transcription behaves
 
-Coming with the transcription feature. These settings are accepted in the `transcribe` section
-already:
+How transcripts are made and used is set in the same `transcribe` section (all optional):
 
 ```yaml
 transcribe:
@@ -154,19 +149,25 @@ transcribe:
   timeout: 5m # the command is stopped after this long
 ```
 
-- **On request** by default: the session asks for a voice note's text with the transcribe tool.
-  The text is stored with the message, so a note is never transcribed twice, and history shows it.
+- **On request** by default: Claude (the main session or the delegate agent) asks for a voice
+  note's text with the `transcribe` tool, by message id, for example for a forwarded voice note an
+  instruction refers to. The text is stored with the message, so a note is never transcribed twice;
+  later requests and history get the stored text. A failed attempt is stored too, and is retried
+  only when Claude asks again with `retry`.
 - **Automatically** with `auto`: voice notes up to that length that reach the session (your DM,
   allowed users, replies to the bot in groups) arrive already transcribed. Forwarded and
   history-only notes still wait for a request.
 - While it transcribes, the chat shows the bot _recording a voice message_ (or _recording a video
-  message_ for video notes).
-- Transcripts are marked as such (`[voice 0:12, transcribed] …`). Machine transcription makes
-  mistakes, so Claude should check with you before acting on a transcript in ways that are hard to
-  undo.
+  message_ for video notes) instead of _typing_.
+- Transcripts are marked as such (`[voice message 0:12, transcribed] …`). Machine transcription
+  makes mistakes, so Claude should check with you before acting on a transcript in ways that are
+  hard to undo.
 - A voice note from you is an instruction like a typed one; from anyone else, the usual access
-  rules apply.
+  rules apply. Forwarded voice notes are someone else's words, like any forwarded message.
+- Video notes are transcribed only with `video-notes: true`; notes longer than `max-duration` never
+  are, and the command is stopped after `timeout`.
 - One transcription runs at a time. If it fails, the note is marked
-  `[voice 0:12, transcription failed]`; the audio can still be downloaded.
-
-The audio is written to a private temporary file for the command and deleted afterwards.
+  `[voice message 0:12, transcription failed]`; the audio can still be downloaded.
+- The audio is written to a private temporary folder for the command and deleted right after.
+- Nothing is transcribed while the managed environment is still installing or not ready; the tool
+  says so (see `/teleclaude transcription status`).

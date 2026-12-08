@@ -50,6 +50,8 @@ export interface MediaInfo {
   duration?: number;
   /** Sticker emoji, for the description. */
   emoji?: string;
+  /** For voice and video notes transcribed before: the text, or why it failed. */
+  transcript?: { ok: true; text: string } | { ok: false; error: string };
 }
 
 /** The parts of Telegram's file objects this module reads. */
@@ -155,14 +157,36 @@ export function describeMedia(media: Omit<MediaInfo, "fileId" | "fileUniqueId">)
   return `[${parts.length === 0 ? head : `${head} ${parts.join(", ")}`}]`;
 }
 
-/** What sessions see of a message's media: no Telegram file ids. */
+/** Kinds that can be transcribed (video notes only when the config allows it). */
+export const TRANSCRIBABLE: readonly MediaKind[] = ["voice", "video_note"];
+
+/**
+ * What sessions see of a message's media: no Telegram file ids. A voice or
+ * video note transcribed before is described with its text:
+ * `[voice message 0:12, transcribed] …`, or `[voice message 0:12, transcription failed]`.
+ */
 export function toDescription(media: MediaInfo): MediaSummary {
-  const { fileId: _id, fileUniqueId: _unique, ...rest } = media;
-  return {
+  const { fileId: _id, fileUniqueId: _unique, transcript, ...rest } = media;
+  const summary: MediaSummary = {
     ...rest,
     description: describeMedia(rest),
     downloadable: DOWNLOADABLE.includes(media.kind),
   };
+  if (transcript === undefined) {
+    return summary;
+  }
+  const head = [
+    KIND_NAMES[media.kind],
+    ...(media.duration !== undefined ? [formatSeconds(media.duration)] : []),
+  ].join(" ");
+  return transcript.ok
+    ? {
+        ...summary,
+        description: `[${head}, transcribed] ${transcript.text || "(no speech recognised)"}`,
+        transcription: "ok",
+        transcript: transcript.text,
+      }
+    : { ...summary, description: `[${head}, transcription failed]`, transcription: "failed" };
 }
 
 export function formatBytes(bytes: number): string {
@@ -204,6 +228,7 @@ const KIND_EXTENSIONS: Partial<Record<MediaKind, string>> = {
   voice: "ogg",
   video: "mp4",
   animation: "mp4",
+  video_note: "mp4",
 };
 
 /**

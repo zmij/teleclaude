@@ -12,6 +12,7 @@ import {
   type RequestBody,
   type SessionEvent,
   type StatusResult,
+  type TranscribeResult,
 } from "./protocol.js";
 
 /** A request the sidecar refused. */
@@ -32,6 +33,7 @@ export interface Reply {
   history?: HistoryResult;
   count?: HistoryCount;
   download?: DownloadResult;
+  transcript?: TranscribeResult;
   sent?: { messageIds: number[] };
   poll?: PollState;
   polls?: PollSummary[];
@@ -128,6 +130,7 @@ export class SidecarConnection {
         ...(message.history !== undefined && { history: message.history }),
         ...(message.count !== undefined && { count: message.count }),
         ...(message.download !== undefined && { download: message.download }),
+        ...(message.transcript !== undefined && { transcript: message.transcript }),
         ...(message.sent !== undefined && { sent: message.sent }),
         ...(message.poll !== undefined && { poll: message.poll }),
         ...(message.polls !== undefined && { polls: message.polls }),
