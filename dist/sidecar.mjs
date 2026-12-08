@@ -22661,7 +22661,171 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
   return dir;
 }
 
+// src/shared/protocol.ts
+var LIMITS = {
+  sessionId: 256,
+  label: 256,
+  text: 64 * 1024
+};
+var MAX_HISTORY_MESSAGES = 200;
+var MAX_SESSION_COMMANDS = 50;
+var DELEGATION_MODES = ["off", "triage", "agent", "agent+triage"];
+var ProtocolError = class extends Error {
+  name = "ProtocolError";
+};
+function parseRequest(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError("request must be an object");
+  }
+  const record = value;
+  const { id, type } = record;
+  if (typeof id !== "number" || !Number.isSafeInteger(id)) {
+    throw new ProtocolError("request id must be an integer");
+  }
+  const sessionId = field(record, "sessionId", LIMITS.sessionId);
+  switch (type) {
+    case "register":
+      return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
+    case "attach":
+    case "detach":
+    case "status":
+    case "resume-polling":
+      return { id, type, sessionId };
+    case "delegation": {
+      const mode = record.mode;
+      if (typeof mode !== "string" || !DELEGATION_MODES.includes(mode)) {
+        throw new ProtocolError(`mode must be one of ${DELEGATION_MODES.join(", ")}`);
+      }
+      const model = record.model;
+      if (model !== void 0 && (typeof model !== "string" || model.length > 128)) {
+        throw new ProtocolError("model must be a short string");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        mode,
+        ...typeof model === "string" && model !== "" && { model }
+      };
+    }
+    case "commands": {
+      if (typeof record.commands !== "object" || record.commands === null || Array.isArray(record.commands)) {
+        throw new ProtocolError("commands must be a map of command names");
+      }
+      if (Object.keys(record.commands).length > MAX_SESSION_COMMANDS) {
+        throw new ProtocolError(`a session may add at most ${MAX_SESSION_COMMANDS} commands`);
+      }
+      try {
+        const commands = parseCommandEntries(record.commands, "commands");
+        return { id, type, sessionId, commands: Object.fromEntries(commands) };
+      } catch (error) {
+        throw new ProtocolError(error.message);
+      }
+    }
+    case "info": {
+      const chatId = optionalInteger(record, "chatId");
+      return { id, type, sessionId, ...chatId !== void 0 && { chatId } };
+    }
+    case "history": {
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      return {
+        id,
+        type,
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        ...threadId !== void 0 && { threadId },
+        range: parseHistoryRange(record.range)
+      };
+    }
+    case "send": {
+      const text = field(record, "text", LIMITS.text);
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      return {
+        id,
+        type,
+        sessionId,
+        text,
+        ...chatId !== void 0 && { chatId },
+        ...threadId !== void 0 && { threadId }
+      };
+    }
+    default:
+      throw new ProtocolError(`unknown request type: ${String(type).slice(0, 32)}`);
+  }
+}
+function parseHistoryRange(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError("range must be an object");
+  }
+  const range = value;
+  switch (range.kind) {
+    case "since-instruction":
+      return { kind: "since-instruction" };
+    case "last": {
+      const count = optionalInteger(range, "count");
+      if (count === void 0 || count < 1) {
+        throw new ProtocolError("range.count must be a positive integer");
+      }
+      return { kind: "last", count: Math.min(count, MAX_HISTORY_MESSAGES) };
+    }
+    case "ids": {
+      const from = optionalInteger(range, "from");
+      const to = optionalInteger(range, "to");
+      if (from === void 0 && to === void 0) {
+        throw new ProtocolError("an id range needs from, to or both");
+      }
+      return { kind: "ids", ...from !== void 0 && { from }, ...to !== void 0 && { to } };
+    }
+    case "time": {
+      const from = optionalInteger(range, "from");
+      const to = optionalInteger(range, "to");
+      if (from === void 0) {
+        throw new ProtocolError("a time range needs from");
+      }
+      return { kind: "time", from, ...to !== void 0 && { to } };
+    }
+    default:
+      throw new ProtocolError("range.kind must be since-instruction, last, ids or time");
+  }
+}
+function optionalInteger(record, name) {
+  const value = record[name];
+  if (value === void 0) {
+    return void 0;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    throw new ProtocolError(`${name} must be an integer`);
+  }
+  return value;
+}
+function field(record, name, maxLength) {
+  const value = record[name];
+  if (typeof value !== "string" || value === "") {
+    throw new ProtocolError(`${name} must be a non-empty string`);
+  }
+  if (value.length > maxLength) {
+    throw new ProtocolError(`${name} exceeds ${maxLength} characters`);
+  }
+  return value;
+}
+
 // src/sidecar/routing.ts
+function originName(origin) {
+  switch (origin.type) {
+    case "user":
+      return senderName(origin.sender_user) ?? "a user";
+    case "hidden_user":
+      return origin.sender_user_name ?? "a hidden user";
+    case "chat":
+      return origin.sender_chat?.title ?? "a chat";
+    case "channel":
+      return origin.chat?.title ?? "a channel";
+    default:
+      return "unknown";
+  }
+}
 var BOT_COMMANDS = {
   status: { description: "Show whether a Claude session is connected", ownerOnly: false },
   allow: {
@@ -22685,6 +22849,12 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
     return { action: "ignore", reason: "from-bot" };
   }
   const text = message.text ?? message.caption;
+  if (message.forward_origin !== void 0) {
+    if (chat.type !== "private") {
+      return { action: "ignore", reason: "forwarded" };
+    }
+    return from.id === access.ownerId || access.dmUsers.has(from.id) ? { action: "collect" } : { action: "refuse" };
+  }
   const candidate = addressedCommand(message, bot);
   const addressed = candidate !== void 0 && (chat.type === "private" || candidate.explicit || Object.hasOwn(BOT_COMMANDS, candidate.name) || responses.has(candidate.name)) ? candidate : void 0;
   if (addressed !== void 0 && !Object.hasOwn(BOT_COMMANDS, addressed.name)) {
@@ -22984,108 +23154,6 @@ function parseLine(line) {
   } catch (error) {
     throw new NdjsonError(`malformed JSON line: ${error.message}`);
   }
-}
-
-// src/shared/protocol.ts
-var LIMITS = {
-  sessionId: 256,
-  label: 256,
-  text: 64 * 1024
-};
-var MAX_SESSION_COMMANDS = 50;
-var DELEGATION_MODES = ["off", "triage", "agent", "agent+triage"];
-var ProtocolError = class extends Error {
-  name = "ProtocolError";
-};
-function parseRequest(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new ProtocolError("request must be an object");
-  }
-  const record = value;
-  const { id, type } = record;
-  if (typeof id !== "number" || !Number.isSafeInteger(id)) {
-    throw new ProtocolError("request id must be an integer");
-  }
-  const sessionId = field(record, "sessionId", LIMITS.sessionId);
-  switch (type) {
-    case "register":
-      return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
-    case "attach":
-    case "detach":
-    case "status":
-    case "resume-polling":
-      return { id, type, sessionId };
-    case "delegation": {
-      const mode = record.mode;
-      if (typeof mode !== "string" || !DELEGATION_MODES.includes(mode)) {
-        throw new ProtocolError(`mode must be one of ${DELEGATION_MODES.join(", ")}`);
-      }
-      const model = record.model;
-      if (model !== void 0 && (typeof model !== "string" || model.length > 128)) {
-        throw new ProtocolError("model must be a short string");
-      }
-      return {
-        id,
-        type,
-        sessionId,
-        mode,
-        ...typeof model === "string" && model !== "" && { model }
-      };
-    }
-    case "commands": {
-      if (typeof record.commands !== "object" || record.commands === null || Array.isArray(record.commands)) {
-        throw new ProtocolError("commands must be a map of command names");
-      }
-      if (Object.keys(record.commands).length > MAX_SESSION_COMMANDS) {
-        throw new ProtocolError(`a session may add at most ${MAX_SESSION_COMMANDS} commands`);
-      }
-      try {
-        const commands = parseCommandEntries(record.commands, "commands");
-        return { id, type, sessionId, commands: Object.fromEntries(commands) };
-      } catch (error) {
-        throw new ProtocolError(error.message);
-      }
-    }
-    case "info": {
-      const chatId = optionalInteger(record, "chatId");
-      return { id, type, sessionId, ...chatId !== void 0 && { chatId } };
-    }
-    case "send": {
-      const text = field(record, "text", LIMITS.text);
-      const chatId = optionalInteger(record, "chatId");
-      const threadId = optionalInteger(record, "threadId");
-      return {
-        id,
-        type,
-        sessionId,
-        text,
-        ...chatId !== void 0 && { chatId },
-        ...threadId !== void 0 && { threadId }
-      };
-    }
-    default:
-      throw new ProtocolError(`unknown request type: ${String(type).slice(0, 32)}`);
-  }
-}
-function optionalInteger(record, name) {
-  const value = record[name];
-  if (value === void 0) {
-    return void 0;
-  }
-  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
-    throw new ProtocolError(`${name} must be an integer`);
-  }
-  return value;
-}
-function field(record, name, maxLength) {
-  const value = record[name];
-  if (typeof value !== "string" || value === "") {
-    throw new ProtocolError(`${name} must be a non-empty string`);
-  }
-  if (value.length > maxLength) {
-    throw new ProtocolError(`${name} exceeds ${maxLength} characters`);
-  }
-  return value;
 }
 
 // src/sidecar/attachment.ts
@@ -23435,6 +23503,43 @@ var SidecarServer = class {
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
+      case "history": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the attached session can read history"
+          );
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "history covers only the owner's chat and chats where an allowed user addressed the bot"
+          );
+          return;
+        }
+        const history = this.#options.history;
+        if (history === void 0) {
+          this.#respond(connection, id, "history-failed", "this sidecar keeps no history");
+          return;
+        }
+        try {
+          const page = history({
+            chatId,
+            ...request.threadId !== void 0 && { threadId: request.threadId },
+            range: request.range
+          });
+          this.#write(connection, { type: "response", id, ok: true, history: { chatId, ...page } });
+        } catch (error) {
+          this.#respond(connection, id, "history-failed", error);
+        }
+        return;
+      }
       case "send": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(connection, id, "not-attached", "only the attached session can send");
@@ -23595,6 +23700,7 @@ async function publishMenus(telegram, bot, commands, log2) {
 function mergeCommands(configured, project) {
   return new Map([...configured, ...Object.entries(project)]);
 }
+var COLLECTED_REACTION = "\u{1F440}";
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
   const { bot, telegram, store, log: log2 } = deps;
@@ -23615,7 +23721,7 @@ async function startSidecar(deps) {
       recentForward = { message, at: Date.now() };
     }
     const decision = route(message, identity, store.access(bot.ownerId), commands());
-    store.record(message, decision);
+    const row = store.record(message, decision);
     if (decision.action === "ignore" && message.chat.type !== "private") {
       const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
       log2(
@@ -23639,6 +23745,14 @@ async function startSidecar(deps) {
       await telegram.send(message.chat.id, decision.text, threadOf(message));
       return;
     }
+    if (decision.action === "collect") {
+      try {
+        await telegram.react(message.chat.id, message.message_id, COLLECTED_REACTION);
+      } catch (error) {
+        log2(`reacting to a forwarded message failed: ${error.message}`);
+      }
+      return;
+    }
     if (decision.action === "refuse") {
       log2(`refused a private message from user ${message.from?.id}`);
       await telegram.send(message.chat.id, REFUSAL, threadOf(message));
@@ -23650,6 +23764,7 @@ async function startSidecar(deps) {
     }
     const name = senderName(from);
     const threadId = threadOf(message);
+    const forwarded = store.collectedBefore(chat.id, row);
     const delivered = await server.deliverMessage({
       text: decision.text,
       chat: {
@@ -23663,7 +23778,8 @@ async function startSidecar(deps) {
         ...name !== void 0 && { name },
         ...from?.username !== void 0 && { username: from.username }
       },
-      ...decision.command !== void 0 && { command: decision.command }
+      ...decision.command !== void 0 && { command: decision.command },
+      ...forwarded > 0 && { forwarded }
     });
     if (delivered) {
       typing.start(chat.id, threadId);
@@ -23743,6 +23859,7 @@ async function startSidecar(deps) {
       }
     },
     describe: describe2,
+    history: (query) => store.history({ ...query, limit: MAX_HISTORY_MESSAGES }),
     onCommandsChange: (project) => {
       log2(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
       updateMenus();
@@ -23900,7 +24017,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path3.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 1;
+var SCHEMA_VERSION = 2;
 var SCHEMA = `
   CREATE TABLE IF NOT EXISTS messages (
     id              INTEGER PRIMARY KEY,
@@ -23914,8 +24031,11 @@ var SCHEMA = `
     sender_username TEXT,
     sender_name     TEXT,
     text            TEXT,
-    action          TEXT    NOT NULL,  -- forward | command | refuse | ignore
-    reason          TEXT               -- why it was ignored
+    action          TEXT    NOT NULL,  -- forward | collect | respond | command | refuse | ignore
+    reason          TEXT,              -- why it was ignored
+    thread_id       INTEGER,           -- schema 2: topic or thread, when in one
+    forward_from    TEXT,              -- schema 2: who a forwarded message came from
+    reply_to        INTEGER            -- schema 2: message_id it replies to
   );
   CREATE INDEX IF NOT EXISTS messages_by_chat ON messages (chat_id, action);
 
@@ -23928,6 +24048,22 @@ var SCHEMA = `
     updated_at INTEGER NOT NULL             -- ms since epoch
   );
 `;
+function toHistoryMessage(row) {
+  return {
+    id: row.message_id,
+    at: row.sent_at,
+    ...row.thread_id !== null && { threadId: row.thread_id },
+    from: {
+      id: row.sender_id ?? 0,
+      ...row.sender_name !== null && { name: row.sender_name },
+      ...row.sender_username !== null && { username: row.sender_username }
+    },
+    ...row.text !== null && { text: row.text },
+    ...row.forward_from !== null && { forwardedFrom: row.forward_from },
+    ...row.reply_to !== null && { replyTo: row.reply_to },
+    ...row.action === "forward" && { delivered: true }
+  };
+}
 var SCOPE_COLUMN = { dm: "dm", group: "grp" };
 var MessageStore = class _MessageStore {
   #db;
@@ -23938,8 +24074,9 @@ var MessageStore = class _MessageStore {
     this.#db = db;
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
-                            sender_id, sender_username, sender_name, text, action, reason)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            sender_id, sender_username, sender_name, text, action, reason,
+                            thread_id, forward_from, reply_to)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.#forwardedInChat = db.prepare(
       "SELECT 1 FROM messages WHERE chat_id = ? AND action = 'forward' LIMIT 1"
@@ -23969,13 +24106,20 @@ var MessageStore = class _MessageStore {
       throw new Error(`${file} was written by a newer teleclaude (schema ${version})`);
     }
     db.exec(SCHEMA);
+    if (version === 1) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN thread_id INTEGER;
+        ALTER TABLE messages ADD COLUMN forward_from TEXT;
+        ALTER TABLE messages ADD COLUMN reply_to INTEGER;
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
-  /** Records a received message and what was done with it. */
+  /** Records a received message and what was done with it; returns its row id. */
   record(message, route2, receivedAt = Date.now()) {
     const { chat, from } = message;
-    this.#insert.run(
+    const result = this.#insert.run(
       receivedAt,
       message.date * 1e3,
       chat.id,
@@ -23987,8 +24131,85 @@ var MessageStore = class _MessageStore {
       senderName(from) ?? null,
       message.text ?? message.caption ?? null,
       route2.action,
-      route2.action === "ignore" ? route2.reason : null
+      route2.action === "ignore" ? route2.reason : null,
+      message.is_topic_message ? message.message_thread_id ?? null : null,
+      message.forward_origin !== void 0 ? originName(message.forward_origin) : null,
+      message.reply_to_message?.message_id ?? null
     );
+    return Number(result.lastInsertRowid);
+  }
+  /**
+   * How many forwarded messages were collected in a chat since the last
+   * message delivered there before row `rowId`: the ones an instruction at
+   * `rowId` may refer to.
+   */
+  collectedBefore(chatId, rowId) {
+    const row = this.#db.prepare(
+      `SELECT count(*) AS n FROM messages
+         WHERE chat_id = ? AND action = 'collect' AND id < ?
+           AND id > coalesce((SELECT max(id) FROM messages
+                              WHERE chat_id = ? AND action = 'forward' AND id < ?), 0)`
+    ).get(chatId, rowId, chatId, rowId);
+    return row.n;
+  }
+  /**
+   * Stored messages of one chat (and thread, if given), oldest first; at most
+   * `limit`, the latest ones when more match. The default range is everything
+   * since the instruction before the latest one: the latest delivered message
+   * and whatever came between it and the one delivered before it.
+   */
+  history(query) {
+    const where = ["chat_id = ?"];
+    const params = [query.chatId];
+    if (query.threadId !== void 0) {
+      where.push("thread_id = ?");
+      params.push(query.threadId);
+    }
+    const scope = where.join(" AND ");
+    const range = query.range;
+    switch (range.kind) {
+      case "since-instruction": {
+        const delivered = this.#db.prepare(
+          `SELECT id FROM messages WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT 2`
+        ).all(...params);
+        if (delivered.length > 0) {
+          where.push("id > ?", "id <= ?");
+          params.push(delivered[1]?.id ?? 0, delivered[0]?.id ?? 0);
+        }
+        break;
+      }
+      case "last":
+        break;
+      case "ids":
+        if (range.from !== void 0) {
+          where.push("message_id >= ?");
+          params.push(range.from);
+        }
+        if (range.to !== void 0) {
+          where.push("message_id <= ?");
+          params.push(range.to);
+        }
+        break;
+      case "time":
+        where.push("sent_at >= ?");
+        params.push(range.from);
+        if (range.to !== void 0) {
+          where.push("sent_at <= ?");
+          params.push(range.to);
+        }
+        break;
+    }
+    const limit = Math.min(range.kind === "last" ? range.count : query.limit, query.limit);
+    const rows = this.#db.prepare(
+      `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
+                action, forward_from, reply_to
+         FROM messages WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`
+    ).all(...params, limit + 1);
+    const truncated = rows.length > limit;
+    return {
+      messages: rows.slice(0, limit).reverse().map(toHistoryMessage),
+      truncated
+    };
   }
   /** Groups the bot has stored messages from, most recently active first, with their latest title. */
   knownGroups() {
@@ -24082,6 +24303,11 @@ var Telegram = class {
       throw new Error("Telegram returned no username for the bot");
     }
     return { id: me.id, username: me.username };
+  }
+  async react(chatId, messageId, emoji) {
+    await this.#api.setMessageReaction(chatId, messageId, [
+      { type: "emoji", emoji }
+    ]);
   }
   async sendTyping(chatId, threadId) {
     try {

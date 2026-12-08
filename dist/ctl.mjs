@@ -7798,7 +7798,8 @@ var SidecarConnection = class _SidecarConnection {
     if (message.ok) {
       pending.resolve({
         ...message.status !== void 0 && { status: message.status },
-        ...message.info !== void 0 && { info: message.info }
+        ...message.info !== void 0 && { info: message.info },
+        ...message.history !== void 0 && { history: message.history }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
@@ -7818,6 +7819,79 @@ var SidecarConnection = class _SidecarConnection {
     }
   }
 };
+
+// src/shared/history.ts
+var UNITS = {
+  s: 1e3,
+  m: 60 * 1e3,
+  min: 60 * 1e3,
+  h: 60 * 60 * 1e3,
+  d: 24 * 60 * 60 * 1e3,
+  w: 7 * 24 * 60 * 60 * 1e3
+};
+function parseTimePoint(value, now, where) {
+  const span = /^\s*(\d+)\s*(s|m|min|h|d|w)\s*$/i.exec(value);
+  if (span !== null) {
+    const unit = UNITS[(span[2] ?? "").toLowerCase()];
+    return now - Number(span[1]) * unit;
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(value.trim())) {
+    const at = Date.parse(value);
+    if (!Number.isNaN(at)) {
+      return at;
+    }
+  }
+  throw new Error(`${where} must be a span such as 30m, 2h or 1d, or an ISO time`);
+}
+function positive(value, name) {
+  if (value === void 0 || value === "") {
+    return void 0;
+  }
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error(`${name} must be a positive integer`);
+  }
+  return parsed;
+}
+function historyRange(options, now = Date.now()) {
+  const last = positive(options.last, "last");
+  const sinceId = positive(options.sinceId, "since_id");
+  const fromId = positive(options.fromId, "from_id");
+  const toId = positive(options.toId, "to_id");
+  const since = options.since ? options.since : void 0;
+  const until = options.until ? options.until : void 0;
+  const kinds = [
+    last !== void 0,
+    sinceId !== void 0,
+    fromId !== void 0 || toId !== void 0,
+    since !== void 0 || until !== void 0
+  ].filter(Boolean).length;
+  if (kinds > 1) {
+    throw new Error("give one range: last, since_id, from_id/to_id, or since/until");
+  }
+  if (last !== void 0) {
+    return { kind: "last", count: last };
+  }
+  if (sinceId !== void 0) {
+    return { kind: "ids", from: sinceId };
+  }
+  if (fromId !== void 0 || toId !== void 0) {
+    return {
+      kind: "ids",
+      ...fromId !== void 0 && { from: fromId },
+      ...toId !== void 0 && { to: toId }
+    };
+  }
+  if (until !== void 0 && since === void 0) {
+    throw new Error("until needs since");
+  }
+  if (since !== void 0) {
+    const from = parseTimePoint(since, now, "since");
+    const to = until === void 0 ? void 0 : parseTimePoint(until, now, "until");
+    return { kind: "time", from, ...to !== void 0 && { to } };
+  }
+  return { kind: "since-instruction" };
+}
 
 // src/shared/project.ts
 var import_yaml2 = __toESM(require_dist(), 1);
@@ -7987,7 +8061,13 @@ var { values, positionals } = parseArgs({
     model: { type: "string" },
     chat: { type: "string" },
     thread: { type: "string" },
-    "project-file": { type: "string" }
+    "project-file": { type: "string" },
+    last: { type: "string" },
+    "since-id": { type: "string" },
+    "from-id": { type: "string" },
+    "to-id": { type: "string" },
+    since: { type: "string" },
+    until: { type: "string" }
   }
 });
 var print = (result) => {
@@ -8038,6 +8118,25 @@ async function request(verb, sessionId) {
       const project = parseProjectFile(await readStdin(), projectFileName());
       return { type: "commands", sessionId, commands: project.commands };
     }
+    case "history": {
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      const range = historyRange({
+        last: values.last,
+        sinceId: values["since-id"],
+        fromId: values["from-id"],
+        toId: values["to-id"],
+        since: values.since,
+        until: values.until
+      });
+      return {
+        type: "history",
+        sessionId,
+        range,
+        ...chatId !== void 0 && { chatId },
+        ...threadId !== void 0 && { threadId }
+      };
+    }
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...chatId !== void 0 && { chatId } };
@@ -8056,7 +8155,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, delegation, commands, delegate-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, delegation, commands, delegate-settings or bots`
       );
   }
 }
