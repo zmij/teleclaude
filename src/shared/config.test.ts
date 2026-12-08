@@ -1,0 +1,210 @@
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import path from "node:path";
+import { inspect } from "node:util";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  type Config,
+  ConfigError,
+  defaultConfigPath,
+  loadConfig,
+  parseConfig,
+  resolveBot,
+  Secret,
+} from "./config.js";
+
+// Fake tokens in the shape BotFather issues.
+const TOKEN_A = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const TOKEN_B = "222222:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+
+const twoBots = `
+telegram:
+  alpha_bot:
+    api-key: "${TOKEN_A}"
+    owner-id: 1001
+  beta-bot:
+    api-key: "${TOKEN_B}"
+    owner-id: 1002
+`;
+
+describe("parseConfig", () => {
+  it("parses bots, default-bot and projects", () => {
+    const config = parseConfig(
+      `${twoBots}
+default-bot: alpha_bot
+projects:
+  /srv/work: beta-bot
+  ~/src/teleclaude: alpha_bot
+`,
+    );
+
+    expect([...config.bots.keys()]).toEqual(["alpha_bot", "beta-bot"]);
+    const alpha = config.bots.get("alpha_bot");
+    expect(alpha?.ownerId).toBe(1001);
+    expect(alpha?.token.reveal()).toBe(TOKEN_A);
+    expect(config.defaultBot).toBe("alpha_bot");
+    expect(config.projects).toEqual(
+      new Map([
+        ["/srv/work", "beta-bot"],
+        [path.join(homedir(), "src/teleclaude"), "alpha_bot"],
+      ]),
+    );
+  });
+
+  it.each([
+    ["invalid YAML", "telegram: [unclosed", /invalid YAML/],
+    ["a non-mapping root", "- just a list", /must be a mapping/],
+    ["no telegram section", "default-bot: x", /telegram must be a mapping/],
+    ["no bots", "telegram: {}", /at least one bot/],
+    ["an unknown top-level key", `${twoBots}\nbots: {}`, /unknown key "bots"/],
+    [
+      "an unknown bot key",
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    owner-name: me`,
+      /unknown key "owner-name"/,
+    ],
+    [
+      "an invalid bot name",
+      `telegram:\n  "bad name":\n    api-key: "${TOKEN_A}"\n    owner-id: 1`,
+      /bot names may contain only/,
+    ],
+    ["a malformed token", "telegram:\n  a:\n    api-key: nope\n    owner-id: 1", /api-key must/],
+    [
+      "a missing owner-id",
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"`,
+      /owner-id must be your numeric/,
+    ],
+    [
+      "a non-numeric owner-id",
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: "@me"`,
+      /owner-id must be your numeric/,
+    ],
+    ["an unknown default-bot", `${twoBots}\ndefault-bot: gamma`, /default-bot must name a bot/],
+    [
+      "a project mapped to an unknown bot",
+      `${twoBots}\nprojects:\n  /srv/x: gamma`,
+      /must name a bot/,
+    ],
+    [
+      "a relative project directory",
+      `${twoBots}\nprojects:\n  src/x: alpha_bot`,
+      /must be absolute/,
+    ],
+  ])("rejects %s", (_name, text, message) => {
+    expect(() => parseConfig(text)).toThrow(ConfigError);
+    expect(() => parseConfig(text)).toThrow(message);
+  });
+
+  it("never puts a token in an error message", () => {
+    const text = `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: -5`;
+    expect(() => parseConfig(text)).toThrow(ConfigError);
+    try {
+      parseConfig(text);
+    } catch (error) {
+      expect((error as Error).message).not.toContain(TOKEN_A);
+    }
+  });
+});
+
+describe("resolveBot", () => {
+  let config: Config;
+
+  beforeEach(() => {
+    config = parseConfig(`${twoBots}
+projects:
+  /srv/work: beta-bot
+  /srv/work/special: alpha_bot
+`);
+  });
+
+  it("prefers TELECLAUDE_BOT over everything else", () => {
+    const bot = resolveBot(config, {
+      projectDir: "/srv/work",
+      env: { TELECLAUDE_BOT: "alpha_bot" },
+    });
+    expect(bot.name).toBe("alpha_bot");
+  });
+
+  it("rejects an unknown TELECLAUDE_BOT, listing the configured bots", () => {
+    expect(() => resolveBot(config, { env: { TELECLAUDE_BOT: "gamma" } })).toThrow(
+      /unknown bot "gamma"; configured: alpha_bot, beta-bot/,
+    );
+  });
+
+  it("uses the most specific project entry, covering worktrees below it", () => {
+    const env = {};
+    expect(resolveBot(config, { projectDir: "/srv/work", env }).name).toBe("beta-bot");
+    expect(resolveBot(config, { projectDir: "/srv/work/.claude/worktrees/x", env }).name).toBe(
+      "beta-bot",
+    );
+    expect(resolveBot(config, { projectDir: "/srv/work/special/sub", env }).name).toBe("alpha_bot");
+  });
+
+  it("does not treat a sibling directory with a common prefix as inside a project", () => {
+    expect(() => resolveBot(config, { projectDir: "/srv/workshop", env: {} })).toThrow(
+      /several bots are configured/,
+    );
+  });
+
+  it("falls back to default-bot", () => {
+    const withDefault = parseConfig(`${twoBots}\ndefault-bot: beta-bot`);
+    expect(resolveBot(withDefault, { projectDir: "/elsewhere", env: {} }).name).toBe("beta-bot");
+  });
+
+  it("uses the only bot when just one is configured", () => {
+    const single = parseConfig(`telegram:\n  solo:\n    api-key: "${TOKEN_A}"\n    owner-id: 7`);
+    expect(resolveBot(single, { env: {} }).name).toBe("solo");
+  });
+});
+
+describe("Secret", () => {
+  const secret = new Secret(TOKEN_A);
+
+  it("reveals the value only on request", () => {
+    expect(secret.reveal()).toBe(TOKEN_A);
+  });
+
+  it("is redacted when printed, interpolated, inspected or serialised", () => {
+    expect(String(secret)).toBe("[redacted]");
+    expect(`${secret}`).toBe("[redacted]");
+    expect(inspect({ secret })).not.toContain(TOKEN_A);
+    expect(JSON.stringify({ secret })).toBe('{"secret":"[redacted]"}');
+  });
+});
+
+describe("defaultConfigPath", () => {
+  it("honours TELECLAUDE_CONFIG, then XDG_CONFIG_HOME, then ~/.config", () => {
+    expect(defaultConfigPath({ TELECLAUDE_CONFIG: "/x/c.yaml" })).toBe("/x/c.yaml");
+    expect(defaultConfigPath({ XDG_CONFIG_HOME: "/xdg" })).toBe("/xdg/teleclaude/config.yaml");
+    expect(defaultConfigPath({})).toBe(path.join(homedir(), ".config/teleclaude/config.yaml"));
+  });
+});
+
+describe("loadConfig", () => {
+  let dir: string;
+  let file: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-config-"));
+    file = path.join(dir, "config.yaml");
+    await writeFile(file, twoBots);
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it.skipIf(process.platform === "win32")("loads a file only its owner can access", async () => {
+    await chmod(file, 0o600);
+    const config = await loadConfig(file);
+    expect(config.bots.size).toBe(2);
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a file others can read", async () => {
+    await chmod(file, 0o644);
+    await expect(loadConfig(file)).rejects.toThrow(/chmod 600/);
+  });
+
+  it("reports a missing file", async () => {
+    await expect(loadConfig(path.join(dir, "absent.yaml"))).rejects.toThrow(/cannot read/);
+  });
+});
