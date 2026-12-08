@@ -1,5 +1,5 @@
 import type { BotConfig, CommandConfig } from "../shared/config.js";
-import type { TranscribeRequest, TranscribeResult } from "../shared/protocol.js";
+import type { SenderAccess, TranscribeRequest, TranscribeResult } from "../shared/protocol.js";
 import {
   type InfoResult,
   MAX_HISTORY_MESSAGES,
@@ -426,6 +426,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         id: from?.id ?? 0,
         ...(name !== undefined && { name }),
         ...(from?.username !== undefined && { username: from.username }),
+        ...(from !== undefined && { access: accessOf(from.id) }),
       },
       ...(decision.command !== undefined && { command: decision.command }),
       ...(unread > 0 && { unread }),
@@ -439,6 +440,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
     }
   };
+
+  /** A user's access to the bot as of now, for what the session is shown. */
+  const accessOf = (userId: number): SenderAccess => store.accessOf(userId, bot.ownerId);
 
   const isAllowed = (userId: number): boolean => {
     const access = store.access(bot.ownerId);
@@ -482,6 +486,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             id: update.user.id,
             ...(update.user.name !== undefined && { name: update.user.name }),
             ...(update.user.username !== undefined && { username: update.user.username }),
+            access: accessOf(update.user.id),
           },
         }),
         ...(update.actor !== undefined && { actor: update.actor }),
@@ -558,6 +563,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     store: store.polls,
     isAllowed,
+    accessOf,
     notify: (event) => server.notifyAttached(event),
     log,
   });
@@ -617,7 +623,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (query.range.kind === "after-instruction") {
       await awaitBurst(query.chatId, query.threadId);
     }
-    const page = store.history({ ...query, limit: MAX_HISTORY_MESSAGES });
+    const stored = store.history({ ...query, limit: MAX_HISTORY_MESSAGES });
+    // Each sender's access as of now; the bot's own messages and unknown senders have none to show.
+    const page = {
+      ...stored,
+      messages: stored.messages.map((message) =>
+        message.fromBot !== undefined || message.from.id === 0
+          ? message
+          : { ...message, from: { ...message.from, access: accessOf(message.from.id) } },
+      ),
+    };
     const unread = page.messages.filter((message) => message.unread === true).map((m) => m.id);
     for (const messageId of store.markRead(query.chatId, unread)) {
       await setReaction(query.chatId, messageId, READ_REACTION, true);

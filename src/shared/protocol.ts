@@ -46,6 +46,37 @@ export interface SenderRef {
   id: number;
   name?: string;
   username?: string;
+  /**
+   * The sender's access to the bot when the sidecar reported it. Display
+   * names are not unique and anyone can set theirs: this, with the id, is
+   * what tells the owner from others.
+   */
+  access?: SenderAccess;
+}
+
+/** A sender's access to the bot: the owner, granted (private chats, groups or both), or none. */
+export type SenderAccess = "owner" | "dm" | "group" | "both" | "none";
+
+const SENDER_ACCESS: readonly string[] = ["owner", "dm", "group", "both", "none"];
+
+export function isSenderAccess(value: unknown): value is SenderAccess {
+  return typeof value === "string" && SENDER_ACCESS.includes(value);
+}
+
+/** How a sender's access reads in what the session sees. */
+export function accessLabel(access: SenderAccess): string {
+  switch (access) {
+    case "owner":
+      return "owner";
+    case "dm":
+      return "DM access";
+    case "group":
+      return "group access";
+    case "both":
+      return "DM and group access";
+    case "none":
+      return "no access";
+  }
 }
 
 /** Why the sidecar stopped polling Telegram. */

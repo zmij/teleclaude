@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { LIMITS, ProtocolError, parseRequest, parseServerMessage } from "./protocol.js";
+import {
+  accessLabel,
+  isSenderAccess,
+  LIMITS,
+  ProtocolError,
+  parseRequest,
+  parseServerMessage,
+} from "./protocol.js";
 
 describe("parseRequest", () => {
   it.each([
@@ -92,6 +99,21 @@ describe("transcribe requests", () => {
     expect(() =>
       parseRequest({ id: 4, type: "transcribe", sessionId: "s", messageId: 7, retry: "yes" }),
     ).toThrow("retry must be true or false");
+  });
+});
+
+describe("sender access", () => {
+  it("recognises the access values and labels them as the session sees them", () => {
+    for (const value of ["owner", "dm", "group", "both", "none"]) {
+      expect(isSenderAccess(value)).toBe(true);
+    }
+    expect(isSenderAccess("admin")).toBe(false);
+    expect(isSenderAccess(undefined)).toBe(false);
+    expect(accessLabel("owner")).toBe("owner");
+    expect(accessLabel("dm")).toBe("DM access");
+    expect(accessLabel("group")).toBe("group access");
+    expect(accessLabel("both")).toBe("DM and group access");
+    expect(accessLabel("none")).toBe("no access");
   });
 });
 
