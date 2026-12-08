@@ -21,7 +21,18 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
+      # This repository uses SHA-256 object IDs. actions/checkout initialises a
+      # SHA-1 repository and cannot fetch them, so check out manually.
+      - name: Checkout
+        env:
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$REPO"
+          git fetch --quiet --depth=1 origin "$SHA"
+          git checkout --quiet --detach FETCH_HEAD
+          git log --oneline -1
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
