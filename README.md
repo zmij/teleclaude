@@ -13,12 +13,16 @@ another session takes over from the previous one.
 
 ## Quick start
 
+Install the plugin from this repository's marketplace (Node.js 24 must be on your `PATH`):
+
 ```sh
-git clone https://github.com/zmij/teleclaude.git ~/src/teleclaude
-cd ~/src/teleclaude && corepack enable && pnpm install && pnpm build
-claude plugin marketplace add ~/src/teleclaude
+claude plugin marketplace add zmij/teleclaude
 claude plugin install teleclaude@teleclaude
 ```
+
+or, inside Claude Code, `/plugin install teleclaude --marketplace zmij/teleclaude`. Updates arrive
+with `claude plugin update teleclaude@teleclaude`. The marketplace installs a ready-built plugin
+from the `release` branch, which is published automatically from `master`.
 
 Configure your bot (below), start a Claude Code session, and run `/teleclaude connect`. To keep a
 session reachable around the clock, see [Running Claude Code as a service](docs/running-as-a-service.md).
