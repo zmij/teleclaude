@@ -7,11 +7,14 @@
 //   node ctl.mjs bots [--project <dir>]   (bot names and the default; never tokens)
 //   node ctl.mjs delegate-settings [--project <dir>] [--bot <name>] [--project-file <path> < text]
 //       (model, mode, instructions; the project file's text, as the plugin read it, on stdin)
+//   node ctl.mjs history --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
+//       [--last N | --since-id ID | --from-id A --to-id B | --since 2h|ISO [--until …]]
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 import { parseArgs } from "node:util";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import { DELEGATE_MODES, type DelegateMode } from "../shared/config.js";
+import { historyRange } from "../shared/history.js";
 import { parseProjectFile } from "../shared/project.js";
 import type { RequestBody } from "../shared/protocol.js";
 import { delegateSettings, listBots, resolveTarget } from "../shared/sidecar.js";
@@ -27,6 +30,12 @@ const { values, positionals } = parseArgs({
     chat: { type: "string" },
     thread: { type: "string" },
     "project-file": { type: "string" },
+    last: { type: "string" },
+    "since-id": { type: "string" },
+    "from-id": { type: "string" },
+    "to-id": { type: "string" },
+    since: { type: "string" },
+    until: { type: "string" },
   },
 });
 
@@ -82,6 +91,25 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       const project = parseProjectFile(await readStdin(), projectFileName());
       return { type: "commands", sessionId, commands: project.commands };
     }
+    case "history": {
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      const range = historyRange({
+        last: values.last,
+        sinceId: values["since-id"],
+        fromId: values["from-id"],
+        toId: values["to-id"],
+        since: values.since,
+        until: values.until,
+      });
+      return {
+        type: "history",
+        sessionId,
+        range,
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+      };
+    }
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...(chatId !== undefined && { chatId }) };
@@ -100,7 +128,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, delegation, commands, delegate-settings or bots`,
       );
   }
 }

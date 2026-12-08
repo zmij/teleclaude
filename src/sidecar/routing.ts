@@ -11,6 +11,10 @@
  *   private chats and groups alike, and never reach the session. Owner-only
  *   commands are routed the same way; the handler checks who may run them.
  *
+ * - Forwarded messages are never commands or instructions: in private chats
+ *   from someone with access they are stored and acknowledged (collected), in
+ *   groups only stored; the session reads them through history.
+ *
  * Access grants live in the message store and are managed by the owner.
  *
  * The Telegram shapes below are the subset of the Bot API's `Message` this
@@ -45,6 +49,26 @@ export interface TgForwardOrigin {
   sender_user?: TgUser | undefined;
   /** Set when `type` is "hidden_user": the sender hides their account. */
   sender_user_name?: string | undefined;
+  /** Set when `type` is "chat": the group or channel that sent it anonymously. */
+  sender_chat?: { title?: string | undefined } | undefined;
+  /** Set when `type` is "channel". */
+  chat?: { title?: string | undefined } | undefined;
+}
+
+/** Who a forwarded message came from, for display. */
+export function originName(origin: TgForwardOrigin): string {
+  switch (origin.type) {
+    case "user":
+      return senderName(origin.sender_user) ?? "a user";
+    case "hidden_user":
+      return origin.sender_user_name ?? "a hidden user";
+    case "chat":
+      return origin.sender_chat?.title ?? "a chat";
+    case "channel":
+      return origin.chat?.title ?? "a channel";
+    default:
+      return "unknown";
+  }
 }
 
 export interface TgMessage {
@@ -89,7 +113,9 @@ export type IgnoreReason =
   /** Addressed to the bot from a group by someone not allowed to. */
   | "not-allowed"
   /** No text to forward (stickers, media without caption, service messages). */
-  | "no-text";
+  | "no-text"
+  /** A forwarded message in a group: stored, readable through history, never acted on. */
+  | "forwarded";
 
 /** Commands the sidecar answers itself. */
 export const BOT_COMMANDS = {
@@ -124,6 +150,12 @@ export type Route =
   /** Answered by the sidecar with a configured response. */
   | { action: "respond"; text: string }
   | { action: "command"; command: BotCommand; args: string }
+  /**
+   * A forwarded message from someone with access, in a private chat: stored and
+   * acknowledged, but not delivered. Forwarded messages are never instructions;
+   * the session reads them through history when an instruction refers to them.
+   */
+  | { action: "collect" }
   | { action: "refuse" }
   | { action: "ignore"; reason: IgnoreReason };
 
@@ -144,6 +176,17 @@ export function route(
     return { action: "ignore", reason: "from-bot" };
   }
   const text = message.text ?? message.caption;
+
+  // Forwarded messages are someone else's words: never a command or an
+  // instruction, whatever they contain.
+  if (message.forward_origin !== undefined) {
+    if (chat.type !== "private") {
+      return { action: "ignore", reason: "forwarded" };
+    }
+    return from.id === access.ownerId || access.dmUsers.has(from.id)
+      ? { action: "collect" }
+      : { action: "refuse" };
+  }
 
   const candidate = addressedCommand(message, bot);
   // In a group, a bare /name is ours only if we know the command: Telegram

@@ -2,7 +2,8 @@ import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type Access, type Route, senderName, type TgMessage } from "./routing.js";
+import type { HistoryMessage, HistoryRange } from "../shared/protocol.js";
+import { type Access, originName, type Route, senderName, type TgMessage } from "./routing.js";
 
 /**
  * Per-bot state in one SQLite database per bot identity:
@@ -10,7 +11,7 @@ import { type Access, type Route, senderName, type TgMessage } from "./routing.j
  * every message the bot receives (kept for the configured retention), and the
  * access the owner has granted (kept until revoked).
  * Uses Node's built-in `node:sqlite`, so there is no native dependency.
- * The directory is private to the user; retention is not implemented yet.
+ * The directory is private to the user.
  */
 
 export function dataDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -22,7 +23,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS messages (
@@ -37,8 +38,11 @@ const SCHEMA = `
     sender_username TEXT,
     sender_name     TEXT,
     text            TEXT,
-    action          TEXT    NOT NULL,  -- forward | command | refuse | ignore
-    reason          TEXT               -- why it was ignored
+    action          TEXT    NOT NULL,  -- forward | collect | respond | command | refuse | ignore
+    reason          TEXT,              -- why it was ignored
+    thread_id       INTEGER,           -- schema 2: topic or thread, when in one
+    forward_from    TEXT,              -- schema 2: who a forwarded message came from
+    reply_to        INTEGER            -- schema 2: message_id it replies to
   );
   CREATE INDEX IF NOT EXISTS messages_by_chat ON messages (chat_id, action);
 
@@ -51,6 +55,50 @@ const SCHEMA = `
     updated_at INTEGER NOT NULL             -- ms since epoch
   );
 `;
+
+export interface HistoryQuery {
+  chatId: number;
+  threadId?: number | undefined;
+  range: HistoryRange;
+  /** The most messages to return. */
+  limit: number;
+}
+
+export interface HistoryPage {
+  messages: HistoryMessage[];
+  /** Whether more messages matched than were returned (the oldest were left out). */
+  truncated: boolean;
+}
+
+interface HistoryRow {
+  message_id: number;
+  sent_at: number;
+  thread_id: number | null;
+  sender_id: number | null;
+  sender_username: string | null;
+  sender_name: string | null;
+  text: string | null;
+  action: string;
+  forward_from: string | null;
+  reply_to: number | null;
+}
+
+function toHistoryMessage(row: HistoryRow): HistoryMessage {
+  return {
+    id: row.message_id,
+    at: row.sent_at,
+    ...(row.thread_id !== null && { threadId: row.thread_id }),
+    from: {
+      id: row.sender_id ?? 0,
+      ...(row.sender_name !== null && { name: row.sender_name }),
+      ...(row.sender_username !== null && { username: row.sender_username }),
+    },
+    ...(row.text !== null && { text: row.text }),
+    ...(row.forward_from !== null && { forwardedFrom: row.forward_from }),
+    ...(row.reply_to !== null && { replyTo: row.reply_to }),
+    ...(row.action === "forward" && { delivered: true }),
+  };
+}
 
 /** What a grant covers: private messages, or mentions in groups. */
 export type AccessScope = "dm" | "group";
@@ -83,8 +131,9 @@ export class MessageStore {
     this.#db = db;
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
-                            sender_id, sender_username, sender_name, text, action, reason)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            sender_id, sender_username, sender_name, text, action, reason,
+                            thread_id, forward_from, reply_to)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.#forwardedInChat = db.prepare(
       "SELECT 1 FROM messages WHERE chat_id = ? AND action = 'forward' LIMIT 1",
@@ -118,14 +167,22 @@ export class MessageStore {
       throw new Error(`${file} was written by a newer teleclaude (schema ${version})`);
     }
     db.exec(SCHEMA);
+    if (version === 1) {
+      // Schema 1 lacked the columns history needs; earlier rows keep them empty.
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN thread_id INTEGER;
+        ALTER TABLE messages ADD COLUMN forward_from TEXT;
+        ALTER TABLE messages ADD COLUMN reply_to INTEGER;
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
 
-  /** Records a received message and what was done with it. */
-  record(message: TgMessage, route: Route, receivedAt = Date.now()): void {
+  /** Records a received message and what was done with it; returns its row id. */
+  record(message: TgMessage, route: Route, receivedAt = Date.now()): number {
     const { chat, from } = message;
-    this.#insert.run(
+    const result = this.#insert.run(
       receivedAt,
       message.date * 1000,
       chat.id,
@@ -138,7 +195,92 @@ export class MessageStore {
       message.text ?? message.caption ?? null,
       route.action,
       route.action === "ignore" ? route.reason : null,
+      message.is_topic_message ? (message.message_thread_id ?? null) : null,
+      message.forward_origin !== undefined ? originName(message.forward_origin) : null,
+      message.reply_to_message?.message_id ?? null,
     );
+    return Number(result.lastInsertRowid);
+  }
+
+  /**
+   * How many forwarded messages were collected in a chat since the last
+   * message delivered there before row `rowId`: the ones an instruction at
+   * `rowId` may refer to.
+   */
+  collectedBefore(chatId: number, rowId: number): number {
+    const row = this.#db
+      .prepare(
+        `SELECT count(*) AS n FROM messages
+         WHERE chat_id = ? AND action = 'collect' AND id < ?
+           AND id > coalesce((SELECT max(id) FROM messages
+                              WHERE chat_id = ? AND action = 'forward' AND id < ?), 0)`,
+      )
+      .get(chatId, rowId, chatId, rowId) as { n: number };
+    return row.n;
+  }
+
+  /**
+   * Stored messages of one chat (and thread, if given), oldest first; at most
+   * `limit`, the latest ones when more match. The default range is everything
+   * since the instruction before the latest one: the latest delivered message
+   * and whatever came between it and the one delivered before it.
+   */
+  history(query: HistoryQuery): HistoryPage {
+    const where = ["chat_id = ?"];
+    const params: (number | string)[] = [query.chatId];
+    if (query.threadId !== undefined) {
+      where.push("thread_id = ?");
+      params.push(query.threadId);
+    }
+    const scope = where.join(" AND ");
+    const range = query.range;
+    switch (range.kind) {
+      case "since-instruction": {
+        const delivered = this.#db
+          .prepare(
+            `SELECT id FROM messages WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT 2`,
+          )
+          .all(...params) as { id: number }[];
+        if (delivered.length > 0) {
+          where.push("id > ?", "id <= ?");
+          params.push(delivered[1]?.id ?? 0, delivered[0]?.id ?? 0);
+        }
+        break;
+      }
+      case "last":
+        break;
+      case "ids":
+        if (range.from !== undefined) {
+          where.push("message_id >= ?");
+          params.push(range.from);
+        }
+        if (range.to !== undefined) {
+          where.push("message_id <= ?");
+          params.push(range.to);
+        }
+        break;
+      case "time":
+        where.push("sent_at >= ?");
+        params.push(range.from);
+        if (range.to !== undefined) {
+          where.push("sent_at <= ?");
+          params.push(range.to);
+        }
+        break;
+    }
+    const limit = Math.min(range.kind === "last" ? range.count : query.limit, query.limit);
+    const rows = this.#db
+      .prepare(
+        `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
+                action, forward_from, reply_to
+         FROM messages WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`,
+      )
+      .all(...params, limit + 1) as unknown as HistoryRow[];
+    const truncated = rows.length > limit;
+    return {
+      messages: rows.slice(0, limit).reverse().map(toHistoryMessage),
+      truncated,
+    };
   }
 
   /** Groups the bot has stored messages from, most recently active first, with their latest title. */

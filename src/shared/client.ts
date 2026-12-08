@@ -2,6 +2,7 @@ import { connect, type Socket } from "node:net";
 import { encode, NdjsonDecoder } from "./ndjson.js";
 import {
   type ErrorCode,
+  type HistoryResult,
   type InfoResult,
   parseServerMessage,
   type RequestBody,
@@ -24,6 +25,7 @@ export class SidecarError extends Error {
 export interface Reply {
   status?: StatusResult;
   info?: InfoResult;
+  history?: HistoryResult;
 }
 
 /** A connection to a sidecar's IPC socket. */
@@ -113,6 +115,7 @@ export class SidecarConnection {
       pending.resolve({
         ...(message.status !== undefined && { status: message.status }),
         ...(message.info !== undefined && { info: message.info }),
+        ...(message.history !== undefined && { history: message.history }),
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

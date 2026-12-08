@@ -1,5 +1,9 @@
 import type { BotConfig, CommandConfig } from "../shared/config.js";
-import type { InfoResult, PollingStopReason } from "../shared/protocol.js";
+import {
+  type InfoResult,
+  MAX_HISTORY_MESSAGES,
+  type PollingStopReason,
+} from "../shared/protocol.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./routing.js";
 import { SidecarServer } from "./server.js";
@@ -60,6 +64,9 @@ export function mergeCommands(
   return new Map([...configured, ...Object.entries(project)]);
 }
 
+/** The reaction a collected (forwarded, not delivered) message gets. */
+export const COLLECTED_REACTION = "👀";
+
 /** How often the sidecar deletes messages past their retention. */
 export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -117,7 +124,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       recentForward = { message, at: Date.now() };
     }
     const decision = route(message, identity, store.access(bot.ownerId), commands());
-    store.record(message, decision);
+    const row = store.record(message, decision);
     if (decision.action === "ignore" && message.chat.type !== "private") {
       // Entity types only, never text: enough to see why a mention was not recognised.
       const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
@@ -145,6 +152,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       await telegram.send(message.chat.id, decision.text, threadOf(message));
       return;
     }
+    if (decision.action === "collect") {
+      // Not delivered: the reaction tells the sender it is kept for the next instruction.
+      try {
+        await telegram.react(message.chat.id, message.message_id, COLLECTED_REACTION);
+      } catch (error) {
+        log(`reacting to a forwarded message failed: ${(error as Error).message}`);
+      }
+      return;
+    }
     if (decision.action === "refuse") {
       log(`refused a private message from user ${message.from?.id}`);
       await telegram.send(message.chat.id, REFUSAL, threadOf(message));
@@ -156,6 +172,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     const name = senderName(from);
     const threadId = threadOf(message);
+    const forwarded = store.collectedBefore(chat.id, row);
     const delivered = await server.deliverMessage({
       text: decision.text,
       chat: {
@@ -170,6 +187,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ...(from?.username !== undefined && { username: from.username }),
       },
       ...(decision.command !== undefined && { command: decision.command }),
+      ...(forwarded > 0 && { forwarded }),
     });
     if (delivered) {
       typing.start(chat.id, threadId);
@@ -254,6 +272,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
     },
     describe,
+    history: (query) => store.history({ ...query, limit: MAX_HISTORY_MESSAGES }),
     onCommandsChange: (project) => {
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
       updateMenus();

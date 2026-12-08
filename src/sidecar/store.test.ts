@@ -25,6 +25,8 @@ describe("store paths", () => {
   });
 });
 
+const texts = (page: { messages: { text?: string }[] }) => page.messages.map((m) => m.text);
+
 describe("MessageStore", () => {
   let dir: string;
   let file: string;
@@ -81,6 +83,95 @@ describe("MessageStore", () => {
       }),
       expect.objectContaining({ text: null, reason: "no-text" }),
     ]);
+  });
+
+  describe("history", () => {
+    let nextId = 100;
+    const add = (
+      text: string,
+      action: "forward" | "collect" | "ignore",
+      extra: Partial<TgMessage> = {},
+    ): number => {
+      const msg: TgMessage = {
+        ...message(OWNER, text),
+        message_id: nextId++,
+        date: 1_700_000_000 + nextId,
+        ...extra,
+      };
+      return store.record(
+        msg,
+        action === "forward"
+          ? { action, text }
+          : action === "collect"
+            ? { action }
+            : { action, reason: "not-addressed" },
+      );
+    };
+    const query = (range: Parameters<MessageStore["history"]>[0]["range"], limit = 50) =>
+      store.history({ chatId: OWNER, range, limit });
+    const fwd = { forward_origin: { type: "hidden_user", sender_user_name: "Bob" } };
+
+    it("returns the latest instruction and what came since the one before by default", () => {
+      add("old instruction", "forward");
+      add("a", "collect", fwd);
+      const row = add("b", "collect", fwd);
+      add("apply these", "forward");
+      expect(texts(query({ kind: "since-instruction" }))).toEqual(["a", "b", "apply these"]);
+      expect(query({ kind: "since-instruction" }).messages[0]).toMatchObject({
+        forwardedFrom: "Bob",
+        from: { id: OWNER, name: "Ada" },
+      });
+      expect(store.collectedBefore(OWNER, row + 1)).toBe(2);
+      expect(store.collectedBefore(OWNER, row + 2)).toBe(0);
+    });
+
+    it("selects the last N, id ranges and time ranges, keeping the latest when truncated", () => {
+      for (const text of ["m1", "m2", "m3", "m4"]) {
+        add(text, "ignore");
+      }
+      expect(texts(query({ kind: "last", count: 2 }))).toEqual(["m3", "m4"]);
+      const first = nextId - 4;
+      expect(texts(query({ kind: "ids", from: first + 1, to: first + 2 }))).toEqual(["m2", "m3"]);
+      expect(texts(query({ kind: "ids", from: first + 2 }))).toEqual(["m3", "m4"]);
+      const at = (1_700_000_000 + first + 2) * 1000;
+      expect(texts(query({ kind: "time", from: at }))).toEqual(["m2", "m3", "m4"]);
+      expect(query({ kind: "time", from: 0 }, 3)).toMatchObject({ truncated: true });
+      expect(texts(query({ kind: "time", from: 0 }, 3))).toEqual(["m2", "m3", "m4"]);
+    });
+
+    it("filters by thread and records replies", () => {
+      add("in topic", "ignore", { is_topic_message: true, message_thread_id: 5 });
+      add("elsewhere", "ignore", { reply_to_message: { ...message(OWNER), message_id: 3 } });
+      expect(
+        texts(
+          store.history({
+            chatId: OWNER,
+            threadId: 5,
+            range: { kind: "last", count: 9 },
+            limit: 9,
+          }),
+        ),
+      ).toEqual(["in topic"]);
+      expect(query({ kind: "last", count: 1 }).messages[0]).toMatchObject({ replyTo: 3 });
+    });
+  });
+
+  it("upgrades a schema 1 store in place", async () => {
+    store.close();
+    const old = path.join(dir, "old.sqlite");
+    const db = new DatabaseSync(old);
+    db.exec(`CREATE TABLE messages (id INTEGER PRIMARY KEY, received_at INTEGER NOT NULL,
+      sent_at INTEGER NOT NULL, chat_id INTEGER NOT NULL, chat_type TEXT NOT NULL, chat_title TEXT,
+      message_id INTEGER NOT NULL, sender_id INTEGER, sender_username TEXT, sender_name TEXT,
+      text TEXT, action TEXT NOT NULL, reason TEXT);
+      INSERT INTO messages VALUES (1, 1, 1000, 1, 'private', NULL, 9, 1, NULL, 'Ada', 'kept', 'forward', NULL);
+      PRAGMA user_version = 1;`);
+    db.close();
+    store = MessageStore.open(old);
+    store.record(message(OWNER, "new"), { action: "forward", text: "new" });
+    expect(
+      texts(store.history({ chatId: OWNER, range: { kind: "last", count: 5 }, limit: 5 })),
+    ).toEqual(["kept", "new"]);
   });
 
   it("allows replies to the owner's chat and to chats where a message was forwarded", () => {

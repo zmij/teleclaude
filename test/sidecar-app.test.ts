@@ -21,6 +21,7 @@ const GROUP = -100777;
 class FakeTelegram implements TelegramPort {
   readonly sent: { chatId: number; text: string; threadId?: number }[] = [];
   readonly typing: { chatId: number; threadId?: number }[] = [];
+  readonly reactions: { chatId: number; messageId: number; emoji: string }[] = [];
   polling = false;
   starts = 0;
   menus: { scope: string; commands: string[] }[] = [];
@@ -33,6 +34,10 @@ class FakeTelegram implements TelegramPort {
 
   async send(chatId: number, text: string, threadId?: number) {
     this.sent.push({ chatId, text, ...(threadId !== undefined && { threadId }) });
+  }
+
+  async react(chatId: number, messageId: number, emoji: string) {
+    this.reactions.push({ chatId, messageId, emoji });
   }
 
   async sendTyping(chatId: number, threadId?: number) {
@@ -244,6 +249,75 @@ describe("sidecar with Telegram, store and sessions", () => {
     await expect(
       request({ type: "commands", sessionId: "a", commands: { status: { description: "x" } } }),
     ).rejects.toThrow(/one of teleclaude's own commands/);
+  });
+
+  it("collects forwarded messages and lets the session read them with the next instruction", async () => {
+    const events = await attachedSession("a");
+    const forwarded = (text: string): TgMessage => ({
+      ...dm(OWNER, text),
+      forward_origin: { type: "user", sender_user: { id: 77, first_name: "Ann" } },
+    });
+    const first = forwarded("we should ship on Friday");
+    await telegram.receive(first);
+    await telegram.receive(forwarded("no, Monday"));
+    expect(telegram.reactions).toEqual([
+      { chatId: OWNER, messageId: first.message_id, emoji: "👀" },
+      { chatId: OWNER, messageId: first.message_id + 1, emoji: "👀" },
+    ]);
+    expect(events.filter((event) => event.type === "message")).toEqual([]);
+    expect(telegram.typing).toEqual([]);
+
+    await telegram.receive(dm(OWNER, "summarise this"));
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toMatchObject({
+        type: "message",
+        text: "summarise this",
+        forwarded: 2,
+      }),
+    );
+
+    const reply = await request({
+      type: "history",
+      sessionId: "a",
+      range: { kind: "since-instruction" },
+    });
+    expect(reply.history).toMatchObject({
+      chatId: OWNER,
+      truncated: false,
+      messages: [
+        { text: "we should ship on Friday", forwardedFrom: "Ann" },
+        { text: "no, Monday", forwardedFrom: "Ann" },
+        { text: "summarise this", delivered: true },
+      ],
+    });
+  });
+
+  it("serves history only to the attached session and for chats it may send to", async () => {
+    await attachedSession("a");
+    await telegram.receive(inGroup(OWNER, "chatter", false));
+    await expect(
+      request({ type: "history", sessionId: "b", range: { kind: "last", count: 5 } }),
+    ).rejects.toThrow(/only the attached session/);
+    await expect(
+      request({
+        type: "history",
+        sessionId: "a",
+        chatId: GROUP,
+        range: { kind: "last", count: 5 },
+      }),
+    ).rejects.toThrow(/history covers only/);
+
+    await telegram.receive(inGroup(OWNER, "@test_bot hi"));
+    const reply = await request({
+      type: "history",
+      sessionId: "a",
+      chatId: GROUP,
+      range: { kind: "last", count: 5 },
+    });
+    expect(reply.history?.messages.map((message) => message.text)).toEqual([
+      "chatter",
+      "@test_bot hi",
+    ]);
   });
 
   it("lets the owner grant access by forwarding a message and sending /allow", async () => {
