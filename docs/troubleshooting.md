@@ -62,6 +62,18 @@ plugin folder and the session id, the plugin version, and what failed.
 - No line at all for a session start means the plugin's code did not run there (only its skill
   was loaded); check that the plugin is enabled for that kind of session.
 
+### Remote-control sessions
+
+In sessions started with `claude remote-control` (and other app-driven sessions), the app may not
+list `/teleclaude` even though the plugin started fine (its startup line says `"ok": true`): such
+clients seem to read the command list once, before the plugin's startup registers the command. The
+plugin registers it again on the first turn and a few seconds after startup (lines with
+`"refreshed"`), which may make it appear.
+
+Either way, you can **ask the session** in plain words: "connect to questodo_bot", "disconnect",
+"restart the bot", "what's the bot's status". The session has tools for these (`connect`,
+`disconnect`, `restart`, `status`) that do exactly what the `/teleclaude` subcommands do.
+
 ## Transcription
 
 - `/teleclaude transcription status` shows the state of the managed environment: missing,
