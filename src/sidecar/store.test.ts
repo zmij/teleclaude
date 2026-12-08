@@ -614,6 +614,19 @@ describe("MessageStore", () => {
     });
   });
 
+  it("tells a user's access: owner, DM, group, both or none", () => {
+    expect(store.accessOf(OWNER, OWNER)).toBe("owner");
+    expect(store.accessOf(2, OWNER)).toBe("none");
+    store.grant({ id: 2 }, "dm");
+    expect(store.accessOf(2, OWNER)).toBe("dm");
+    store.grant({ id: 2 }, "group");
+    expect(store.accessOf(2, OWNER)).toBe("both");
+    store.revoke(2, "dm");
+    expect(store.accessOf(2, OWNER)).toBe("group");
+    store.revoke(2);
+    expect(store.accessOf(2, OWNER)).toBe("none");
+  });
+
   it("grants and revokes access per scope", () => {
     store.grant({ id: 5, name: "Bea", username: "bea" }, "dm", 100);
     store.grant({ id: 5 }, "group", 200);

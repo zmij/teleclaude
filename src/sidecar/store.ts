@@ -9,6 +9,7 @@ import type {
   HistoryMessage,
   HistoryRange,
   ReactionSummary,
+  SenderAccess,
   UserContact,
 } from "../shared/protocol.js";
 import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
@@ -1059,6 +1060,19 @@ export class MessageStore {
         updatedAt: r.updated_at,
       };
     });
+  }
+
+  /** One user's access to the bot, as of now. */
+  accessOf(userId: number, ownerId: number): SenderAccess {
+    if (userId === ownerId) {
+      return "owner";
+    }
+    const row = this.#db.prepare("SELECT dm, grp FROM access WHERE user_id = ?").get(userId) as
+      | { dm: number; grp: number }
+      | undefined;
+    const dm = row?.dm === 1;
+    const group = row?.grp === 1;
+    return dm && group ? "both" : dm ? "dm" : group ? "group" : "none";
   }
 
   /** The access rules for routing, the owner always included. */

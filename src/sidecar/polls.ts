@@ -5,7 +5,7 @@ import type {
   PollState,
   PollSummary,
 } from "../shared/polls.js";
-import type { SenderRef, SessionEvent } from "../shared/protocol.js";
+import type { SenderAccess, SenderRef, SessionEvent } from "../shared/protocol.js";
 import type { PollStore } from "./poll-store.js";
 import { senderName, type TgUser } from "./routing.js";
 import type { TelegramPort } from "./telegram.js";
@@ -19,6 +19,8 @@ export interface PollManagerDeps {
   store: PollStore;
   /** Whether a user has access to the bot (owner or granted). */
   isAllowed: (userId: number) => boolean;
+  /** A user's access to the bot, for what the session is shown. */
+  accessOf?: (userId: number) => SenderAccess;
   /** Tells the attached session about a vote or a closed poll. */
   notify: (event: SessionEvent) => void;
   log: (line: string) => void;
@@ -101,9 +103,10 @@ export class PollManager {
     if (poll === undefined) {
       throw new Error(`no poll ${id}`);
     }
+    const withAccess = this.#withAccess(poll);
     if (poll.anonymous || poll.closedAt !== undefined) {
       // Anonymous polls report totals only; a closed poll has Telegram's final counts.
-      return poll;
+      return withAccess;
     }
     // Telegram sends no counts while a poll is open: tally the stored votes.
     const counts = new Map<number, number>();
@@ -117,9 +120,26 @@ export class PollManager {
       }
     }
     return {
-      ...poll,
+      ...withAccess,
       totalVoters: voters,
       options: poll.options.map((option) => ({ ...option, votes: counts.get(option.index) ?? 0 })),
+    };
+  }
+
+  /** The poll with each voter's (and option adder's) current access to the bot. */
+  #withAccess(poll: PollState): PollState {
+    const accessOf = this.#deps.accessOf;
+    if (accessOf === undefined) {
+      return poll;
+    }
+    const tag = (sender: SenderRef): SenderRef =>
+      sender.id === 0 ? sender : { ...sender, access: accessOf(sender.id) };
+    return {
+      ...poll,
+      options: poll.options.map((option) =>
+        option.addedBy === undefined ? option : { ...option, addedBy: tag(option.addedBy) },
+      ),
+      voters: poll.voters.map((voter) => ({ ...voter, voter: tag(voter.voter) })),
     };
   }
 
@@ -193,6 +213,7 @@ export class PollManager {
             ...(answer.voter_chat?.title !== undefined && { name: answer.voter_chat.title }),
           };
     const allowed = answer.user !== undefined && this.#deps.isAllowed(answer.user.id);
+    const access = answer.user !== undefined ? this.#deps.accessOf?.(answer.user.id) : undefined;
     this.#deps.store.recordVote(poll.id, voter, allowed, answer.option_ids, this.#now());
     const voters = this.#deps.store.currentVoters(poll.id);
     if (poll.notifyVotes) {
@@ -204,7 +225,7 @@ export class PollManager {
           chatId: poll.chatId,
           ...(poll.threadId !== undefined && { threadId: poll.threadId }),
         },
-        voter,
+        voter: access === undefined ? voter : { ...voter, access },
         allowed,
         options: answer.option_ids.map(
           (index) => poll.options[index]?.text ?? `option ${index + 1}`,

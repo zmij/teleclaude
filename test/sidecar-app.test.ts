@@ -951,7 +951,7 @@ describe("sidecar with Telegram, store and sessions", () => {
       const results = await request({ type: "poll-results", sessionId: "a", pollId: id });
       expect(results.poll?.voters).toEqual([
         expect.objectContaining({
-          voter: { id: OWNER, name: `user${OWNER}` },
+          voter: { id: OWNER, name: `user${OWNER}`, access: "owner" },
           allowed: true,
           optionIds: [1],
           history: [
@@ -972,6 +972,30 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(events.filter((event) => event.type === "poll-vote")).toEqual([]);
       const list = await request({ type: "polls", sessionId: "a", open: true });
       expect(list.polls?.map((poll) => poll.question)).toEqual(["Ship on Friday?"]);
+    });
+
+    it("tags voters with their access to the bot", async () => {
+      const events = await attachedSession("a");
+      const reply = await request({
+        type: "poll-create",
+        sessionId: "a",
+        poll: { question: "Tea?", options: ["yes", "no"], notifyVotes: true },
+      });
+      const id = reply.poll?.id as string;
+      await vote(id, OWNER, [0]);
+      await vote(id, 2001, [1]);
+      await vi.waitFor(() =>
+        expect(events.filter((event) => event.type === "poll-vote")).toHaveLength(2),
+      );
+      expect(events.filter((event) => event.type === "poll-vote")).toEqual([
+        expect.objectContaining({ voter: expect.objectContaining({ id: OWNER, access: "owner" }) }),
+        expect.objectContaining({
+          voter: expect.objectContaining({ id: 2001, access: "none" }),
+          allowed: false,
+        }),
+      ]);
+      const results = await request({ type: "poll-results", sessionId: "a", pollId: id });
+      expect(results.poll?.voters.map((voter) => voter.voter.access)).toEqual(["owner", "none"]);
     });
 
     it("delivers votes when asked and closes after enough answers", async () => {
@@ -1219,7 +1243,7 @@ describe("sidecar with Telegram, store and sessions", () => {
         type: "message",
         text: "run the tests",
         chat: { id: OWNER, type: "private" },
-        from: { id: OWNER, name: `user${OWNER}` },
+        from: { id: OWNER, name: `user${OWNER}`, access: "owner" },
         messageId: message.message_id,
       }),
     );
@@ -1236,6 +1260,37 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(events.at(-1)).toMatchObject({ type: "message", chat: { id: PEN_PAL } }),
     );
     expect(telegram.typing).toEqual([{ chatId: PEN_PAL }]);
+  });
+
+  it("tells the session each sender's id and access, in deliveries and history", async () => {
+    const events = await attachedSession("a");
+    await telegram.receive(dm(OWNER, "from the owner"));
+    await telegram.receive(dm(PEN_PAL, "from a pen pal"));
+    await telegram.receive(inGroup(FRIEND, "@test_bot from a friend"));
+    await vi.waitFor(() =>
+      expect(events.filter((event) => event.type === "message")).toHaveLength(3),
+    );
+    expect(events.flatMap((event) => (event.type === "message" ? [event.from] : []))).toEqual([
+      expect.objectContaining({ id: OWNER, access: "owner" }),
+      expect.objectContaining({ id: PEN_PAL, access: "dm" }),
+      expect.objectContaining({ id: FRIEND, access: "group" }),
+    ]);
+
+    // History shows access as of now; chatter from someone without access too.
+    await telegram.receive(inGroup(2001, "just chatting", false));
+    const reply = await request({
+      type: "history",
+      sessionId: "a",
+      chatId: GROUP,
+      range: { kind: "last", count: 10 },
+    });
+    const senders = (reply.history?.messages ?? [])
+      .filter((message) => message.fromBot === undefined)
+      .map((message) => [message.from.id, message.from.access]);
+    expect(senders).toEqual([
+      [FRIEND, "group"],
+      [2001, "none"],
+    ]);
   });
 
   it("forwards private messages from users granted DM access, and lets the session reply", async () => {
@@ -1492,7 +1547,7 @@ describe("sidecar with Telegram, store and sessions", () => {
             chatId: OWNER,
             messageId: approval,
             onBotMessage: true,
-            user: { id: OWNER, name: "Owner" },
+            user: { id: OWNER, name: "Owner", access: "owner" },
             allowed: true,
             old: ["👍"],
             new: ["🔥"],
