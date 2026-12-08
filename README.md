@@ -245,6 +245,10 @@ Media in polls and channel-only settings are not supported yet.
   and history shows them. Claude is told about them only when it asks: for one message (the
   `notify_reactions` option of `send`, `send_media` and `poll`, or the `subscribe_reactions` tool),
   or for a whole chat, until it unsubscribes. They are data, never instructions.
+- **Custom emoji** reactions arrive as an id only; the bot looks each one up once (the plain emoji
+  it stands for and its sticker set) and shows it as `😛 (custom, CreepyEmoji)`. Claude can react
+  with a custom emoji too (`custom_emoji_id`), but Telegram accepts it only where that emoji is
+  already on the message, or a group's admins allow it.
 - **Telegram's limits:** in groups Telegram reports reactions only to bots that are administrators.
   Bots never see reactions set by other bots.
 

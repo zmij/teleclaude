@@ -4,7 +4,7 @@ import {
   MAX_HISTORY_MESSAGES,
   type PollingStopReason,
 } from "../shared/protocol.js";
-import { reactionText } from "../shared/reactions.js";
+import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { mediaOf, toDescription } from "./media.js";
@@ -92,6 +92,16 @@ export interface ForwardBurst {
 
 export const FORWARD_BURST: ForwardBurst = { quietMs: 700, maxMs: 5000 };
 
+/** How long a reaction event waits for its custom emoji to be looked up. */
+export const CUSTOM_EMOJI_WAIT_MS = 3000;
+
+/** The error a session gets when Telegram refuses a custom emoji reaction. */
+export const CUSTOM_REACTION_REFUSED =
+  "Telegram refused this custom emoji here: it must already be on the message or be allowed in the chat";
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms).unref());
+
 /** How often the sidecar deletes messages past their retention. */
 export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -168,18 +178,63 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const setReaction = async (
     chatId: number,
     messageId: number,
-    emoji: string | undefined,
+    reaction: string | undefined,
     auto: boolean,
   ): Promise<void> => {
     try {
-      await telegram.react(chatId, messageId, emoji);
-      store.setBotReaction(chatId, messageId, emoji, auto);
+      await telegram.react(chatId, messageId, reaction);
+      store.setBotReaction(chatId, messageId, reaction, auto);
     } catch (error) {
       if (!auto) {
+        if (
+          reaction !== undefined &&
+          customEmojiIdOf(reaction) !== undefined &&
+          /REACTION_INVALID/.test((error as Error).message)
+        ) {
+          throw new Error(CUSTOM_REACTION_REFUSED);
+        }
         throw error;
       }
       log(`setting a reaction in chat ${chatId} failed: ${(error as Error).message}`);
     }
+  };
+
+  // Custom emoji lookups in flight, so each id is asked for once at a time.
+  const lookups = new Map<string, Promise<void>>();
+  /** Looks up the custom emoji in these reactions that the store does not know yet. */
+  const lookUpCustomEmoji = (reactions: readonly string[]): Promise<void> => {
+    const ids = [
+      ...new Set(reactions.map(customEmojiIdOf).filter((id): id is string => id !== undefined)),
+    ];
+    const known = store.customEmoji(ids);
+    const pending: Promise<void>[] = [];
+    const missing: string[] = [];
+    for (const id of ids) {
+      const inFlight = lookups.get(id);
+      if (inFlight !== undefined) {
+        pending.push(inFlight);
+      } else if (!known.has(id)) {
+        missing.push(id);
+      }
+    }
+    if (missing.length > 0) {
+      const lookup = telegram
+        .describeCustomEmoji(missing)
+        .then((entries) => store.saveCustomEmoji(entries))
+        .catch((error: unknown) => {
+          log(`looking up ${missing.length} custom emoji failed: ${(error as Error).message}`);
+        })
+        .finally(() => {
+          for (const id of missing) {
+            lookups.delete(id);
+          }
+        });
+      for (const id of missing) {
+        lookups.set(id, lookup);
+      }
+      pending.push(lookup);
+    }
+    return Promise.all(pending).then(() => undefined);
   };
 
   /**
@@ -285,16 +340,17 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const onReaction = async (update: ReactionUpdate): Promise<void> => {
     const at = update.date * 1000;
     if (update.kind === "count") {
-      store.recordReactionCounts(
-        update.chatId,
-        update.messageId,
-        update.counts.map((count) => ({ reaction: reactionText(count.type), count: count.total })),
-        at,
-      );
+      const counts = update.counts.map((count) => ({
+        reaction: reactionText(count.type),
+        count: count.total,
+      }));
+      store.recordReactionCounts(update.chatId, update.messageId, counts, at);
+      void lookUpCustomEmoji(counts.map((count) => count.reaction));
       return;
     }
     const old = update.old.map(reactionText);
     const now = update.new.map(reactionText);
+    const lookup = lookUpCustomEmoji([...old, ...now]);
     store.recordReaction({
       chatId: update.chatId,
       messageId: update.messageId,
@@ -305,6 +361,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       at,
     });
     if (store.reactionsSubscribed(update.chatId, update.messageId)) {
+      // Describe custom emoji if the lookup answers soon; else they show as ids.
+      await Promise.race([lookup, sleep(CUSTOM_EMOJI_WAIT_MS)]);
       server.notifyAttached({
         type: "reaction",
         chatId: update.chatId,
@@ -319,8 +377,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         }),
         ...(update.actor !== undefined && { actor: update.actor }),
         allowed: update.user !== undefined && isAllowed(update.user.id),
-        old,
-        new: now,
+        old: old.map((text) => store.describeReaction(text)),
+        new: now.map((text) => store.describeReaction(text)),
       });
     }
   };

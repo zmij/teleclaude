@@ -139,6 +139,40 @@ describe("reactions", () => {
     });
   });
 
+  it("accepts a custom emoji by id, alone", () => {
+    expect(
+      parseRequest({
+        id: 1,
+        type: "react",
+        sessionId: "s",
+        messageId: 9,
+        customEmojiId: "5355336107963720210",
+      }),
+    ).toEqual({
+      id: 1,
+      type: "react",
+      sessionId: "s",
+      messageId: 9,
+      customEmojiId: "5355336107963720210",
+    });
+    expect(() =>
+      parseRequest({ id: 1, type: "react", sessionId: "s", messageId: 9, customEmojiId: 5355 }),
+    ).toThrow(/customEmojiId must be a custom emoji id/);
+    expect(() =>
+      parseRequest({ id: 1, type: "react", sessionId: "s", messageId: 9, customEmojiId: "12ab" }),
+    ).toThrow(/customEmojiId must be a custom emoji id/);
+    expect(() =>
+      parseRequest({
+        id: 1,
+        type: "react",
+        sessionId: "s",
+        messageId: 9,
+        emoji: "👍",
+        customEmojiId: "1",
+      }),
+    ).toThrow(/not both/);
+  });
+
   it("refuses other emoji and a missing message id", () => {
     expect(() =>
       parseRequest({ id: 1, type: "react", sessionId: "s", messageId: 9, emoji: "🦖" }),

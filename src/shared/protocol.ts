@@ -7,7 +7,7 @@ import {
   type PollSummary,
   parsePollSpec,
 } from "./polls.js";
-import { isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
+import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
 /**
  * Messages exchanged between the sidecar and its clients over the IPC socket,
  * one JSON value per line (see `ndjson.ts`).
@@ -177,7 +177,10 @@ export type Request =
    * message store and access grants; for the attached session.
    */
   | { id: number; type: "contacts"; sessionId: string; kind: ContactsKind; limit: number }
-  /** Sets the bot's reaction on a message (one emoji), or clears it (no emoji). */
+  /**
+   * Sets the bot's reaction on a message (one emoji, or one custom emoji by
+   * id), or clears it (neither).
+   */
   | {
       id: number;
       type: "react";
@@ -185,6 +188,7 @@ export type Request =
       chatId?: number;
       messageId: number;
       emoji?: string;
+      customEmojiId?: string;
     }
   /**
    * Tell the session about reactions to one message, or to every message in a
@@ -654,6 +658,16 @@ export function parseRequest(value: unknown): Request {
           `emoji must be one of Telegram's reactions: ${REACTION_EMOJI.join(" ")}`,
         );
       }
+      const customEmojiId = record.customEmojiId;
+      if (
+        customEmojiId !== undefined &&
+        (typeof customEmojiId !== "string" || !CUSTOM_EMOJI_ID.test(customEmojiId))
+      ) {
+        throw new ProtocolError("customEmojiId must be a custom emoji id (digits)");
+      }
+      if (emoji !== undefined && customEmojiId !== undefined) {
+        throw new ProtocolError("give an emoji or a customEmojiId, not both");
+      }
       return {
         id,
         type,
@@ -661,6 +675,7 @@ export function parseRequest(value: unknown): Request {
         ...(chatId !== undefined && { chatId }),
         messageId,
         ...(typeof emoji === "string" && { emoji }),
+        ...(typeof customEmojiId === "string" && { customEmojiId }),
       };
     }
     case "reactions-subscribe":

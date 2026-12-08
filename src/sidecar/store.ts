@@ -11,6 +11,7 @@ import type {
   ReactionSummary,
   UserContact,
 } from "../shared/protocol.js";
+import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import { type Access, originName, type Route, senderName, type TgMessage } from "./routing.js";
@@ -33,7 +34,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 /** Schema 4: the media table. */
 const MEDIA_SCHEMA = `
@@ -60,6 +61,21 @@ const MEDIA_SCHEMA = `
  * Telegram only reports those, and which messages or chats a session wants
  * to hear about.
  */
+/**
+ * Schema 7: what custom emoji are. Reactions store a custom emoji as
+ * `custom:<id>`; Telegram's description of each id (the plain emoji it
+ * stands for, its sticker set, its format) is looked up once and kept here.
+ */
+const CUSTOM_EMOJI_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS custom_emoji (
+    id           TEXT    PRIMARY KEY,
+    emoji        TEXT,
+    set_name     TEXT,
+    format       TEXT    NOT NULL,  -- static | animated | video
+    looked_up_at INTEGER NOT NULL
+  );
+`;
+
 const REACTIONS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS reactions (
     id          INTEGER PRIMARY KEY,
@@ -345,6 +361,7 @@ export class MessageStore {
       `);
     }
     db.exec(REACTIONS_SCHEMA);
+    db.exec(CUSTOM_EMOJI_SCHEMA); // 6 → 7: custom emoji descriptions
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -693,13 +710,64 @@ export class MessageStore {
       query.chatId,
       messages.map((message) => message.id),
     );
+    const describe = (text: string): string =>
+      describeReaction(text, (id) => this.customEmoji([id]).get(id));
     for (const message of messages) {
       const summary = reactions.get(message.id);
       if (summary !== undefined && summary.length > 0) {
-        message.reactions = summary;
+        message.reactions = summary.map((entry) => ({
+          ...entry,
+          reaction: describe(entry.reaction),
+        }));
+      }
+      if (message.botReaction !== undefined) {
+        message.botReaction = describe(message.botReaction);
       }
     }
     return { messages, truncated };
+  }
+
+  /** What Telegram said these custom emoji are, for the ids looked up before. */
+  customEmoji(ids: readonly string[]): Map<string, CustomEmojiInfo> {
+    const result = new Map<string, CustomEmojiInfo>();
+    if (ids.length === 0) {
+      return result;
+    }
+    const marks = ids.map(() => "?").join(", ");
+    const rows = this.#db
+      .prepare(`SELECT id, emoji, set_name, format FROM custom_emoji WHERE id IN (${marks})`)
+      .all(...ids) as {
+      id: string;
+      emoji: string | null;
+      set_name: string | null;
+      format: string;
+    }[];
+    for (const row of rows) {
+      result.set(row.id, {
+        id: row.id,
+        ...(row.emoji !== null && { emoji: row.emoji }),
+        ...(row.set_name !== null && { setName: row.set_name }),
+        format: row.format as CustomEmojiInfo["format"],
+      });
+    }
+    return result;
+  }
+
+  /** Keeps Telegram's description of custom emoji (replacing an older one). */
+  saveCustomEmoji(entries: readonly CustomEmojiInfo[], at = Date.now()): void {
+    const insert = this.#db.prepare(
+      `INSERT INTO custom_emoji (id, emoji, set_name, format, looked_up_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET emoji = excluded.emoji, set_name = excluded.set_name,
+         format = excluded.format, looked_up_at = excluded.looked_up_at`,
+    );
+    for (const entry of entries) {
+      insert.run(entry.id, entry.emoji ?? null, entry.setName ?? null, entry.format, at);
+    }
+  }
+
+  /** A stored reaction text for display, custom emoji described where known. */
+  describeReaction(text: string): string {
+    return describeReaction(text, (id) => this.customEmoji([id]).get(id));
   }
 
   #historyWhere(query: Omit<HistoryQuery, "limit">): { where: string; params: number[] } {

@@ -763,7 +763,9 @@ export const register: Register = (on, options) => {
         "clear it (no emoji): for example 👍 or 👌 when done, 🤔 while unsure, 👎 for no. " +
         "teleclaude already puts 👀 on each message delivered to you and turns it into 👌 once " +
         "you answer in that chat; a reaction you set yourself is left alone. Defaults to the " +
-        "latest Telegram chat.",
+        "latest Telegram chat. A custom emoji (custom_emoji_id, the id history shows as " +
+        "custom:<id>) works only where that emoji is already on the message, or the group's " +
+        "admins allow it; Telegram refuses it otherwise.",
       inputSchema: {
         type: "object",
         properties: {
@@ -771,7 +773,14 @@ export const register: Register = (on, options) => {
           emoji: {
             type: "string",
             enum: REACTION_EMOJI,
-            description: "The reaction; leave it out to clear the bot's reaction.",
+            description:
+              "The reaction; leave it and custom_emoji_id out to clear the bot's reaction.",
+          },
+          custom_emoji_id: {
+            type: "string",
+            description:
+              "A custom emoji instead of emoji, by id (digits; history shows it as custom:<id>). " +
+              "Only where it is already on the message or allowed in the chat.",
           },
           chat_id: { type: "integer", description: "Its chat; defaults to the latest one." },
           bot: { type: "string", description: "The bot; defaults to the latest one." },
@@ -1246,6 +1255,13 @@ export const register: Register = (on, options) => {
     if (input.emoji !== undefined && !REACTION_EMOJI.includes(String(input.emoji))) {
       return { deny: `emoji must be one of Telegram's reactions: ${REACTION_EMOJI.join(" ")}` };
     }
+    const customId = input.custom_emoji_id;
+    if (customId !== undefined && (typeof customId !== "string" || !/^\d{1,32}$/.test(customId))) {
+      return { deny: "custom_emoji_id must be a custom emoji id (digits)" };
+    }
+    if (customId !== undefined && input.emoji !== undefined) {
+      return { deny: "give emoji or custom_emoji_id, not both" };
+    }
     const chatId = typeof input.chat_id === "number" ? input.chat_id : fallback?.chatId;
     const args = ["react", `--message=${input.message_id}`];
     if (chatId !== undefined) {
@@ -1254,13 +1270,18 @@ export const register: Register = (on, options) => {
     if (typeof input.emoji === "string") {
       args.push(`--emoji=${input.emoji}`);
     }
+    if (typeof customId === "string") {
+      args.push(`--custom-emoji=${customId}`);
+    }
     const result = await ctl($, args, bot);
     return result.ok
       ? {
           result:
             typeof input.emoji === "string"
               ? `Reacted ${input.emoji} to #${input.message_id}.`
-              : `Cleared the bot's reaction on #${input.message_id}.`,
+              : typeof customId === "string"
+                ? `Reacted with custom emoji ${customId} to #${input.message_id}.`
+                : `Cleared the bot's reaction on #${input.message_id}.`,
         }
       : { deny: failure(result) };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: reacting failed" }));
