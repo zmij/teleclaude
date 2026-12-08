@@ -101,7 +101,26 @@ export class PollManager {
     if (poll === undefined) {
       throw new Error(`no poll ${id}`);
     }
-    return poll;
+    if (poll.anonymous || poll.closedAt !== undefined) {
+      // Anonymous polls report totals only; a closed poll has Telegram's final counts.
+      return poll;
+    }
+    // Telegram sends no counts while a poll is open: tally the stored votes.
+    const counts = new Map<number, number>();
+    let voters = 0;
+    for (const { optionIds } of poll.voters) {
+      if (optionIds.length > 0) {
+        voters++;
+      }
+      for (const index of optionIds) {
+        counts.set(index, (counts.get(index) ?? 0) + 1);
+      }
+    }
+    return {
+      ...poll,
+      totalVoters: voters,
+      options: poll.options.map((option) => ({ ...option, votes: counts.get(option.index) ?? 0 })),
+    };
   }
 
   list(openOnly: boolean): PollSummary[] {
