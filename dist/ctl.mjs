@@ -8006,6 +8006,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.status !== void 0 && { status: message.status },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
+        ...message.download !== void 0 && { download: message.download },
+        ...message.sent !== void 0 && { sent: message.sent },
         ...message.poll !== void 0 && { poll: message.poll },
         ...message.polls !== void 0 && { polls: message.polls },
         ...message.contacts !== void 0 && { contacts: message.contacts }
@@ -8280,7 +8282,9 @@ var { values, positionals } = parseArgs({
     poll: { type: "string" },
     open: { type: "boolean" },
     kind: { type: "string" },
-    limit: { type: "string" }
+    limit: { type: "string" },
+    message: { type: "string" },
+    dir: { type: "string" }
   }
 });
 var print = (result) => {
@@ -8350,6 +8354,40 @@ async function request(verb, sessionId) {
         ...threadId !== void 0 && { threadId }
       };
     }
+    case "download": {
+      const messageId = integer("message", values.message);
+      if (messageId === void 0) {
+        throw new Error("--message is required");
+      }
+      if (!values.dir) {
+        throw new Error("--dir is required: the directory to write the file to");
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "download",
+        sessionId,
+        messageId,
+        dir: values.dir,
+        ...chatId !== void 0 && { chatId }
+      };
+    }
+    case "send-media": {
+      let body;
+      try {
+        body = JSON.parse(await readStdin());
+      } catch {
+        throw new Error("send-media reads a JSON object on stdin");
+      }
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      return {
+        ...body,
+        type: "send-media",
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        ...threadId !== void 0 && { threadId }
+      };
+    }
     case "poll": {
       let input;
       try {
@@ -8401,7 +8439,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, contacts, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, contacts, download, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
       );
   }
 }
