@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { type Access, mentionsBot, route, senderName, type TgMessage } from "./routing.js";
+import {
+  type Access,
+  isEphemeral,
+  isEphemeralToBot,
+  mentionsBot,
+  route,
+  senderName,
+  type TgMessage,
+} from "./routing.js";
 
 const bot = { id: 900, username: "Test_Bot" };
 const OWNER = 1;
@@ -60,6 +68,44 @@ describe("route: private chats", () => {
   it("forwards a captioned media message's caption", () => {
     const message = { ...dm(OWNER), caption: "look at this" };
     expect(route(message, bot, access)).toEqual({ action: "forward", text: "look at this" });
+  });
+});
+
+describe("route: ephemeral messages", () => {
+  const toBot = (from: number, text: string, entities: TgMessage["entities"] = []): TgMessage => ({
+    ...group(from, text, entities),
+    message_id: 0,
+    ephemeral_message_id: 4242,
+    receiver_user: { id: bot.id, is_bot: true, first_name: "Bot" },
+  });
+
+  it("recognises an ephemeral message to the bot", () => {
+    expect(isEphemeral(toBot(OWNER, "hi"))).toBe(true);
+    expect(isEphemeralToBot(toBot(OWNER, "hi"), bot)).toBe(true);
+    expect(isEphemeral(group(OWNER, "hi"))).toBe(false);
+  });
+
+  it("takes it as addressed to the bot without a mention, under the usual access", () => {
+    expect(route(toBot(OWNER, "only between us"), bot, access)).toEqual({
+      action: "forward",
+      text: "only between us",
+    });
+    expect(route(toBot(FRIEND, "hi"), bot, access).action).toBe("forward");
+    expect(route(toBot(STRANGER, "hi"), bot, access)).toEqual({
+      action: "ignore",
+      reason: "not-allowed",
+    });
+  });
+
+  it("takes an undeclared ephemeral command as the bot's", () => {
+    const command = toBot(OWNER, "/deploy now", [{ type: "bot_command", offset: 0, length: 7 }]);
+    expect(route(command, bot, access)).toEqual({
+      action: "forward",
+      text: "/deploy now",
+      command: { name: "deploy", args: "now" },
+    });
+    const status = toBot(FRIEND, "/status", [{ type: "bot_command", offset: 0, length: 7 }]);
+    expect(route(status, bot, access)).toEqual({ action: "command", command: "status", args: "" });
   });
 });
 

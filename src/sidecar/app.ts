@@ -1,5 +1,10 @@
 import type { BotConfig, CommandConfig } from "../shared/config.js";
-import type { SenderAccess, TranscribeRequest, TranscribeResult } from "../shared/protocol.js";
+import type {
+  SenderAccess,
+  SendOutcome,
+  TranscribeRequest,
+  TranscribeResult,
+} from "../shared/protocol.js";
 import {
   type InfoResult,
   MAX_HISTORY_MESSAGES,
@@ -11,10 +16,24 @@ import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { PollManager } from "./polls.js";
-import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./routing.js";
+import {
+  BOT_COMMANDS,
+  isEphemeral,
+  REFUSAL,
+  route,
+  senderName,
+  type TgMessage,
+} from "./routing.js";
 import { type HistoryLookup, SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
-import type { MenuCommand, PollingEnd, ReactionUpdate, TelegramPort } from "./telegram.js";
+import {
+  EPHEMERAL_REPLY_WINDOW_MS,
+  type EphemeralSend,
+  type MenuCommand,
+  type PollingEnd,
+  type ReactionUpdate,
+  type TelegramPort,
+} from "./telegram.js";
 import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
@@ -38,19 +57,37 @@ async function publishMenus(
   commands: ReadonlyMap<string, CommandConfig>,
   log: (line: string) => void,
 ): Promise<void> {
-  // The bot's own commands (/start first), then teleclaude's.
-  const configured: MenuCommand[] = [...commands]
-    .sort(([a], [b]) => (a === "start" ? -1 : b === "start" ? 1 : 0))
-    .map(([command, { description }]) => ({ command, description }));
+  // The bot's own commands (/start first), then teleclaude's. In groups,
+  // teleclaude's commands and configured ones marked so are ephemeral: only
+  // their sender and the bot see them, and the answer.
+  const sorted = [...commands].sort(([a], [b]) => (a === "start" ? -1 : b === "start" ? 1 : 0));
+  const configured = (inGroups: boolean): MenuCommand[] =>
+    sorted.map(([command, { description, ephemeral }]) => ({
+      command,
+      description,
+      ...(inGroups && ephemeral === true && { ephemeral: true }),
+    }));
   const entries = Object.entries(BOT_COMMANDS);
-  const toMenu = (list: typeof entries): MenuCommand[] =>
-    list.map(([command, { description }]) => ({ command, description }));
-  const shared = [...configured, ...toMenu(entries.filter(([, spec]) => !spec.ownerOnly))];
-  const owners = [...configured, ...toMenu(entries)];
+  const toMenu = (list: typeof entries, inGroups: boolean): MenuCommand[] =>
+    list.map(([command, { description }]) => ({
+      command,
+      description,
+      ...(inGroups && { ephemeral: true }),
+    }));
+  const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
   const menus = [
-    { commands: shared, scope: { type: "all_private_chats" } as const },
-    { commands: shared, scope: { type: "all_group_chats" } as const },
-    { commands: owners, scope: { type: "chat", chat_id: bot.ownerId } as const },
+    {
+      commands: [...configured(false), ...toMenu(forEveryone, false)],
+      scope: { type: "all_private_chats" } as const,
+    },
+    {
+      commands: [...configured(true), ...toMenu(forEveryone, true)],
+      scope: { type: "all_group_chats" } as const,
+    },
+    {
+      commands: [...configured(false), ...toMenu(entries, false)],
+      scope: { type: "chat", chat_id: bot.ownerId } as const,
+    },
   ];
   for (const { commands, scope } of menus) {
     try {
@@ -103,6 +140,12 @@ export const CUSTOM_REACTION_REFUSED =
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms).unref());
+
+/** How long the bot's administrator status in a chat is remembered. */
+export const ADMIN_STATUS_TTL_MS = 60_000;
+
+/** Margin under Telegram's 15 s window for replying to an ephemeral message. */
+const EPHEMERAL_REPLY_MARGIN_MS = 2_000;
 
 /** How often the sidecar deletes messages past their retention. */
 export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
@@ -186,6 +229,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     retry: boolean,
     threadId: number | undefined = store.threadOf(chatId, messageId),
   ): Promise<TranscribeResult> => {
+    if (messageId === 0) {
+      // Ephemeral messages all have message id 0: there is no telling them apart.
+      throw new TranscribeError("an ephemeral message's voice note cannot be transcribed");
+    }
     const media = store.mediaFor(chatId, messageId);
     if (media === undefined) {
       throw new TranscribeError(`message ${messageId} in chat ${chatId} has no stored media`);
@@ -269,6 +316,109 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const messageIds = await telegram.send(chatId, text, threadId);
     store.recordSent({ chatId, threadId, messageIds, text, by });
     return messageIds;
+  };
+
+  // Whether the bot is an administrator in a chat (it may then send ephemeral
+  // messages at any time), remembered for a minute.
+  const adminStatus = new Map<number, { admin: boolean; at: number }>();
+  const isAdmin = async (chatId: number): Promise<boolean> => {
+    const known = adminStatus.get(chatId);
+    if (known !== undefined && Date.now() - known.at < ADMIN_STATUS_TTL_MS) {
+      return known.admin;
+    }
+    let admin = false;
+    try {
+      const status = await telegram.memberStatus(chatId, identity.id);
+      admin = status === "administrator" || status === "creator";
+    } catch (error) {
+      log(`checking the bot's status in chat ${chatId} failed: ${(error as Error).message}`);
+    }
+    adminStatus.set(chatId, { admin, at: Date.now() });
+    return admin;
+  };
+
+  /**
+   * How an ephemeral send can go: as an ephemeral reply (within Telegram's
+   * 15 s of the message it answers), as a plain ephemeral message (the bot is
+   * an administrator), or not at all (the reason why).
+   */
+  const planEphemeral = async (
+    chatId: number,
+    target: { toUserId: number; replyToEphemeral?: number | undefined },
+  ): Promise<{ ephemeral: EphemeralSend } | { fallback: string }> => {
+    if (chatId > 0) {
+      return { fallback: "a private chat is private already: sent there as an ordinary message" };
+    }
+    const receivedAt =
+      target.replyToEphemeral === undefined
+        ? undefined
+        : store.ephemeralReceivedAt(chatId, target.replyToEphemeral);
+    if (
+      receivedAt !== undefined &&
+      Date.now() - receivedAt < EPHEMERAL_REPLY_WINDOW_MS - EPHEMERAL_REPLY_MARGIN_MS
+    ) {
+      return { ephemeral: { receiverId: target.toUserId, replyTo: target.replyToEphemeral } };
+    }
+    if (await isAdmin(chatId)) {
+      return { ephemeral: { receiverId: target.toUserId } };
+    }
+    return {
+      fallback:
+        "the bot is not an administrator in this chat, and Telegram allows an ephemeral answer " +
+        "only within 15 seconds of the message it answers: sent publicly instead",
+    };
+  };
+
+  /**
+   * Sends a text ephemerally when Telegram allows it, else publicly with the
+   * reason in `fallback` (the maintainer's choice: a public answer rather
+   * than none).
+   */
+  const sendEphemeralText = async (
+    chatId: number,
+    text: string,
+    threadId: number | undefined,
+    target: { toUserId: number; replyToEphemeral?: number | undefined },
+    by: string,
+  ): Promise<SendOutcome> => {
+    const plan = await planEphemeral(chatId, target);
+    let fallback = "fallback" in plan ? plan.fallback : undefined;
+    if ("ephemeral" in plan) {
+      try {
+        const ephemeralIds = await telegram.send(chatId, text, threadId, plan.ephemeral);
+        store.recordSent({
+          chatId,
+          threadId,
+          messageIds: ephemeralIds,
+          text,
+          by,
+          ephemeralTo: target.toUserId,
+        });
+        return { messageIds: [], ephemeralIds };
+      } catch (error) {
+        fallback = `Telegram refused the ephemeral message (${(error as Error).message}): sent publicly instead`;
+      }
+    }
+    const messageIds = await sendText(chatId, text, threadId, by);
+    return { messageIds, ...(fallback !== undefined && chatId < 0 && { fallback }) };
+  };
+
+  /**
+   * The sidecar's own answer to a message: ephemeral when the message was
+   * (it arrived just now, well within Telegram's 15 s), else in the chat.
+   */
+  const answerIn = async (message: TgMessage, text: string): Promise<void> => {
+    if (isEphemeral(message) && message.from !== undefined) {
+      await sendEphemeralText(
+        message.chat.id,
+        text,
+        threadOf(message),
+        { toUserId: message.from.id, replyToEphemeral: message.ephemeral_message_id },
+        "sidecar",
+      );
+      return;
+    }
+    await sendText(message.chat.id, text, threadOf(message), "sidecar");
   };
 
   /**
@@ -380,11 +530,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         describe,
         transcription: await transcription.state(),
       });
-      await sendText(message.chat.id, reply, threadOf(message), "sidecar");
+      await answerIn(message, reply);
       return;
     }
     if (decision.action === "respond") {
-      await sendText(message.chat.id, decision.text, threadOf(message), "sidecar");
+      await answerIn(message, decision.text);
       return;
     }
     if (decision.action === "collect") {
@@ -404,15 +554,24 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const name = senderName(from);
     const threadId = threadOf(message);
     const unread = store.unreadCount(chat.id, threadId);
-    const replyTo = message.reply_to_message?.message_id;
+    // Ephemeral messages (only the sender and the bot see them) have message
+    // id 0: they are named by their ephemeral id, take no reactions, get no
+    // "typing…" (the whole chat would see it), and their media is described
+    // only (it cannot be told apart by message id for download).
+    const ephemeral = isEphemeral(message) ? message.ephemeral_message_id : undefined;
+    const target = message.reply_to_message;
+    const replyToEphemeral =
+      target !== undefined && isEphemeral(target) ? target.ephemeral_message_id : undefined;
+    const replyTo =
+      target !== undefined && replyToEphemeral === undefined ? target.message_id : undefined;
     const replyToOption =
       replyTo !== undefined && message.reply_to_poll_option_id !== undefined
         ? store.optionReply(chat.id, replyTo, message.reply_to_poll_option_id)
         : undefined;
     const received = mediaOf(message);
     const media =
-      received === undefined
-        ? undefined
+      received === undefined || ephemeral !== undefined
+        ? received
         : await autoTranscribe(chat.id, message.message_id, threadId, received);
     const delivered = await server.deliverMessage({
       text: decision.text,
@@ -432,10 +591,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       ...(unread > 0 && { unread }),
       ...(replyTo !== undefined && { replyTo }),
       ...(replyToOption !== undefined && { replyToOption }),
-      messageId: message.message_id,
-      ...(media !== undefined && { media: describeDelivered(media) }),
+      ...(replyToEphemeral !== undefined && { replyToEphemeral }),
+      ...(ephemeral === undefined
+        ? { messageId: message.message_id }
+        : { ephemeral: { id: ephemeral } }),
+      ...(media !== undefined && {
+        media: ephemeral === undefined ? describeDelivered(media) : toDescription(media),
+      }),
     });
-    if (delivered) {
+    if (delivered && ephemeral === undefined) {
       typing.start(chat.id, threadId);
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
     }
@@ -651,6 +815,19 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         await answered(chatId);
         return messageIds;
       },
+      sendEphemeral: async (chatId, text, threadId, target, from = "session") => {
+        const sent = await sendEphemeralText(
+          chatId,
+          text,
+          threadId,
+          target,
+          from === "sidecar" ? "sidecar" : sessionBy(),
+        );
+        if (from === "session") {
+          await answered(chatId);
+        }
+        return sent;
+      },
     },
     reactions: {
       react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
@@ -684,18 +861,51 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     media: {
       download: (request) => downloadMedia(store, telegram, request),
       send: async (request) => {
-        const messageIds = await sendMedia(telegram, request);
         const count = request.files.length;
+        const text = `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`;
+        let fallback: string | undefined;
+        if (request.toUserId !== undefined) {
+          if (count > 1) {
+            throw new Error(
+              "Telegram cannot send an album ephemerally: send the files one at a time, or publicly",
+            );
+          }
+          const target = { toUserId: request.toUserId, replyToEphemeral: request.replyToEphemeral };
+          const plan = await planEphemeral(request.chatId, target);
+          if ("ephemeral" in plan) {
+            try {
+              const ephemeralIds = await sendMedia(telegram, request, plan.ephemeral);
+              store.recordSent({
+                chatId: request.chatId,
+                threadId: request.threadId,
+                messageIds: ephemeralIds,
+                text,
+                by: sessionBy(),
+                ephemeralTo: request.toUserId,
+              });
+              await answered(request.chatId);
+              return { messageIds: [], ephemeralIds };
+            } catch (error) {
+              fallback = `Telegram refused the ephemeral message (${(error as Error).message}): sent publicly instead`;
+            }
+          } else {
+            fallback = plan.fallback;
+          }
+        }
+        const messageIds = await sendMedia(telegram, request);
         store.recordSent({
           chatId: request.chatId,
           threadId: request.threadId,
           messageIds,
-          text: `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`,
+          text,
           by: sessionBy(),
         });
         // Sending is an answer, like a text reply.
         await answered(request.chatId);
-        return messageIds;
+        return {
+          messageIds,
+          ...(fallback !== undefined && request.chatId < 0 && { fallback }),
+        };
       },
     },
     onCommandsChange: (project) => {

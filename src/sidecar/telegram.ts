@@ -24,7 +24,22 @@ export const MAX_MESSAGE_LENGTH = 4096;
 export interface MenuCommand {
   command: string;
   description: string;
+  /** Telegram sends the command ephemerally (only its sender and the bot see it). */
+  ephemeral?: boolean;
 }
+
+/**
+ * An ephemeral send (Bot API 10.2): only `receiverId` and the bot see the
+ * message, which expires after a while. Telegram may not deliver it.
+ */
+export interface EphemeralSend {
+  receiverId: number;
+  /** The ephemeral message it answers; Telegram allows that only within 15 s of it. */
+  replyTo?: number | undefined;
+}
+
+/** How long after an ephemeral message Telegram accepts an ephemeral reply to it. */
+export const EPHEMERAL_REPLY_WINDOW_MS = 15_000;
 
 /** Where a command menu applies (a subset of Telegram's `BotCommandScope`). */
 export type MenuScope =
@@ -45,6 +60,8 @@ export interface SendMediaOptions {
   silent?: boolean | undefined;
   /** Blur photos, videos and GIFs until tapped. */
   spoiler?: boolean | undefined;
+  /** Send ephemerally (single files only: Telegram has no ephemeral albums). */
+  ephemeral?: EphemeralSend | undefined;
 }
 
 /**
@@ -83,15 +100,26 @@ export type PollingEnd =
 /** What the sidecar needs from Telegram; faked in tests. */
 export interface TelegramPort {
   identify(): Promise<BotIdentity>;
-  /** Sends a text (split when longer than Telegram allows); returns the sent message ids. */
-  send(chatId: number, text: string, threadId?: number): Promise<number[]>;
+  /**
+   * Sends a text (split when longer than Telegram allows); returns the sent
+   * message ids, or with `ephemeral` their ephemeral message ids.
+   */
+  send(
+    chatId: number,
+    text: string,
+    threadId?: number,
+    ephemeral?: EphemeralSend,
+  ): Promise<number[]>;
   /**
    * Downloads a file by its Telegram file id to `destination` (written
    * through a temporary name, so a partial download never stays); returns
    * its size in bytes.
    */
   downloadFile(fileId: string, destination: string): Promise<number>;
-  /** Sends files: one as a single message, several as an album. Returns the sent message ids. */
+  /**
+   * Sends files: one as a single message, several as an album. Returns the
+   * sent message ids (ephemeral ids for an ephemeral send).
+   */
   sendMedia(chatId: number, files: OutgoingMedia[], options: SendMediaOptions): Promise<number[]>;
   /**
    * Sets the bot's reaction on a message: one emoji, or a custom emoji as
@@ -122,6 +150,8 @@ export interface TelegramPort {
   describeBot(): Promise<BotSettings>;
   /** The bot's role and rights in a group, and the group's settings. */
   describeGroup(chatId: number, botId: number): Promise<GroupInfo>;
+  /** A user's member status in a chat (creator, administrator, member, …). */
+  memberStatus(chatId: number, userId: number): Promise<string>;
   /** Publishes a command list for Telegram's command menu, in a scope (default: everywhere). */
   setCommands(commands: MenuCommand[], scope?: MenuScope): Promise<void>;
   readonly polling: boolean;
@@ -198,6 +228,11 @@ export class Telegram implements TelegramPort {
     files: OutgoingMedia[],
     options: SendMediaOptions,
   ): Promise<number[]> {
+    if (options.ephemeral !== undefined && files.length > 1) {
+      throw new Error(
+        "Telegram cannot send an album ephemerally: send the files one at a time, or publicly",
+      );
+    }
     const send = (threadId: number | undefined) =>
       files.length === 1
         ? this.#sendOne(chatId, files[0] as OutgoingMedia, options, threadId).then((id) => [id])
@@ -226,22 +261,26 @@ export class Telegram implements TelegramPort {
       ...(options.caption !== undefined && { caption: options.caption }),
       ...(threadId !== undefined && { message_thread_id: threadId }),
       ...(options.silent === true && { disable_notification: true }),
+      ...ephemeralParams(options.ephemeral),
     };
     const spoiler = options.spoiler === true ? { has_spoiler: true } : {};
-    switch (file.kind) {
-      case "photo":
-        return (await this.#api.sendPhoto(chatId, input, { ...common, ...spoiler })).message_id;
-      case "video":
-        return (await this.#api.sendVideo(chatId, input, { ...common, ...spoiler })).message_id;
-      case "animation":
-        return (await this.#api.sendAnimation(chatId, input, { ...common, ...spoiler })).message_id;
-      case "audio":
-        return (await this.#api.sendAudio(chatId, input, common)).message_id;
-      case "voice":
-        return (await this.#api.sendVoice(chatId, input, common)).message_id;
-      case "document":
-        return (await this.#api.sendDocument(chatId, input, common)).message_id;
-    }
+    const sent = await (async (): Promise<SentLike> => {
+      switch (file.kind) {
+        case "photo":
+          return this.#api.sendPhoto(chatId, input, { ...common, ...spoiler });
+        case "video":
+          return this.#api.sendVideo(chatId, input, { ...common, ...spoiler });
+        case "animation":
+          return this.#api.sendAnimation(chatId, input, { ...common, ...spoiler });
+        case "audio":
+          return this.#api.sendAudio(chatId, input, common);
+        case "voice":
+          return this.#api.sendVoice(chatId, input, common);
+        case "document":
+          return this.#api.sendDocument(chatId, input, common);
+      }
+    })();
+    return sentId(sent, options.ephemeral);
   }
 
   async #sendAlbum(
@@ -315,17 +354,27 @@ export class Telegram implements TelegramPort {
     }
   }
 
-  async send(chatId: number, text: string, threadId?: number): Promise<number[]> {
+  async send(
+    chatId: number,
+    text: string,
+    threadId?: number,
+    ephemeral?: EphemeralSend,
+  ): Promise<number[]> {
     let thread = threadId;
     const ids: number[] = [];
+    let first = true;
     for (const part of splitMessage(text)) {
+      // Only the first part answers the message an ephemeral reply is for.
+      const target =
+        ephemeral === undefined || first ? ephemeral : { receiverId: ephemeral.receiverId };
+      first = false;
+      const extra = ephemeralParams(target);
       try {
-        const sent = await this.#api.sendMessage(
-          chatId,
-          part,
-          thread === undefined ? {} : { message_thread_id: thread },
-        );
-        ids.push(sent.message_id);
+        const sent = await this.#api.sendMessage(chatId, part, {
+          ...(thread !== undefined && { message_thread_id: thread }),
+          ...extra,
+        });
+        ids.push(sentId(sent, target));
       } catch (error) {
         // Threads can disappear (deleted, or threaded mode turned off): deliver
         // to the chat itself rather than not at all.
@@ -334,7 +383,7 @@ export class Telegram implements TelegramPort {
         }
         this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
         thread = undefined;
-        ids.push((await this.#api.sendMessage(chatId, part)).message_id);
+        ids.push(sentId(await this.#api.sendMessage(chatId, part, extra), target));
       }
     }
     return ids;
@@ -395,8 +444,18 @@ export class Telegram implements TelegramPort {
     };
   }
 
+  async memberStatus(chatId: number, userId: number): Promise<string> {
+    return (await this.#api.getChatMember(chatId, userId)).status;
+  }
+
   async setCommands(commands: MenuCommand[], scope?: MenuScope): Promise<void> {
-    await this.#api.setMyCommands(commands, scope === undefined ? {} : { scope });
+    // grammY's BotCommand predates is_ephemeral (Bot API 10.2), hence the cast.
+    const list = commands.map(({ command, description, ephemeral }) => ({
+      command,
+      description,
+      ...(ephemeral === true && { is_ephemeral: true }),
+    })) as { command: string; description: string }[];
+    await this.#api.setMyCommands(list, scope === undefined ? {} : { scope });
   }
 
   get polling(): boolean {
@@ -575,4 +634,39 @@ export function customEmojiInfo(sticker: {
     ...(sticker.set_name !== undefined && { setName: sticker.set_name }),
     format: sticker.is_video ? "video" : sticker.is_animated ? "animated" : "static",
   };
+}
+
+/** What a send method returns, as far as the ids go. */
+interface SentLike {
+  message_id: number;
+}
+
+/**
+ * The parameters that make a send ephemeral. grammY's types predate them
+ * (Bot API 10.2/10.3), so they are returned as a loose object that callers
+ * spread into the method's options; grammY passes unknown options through.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: fields grammY's types do not have yet (see above).
+function ephemeralParams(ephemeral: EphemeralSend | undefined): any {
+  if (ephemeral === undefined) {
+    return {};
+  }
+  return {
+    ephemeral_message_parameters: { receiver_user_id: ephemeral.receiverId },
+    ...(ephemeral.replyTo !== undefined && {
+      reply_parameters: { ephemeral_message_id: ephemeral.replyTo },
+    }),
+  };
+}
+
+/** The id of a sent message: its ephemeral message id when it was sent ephemerally. */
+function sentId(sent: SentLike, ephemeral: EphemeralSend | undefined): number {
+  if (ephemeral === undefined) {
+    return sent.message_id;
+  }
+  const id = (sent as SentLike & { ephemeral_message_id?: number }).ephemeral_message_id;
+  if (typeof id !== "number") {
+    throw new Error("Telegram returned no ephemeral message id");
+  }
+  return id;
 }

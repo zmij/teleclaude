@@ -3,7 +3,8 @@
 //
 //   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>] [--bot <name>]
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]
-//       [--notify-reactions]  < text
+//       [--notify-reactions] [--to-user <id> [--reply-to-ephemeral <id>]]  < text
+//       (--to-user: ephemeral in a group, only that user sees it)
 //   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍 | --custom-emoji <id>]
 //       (no --emoji clears the bot's reaction)
 //   node ctl.mjs reactions-subscribe|reactions-unsubscribe --session <id> [--bot <name>] [--chat <id>]
@@ -22,6 +23,7 @@
 //   node ctl.mjs download --session <id> [--bot <name>] [--chat <id>] --message <id> --dir <absolute dir>
 //   node ctl.mjs transcribe --session <id> [--bot <name>] [--chat <id>] --message <id> [--retry]
 //   node ctl.mjs send-media --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
+//       [--to-user <id> [--reply-to-ephemeral <id>]]
 //       < {"files":[{"path":"/abs/file.png","kind":"photo"}],"caption":"…","silent":false,"spoiler":false}
 //   node ctl.mjs transcription status|install|uninstall [--bot <name>]   (no sidecar needed)
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
@@ -66,6 +68,8 @@ const { values, positionals } = parseArgs({
     dir: { type: "string" },
     emoji: { type: "string" },
     "custom-emoji": { type: "string" },
+    "to-user": { type: "string" },
+    "reply-to-ephemeral": { type: "string" },
     "notify-reactions": { type: "boolean" },
   },
 });
@@ -80,6 +84,16 @@ async function readStdin(): Promise<string> {
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+/** `--to-user` and `--reply-to-ephemeral`: an ephemeral send to one user in a group. */
+function ephemeralOptions(): { toUserId?: number; replyToEphemeral?: number } {
+  const toUserId = integer("to-user", values["to-user"]);
+  const replyToEphemeral = integer("reply-to-ephemeral", values["reply-to-ephemeral"]);
+  return {
+    ...(toUserId !== undefined && { toUserId }),
+    ...(replyToEphemeral !== undefined && { replyToEphemeral }),
+  };
 }
 
 function integer(name: string, value: string | undefined): number | undefined {
@@ -192,6 +206,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         sessionId,
         ...(chatId !== undefined && { chatId }),
         ...(threadId !== undefined && { threadId }),
+        ...ephemeralOptions(),
       } as RequestBody;
     }
     case "poll": {
@@ -283,6 +298,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(chatId !== undefined && { chatId }),
         ...(threadId !== undefined && { threadId }),
         ...(values["notify-reactions"] === true && { notifyReactions: true }),
+        ...ephemeralOptions(),
       };
     }
     default:

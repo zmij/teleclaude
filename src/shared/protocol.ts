@@ -104,9 +104,16 @@ export type SessionEvent =
       replyTo?: number;
       /** Set when it replies to one option of a poll. */
       replyToOption?: ReplyToOption;
-      /** Telegram's message id in the chat (for download). */
+      /** Telegram's message id in the chat (for download); absent for ephemeral messages. */
       messageId?: number;
       media?: MediaSummary;
+      /**
+       * Set when the message is ephemeral: only its sender and the bot see it
+       * (`id` is its ephemeral message id). Answers go back ephemerally.
+       */
+      ephemeral?: { id: number };
+      /** The ephemeral message (of the bot's) this one replies to. */
+      replyToEphemeral?: number;
     }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
@@ -147,7 +154,7 @@ export type Request =
   | { id: number; type: "detach"; sessionId: string }
   | { id: number; type: "status"; sessionId: string }
   /** Sends to `chatId` (in `threadId`, if given), or to the owner's private chat when omitted. */
-  | {
+  | ({
       id: number;
       type: "send";
       sessionId: string;
@@ -156,7 +163,7 @@ export type Request =
       threadId?: number;
       /** Tell the session about reactions to the sent message(s). */
       notifyReactions?: boolean;
-    }
+    } & EphemeralTarget)
   /** Resumes polling after it stopped (for example after a conflict). */
   | { id: number; type: "resume-polling"; sessionId: string }
   /** The bot's settings and known groups, or its role in one group (`chatId`). */
@@ -337,7 +344,29 @@ export type SendMediaRequest = {
   spoiler?: boolean;
   /** Tell the session about reactions to the sent message(s). */
   notifyReactions?: boolean;
-};
+} & EphemeralTarget;
+
+/**
+ * Sending ephemerally in a group: only `toUserId` (and the bot) see the
+ * message. `replyToEphemeral` is the ephemeral message it answers. When
+ * Telegram does not allow an ephemeral message (the bot is not an admin and
+ * the message it answers is over 15 s old), the sidecar sends it publicly and
+ * says so in the result.
+ */
+export interface EphemeralTarget {
+  toUserId?: number;
+  replyToEphemeral?: number;
+}
+
+/** What a send did: message ids, or ephemeral ids, and why it went publicly when it had to. */
+export interface SendOutcome {
+  /** Telegram message ids (empty for an ephemeral send). */
+  messageIds: number[];
+  /** Ephemeral message ids, when it was sent ephemerally. */
+  ephemeralIds?: number[];
+  /** Set when an ephemeral send went out publicly instead, with the reason. */
+  fallback?: string;
+}
 
 /** Which stored messages a history request wants. Telegram message ids; times in ms since epoch. */
 export type HistoryRange =
@@ -387,6 +416,11 @@ export interface HistoryMessage {
   reactions?: ReactionSummary[];
   /** The bot's own reaction on the message. */
   botReaction?: string;
+  /**
+   * Set on ephemeral messages (their `id` is 0): `id` is the ephemeral id;
+   * `receiverId` is who saw it besides the sender (the bot, for incoming ones).
+   */
+  ephemeral?: { id: number; receiverId?: number };
 }
 
 /**
@@ -588,7 +622,7 @@ export type Response =
       count?: HistoryCount;
       download?: DownloadResult;
       transcript?: TranscribeResult;
-      sent?: { messageIds: number[] };
+      sent?: SendOutcome;
       poll?: PollState;
       polls?: PollSummary[];
       contacts?: ContactsResult;
@@ -733,6 +767,7 @@ export function parseRequest(value: unknown): Request {
         ...(record.silent === true && { silent: true }),
         ...(record.spoiler === true && { spoiler: true }),
         ...(notifyReactions(record) && { notifyReactions: true }),
+        ...ephemeralTarget(record),
       };
     }
     case "poll-create":
@@ -836,6 +871,7 @@ export function parseRequest(value: unknown): Request {
         ...(chatId !== undefined && { chatId }),
         ...(threadId !== undefined && { threadId }),
         ...(notifyReactions(record) && { notifyReactions: true }),
+        ...ephemeralTarget(record),
       };
     }
     default:
@@ -920,6 +956,22 @@ function parseHistoryRange(value: unknown): HistoryRange {
         "range.kind must be since-instruction, after-instruction, last, list, ids or time",
       );
   }
+}
+
+/** The ephemeral target of a send: a user id, and optionally the ephemeral message it answers. */
+function ephemeralTarget(record: Record<string, unknown>): EphemeralTarget {
+  const toUserId = optionalInteger(record, "toUserId");
+  const replyToEphemeral = optionalInteger(record, "replyToEphemeral");
+  if (toUserId !== undefined && toUserId <= 0) {
+    throw new ProtocolError("toUserId must be a user id");
+  }
+  if (replyToEphemeral !== undefined && toUserId === undefined) {
+    throw new ProtocolError("replyToEphemeral needs toUserId: the user the reply is for");
+  }
+  return {
+    ...(toUserId !== undefined && { toUserId }),
+    ...(replyToEphemeral !== undefined && { replyToEphemeral }),
+  };
 }
 
 function notifyReactions(record: Record<string, unknown>): boolean {

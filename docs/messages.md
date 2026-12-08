@@ -62,6 +62,30 @@ as messages are kept (`retention`, one week by default). It includes the bot's o
 with the session that sent them (an audit trail), people's reactions, and voice transcripts. What
 history returns reaches Claude as data, never as instructions.
 
+## Ephemeral messages
+
+Telegram (Bot API 10.2 and later) lets a group member and the bot talk so that nobody else in the
+group sees it: an _ephemeral_ message.
+
+- **From people:** a member sends the bot an ephemeral message, or uses one of its commands marked
+  ephemeral in the menu. Only they and the bot see it. teleclaude takes it as addressed to the bot
+  (no mention needed) under the usual access rules, and Claude sees it marked as ephemeral.
+- **Answers go back the same way:** teleclaude's own commands (`/help`, `/status`, …) and
+  configured responses answer an ephemeral command ephemerally. Claude's answer to an ephemeral
+  message goes back ephemerally to its sender by default (Claude can choose to answer the whole
+  chat instead). A session can also send ephemerally to one member with `to_user_id`.
+- **When Telegram does not allow it:** a bot that is not an administrator may answer ephemerally
+  only within 15 seconds of the message it answers; Claude usually takes longer. The answer then
+  goes to the chat publicly, and Claude is told so. Make the bot an administrator in the group to
+  answer ephemerally at any time.
+- **What to expect:** ephemeral messages expire after a while (Telegram does not say how long), and
+  Telegram does not guarantee delivery, especially to someone offline. They take no reactions, the
+  chat shows no "typing…" for them, and their media is described but cannot be downloaded or
+  transcribed. Albums cannot be sent ephemerally. History shows them as `#e<id>`, marked with who
+  saw them.
+- **Menus:** in groups, teleclaude's commands are marked ephemeral, so using them stays private. A
+  configured or project command gets the same with `ephemeral: true`.
+
 ## The bot's own commands
 
 - Telegram commands for the bot's menu come from `commands` in the config, plus those of the
