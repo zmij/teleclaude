@@ -102,6 +102,8 @@ export type SessionEvent =
       unread?: number;
       /** The Telegram message id this one replies to (readable with history). */
       replyTo?: number;
+      /** Set when it replies to one option of a poll. */
+      replyToOption?: ReplyToOption;
       /** Telegram's message id in the chat (for download). */
       messageId?: number;
       media?: MediaSummary;
@@ -372,6 +374,8 @@ export interface HistoryMessage {
   forwardedFrom?: string;
   /** The id of the message it replies to. */
   replyTo?: number;
+  /** Set when it replies to one option of a poll. */
+  replyToOption?: ReplyToOption;
   /** Whether it was delivered to a session (an instruction, as opposed to stored only). */
   delivered?: true;
   /** A forwarded message no history request had returned before this one (it is now read). */
@@ -383,6 +387,19 @@ export interface HistoryMessage {
   reactions?: ReactionSummary[];
   /** The bot's own reaction on the message. */
   botReaction?: string;
+}
+
+/**
+ * A reply to one option of a poll. `pollId`, `index`, `text` and `question`
+ * are set when the bot knows the poll (one it sent); otherwise only the
+ * option's persistent id is.
+ */
+export interface ReplyToOption {
+  persistentId: string;
+  pollId?: string;
+  index?: number;
+  text?: string;
+  question?: string;
 }
 
 /** One reaction on a message: how many, and who (when Telegram said). */

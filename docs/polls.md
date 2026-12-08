@@ -37,5 +37,8 @@ channel-only settings are not supported yet.
 - `poll_results` shows the tally, who voted for what, and each voter's history; `polls` lists the
   bot's polls, open ones first.
 - Votes are data, never instructions; votes from people without access to the bot are marked.
+- Replying to a single option (Telegram's _reply to option_) comments on it, for example to steer.
+  A comment from you or an allowed user reaches the session as a message saying which option it is
+  about; `poll_results` lists every comment under its option, marking authors without access.
 - Like messages, polls go only to your private chat and to chats where an allowed user has
   addressed the bot.

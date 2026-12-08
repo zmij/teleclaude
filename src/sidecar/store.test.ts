@@ -437,6 +437,31 @@ describe("MessageStore", () => {
     expect(shown.messages[0]?.media).toMatchObject({ transcription: "ok", transcript: "привет" });
   });
 
+  it("upgrades a schema 8 store by adding the replied poll option", async () => {
+    store.record(message(GROUP, "before"), { action: "ignore", reason: "not-addressed" });
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec("ALTER TABLE messages DROP COLUMN reply_to_option; PRAGMA user_version = 8;");
+    db.close();
+
+    store = MessageStore.open(file);
+    store.record(
+      {
+        ...message(GROUP, "about this option"),
+        message_id: 20,
+        reply_to_message: { ...message(GROUP), message_id: 15 },
+        reply_to_poll_option_id: "opt-b",
+      },
+      { action: "ignore", reason: "not-addressed" },
+    );
+    expect(store.optionReplies(GROUP, 15)).toEqual([
+      expect.objectContaining({ persistentId: "opt-b", messageId: 20, text: "about this option" }),
+    ]);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+    check.close();
+  });
+
   it("upgrades a schema 7 store by adding transcript columns", async () => {
     store.record(
       {
@@ -456,7 +481,7 @@ describe("MessageStore", () => {
     store.saveTranscript(OWNER, 60, { ok: true, text: "kept" });
     expect(store.mediaFor(OWNER, 60)?.transcript).toEqual({ ok: true, text: "kept" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
     check.close();
   });
 
@@ -469,7 +494,7 @@ describe("MessageStore", () => {
     store.saveCustomEmoji([{ id: "9", emoji: "🔥", format: "video" }]);
     expect(store.customEmoji(["9"]).get("9")?.emoji).toBe("🔥");
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
     check.close();
   });
 
@@ -499,7 +524,7 @@ describe("MessageStore", () => {
     );
     expect(store.unreadCount(OWNER)).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
     check.close();
   });
 
@@ -539,7 +564,7 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
     check.close();
     store = MessageStore.open(file);
   });
@@ -765,7 +790,7 @@ describe("MessageStore", () => {
         ["answer", null, "sidecar"],
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
       check.close();
     });
   });

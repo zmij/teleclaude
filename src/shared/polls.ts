@@ -283,7 +283,26 @@ export interface PollOptionState {
   votes: number;
   /** Set on options voters added. */
   addedBy?: SenderRef;
+  /** Messages replying to this option (Telegram's reply to a poll option), oldest first. */
+  comments?: PollComment[];
 }
+
+/** A message replying to one option of a poll: a comment on it. */
+export interface PollComment {
+  /** Telegram's id of the comment message. */
+  messageId: number;
+  from: SenderRef;
+  at: number;
+  /** The text, cut to {@link POLL_COMMENT_CHARS} characters. */
+  text: string;
+  /** Set when the text was cut. */
+  truncated?: true;
+  /** Whether the author has access to the bot (only theirs reach the session as messages). */
+  allowed: boolean;
+}
+
+/** Comments in poll results are cut to this many characters. */
+export const POLL_COMMENT_CHARS = 300;
 
 export interface PollVoter {
   voter: SenderRef;

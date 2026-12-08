@@ -16,6 +16,7 @@ import {
   type InfoResult,
   type MediaSummary,
   parseRequest,
+  type ReplyToOption,
   type Request,
   type Response,
   type SenderRef,
@@ -67,6 +68,8 @@ export interface IncomingMessage {
   unread?: number;
   /** The message id it replies to. */
   replyTo?: number;
+  /** Set when it replies to one option of a poll. */
+  replyToOption?: ReplyToOption;
   /** Telegram's message id in the chat (for download). */
   messageId?: number;
   media?: MediaSummary;

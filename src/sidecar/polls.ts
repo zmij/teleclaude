@@ -1,15 +1,26 @@
-import type {
-  PollCloseReason,
-  PollOptionState,
-  PollSpec,
-  PollState,
-  PollSummary,
+import {
+  POLL_COMMENT_CHARS,
+  type PollCloseReason,
+  type PollComment,
+  type PollOptionState,
+  type PollSpec,
+  type PollState,
+  type PollSummary,
 } from "../shared/polls.js";
 import type { SenderAccess, SenderRef, SessionEvent } from "../shared/protocol.js";
 import type { PollStore } from "./poll-store.js";
 import { senderName, type TgUser } from "./routing.js";
 import type { TelegramPort } from "./telegram.js";
 import type { PollUpdate, SendPollArgs, TgPoll, TgPollAnswer, TgPollOption } from "./tg-poll.js";
+
+/** A stored message replying to one option of a poll. */
+export interface OptionReply {
+  persistentId: string;
+  messageId: number;
+  from: SenderRef;
+  at: number;
+  text: string;
+}
 
 /** setTimeout's longest delay; longer waits are chained. */
 const MAX_TIMER_MS = 2_147_483_647;
@@ -23,6 +34,8 @@ export interface PollManagerDeps {
   accessOf?: (userId: number) => SenderAccess;
   /** Tells the attached session about a vote or a closed poll. */
   notify: (event: SessionEvent) => void;
+  /** Messages replying to options of the poll sent as `messageId` (by persistent id). */
+  optionReplies?: (chatId: number, messageId: number) => OptionReply[];
   log: (line: string) => void;
   now?: () => number;
 }
@@ -103,12 +116,18 @@ export class PollManager {
     if (poll === undefined) {
       throw new Error(`no poll ${id}`);
     }
-    const withAccess = this.#withAccess(poll);
+    return this.#withComments(this.#withAccess(this.#tallied(poll)));
+  }
+
+  /**
+   * Telegram sends no counts while a poll is open: a non-anonymous open poll
+   * is tallied from the stored votes. Anonymous polls report totals only, and
+   * a closed poll has Telegram's final counts.
+   */
+  #tallied(poll: PollState): PollState {
     if (poll.anonymous || poll.closedAt !== undefined) {
-      // Anonymous polls report totals only; a closed poll has Telegram's final counts.
-      return withAccess;
+      return poll;
     }
-    // Telegram sends no counts while a poll is open: tally the stored votes.
     const counts = new Map<number, number>();
     let voters = 0;
     for (const { optionIds } of poll.voters) {
@@ -120,26 +139,58 @@ export class PollManager {
       }
     }
     return {
-      ...withAccess,
+      ...poll,
       totalVoters: voters,
       options: poll.options.map((option) => ({ ...option, votes: counts.get(option.index) ?? 0 })),
     };
   }
 
+  /** A sender with their current access to the bot (unknown senders stay as they are). */
+  #tag(sender: SenderRef): SenderRef {
+    const accessOf = this.#deps.accessOf;
+    return accessOf === undefined || sender.id === 0
+      ? sender
+      : { ...sender, access: accessOf(sender.id) };
+  }
+
   /** The poll with each voter's (and option adder's) current access to the bot. */
   #withAccess(poll: PollState): PollState {
-    const accessOf = this.#deps.accessOf;
-    if (accessOf === undefined) {
-      return poll;
-    }
-    const tag = (sender: SenderRef): SenderRef =>
-      sender.id === 0 ? sender : { ...sender, access: accessOf(sender.id) };
     return {
       ...poll,
       options: poll.options.map((option) =>
-        option.addedBy === undefined ? option : { ...option, addedBy: tag(option.addedBy) },
+        option.addedBy === undefined ? option : { ...option, addedBy: this.#tag(option.addedBy) },
       ),
-      voters: poll.voters.map((voter) => ({ ...voter, voter: tag(voter.voter) })),
+      voters: poll.voters.map((voter) => ({ ...voter, voter: this.#tag(voter.voter) })),
+    };
+  }
+
+  /** Adds the messages replying to each option, cut to a readable length. */
+  #withComments(poll: PollState): PollState {
+    const replies = this.#deps.optionReplies?.(poll.chatId, poll.messageId) ?? [];
+    if (replies.length === 0) {
+      return poll;
+    }
+    return {
+      ...poll,
+      options: poll.options.map((option) => {
+        const comments: PollComment[] = replies
+          .filter(
+            (reply) =>
+              option.persistentId !== undefined && reply.persistentId === option.persistentId,
+          )
+          .map((reply) => {
+            const cut = reply.text.length > POLL_COMMENT_CHARS;
+            return {
+              messageId: reply.messageId,
+              from: this.#tag(reply.from),
+              at: reply.at,
+              text: cut ? `${reply.text.slice(0, POLL_COMMENT_CHARS)}…` : reply.text,
+              ...(cut && { truncated: true as const }),
+              allowed: this.#deps.isAllowed(reply.from.id),
+            };
+          });
+        return comments.length === 0 ? option : { ...option, comments };
+      }),
     };
   }
 

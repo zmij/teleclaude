@@ -9,6 +9,7 @@ import type {
   HistoryMessage,
   HistoryRange,
   ReactionSummary,
+  ReplyToOption,
   SenderAccess,
   UserContact,
 } from "../shared/protocol.js";
@@ -35,7 +36,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 /** Schema 4: the media table. */
 const MEDIA_SCHEMA = `
@@ -211,6 +212,7 @@ interface HistoryRow extends MediaRow {
   action: string;
   forward_from: string | null;
   reply_to: number | null;
+  reply_to_option: string | null;
   read_at: number | null;
   sent_by: string | null;
   bot_reaction: string | null;
@@ -230,6 +232,7 @@ function toHistoryMessage(row: HistoryRow): HistoryMessage {
     ...(row.text !== null && { text: row.text }),
     ...(row.forward_from !== null && { forwardedFrom: row.forward_from }),
     ...(row.reply_to !== null && { replyTo: row.reply_to }),
+    ...(row.reply_to_option !== null && { replyToOption: { persistentId: row.reply_to_option } }),
     ...(row.action === "forward" && { delivered: true }),
     ...(row.action === "collect" && row.read_at === null && { unread: true }),
     ...(row.kind !== null && { media: toDescription(toMediaInfo(row)) }),
@@ -297,8 +300,8 @@ export class MessageStore {
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
-                            thread_id, forward_from, reply_to)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            thread_id, forward_from, reply_to, reply_to_option)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.#insertMedia = db.prepare(
       `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
@@ -380,6 +383,11 @@ export class MessageStore {
         ALTER TABLE media ADD COLUMN transcribed_at INTEGER;
       `);
     }
+    const messageColumns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+    if (!messageColumns.some((column) => column.name === "reply_to_option")) {
+      // 8 → 9: the poll option a message replies to (its persistent id).
+      db.exec("ALTER TABLE messages ADD COLUMN reply_to_option TEXT");
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -403,6 +411,7 @@ export class MessageStore {
       message.is_topic_message ? (message.message_thread_id ?? null) : null,
       message.forward_origin !== undefined ? originName(message.forward_origin) : null,
       message.reply_to_message?.message_id ?? null,
+      message.reply_to_message !== undefined ? (message.reply_to_poll_option_id ?? null) : null,
     );
     const row = Number(result.lastInsertRowid);
     const media = mediaOf(message);
@@ -751,7 +760,8 @@ export class MessageStore {
     const rows = this.#db
       .prepare(
         `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
-                action, forward_from, reply_to, read_at, sent_by, bot_reaction, chat_id,
+                action, forward_from, reply_to, reply_to_option, read_at, sent_by, bot_reaction,
+                chat_id,
                 ${MEDIA_COLUMNS}
          FROM messages LEFT JOIN media ON media.message_row = messages.id
          WHERE ${where} ORDER BY id DESC LIMIT ?`,
@@ -776,8 +786,75 @@ export class MessageStore {
       if (message.botReaction !== undefined) {
         message.botReaction = describe(message.botReaction);
       }
+      if (message.replyToOption !== undefined && message.replyTo !== undefined) {
+        message.replyToOption = this.optionReply(
+          query.chatId,
+          message.replyTo,
+          message.replyToOption.persistentId,
+        );
+      }
     }
     return { messages, truncated };
+  }
+
+  /**
+   * What a reply to a poll option refers to: the poll sent as message
+   * `pollMessageId` in the chat, and its option with that persistent id.
+   * Only the persistent id when the bot does not know the poll or option.
+   */
+  optionReply(chatId: number, pollMessageId: number, persistentId: string): ReplyToOption {
+    const poll = this.polls.byMessage(chatId, pollMessageId);
+    const option = poll?.options.find((candidate) => candidate.persistentId === persistentId);
+    if (poll === undefined || option === undefined) {
+      return { persistentId };
+    }
+    return {
+      persistentId,
+      pollId: poll.id,
+      index: option.index,
+      text: option.text,
+      question: poll.question,
+    };
+  }
+
+  /** Messages replying to options of the poll sent as `pollMessageId`, oldest first. */
+  optionReplies(
+    chatId: number,
+    pollMessageId: number,
+  ): {
+    persistentId: string;
+    messageId: number;
+    from: { id: number; name?: string; username?: string };
+    at: number;
+    text: string;
+  }[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT reply_to_option, message_id, sender_id, sender_name, sender_username, sent_at, text
+         FROM messages
+         WHERE chat_id = ? AND reply_to = ? AND reply_to_option IS NOT NULL AND action != 'sent'
+         ORDER BY id`,
+      )
+      .all(chatId, pollMessageId) as {
+      reply_to_option: string;
+      message_id: number;
+      sender_id: number | null;
+      sender_name: string | null;
+      sender_username: string | null;
+      sent_at: number;
+      text: string | null;
+    }[];
+    return rows.map((row) => ({
+      persistentId: row.reply_to_option,
+      messageId: row.message_id,
+      from: {
+        id: row.sender_id ?? 0,
+        ...(row.sender_name !== null && { name: row.sender_name }),
+        ...(row.sender_username !== null && { username: row.sender_username }),
+      },
+      at: row.sent_at,
+      text: row.text ?? "",
+    }));
   }
 
   /** What Telegram said these custom emoji are, for the ids looked up before. */
