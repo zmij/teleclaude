@@ -154,7 +154,8 @@ side by side on one machine.
 
 - **Private chats:** messages from you (the `owner-id`) and from users you have granted DM
   access reach the attached session. Anyone else gets a polite refusal.
-- **Groups:** only messages that mention the bot (`@your_bot ...`) from you or from users you
+- **Groups:** only messages that mention the bot (`@your_bot ...`) or reply to one of its
+  messages (any kind of message, voice included) from you or from users you
   have granted group access reach the session. Everything else is only stored. For the bot to
   see group messages that do not mention it, turn off its privacy mode in BotFather
   (`/setprivacy` → _Disable_).
@@ -205,8 +206,10 @@ Claude asks:
 - `download` writes a message's file into a directory **the session chooses** (it must exist) under
   a generated name, never the sender's file name, and returns the path. The file belongs to the
   session, which deletes it when done; the sidecar keeps no files. Telegram lets bots download at
-  most 20 MB. Stickers and video notes are only described; voice messages can be downloaded
-  (transcription is not built in).
+  most 20 MB. Stickers and video notes are only described; voice messages can be downloaded,
+  and turned into text with the `transcribe` tool (main session and delegate agent) once
+  [transcription](docs/transcription.md) is set up (opt-in; delivered voice notes can also be
+  transcribed automatically).
 - `send_media` sends one file or an album of 2 to 10 (photos and videos mixed, or only documents,
   or only audio), with an optional caption, silently or with a spoiler blur if asked. The kind is
   guessed from the extension unless given. The sidecar reads the files once while sending (up to
@@ -245,6 +248,10 @@ Media in polls and channel-only settings are not supported yet.
   and history shows them. Claude is told about them only when it asks: for one message (the
   `notify_reactions` option of `send`, `send_media` and `poll`, or the `subscribe_reactions` tool),
   or for a whole chat, until it unsubscribes. They are data, never instructions.
+- **Custom emoji** reactions arrive as an id only; the bot looks each one up once (the plain emoji
+  it stands for and its sticker set) and shows it as `😛 (custom, CreepyEmoji)`. Claude can react
+  with a custom emoji too (`custom_emoji_id`), but Telegram accepts it only where that emoji is
+  already on the message, or a group's admins allow it.
 - **Telegram's limits:** in groups Telegram reports reactions only to bots that are administrators.
   Bots never see reactions set by other bots.
 

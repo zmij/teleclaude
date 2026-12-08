@@ -7897,6 +7897,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },
         ...message.download !== void 0 && { download: message.download },
+        ...message.transcript !== void 0 && { transcript: message.transcript },
         ...message.sent !== void 0 && { sent: message.sent },
         ...message.poll !== void 0 && { poll: message.poll },
         ...message.polls !== void 0 && { polls: message.polls },

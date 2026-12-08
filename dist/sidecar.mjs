@@ -112,17 +112,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path6) {
-      const ctrl = callVisitor(key, node, visitor, path6);
+    function visit_(key, node, visitor, path7) {
+      const ctrl = callVisitor(key, node, visitor, path7);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path6, ctrl);
-        return visit_(key, ctrl, visitor, path6);
+        replaceNode(key, path7, ctrl);
+        return visit_(key, ctrl, visitor, path7);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path6 = Object.freeze(path6.concat(node));
+          path7 = Object.freeze(path7.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path6);
+            const ci = visit_(i, node.items[i], visitor, path7);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -133,13 +133,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path6 = Object.freeze(path6.concat(node));
-          const ck = visit_("key", node.key, visitor, path6);
+          path7 = Object.freeze(path7.concat(node));
+          const ck = visit_("key", node.key, visitor, path7);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path6);
+          const cv = visit_("value", node.value, visitor, path7);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -160,17 +160,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path6) {
-      const ctrl = await callVisitor(key, node, visitor, path6);
+    async function visitAsync_(key, node, visitor, path7) {
+      const ctrl = await callVisitor(key, node, visitor, path7);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path6, ctrl);
-        return visitAsync_(key, ctrl, visitor, path6);
+        replaceNode(key, path7, ctrl);
+        return visitAsync_(key, ctrl, visitor, path7);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path6 = Object.freeze(path6.concat(node));
+          path7 = Object.freeze(path7.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path6);
+            const ci = await visitAsync_(i, node.items[i], visitor, path7);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -181,13 +181,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path6 = Object.freeze(path6.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path6);
+          path7 = Object.freeze(path7.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path7);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path6);
+          const cv = await visitAsync_("value", node.value, visitor, path7);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -214,23 +214,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node, visitor, path6) {
+    function callVisitor(key, node, visitor, path7) {
       if (typeof visitor === "function")
-        return visitor(key, node, path6);
+        return visitor(key, node, path7);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path6);
+        return visitor.Map?.(key, node, path7);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path6);
+        return visitor.Seq?.(key, node, path7);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path6);
+        return visitor.Pair?.(key, node, path7);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path6);
+        return visitor.Scalar?.(key, node, path7);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path6);
+        return visitor.Alias?.(key, node, path7);
       return void 0;
     }
-    function replaceNode(key, path6, node) {
-      const parent = path6[path6.length - 1];
+    function replaceNode(key, path7, node) {
+      const parent = path7[path7.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -842,10 +842,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path6, value) {
+    function collectionFromPath(schema, path7, value) {
       let v = value;
-      for (let i = path6.length - 1; i >= 0; --i) {
-        const k = path6[i];
+      for (let i = path7.length - 1; i >= 0; --i) {
+        const k = path7[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -864,7 +864,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path6) => path6 == null || typeof path6 === "object" && !!path6[Symbol.iterator]().next().done;
+    var isEmptyPath = (path7) => path7 == null || typeof path7 === "object" && !!path7[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -894,11 +894,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path6, value) {
-        if (isEmptyPath(path6))
+      addIn(path7, value) {
+        if (isEmptyPath(path7))
           this.add(value);
         else {
-          const [key, ...rest] = path6;
+          const [key, ...rest] = path7;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -912,8 +912,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path6) {
-        const [key, ...rest] = path6;
+      deleteIn(path7) {
+        const [key, ...rest] = path7;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -927,8 +927,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path6, keepScalar) {
-        const [key, ...rest] = path6;
+      getIn(path7, keepScalar) {
+        const [key, ...rest] = path7;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -946,8 +946,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path6) {
-        const [key, ...rest] = path6;
+      hasIn(path7) {
+        const [key, ...rest] = path7;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -957,8 +957,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path6, value) {
-        const [key, ...rest] = path6;
+      setIn(path7, value) {
+        const [key, ...rest] = path7;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3473,9 +3473,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path6, value) {
+      addIn(path7, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path6, value);
+          this.contents.addIn(path7, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3550,14 +3550,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path6) {
-        if (Collection.isEmptyPath(path6)) {
+      deleteIn(path7) {
+        if (Collection.isEmptyPath(path7)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path6) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path7) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3572,10 +3572,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path6, keepScalar) {
-        if (Collection.isEmptyPath(path6))
+      getIn(path7, keepScalar) {
+        if (Collection.isEmptyPath(path7))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path6, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path7, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3586,10 +3586,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path6) {
-        if (Collection.isEmptyPath(path6))
+      hasIn(path7) {
+        if (Collection.isEmptyPath(path7))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path6) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path7) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3606,13 +3606,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path6, value) {
-        if (Collection.isEmptyPath(path6)) {
+      setIn(path7, value) {
+        if (Collection.isEmptyPath(path7)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path6), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path7), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path6, value);
+          this.contents.setIn(path7, value);
         }
       }
       /**
@@ -5573,9 +5573,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path6) => {
+    visit.itemAtPath = (cst, path7) => {
       let item = cst;
-      for (const [field2, index] of path6) {
+      for (const [field2, index] of path7) {
         const tok = item?.[field2];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5584,23 +5584,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path6) => {
-      const parent = visit.itemAtPath(cst, path6.slice(0, -1));
-      const field2 = path6[path6.length - 1][0];
+    visit.parentCollection = (cst, path7) => {
+      const parent = visit.itemAtPath(cst, path7.slice(0, -1));
+      const field2 = path7[path7.length - 1][0];
       const coll = parent?.[field2];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path6, item, visitor) {
-      let ctrl = visitor(item, path6);
+    function _visit(path7, item, visitor) {
+      let ctrl = visitor(item, path7);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field2 of ["key", "value"]) {
         const token = item[field2];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path6.concat([[field2, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path7.concat([[field2, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5611,10 +5611,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field2 === "key")
-            ctrl = ctrl(item, path6);
+            ctrl = ctrl(item, path7);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path6) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path7) : ctrl;
     }
     exports.visit = visit;
   }
@@ -13496,14 +13496,14 @@ var require_url_state_machine = __commonJS({
       return url.replace(/\u0009|\u000A|\u000D/g, "");
     }
     function shortenPath(url) {
-      const path6 = url.path;
-      if (path6.length === 0) {
+      const path7 = url.path;
+      if (path7.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path6.length === 1 && isNormalizedWindowsDriveLetter(path6[0])) {
+      if (url.scheme === "file" && path7.length === 1 && isNormalizedWindowsDriveLetter(path7[0])) {
         return;
       }
-      path6.pop();
+      path7.pop();
     }
     function includesCredentials(url) {
       return url.username !== "" || url.password !== "";
@@ -22367,7 +22367,7 @@ var require_mod2 = __commonJS({
 });
 
 // src/sidecar/main.ts
-import { rm as rm3 } from "node:fs/promises";
+import { rm as rm4 } from "node:fs/promises";
 import { parseArgs } from "node:util";
 
 // src/shared/config.ts
@@ -22989,6 +22989,26 @@ function reactionText(reaction) {
   }
   return reaction.type;
 }
+var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
+var CUSTOM_PREFIX = "custom:";
+function customReaction(id) {
+  return `${CUSTOM_PREFIX}${id}`;
+}
+function customEmojiIdOf(text2) {
+  if (!text2.startsWith(CUSTOM_PREFIX)) {
+    return void 0;
+  }
+  const id = text2.slice(CUSTOM_PREFIX.length);
+  return CUSTOM_EMOJI_ID.test(id) ? id : void 0;
+}
+function describeReaction(text2, lookup) {
+  const id = customEmojiIdOf(text2);
+  const info2 = id === void 0 ? void 0 : lookup(id);
+  if (info2 === void 0) {
+    return text2;
+  }
+  return `${info2.emoji ?? "?"} (custom${info2.setName !== void 0 ? `, ${info2.setName}` : ""})`;
+}
 
 // src/shared/protocol.ts
 var LIMITS = {
@@ -23073,6 +23093,24 @@ function parseRequest(value) {
         dir: field(record, "dir", SEND_MEDIA_LIMITS.path)
       };
     }
+    case "transcribe": {
+      const chatId = optionalInteger(record, "chatId");
+      const messageId = optionalInteger(record, "messageId");
+      if (messageId === void 0) {
+        throw new ProtocolError("messageId is required");
+      }
+      if (record.retry !== void 0 && typeof record.retry !== "boolean") {
+        throw new ProtocolError("retry must be true or false");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        messageId,
+        ...record.retry === true && { retry: true }
+      };
+    }
     case "send-media": {
       const files = record.files;
       if (!Array.isArray(files) || files.length < 1 || files.length > SEND_MEDIA_LIMITS.files) {
@@ -23137,13 +23175,21 @@ function parseRequest(value) {
           `emoji must be one of Telegram's reactions: ${REACTION_EMOJI.join(" ")}`
         );
       }
+      const customEmojiId = record.customEmojiId;
+      if (customEmojiId !== void 0 && (typeof customEmojiId !== "string" || !CUSTOM_EMOJI_ID.test(customEmojiId))) {
+        throw new ProtocolError("customEmojiId must be a custom emoji id (digits)");
+      }
+      if (emoji !== void 0 && customEmojiId !== void 0) {
+        throw new ProtocolError("give an emoji or a customEmojiId, not both");
+      }
       return {
         id,
         type,
         sessionId,
         ...chatId !== void 0 && { chatId },
         messageId,
-        ...typeof emoji === "string" && { emoji }
+        ...typeof emoji === "string" && { emoji },
+        ...typeof customEmojiId === "string" && { customEmojiId }
       };
     }
     case "reactions-subscribe":
@@ -23375,12 +23421,25 @@ function describeMedia(media) {
   return `[${parts.length === 0 ? head : `${head} ${parts.join(", ")}`}]`;
 }
 function toDescription(media) {
-  const { fileId: _id, fileUniqueId: _unique, ...rest } = media;
-  return {
+  const { fileId: _id, fileUniqueId: _unique, transcript, ...rest } = media;
+  const summary = {
     ...rest,
     description: describeMedia(rest),
     downloadable: DOWNLOADABLE.includes(media.kind)
   };
+  if (transcript === void 0) {
+    return summary;
+  }
+  const head = [
+    KIND_NAMES[media.kind],
+    ...media.duration !== void 0 ? [formatSeconds(media.duration)] : []
+  ].join(" ");
+  return transcript.ok ? {
+    ...summary,
+    description: `[${head}, transcribed] ${transcript.text || "(no speech recognised)"}`,
+    transcription: "ok",
+    transcript: transcript.text
+  } : { ...summary, description: `[${head}, transcription failed]`, transcription: "failed" };
 }
 function formatBytes(bytes) {
   if (bytes < 1024) {
@@ -23417,7 +23476,8 @@ var KIND_EXTENSIONS = {
   photo: "jpg",
   voice: "ogg",
   video: "mp4",
-  animation: "mp4"
+  animation: "mp4",
+  video_note: "mp4"
 };
 function extensionFor(media) {
   const fromName = /\.([a-z0-9]{1,8})$/i.exec(media.fileName ?? "")?.[1];
@@ -23446,8 +23506,8 @@ var EXTENSION_KINDS = {
   ogg: "voice",
   oga: "voice"
 };
-function kindForPath(path6) {
-  const extension = /\.([a-z0-9]+)$/i.exec(path6)?.[1]?.toLowerCase() ?? "";
+function kindForPath(path7) {
+  const extension = /\.([a-z0-9]+)$/i.exec(path7)?.[1]?.toLowerCase() ?? "";
   return EXTENSION_KINDS[extension] ?? "document";
 }
 function albumProblem(kinds) {
@@ -23538,7 +23598,7 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
     }
     return deliverable(message, text2);
   }
-  if (!mentionsBot(message, bot)) {
+  if (!mentionsBot(message, bot) && !repliesToBot(message, bot)) {
     return { action: "ignore", reason: "not-addressed" };
   }
   if (from.id !== access.ownerId && !access.groupUsers.has(from.id)) {
@@ -23570,6 +23630,13 @@ function addressedCommand(message, bot) {
     return void 0;
   }
   return { name, args: text2.slice(first.length).trim(), explicit: target !== void 0 };
+}
+function repliesToBot(message, bot) {
+  const target = message.reply_to_message;
+  if (target === void 0 || target.from?.id !== bot.id) {
+    return false;
+  }
+  return !(message.is_topic_message === true && target.message_id === message.message_thread_id);
 }
 function mentionsBot(message, bot) {
   const text2 = message.text ?? message.caption ?? "";
@@ -24603,6 +24670,34 @@ var SidecarServer = class {
         }
         return;
       }
+      case "transcribe": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot"
+          );
+          return;
+        }
+        const transcribe = this.#options.transcribe;
+        if (transcribe === void 0) {
+          this.#respond(connection, id, "transcribe-failed", "this sidecar does not transcribe");
+          return;
+        }
+        try {
+          const transcript = await transcribe({ ...request, chatId });
+          this.#write(connection, { type: "response", id, ok: true, transcript });
+        } catch (error) {
+          this.#respond(connection, id, "transcribe-failed", error);
+        }
+        return;
+      }
       case "download":
       case "send-media": {
         if (!this.#attachments.canSend(sessionId)) {
@@ -24705,7 +24800,11 @@ var SidecarServer = class {
         }
         if (request.type === "react") {
           try {
-            await reactions.react(chatId, request.messageId, request.emoji);
+            await reactions.react(
+              chatId,
+              request.messageId,
+              request.customEmojiId !== void 0 ? customReaction(request.customEmojiId) : request.emoji
+            );
           } catch (error) {
             this.#respond(connection, id, "react-failed", error);
             return;
@@ -24764,8 +24863,11 @@ var SidecarServer = class {
   }
 };
 
-// src/sidecar/transcription.ts
-import { stat as stat5 } from "node:fs/promises";
+// src/sidecar/transcriber.ts
+import { execFile as execFile2 } from "node:child_process";
+import { mkdtemp, rm as rm2 } from "node:fs/promises";
+import { tmpdir as tmpdir2 } from "node:os";
+import path5 from "node:path";
 
 // src/shared/transcription-env.ts
 import { execFile } from "node:child_process";
@@ -24783,8 +24885,8 @@ var MAX_ATTEMPTS = 20;
 var Lock = class {
   #path;
   #pid;
-  constructor(path6, pid) {
-    this.#path = path6;
+  constructor(path7, pid) {
+    this.#path = path7;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -25041,6 +25143,22 @@ async function installEnv(config, deps = {}) {
     await lock.release();
   }
 }
+function transcribeCommand(config, script = transcriberScript()) {
+  if (config.kind === "command") {
+    return [...config.command];
+  }
+  return [
+    path4.join(config.venv, "bin", "python"),
+    script,
+    "--model",
+    config.model,
+    "--model-dir",
+    path4.join(config.venv, "models"),
+    ...config.device !== "auto" ? ["--device", config.device] : [],
+    ...config.language !== void 0 ? ["--language", config.language] : [],
+    "{input}"
+  ];
+}
 function transcriberScript(from = import.meta.url) {
   const here = path4.dirname(fileURLToPath(from));
   const candidates = [
@@ -25061,7 +25179,137 @@ function lastLines(text2) {
   return text2.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
 }
 
+// src/sidecar/transcriber.ts
+var runCommand = (program, args, timeoutMs) => new Promise((resolve) => {
+  execFile2(
+    program,
+    [...args],
+    { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 },
+    (error, stdout, stderr) => {
+      const timedOut = error !== null && error.killed === true;
+      const code = error === null ? 0 : typeof error.code === "number" ? error.code : error.code ? 127 : 1;
+      resolve({
+        code,
+        stdout: String(stdout),
+        stderr: String(stderr) || (error !== null && code === 127 ? error.message : ""),
+        timedOut
+      });
+    }
+  );
+});
+var TranscribeError = class extends Error {
+  /** Whether the transcriber ran and failed (worth storing), as opposed to a refusal before running. */
+  constructor(message, ran = false) {
+    super(message);
+    this.ran = ran;
+  }
+  ran;
+  name = "TranscribeError";
+};
+var Transcriber = class {
+  #options;
+  #run;
+  #queue = Promise.resolve();
+  #waiting = 0;
+  constructor(options) {
+    this.#options = options;
+    this.#run = options.run ?? runCommand;
+  }
+  /** How many transcriptions are running or waiting. */
+  get queued() {
+    return this.#waiting;
+  }
+  /** Whether a note of this kind and length could be transcribed with the current config. */
+  accepts(media, maxMs) {
+    return this.#refusal(media, maxMs) === void 0;
+  }
+  /**
+   * Checks that a note can be transcribed, then runs the transcriber (after
+   * any already queued). Throws a TranscribeError saying why it cannot or did
+   * not work.
+   */
+  async transcribe(media) {
+    const refusal = this.#refusal(media);
+    if (refusal !== void 0) {
+      throw new TranscribeError(refusal);
+    }
+    const state = await this.#options.state();
+    if (state !== "ready") {
+      throw new TranscribeError(
+        state === "installing" ? "transcription is still being installed; try again in a few minutes" : `transcription is not ready (${state}); see /teleclaude transcription status`
+      );
+    }
+    this.#waiting += 1;
+    const job = this.#queue.then(() => this.#runOne(media));
+    this.#queue = job.catch(() => void 0);
+    try {
+      return await job;
+    } finally {
+      this.#waiting -= 1;
+    }
+  }
+  #refusal(media, maxMs) {
+    const config = this.#options.config;
+    if (config === void 0) {
+      return "transcription is not set up for this bot (see docs/transcription.md)";
+    }
+    if (media.kind === "video_note") {
+      if (!config.videoNotes) {
+        return "video notes are not transcribed (set transcribe.video-notes: true to allow it)";
+      }
+    } else if (media.kind !== "voice") {
+      return `a ${media.kind.replace("_", " ")} cannot be transcribed; only voice notes${config.videoNotes ? " and video notes" : ""}`;
+    }
+    const limit = Math.min(maxMs ?? config.maxDurationMs, config.maxDurationMs);
+    if (media.duration !== void 0 && media.duration * 1e3 > limit) {
+      return `the note is ${media.duration} s long; notes over ${Math.round(limit / 1e3)} s are not transcribed`;
+    }
+    return void 0;
+  }
+  async #runOne(media) {
+    const config = this.#options.config;
+    if (media.size !== void 0 && media.size > MAX_DOWNLOAD_BYTES) {
+      throw new TranscribeError(
+        `the note is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
+      );
+    }
+    const dir = await mkdtemp(path5.join(tmpdir2(), "teleclaude-transcribe-"));
+    try {
+      const input = path5.join(dir, `note.${extensionFor(media)}`);
+      await this.#options.download(media.fileId, input);
+      const [program, ...args] = (this.#options.command ?? transcribeCommand(config)).map(
+        (arg) => arg.replaceAll("{input}", input)
+      );
+      if (program === void 0) {
+        throw new TranscribeError("the transcribe command is empty");
+      }
+      const started = Date.now();
+      const result = await this.#run(program, args, config.timeoutMs);
+      if (result.timedOut) {
+        throw new TranscribeError(
+          `the transcriber was stopped after ${Math.round(config.timeoutMs / 1e3)} s`,
+          true
+        );
+      }
+      if (result.code !== 0) {
+        const detail = result.stderr.trim().split("\n").pop()?.slice(0, 300) ?? "";
+        throw new TranscribeError(
+          `the transcriber failed (exit ${result.code})${detail ? `: ${detail}` : ""}`,
+          true
+        );
+      }
+      this.#options.log?.(
+        `transcribed a ${media.kind.replace("_", " ")} (${media.duration ?? "?"} s) in ${Date.now() - started} ms`
+      );
+      return result.stdout.trim();
+    } finally {
+      await rm2(dir, { recursive: true, force: true });
+    }
+  }
+};
+
 // src/sidecar/transcription.ts
+import { stat as stat5 } from "node:fs/promises";
 var Transcription = class {
   #config;
   #log;
@@ -25157,11 +25405,11 @@ var TypingIndicator = class {
     });
   }
   /** Starts (or extends) the status in a chat and thread. */
-  start(chatId, threadId) {
+  start(chatId, threadId, action = "typing") {
     const key = keyOf(chatId, threadId);
     this.#clear(key);
     const send = () => {
-      this.#send(chatId, threadId).catch((error) => {
+      this.#send(chatId, threadId, action).catch((error) => {
         this.#log(`showing "typing" in chat ${chatId} failed: ${error.message}`);
       });
     };
@@ -25237,6 +25485,8 @@ var READ_REACTION = "\u{1F44C}";
 var DELIVERED_REACTION = "\u{1F440}";
 var ANSWERED_REACTION = "\u{1F44C}";
 var FORWARD_BURST = { quietMs: 700, maxMs: 5e3 };
+var CUSTOM_EMOJI_WAIT_MS = 3e3;
+var CUSTOM_REACTION_REFUSED = "Telegram refused this custom emoji here: it must already be on the message or be allowed in the chat";
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
   const { bot, telegram, store, log: log2 } = deps;
@@ -25253,22 +25503,123 @@ async function startSidecar(deps) {
     ...deps.typingTimeoutMs !== void 0 && { timeoutMs: deps.typingTimeoutMs },
     log: log2
   });
+  const recording = new TypingIndicator(
+    (chatId, threadId, action) => telegram.sendTyping(chatId, threadId, action),
+    { log: log2 }
+  );
+  const transcriber = new Transcriber({
+    config: bot.transcribe,
+    state: () => transcription.state(),
+    download: (fileId, destination) => telegram.downloadFile(fileId, destination),
+    ...deps.transcribeRun !== void 0 && { run: deps.transcribeRun },
+    ...deps.transcribeCommand !== void 0 && { command: deps.transcribeCommand },
+    log: log2
+  });
+  const transcribeNote = async (chatId, messageId, retry, threadId = store.threadOf(chatId, messageId)) => {
+    const media = store.mediaFor(chatId, messageId);
+    if (media === void 0) {
+      throw new TranscribeError(`message ${messageId} in chat ${chatId} has no stored media`);
+    }
+    const result = (text2, stored) => ({
+      chatId,
+      messageId,
+      kind: media.kind === "video_note" ? "video_note" : "voice",
+      ...media.duration !== void 0 && { duration: media.duration },
+      text: text2,
+      stored
+    });
+    if (media.transcript?.ok === true) {
+      return result(media.transcript.text, true);
+    }
+    if (media.transcript?.ok === false && !retry) {
+      throw new TranscribeError(
+        `transcribing it failed before (${media.transcript.error}); ask again with retry to try once more`
+      );
+    }
+    recording.start(
+      chatId,
+      threadId,
+      media.kind === "video_note" ? "record_video_note" : "record_voice"
+    );
+    try {
+      const text2 = await transcriber.transcribe(media);
+      store.saveTranscript(chatId, messageId, { ok: true, text: text2 });
+      return result(text2, false);
+    } catch (error) {
+      if (error instanceof TranscribeError && error.ran) {
+        store.saveTranscript(chatId, messageId, { ok: false, error: error.message });
+      }
+      throw error;
+    } finally {
+      recording.stop(chatId, threadId);
+    }
+  };
+  const autoTranscribe = async (chatId, messageId, threadId, media) => {
+    const auto = bot.transcribe?.autoMaxMs;
+    if (auto === void 0 || !transcriber.accepts(media, auto)) {
+      return media;
+    }
+    try {
+      await transcribeNote(chatId, messageId, false, threadId);
+    } catch (error) {
+      log2(`transcribing a delivered note failed: ${error.message}`);
+    }
+    return store.mediaFor(chatId, messageId) ?? media;
+  };
+  const describeDelivered = (media) => {
+    const summary = toDescription(media);
+    return media.transcript === void 0 && transcriber.accepts(media) ? { ...summary, transcribable: true } : summary;
+  };
   const sessionBy = () => `session ${server.attachedLabel ?? "(unknown)"}`;
   const sendText = async (chatId, text2, threadId, by) => {
     const messageIds = await telegram.send(chatId, text2, threadId);
     store.recordSent({ chatId, threadId, messageIds, text: text2, by });
     return messageIds;
   };
-  const setReaction = async (chatId, messageId, emoji, auto) => {
+  const setReaction = async (chatId, messageId, reaction, auto) => {
     try {
-      await telegram.react(chatId, messageId, emoji);
-      store.setBotReaction(chatId, messageId, emoji, auto);
+      await telegram.react(chatId, messageId, reaction);
+      store.setBotReaction(chatId, messageId, reaction, auto);
     } catch (error) {
       if (!auto) {
+        if (reaction !== void 0 && customEmojiIdOf(reaction) !== void 0 && /REACTION_INVALID/.test(error.message)) {
+          throw new Error(CUSTOM_REACTION_REFUSED);
+        }
         throw error;
       }
       log2(`setting a reaction in chat ${chatId} failed: ${error.message}`);
     }
+  };
+  const lookups = /* @__PURE__ */ new Map();
+  const lookUpCustomEmoji = (reactions) => {
+    const ids = [
+      ...new Set(reactions.map(customEmojiIdOf).filter((id) => id !== void 0))
+    ];
+    const known = store.customEmoji(ids);
+    const pending = [];
+    const missing = [];
+    for (const id of ids) {
+      const inFlight = lookups.get(id);
+      if (inFlight !== void 0) {
+        pending.push(inFlight);
+      } else if (!known.has(id)) {
+        missing.push(id);
+      }
+    }
+    if (missing.length > 0) {
+      const lookup = telegram.describeCustomEmoji(missing).then((entries) => store.saveCustomEmoji(entries)).catch((error) => {
+        log2(`looking up ${missing.length} custom emoji failed: ${error.message}`);
+      }).finally(() => {
+        for (const id of missing) {
+          lookups.delete(id);
+        }
+      });
+      for (const id of missing) {
+        lookups.set(id, lookup);
+      }
+      pending.push(lookup);
+    }
+    return Promise.all(pending).then(() => void 0);
   };
   const answered = async (chatId) => {
     typing.stop(chatId);
@@ -25323,7 +25674,8 @@ async function startSidecar(deps) {
     const threadId = threadOf(message);
     const unread = store.unreadCount(chat.id, threadId);
     const replyTo = message.reply_to_message?.message_id;
-    const media = mediaOf(message);
+    const received = mediaOf(message);
+    const media = received === void 0 ? void 0 : await autoTranscribe(chat.id, message.message_id, threadId, received);
     const delivered = await server.deliverMessage({
       text: decision.text,
       chat: {
@@ -25341,7 +25693,7 @@ async function startSidecar(deps) {
       ...unread > 0 && { unread },
       ...replyTo !== void 0 && { replyTo },
       messageId: message.message_id,
-      ...media !== void 0 && { media: toDescription(media) }
+      ...media !== void 0 && { media: describeDelivered(media) }
     });
     if (delivered) {
       typing.start(chat.id, threadId);
@@ -25355,16 +25707,17 @@ async function startSidecar(deps) {
   const onReaction = async (update) => {
     const at = update.date * 1e3;
     if (update.kind === "count") {
-      store.recordReactionCounts(
-        update.chatId,
-        update.messageId,
-        update.counts.map((count) => ({ reaction: reactionText(count.type), count: count.total })),
-        at
-      );
+      const counts = update.counts.map((count) => ({
+        reaction: reactionText(count.type),
+        count: count.total
+      }));
+      store.recordReactionCounts(update.chatId, update.messageId, counts, at);
+      void lookUpCustomEmoji(counts.map((count) => count.reaction));
       return;
     }
     const old = update.old.map(reactionText);
     const now = update.new.map(reactionText);
+    const lookup = lookUpCustomEmoji([...old, ...now]);
     store.recordReaction({
       chatId: update.chatId,
       messageId: update.messageId,
@@ -25375,6 +25728,7 @@ async function startSidecar(deps) {
       at
     });
     if (store.reactionsSubscribed(update.chatId, update.messageId)) {
+      await Promise.race([lookup, sleep(CUSTOM_EMOJI_WAIT_MS)]);
       server.notifyAttached({
         type: "reaction",
         chatId: update.chatId,
@@ -25389,8 +25743,8 @@ async function startSidecar(deps) {
         },
         ...update.actor !== void 0 && { actor: update.actor },
         allowed: update.user !== void 0 && isAllowed(update.user.id),
-        old,
-        new: now
+        old: old.map((text2) => store.describeReaction(text2)),
+        new: now.map((text2) => store.describeReaction(text2))
       });
     }
   };
@@ -25553,6 +25907,7 @@ async function startSidecar(deps) {
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
     history: readHistory,
     historyCount: (query) => store.historyCount(query),
+    transcribe: (request) => transcribeNote(request.chatId, request.messageId, request.retry === true),
     media: {
       download: (request) => downloadMedia(store, telegram, request),
       send: async (request) => {
@@ -25592,6 +25947,7 @@ async function startSidecar(deps) {
     async stop() {
       clearInterval(pruneTimer);
       typing.stopAll();
+      recording.stopAll();
       polls.stopAll();
       await menus;
       await telegram.stopPolling();
@@ -25603,7 +25959,7 @@ async function startSidecar(deps) {
 // src/sidecar/store.ts
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 // src/sidecar/poll-store.ts
@@ -25773,13 +26129,13 @@ function toSummary(row) {
 
 // src/sidecar/store.ts
 function dataDir(env = process.env) {
-  const base = env.XDG_DATA_HOME || path5.join(homedir2(), ".local", "share");
-  return path5.join(base, "teleclaude");
+  const base = env.XDG_DATA_HOME || path6.join(homedir2(), ".local", "share");
+  return path6.join(base, "teleclaude");
 }
 function storePath(bot, dir = dataDir()) {
-  return path5.join(dir, `${bot}.sqlite`);
+  return path6.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 6;
+var SCHEMA_VERSION = 8;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
   -- arrive as one message each). Never downloaded unless a session asks.
@@ -25795,6 +26151,15 @@ var MEDIA_SCHEMA = `
     height         INTEGER,
     duration       INTEGER,
     emoji          TEXT
+  );
+`;
+var CUSTOM_EMOJI_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS custom_emoji (
+    id           TEXT    PRIMARY KEY,
+    emoji        TEXT,
+    set_name     TEXT,
+    format       TEXT    NOT NULL,  -- static | animated | video
+    looked_up_at INTEGER NOT NULL
   );
 `;
 var REACTIONS_SCHEMA = `
@@ -25859,7 +26224,7 @@ var UNREAD = "action = 'collect' AND read_at IS NULL";
 function scopeOf(chatId, threadId) {
   return threadId === void 0 ? { scope: "chat_id = ?", params: [chatId] } : { scope: "chat_id = ? AND thread_id = ?", params: [chatId, threadId] };
 }
-var MEDIA_COLUMNS = "kind, file_id, file_unique_id, mime, size, file_name, width, height, duration, emoji";
+var MEDIA_COLUMNS = "kind, file_id, file_unique_id, mime, size, file_name, width, height, duration, emoji, transcript, transcript_status";
 function toMediaInfo(row) {
   return {
     kind: row.kind,
@@ -25871,7 +26236,11 @@ function toMediaInfo(row) {
     ...row.width !== null && { width: row.width },
     ...row.height !== null && { height: row.height },
     ...row.duration !== null && { duration: row.duration },
-    ...row.emoji !== null && { emoji: row.emoji }
+    ...row.emoji !== null && { emoji: row.emoji },
+    ...row.transcript_status === "ok" && { transcript: { ok: true, text: row.transcript ?? "" } },
+    ...row.transcript_status === "failed" && {
+      transcript: { ok: false, error: row.transcript ?? "unknown error" }
+    }
   };
 }
 function toHistoryMessage(row) {
@@ -25926,7 +26295,7 @@ var MessageStore = class _MessageStore {
   }
   /** Opens (creating if needed) a store file in a directory only this user can enter. */
   static open(file) {
-    const dir = path5.dirname(file);
+    const dir = path6.dirname(file);
     mkdirSync(dir, { recursive: true, mode: 448 });
     const info2 = lstatSync(dir);
     if (!info2.isDirectory()) {
@@ -25969,6 +26338,15 @@ var MessageStore = class _MessageStore {
       `);
     }
     db.exec(REACTIONS_SCHEMA);
+    db.exec(CUSTOM_EMOJI_SCHEMA);
+    const mediaColumns = db.prepare("PRAGMA table_info(media)").all();
+    if (!mediaColumns.some((column) => column.name === "transcript_status")) {
+      db.exec(`
+        ALTER TABLE media ADD COLUMN transcript TEXT;
+        ALTER TABLE media ADD COLUMN transcript_status TEXT;
+        ALTER TABLE media ADD COLUMN transcribed_at INTEGER;
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -26018,6 +26396,30 @@ var MessageStore = class _MessageStore {
          WHERE chat_id = ? AND message_id = ? ORDER BY messages.id DESC LIMIT 1`
     ).get(chatId, messageId);
     return row === void 0 || row.kind === null ? void 0 : toMediaInfo(row);
+  }
+  /** The thread a stored message was in, if any. */
+  threadOf(chatId, messageId) {
+    const row = this.#db.prepare(
+      "SELECT thread_id FROM messages WHERE chat_id = ? AND message_id = ? ORDER BY id DESC LIMIT 1"
+    ).get(chatId, messageId);
+    return row?.thread_id ?? void 0;
+  }
+  /**
+   * Stores a transcript (or the error of a failed attempt) on a stored
+   * message's media; returns whether there was such media to store it on.
+   */
+  saveTranscript(chatId, messageId, result, at = Date.now()) {
+    const changed = this.#db.prepare(
+      `UPDATE media SET transcript = ?, transcript_status = ?, transcribed_at = ?
+         WHERE message_row IN (SELECT id FROM messages WHERE chat_id = ? AND message_id = ?)`
+    ).run(
+      result.ok ? result.text : result.error,
+      result.ok ? "ok" : "failed",
+      at,
+      chatId,
+      messageId
+    );
+    return Number(changed.changes) > 0;
   }
   /**
    * Records messages the bot sent (one row per Telegram message), for the
@@ -26236,13 +26638,53 @@ var MessageStore = class _MessageStore {
       query.chatId,
       messages.map((message) => message.id)
     );
+    const describe2 = (text2) => describeReaction(text2, (id) => this.customEmoji([id]).get(id));
     for (const message of messages) {
       const summary = reactions.get(message.id);
       if (summary !== void 0 && summary.length > 0) {
-        message.reactions = summary;
+        message.reactions = summary.map((entry) => ({
+          ...entry,
+          reaction: describe2(entry.reaction)
+        }));
+      }
+      if (message.botReaction !== void 0) {
+        message.botReaction = describe2(message.botReaction);
       }
     }
     return { messages, truncated };
+  }
+  /** What Telegram said these custom emoji are, for the ids looked up before. */
+  customEmoji(ids) {
+    const result = /* @__PURE__ */ new Map();
+    if (ids.length === 0) {
+      return result;
+    }
+    const marks = ids.map(() => "?").join(", ");
+    const rows = this.#db.prepare(`SELECT id, emoji, set_name, format FROM custom_emoji WHERE id IN (${marks})`).all(...ids);
+    for (const row of rows) {
+      result.set(row.id, {
+        id: row.id,
+        ...row.emoji !== null && { emoji: row.emoji },
+        ...row.set_name !== null && { setName: row.set_name },
+        format: row.format
+      });
+    }
+    return result;
+  }
+  /** Keeps Telegram's description of custom emoji (replacing an older one). */
+  saveCustomEmoji(entries, at = Date.now()) {
+    const insert = this.#db.prepare(
+      `INSERT INTO custom_emoji (id, emoji, set_name, format, looked_up_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET emoji = excluded.emoji, set_name = excluded.set_name,
+         format = excluded.format, looked_up_at = excluded.looked_up_at`
+    );
+    for (const entry of entries) {
+      insert.run(entry.id, entry.emoji ?? null, entry.setName ?? null, entry.format, at);
+    }
+  }
+  /** A stored reaction text for display, custom emoji described where known. */
+  describeReaction(text2) {
+    return describeReaction(text2, (id) => this.customEmoji([id]).get(id));
   }
   #historyWhere(query) {
     const { scope, params } = scopeOf(query.chatId, query.threadId);
@@ -26457,7 +26899,7 @@ var MessageStore = class _MessageStore {
 // src/sidecar/telegram.ts
 var import_grammy = __toESM(require_mod2(), 1);
 import { createWriteStream } from "node:fs";
-import { rename, rm as rm2 } from "node:fs/promises";
+import { rename, rm as rm3 } from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 var MAX_MESSAGE_LENGTH = 4096;
@@ -26512,7 +26954,7 @@ var Telegram = class {
       );
       await rename(partial, destination);
     } catch (error) {
-      await rm2(partial, { force: true });
+      await rm3(partial, { force: true });
       throw error;
     }
     return size;
@@ -26570,25 +27012,40 @@ var Telegram = class {
     });
     return sent.map((message) => message.message_id);
   }
-  async react(chatId, messageId, emoji) {
+  async react(chatId, messageId, reaction) {
     await this.#api.setMessageReaction(
       chatId,
       messageId,
-      emoji === void 0 ? [] : [{ type: "emoji", emoji }]
+      // Emoji are checked against Telegram's list by callers; grammY types them
+      // as a union of those.
+      reactionTypes(reaction)
     );
   }
-  async sendTyping(chatId, threadId) {
+  async describeCustomEmoji(ids) {
+    const result = [];
+    for (let start = 0; start < ids.length; start += 200) {
+      const stickers = await this.#api.getCustomEmojiStickers(ids.slice(start, start + 200));
+      for (const sticker of stickers) {
+        const info2 = customEmojiInfo(sticker);
+        if (info2 !== void 0) {
+          result.push(info2);
+        }
+      }
+    }
+    return result;
+  }
+  async sendTyping(chatId, threadId, action = "typing") {
     try {
       await this.#api.sendChatAction(
         chatId,
-        "typing",
+        action,
         threadId === void 0 ? {} : { message_thread_id: threadId }
       );
     } catch (error) {
       if (threadId === void 0 || !isMissingThread(error)) {
         throw error;
       }
-      await this.#api.sendChatAction(chatId, "typing");
+      await this.#api.sendChatAction(chatId, action);
     }
   }
   async send(chatId, text2, threadId) {
@@ -26781,6 +27238,24 @@ function splitMessage(text2, max = MAX_MESSAGE_LENGTH) {
   }
   return parts;
 }
+function reactionTypes(reaction) {
+  if (reaction === void 0) {
+    return [];
+  }
+  const customId = customEmojiIdOf(reaction);
+  return customId !== void 0 ? [{ type: "custom_emoji", custom_emoji_id: customId }] : [{ type: "emoji", emoji: reaction }];
+}
+function customEmojiInfo(sticker) {
+  if (sticker.custom_emoji_id === void 0) {
+    return void 0;
+  }
+  return {
+    id: sticker.custom_emoji_id,
+    ...sticker.emoji !== void 0 && { emoji: sticker.emoji },
+    ...sticker.set_name !== void 0 && { setName: sticker.set_name },
+    format: sticker.is_video ? "video" : sticker.is_animated ? "animated" : "static"
+  };
+}
 
 // src/sidecar/main.ts
 var DEFAULT_IDLE_TIMEOUT_S = 15 * 60;
@@ -26824,7 +27299,7 @@ async function main() {
     return 0;
   }
   try {
-    await rm3(paths.socket, { force: true });
+    await rm4(paths.socket, { force: true });
     const store = MessageStore.open(storePath(bot.name));
     let shutdown = () => {
     };
@@ -26849,7 +27324,7 @@ async function main() {
     await stopped;
     await sidecar.stop();
     store.close();
-    await rm3(paths.socket, { force: true });
+    await rm4(paths.socket, { force: true });
     return 0;
   } finally {
     await lock.release();

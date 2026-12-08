@@ -7985,6 +7985,9 @@ function pollSpecFromTool(input) {
   return parsePollSpec(spec);
 }
 
+// src/shared/reactions.ts
+var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
+
 // src/shared/protocol.ts
 var LIMITS = {
   sessionId: 256,
@@ -8101,6 +8104,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },
         ...message.download !== void 0 && { download: message.download },
+        ...message.transcript !== void 0 && { transcript: message.transcript },
         ...message.sent !== void 0 && { sent: message.sent },
         ...message.poll !== void 0 && { poll: message.poll },
         ...message.polls !== void 0 && { polls: message.polls },
@@ -8736,8 +8740,10 @@ var { values, positionals } = parseArgs({
     kind: { type: "string" },
     limit: { type: "string" },
     message: { type: "string" },
+    retry: { type: "boolean" },
     dir: { type: "string" },
     emoji: { type: "string" },
+    "custom-emoji": { type: "string" },
     "notify-reactions": { type: "boolean" }
   }
 });
@@ -8829,6 +8835,20 @@ async function request(verb, sessionId) {
         ...chatId !== void 0 && { chatId }
       };
     }
+    case "transcribe": {
+      const messageId = integer("message", values.message);
+      if (messageId === void 0) {
+        throw new Error("--message is required");
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "transcribe",
+        sessionId,
+        messageId,
+        ...chatId !== void 0 && { chatId },
+        ...values.retry === true && { retry: true }
+      };
+    }
     case "send-media": {
       let body;
       try {
@@ -8891,12 +8911,20 @@ async function request(verb, sessionId) {
         throw new Error("--message is required");
       }
       const chatId = integer("chat", values.chat);
+      const custom = values["custom-emoji"];
+      if (custom !== void 0 && custom !== "" && !CUSTOM_EMOJI_ID.test(custom)) {
+        throw new Error("--custom-emoji must be a custom emoji id (digits)");
+      }
+      if (custom !== void 0 && custom !== "" && values.emoji !== void 0 && values.emoji !== "") {
+        throw new Error("give --emoji or --custom-emoji, not both");
+      }
       return {
         type: "react",
         sessionId,
         messageId,
         ...chatId !== void 0 && { chatId },
-        ...values.emoji !== void 0 && values.emoji !== "" && { emoji: values.emoji }
+        ...values.emoji !== void 0 && values.emoji !== "" && { emoji: values.emoji },
+        ...values["custom-emoji"] !== void 0 && values["custom-emoji"] !== "" && { customEmojiId: values["custom-emoji"] }
       };
     }
     case "reactions-subscribe":
@@ -8925,7 +8953,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, download, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
       );
   }
 }
