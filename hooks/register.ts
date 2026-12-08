@@ -1017,7 +1017,16 @@ export const register: Register = (on, options) => {
       }
       case "resume": {
         const result = await ctl($, ["resume"], bot);
-        return { text: result.ok ? `Telegram polling resumed for ${bot}.` : failure(result) };
+        if (!result.ok) {
+          return { text: failure(result) };
+        }
+        const status = await ctl($, ["status"], bot);
+        return {
+          text:
+            status.ok && status.status?.attached === false
+              ? `Telegram polling resumed for ${bot}, but this session isn't attached: run /teleclaude connect ${bot}.`
+              : `Telegram polling resumed for ${bot}.`,
+        };
       }
       case "info": {
         const result = await ctl($, ["info"], bot);
@@ -1681,9 +1690,9 @@ function handleLine($: EngineInterface, bot: string, line: string): void {
         resolve();
       }
       if (output.reconnect && state.attached) {
-        $.ui.toast(
-          `teleclaude: the ${bot} sidecar restarted; run /teleclaude connect ${bot} to attach again`,
-        );
+        // Attached when the connection dropped, and not detached on purpose
+        // (that clears state.attached): attach again unless someone took over.
+        void reattach($, bot);
       }
       state.attached = false;
       updateStatus($);
@@ -2136,6 +2145,40 @@ async function readProjectFile(
  * it has no project file), for its menu and routing while attached. Returns
  * a line for the connect reply: what was added, or what went wrong.
  */
+/**
+ * Attaches again after the bot's sidecar restarted: the project commands, the
+ * attachment (refused while another session is attached, so a session that
+ * took the bot over meanwhile keeps it) and the delegation the session had.
+ * Reaction subscriptions live in the sidecar's store and survive by themselves.
+ */
+async function reattach($: EngineInterface, bot: string): Promise<void> {
+  await sendProjectCommands($, bot);
+  const result = await ctl($, ["attach", "--if-unattached"], bot);
+  if (!result.ok) {
+    $.ui.toast(
+      result.error === "taken"
+        ? `teleclaude: another session took ${bot} while its sidecar restarted (${result.message ?? "someone else is attached"})`
+        : `teleclaude: could not reconnect to ${bot} after a sidecar restart (${result.message ?? result.error ?? "unknown error"}); run /teleclaude connect ${bot}`,
+    );
+    return;
+  }
+  const delegation = delegations.get(bot);
+  if (delegation !== undefined) {
+    const recorded = await ctl(
+      $,
+      ["delegation", `--mode=${delegation.mode}`, `--model=${delegation.model}`],
+      bot,
+    );
+    if (!recorded.ok) {
+      $.ui.toast(
+        `teleclaude: reconnected to ${bot}, but recording its delegation failed (${recorded.message ?? recorded.error}); run /teleclaude delegate ${bot}`,
+      );
+      return;
+    }
+  }
+  $.ui.toast(`teleclaude: reconnected to ${bot} after a sidecar restart`);
+}
+
 async function sendProjectCommands($: EngineInterface, bot: string): Promise<string> {
   const project = await readProjectFile($);
   if (project.error !== undefined) {

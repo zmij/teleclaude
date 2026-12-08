@@ -291,8 +291,19 @@ export class SidecarServer {
         return;
       }
       case "attach": {
-        const result = this.#attachments.attach(sessionId);
+        const result = this.#attachments.attach(sessionId, {
+          ...(request.ifUnattached === true && { ifUnattached: true }),
+        });
         if (!result.ok) {
+          if (result.error === "taken") {
+            this.#respond(
+              connection,
+              id,
+              "taken",
+              `${result.attachedLabel ?? "another session"} is attached to this bot`,
+            );
+            return;
+          }
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }

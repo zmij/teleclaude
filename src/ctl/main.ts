@@ -48,6 +48,7 @@ const { values, positionals } = parseArgs({
     chat: { type: "string" },
     thread: { type: "string" },
     "project-file": { type: "string" },
+    "if-unattached": { type: "boolean" },
     last: { type: "string" },
     "since-id": { type: "string" },
     ids: { type: "string" },
@@ -101,6 +102,11 @@ function projectFileName(): string {
 async function request(verb: string, sessionId: string): Promise<RequestBody> {
   switch (verb) {
     case "attach":
+      return {
+        type: "attach",
+        sessionId,
+        ...(values["if-unattached"] === true && { ifUnattached: true }),
+      };
     case "detach":
     case "status":
       return { type: verb, sessionId };

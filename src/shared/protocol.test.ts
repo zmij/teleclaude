@@ -24,6 +24,23 @@ describe("parseRequest", () => {
     expect(parseRequest(request)).toEqual(request);
   });
 
+  it("accepts a re-attach flag on attach and checks its type", () => {
+    expect(parseRequest({ id: 1, type: "attach", sessionId: "s", ifUnattached: true })).toEqual({
+      id: 1,
+      type: "attach",
+      sessionId: "s",
+      ifUnattached: true,
+    });
+    expect(parseRequest({ id: 1, type: "attach", sessionId: "s", ifUnattached: false })).toEqual({
+      id: 1,
+      type: "attach",
+      sessionId: "s",
+    });
+    expect(() =>
+      parseRequest({ id: 1, type: "attach", sessionId: "s", ifUnattached: "yes" }),
+    ).toThrow(/ifUnattached must be a boolean/);
+  });
+
   it("drops fields a request type does not use", () => {
     expect(parseRequest({ id: 1, type: "attach", sessionId: "s", text: "x" })).toEqual({
       id: 1,

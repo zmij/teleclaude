@@ -143,7 +143,8 @@ export type SessionEvent =
 
 export type Request =
   | { id: number; type: "register"; sessionId: string; label: string }
-  | { id: number; type: "attach"; sessionId: string }
+  /** `ifUnattached`: a re-attach after a sidecar restart, refused while another session is attached. */
+  | { id: number; type: "attach"; sessionId: string; ifUnattached?: boolean }
   | { id: number; type: "detach"; sessionId: string }
   | { id: number; type: "status"; sessionId: string }
   /** Sends to `chatId` (in `threadId`, if given), or to the owner's private chat when omitted. */
@@ -493,6 +494,8 @@ export type ErrorCode =
   | "not-registered"
   /** Only the attached session may do this. */
   | "not-attached"
+  /** A re-attach was refused: another session attached while the sidecar restarted. */
+  | "taken"
   /** The session may not send to that chat. */
   | "chat-not-allowed"
   /** Telegram did not accept the message. */
@@ -615,7 +618,13 @@ export function parseRequest(value: unknown): Request {
   switch (type) {
     case "register":
       return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
-    case "attach":
+    case "attach": {
+      const ifUnattached = record.ifUnattached;
+      if (ifUnattached !== undefined && typeof ifUnattached !== "boolean") {
+        throw new ProtocolError("ifUnattached must be a boolean");
+      }
+      return { id, type, sessionId, ...(ifUnattached === true && { ifUnattached }) };
+    }
     case "detach":
     case "status":
     case "resume-polling":
