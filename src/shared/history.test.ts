@@ -29,6 +29,11 @@ describe("historyRange", () => {
     });
   });
 
+  it("asks for what came after the latest instruction", () => {
+    expect(historyRange({ afterInstruction: true })).toEqual({ kind: "after-instruction" });
+    expect(() => historyRange({ afterInstruction: true, last: 3 })).toThrow(/give one range/);
+  });
+
   it("reads exact id lists, as text or numbers", () => {
     expect(historyRange({ ids: "3948, 3949" })).toEqual({ kind: "list", ids: [3948, 3949] });
     expect(historyRange({ ids: [7] })).toEqual({ kind: "list", ids: [7] });

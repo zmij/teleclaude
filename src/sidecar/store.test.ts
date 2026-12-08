@@ -111,56 +111,72 @@ describe("MessageStore", () => {
       store.history({ chatId: OWNER, range, limit });
     const fwd = { forward_origin: { type: "hidden_user", sender_user_name: "Bob" } };
 
-    it("returns the latest instruction and what came since the one before by default", () => {
+    it("returns everything since the instruction before the latest one by default", () => {
       add("old instruction", "forward");
       add("a", "collect", fwd);
-      const row = add("b", "collect", fwd);
+      add("b", "collect", fwd);
       add("apply these", "forward");
-      expect(texts(query({ kind: "since-instruction" }))).toEqual(["a", "b", "apply these"]);
+      add("sent with it", "collect", fwd);
+      expect(texts(query({ kind: "since-instruction" }))).toEqual([
+        "a",
+        "b",
+        "apply these",
+        "sent with it",
+      ]);
       expect(query({ kind: "since-instruction" }).messages[0]).toMatchObject({
         forwardedFrom: "Bob",
         from: { id: OWNER, name: "Ada" },
+        unread: true,
       });
-      expect(store.collectedIds(OWNER, row + 1)).toEqual([nextId - 3, nextId - 2]);
-      expect(store.collectedIds(OWNER, row + 2)).toEqual([]);
     });
 
-    it("includes the forwards sent with the latest instruction: same second, consecutive ids", () => {
-      const date = { date: 1_800_000_000 };
-      add("old instruction", "forward");
+    it("selects what came after the latest instruction", () => {
       add("before", "collect", fwd);
-      add("comment", "forward", date);
-      add("with 1", "collect", { ...fwd, ...date });
-      add("with 2", "collect", { ...fwd, ...date });
-      add("later second", "collect", { ...fwd, date: 1_800_000_001 });
-      add("chatter", "ignore", date);
-      expect(texts(query({ kind: "since-instruction" }))).toEqual([
-        "before",
-        "comment",
-        "with 1",
-        "with 2",
-      ]);
+      add("comment", "forward");
+      add("with 1", "collect", fwd);
+      add("with 2", "collect", fwd);
+      expect(texts(query({ kind: "after-instruction" }))).toEqual(["with 1", "with 2"]);
     });
 
-    it("attaches earlier forwards only when they arrived recently", () => {
-      add("old instruction", "forward");
-      store.record(
-        { ...message(OWNER, "stale"), message_id: 500, ...fwd },
-        { action: "collect" },
-        1_000,
-      );
-      store.record(
-        { ...message(OWNER, "fresh"), message_id: 501, ...fwd },
-        { action: "collect" },
-        200_000,
-      );
-      const row = store.record(
-        { ...message(OWNER, "now"), message_id: 502 },
-        { action: "forward", text: "now" },
-        230_000,
-      );
-      expect(store.collectedIds(OWNER, row, 230_000 - 120_000)).toEqual([501]);
-      expect(store.collectedIds(OWNER, row)).toEqual([500, 501]);
+    it("keeps forwards unread until marked read, and filters and counts them", () => {
+      add("comment", "forward");
+      add("f1", "collect", fwd);
+      add("f2", "collect", fwd);
+      add("chatter", "ignore");
+      const [f1, f2] = [nextId - 3, nextId - 2];
+      expect(store.unreadCount(OWNER)).toBe(2);
+      expect(
+        texts(
+          store.history({
+            chatId: OWNER,
+            range: { kind: "last", count: 9 },
+            unread: true,
+            limit: 9,
+          }),
+        ),
+      ).toEqual(["f1", "f2"]);
+      expect(store.historyCount({ chatId: OWNER, range: { kind: "last", count: 9 } })).toEqual({
+        total: 4,
+        unread: 2,
+      });
+
+      expect(store.markRead(OWNER, [f1, nextId - 1])).toEqual([f1]);
+      expect(store.markRead(OWNER, [f1])).toEqual([]);
+      expect(store.unreadCount(OWNER)).toBe(1);
+      expect(query({ kind: "list", ids: [f1, f2] }).messages.map((m) => m.unread)).toEqual([
+        undefined,
+        true,
+      ]);
+      expect(
+        store.historyCount({ chatId: OWNER, range: { kind: "after-instruction" }, unread: true }),
+      ).toEqual({ total: 1, unread: 1 });
+    });
+
+    it("reports when a chat last received a message and its latest instruction", () => {
+      store.record(message(OWNER, "x"), { action: "forward", text: "x" }, 1_000);
+      store.record({ ...message(OWNER, "y"), message_id: 8, ...fwd }, { action: "collect" }, 1_200);
+      expect(store.activity(OWNER)).toEqual({ lastAt: 1_200, instructionAt: 1_000 });
+      expect(store.activity(GROUP)).toEqual({});
     });
 
     it("selects an exact list of message ids", () => {
@@ -362,6 +378,36 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 50)).toBeUndefined();
   });
 
+  it("upgrades a schema 4 store, taking stored forwards as read", async () => {
+    store.record(
+      {
+        ...message(OWNER, "old forward"),
+        forward_origin: { type: "hidden_user", sender_user_name: "B" },
+      },
+      { action: "collect" },
+      5_000,
+    );
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec("ALTER TABLE messages DROP COLUMN read_at; PRAGMA user_version = 4;");
+    db.close();
+
+    store = MessageStore.open(file);
+    expect(store.unreadCount(OWNER)).toBe(0);
+    store.record(
+      {
+        ...message(OWNER, "new forward"),
+        message_id: 12,
+        forward_origin: { type: "hidden_user", sender_user_name: "B" },
+      },
+      { action: "collect" },
+    );
+    expect(store.unreadCount(OWNER)).toBe(1);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 5 });
+    check.close();
+  });
+
   it("upgrades a schema 3 store (with polls) by adding the media table", async () => {
     store.polls.insert({
       id: "p1",
@@ -398,7 +444,7 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 4 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 5 });
     check.close();
     store = MessageStore.open(file);
   });

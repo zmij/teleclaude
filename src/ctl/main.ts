@@ -7,8 +7,9 @@
 //   node ctl.mjs bots [--project <dir>]   (bot names and the default; never tokens)
 //   node ctl.mjs delegate-settings [--project <dir>] [--bot <name>] [--project-file <path> < text]
 //       (model, mode, instructions; the project file's text, as the plugin read it, on stdin)
-//   node ctl.mjs history --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
-//       [--ids 1,2,3 | --last N | --since-id ID | --from-id A --to-id B | --since 2h|ISO [--until …]]
+//   node ctl.mjs history|history-count --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
+//       [--after-instruction | --ids 1,2,3 | --last N | --since-id ID | --from-id A --to-id B |
+//        --since 2h|ISO [--until …]] [--unread]
 //   node ctl.mjs poll --session <id> [--bot <name>]  < poll tool input (JSON)
 //   node ctl.mjs poll-close|poll-results --session <id> [--bot <name>] --poll <id>
 //   node ctl.mjs polls --session <id> [--bot <name>] [--open]
@@ -43,6 +44,8 @@ const { values, positionals } = parseArgs({
     last: { type: "string" },
     "since-id": { type: "string" },
     ids: { type: "string" },
+    "after-instruction": { type: "boolean" },
+    unread: { type: "boolean" },
     "from-id": { type: "string" },
     "to-id": { type: "string" },
     since: { type: "string" },
@@ -108,10 +111,12 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       const project = parseProjectFile(await readStdin(), projectFileName());
       return { type: "commands", sessionId, commands: project.commands };
     }
-    case "history": {
+    case "history":
+    case "history-count": {
       const chatId = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
       const range = historyRange({
+        afterInstruction: values["after-instruction"],
         ids: values.ids,
         last: values.last,
         sinceId: values["since-id"],
@@ -121,11 +126,12 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         until: values.until,
       });
       return {
-        type: "history",
+        type: verb,
         sessionId,
         range,
         ...(chatId !== undefined && { chatId }),
         ...(threadId !== undefined && { threadId }),
+        ...(values.unread === true && { unread: true }),
       };
     }
     case "download": {
@@ -214,7 +220,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, contacts, download, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, history-count, contacts, download, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
       );
   }
 }

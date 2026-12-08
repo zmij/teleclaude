@@ -32,7 +32,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 /** Schema 4: the media table. */
 const MEDIA_SCHEMA = `
@@ -84,10 +84,21 @@ const SCHEMA = `
   );
 `;
 
+/** Unread: a forwarded (collected) message that no history request has returned yet. */
+const UNREAD = "action = 'collect' AND read_at IS NULL";
+
+function scopeOf(chatId: number, threadId?: number): { scope: string; params: number[] } {
+  return threadId === undefined
+    ? { scope: "chat_id = ?", params: [chatId] }
+    : { scope: "chat_id = ? AND thread_id = ?", params: [chatId, threadId] };
+}
+
 export interface HistoryQuery {
   chatId: number;
   threadId?: number | undefined;
   range: HistoryRange;
+  /** Only unread forwarded messages. */
+  unread?: boolean | undefined;
   /** The most messages to return. */
   limit: number;
 }
@@ -140,6 +151,7 @@ interface HistoryRow extends MediaRow {
   action: string;
   forward_from: string | null;
   reply_to: number | null;
+  read_at: number | null;
 }
 
 function toHistoryMessage(row: HistoryRow): HistoryMessage {
@@ -156,6 +168,7 @@ function toHistoryMessage(row: HistoryRow): HistoryMessage {
     ...(row.forward_from !== null && { forwardedFrom: row.forward_from }),
     ...(row.reply_to !== null && { replyTo: row.reply_to }),
     ...(row.action === "forward" && { delivered: true }),
+    ...(row.action === "collect" && row.read_at === null && { unread: true }),
     ...(row.kind !== null && { media: toDescription(toMediaInfo(row)) }),
   };
 }
@@ -249,6 +262,15 @@ export class MessageStore {
     }
     db.exec(POLL_SCHEMA); // 2 → 3: polls and their votes
     db.exec(MEDIA_SCHEMA); // 3 → 4: media of messages
+    const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+    if (!columns.some((column) => column.name === "read_at")) {
+      // 4 → 5: forwarded messages are unread until history returns them.
+      // Messages stored before this are taken as read.
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN read_at INTEGER;
+        UPDATE messages SET read_at = received_at WHERE action = 'collect';
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -304,84 +326,116 @@ export class MessageStore {
     return row === undefined || row.kind === null ? undefined : toMediaInfo(row);
   }
 
-  /**
-   * The Telegram ids of forwarded messages collected in a chat since the last
-   * message delivered there before row `rowId`, and received at `since` or
-   * later, oldest first: the ones an instruction at `rowId` may refer to.
-   */
-  collectedIds(chatId: number, rowId: number, since = 0): number[] {
+  /** Unread forwarded messages in a chat (and thread, if given). */
+  unreadCount(chatId: number, threadId?: number): number {
+    const { scope, params } = scopeOf(chatId, threadId);
+    const row = this.#db
+      .prepare(`SELECT count(*) AS n FROM messages WHERE ${scope} AND ${UNREAD}`)
+      .get(...params) as { n: number };
+    return row.n;
+  }
+
+  /** Marks forwarded messages of a chat read; returns the ids that were unread. */
+  markRead(chatId: number, messageIds: readonly number[], at = Date.now()): number[] {
+    if (messageIds.length === 0) {
+      return [];
+    }
+    const marks = messageIds.map(() => "?").join(", ");
     const rows = this.#db
       .prepare(
-        `SELECT message_id FROM messages
-         WHERE chat_id = ? AND action = 'collect' AND id < ? AND received_at >= ?
-           AND id > coalesce((SELECT max(id) FROM messages
-                              WHERE chat_id = ? AND action = 'forward' AND id < ?), 0)
-         ORDER BY id`,
+        `UPDATE messages SET read_at = ? WHERE chat_id = ? AND ${UNREAD}
+         AND message_id IN (${marks}) RETURNING message_id`,
       )
-      .all(chatId, rowId, since, chatId, rowId) as { message_id: number }[];
+      .all(at, chatId, ...messageIds) as { message_id: number }[];
     return rows.map((row) => row.message_id);
+  }
+
+  /**
+   * When a chat (and thread) last received a message, and when its latest
+   * delivered message (instruction) arrived; ms since epoch.
+   */
+  activity(chatId: number, threadId?: number): { lastAt?: number; instructionAt?: number } {
+    const { scope, params } = scopeOf(chatId, threadId);
+    const row = this.#db
+      .prepare(
+        `SELECT max(received_at) AS last,
+                max(CASE WHEN action = 'forward' THEN received_at END) AS instruction
+         FROM messages WHERE ${scope}`,
+      )
+      .get(...params) as { last: number | null; instruction: number | null };
+    return {
+      ...(row.last !== null && { lastAt: row.last }),
+      ...(row.instruction !== null && { instructionAt: row.instruction }),
+    };
+  }
+
+  /** How many stored messages a history query matches, and how many of them are unread. */
+  historyCount(query: Omit<HistoryQuery, "limit">): { total: number; unread: number } {
+    const { where, params } = this.#historyWhere(query);
+    const row = this.#db
+      .prepare(
+        `SELECT count(*) AS total, coalesce(sum(CASE WHEN ${UNREAD} THEN 1 ELSE 0 END), 0) AS unread
+         FROM messages WHERE ${where}`,
+      )
+      .get(...params) as { total: number; unread: number };
+    return { total: row.total, unread: row.unread };
   }
 
   /**
    * Stored messages of one chat (and thread, if given), oldest first; at most
    * `limit`, the latest ones when more match. The default range is everything
    * since the instruction before the latest one: the latest delivered message,
-   * whatever came between it and the one delivered before it, and the
-   * forwarded messages sent with it (Telegram puts a comment before the
-   * messages it forwards: same second, consecutive ids).
+   * whatever came between it and the one delivered before it, and whatever
+   * came after it (the forwards sent with it among them: Telegram sends a
+   * comment before the messages it forwards). With `unread`, only unread
+   * forwarded messages.
    */
   history(query: HistoryQuery): HistoryPage {
-    const where = ["chat_id = ?"];
-    const params: (number | string)[] = [query.chatId];
-    if (query.threadId !== undefined) {
-      where.push("thread_id = ?");
-      params.push(query.threadId);
-    }
-    const scope = where.join(" AND ");
+    const { where, params } = this.#historyWhere(query);
     const range = query.range;
+    const limit = Math.min(range.kind === "last" ? range.count : query.limit, query.limit);
+    const rows = this.#db
+      .prepare(
+        `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
+                action, forward_from, reply_to, read_at, ${MEDIA_COLUMNS}
+         FROM messages LEFT JOIN media ON media.message_row = messages.id
+         WHERE ${where} ORDER BY id DESC LIMIT ?`,
+      )
+      .all(...params, limit + 1) as unknown as HistoryRow[];
+    const truncated = rows.length > limit;
+    return {
+      messages: rows.slice(0, limit).reverse().map(toHistoryMessage),
+      truncated,
+    };
+  }
+
+  #historyWhere(query: Omit<HistoryQuery, "limit">): { where: string; params: number[] } {
+    const { scope, params } = scopeOf(query.chatId, query.threadId);
+    const where = [scope];
+    const range = query.range;
+    const delivered = (count: number) =>
+      this.#db
+        .prepare(
+          `SELECT id FROM messages WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT ?`,
+        )
+        .all(...params, count) as { id: number }[];
     switch (range.kind) {
       case "since-instruction": {
-        const delivered = this.#db
-          .prepare(
-            `SELECT id, message_id, sent_at FROM messages
-             WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT 2`,
-          )
-          .all(...params) as { id: number; message_id: number; sent_at: number }[];
-        const latest = delivered[0];
-        if (latest !== undefined) {
-          // The forwards sent with the latest instruction: same second, consecutive ids.
-          const after = this.#db
-            .prepare(
-              `SELECT message_id FROM messages
-               WHERE ${scope} AND id > ? AND action = 'collect' AND sent_at = ? ORDER BY id`,
-            )
-            .all(...params, latest.id, latest.sent_at) as { message_id: number }[];
-          const attached: number[] = [];
-          for (const row of after) {
-            if (row.message_id !== latest.message_id + attached.length + 1) {
-              break;
-            }
-            attached.push(row.message_id);
-          }
-          const tail =
-            attached.length === 0
-              ? ""
-              : ` OR (id > ? AND message_id IN (${attached.map(() => "?").join(", ")}))`;
-          where.push(`((id > ? AND id <= ?)${tail})`);
-          params.push(delivered[1]?.id ?? 0, latest.id);
-          if (attached.length > 0) {
-            params.push(latest.id, ...attached);
-          }
+        const latest = delivered(2);
+        if (latest.length > 0) {
+          where.push("id > ?");
+          params.push(latest[1]?.id ?? 0);
         }
         break;
       }
+      case "after-instruction": {
+        where.push("id > ?");
+        params.push(delivered(1)[0]?.id ?? 0);
+        break;
+      }
       case "list":
-        if (range.ids.length === 0) {
-          where.push("0");
-        } else {
-          where.push(`message_id IN (${range.ids.map(() => "?").join(", ")})`);
-          params.push(...range.ids);
-        }
+        where.push(`message_id IN (${range.ids.map(() => "?").join(", ")})`);
+        params.push(...range.ids);
         break;
       case "last":
         break;
@@ -404,20 +458,10 @@ export class MessageStore {
         }
         break;
     }
-    const limit = Math.min(range.kind === "last" ? range.count : query.limit, query.limit);
-    const rows = this.#db
-      .prepare(
-        `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
-                action, forward_from, reply_to, ${MEDIA_COLUMNS}
-         FROM messages LEFT JOIN media ON media.message_row = messages.id
-         WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`,
-      )
-      .all(...params, limit + 1) as unknown as HistoryRow[];
-    const truncated = rows.length > limit;
-    return {
-      messages: rows.slice(0, limit).reverse().map(toHistoryMessage),
-      truncated,
-    };
+    if (query.unread === true) {
+      where.push(UNREAD);
+    }
+    return { where: where.join(" AND "), params };
   }
 
   /** Groups the bot has stored messages from, most recently active first, with their latest title. */

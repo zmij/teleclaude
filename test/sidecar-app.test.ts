@@ -161,10 +161,8 @@ class FakeTelegram implements TelegramPort {
   }
 }
 
-/** A short forward-grouping idle gap, so tests need not wait the real 700 ms. */
-const GROUP_WINDOW_MS = 40;
-/** Moves the sidecar's clock forward (for the recent-forwards limit). */
-let clockShift = 0;
+/** A short quiet gap for after-instruction history, so tests need not wait the real 700 ms. */
+const QUIET_MS = 60;
 
 let nextId = 1;
 function dm(from: number, text: string): TgMessage {
@@ -236,7 +234,6 @@ describe("sidecar with Telegram, store and sessions", () => {
   };
 
   beforeEach(async () => {
-    clockShift = 0;
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-app-"));
     socketPath = path.join(dir, "bot.sock");
     telegram = new FakeTelegram();
@@ -249,8 +246,7 @@ describe("sidecar with Telegram, store and sessions", () => {
       store,
       socketPath,
       idleTimeoutMs: 60_000,
-      forwardGrouping: { idleMs: GROUP_WINDOW_MS, maxMs: GROUP_WINDOW_MS * 10 },
-      now: () => Date.now() + clockShift,
+      forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
       onIdle: () => {},
       log: () => {},
     });
@@ -341,7 +337,7 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(events.at(-1)).toMatchObject({
         type: "message",
         text: "summarise this",
-        forwarded: [first.message_id, first.message_id + 1],
+        unread: 2,
       }),
     );
 
@@ -354,119 +350,113 @@ describe("sidecar with Telegram, store and sessions", () => {
       chatId: OWNER,
       truncated: false,
       messages: [
-        { text: "we should ship on Friday", forwardedFrom: "Ann" },
-        { text: "no, Monday", forwardedFrom: "Ann" },
+        { text: "we should ship on Friday", forwardedFrom: "Ann", unread: true },
+        { text: "no, Monday", forwardedFrom: "Ann", unread: true },
         { text: "summarise this", delivered: true },
       ],
     });
+    // Read now: 👀 turns 👌, and a second read shows them read.
+    expect(telegram.reactions.slice(-2)).toEqual([
+      { chatId: OWNER, messageId: first.message_id, emoji: "👌" },
+      { chatId: OWNER, messageId: first.message_id + 1, emoji: "👌" },
+    ]);
+    const again = await request({
+      type: "history",
+      sessionId: "a",
+      range: { kind: "since-instruction" },
+    });
+    expect(again.history?.messages[0]).not.toHaveProperty("unread");
   });
 
-  describe("forwarded messages sent with an instruction", () => {
+  describe("forwarded messages as an unread inbox", () => {
     const forwarded = (text: string): TgMessage => ({
       ...dm(OWNER, text),
       forward_origin: { type: "user", sender_user: { id: 77, first_name: "Ann" } },
     });
     const messages = (events: SessionEvent[]) => events.filter((e) => e.type === "message");
+    const texts = (reply: { history?: { messages: { text?: string }[] } }) =>
+      reply.history?.messages.map((m) => m.text);
 
-    it("attaches forwards that follow a comment, as Telegram sends them", async () => {
+    it("delivers a comment at once; after-instruction history returns the forwards sent with it", async () => {
       const events = await attachedSession("a");
       const comment = dm(OWNER, "try transcribing this");
       await telegram.receive(comment);
-      const voice = forwarded("a forwarded note");
-      await telegram.receive(voice);
-      expect(messages(events)).toEqual([]);
-      expect(telegram.typing).toEqual([]);
-
       await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
-      expect(messages(events)[0]).toMatchObject({
-        text: "try transcribing this",
-        forwarded: [voice.message_id],
-      });
+      expect(messages(events)[0]).not.toHaveProperty("unread");
       expect(telegram.typing).toEqual([{ chatId: OWNER }]);
 
+      const voice = forwarded("a forwarded note");
+      const pdf = forwarded("a forwarded file");
+      await telegram.receive(voice);
+      await telegram.receive(pdf);
+      await new Promise((resolve) => setTimeout(resolve, QUIET_MS * 2));
       const reply = await request({
         type: "history",
         sessionId: "a",
-        range: { kind: "list", ids: [voice.message_id] },
+        range: { kind: "after-instruction" },
       });
-      expect(reply.history?.messages.map((m) => m.text)).toEqual(["a forwarded note"]);
-      const since = await request({
+      expect(texts(reply)).toEqual(["a forwarded note", "a forwarded file"]);
+      expect(telegram.reactions.slice(-2)).toEqual([
+        { chatId: OWNER, messageId: voice.message_id, emoji: "👌" },
+        { chatId: OWNER, messageId: pdf.message_id, emoji: "👌" },
+      ]);
+    });
+
+    it("makes a request right after the comment wait for the forwards still coming", async () => {
+      await attachedSession("a");
+      await telegram.receive(dm(OWNER, "apply these comments"));
+      const asked = request({
         type: "history",
+        sessionId: "a",
+        range: { kind: "after-instruction" },
+      });
+      // The forwards trickle in after the request was made.
+      for (const text of ["one", "two", "three"]) {
+        await new Promise((resolve) => setTimeout(resolve, QUIET_MS / 3));
+        await telegram.receive(forwarded(text));
+      }
+      expect(texts(await asked)).toEqual(["one", "two", "three"]);
+    });
+
+    it("counts without marking read, and filters unread", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(forwarded("f1"));
+      await telegram.receive(forwarded("f2"));
+      await telegram.receive(dm(OWNER, "what are these?"));
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      expect(messages(events)[0]).toMatchObject({ unread: 2 });
+
+      const count = await request({
+        type: "history-count",
         sessionId: "a",
         range: { kind: "since-instruction" },
       });
-      expect(since.history?.messages.map((m) => m.text)).toEqual([
-        "try transcribing this",
-        "a forwarded note",
-      ]);
-    });
+      expect(count.count).toEqual({ chatId: OWNER, total: 3, unread: 2 });
+      expect(telegram.reactions.map((r) => r.emoji)).toEqual(["👀", "👀"]);
 
-    it("leaves forwards that come after the window collected, for the next instruction", async () => {
-      const events = await attachedSession("a");
-      await telegram.receive(dm(OWNER, "first"));
-      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
-      const late = forwarded("too late");
-      await telegram.receive(late);
-      await new Promise((resolve) => setTimeout(resolve, GROUP_WINDOW_MS * 3));
-      expect(messages(events)).toHaveLength(1);
-      expect(messages(events)[0]).not.toHaveProperty("forwarded");
-
-      await telegram.receive(dm(OWNER, "now this"));
-      await vi.waitFor(() => expect(messages(events)).toHaveLength(2));
-      expect(messages(events)[1]).toMatchObject({ text: "now this", forwarded: [late.message_id] });
-    });
-
-    it("ends the group at a forward from another second, which stays collected", async () => {
-      const events = await attachedSession("a");
-      await telegram.receive(dm(OWNER, "look at this"));
-      const other = { ...forwarded("sent later"), date: 1_700_000_005 };
-      await telegram.receive(other);
-      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
-      expect(messages(events)[0]).not.toHaveProperty("forwarded");
-      expect(telegram.reactions.at(-1)).toMatchObject({ messageId: other.message_id });
-    });
-
-    it("attaches several forwards of the same second with consecutive ids", async () => {
-      const events = await attachedSession("a");
-      const comment = dm(OWNER, "apply these comments");
-      await telegram.receive(comment);
-      for (const text of ["one", "two", "three"]) {
-        await telegram.receive(forwarded(text));
-      }
-      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
-      expect(messages(events)[0]).toMatchObject({
-        forwarded: [comment.message_id + 1, comment.message_id + 2, comment.message_id + 3],
-      });
-    });
-
-    it("attaches earlier forwards only if they arrived within two minutes", async () => {
-      const events = await attachedSession("a");
-      const stale = forwarded("from long ago");
-      await telegram.receive(stale);
-      clockShift = 3 * 60 * 1000;
-      const fresh = forwarded("just now");
-      await telegram.receive(fresh);
-      clockShift += 60 * 1000;
-      await telegram.receive({ ...dm(OWNER, "what about these?"), date: 1_700_000_100 });
-      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
-      expect(messages(events)[0]).toMatchObject({ forwarded: [fresh.message_id] });
-      const old = await request({
+      const unread = await request({
         type: "history",
         sessionId: "a",
-        range: { kind: "list", ids: [stale.message_id] },
+        range: { kind: "last", count: 10 },
+        unread: true,
       });
-      expect(old.history?.messages.map((m) => m.text)).toEqual(["from long ago"]);
+      expect(texts(unread)).toEqual(["f1", "f2"]);
+      const after = await request({
+        type: "history-count",
+        sessionId: "a",
+        range: { kind: "last", count: 10 },
+        unread: true,
+      });
+      expect(after.count).toMatchObject({ total: 0, unread: 0 });
     });
 
-    it("delivers a waiting instruction first when another one arrives", async () => {
+    it("says which message an instruction replies to", async () => {
       const events = await attachedSession("a");
-      await telegram.receive(dm(OWNER, "one"));
-      await telegram.receive(dm(OWNER, "two"));
-      await vi.waitFor(() => expect(messages(events)).toHaveLength(2));
-      expect(messages(events).map((e) => (e.type === "message" ? e.text : ""))).toEqual([
-        "one",
-        "two",
-      ]);
+      const original = forwarded("the spec");
+      await telegram.receive(original);
+      await telegram.receive({ ...dm(OWNER, "summarise this one"), reply_to_message: original });
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      expect(messages(events)[0]).toMatchObject({ replyTo: original.message_id, unread: 1 });
     });
   });
 

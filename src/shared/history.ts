@@ -29,6 +29,8 @@ export function parseTimePoint(value: string, now: number, where: string): numbe
 }
 
 export interface HistoryOptions {
+  /** What came after the latest instruction. */
+  afterInstruction?: boolean | undefined;
   /** Exact message ids: a list, or comma-separated text (`3948,3949`). */
   ids?: string | readonly number[] | undefined;
   last?: string | number | undefined;
@@ -71,7 +73,9 @@ export function historyRange(options: HistoryOptions, now = Date.now()): History
   const toId = positive(options.toId, "to_id");
   const since = options.since ? options.since : undefined;
   const until = options.until ? options.until : undefined;
+  const after = options.afterInstruction === true;
   const kinds = [
+    after,
     ids !== undefined,
     last !== undefined,
     sinceId !== undefined,
@@ -79,7 +83,12 @@ export function historyRange(options: HistoryOptions, now = Date.now()): History
     since !== undefined || until !== undefined,
   ].filter(Boolean).length;
   if (kinds > 1) {
-    throw new Error("give one range: ids, last, since_id, from_id/to_id, or since/until");
+    throw new Error(
+      "give one range: after_instruction, ids, last, since_id, from_id/to_id, or since/until",
+    );
+  }
+  if (after) {
+    return { kind: "after-instruction" };
   }
   if (ids !== undefined) {
     return { kind: "list", ids };

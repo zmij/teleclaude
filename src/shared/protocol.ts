@@ -66,11 +66,10 @@ export type SessionEvent =
       chat: ChatRef;
       from: SenderRef;
       command?: { name: string; args: string };
-      /**
-       * Telegram ids of the forwarded messages attached to this one (collected
-       * since the last delivered message, or sent with it); read them with history.
-       */
-      forwarded?: number[];
+      /** Unread forwarded messages in the chat (and thread) when this one was delivered. */
+      unread?: number;
+      /** The Telegram message id this one replies to (readable with history). */
+      replyTo?: number;
       /** Telegram's message id in the chat (for download). */
       messageId?: number;
       media?: MediaSummary;
@@ -128,6 +127,18 @@ export type Request =
       chatId?: number;
       threadId?: number;
       range: HistoryRange;
+      /** Only unread forwarded messages (with any range). */
+      unread?: boolean;
+    }
+  /** Like history, but only counts: no text, marks nothing read, never waits. */
+  | {
+      id: number;
+      type: "history-count";
+      sessionId: string;
+      chatId?: number;
+      threadId?: number;
+      range: HistoryRange;
+      unread?: boolean;
     }
   /** Sends a poll (to the owner's private chat by default); the attached session only. */
   | { id: number; type: "poll-create"; sessionId: string; poll: PollSpec }
@@ -211,8 +222,16 @@ export type SendMediaRequest = {
 
 /** Which stored messages a history request wants. Telegram message ids; times in ms since epoch. */
 export type HistoryRange =
-  /** Since the instruction before the latest one: the latest instruction and what led up to it. */
+  /**
+   * Since the instruction before the latest one: the latest instruction, what
+   * led up to it and what came after it.
+   */
   | { kind: "since-instruction" }
+  /**
+   * What came after the latest instruction (such as the forwards sent with it).
+   * Answered once the chat has been quiet briefly, when asked right after it.
+   */
+  | { kind: "after-instruction" }
   | { kind: "last"; count: number }
   /** Exactly these Telegram message ids. */
   | { kind: "list"; ids: number[] }
@@ -238,6 +257,8 @@ export interface HistoryMessage {
   replyTo?: number;
   /** Whether it was delivered to a session (an instruction, as opposed to stored only). */
   delivered?: true;
+  /** A forwarded message no history request had returned before this one (it is now read). */
+  unread?: true;
   media?: MediaSummary;
 }
 
@@ -273,6 +294,14 @@ export interface DownloadResult {
   size: number;
   mime?: string;
   kind: MediaSummary["kind"];
+}
+
+/** What a history-count request matched. */
+export interface HistoryCount {
+  chatId: number;
+  total: number;
+  /** Unread forwarded messages among them. */
+  unread: number;
 }
 
 export interface HistoryResult {
@@ -399,6 +428,7 @@ export type Response =
       status?: StatusResult;
       info?: InfoResult;
       history?: HistoryResult;
+      count?: HistoryCount;
       download?: DownloadResult;
       sent?: { messageIds: number[] };
       poll?: PollState;
@@ -539,9 +569,13 @@ export function parseRequest(value: unknown): Request {
       return { id, type, sessionId, pollId: field(record, "pollId", 64) };
     case "polls":
       return { id, type, sessionId, ...(record.open === true && { open: true }) };
-    case "history": {
+    case "history":
+    case "history-count": {
       const chatId = optionalInteger(record, "chatId");
       const threadId = optionalInteger(record, "threadId");
+      if (record.unread !== undefined && typeof record.unread !== "boolean") {
+        throw new ProtocolError("unread must be true or false");
+      }
       return {
         id,
         type,
@@ -549,6 +583,7 @@ export function parseRequest(value: unknown): Request {
         ...(chatId !== undefined && { chatId }),
         ...(threadId !== undefined && { threadId }),
         range: parseHistoryRange(record.range),
+        ...(record.unread === true && { unread: true }),
       };
     }
     case "contacts": {
@@ -615,6 +650,8 @@ function parseHistoryRange(value: unknown): HistoryRange {
   switch (range.kind) {
     case "since-instruction":
       return { kind: "since-instruction" };
+    case "after-instruction":
+      return { kind: "after-instruction" };
     case "last": {
       const count = optionalInteger(range, "count");
       if (count === undefined || count < 1) {
@@ -651,7 +688,9 @@ function parseHistoryRange(value: unknown): HistoryRange {
       return { kind: "time", from, ...(to !== undefined && { to }) };
     }
     default:
-      throw new ProtocolError("range.kind must be since-instruction, last, list, ids or time");
+      throw new ProtocolError(
+        "range.kind must be since-instruction, after-instruction, last, list, ids or time",
+      );
   }
 }
 

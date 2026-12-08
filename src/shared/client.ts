@@ -5,6 +5,7 @@ import {
   type ContactsResult,
   type DownloadResult,
   type ErrorCode,
+  type HistoryCount,
   type HistoryResult,
   type InfoResult,
   parseServerMessage,
@@ -29,6 +30,7 @@ export interface Reply {
   status?: StatusResult;
   info?: InfoResult;
   history?: HistoryResult;
+  count?: HistoryCount;
   download?: DownloadResult;
   sent?: { messageIds: number[] };
   poll?: PollState;
@@ -124,6 +126,7 @@ export class SidecarConnection {
         ...(message.status !== undefined && { status: message.status }),
         ...(message.info !== undefined && { info: message.info }),
         ...(message.history !== undefined && { history: message.history }),
+        ...(message.count !== undefined && { count: message.count }),
         ...(message.download !== undefined && { download: message.download }),
         ...(message.sent !== undefined && { sent: message.sent }),
         ...(message.poll !== undefined && { poll: message.poll }),
