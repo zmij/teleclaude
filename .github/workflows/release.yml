@@ -1,7 +1,7 @@
 name: Release plugin
 
 # Publishes the installable plugin (manifest, mod, bundled helpers, docs) to the
-# `release` branch on every push to master. The marketplace entry in
+# `release` branch on every push to master, as a new commit on top of the last. The marketplace entry in
 # .claude-plugin/marketplace.json installs from that branch, so users get a
 # built plugin without needing Node tooling to build it.
 
@@ -48,11 +48,21 @@ jobs:
           REPO: ${{ github.repository }}
           VERSION: 0.1.${{ github.run_number }}
         working-directory: ${{ runner.temp }}/plugin
+        # The release branch is protected against force-pushes and deletion, so
+        # each release is committed on top of the previous one.
         run: |
           git init --quiet --object-format=sha256 --initial-branch=release .
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://github.com/${REPO}.git"
+          if git fetch --quiet --depth=1 origin release; then
+            git reset --quiet --soft FETCH_HEAD
+          fi
           git add --all
+          if git diff --cached --quiet; then
+            echo "Nothing changed since the last release."
+            exit 0
+          fi
           git commit --quiet --message "teleclaude plugin ${VERSION} (from ${SHA})"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
-          git -c http.extraheader="$auth" push --force --quiet "https://github.com/${REPO}.git" HEAD:release
+          git -c http.extraheader="$auth" push --quiet origin HEAD:release
