@@ -1002,14 +1002,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text2, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text;
+        return text2;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-      if (text.length <= endStep)
-        return text;
+      if (text2.length <= endStep)
+        return text2;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent.length;
@@ -1026,14 +1026,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text, i, indent.length);
+        i = consumeMoreIndentedLines(text2, i, indent.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text[i += 1]; ) {
+      for (let ch; ch = text2[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text[i + 1]) {
+          switch (text2[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1050,12 +1050,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text, i, indent.length);
+            i = consumeMoreIndentedLines(text2, i, indent.length);
           end = i + indent.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text[i + 1];
+            const next = text2[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
               split = i;
           }
@@ -1067,12 +1067,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text[i += 1];
+                ch = text2[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text;
+                return text2;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1087,39 +1087,39 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text;
+        return text2;
       if (onFold)
         onFold();
-      let res = text.slice(0, folds[0]);
+      let res = text2.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold = folds[i2];
-        const end2 = folds[i2 + 1] || text.length;
+        const end2 = folds[i2 + 1] || text2.length;
         if (fold === 0)
           res = `
-${indent}${text.slice(0, end2)}`;
+${indent}${text2.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
-            res += `${text[fold]}\\`;
+            res += `${text2[fold]}\\`;
           res += `
-${indent}${text.slice(fold + 1, end2)}`;
+${indent}${text2.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
-    function consumeMoreIndentedLines(text, i, indent) {
+    function consumeMoreIndentedLines(text2, i, indent) {
       let end = i;
       let start = i + 1;
-      let ch = text[start];
+      let ch = text2[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent) {
-          ch = text[++i];
+          ch = text2[++i];
         } else {
           do {
-            ch = text[++i];
+            ch = text2[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text[start];
+          ch = text2[start];
         }
       }
       return end;
@@ -7486,7 +7486,7 @@ function defaultConfigPath(env = process.env) {
   return path.join(base, "teleclaude", "config.yaml");
 }
 async function loadConfig(file = defaultConfigPath()) {
-  let text;
+  let text2;
   try {
     const info = await stat(file);
     if (process.platform !== "win32" && (info.mode & 63) !== 0) {
@@ -7494,19 +7494,19 @@ async function loadConfig(file = defaultConfigPath()) {
         `${file} is accessible by other users; restrict it with: chmod 600 ${file}`
       );
     }
-    text = await readFile(file, "utf8");
+    text2 = await readFile(file, "utf8");
   } catch (error) {
     if (error instanceof ConfigError) {
       throw error;
     }
     throw new ConfigError(`cannot read ${file}: ${error.message}`);
   }
-  return parseConfig(text, file);
+  return parseConfig(text2, file);
 }
-function parseConfig(text, source = "config") {
+function parseConfig(text2, source = "config") {
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text);
+    raw = (0, import_yaml.parse)(text2);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
@@ -7687,6 +7687,212 @@ function botList(config) {
   return [...config.bots.keys()].join(", ");
 }
 
+// src/shared/polls.ts
+var POLL_LIMITS = {
+  question: 300,
+  options: 12,
+  option: 100,
+  explanation: 200,
+  description: 1024,
+  /** Telegram's longest open period (about 30 days), in seconds. */
+  closeAfterSeconds: 2628e3
+};
+var PollSpecError = class extends Error {
+  name = "PollSpecError";
+};
+function parsePollSpec(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new PollSpecError("poll must be an object");
+  }
+  const raw = value;
+  const known = /* @__PURE__ */ new Set([
+    "question",
+    "options",
+    "chatId",
+    "threadId",
+    "anonymous",
+    "type",
+    "multipleAnswers",
+    "revoting",
+    "shuffleOptions",
+    "allowAddingOptions",
+    "hideResultsUntilClosed",
+    "correctOptions",
+    "explanation",
+    "description",
+    "silent",
+    "protectContent",
+    "closeAfterMs",
+    "minAnswers",
+    "notifyVotes"
+  ]);
+  const unknown = Object.keys(raw).filter((key) => !known.has(key));
+  if (unknown.length > 0) {
+    throw new PollSpecError(`unknown poll setting(s): ${unknown.join(", ")}`);
+  }
+  const question = text(raw.question, "question", 1, POLL_LIMITS.question);
+  if (!Array.isArray(raw.options) || raw.options.length < 1) {
+    throw new PollSpecError("options must be a list of 1 to 12 texts");
+  }
+  if (raw.options.length > POLL_LIMITS.options) {
+    throw new PollSpecError(`a poll has at most ${POLL_LIMITS.options} options`);
+  }
+  const options = raw.options.map(
+    (option, index) => text(option, `option ${index + 1}`, 1, POLL_LIMITS.option)
+  );
+  const type = raw.type ?? "regular";
+  if (type !== "regular" && type !== "quiz") {
+    throw new PollSpecError("type must be regular or quiz");
+  }
+  const spec = { question, options, type };
+  for (const key of ["chatId", "threadId"]) {
+    if (raw[key] !== void 0) {
+      if (typeof raw[key] !== "number" || !Number.isSafeInteger(raw[key])) {
+        throw new PollSpecError(`${key} must be an integer`);
+      }
+      spec[key] = raw[key];
+    }
+  }
+  for (const key of [
+    "anonymous",
+    "multipleAnswers",
+    "revoting",
+    "shuffleOptions",
+    "allowAddingOptions",
+    "hideResultsUntilClosed",
+    "silent",
+    "protectContent",
+    "notifyVotes"
+  ]) {
+    if (raw[key] !== void 0) {
+      if (typeof raw[key] !== "boolean") {
+        throw new PollSpecError(`${key} must be true or false`);
+      }
+      spec[key] = raw[key];
+    }
+  }
+  if (raw.description !== void 0) {
+    spec.description = text(raw.description, "description", 0, POLL_LIMITS.description);
+  }
+  if (raw.explanation !== void 0) {
+    spec.explanation = text(raw.explanation, "explanation", 0, POLL_LIMITS.explanation);
+    if ((spec.explanation.match(/\n/g) ?? []).length > 2) {
+      throw new PollSpecError("explanation may have at most 2 line breaks");
+    }
+  }
+  if (raw.correctOptions !== void 0) {
+    if (!Array.isArray(raw.correctOptions) || raw.correctOptions.length === 0 || !raw.correctOptions.every(
+      (index) => Number.isSafeInteger(index) && index >= 0 && index < options.length
+    )) {
+      throw new PollSpecError("correct options must be indexes of the options (0-based)");
+    }
+    spec.correctOptions = [...new Set(raw.correctOptions)].sort((a, b) => a - b);
+  }
+  if (raw.closeAfterMs !== void 0) {
+    const ms = raw.closeAfterMs;
+    if (typeof ms !== "number" || !Number.isSafeInteger(ms) || ms < 5e3 || ms > POLL_LIMITS.closeAfterSeconds * 1e3) {
+      throw new PollSpecError("close_after must be between 5 seconds and about 30 days");
+    }
+    spec.closeAfterMs = ms;
+  }
+  if (raw.minAnswers !== void 0) {
+    if (typeof raw.minAnswers !== "number" || !Number.isSafeInteger(raw.minAnswers) || raw.minAnswers < 1) {
+      throw new PollSpecError("min_answers must be a positive integer");
+    }
+    spec.minAnswers = raw.minAnswers;
+  }
+  if (spec.type === "quiz") {
+    if (spec.correctOptions === void 0) {
+      throw new PollSpecError("a quiz needs its correct option(s)");
+    }
+    if (spec.correctOptions.length > 1 && spec.multipleAnswers !== true) {
+      throw new PollSpecError("several correct options need multiple_answers");
+    }
+  } else if (spec.correctOptions !== void 0 || spec.explanation !== void 0) {
+    throw new PollSpecError("correct options and explanation are for quizzes only");
+  }
+  if (spec.allowAddingOptions === true && (spec.anonymous === true || spec.type === "quiz")) {
+    throw new PollSpecError("adding options is not possible in anonymous polls or quizzes");
+  }
+  if (spec.notifyVotes === true && spec.anonymous === true) {
+    throw new PollSpecError("anonymous polls report totals only, not individual votes");
+  }
+  if (options.length < 2 && spec.allowAddingOptions !== true) {
+    throw new PollSpecError("a poll needs at least 2 options, unless voters may add options");
+  }
+  return spec;
+}
+function text(value, name, min, max) {
+  if (typeof value !== "string") {
+    throw new PollSpecError(`${name} must be a text`);
+  }
+  const trimmed = value.trim();
+  if ([...trimmed].length < min || [...trimmed].length > max) {
+    throw new PollSpecError(
+      min > 0 ? `${name} must be ${min} to ${max} characters` : `${name} must be at most ${max} characters`
+    );
+  }
+  return trimmed;
+}
+var SPAN = /^\s*(\d+)\s*(s|sec|m|min|h|d|w)\s*$/i;
+var SPAN_UNITS = {
+  s: 1e3,
+  sec: 1e3,
+  m: 6e4,
+  min: 6e4,
+  h: 36e5,
+  d: 864e5,
+  w: 6048e5
+};
+function parsePollDuration(value) {
+  const match = SPAN.exec(value);
+  if (match === null) {
+    throw new PollSpecError("close_after must be a span such as 30m, 2h or 3d");
+  }
+  return Number(match[1]) * SPAN_UNITS[(match[2] ?? "").toLowerCase()];
+}
+function pollSpecFromTool(input) {
+  const map = {
+    question: "question",
+    options: "options",
+    chat_id: "chatId",
+    thread_id: "threadId",
+    anonymous: "anonymous",
+    type: "type",
+    multiple_answers: "multipleAnswers",
+    revoting: "revoting",
+    shuffle_options: "shuffleOptions",
+    allow_adding_options: "allowAddingOptions",
+    hide_results_until_closed: "hideResultsUntilClosed",
+    correct_options: "correctOptions",
+    explanation: "explanation",
+    description: "description",
+    silent: "silent",
+    protect_content: "protectContent",
+    min_answers: "minAnswers",
+    notify_votes: "notifyVotes"
+  };
+  const spec = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (value === void 0 || value === null || key === "bot") {
+      continue;
+    }
+    if (key === "close_after") {
+      if (typeof value !== "string" && typeof value !== "number") {
+        throw new PollSpecError("close_after must be a span such as 30m, 2h or 3d");
+      }
+      spec.closeAfterMs = typeof value === "number" ? value * 1e3 : parsePollDuration(String(value));
+      continue;
+    }
+    const name = map[key];
+    if (name === void 0) {
+      throw new PollSpecError(`unknown poll setting: ${key}`);
+    }
+    spec[name] = value;
+  }
+  return parsePollSpec(spec);
+}
+
 // src/shared/protocol.ts
 var LIMITS = {
   sessionId: 256,
@@ -7800,6 +8006,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.status !== void 0 && { status: message.status },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
+        ...message.poll !== void 0 && { poll: message.poll },
+        ...message.polls !== void 0 && { polls: message.polls },
         ...message.contacts !== void 0 && { contacts: message.contacts }
       });
     } else {
@@ -7898,11 +8106,11 @@ function historyRange(options, now = Date.now()) {
 var import_yaml2 = __toESM(require_dist(), 1);
 var MAX_PROJECT_FILE_BYTES = 64 * 1024;
 var FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
-function parseProjectFile(text, where) {
-  if (Buffer.byteLength(text) > MAX_PROJECT_FILE_BYTES) {
+function parseProjectFile(text2, where) {
+  if (Buffer.byteLength(text2) > MAX_PROJECT_FILE_BYTES) {
     throw new ConfigError(`${where} is larger than 64 KiB`);
   }
-  let body = text.replace(/^﻿/, "");
+  let body = text2.replace(/^﻿/, "");
   let commands = /* @__PURE__ */ new Map();
   const match = FRONTMATTER.exec(body);
   if (match !== null) {
@@ -8028,18 +8236,18 @@ async function delegateSettings(projectDir, botName, projectFile) {
   };
 }
 async function readInstructions(file) {
-  let text;
+  let text2;
   try {
-    text = await readFile2(file, "utf8");
+    text2 = await readFile2(file, "utf8");
   } catch (error) {
     throw new ConfigError(
       `cannot read the delegate instructions ${file}: ${error.message}`
     );
   }
-  if (Buffer.byteLength(text) > MAX_INSTRUCTIONS_BYTES) {
+  if (Buffer.byteLength(text2) > MAX_INSTRUCTIONS_BYTES) {
     throw new ConfigError(`${file} is larger than 64 KiB`);
   }
-  return text.replace(/<!--[\s\S]*?-->/g, "");
+  return text2.replace(/<!--[\s\S]*?-->/g, "");
 }
 function namedBot(config, name) {
   const bot = config.bots.get(name);
@@ -8069,6 +8277,8 @@ var { values, positionals } = parseArgs({
     "to-id": { type: "string" },
     since: { type: "string" },
     until: { type: "string" },
+    poll: { type: "string" },
+    open: { type: "boolean" },
     kind: { type: "string" },
     limit: { type: "string" }
   }
@@ -8140,6 +8350,31 @@ async function request(verb, sessionId) {
         ...threadId !== void 0 && { threadId }
       };
     }
+    case "poll": {
+      let input;
+      try {
+        input = JSON.parse(await readStdin());
+      } catch {
+        throw new Error("the poll settings must be JSON");
+      }
+      if (input === null || typeof input !== "object" || Array.isArray(input)) {
+        throw new Error("the poll settings must be a JSON object");
+      }
+      return {
+        type: "poll-create",
+        sessionId,
+        poll: pollSpecFromTool(input)
+      };
+    }
+    case "poll-close":
+    case "poll-results": {
+      if (!values.poll) {
+        throw new Error("--poll is required");
+      }
+      return { type: verb, sessionId, pollId: values.poll };
+    }
+    case "polls":
+      return { type: "polls", sessionId, ...values.open === true && { open: true } };
     case "contacts": {
       const kind = values.kind ?? "all";
       if (kind !== "users" && kind !== "groups" && kind !== "all") {
@@ -8153,20 +8388,20 @@ async function request(verb, sessionId) {
       return { type: "info", sessionId, ...chatId !== void 0 && { chatId } };
     }
     case "send": {
-      const text = await readStdin();
+      const text2 = await readStdin();
       const chatId = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
       return {
         type: "send",
         sessionId,
-        text,
+        text: text2,
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId }
       };
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, contacts, delegation, commands, delegate-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, contacts, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
       );
   }
 }

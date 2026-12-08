@@ -1002,14 +1002,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text2, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text;
+        return text2;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-      if (text.length <= endStep)
-        return text;
+      if (text2.length <= endStep)
+        return text2;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent.length;
@@ -1026,14 +1026,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text, i, indent.length);
+        i = consumeMoreIndentedLines(text2, i, indent.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text[i += 1]; ) {
+      for (let ch; ch = text2[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text[i + 1]) {
+          switch (text2[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1050,12 +1050,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text, i, indent.length);
+            i = consumeMoreIndentedLines(text2, i, indent.length);
           end = i + indent.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text[i + 1];
+            const next = text2[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
               split = i;
           }
@@ -1067,12 +1067,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text[i += 1];
+                ch = text2[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text;
+                return text2;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1087,39 +1087,39 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text;
+        return text2;
       if (onFold)
         onFold();
-      let res = text.slice(0, folds[0]);
+      let res = text2.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold = folds[i2];
-        const end2 = folds[i2 + 1] || text.length;
+        const end2 = folds[i2 + 1] || text2.length;
         if (fold === 0)
           res = `
-${indent}${text.slice(0, end2)}`;
+${indent}${text2.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
-            res += `${text[fold]}\\`;
+            res += `${text2[fold]}\\`;
           res += `
-${indent}${text.slice(fold + 1, end2)}`;
+${indent}${text2.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
-    function consumeMoreIndentedLines(text, i, indent) {
+    function consumeMoreIndentedLines(text2, i, indent) {
       let end = i;
       let start = i + 1;
-      let ch = text[start];
+      let ch = text2[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent) {
-          ch = text[++i];
+          ch = text2[++i];
         } else {
           do {
-            ch = text[++i];
+            ch = text2[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text[start];
+          ch = text2[start];
         }
       }
       return end;
@@ -8149,8 +8149,8 @@ var require_context = __commonJS({
         const message = this.msg;
         if (message === void 0)
           return [];
-        const text = (_a = message.text) !== null && _a !== void 0 ? _a : message.caption;
-        if (text === void 0)
+        const text2 = (_a = message.text) !== null && _a !== void 0 ? _a : message.caption;
+        if (text2 === void 0)
           return [];
         let entities = (_b = message.entities) !== null && _b !== void 0 ? _b : message.caption_entities;
         if (entities === void 0)
@@ -8161,7 +8161,7 @@ var require_context = __commonJS({
         }
         return entities.map((entity) => ({
           ...entity,
-          text: text.substring(entity.offset, entity.offset + entity.length)
+          text: text2.substring(entity.offset, entity.offset + entity.length)
         }));
       }
       /**
@@ -8410,7 +8410,7 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      reply(text, other, signal) {
+      reply(text2, other, signal) {
         var _a;
         const msg = this.msg;
         const options = {
@@ -8421,7 +8421,7 @@ var require_context = __commonJS({
         };
         const ephemeral = other === null || other === void 0 ? void 0 : other.ephemeral_message_parameters;
         const callbackQueryId = (ephemeral === null || ephemeral === void 0 ? void 0 : ephemeral.receiver_user_id) === void 0 ? ephemeral === null || ephemeral === void 0 ? void 0 : ephemeral.callback_query_id : void 0;
-        return callbackQueryId !== void 0 ? this.api.sendMessageEphemeralForCallback(callbackQueryId, text, options, signal) : this.api.sendMessage(orThrow(this.chatId, "sendMessage"), text, options, signal);
+        return callbackQueryId !== void 0 ? this.api.sendMessageEphemeralForCallback(callbackQueryId, text2, options, signal) : this.api.sendMessage(orThrow(this.chatId, "sendMessage"), text2, options, signal);
       }
       /**
        * Context-aware alias for `api.sendRichMessage`. Use this method to send rich messages. If the message contains a block with a media element, then the bot must have the right to send the media to the chat. On success, the sent Message is returned.
@@ -8972,9 +8972,9 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessagedraft
        */
-      replyWithDraft(text, other, signal) {
+      replyWithDraft(text2, other, signal) {
         const msg = this.msg;
-        return this.api.sendMessageDraft(orThrow(this.chatId, "sendMessageDraft"), this.update.update_id, text, {
+        return this.api.sendMessageDraft(orThrow(this.chatId, "sendMessageDraft"), this.update.update_id, text2, {
           ...(msg === null || msg === void 0 ? void 0 : msg.is_topic_message) ? { message_thread_id: msg.message_thread_id } : {},
           ...other
         }, signal);
@@ -9834,9 +9834,9 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#editmessagetext
        */
-      editMessageText(text, other, signal) {
+      editMessageText(text2, other, signal) {
         const inlineId = this.inlineMessageId;
-        return inlineId !== void 0 ? this.api.editMessageTextInline(inlineId, text, { business_connection_id: this.businessConnectionId, ...other }, signal) : this.api.editMessageText(orThrow(this.chatId, "editMessageText"), orThrow(this.msgId, "editMessageText"), text, { business_connection_id: this.businessConnectionId, ...other }, signal);
+        return inlineId !== void 0 ? this.api.editMessageTextInline(inlineId, text2, { business_connection_id: this.businessConnectionId, ...other }, signal) : this.api.editMessageText(orThrow(this.chatId, "editMessageText"), orThrow(this.msgId, "editMessageText"), text2, { business_connection_id: this.businessConnectionId, ...other }, signal);
       }
       /**
        * Context-aware alias for `api.editMessageCaption`. Use this method to edit captions of messages. On success, if the edited message is not an inline message, the edited Message is returned, otherwise True is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within 48 hours from the time they were sent.
@@ -16406,8 +16406,8 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      sendMessage(chat_id, text, other, signal) {
-        return this.raw.sendMessage({ chat_id, text, ...other }, signal);
+      sendMessage(chat_id, text2, other, signal) {
+        return this.raw.sendMessage({ chat_id, text: text2, ...other }, signal);
       }
       /**
        * Use this method to send ephemeral text messages in reply to a callback query. On success, the sent Message is returned.
@@ -16419,13 +16419,13 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      sendMessageEphemeralForCallback(callback_query_id, text, other, signal) {
+      sendMessageEphemeralForCallback(callback_query_id, text2, other, signal) {
         var _a;
         const ephemeral_message_parameters = {
           callback_query_id,
           ...(_a = other === null || other === void 0 ? void 0 : other.ephemeral_message_parameters) !== null && _a !== void 0 ? _a : {}
         };
-        return this.raw.sendMessage({ text, ...other, ephemeral_message_parameters }, signal);
+        return this.raw.sendMessage({ text: text2, ...other, ephemeral_message_parameters }, signal);
       }
       /**
        * Use this method to send rich messages. If the message contains a block with a media element, then the bot must have the right to send the media to the chat. On success, the sent Message is returned.
@@ -17098,8 +17098,8 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessagedraft
        */
-      sendMessageDraft(chat_id, draft_id, text, other, signal) {
-        return this.raw.sendMessageDraft({ chat_id, draft_id, text, ...other }, signal);
+      sendMessageDraft(chat_id, draft_id, text2, other, signal) {
+        return this.raw.sendMessageDraft({ chat_id, draft_id, text: text2, ...other }, signal);
       }
       /**
        * Use this method to stream a partial rich message to a user while the message is being generated. Note that the streamed draft is ephemeral and acts as a temporary 30-second preview - once the output is finalized, you must call sendRichMessage with the complete message to persist it in the user's chat. Returns True on success.
@@ -20400,8 +20400,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param options Optional styling information
        */
-      text(text, options) {
-        return this.add(_Keyboard.text(text, options));
+      text(text2, options) {
+        return this.add(_Keyboard.text(text2, options));
       }
       /**
        * Creates a new text button. This button will simply send the given text as
@@ -20410,8 +20410,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param options Optional styling information
        */
-      static text(text, options) {
-        return typeof options === "string" ? { text, style: options } : { text, ...options };
+      static text(text2, options) {
+        return typeof options === "string" ? { text: text2, style: options } : { text: text2, ...options };
       }
       /**
        * Adds a new request users button. When the user presses the button, a list
@@ -20423,8 +20423,8 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestUsers(text, requestId, options = {}) {
-        return this.add(_Keyboard.requestUsers(text, requestId, options));
+      requestUsers(text2, requestId, options = {}) {
+        return this.add(_Keyboard.requestUsers(text2, requestId, options));
       }
       /**
        * Creates a new request users button. When the user presses the button, a
@@ -20436,9 +20436,9 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestUsers(text, requestId, options = {}) {
+      static requestUsers(text2, requestId, options = {}) {
         const request_users = { request_id: requestId, ...options };
-        return typeof text === "string" ? { text, request_users } : { ...text, request_users };
+        return typeof text2 === "string" ? { text: text2, request_users } : { ...text2, request_users };
       }
       /**
        * Adds a new request chat button. When the user presses the button, a list
@@ -20450,10 +20450,10 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestChat(text, requestId, options = {
+      requestChat(text2, requestId, options = {
         chat_is_channel: false
       }) {
-        return this.add(_Keyboard.requestChat(text, requestId, options));
+        return this.add(_Keyboard.requestChat(text2, requestId, options));
       }
       /**
        * Creates a new request chat button. When the user presses the button, a
@@ -20465,11 +20465,11 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestChat(text, requestId, options = {
+      static requestChat(text2, requestId, options = {
         chat_is_channel: false
       }) {
         const request_chat = { request_id: requestId, ...options };
-        return typeof text === "string" ? { text, request_chat } : { ...text, request_chat };
+        return typeof text2 === "string" ? { text: text2, request_chat } : { ...text2, request_chat };
       }
       /**
        * Adds a new contact request button. The user's phone number will be sent
@@ -20477,8 +20477,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      requestContact(text) {
-        return this.add(_Keyboard.requestContact(text));
+      requestContact(text2) {
+        return this.add(_Keyboard.requestContact(text2));
       }
       /**
        * Creates a new contact request button. The user's phone number will be
@@ -20487,9 +20487,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static requestContact(text) {
+      static requestContact(text2) {
         const request_contact = true;
-        return typeof text === "string" ? { text, request_contact } : { ...text, request_contact };
+        return typeof text2 === "string" ? { text: text2, request_contact } : { ...text2, request_contact };
       }
       /**
        * Adds a new location request button. The user's current location will be
@@ -20497,8 +20497,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      requestLocation(text) {
-        return this.add(_Keyboard.requestLocation(text));
+      requestLocation(text2) {
+        return this.add(_Keyboard.requestLocation(text2));
       }
       /**
        * Creates a new location request button. The user's current location will
@@ -20506,9 +20506,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static requestLocation(text) {
+      static requestLocation(text2) {
         const request_location = true;
-        return typeof text === "string" ? { text, request_location } : { ...text, request_location };
+        return typeof text2 === "string" ? { text: text2, request_location } : { ...text2, request_location };
       }
       /**
        * Adds a new poll request button. The user will be asked to create a poll
@@ -20519,8 +20519,8 @@ var require_keyboard = __commonJS({
        * @param type The type of permitted polls to create, omit if the user may
        * send a poll of any type
        */
-      requestPoll(text, type) {
-        return this.add(_Keyboard.requestPoll(text, type));
+      requestPoll(text2, type) {
+        return this.add(_Keyboard.requestPoll(text2, type));
       }
       /**
        * Creates a new poll request button. The user will be asked to create a
@@ -20531,9 +20531,9 @@ var require_keyboard = __commonJS({
        * @param type The type of permitted polls to create, omit if the user may
        * send a poll of any type
        */
-      static requestPoll(text, type) {
+      static requestPoll(text2, type) {
         const request_poll = { type };
-        return typeof text === "string" ? { text, request_poll } : { ...text, request_poll };
+        return typeof text2 === "string" ? { text: text2, request_poll } : { ...text2, request_poll };
       }
       /**
        * Adds a new managed bot request button. The user will be asked to create
@@ -20546,8 +20546,8 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestManagedBot(text, requestId, options = {}) {
-        return this.add(_Keyboard.requestManagedBot(text, requestId, options));
+      requestManagedBot(text2, requestId, options = {}) {
+        return this.add(_Keyboard.requestManagedBot(text2, requestId, options));
       }
       /**
        * Creates a new managed bot request button. The user will be asked to
@@ -20560,9 +20560,9 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestManagedBot(text, requestId, options = {}) {
+      static requestManagedBot(text2, requestId, options = {}) {
         const request_managed_bot = { request_id: requestId, ...options };
-        return typeof text === "string" ? { text, request_managed_bot } : { ...text, request_managed_bot };
+        return typeof text2 === "string" ? { text: text2, request_managed_bot } : { ...text2, request_managed_bot };
       }
       /**
        * Adds a new web app button. The Web App that will be launched when the
@@ -20572,8 +20572,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      webApp(text, url) {
-        return this.add(_Keyboard.webApp(text, url));
+      webApp(text2, url) {
+        return this.add(_Keyboard.webApp(text2, url));
       }
       /**
        * Creates a new web app button. The Web App that will be launched when the
@@ -20583,9 +20583,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      static webApp(text, url) {
+      static webApp(text2, url) {
         const web_app = { url };
-        return typeof text === "string" ? { text, web_app } : { ...text, web_app };
+        return typeof text2 === "string" ? { text: text2, web_app } : { ...text2, web_app };
       }
       /**
        * Adds a style to the last added button of the keyboard.
@@ -20939,8 +20939,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url HTTP or tg:// url to be opened when the button is pressed. Links tg://user?id=<user_id> can be used to mention a user by their ID without using a username, if this is allowed by their privacy settings.
        */
-      url(text, url) {
-        return this.add(_InlineKeyboard.url(text, url));
+      url(text2, url) {
+        return this.add(_InlineKeyboard.url(text2, url));
       }
       /**
        * Creates a new URL button. Telegram clients will open the provided URL
@@ -20949,8 +20949,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url HTTP or tg:// url to be opened when the button is pressed. Links tg://user?id=<user_id> can be used to mention a user by their ID without using a username, if this is allowed by their privacy settings.
        */
-      static url(text, url) {
-        return typeof text === "string" ? { text, url } : { ...text, url };
+      static url(text2, url) {
+        return typeof text2 === "string" ? { text: text2, url } : { ...text2, url };
       }
       /**
        * Adds a new callback query button. The button contains a text and a custom
@@ -20970,8 +20970,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param data The callback data to send back to your bot (default = text)
        */
-      text(text, data = typeof text === "string" ? text : text.text) {
-        return this.add(_InlineKeyboard.text(text, data));
+      text(text2, data = typeof text2 === "string" ? text2 : text2.text) {
+        return this.add(_InlineKeyboard.text(text2, data));
       }
       /**
        * Creates a new callback query button. The button contains a text and a
@@ -20991,8 +20991,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param data The callback data to send back to your bot (default = text)
        */
-      static text(text, data = typeof text === "string" ? text : text.text) {
-        return typeof text === "string" ? { text, callback_data: data } : { ...text, callback_data: data };
+      static text(text2, data = typeof text2 === "string" ? text2 : text2.text) {
+        return typeof text2 === "string" ? { text: text2, callback_data: data } : { ...text2, callback_data: data };
       }
       /**
        * Adds a new web app button, confer https://core.telegram.org/bots/webapps
@@ -21000,8 +21000,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      webApp(text, url) {
-        return this.add(_InlineKeyboard.webApp(text, url));
+      webApp(text2, url) {
+        return this.add(_InlineKeyboard.webApp(text2, url));
       }
       /**
        * Creates a new web app button, confer https://core.telegram.org/bots/webapps
@@ -21009,9 +21009,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      static webApp(text, url) {
+      static webApp(text2, url) {
         const web_app = typeof url === "string" ? { url } : url;
-        return typeof text === "string" ? { text, web_app } : { ...text, web_app };
+        return typeof text2 === "string" ? { text: text2, web_app } : { ...text2, web_app };
       }
       /**
        * Adds a new login button. This can be used as a replacement for the
@@ -21021,8 +21021,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param loginUrl The login URL as string or `LoginUrl` object
        */
-      login(text, loginUrl) {
-        return this.add(_InlineKeyboard.login(text, loginUrl));
+      login(text2, loginUrl) {
+        return this.add(_InlineKeyboard.login(text2, loginUrl));
       }
       /**
        * Creates a new login button. This can be used as a replacement for the
@@ -21032,25 +21032,25 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param loginUrl The login URL as string or `LoginUrl` object
        */
-      static login(text, loginUrl) {
+      static login(text2, loginUrl) {
         const login_url = typeof loginUrl === "string" ? { url: loginUrl } : loginUrl;
-        return typeof text === "string" ? { text, login_url } : { ...text, login_url };
+        return typeof text2 === "string" ? { text: text2, login_url } : { ...text2, login_url };
       }
       /**
        * Adds a new disabled button. It does nothing.
        *
        * @param text The text to display, and optional styling information
        */
-      disabled(text) {
-        return this.add(_InlineKeyboard.disabled(text));
+      disabled(text2) {
+        return this.add(_InlineKeyboard.disabled(text2));
       }
       /**
        * Creates a new disabled button. It does nothing.
        *
        * @param text The text to display, and optional styling information
        */
-      static disabled(text) {
-        return typeof text === "string" ? { text, disabled: {} } : { ...text, disabled: {} };
+      static disabled(text2) {
+        return typeof text2 === "string" ? { text: text2, disabled: {} } : { ...text2, disabled: {} };
       }
       /**
        * Adds a new inline query button. Telegram clients will let the user pick a
@@ -21067,8 +21067,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      switchInline(text, query = "") {
-        return this.add(_InlineKeyboard.switchInline(text, query));
+      switchInline(text2, query = "") {
+        return this.add(_InlineKeyboard.switchInline(text2, query));
       }
       /**
        * Creates a new inline query button. Telegram clients will let the user pick a
@@ -21085,8 +21085,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      static switchInline(text, query = "") {
-        return typeof text === "string" ? { text, switch_inline_query: query } : { ...text, switch_inline_query: query };
+      static switchInline(text2, query = "") {
+        return typeof text2 === "string" ? { text: text2, switch_inline_query: query } : { ...text2, switch_inline_query: query };
       }
       /**
        * Adds a new inline query button that acts on the current chat. The
@@ -21103,8 +21103,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      switchInlineCurrent(text, query = "") {
-        return this.add(_InlineKeyboard.switchInlineCurrent(text, query));
+      switchInlineCurrent(text2, query = "") {
+        return this.add(_InlineKeyboard.switchInlineCurrent(text2, query));
       }
       /**
        * Creates a new inline query button that acts on the current chat. The
@@ -21121,8 +21121,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      static switchInlineCurrent(text, query = "") {
-        return typeof text === "string" ? { text, switch_inline_query_current_chat: query } : { ...text, switch_inline_query_current_chat: query };
+      static switchInlineCurrent(text2, query = "") {
+        return typeof text2 === "string" ? { text: text2, switch_inline_query_current_chat: query } : { ...text2, switch_inline_query_current_chat: query };
       }
       /**
        * Adds a new inline query button. Telegram clients will let the user pick a
@@ -21139,8 +21139,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The query object describing which chats can be picked
        */
-      switchInlineChosen(text, query = {}) {
-        return this.add(_InlineKeyboard.switchInlineChosen(text, query));
+      switchInlineChosen(text2, query = {}) {
+        return this.add(_InlineKeyboard.switchInlineChosen(text2, query));
       }
       /**
        * Creates a new inline query button. Telegram clients will let the user pick a
@@ -21157,8 +21157,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The query object describing which chats can be picked
        */
-      static switchInlineChosen(text, query = {}) {
-        return typeof text === "string" ? { text, switch_inline_query_chosen_chat: query } : { ...text, switch_inline_query_chosen_chat: query };
+      static switchInlineChosen(text2, query = {}) {
+        return typeof text2 === "string" ? { text: text2, switch_inline_query_chosen_chat: query } : { ...text2, switch_inline_query_chosen_chat: query };
       }
       /**
        * Adds a new copy text button. When clicked, the specified text will be
@@ -21167,8 +21167,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param copyText The text to be copied to the clipboard
        */
-      copyText(text, copyText) {
-        return this.add(_InlineKeyboard.copyText(text, copyText));
+      copyText(text2, copyText) {
+        return this.add(_InlineKeyboard.copyText(text2, copyText));
       }
       /**
        * Creates a new copy text button. When clicked, the specified text will be
@@ -21177,9 +21177,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param copyText The text to be copied to the clipboard
        */
-      static copyText(text, copyText) {
+      static copyText(text2, copyText) {
         const copy_text = typeof copyText === "string" ? { text: copyText } : copyText;
-        return typeof text === "string" ? { text, copy_text } : { ...text, copy_text };
+        return typeof text2 === "string" ? { text: text2, copy_text } : { ...text2, copy_text };
       }
       /**
        * Adds a new game query button, confer
@@ -21189,8 +21189,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      game(text) {
-        return this.add(_InlineKeyboard.game(text));
+      game(text2) {
+        return this.add(_InlineKeyboard.game(text2));
       }
       /**
        * Creates a new game query button, confer
@@ -21200,9 +21200,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static game(text) {
+      static game(text2) {
         const callback_game = {};
-        return typeof text === "string" ? { text, callback_game } : { ...text, callback_game };
+        return typeof text2 === "string" ? { text: text2, callback_game } : { ...text2, callback_game };
       }
       /**
        * Adds a new payment button, confer
@@ -21213,8 +21213,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information. Substrings “⭐” and “XTR” in the buttons's text will be replaced with a Telegram Star icon.
        */
-      pay(text) {
-        return this.add(_InlineKeyboard.pay(text));
+      pay(text2) {
+        return this.add(_InlineKeyboard.pay(text2));
       }
       /**
        * Create a new payment button, confer
@@ -21225,9 +21225,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information. Substrings “⭐” and “XTR” in the buttons's text will be replaced with a Telegram Star icon.
        */
-      static pay(text) {
+      static pay(text2) {
         const pay = true;
-        return typeof text === "string" ? { text, pay } : { ...text, pay };
+        return typeof text2 === "string" ? { text: text2, pay } : { ...text2, pay };
       }
       /**
        * Adds a style to the last added button of the inline keyboard.
@@ -22441,7 +22441,7 @@ function defaultConfigPath(env = process.env) {
   return path.join(base, "teleclaude", "config.yaml");
 }
 async function loadConfig(file = defaultConfigPath()) {
-  let text;
+  let text2;
   try {
     const info2 = await stat(file);
     if (process.platform !== "win32" && (info2.mode & 63) !== 0) {
@@ -22449,19 +22449,19 @@ async function loadConfig(file = defaultConfigPath()) {
         `${file} is accessible by other users; restrict it with: chmod 600 ${file}`
       );
     }
-    text = await readFile(file, "utf8");
+    text2 = await readFile(file, "utf8");
   } catch (error) {
     if (error instanceof ConfigError) {
       throw error;
     }
     throw new ConfigError(`cannot read ${file}: ${error.message}`);
   }
-  return parseConfig(text, file);
+  return parseConfig(text2, file);
 }
-function parseConfig(text, source = "config") {
+function parseConfig(text2, source = "config") {
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text);
+    raw = (0, import_yaml.parse)(text2);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
@@ -22661,6 +22661,154 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
   return dir;
 }
 
+// src/shared/polls.ts
+var POLL_LIMITS = {
+  question: 300,
+  options: 12,
+  option: 100,
+  explanation: 200,
+  description: 1024,
+  /** Telegram's longest open period (about 30 days), in seconds. */
+  closeAfterSeconds: 2628e3
+};
+var PollSpecError = class extends Error {
+  name = "PollSpecError";
+};
+function parsePollSpec(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new PollSpecError("poll must be an object");
+  }
+  const raw = value;
+  const known = /* @__PURE__ */ new Set([
+    "question",
+    "options",
+    "chatId",
+    "threadId",
+    "anonymous",
+    "type",
+    "multipleAnswers",
+    "revoting",
+    "shuffleOptions",
+    "allowAddingOptions",
+    "hideResultsUntilClosed",
+    "correctOptions",
+    "explanation",
+    "description",
+    "silent",
+    "protectContent",
+    "closeAfterMs",
+    "minAnswers",
+    "notifyVotes"
+  ]);
+  const unknown = Object.keys(raw).filter((key) => !known.has(key));
+  if (unknown.length > 0) {
+    throw new PollSpecError(`unknown poll setting(s): ${unknown.join(", ")}`);
+  }
+  const question = text(raw.question, "question", 1, POLL_LIMITS.question);
+  if (!Array.isArray(raw.options) || raw.options.length < 1) {
+    throw new PollSpecError("options must be a list of 1 to 12 texts");
+  }
+  if (raw.options.length > POLL_LIMITS.options) {
+    throw new PollSpecError(`a poll has at most ${POLL_LIMITS.options} options`);
+  }
+  const options = raw.options.map(
+    (option, index) => text(option, `option ${index + 1}`, 1, POLL_LIMITS.option)
+  );
+  const type = raw.type ?? "regular";
+  if (type !== "regular" && type !== "quiz") {
+    throw new PollSpecError("type must be regular or quiz");
+  }
+  const spec = { question, options, type };
+  for (const key of ["chatId", "threadId"]) {
+    if (raw[key] !== void 0) {
+      if (typeof raw[key] !== "number" || !Number.isSafeInteger(raw[key])) {
+        throw new PollSpecError(`${key} must be an integer`);
+      }
+      spec[key] = raw[key];
+    }
+  }
+  for (const key of [
+    "anonymous",
+    "multipleAnswers",
+    "revoting",
+    "shuffleOptions",
+    "allowAddingOptions",
+    "hideResultsUntilClosed",
+    "silent",
+    "protectContent",
+    "notifyVotes"
+  ]) {
+    if (raw[key] !== void 0) {
+      if (typeof raw[key] !== "boolean") {
+        throw new PollSpecError(`${key} must be true or false`);
+      }
+      spec[key] = raw[key];
+    }
+  }
+  if (raw.description !== void 0) {
+    spec.description = text(raw.description, "description", 0, POLL_LIMITS.description);
+  }
+  if (raw.explanation !== void 0) {
+    spec.explanation = text(raw.explanation, "explanation", 0, POLL_LIMITS.explanation);
+    if ((spec.explanation.match(/\n/g) ?? []).length > 2) {
+      throw new PollSpecError("explanation may have at most 2 line breaks");
+    }
+  }
+  if (raw.correctOptions !== void 0) {
+    if (!Array.isArray(raw.correctOptions) || raw.correctOptions.length === 0 || !raw.correctOptions.every(
+      (index) => Number.isSafeInteger(index) && index >= 0 && index < options.length
+    )) {
+      throw new PollSpecError("correct options must be indexes of the options (0-based)");
+    }
+    spec.correctOptions = [...new Set(raw.correctOptions)].sort((a, b) => a - b);
+  }
+  if (raw.closeAfterMs !== void 0) {
+    const ms = raw.closeAfterMs;
+    if (typeof ms !== "number" || !Number.isSafeInteger(ms) || ms < 5e3 || ms > POLL_LIMITS.closeAfterSeconds * 1e3) {
+      throw new PollSpecError("close_after must be between 5 seconds and about 30 days");
+    }
+    spec.closeAfterMs = ms;
+  }
+  if (raw.minAnswers !== void 0) {
+    if (typeof raw.minAnswers !== "number" || !Number.isSafeInteger(raw.minAnswers) || raw.minAnswers < 1) {
+      throw new PollSpecError("min_answers must be a positive integer");
+    }
+    spec.minAnswers = raw.minAnswers;
+  }
+  if (spec.type === "quiz") {
+    if (spec.correctOptions === void 0) {
+      throw new PollSpecError("a quiz needs its correct option(s)");
+    }
+    if (spec.correctOptions.length > 1 && spec.multipleAnswers !== true) {
+      throw new PollSpecError("several correct options need multiple_answers");
+    }
+  } else if (spec.correctOptions !== void 0 || spec.explanation !== void 0) {
+    throw new PollSpecError("correct options and explanation are for quizzes only");
+  }
+  if (spec.allowAddingOptions === true && (spec.anonymous === true || spec.type === "quiz")) {
+    throw new PollSpecError("adding options is not possible in anonymous polls or quizzes");
+  }
+  if (spec.notifyVotes === true && spec.anonymous === true) {
+    throw new PollSpecError("anonymous polls report totals only, not individual votes");
+  }
+  if (options.length < 2 && spec.allowAddingOptions !== true) {
+    throw new PollSpecError("a poll needs at least 2 options, unless voters may add options");
+  }
+  return spec;
+}
+function text(value, name, min, max) {
+  if (typeof value !== "string") {
+    throw new PollSpecError(`${name} must be a text`);
+  }
+  const trimmed = value.trim();
+  if ([...trimmed].length < min || [...trimmed].length > max) {
+    throw new PollSpecError(
+      min > 0 ? `${name} must be ${min} to ${max} characters` : `${name} must be at most ${max} characters`
+    );
+  }
+  return trimmed;
+}
+
 // src/shared/protocol.ts
 var LIMITS = {
   sessionId: 256,
@@ -22728,6 +22876,17 @@ function parseRequest(value) {
       const chatId = optionalInteger(record, "chatId");
       return { id, type, sessionId, ...chatId !== void 0 && { chatId } };
     }
+    case "poll-create":
+      try {
+        return { id, type, sessionId, poll: parsePollSpec(record.poll) };
+      } catch (error) {
+        throw error instanceof PollSpecError ? new ProtocolError(error.message) : error;
+      }
+    case "poll-close":
+    case "poll-results":
+      return { id, type, sessionId, pollId: field(record, "pollId", 64) };
+    case "polls":
+      return { id, type, sessionId, ...record.open === true && { open: true } };
     case "history": {
       const chatId = optionalInteger(record, "chatId");
       const threadId = optionalInteger(record, "threadId");
@@ -22752,14 +22911,14 @@ function parseRequest(value) {
       return { id, type, sessionId, kind, limit: Math.min(limit, MAX_CONTACTS) };
     }
     case "send": {
-      const text = field(record, "text", LIMITS.text);
+      const text2 = field(record, "text", LIMITS.text);
       const chatId = optionalInteger(record, "chatId");
       const threadId = optionalInteger(record, "threadId");
       return {
         id,
         type,
         sessionId,
-        text,
+        text: text2,
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId }
       };
@@ -22861,7 +23020,7 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
   if (from.is_bot) {
     return { action: "ignore", reason: "from-bot" };
   }
-  const text = message.text ?? message.caption;
+  const text2 = message.text ?? message.caption;
   if (message.forward_origin !== void 0) {
     if (chat.type !== "private") {
       return { action: "ignore", reason: "forwarded" };
@@ -22897,7 +23056,7 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
     if (from.id !== access.ownerId && !access.dmUsers.has(from.id)) {
       return { action: "refuse" };
     }
-    return text ? { action: "forward", text } : { action: "ignore", reason: "no-text" };
+    return text2 ? { action: "forward", text: text2 } : { action: "ignore", reason: "no-text" };
   }
   if (!mentionsBot(message, bot)) {
     return { action: "ignore", reason: "not-addressed" };
@@ -22905,7 +23064,7 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
   if (from.id !== access.ownerId && !access.groupUsers.has(from.id)) {
     return { action: "ignore", reason: "not-allowed" };
   }
-  return text ? { action: "forward", text } : { action: "ignore", reason: "no-text" };
+  return text2 ? { action: "forward", text: text2 } : { action: "ignore", reason: "no-text" };
 }
 function botCommand(message, bot) {
   const command = addressedCommand(message, bot);
@@ -22915,19 +23074,19 @@ function botCommand(message, bot) {
   return { name: command.name, args: command.args };
 }
 function addressedCommand(message, bot) {
-  const text = message.text;
+  const text2 = message.text;
   const first = message.entities?.find((entity) => entity.offset === 0);
-  if (text === void 0 || first?.type !== "bot_command") {
+  if (text2 === void 0 || first?.type !== "bot_command") {
     return void 0;
   }
-  const [name = "", target] = text.slice(1, first.length).toLowerCase().split("@");
+  const [name = "", target] = text2.slice(1, first.length).toLowerCase().split("@");
   if (target !== void 0 && target !== bot.username.toLowerCase()) {
     return void 0;
   }
-  return { name, args: text.slice(first.length).trim(), explicit: target !== void 0 };
+  return { name, args: text2.slice(first.length).trim(), explicit: target !== void 0 };
 }
 function mentionsBot(message, bot) {
-  const text = message.text ?? message.caption ?? "";
+  const text2 = message.text ?? message.caption ?? "";
   const entities = message.text !== void 0 ? message.entities : message.caption_entities;
   const handle = `@${bot.username}`.toLowerCase();
   return (entities ?? []).some((entity) => {
@@ -22935,7 +23094,7 @@ function mentionsBot(message, bot) {
       return entity.user?.id === bot.id;
     }
     if (entity.type === "mention") {
-      return text.slice(entity.offset, entity.offset + entity.length).toLowerCase() === handle;
+      return text2.slice(entity.offset, entity.offset + entity.length).toLowerCase() === handle;
     }
     return false;
   });
@@ -23110,6 +23269,241 @@ function describe(user) {
 }
 function describeScope(scope) {
   return scope === "dm" ? "private-chat" : "group";
+}
+
+// src/sidecar/polls.ts
+var MAX_TIMER_MS = 2147483647;
+var PollManager = class {
+  #deps;
+  #timers = /* @__PURE__ */ new Map();
+  /** Polls being closed by the sidecar, so Telegram's own close update is not taken for another. */
+  #closing = /* @__PURE__ */ new Set();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  #now() {
+    return this.#deps.now?.() ?? Date.now();
+  }
+  async create(spec, chatId) {
+    const now = this.#now();
+    const closesAt = spec.closeAfterMs === void 0 ? void 0 : now + spec.closeAfterMs;
+    const args = {
+      chat_id: chatId,
+      question: spec.question,
+      options: spec.options.map((text2) => ({ text: text2 })),
+      is_anonymous: spec.anonymous ?? false,
+      type: spec.type ?? "regular",
+      ...spec.threadId !== void 0 && { message_thread_id: spec.threadId },
+      ...spec.multipleAnswers !== void 0 && { allows_multiple_answers: spec.multipleAnswers },
+      ...spec.revoting !== void 0 && { allows_revoting: spec.revoting },
+      ...spec.shuffleOptions !== void 0 && { shuffle_options: spec.shuffleOptions },
+      ...spec.allowAddingOptions !== void 0 && {
+        allow_adding_options: spec.allowAddingOptions
+      },
+      ...spec.hideResultsUntilClosed !== void 0 && {
+        hide_results_until_closes: spec.hideResultsUntilClosed
+      },
+      ...spec.correctOptions !== void 0 && { correct_option_ids: spec.correctOptions },
+      ...spec.explanation !== void 0 && { explanation: spec.explanation },
+      ...spec.description !== void 0 && spec.description !== "" && { description: spec.description },
+      // Telegram closes it on time too, even while the sidecar is not running.
+      ...closesAt !== void 0 && { close_date: Math.ceil(closesAt / 1e3) },
+      ...spec.silent !== void 0 && { disable_notification: spec.silent },
+      ...spec.protectContent !== void 0 && { protect_content: spec.protectContent }
+    };
+    const { messageId, poll } = await this.#deps.telegram.sendPoll(args);
+    this.#deps.store.insert({
+      id: poll.id,
+      chatId,
+      threadId: spec.threadId,
+      messageId,
+      question: poll.question,
+      type: poll.type === "quiz" ? "quiz" : "regular",
+      anonymous: poll.is_anonymous,
+      multipleAnswers: poll.allows_multiple_answers,
+      correctOptions: spec.correctOptions,
+      options: toOptions(poll.options),
+      createdAt: now,
+      closesAt,
+      minAnswers: spec.minAnswers,
+      notifyVotes: spec.notifyVotes ?? false
+    });
+    if (closesAt !== void 0) {
+      this.#schedule(poll.id, closesAt);
+    }
+    return this.results(poll.id);
+  }
+  /** A poll with who voted for what; throws for a poll the bot does not know. */
+  results(id) {
+    const poll = this.#deps.store.get(id);
+    if (poll === void 0) {
+      throw new Error(`no poll ${id}`);
+    }
+    return poll;
+  }
+  list(openOnly) {
+    return this.#deps.store.list(openOnly);
+  }
+  /**
+   * Closes a poll (an already closed one is returned as it is) and tells the
+   * session its result.
+   */
+  async close(id, reason) {
+    const poll = this.results(id);
+    if (poll.closedAt !== void 0) {
+      return poll;
+    }
+    this.#closing.add(id);
+    try {
+      try {
+        const final = await this.#deps.telegram.stopPoll(poll.chatId, poll.messageId);
+        this.#deps.store.updateOptions(id, toOptions(final.options), final.total_voter_count);
+      } catch (error) {
+        if (!/already (been )?closed/i.test(error.message)) {
+          throw error;
+        }
+      }
+      this.#finish(id, reason);
+    } finally {
+      this.#closing.delete(id);
+    }
+    return this.results(id);
+  }
+  /** Votes and poll state changes from Telegram. */
+  async onUpdate(update) {
+    if (update.kind === "answer") {
+      await this.#onAnswer(update.answer);
+    } else {
+      await this.#onPoll(update.poll);
+    }
+  }
+  /** Rebuilds the timers of open polls; overdue ones close now. */
+  restore() {
+    for (const poll of this.#deps.store.list(true, 1e3)) {
+      if (poll.closesAt !== void 0) {
+        this.#schedule(poll.id, poll.closesAt);
+      }
+    }
+  }
+  stopAll() {
+    for (const timer of this.#timers.values()) {
+      clearTimeout(timer);
+    }
+    this.#timers.clear();
+  }
+  async #onAnswer(answer) {
+    const poll = this.#deps.store.get(answer.poll_id);
+    if (poll === void 0 || poll.closedAt !== void 0) {
+      return;
+    }
+    const voter = answer.user !== void 0 ? toSender(answer.user) : {
+      id: answer.voter_chat?.id ?? 0,
+      ...answer.voter_chat?.title !== void 0 && { name: answer.voter_chat.title }
+    };
+    const allowed = answer.user !== void 0 && this.#deps.isAllowed(answer.user.id);
+    this.#deps.store.recordVote(poll.id, voter, allowed, answer.option_ids, this.#now());
+    const voters = this.#deps.store.currentVoters(poll.id);
+    if (poll.notifyVotes) {
+      this.#deps.notify({
+        type: "poll-vote",
+        poll: {
+          id: poll.id,
+          question: poll.question,
+          chatId: poll.chatId,
+          ...poll.threadId !== void 0 && { threadId: poll.threadId }
+        },
+        voter,
+        allowed,
+        options: answer.option_ids.map(
+          (index) => poll.options[index]?.text ?? `option ${index + 1}`
+        ),
+        totalVoters: voters
+      });
+    }
+    if (poll.minAnswers !== void 0 && voters >= poll.minAnswers) {
+      await this.#closeQuietly(poll.id, "min-answers");
+    }
+  }
+  async #onPoll(update) {
+    const poll = this.#deps.store.get(update.id);
+    if (poll === void 0) {
+      return;
+    }
+    this.#deps.store.updateOptions(poll.id, toOptions(update.options), update.total_voter_count);
+    if (poll.closedAt !== void 0 || this.#closing.has(poll.id)) {
+      return;
+    }
+    if (update.is_closed) {
+      const onTime = poll.closesAt !== void 0 && this.#now() >= poll.closesAt - 5e3;
+      this.#finish(poll.id, onTime ? "timer" : "telegram");
+      return;
+    }
+    if (poll.anonymous && poll.minAnswers !== void 0 && update.total_voter_count >= poll.minAnswers) {
+      await this.#closeQuietly(poll.id, "min-answers");
+    }
+  }
+  /** Marks a poll closed and tells the session, once. */
+  #finish(id, reason) {
+    const timer = this.#timers.get(id);
+    if (timer !== void 0) {
+      clearTimeout(timer);
+      this.#timers.delete(id);
+    }
+    if (this.#deps.store.close(id, this.#now(), reason)) {
+      this.#deps.notify({ type: "poll-closed", poll: this.results(id), reason });
+    }
+  }
+  async #closeQuietly(id, reason) {
+    try {
+      await this.close(id, reason);
+    } catch (error) {
+      this.#deps.log(`closing poll ${id} (${reason}) failed: ${error.message}`);
+    }
+  }
+  #schedule(id, closesAt) {
+    const previous = this.#timers.get(id);
+    if (previous !== void 0) {
+      clearTimeout(previous);
+    }
+    const delay2 = Math.max(0, closesAt - this.#now());
+    const timer = setTimeout(
+      () => {
+        this.#timers.delete(id);
+        if (this.#now() < closesAt) {
+          this.#schedule(id, closesAt);
+        } else {
+          void this.#closeQuietly(id, "timer");
+        }
+      },
+      Math.min(delay2, MAX_TIMER_MS)
+    );
+    timer.unref();
+    this.#timers.set(id, timer);
+  }
+};
+function toOptions(options) {
+  return options.map((option, index) => {
+    const user = option.added_by_user;
+    const addedBy = user !== void 0 ? toSender(user) : option.added_by_chat !== void 0 ? {
+      id: option.added_by_chat.id,
+      ...option.added_by_chat.title !== void 0 && { name: option.added_by_chat.title }
+    } : void 0;
+    return {
+      index,
+      text: option.text,
+      ...option.persistent_id !== void 0 && { persistentId: option.persistent_id },
+      votes: option.voter_count,
+      ...addedBy !== void 0 && { addedBy }
+    };
+  });
+}
+function toSender(user) {
+  const name = senderName(user);
+  return {
+    id: user.id,
+    ...name !== void 0 && { name },
+    ...user.username !== void 0 && { username: user.username }
+  };
 }
 
 // src/sidecar/server.ts
@@ -23516,6 +23910,48 @@ var SidecarServer = class {
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
+      case "poll-create":
+      case "poll-close":
+      case "poll-results":
+      case "polls": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can use polls");
+          return;
+        }
+        const polls = this.#options.polls;
+        if (polls === void 0) {
+          this.#respond(connection, id, "poll-failed", "this sidecar does not run polls");
+          return;
+        }
+        try {
+          if (request.type === "poll-create") {
+            const chatId = request.poll.chatId ?? this.#options.ownerChatId;
+            if (!this.#options.canSendTo(chatId)) {
+              this.#respond(
+                connection,
+                id,
+                "chat-not-allowed",
+                "polls go only to the owner and to chats where an allowed user addressed the bot"
+              );
+              return;
+            }
+            const poll = await polls.create(request.poll, chatId);
+            this.#write(connection, { type: "response", id, ok: true, poll });
+          } else if (request.type === "poll-close") {
+            const poll = await polls.close(request.pollId);
+            this.#write(connection, { type: "response", id, ok: true, poll });
+          } else if (request.type === "poll-results") {
+            const poll = polls.results(request.pollId);
+            this.#write(connection, { type: "response", id, ok: true, poll });
+          } else {
+            const list = polls.list(request.open === true);
+            this.#write(connection, { type: "response", id, ok: true, polls: list });
+          }
+        } catch (error) {
+          this.#respond(connection, id, "poll-failed", error);
+        }
+        return;
+      }
       case "history": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(
@@ -23615,9 +24051,9 @@ var SidecarServer = class {
       }
     }
   }
-  async #sendTo(chatId, text, threadId) {
+  async #sendTo(chatId, text2, threadId) {
     try {
-      await this.#options.messenger.send(chatId, text, threadId);
+      await this.#options.messenger.send(chatId, text2, threadId);
     } catch (error) {
       this.#log(`sending a notice to chat ${chatId} failed: ${error.message}`);
     }
@@ -23868,7 +24304,23 @@ async function startSidecar(deps) {
       }
     };
   };
-  const startPolling = () => telegram.startPolling(handle, onEnd);
+  const polls = new PollManager({
+    telegram,
+    store: store.polls,
+    isAllowed: (userId) => {
+      const access = store.access(bot.ownerId);
+      return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
+    },
+    notify: (event) => server.notifyAttached(event),
+    log: log2
+  });
+  const startPolling = () => telegram.startPolling(handle, onEnd, async (update) => {
+    try {
+      await polls.onUpdate(update);
+    } catch (error) {
+      log2(`handling a poll update failed: ${error.message}`);
+    }
+  });
   const prune = () => {
     const removed = store.pruneBefore(Date.now() - bot.retentionMs);
     if (removed > 0) {
@@ -23881,9 +24333,9 @@ async function startSidecar(deps) {
   const server = new SidecarServer({
     messenger: {
       // Any answer to a chat ends its "typing…", in every thread.
-      send: async (chatId, text, threadId) => {
+      send: async (chatId, text2, threadId) => {
         typing.stop(chatId);
-        await telegram.send(chatId, text, threadId);
+        await telegram.send(chatId, text2, threadId);
       }
     },
     ownerChatId: bot.ownerId,
@@ -23899,6 +24351,12 @@ async function startSidecar(deps) {
       }
     },
     describe: describe2,
+    polls: {
+      create: (spec, chatId) => polls.create(spec, chatId),
+      close: (id) => polls.close(id, "session"),
+      results: (id) => polls.results(id),
+      list: (openOnly) => polls.list(openOnly)
+    },
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
     history: (query) => store.history({ ...query, limit: MAX_HISTORY_MESSAGES }),
     onCommandsChange: (project) => {
@@ -23912,12 +24370,14 @@ async function startSidecar(deps) {
   await server.listen(deps.socketPath);
   updateMenus();
   await menus;
+  polls.restore();
   startPolling();
   return {
     server,
     async stop() {
       clearInterval(pruneTimer);
       typing.stopAll();
+      polls.stopAll();
       await menus;
       await telegram.stopPolling();
       await server.close();
@@ -24038,8 +24498,8 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
   }
 }
 async function readPid(file) {
-  const text = await readFile2(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text.trim(), 10);
+  const text2 = await readFile2(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text2.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 function delay(ms) {
@@ -24051,6 +24511,173 @@ import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import path3 from "node:path";
 import { DatabaseSync } from "node:sqlite";
+
+// src/sidecar/poll-store.ts
+var POLL_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS polls (
+    id            TEXT    PRIMARY KEY,   -- Telegram's poll id
+    chat_id       INTEGER NOT NULL,
+    thread_id     INTEGER,
+    message_id    INTEGER NOT NULL,
+    question      TEXT    NOT NULL,
+    type          TEXT    NOT NULL,      -- regular | quiz
+    anonymous     INTEGER NOT NULL,
+    multiple      INTEGER NOT NULL,
+    correct       TEXT,                  -- JSON: quiz's correct option indexes
+    options       TEXT    NOT NULL,      -- JSON: PollOptionState[]
+    total_voters  INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL,      -- ms since epoch
+    closes_at     INTEGER,
+    min_answers   INTEGER,
+    notify_votes  INTEGER NOT NULL,
+    closed_at     INTEGER,
+    closed_by     TEXT                   -- timer | min-answers | session | telegram
+  );
+  CREATE TABLE IF NOT EXISTS poll_votes (
+    id             INTEGER PRIMARY KEY,
+    poll_id        TEXT    NOT NULL,
+    voter_id       INTEGER NOT NULL,     -- user id, or the chat id of a voter voting as a chat
+    voter_name     TEXT,
+    voter_username TEXT,
+    allowed        INTEGER NOT NULL,     -- whether the voter had access when voting
+    option_ids     TEXT    NOT NULL,     -- JSON: chosen option indexes; [] is a retraction
+    at             INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS poll_votes_by_poll ON poll_votes (poll_id, id);
+`;
+var PollStore = class {
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  insert(poll) {
+    this.#db.prepare(
+      `INSERT INTO polls (id, chat_id, thread_id, message_id, question, type, anonymous, multiple,
+                            correct, options, created_at, closes_at, min_answers, notify_votes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      poll.id,
+      poll.chatId,
+      poll.threadId ?? null,
+      poll.messageId,
+      poll.question,
+      poll.type,
+      poll.anonymous ? 1 : 0,
+      poll.multipleAnswers ? 1 : 0,
+      poll.correctOptions === void 0 ? null : JSON.stringify(poll.correctOptions),
+      JSON.stringify(poll.options),
+      poll.createdAt,
+      poll.closesAt ?? null,
+      poll.minAnswers ?? null,
+      poll.notifyVotes ? 1 : 0
+    );
+  }
+  /** A poll with its voters, or undefined when the bot has no such poll. */
+  get(id) {
+    const row = this.#db.prepare("SELECT * FROM polls WHERE id = ?").get(id);
+    if (row === void 0) {
+      return void 0;
+    }
+    return { ...toSummary(row), voters: this.voters(id) };
+  }
+  /** Polls, latest first (at most `limit`); only open ones with `openOnly`. */
+  list(openOnly = false, limit = 50) {
+    const rows = this.#db.prepare(
+      `SELECT * FROM polls ${openOnly ? "WHERE closed_at IS NULL" : ""}
+         ORDER BY created_at DESC LIMIT ?`
+    ).all(limit);
+    return rows.map(toSummary);
+  }
+  /** Records a vote (or a change, or a retraction with no options). */
+  recordVote(pollId, voter, allowed, optionIds, at) {
+    this.#db.prepare(
+      `INSERT INTO poll_votes (poll_id, voter_id, voter_name, voter_username, allowed, option_ids, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      pollId,
+      voter.id,
+      voter.name ?? null,
+      voter.username ?? null,
+      allowed ? 1 : 0,
+      JSON.stringify(optionIds),
+      at
+    );
+  }
+  /** Each voter's current vote and history, in the order they first voted. */
+  voters(pollId) {
+    const rows = this.#db.prepare(
+      `SELECT voter_id, voter_name, voter_username, allowed, option_ids, at
+         FROM poll_votes WHERE poll_id = ? ORDER BY id`
+    ).all(pollId);
+    const voters = /* @__PURE__ */ new Map();
+    for (const row of rows) {
+      const optionIds = JSON.parse(row.option_ids);
+      const voter = {
+        id: row.voter_id,
+        ...row.voter_name !== null && { name: row.voter_name },
+        ...row.voter_username !== null && { username: row.voter_username }
+      };
+      const known = voters.get(row.voter_id);
+      if (known === void 0) {
+        voters.set(row.voter_id, {
+          voter,
+          allowed: row.allowed === 1,
+          optionIds,
+          at: row.at,
+          history: [{ optionIds, at: row.at }]
+        });
+      } else {
+        known.voter = voter;
+        known.allowed = row.allowed === 1;
+        known.optionIds = optionIds;
+        known.at = row.at;
+        known.history.push({ optionIds, at: row.at });
+      }
+    }
+    return [...voters.values()];
+  }
+  /** How many people currently have a vote in (retractions excluded). */
+  currentVoters(pollId) {
+    return this.voters(pollId).filter((voter) => voter.optionIds.length > 0).length;
+  }
+  /** Telegram's view of the options (added ones included) and the voter count. */
+  updateOptions(pollId, options, totalVoters) {
+    this.#db.prepare("UPDATE polls SET options = ?, total_voters = ? WHERE id = ?").run(JSON.stringify(options), totalVoters, pollId);
+  }
+  /** Marks a poll closed; false when it already was (or does not exist). */
+  close(pollId, at, by) {
+    const result = this.#db.prepare("UPDATE polls SET closed_at = ?, closed_by = ? WHERE id = ? AND closed_at IS NULL").run(at, by, pollId);
+    return Number(result.changes) > 0;
+  }
+  /** Deletes polls closed before `before`, with their votes; returns how many polls. */
+  pruneClosedBefore(before) {
+    this.#db.prepare("DELETE FROM poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE closed_at < ?)").run(before);
+    return Number(this.#db.prepare("DELETE FROM polls WHERE closed_at < ?").run(before).changes);
+  }
+};
+function toSummary(row) {
+  return {
+    id: row.id,
+    chatId: row.chat_id,
+    ...row.thread_id !== null && { threadId: row.thread_id },
+    messageId: row.message_id,
+    question: row.question,
+    type: row.type === "quiz" ? "quiz" : "regular",
+    anonymous: row.anonymous === 1,
+    multipleAnswers: row.multiple === 1,
+    options: JSON.parse(row.options),
+    ...row.correct !== null && { correctOptions: JSON.parse(row.correct) },
+    totalVoters: row.total_voters,
+    createdAt: row.created_at,
+    ...row.closes_at !== null && { closesAt: row.closes_at },
+    ...row.min_answers !== null && { minAnswers: row.min_answers },
+    notifyVotes: row.notify_votes === 1,
+    ...row.closed_at !== null && { closedAt: row.closed_at },
+    ...row.closed_by !== null && { closedBy: row.closed_by }
+  };
+}
+
+// src/sidecar/store.ts
 function dataDir(env = process.env) {
   const base = env.XDG_DATA_HOME || path3.join(homedir2(), ".local", "share");
   return path3.join(base, "teleclaude");
@@ -24058,7 +24685,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path3.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 2;
+var SCHEMA_VERSION = 3;
 var SCHEMA = `
   CREATE TABLE IF NOT EXISTS messages (
     id              INTEGER PRIMARY KEY,
@@ -24108,11 +24735,14 @@ function toHistoryMessage(row) {
 var SCOPE_COLUMN = { dm: "dm", group: "grp" };
 var MessageStore = class _MessageStore {
   #db;
+  /** Polls the bot sent and their votes. */
+  polls;
   #insert;
   #forwardedInChat;
   #grants;
   constructor(db) {
     this.#db = db;
+    this.polls = new PollStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -24147,6 +24777,7 @@ var MessageStore = class _MessageStore {
       throw new Error(`${file} was written by a newer teleclaude (schema ${version})`);
     }
     db.exec(SCHEMA);
+    db.exec(POLL_SCHEMA);
     if (version === 1) {
       db.exec(`
         ALTER TABLE messages ADD COLUMN thread_id INTEGER;
@@ -24349,6 +24980,7 @@ var MessageStore = class _MessageStore {
   /** Deletes messages received before `before` (ms since epoch); returns how many. */
   pruneBefore(before) {
     const result = this.#db.prepare("DELETE FROM messages WHERE received_at < ?").run(before);
+    this.polls.pruneClosedBefore(before);
     return Number(result.changes);
   }
   /**
@@ -24446,9 +25078,9 @@ var Telegram = class {
       await this.#api.sendChatAction(chatId, "typing");
     }
   }
-  async send(chatId, text, threadId) {
+  async send(chatId, text2, threadId) {
     let thread = threadId;
-    for (const part of splitMessage(text)) {
+    for (const part of splitMessage(text2)) {
       try {
         await this.#api.sendMessage(
           chatId,
@@ -24464,6 +25096,26 @@ var Telegram = class {
         await this.#api.sendMessage(chatId, part);
       }
     }
+  }
+  async sendPoll(args) {
+    let message;
+    try {
+      message = await this.#api.raw.sendPoll(args);
+    } catch (error) {
+      if (args.message_thread_id === void 0 || !isMissingThread(error)) {
+        throw error;
+      }
+      const { message_thread_id: _gone, ...rest } = args;
+      this.#log(`thread ${_gone} in chat ${args.chat_id} is gone; sending the poll to the chat`);
+      message = await this.#api.raw.sendPoll(rest);
+    }
+    if (message.poll === void 0) {
+      throw new Error("Telegram returned no poll");
+    }
+    return { messageId: message.message_id, poll: message.poll };
+  }
+  async stopPoll(chatId, messageId) {
+    return await this.#api.stopPoll(chatId, messageId);
   }
   async describeBot() {
     const me = await this.#api.getMe();
@@ -24499,15 +25151,19 @@ var Telegram = class {
   get polling() {
     return this.#bot?.isRunning() ?? false;
   }
-  startPolling(onMessage, onEnd) {
+  startPolling(onMessage, onEnd, onPoll) {
     if (this.#bot !== void 0) {
       throw new Error("already polling");
     }
     const bot = new import_grammy.Bot(this.#token.reveal());
     bot.on("message", (ctx) => onMessage(ctx.message));
+    if (onPoll !== void 0) {
+      bot.on("poll_answer", (ctx) => onPoll({ kind: "answer", answer: ctx.pollAnswer }));
+      bot.on("poll", (ctx) => onPoll({ kind: "poll", poll: ctx.poll }));
+    }
     bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
     this.#bot = bot;
-    bot.start({ allowed_updates: ["message"] }).then(
+    bot.start({ allowed_updates: ["message", "poll", "poll_answer"] }).then(
       () => ({ kind: "stopped" }),
       (error) => classifyPollingError(error)
     ).then((end) => {
@@ -24540,9 +25196,9 @@ function classifyPollingError(error) {
 function describeError(error) {
   return error instanceof Error ? error.message : String(error);
 }
-function splitMessage(text, max = MAX_MESSAGE_LENGTH) {
+function splitMessage(text2, max = MAX_MESSAGE_LENGTH) {
   const parts = [];
-  let rest = text;
+  let rest = text2;
   while (rest.length > max) {
     let cut = rest.lastIndexOf("\n", max);
     if (cut < max / 2) {

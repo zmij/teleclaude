@@ -7803,6 +7803,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.status !== void 0 && { status: message.status },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
+        ...message.poll !== void 0 && { poll: message.poll },
+        ...message.polls !== void 0 && { polls: message.polls },
         ...message.contacts !== void 0 && { contacts: message.contacts }
       });
     } else {
