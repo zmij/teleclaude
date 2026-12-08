@@ -15,5 +15,6 @@
       "default": ".claude/teleclaude.md",
       "required": false
     }
-  }
+  },
+  "types": "./types/index.d.ts"
 }

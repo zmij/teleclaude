@@ -17,6 +17,8 @@ const BUNDLES = ["sidecar.mjs", "bridge.mjs", "ctl.mjs"];
 const COPIES = [
   "hooks/hooks.json",
   "hooks/register.ts",
+  "hooks/attachments.ts",
+  "types",
   "README.md",
   "LICENSE",
   "docs",

@@ -1,4 +1,12 @@
 import type { EngineInterface, Register } from "claude-code";
+import {
+  type PersistedAttachments,
+  type PersistedBot,
+  readAttachments,
+  withBot,
+  withDelegation,
+  withoutBot,
+} from "./attachments";
 
 /**
  * The teleclaude mod: the Claude Code side of the Telegram bridge.
@@ -975,6 +983,9 @@ export const register: Register = (on, options) => {
       },
       isDeferred: true,
     });
+    // A plugin reload starts the module over: attach again to the bots this
+    // session was attached to (remembered in $.state, which outlives it).
+    void restoreAttachments($);
     return started;
   });
 
@@ -1053,6 +1064,7 @@ export const register: Register = (on, options) => {
         if (!result.ok) {
           return { text: failure(result) };
         }
+        await rememberAttachments($, (saved) => withBot(saved, bot));
         return {
           text: [`Connected to Telegram bot ${result.bot}.`, commands].filter(Boolean).join("\n"),
         };
@@ -1061,6 +1073,9 @@ export const register: Register = (on, options) => {
         return { text: await restartBot($, bot) };
       case "disconnect": {
         const result = await ctl($, ["detach"], bot);
+        if (result.ok) {
+          await rememberAttachments($, (saved) => withoutBot(saved, bot));
+        }
         return { text: result.ok ? `Disconnected from Telegram bot ${bot}.` : failure(result) };
       }
       case "resume": {
@@ -1784,6 +1799,9 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
     case "detached":
       state.attached = false;
       updateStatus($);
+      if (event.reason === "requested" || event.reason === "taken-over") {
+        void rememberAttachments($, (saved) => withoutBot(saved, bot));
+      }
       $.ui.toast(
         event.reason === "taken-over"
           ? `teleclaude: ${event.by ?? "another session"} took over ${bot}`
@@ -2255,10 +2273,79 @@ async function readProjectFile(
  * took the bot over meanwhile keeps it) and the delegation the session had.
  * Reaction subscriptions live in the sidecar's store and survive by themselves.
  */
+/** The session's remembered attachments (see hooks/attachments.ts). */
+const ATTACHMENTS = { plugin: "teleclaude", key: "attachments" } as const;
+
+/** Applies a change to the remembered attachments, retrying if another write got in between. */
+async function rememberAttachments(
+  $: EngineInterface,
+  change: (saved: PersistedAttachments) => PersistedAttachments,
+): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const held = await $.state.get(ATTACHMENTS);
+    const written = await $.state.set(ATTACHMENTS, change(readAttachments(held.value)), {
+      ifVersion: held.version,
+    });
+    if (written.isSet) {
+      return;
+    }
+  }
+}
+
+/** After a plugin reload: attaches again to every bot this session was attached to. */
+async function restoreAttachments($: EngineInterface): Promise<void> {
+  const { value } = await $.state.get(ATTACHMENTS);
+  for (const [bot, entry] of Object.entries(readAttachments(value).bots)) {
+    void restoreBot($, bot, entry);
+  }
+}
+
+/**
+ * Starts a bot's bridge, attaches unless another session got there first,
+ * and restores its project commands and delegation.
+ */
+async function restoreBot($: EngineInterface, bot: string, entry: PersistedBot): Promise<void> {
+  const state = stateOf(bot);
+  if (!state.bridgeStarted) {
+    state.bridgeStarted = true;
+    void superviseBridge($, bot);
+  }
+  if (!(await waitForBridge($, state))) {
+    $.ui.toast(
+      `teleclaude: could not reconnect to ${bot} after a plugin reload (its bridge did not come up); run /teleclaude connect ${bot}`,
+    );
+    return;
+  }
+  await sendProjectCommands($, bot);
+  const result = await ctl($, ["attach", "--if-unattached"], bot);
+  if (!result.ok) {
+    if (result.error === "taken") {
+      await rememberAttachments($, (saved) => withoutBot(saved, bot));
+    }
+    $.ui.toast(
+      result.error === "taken"
+        ? `teleclaude: another session took ${bot} while this one reloaded (${result.message ?? "someone else is attached"})`
+        : `teleclaude: could not reconnect to ${bot} after a plugin reload (${result.message ?? result.error ?? "unknown error"}); run /teleclaude connect ${bot}`,
+    );
+    return;
+  }
+  let note = "";
+  if (entry.delegation !== undefined) {
+    const text = await enableDelegation($, bot, { ...entry.delegation });
+    if (text.startsWith("teleclaude:")) {
+      note = `, but its delegation could not be restored (${text.slice("teleclaude: ".length)})`;
+    }
+  }
+  $.ui.toast(`teleclaude: reconnected to ${bot} after a plugin reload${note}`);
+}
+
 async function reattach($: EngineInterface, bot: string): Promise<void> {
   await sendProjectCommands($, bot);
   const result = await ctl($, ["attach", "--if-unattached"], bot);
   if (!result.ok) {
+    if (result.error === "taken") {
+      await rememberAttachments($, (saved) => withoutBot(saved, bot));
+    }
     $.ui.toast(
       result.error === "taken"
         ? `teleclaude: another session took ${bot} while its sidecar restarted (${result.message ?? "someone else is attached"})`
@@ -2311,6 +2398,11 @@ async function restartBot($: EngineInterface, bot: string): Promise<string> {
     }
     const commands = await sendProjectCommands($, bot);
     const attached = await ctl($, ["attach", "--if-unattached"], bot);
+    if (attached.ok) {
+      await rememberAttachments($, (saved) => withBot(saved, bot));
+    } else if (attached.error === "taken") {
+      await rememberAttachments($, (saved) => withoutBot(saved, bot));
+    }
     if (!attached.ok) {
       return attached.error === "taken"
         ? `Restarted ${bot}, but another session attached first (${attached.message ?? "someone else is attached"}).`
@@ -2837,6 +2929,15 @@ async function enableDelegation(
   }
   // New settings start a fresh agent on its next message.
   delegations.set(bot, { mode, model, instructions, agentName, escalation });
+  await rememberAttachments($, (saved) =>
+    withDelegation(saved, bot, {
+      mode,
+      model,
+      ...(options.instructions?.trim() && { instructions: options.instructions.trim() }),
+      ...(replace && { replaceInstructions: true }),
+      escalation,
+    }),
+  );
   return `Delegating ${bot}: ${mode} on ${model}.${
     mode === "triage"
       ? " Routine messages are answered by the model, the rest come here."
@@ -2853,6 +2954,7 @@ async function disableDelegation(
 ): Promise<string> {
   const had = delegations.delete(bot);
   await ctl($, ["delegation", "--mode=off"], bot);
+  await rememberAttachments($, (saved) => withDelegation(saved, bot, undefined));
   if (!had) {
     return `${bot} was not delegating; its messages come to this session.`;
   }
@@ -2983,6 +3085,7 @@ async function sendToAgent(
       "deny" in spawned && typeof spawned.deny === "string" ? spawned.deny : "unknown reason";
     delegations.delete(context.bot);
     await ctl($, ["delegation", "--mode=off"], context.bot);
+    await rememberAttachments($, (saved) => withDelegation(saved, context.bot, undefined));
     onFail(why);
     return;
   }
