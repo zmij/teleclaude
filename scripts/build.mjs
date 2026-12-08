@@ -13,5 +13,9 @@ await build({
   target: "node24",
   format: "esm",
   sourcemap: "linked",
+  // Bundled CommonJS dependencies (such as yaml) call require(); give ESM output one.
+  banner: {
+    js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
+  },
   logLevel: "info",
 });
