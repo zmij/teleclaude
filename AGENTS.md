@@ -8,14 +8,16 @@ Human contributors: see [CONTRIBUTING.md](CONTRIBUTING.md) — the rules below a
 **teleclaude** is a plugin for the Claude Code harness with a sidecar Telegram bot that
 talks to one of the running Claude sessions, so a user can drive that session from Telegram.
 
-> The detailed design brief is pending. Until it lands, do not invent architecture —
-> ask, or keep changes minimal and easy to revise. Update this file when the brief and
-> initial scaffolding are in place (layout, commands, architecture notes).
+The brief and the design decisions that refine it are on
+[issue #2](https://github.com/zmij/teleclaude/issues/2); read them before changing the
+architecture. In short: a Claude Code mod spawns a per-session `bridge`, which connects over a
+Unix socket to a per-bot `sidecar` that polls Telegram; one-shot `ctl` processes carry
+attach / detach / status / send requests.
 
 ## Tech stack
 
 - **Language:** TypeScript, `strict` mode, ES modules.
-- **Runtime:** Node.js (current LTS).
+- **Runtime:** Node.js 24 (`.nvmrc`); Linux and macOS.
 - **Package manager:** pnpm (pinned in `package.json`, via corepack). Commit the lockfile; do not
   mix package managers. Dependency build scripts are denied unless listed under `allowBuilds` in
   `pnpm-workspace.yaml`.
@@ -41,7 +43,8 @@ and report the real results.
 - `src/sidecar/` — the shared, long-lived Telegram sidecar (one per bot per OS user).
 - `src/bridge/` — per-session child spawned by the mod; streams sidecar events to stdout.
 - `src/ctl/` — one-shot client for attach / detach / status / send requests.
-- `src/shared/` — code shared between them (IPC framing and protocol).
+- `src/shared/` — code shared between them (config, IPC framing, protocol, client).
+- `test/` — integration tests spanning several modules.
 
 The design decisions are recorded on issue #2.
 
@@ -92,8 +95,10 @@ rather than falling back to the maintainer's own credentials.
 This project lets a remote chat drive a coding agent that can run commands on a machine.
 Treat it as a remote-control surface.
 
-- **Never commit secrets.** Bot tokens, API keys, chat IDs of real users go in `.env`
-  (git-ignored) or the OS keychain. Provide `.env.example` with placeholders only.
+- **Never commit secrets.** Bot tokens and real Telegram user IDs live only in the user's
+  `~/.config/teleclaude/config.yaml`. Tests use obviously fake tokens.
+- Keep tokens in `Secret` (`src/shared/config.ts`) until the moment they are handed to the
+  Telegram API; never put them in logs, errors, IPC messages or anything the model sees.
 - **Authorization is mandatory.** Every inbound Telegram update must be checked against an
   explicit allowlist of users/chats before it reaches the session. Default deny.
 - Never log tokens or full message contents at default log levels.

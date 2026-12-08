@@ -59,8 +59,8 @@ Merged branches are deleted automatically.
 
 ## Secrets and security
 
-- Never commit bot tokens, API keys, or real chat/user IDs. Use `.env` (git-ignored)
-  and keep `.env.example` up to date with placeholders.
+- Never commit bot tokens, API keys, or real chat/user IDs. They belong in your own
+  `~/.config/teleclaude/config.yaml` (see the README); tests use fake values.
 - **Reporting vulnerabilities:** please do not open a public issue. Use GitHub's
   [private vulnerability reporting](https://github.com/zmij/teleclaude/security/advisories/new).
 
