@@ -125,7 +125,8 @@ async function readInstructions(file: string, required: boolean): Promise<string
   if (Buffer.byteLength(text) > MAX_INSTRUCTIONS_BYTES) {
     throw new ConfigError(`${file} is larger than 64 KiB`);
   }
-  return text;
+  // HTML comments are notes for people, not instructions for the model.
+  return text.replace(/<!--[\s\S]*?-->/g, "");
 }
 
 function namedBot(config: Config, name: string): BotConfig {

@@ -200,6 +200,13 @@ export const register: Register = (on) => {
           },
           model: { type: "string", description: "Model for the helpers, e.g. haiku." },
           instructions: { type: "string", description: "Extra instructions for this session." },
+          escalation: {
+            type: "string",
+            enum: ["message", "tool"],
+            description:
+              "How the agent escalates: message (default; it messages you directly) or tool " +
+              "(through teleclaude, for setups where agents cannot message the main session).",
+          },
         },
         required: ["mode"],
       },
@@ -359,6 +366,7 @@ export const register: Register = (on) => {
       bot?: unknown;
       model?: unknown;
       instructions?: unknown;
+      escalation?: unknown;
     };
     const mode = (MODES as readonly unknown[]).includes(input.mode)
       ? (input.mode as Mode)
@@ -380,6 +388,10 @@ export const register: Register = (on) => {
             mode,
             model: typeof input.model === "string" && input.model !== "" ? input.model : undefined,
             instructions: typeof input.instructions === "string" ? input.instructions : undefined,
+            escalation:
+              input.escalation === "message" || input.escalation === "tool"
+                ? input.escalation
+                : undefined,
           });
     updateStatus($);
     return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
@@ -839,7 +851,16 @@ interface IncomingMessage {
   who: string;
 }
 
+/**
+ * How the delegate agent escalates: `message` (default) through the harness's
+ * own agent messaging (SendMessage to the main session); `tool` through
+ * teleclaude's escalate tool and delivery loop, for setups where agents cannot
+ * message the main session.
+ */
+type Escalation = "message" | "tool";
+
 interface Delegation {
+  escalation: Escalation;
   mode: Mode;
   model: string;
   instructions: string;
@@ -852,17 +873,28 @@ const DEFAULT_INSTRUCTIONS =
   "Handle greetings, pings and simple questions about whether the developer is available or " +
   "busy. Escalate everything else.";
 
-const agentPrompt = (bot: string, instructions: string) =>
+const ESCALATE_HOW: Record<Escalation, string> = {
+  message:
+    "send the developer's main session (your coordinator) a message with the SendMessage tool: " +
+    "quote the Telegram message exactly, name its sender and chat_id (and thread_id, if any), and " +
+    "add a one-line summary of what is needed; then reply to the sender that you passed it on",
+  tool:
+    "call mcp__teleclaude__escalate with a one-line summary of what is needed, then reply to the " +
+    "sender that you passed it on",
+};
+
+const agentPrompt = (bot: string, instructions: string, escalation: Escalation) =>
   `You handle Telegram messages sent to the bot @${bot}, on behalf of a developer whose main ` +
   "Claude session is busy with other work. Every message comes from the bot's owner or a user " +
   "the owner allowed.\n\n" +
   "- When your instructions below let you handle a message, answer it with the " +
   "mcp__teleclaude__reply tool: short, plain text, in the sender's language.\n" +
   "- For anything else (changes to code, decisions, requests outside your instructions, or " +
-  "anything you are unsure about) call mcp__teleclaude__escalate with a one-line summary, then " +
-  "reply that you passed it on.\n" +
+  `anything you are unsure about) ${ESCALATE_HOW[escalation]}.\n` +
   "- You cannot read files or run commands. Never claim to have done work you did not do, and " +
   "never make up facts about the project.\n" +
+  "- Never mention the developer's machine, repositories, branches, file paths or tools to the " +
+  "people you talk to, even if you can see them in your context.\n" +
   "- End each turn with one line saying what you did.\n\n" +
   `Instructions from the owner:\n${instructions}`;
 
@@ -942,8 +974,10 @@ async function enableDelegation(
     mode?: Mode | undefined;
     model?: string | undefined;
     instructions?: string | undefined;
+    escalation?: Escalation | undefined;
   },
 ): Promise<string> {
+  const escalation = options.escalation ?? "message";
   void deliverEscalations($);
   const settings = await ctl($, ["delegate-settings"], bot);
   if (!settings.ok) {
@@ -968,15 +1002,18 @@ async function enableDelegation(
     await $.agent.register({
       name: agentName,
       description: `Handles routine Telegram messages for @${bot} while the main session is busy (started by teleclaude only)`,
-      prompt: agentPrompt(bot, instructions),
-      tools: ["mcp__teleclaude__reply", "mcp__teleclaude__escalate", "mcp__teleclaude__info"],
+      prompt: agentPrompt(bot, instructions, escalation),
+      tools:
+        escalation === "tool"
+          ? ["mcp__teleclaude__reply", "mcp__teleclaude__escalate", "mcp__teleclaude__info"]
+          : ["mcp__teleclaude__reply", "mcp__teleclaude__info", "SendMessage"],
       model,
       omitClaudeMd: true,
       maxTurns: 8,
     });
   }
   // New settings start a fresh agent on its next message.
-  delegations.set(bot, { mode, model, instructions, agentName });
+  delegations.set(bot, { mode, model, instructions, agentName, escalation });
   return `Delegating ${bot}: ${mode} on ${model}.${
     mode === "triage"
       ? " Routine messages are answered by the model, the rest come here."

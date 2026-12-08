@@ -93,7 +93,7 @@ default-bot: alpha
     await mkdir(path.join(project, ".claude"), { recursive: true });
     await writeFile(
       path.join(project, ".claude", "teleclaude.md"),
-      "Release dates are on the wiki.\n",
+      "<!-- a note for people, not the model -->\nRelease dates are on the wiki.\n",
     );
     expect(await delegateSettings(project, "beta")).toMatchObject({
       instructions: "Answer status questions yourself.\n\nRelease dates are on the wiki.",
