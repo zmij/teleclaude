@@ -147,6 +147,22 @@ describe("MessageStore", () => {
     expect(store.access(OWNER).dmUsers).toEqual(new Set([5]));
   });
 
+  it("lists the groups it has messages from, most recent first, with their latest title", () => {
+    const inGroup = (id: number, title: string): TgMessage => ({
+      ...message(id, "x"),
+      chat: { id, type: "supergroup", title },
+    });
+    store.record(inGroup(-1, "Old name"), { action: "ignore", reason: "not-addressed" }, 1000);
+    store.record(inGroup(-2, "Other"), { action: "ignore", reason: "not-addressed" }, 2000);
+    store.record(inGroup(-1, "New name"), { action: "ignore", reason: "not-addressed" }, 3000);
+    store.record(message(OWNER, "dm"), { action: "forward", text: "dm" }, 4000);
+
+    expect(store.knownGroups()).toEqual([
+      { id: -1, type: "supergroup", title: "New name" },
+      { id: -2, type: "supergroup", title: "Other" },
+    ]);
+  });
+
   it("reopens an existing database", () => {
     store.record(message(OWNER, "kept"), { action: "forward", text: "kept" });
     store.close();

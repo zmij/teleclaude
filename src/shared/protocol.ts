@@ -71,7 +71,9 @@ export type Request =
       threadId?: number;
     }
   /** Resumes polling after it stopped (for example after a conflict). */
-  | { id: number; type: "resume-polling"; sessionId: string };
+  | { id: number; type: "resume-polling"; sessionId: string }
+  /** The bot's settings and known groups, or its role in one group (`chatId`). */
+  | { id: number; type: "info"; sessionId: string; chatId?: number };
 
 export type RequestType = Request["type"];
 
@@ -94,7 +96,9 @@ export type ErrorCode =
   /** Telegram did not accept the message. */
   | "send-failed"
   /** Polling could not be resumed. */
-  | "polling-failed";
+  | "polling-failed"
+  /** Telegram could not be asked for the information. */
+  | "info-failed";
 
 export interface StatusResult {
   registered: boolean;
@@ -105,8 +109,54 @@ export interface StatusResult {
   polling?: boolean;
 }
 
+/** The bot's own settings, as Telegram reports them. */
+export interface BotSettings {
+  id: number;
+  username: string;
+  canJoinGroups: boolean;
+  /** Privacy mode off: the bot sees every group message, not just mentions. */
+  canReadAllGroupMessages: boolean;
+  /** Threads in the bot's private chats (BotFather "Threaded Mode"). */
+  topicsEnabled: boolean;
+  /** Bot management mode: may create and manage other bots for users. */
+  canManageBots: boolean;
+}
+
+export interface GroupRef {
+  id: number;
+  title?: string;
+  type: string;
+}
+
+/** The bot's role in one group and the group's settings. */
+export interface GroupInfo extends GroupRef {
+  /** Telegram's member status: creator, administrator, member, restricted, left, kicked. */
+  status: string;
+  /** The administrator rights the bot holds (for example `can_delete_messages`). */
+  rights: string[];
+  isForum: boolean;
+  /** Whether people must join the group before they can write. */
+  joinToSend: boolean;
+  /** Default permissions of ordinary members that are switched on. */
+  memberPermissions: string[];
+}
+
+export interface BotInfo {
+  bot: BotSettings;
+  polling: boolean;
+  attachedLabel?: string;
+  retentionMs: number;
+  grants: { dm: number; group: number };
+  /** Groups the bot has stored messages from, most recent first. */
+  groups: GroupRef[];
+}
+
+export type InfoResult =
+  | { kind: "bot"; info: BotInfo }
+  | { kind: "group"; group: GroupInfo | GroupRef; error?: string };
+
 export type Response =
-  | { type: "response"; id: number; ok: true; status?: StatusResult }
+  | { type: "response"; id: number; ok: true; status?: StatusResult; info?: InfoResult }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
 export type ServerMessage = Response | { type: "event"; event: SessionEvent };
@@ -134,6 +184,10 @@ export function parseRequest(value: unknown): Request {
     case "status":
     case "resume-polling":
       return { id, type, sessionId };
+    case "info": {
+      const chatId = optionalInteger(record, "chatId");
+      return { id, type, sessionId, ...(chatId !== undefined && { chatId }) };
+    }
     case "send": {
       const text = field(record, "text", LIMITS.text);
       const chatId = optionalInteger(record, "chatId");

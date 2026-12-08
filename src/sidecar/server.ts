@@ -4,6 +4,7 @@ import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import {
   type ChatRef,
   type ErrorCode,
+  type InfoResult,
   parseRequest,
   type Request,
   type Response,
@@ -38,6 +39,8 @@ export interface SidecarServerOptions {
   /** Whether sessions may send to a chat. */
   canSendTo: (chatId: number) => boolean;
   polling?: PollingControl;
+  /** Answers `info` requests: the bot overview, or one group when `chatId` is given. */
+  describe?: (chatId?: number) => Promise<InfoResult>;
   /** How long to wait with no registered session before {@link onIdle} fires. */
   idleTimeoutMs: number;
   /** Called once the sidecar has been idle for {@link idleTimeoutMs}. */
@@ -200,6 +203,20 @@ export class SidecarServer {
             ...(polling !== undefined && { polling: polling.active }),
           },
         });
+        return;
+      }
+      case "info": {
+        const describe = this.#options.describe;
+        if (describe === undefined) {
+          this.#respond(connection, id, "info-failed", "this sidecar cannot describe its bot");
+          return;
+        }
+        try {
+          const info = await describe(request.chatId);
+          this.#write(connection, { type: "response", id, ok: true, info });
+        } catch (error) {
+          this.#respond(connection, id, "info-failed", error as Error);
+        }
         return;
       }
       case "resume-polling": {

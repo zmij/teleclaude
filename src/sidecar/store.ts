@@ -141,6 +141,21 @@ export class MessageStore {
     );
   }
 
+  /** Groups the bot has stored messages from, most recently active first, with their latest title. */
+  knownGroups(): { id: number; type: string; title?: string }[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT chat_id, chat_type, chat_title, MAX(received_at) AS last FROM messages
+         WHERE chat_type IN ('group', 'supergroup') GROUP BY chat_id ORDER BY last DESC`,
+      )
+      .all() as { chat_id: number; chat_type: string; chat_title: string | null }[];
+    return rows.map((row) => ({
+      id: row.chat_id,
+      type: row.chat_type,
+      ...(row.chat_title !== null && { title: row.chat_title }),
+    }));
+  }
+
   /** Deletes messages received before `before` (ms since epoch); returns how many. */
   pruneBefore(before: number): number {
     const result = this.#db.prepare("DELETE FROM messages WHERE received_at < ?").run(before);

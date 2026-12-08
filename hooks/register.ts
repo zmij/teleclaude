@@ -47,7 +47,43 @@ interface CtlResult {
   status?: { registered: boolean; attached: boolean; attachedLabel?: string; polling?: boolean };
   bots?: string[];
   default?: string | null;
+  info?: InfoResult;
 }
+
+interface GroupRef {
+  id: number;
+  title?: string;
+  type: string;
+}
+
+interface GroupInfo extends GroupRef {
+  status: string;
+  rights: string[];
+  isForum: boolean;
+  joinToSend: boolean;
+  memberPermissions: string[];
+}
+
+type InfoResult =
+  | {
+      kind: "bot";
+      info: {
+        bot: {
+          id: number;
+          username: string;
+          canJoinGroups: boolean;
+          canReadAllGroupMessages: boolean;
+          topicsEnabled: boolean;
+          canManageBots: boolean;
+        };
+        polling: boolean;
+        attachedLabel?: string;
+        retentionMs: number;
+        grants: { dm: number; group: number };
+        groups: GroupRef[];
+      };
+    }
+  | { kind: "group"; group: GroupInfo | GroupRef; error?: string };
 
 /** Per-bot state within this session. */
 interface BotState {
@@ -61,10 +97,12 @@ interface BotState {
 const COMMAND = "teleclaude";
 const TOOL = "send";
 const TOOL_NAME = "mcp__teleclaude__send";
+const INFO_TOOL = "info";
+const INFO_TOOL_NAME = "mcp__teleclaude__info";
 const MAX_BRIDGE_RESTARTS = 5;
 const READY_TIMEOUT_MS = 20_000;
 const USAGE =
-  "Usage: /teleclaude connect|disconnect|status|resume [bot] — or /teleclaude bots to list the bots";
+  "Usage: /teleclaude connect|disconnect|status|resume|info [bot], /teleclaude group <chat id or title> [bot], or /teleclaude bots";
 
 // Module state: a reload starts it over, and bridges (killed with the old
 // module) come back unattached, as after any reconnect. Bridges start on the
@@ -88,8 +126,9 @@ export const register: Register = (on) => {
 
     await $.command.register({
       name: COMMAND,
-      description: "Telegram bridge: connect, disconnect, status, resume [bot], or list the bots",
-      argumentHint: "[connect|disconnect|status|resume|bots] [bot]",
+      description:
+        "Telegram bridge: connect, disconnect, status, resume, info [bot]; group <id|title>; bots",
+      argumentHint: "[connect|disconnect|status|resume|info|group|bots] [bot]",
     });
     await $.tool.register({
       name: TOOL,
@@ -116,6 +155,24 @@ export const register: Register = (on) => {
       },
       isDeferred: false,
     });
+    await $.tool.register({
+      name: INFO_TOOL,
+      description:
+        "Read-only: a teleclaude bot's settings (privacy mode, groups, threads, polling, retention) " +
+        "and the groups it knows, or, with chat_id, its role and admin rights in that group and the " +
+        "group's settings. Use it to check what the bot may do in a group before relying on it.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          bot: {
+            type: "string",
+            description: "Bot to ask; defaults to the latest one, else the default bot.",
+          },
+          chat_id: { type: "integer", description: "A group chat id, for that group's details." },
+        },
+      },
+      isDeferred: false,
+    });
     return started;
   });
 
@@ -124,7 +181,10 @@ export const register: Register = (on) => {
     if (verb === "bots") {
       return { text: await describeBots($) };
     }
-    if (!["connect", "disconnect", "status", "resume"].includes(verb)) {
+    if (verb === "group") {
+      return { text: await describeGroupCommand($, e.args.trim().split(/\s+/).slice(1)) };
+    }
+    if (!["connect", "disconnect", "status", "resume", "info"].includes(verb)) {
       return { text: USAGE };
     }
     const bot = named ?? (await defaultBot($));
@@ -156,6 +216,10 @@ export const register: Register = (on) => {
         const result = await ctl($, ["resume"], bot);
         return { text: result.ok ? `Telegram polling resumed for ${bot}.` : failure(result) };
       }
+      case "info": {
+        const result = await ctl($, ["info"], bot);
+        return { text: result.ok && result.info ? formatInfo(result.info) : failure(result) };
+      }
       default: {
         const result = await ctl($, ["status"], bot);
         return { text: result.ok ? describeStatus(result) : failure(result) };
@@ -177,15 +241,15 @@ export const register: Register = (on) => {
     const args = ["send"];
     let bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
     if (typeof input.chat_id === "number") {
-      args.push("--chat", String(input.chat_id));
+      args.push(`--chat=${input.chat_id}`);
       if (typeof input.thread_id === "number") {
-        args.push("--thread", String(input.thread_id));
+        args.push(`--thread=${input.thread_id}`);
       }
     } else if (lastChat !== undefined && (bot === undefined || bot === lastChat.bot)) {
       bot = lastChat.bot;
-      args.push("--chat", String(lastChat.chatId));
+      args.push(`--chat=${lastChat.chatId}`);
       if (lastChat.threadId !== undefined) {
-        args.push("--thread", String(lastChat.threadId));
+        args.push(`--thread=${lastChat.threadId}`);
       }
     }
     bot ??= lastChat?.bot ?? (await defaultBot($));
@@ -194,7 +258,94 @@ export const register: Register = (on) => {
       ? { result: `Sent to Telegram via ${result.bot}.` }
       : { deny: failure(result) };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sending failed" }));
+
+  on("tool.run", { tool: INFO_TOOL_NAME }, async ($, e) => {
+    const input = e as unknown as { bot?: unknown; chat_id?: unknown };
+    const bot =
+      typeof input.bot === "string" && input.bot !== ""
+        ? input.bot
+        : (lastChat?.bot ?? (await defaultBot($)));
+    const args = ["info"];
+    if (typeof input.chat_id === "number") {
+      args.push(`--chat=${input.chat_id}`);
+    }
+    const result = await ctl($, args, bot);
+    return result.ok && result.info
+      ? { result: formatInfo(result.info) }
+      : { deny: failure(result) };
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: info failed" }));
 };
+
+/** `/teleclaude group <chat id or title words…> [bot]`: the last word names a bot if it is one. */
+async function describeGroupCommand($: EngineInterface, words: string[]): Promise<string> {
+  if (words.length === 0) {
+    return "Usage: /teleclaude group <chat id or title> [bot]";
+  }
+  const listing = await ctl($, ["bots"]);
+  const known = listing.bots ?? [];
+  const last = words.at(-1) ?? "";
+  const bot = words.length > 1 && known.includes(last) ? last : (listing.default ?? undefined);
+  const query = (bot === last && words.length > 1 ? words.slice(0, -1) : words).join(" ");
+  if (bot === undefined) {
+    return "teleclaude: no default bot for this project; name one (see /teleclaude bots)";
+  }
+  let chatId = /^-?\d+$/.test(query) ? Number(query) : undefined;
+  if (chatId === undefined) {
+    const overview = await ctl($, ["info"], bot);
+    if (!overview.ok || overview.info?.kind !== "bot") {
+      return failure(overview);
+    }
+    const needle = query.toLowerCase();
+    const match = overview.info.info.groups.filter((group) =>
+      (group.title ?? "").toLowerCase().includes(needle),
+    );
+    if (match.length !== 1) {
+      return match.length === 0
+        ? `teleclaude: ${bot} knows no group matching "${query}"; see /teleclaude info ${bot}`
+        : `teleclaude: several groups match "${query}": ${match.map((g) => g.title).join(", ")}`;
+    }
+    chatId = match[0]?.id;
+  }
+  const result = await ctl($, ["info", `--chat=${chatId}`], bot);
+  return result.ok && result.info ? formatInfo(result.info) : failure(result);
+}
+
+function formatInfo(info: InfoResult): string {
+  if (info.kind === "bot") {
+    const b = info.info;
+    const yes = (on: boolean) => (on ? "yes" : "no");
+    const lines = [
+      `Telegram bot @${b.bot.username} (${b.bot.id})`,
+      `• Polling: ${b.polling ? "on" : "stopped"}; session: ${b.attachedLabel ?? "none connected"}`,
+      `• Privacy mode: ${b.bot.canReadAllGroupMessages ? "off (sees all group messages)" : "on (sees mentions and commands only)"}`,
+      `• Can be added to groups: ${yes(b.bot.canJoinGroups)}; threads in private chats: ${yes(b.bot.topicsEnabled)}; manages bots: ${yes(b.bot.canManageBots)}`,
+      `• Messages kept for ${Math.round(b.retentionMs / 86_400_000)} day(s); access granted: ${b.grants.dm} DM, ${b.grants.group} group`,
+    ];
+    if (b.groups.length > 0) {
+      lines.push("• Groups seen recently:");
+      for (const group of b.groups) {
+        lines.push(`  – ${group.title ?? "(untitled)"} (${group.type}, chat_id ${group.id})`);
+      }
+    }
+    return lines.join("\n");
+  }
+  const g = info.group;
+  const name = `${g.title ?? "(untitled)"} (chat_id ${g.id})`;
+  if (info.error !== undefined || !("status" in g)) {
+    return `Group ${name}: cannot be inspected (${info.error ?? "unknown"}). The bot may have left or been removed.`;
+  }
+  const words = (list: string[]) =>
+    list.length === 0
+      ? "none"
+      : list.map((r) => r.replace(/^can_/, "").replaceAll("_", " ")).join(", ");
+  return [
+    `Group ${name}, ${g.type}${g.isForum ? " with topics" : ""}`,
+    `• The bot is: ${g.status}`,
+    `• Its admin rights: ${words(g.rights)}`,
+    `• Members must join before writing: ${g.joinToSend ? "yes" : "no"}`,
+    `• Members may by default: ${words(g.memberPermissions)}`,
+  ].join("\n");
+}
 
 function stateOf(bot: string): BotState {
   let state = bots.get(bot);
@@ -221,14 +372,10 @@ async function superviseBridge($: EngineInterface, bot: string): Promise<void> {
         argv: [
           "node",
           `${root}/dist/bridge.mjs`,
-          "--session",
-          sessionId,
-          "--label",
-          label,
-          "--project",
-          projectDir,
-          "--bot",
-          bot,
+          `--session=${sessionId}`,
+          `--label=${label}`,
+          `--project=${projectDir}`,
+          `--bot=${bot}`,
         ],
       });
       let buffer = "";
@@ -413,17 +560,18 @@ async function ctl(
   bot?: string,
   stdin?: string,
 ): Promise<CtlResult> {
+  // Values go in --key=value form: chat ids are negative for groups, and a bot
+  // name or folder may start with "-", which a separate argument would turn
+  // into an option.
   const argv = [
     "node",
     `${root}/dist/ctl.mjs`,
     ...args,
-    "--session",
-    sessionId,
-    "--project",
-    projectDir,
+    `--session=${sessionId}`,
+    `--project=${projectDir}`,
   ];
   if (bot !== undefined) {
-    argv.push("--bot", bot);
+    argv.push(`--bot=${bot}`);
   }
   try {
     const run = await $.process.run(argv, stdin === undefined ? {} : { stdin });

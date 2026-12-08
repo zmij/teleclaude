@@ -3,6 +3,7 @@
 //
 //   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>] [--bot <name>]
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]  < text
+//   node ctl.mjs info --session <id> [--project <dir>] [--bot <name>] [--chat <id>]
 //   node ctl.mjs bots [--project <dir>]   (bot names and the default; never tokens)
 import { parseArgs } from "node:util";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
@@ -51,6 +52,10 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       return { type: verb, sessionId };
     case "resume":
       return { type: "resume-polling", sessionId };
+    case "info": {
+      const chatId = integer("chat", values.chat);
+      return { type: "info", sessionId, ...(chatId !== undefined && { chatId }) };
+    }
     case "send": {
       const text = await readStdin();
       const chatId = integer("chat", values.chat);
@@ -65,7 +70,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info or bots`,
       );
   }
 }

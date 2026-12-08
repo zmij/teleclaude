@@ -103,6 +103,7 @@ export const BOT_COMMANDS = {
     ownerOnly: true,
   },
   users: { description: "List who has access", ownerOnly: true },
+  info: { description: "Show the bot's settings and its rights in groups", ownerOnly: true },
 } as const;
 
 export type BotCommand = keyof typeof BOT_COMMANDS;

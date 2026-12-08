@@ -45,6 +45,33 @@ class FakeTelegram implements TelegramPort {
     this.polling = false;
   }
 
+  async describeBot() {
+    return {
+      id: 900,
+      username: "test_bot",
+      canJoinGroups: true,
+      canReadAllGroupMessages: true,
+      topicsEnabled: false,
+      canManageBots: false,
+    };
+  }
+
+  async describeGroup(chatId: number) {
+    if (chatId !== GROUP) {
+      throw new Error("Bad Request: chat not found");
+    }
+    return {
+      id: GROUP,
+      title: "Team",
+      type: "supergroup",
+      status: "administrator",
+      rights: ["can_pin_messages"],
+      isForum: true,
+      joinToSend: false,
+      memberPermissions: ["can_send_messages"],
+    };
+  }
+
   async setCommands(
     commands: { command: string; description: string }[],
     scope?: { type: string; chat_id?: number },
@@ -157,7 +184,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     expect(telegram.menus).toEqual([
       { scope: "all_private_chats", commands: ["status"] },
       { scope: "all_group_chats", commands: ["status"] },
-      { scope: `chat:${OWNER}`, commands: ["status", "allow", "revoke", "users"] },
+      { scope: `chat:${OWNER}`, commands: ["status", "allow", "revoke", "users", "info"] },
     ]);
   });
 
@@ -181,6 +208,47 @@ describe("sidecar with Telegram, store and sessions", () => {
     await vi.waitFor(() =>
       expect(events.at(-1)).toMatchObject({ type: "message", text: "hi, I'm in" }),
     );
+  });
+
+  describe("info", () => {
+    it("answers an info request with the bot overview and known groups", async () => {
+      await telegram.receive(inGroup(OWNER, "chatter", false));
+      const reply = await request({ type: "info", sessionId: "anyone" });
+
+      expect(reply.info).toEqual({
+        kind: "bot",
+        info: {
+          bot: expect.objectContaining({ username: "test_bot", canReadAllGroupMessages: true }),
+          polling: true,
+          retentionMs: 7 * 24 * 60 * 60 * 1000,
+          grants: { dm: 1, group: 1 },
+          groups: [{ id: GROUP, type: "supergroup", title: "Team" }],
+        },
+      });
+    });
+
+    it("describes one group, or says why it cannot", async () => {
+      expect((await request({ type: "info", sessionId: "x", chatId: GROUP })).info).toMatchObject({
+        kind: "group",
+        group: { status: "administrator", rights: ["can_pin_messages"], isForum: true },
+      });
+      expect((await request({ type: "info", sessionId: "x", chatId: -1 })).info).toEqual({
+        kind: "group",
+        group: { id: -1, type: "unknown" },
+        error: "Bad Request: chat not found",
+      });
+    });
+
+    it("answers /info in the owner's private chat", async () => {
+      await telegram.receive(inGroup(OWNER, "chatter", false));
+      await telegram.receive({
+        ...dm(OWNER, "/info"),
+        entities: [{ type: "bot_command", offset: 0, length: 5 }],
+      });
+      const text = telegram.sent.at(-1)?.text ?? "";
+      expect(text).toContain("@test_bot (900)");
+      expect(text).toContain("• Team: administrator (pin messages)");
+    });
   });
 
   describe("/status", () => {

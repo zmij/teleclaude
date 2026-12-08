@@ -31,7 +31,53 @@ describe("answerCommand", () => {
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-commands-"));
     store = MessageStore.open(path.join(dir, "bot.sqlite"));
-    context = { ownerId: OWNER, store, attachedLabel: undefined, recentForward: undefined };
+    context = {
+      ownerId: OWNER,
+      store,
+      attachedLabel: undefined,
+      recentForward: undefined,
+      describe: async (chatId) =>
+        chatId === undefined
+          ? {
+              kind: "bot",
+              info: {
+                bot: {
+                  id: 900,
+                  username: "test_bot",
+                  canJoinGroups: true,
+                  canReadAllGroupMessages: false,
+                  topicsEnabled: true,
+                  canManageBots: false,
+                },
+                polling: true,
+                retentionMs: 7 * 24 * 60 * 60 * 1000,
+                grants: { dm: 1, group: 0 },
+                groups: [
+                  { id: -100, type: "supergroup", title: "Team" },
+                  { id: -200, type: "group", title: "Gone" },
+                ],
+              },
+            }
+          : chatId === -100
+            ? {
+                kind: "group",
+                group: {
+                  id: -100,
+                  type: "supergroup",
+                  title: "Team",
+                  status: "administrator",
+                  rights: ["can_delete_messages", "can_pin_messages"],
+                  isForum: false,
+                  joinToSend: true,
+                  memberPermissions: ["can_send_messages"],
+                },
+              }
+            : {
+                kind: "group",
+                group: { id: chatId, type: "group", title: "Gone" },
+                error: "Forbidden: bot was kicked",
+              },
+    };
   });
 
   afterEach(async () => {
@@ -42,80 +88,96 @@ describe("answerCommand", () => {
   const run = (command: Parameters<typeof answerCommand>[0], args = "", message = ownerDm()) =>
     answerCommand(command, args, message, context);
 
-  it("reports the connected session", () => {
-    expect(run("status")).toBe("No Claude session is connected.");
-    context.attachedLabel = "project (abc)";
-    expect(run("status")).toBe("Connected to Claude session: project (abc)");
+  it("shows the owner the bot's settings and its rights in known groups", async () => {
+    expect(await run("info")).toBe(
+      [
+        "@test_bot (900)",
+        "• Polling: on; session: none connected",
+        "• Privacy mode: on (sees mentions and commands only)",
+        "• Can be added to groups: yes; threads in private chats: yes; manages bots: no",
+        "• Messages kept for 1w; access granted: 1 DM, 0 group",
+        "",
+        "Groups (seen recently):",
+        "• Team: administrator (delete messages, pin messages)",
+        "• Gone: unavailable (Forbidden: bot was kicked)",
+      ].join("\n"),
+    );
   });
 
-  it("grants access to the sender of a forwarded message the owner replies to", () => {
+  it("reports the connected session", async () => {
+    expect(await run("status")).toBe("No Claude session is connected.");
+    context.attachedLabel = "project (abc)";
+    expect(await run("status")).toBe("Connected to Claude session: project (abc)");
+  });
+
+  it("grants access to the sender of a forwarded message the owner replies to", async () => {
     const reply = ownerDm({ reply_to_message: forwardedFrom(BEA) });
-    expect(run("allow", "dm", reply)).toBe("Bea (@bea, 5) now has private-chat access.");
+    expect(await run("allow", "dm", reply)).toBe("Bea (@bea, 5) now has private-chat access.");
     expect(store.access(OWNER).dmUsers).toEqual(new Set([5]));
     expect(store.access(OWNER).groupUsers).toEqual(new Set());
   });
 
-  it("uses the owner's recent forward when the command is sent on its own", () => {
+  it("uses the owner's recent forward when the command is sent on its own", async () => {
     context.recentForward = forwardedFrom(BEA);
-    expect(run("allow", "both")).toBe("Bea (@bea, 5) now has private-chat and group access.");
+    expect(await run("allow", "both")).toBe("Bea (@bea, 5) now has private-chat and group access.");
     expect(store.access(OWNER)).toMatchObject({
       dmUsers: new Set([5]),
       groupUsers: new Set([5]),
     });
   });
 
-  it("accepts a numeric user ID", () => {
-    expect(run("allow", "group 777")).toBe("777 now has group access.");
+  it("accepts a numeric user ID", async () => {
+    expect(await run("allow", "group 777")).toBe("777 now has group access.");
     expect(store.access(OWNER).groupUsers).toEqual(new Set([777]));
   });
 
-  it("explains how to use /allow when the scope or the person is missing", () => {
-    expect(run("allow")).toMatch(/^Forward a message from the person/);
-    expect(run("allow", "everything")).toMatch(/^Forward a message from the person/);
-    expect(run("allow", "dm")).toMatch(/^Forward a message from the person/);
+  it("explains how to use /allow when the scope or the person is missing", async () => {
+    expect(await run("allow")).toMatch(/^Forward a message from the person/);
+    expect(await run("allow", "everything")).toMatch(/^Forward a message from the person/);
+    expect(await run("allow", "dm")).toMatch(/^Forward a message from the person/);
   });
 
-  it("explains when the forwarded sender hides their account", () => {
+  it("explains when the forwarded sender hides their account", async () => {
     context.recentForward = ownerDm({
       forward_origin: { type: "hidden_user", sender_user_name: "Mystery" },
     });
-    expect(run("allow", "dm")).toMatch(/Mystery.*hides their account.*numeric Telegram ID/s);
+    expect(await run("allow", "dm")).toMatch(/Mystery.*hides their account.*numeric Telegram ID/s);
     expect(store.grants()).toEqual([]);
   });
 
-  it("refuses bots, channels and the owner", () => {
+  it("refuses bots, channels and the owner", async () => {
     context.recentForward = forwardedFrom({ id: 9, is_bot: true });
-    expect(run("allow", "dm")).toBe("Bots cannot be given access.");
+    expect(await run("allow", "dm")).toBe("Bots cannot be given access.");
     context.recentForward = ownerDm({ forward_origin: { type: "channel" } });
-    expect(run("allow", "dm")).toBe("That message was not forwarded from a person.");
-    expect(run("allow", `dm ${OWNER}`)).toBe("You always have access.");
+    expect(await run("allow", "dm")).toBe("That message was not forwarded from a person.");
+    expect(await run("allow", `dm ${OWNER}`)).toBe("You always have access.");
   });
 
-  it("revokes one scope or all", () => {
+  it("revokes one scope or all", async () => {
     store.grant({ id: 5, name: "Bea", username: "bea" }, "dm");
     store.grant({ id: 5 }, "group");
 
-    expect(run("revoke", "dm 5")).toBe("Revoked private-chat access for Bea (@bea, 5).");
+    expect(await run("revoke", "dm 5")).toBe("Revoked private-chat access for Bea (@bea, 5).");
     expect(store.access(OWNER).dmUsers).toEqual(new Set());
 
     context.recentForward = forwardedFrom(BEA);
-    expect(run("revoke")).toBe("Revoked private-chat and group access for Bea (@bea, 5).");
-    expect(run("revoke")).toBe("Bea (@bea, 5) had no private-chat and group access.");
+    expect(await run("revoke")).toBe("Revoked private-chat and group access for Bea (@bea, 5).");
+    expect(await run("revoke")).toBe("Bea (@bea, 5) had no private-chat and group access.");
   });
 
-  it("lists who has access", () => {
-    expect(run("users")).toBe("No one besides you has access.");
+  it("lists who has access", async () => {
+    expect(await run("users")).toBe("No one besides you has access.");
     store.grant({ id: 5, name: "Bea", username: "bea" }, "dm");
     store.grant({ id: 7 }, "group");
-    expect(run("users")).toBe("Access besides you:\n• Bea (@bea, 5): DM\n• 7: group");
+    expect(await run("users")).toBe("Access besides you:\n• Bea (@bea, 5): DM\n• 7: group");
   });
 
-  it("keeps owner commands to the owner, in their private chat", () => {
+  it("keeps owner commands to the owner, in their private chat", async () => {
     const fromBea: TgMessage = { ...ownerDm(), chat: { id: 5, type: "private" }, from: BEA };
-    expect(run("users", "", fromBea)).toBe("Only the bot's owner can use /users.");
+    expect(await run("users", "", fromBea)).toBe("Only the bot's owner can use /users.");
     const inGroup: TgMessage = { ...ownerDm(), chat: { id: -100, type: "supergroup" } };
-    expect(run("allow", "dm 5", inGroup)).toBe("Use /allow in your private chat with me.");
+    expect(await run("allow", "dm 5", inGroup)).toBe("Use /allow in your private chat with me.");
     expect(store.grants()).toEqual([]);
-    expect(run("status", "", fromBea)).toBe("No Claude session is connected.");
+    expect(await run("status", "", fromBea)).toBe("No Claude session is connected.");
   });
 });
