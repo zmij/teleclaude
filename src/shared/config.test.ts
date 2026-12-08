@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
@@ -16,6 +16,8 @@ import {
 } from "./config.js";
 
 // Fake tokens in the shape BotFather issues.
+const mkdirIn = (dir: string, name: string) => mkdir(path.join(dir, name));
+
 const TOKEN_A = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const TOKEN_B = "222222:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
@@ -228,6 +230,45 @@ describe("delegate", () => {
 describe("commands", () => {
   const withCommands = (body: string) =>
     `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    commands:\n${body}`;
+
+  describe("photo", () => {
+    let dir: string;
+    beforeEach(async () => {
+      dir = await mkdtemp(path.join(tmpdir(), "teleclaude-photo-"));
+    });
+    afterEach(async () => {
+      await rm(dir, { recursive: true, force: true });
+    });
+    const parsePhoto = (photo: string) =>
+      parseConfig(
+        withCommands(`      start: { description: Hi, response: Welcome, photo: "${photo}" }\n`),
+        "config.yaml",
+      )
+        .bots.get("a")
+        ?.commands.get("start");
+
+    it("accepts an image file, with ~ expanded", async () => {
+      const file = path.join(dir, "banner.PNG");
+      await writeFile(file, "png");
+      expect(parsePhoto(file)).toEqual({ description: "Hi", response: "Welcome", photo: file });
+      expect(() => parsePhoto("~/no-such-teleclaude-banner.png")).toThrow(
+        path.join(homedir(), "no-such-teleclaude-banner.png"),
+      );
+    });
+
+    it("refuses a missing file, a relative path, the wrong type and a file over 10 MB", async () => {
+      expect(() => parsePhoto(path.join(dir, "gone.png"))).toThrow(/start.photo: cannot read/);
+      expect(() => parsePhoto("banner.png")).toThrow(/must be an absolute path/);
+      const text = path.join(dir, "notes.txt");
+      await writeFile(text, "x");
+      expect(() => parsePhoto(text)).toThrow(/must be a \.jpg, \.jpeg, \.png, \.webp image/);
+      const big = path.join(dir, "big.jpg");
+      await writeFile(big, Buffer.alloc(10 * 1024 * 1024 + 1));
+      expect(() => parsePhoto(big)).toThrow(/larger than 10 MB/);
+      await mkdirIn(dir, "folder.png");
+      expect(() => parsePhoto(path.join(dir, "folder.png"))).toThrow(/is not a file/);
+    });
+  });
 
   it("marks commands ephemeral when asked, and only with true or false", () => {
     const commands = parseConfig(

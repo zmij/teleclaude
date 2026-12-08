@@ -86,7 +86,7 @@ export async function delegateSettings(
     sources.push(delegate.instructionsFile);
   }
   if (projectFile !== undefined) {
-    const { instructions } = parseProjectFile(projectFile.text, projectFile.where);
+    const { instructions } = parseProjectFile(projectFile.text, projectFile.where, projectDir);
     if (instructions !== undefined) {
       parts.push(instructions);
       sources.push(projectFile.where);

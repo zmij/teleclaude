@@ -122,6 +122,20 @@ export interface TelegramPort {
    */
   sendMedia(chatId: number, files: OutgoingMedia[], options: SendMediaOptions): Promise<number[]>;
   /**
+   * Sends one picture, from a file or by a file id Telegram returned before
+   * (no upload). Returns the sent message id (the ephemeral id for an
+   * ephemeral send) and the file id to reuse next time.
+   */
+  sendPhotoFile(
+    chatId: number,
+    photo: { path: string } | { fileId: string },
+    options: {
+      caption?: string | undefined;
+      threadId?: number | undefined;
+      ephemeral?: EphemeralSend | undefined;
+    },
+  ): Promise<{ messageId: number; fileId?: string }>;
+  /**
    * Sets the bot's reaction on a message: one emoji, or a custom emoji as
    * `custom:<id>`; `undefined` clears it.
    */
@@ -248,6 +262,26 @@ export class Telegram implements TelegramPort {
       );
       return send(undefined);
     }
+  }
+
+  async sendPhotoFile(
+    chatId: number,
+    photo: { path: string } | { fileId: string },
+    options: {
+      caption?: string | undefined;
+      threadId?: number | undefined;
+      ephemeral?: EphemeralSend | undefined;
+    },
+  ): Promise<{ messageId: number; fileId?: string }> {
+    const input = "path" in photo ? new InputFile(photo.path) : photo.fileId;
+    const sent = await this.#api.sendPhoto(chatId, input, {
+      ...(options.caption !== undefined && { caption: options.caption }),
+      ...(options.threadId !== undefined && { message_thread_id: options.threadId }),
+      ...ephemeralParams(options.ephemeral),
+    });
+    // The largest size comes last; its file id resends the same picture.
+    const fileId = sent.photo?.at(-1)?.file_id;
+    return { messageId: sentId(sent, options.ephemeral), ...(fileId !== undefined && { fileId }) };
   }
 
   async #sendOne(

@@ -1,3 +1,4 @@
+import { type Stats, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -168,6 +169,11 @@ export interface CommandConfig {
   description: string;
   /** If set, the sidecar answers with this text; otherwise the command goes to the session. */
   response?: string;
+  /**
+   * A picture the sidecar sends as the answer (with `response` as its caption
+   * when that fits): an absolute path, already checked to be an image file.
+   */
+  photo?: string;
   /**
    * Marked ephemeral in group menus: Telegram then sends the command so only
    * its sender and the bot see it, and the answer goes back the same way.
@@ -402,7 +408,11 @@ function parseCommands(value: unknown, where: string): ReadonlyMap<string, Comma
  * Telegram commands as the config and project files declare them: a map of
  * name to `{description, response?}` (`null` allowed for `start`).
  */
-export function parseCommandEntries(value: unknown, where: string): Map<string, CommandConfig> {
+export function parseCommandEntries(
+  value: unknown,
+  where: string,
+  options: { baseDir?: string | undefined } = {},
+): Map<string, CommandConfig> {
   const commands = new Map<string, CommandConfig>();
   const entries = value === undefined ? {} : expectMap(value, where);
   for (const [name, spec] of Object.entries(entries)) {
@@ -416,7 +426,7 @@ export function parseCommandEntries(value: unknown, where: string): Map<string, 
       throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
     }
     const map = spec === null ? {} : expectMap(spec, at);
-    rejectUnknownKeys(map, ["description", "response", "ephemeral"], at);
+    rejectUnknownKeys(map, ["description", "response", "photo", "ephemeral"], at);
     const description =
       map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : undefined);
     if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
@@ -431,13 +441,56 @@ export function parseCommandEntries(value: unknown, where: string): Map<string, 
     if (map.ephemeral !== undefined && typeof map.ephemeral !== "boolean") {
       throw new ConfigError(`${at}.ephemeral must be true or false`);
     }
+    const photo =
+      map.photo === undefined ? undefined : checkPhoto(map.photo, `${at}.photo`, options.baseDir);
     commands.set(name, {
       description: description.trim(),
       ...(typeof map.response === "string" && { response: map.response }),
+      ...(photo !== undefined && { photo }),
       ...(map.ephemeral === true && { ephemeral: true }),
     });
   }
   return commands;
+}
+
+/** Image types a command's `photo` may have, and the largest file Telegram takes as a photo. */
+export const PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
+export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+
+/**
+ * A command's picture: `~` expanded, relative paths resolved against
+ * `baseDir` (only the project file has one), and it must be an image file of
+ * at most 10 MB. Returns the absolute path.
+ */
+function checkPhoto(value: unknown, where: string, baseDir: string | undefined): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new ConfigError(`${where} must be the path of an image file`);
+  }
+  const expanded = expandHome(value.trim());
+  let file: string;
+  if (path.isAbsolute(expanded)) {
+    file = expanded;
+  } else if (baseDir !== undefined) {
+    file = path.resolve(baseDir, expanded);
+  } else {
+    throw new ConfigError(`${where} must be an absolute path (or start with ~/)`);
+  }
+  if (!PHOTO_EXTENSIONS.includes(path.extname(file).toLowerCase())) {
+    throw new ConfigError(`${where}: ${file} must be a ${PHOTO_EXTENSIONS.join(", ")} image`);
+  }
+  let info: Stats;
+  try {
+    info = statSync(file);
+  } catch (error) {
+    throw new ConfigError(`${where}: cannot read ${file}: ${(error as Error).message}`);
+  }
+  if (!info.isFile()) {
+    throw new ConfigError(`${where}: ${file} is not a file`);
+  }
+  if (info.size > MAX_PHOTO_BYTES) {
+    throw new ConfigError(`${where}: ${file} is larger than 10 MB`);
+  }
+  return file;
 }
 
 function parseDelegate(value: unknown, where: string): DelegateConfig {

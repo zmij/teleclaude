@@ -88,6 +88,38 @@ class FakeTelegram implements TelegramPort {
     return 11;
   }
 
+  /** Pictures sent with sendPhotoFile: an upload (path) or a resend (fileId). */
+  readonly photos: {
+    chatId: number;
+    path?: string;
+    fileId?: string;
+    caption?: string;
+    threadId?: number;
+    ephemeral?: EphemeralSend;
+  }[] = [];
+  /** File ids Telegram refuses (as if they had expired). */
+  refusedFileIds = new Set<string>();
+  #nextFile = 1;
+
+  async sendPhotoFile(
+    chatId: number,
+    photo: { path: string } | { fileId: string },
+    options: { caption?: string; threadId?: number; ephemeral?: EphemeralSend },
+  ) {
+    if ("fileId" in photo && this.refusedFileIds.has(photo.fileId)) {
+      throw new Error("Bad Request: wrong file identifier/HTTP URL specified");
+    }
+    this.photos.push({
+      chatId,
+      ...photo,
+      ...(options.caption !== undefined && { caption: options.caption }),
+      ...(options.threadId !== undefined && { threadId: options.threadId }),
+      ...(options.ephemeral !== undefined && { ephemeral: options.ephemeral }),
+    });
+    const messageId = options.ephemeral === undefined ? this.#nextSent++ : this.#nextEphemeral++;
+    return { messageId, fileId: "fileId" in photo ? photo.fileId : `file-${this.#nextFile++}` };
+  }
+
   async sendMedia(chatId: number, files: OutgoingMedia[], options: SendMediaOptions) {
     this.media.push({ chatId, files, options });
     return files.map((_, index) => (options.ephemeral !== undefined ? 9500 : 500) + index);
@@ -293,6 +325,17 @@ describe("sidecar with Telegram, store and sessions", () => {
     connections.push(connection);
     return connection.request(body);
   }
+
+  const storedSent = () => {
+    const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
+    try {
+      return db
+        .prepare("SELECT text, sent_by FROM messages WHERE action = 'sent' ORDER BY id")
+        .all();
+    } finally {
+      db.close();
+    }
+  };
 
   const storedActions = () => {
     const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
@@ -600,6 +643,93 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(telegram.ephemeralMenus.get("all_group_chats")).toEqual(["secret", "help", "status"]),
     );
     expect(telegram.ephemeralMenus.get("all_private_chats")).toEqual([]);
+  });
+
+  describe("configured responses with a picture", () => {
+    let banner: string;
+    const command = (from: number, text: string): TgMessage => ({
+      ...dm(from, text),
+      entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]?.length ?? 0 }],
+    });
+
+    beforeEach(async () => {
+      banner = path.join(dir, "banner.png");
+      await writeFile(banner, "not really a png, but the fake does not look");
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: {
+          ...bot,
+          commands: new Map([
+            ["start", { description: "Say hello", response: "Welcome!", photo: banner }],
+            ["long", { description: "Long", response: "x".repeat(1100), photo: banner }],
+            ["pic", { description: "Picture only", photo: banner }],
+            [
+              "gone",
+              { description: "Missing", response: "Text only", photo: path.join(dir, "gone.png") },
+            ],
+          ]),
+        },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    });
+
+    it("sends the picture with the response as its caption, uploading it once", async () => {
+      await telegram.receive(command(OWNER, "/start"));
+      await telegram.receive(command(OWNER, "/start"));
+      expect(telegram.photos).toEqual([
+        { chatId: OWNER, path: banner, caption: "Welcome!" },
+        { chatId: OWNER, fileId: "file-1", caption: "Welcome!" },
+      ]);
+      expect(telegram.sent).toEqual([]);
+      const rows = storedSent();
+      expect(rows.at(-1)).toMatchObject({
+        text: "[photo banner.png] Welcome!",
+        sent_by: "sidecar",
+      });
+    });
+
+    it("uploads again when Telegram refuses the cached file id", async () => {
+      await telegram.receive(command(OWNER, "/pic"));
+      telegram.refusedFileIds.add("file-1");
+      await telegram.receive(command(OWNER, "/pic"));
+      expect(telegram.photos.map((photo) => photo.path ?? photo.fileId)).toEqual([banner, banner]);
+    });
+
+    it("sends a response too long for a caption after the picture", async () => {
+      await telegram.receive(command(OWNER, "/long"));
+      expect(telegram.photos).toEqual([{ chatId: OWNER, path: banner }]);
+      expect(telegram.sent).toEqual([{ chatId: OWNER, text: "x".repeat(1100) }]);
+    });
+
+    it("answers with the text alone when the picture is gone", async () => {
+      await telegram.receive(command(OWNER, "/gone"));
+      expect(telegram.photos).toEqual([]);
+      expect(telegram.sent).toEqual([{ chatId: OWNER, text: "Text only" }]);
+    });
+
+    it("answers an ephemeral command with an ephemeral picture", async () => {
+      const start: TgMessage = {
+        ...inGroup(FRIEND, "/start", false),
+        message_id: 0,
+        ephemeral_message_id: 4321,
+        receiver_user: { id: 900, is_bot: true, first_name: "Bot" },
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      };
+      await telegram.receive(start);
+      expect(telegram.photos).toEqual([
+        {
+          chatId: GROUP,
+          path: banner,
+          caption: "Welcome!",
+          ephemeral: { receiverId: FRIEND, replyTo: 4321 },
+        },
+      ]);
+    });
   });
 
   describe("ephemeral messages", () => {
