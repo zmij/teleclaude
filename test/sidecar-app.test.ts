@@ -125,6 +125,13 @@ describe("sidecar with Telegram, store and sessions", () => {
     token: new Secret("1:fake"),
     ownerId: OWNER,
     retentionMs: 7 * 24 * 60 * 60 * 1000,
+    commands: new Map([
+      [
+        "start",
+        { description: "Say hello", response: "Hi! I relay messages to a busy developer." },
+      ],
+      ["hello", { description: "Get a greeting" }],
+    ]),
   };
 
   async function attachedSession(id: string): Promise<SessionEvent[]> {
@@ -182,9 +189,12 @@ describe("sidecar with Telegram, store and sessions", () => {
   it("starts polling and publishes command menus by target", () => {
     expect(telegram.polling).toBe(true);
     expect(telegram.menus).toEqual([
-      { scope: "all_private_chats", commands: ["status"] },
-      { scope: "all_group_chats", commands: ["status"] },
-      { scope: `chat:${OWNER}`, commands: ["status", "allow", "revoke", "users", "info"] },
+      { scope: "all_private_chats", commands: ["start", "hello", "status"] },
+      { scope: "all_group_chats", commands: ["start", "hello", "status"] },
+      {
+        scope: `chat:${OWNER}`,
+        commands: ["start", "hello", "status", "allow", "revoke", "users", "info"],
+      },
     ]);
   });
 
@@ -248,6 +258,37 @@ describe("sidecar with Telegram, store and sessions", () => {
       const text = telegram.sent.at(-1)?.text ?? "";
       expect(text).toContain("@test_bot (900)");
       expect(text).toContain("• Team: administrator (pin messages)");
+    });
+  });
+
+  describe("the bot's own commands", () => {
+    const cmd = (message: TgMessage, text: string): TgMessage => ({
+      ...message,
+      text,
+      entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]?.length ?? 0 }],
+    });
+
+    it("answers a command with a configured response itself", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(cmd(dm(OWNER, ""), "/start"));
+      expect(telegram.sent.at(-1)).toEqual({
+        chatId: OWNER,
+        text: "Hi! I relay messages to a busy developer.",
+      });
+      expect(events).toEqual([{ type: "attached" }]);
+    });
+
+    it("passes other commands to the session, marked as Telegram commands", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(cmd(inGroup(FRIEND, "", false), "/hello everyone"));
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          type: "message",
+          text: "/hello everyone",
+          command: { name: "hello", args: "everyone" },
+          chat: { id: GROUP },
+        }),
+      );
     });
   });
 

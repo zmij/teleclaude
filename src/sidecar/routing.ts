@@ -108,8 +108,21 @@ export const BOT_COMMANDS = {
 
 export type BotCommand = keyof typeof BOT_COMMANDS;
 
+/** A Telegram command addressed to this bot that teleclaude does not implement itself. */
+export interface UserCommand {
+  name: string;
+  args: string;
+}
+
+interface AddressedCommand extends UserCommand {
+  /** Whether it named this bot (`/name@this_bot`). */
+  explicit: boolean;
+}
+
 export type Route =
-  | { action: "forward"; text: string }
+  | { action: "forward"; text: string; command?: UserCommand }
+  /** Answered by the sidecar with a configured response. */
+  | { action: "respond"; text: string }
   | { action: "command"; command: BotCommand; args: string }
   | { action: "refuse" }
   | { action: "ignore"; reason: IgnoreReason };
@@ -117,7 +130,12 @@ export type Route =
 /** What a stranger who messages the bot privately is told. */
 export const REFUSAL = "Sorry, this is a private bot; you are not on its list of allowed users.";
 
-export function route(message: TgMessage, bot: BotIdentity, access: Access): Route {
+export function route(
+  message: TgMessage,
+  bot: BotIdentity,
+  access: Access,
+  responses: ReadonlyMap<string, { response?: string | undefined }> = new Map(),
+): Route {
   const { chat, from } = message;
   if (from === undefined || chat.type === "channel") {
     return { action: "ignore", reason: "unsupported-chat" };
@@ -126,6 +144,40 @@ export function route(message: TgMessage, bot: BotIdentity, access: Access): Rou
     return { action: "ignore", reason: "from-bot" };
   }
   const text = message.text ?? message.caption;
+
+  const candidate = addressedCommand(message, bot);
+  // In a group, a bare /name is ours only if we know the command: Telegram
+  // adds @bot only when several bots could take it.
+  const addressed =
+    candidate !== undefined &&
+    (chat.type === "private" ||
+      candidate.explicit ||
+      Object.hasOwn(BOT_COMMANDS, candidate.name) ||
+      responses.has(candidate.name))
+      ? candidate
+      : undefined;
+  if (addressed !== undefined && !Object.hasOwn(BOT_COMMANDS, addressed.name)) {
+    // A Telegram command for this bot that teleclaude does not implement:
+    // same access as a message in this chat, then a configured response or
+    // the session.
+    const allowedHere =
+      from.id === access.ownerId ||
+      (chat.type === "private" ? access.dmUsers.has(from.id) : access.groupUsers.has(from.id));
+    if (!allowedHere) {
+      return chat.type === "private"
+        ? { action: "refuse" }
+        : { action: "ignore", reason: "not-allowed" };
+    }
+    const response = responses.get(addressed.name)?.response;
+    if (response !== undefined) {
+      return { action: "respond", text: response };
+    }
+    return {
+      action: "forward",
+      text: message.text ?? `/${addressed.name}`,
+      command: { name: addressed.name, args: addressed.args },
+    };
+  }
 
   const command = botCommand(message, bot);
   if (command !== undefined) {
@@ -164,6 +216,22 @@ export function botCommand(
   message: TgMessage,
   bot: BotIdentity,
 ): { name: BotCommand; args: string } | undefined {
+  const command = addressedCommand(message, bot);
+  if (command === undefined || !Object.hasOwn(BOT_COMMANDS, command.name)) {
+    return undefined;
+  }
+  return { name: command.name as BotCommand, args: command.args };
+}
+
+/**
+ * Any command a message starts with that is addressed to this bot: `/name`
+ * (unambiguous: in a group, Telegram adds `@bot` only to tell bots apart) or
+ * `/name@this_bot`. A command naming another bot is not addressed to this one.
+ */
+export function addressedCommand(
+  message: TgMessage,
+  bot: BotIdentity,
+): AddressedCommand | undefined {
   const text = message.text;
   const first = message.entities?.find((entity) => entity.offset === 0);
   if (text === undefined || first?.type !== "bot_command") {
@@ -173,10 +241,7 @@ export function botCommand(
   if (target !== undefined && target !== bot.username.toLowerCase()) {
     return undefined;
   }
-  if (!Object.hasOwn(BOT_COMMANDS, name)) {
-    return undefined;
-  }
-  return { name: name as BotCommand, args: text.slice(first.length).trim() };
+  return { name, args: text.slice(first.length).trim(), explicit: target !== undefined };
 }
 
 /** Whether the message mentions the bot by @username or as a text mention. */

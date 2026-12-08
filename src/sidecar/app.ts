@@ -21,17 +21,22 @@ export function threadOf(message: TgMessage): number | undefined {
  */
 async function publishMenus(
   telegram: TelegramPort,
-  ownerId: number,
+  bot: BotConfig,
   log: (line: string) => void,
 ): Promise<void> {
+  // The bot's own commands (/start first), then teleclaude's.
+  const configured: MenuCommand[] = [...bot.commands]
+    .sort(([a], [b]) => (a === "start" ? -1 : b === "start" ? 1 : 0))
+    .map(([command, { description }]) => ({ command, description }));
   const entries = Object.entries(BOT_COMMANDS);
   const toMenu = (list: typeof entries): MenuCommand[] =>
     list.map(([command, { description }]) => ({ command, description }));
-  const shared = toMenu(entries.filter(([, spec]) => !spec.ownerOnly));
+  const shared = [...configured, ...toMenu(entries.filter(([, spec]) => !spec.ownerOnly))];
+  const owners = [...configured, ...toMenu(entries)];
   const menus = [
     { commands: shared, scope: { type: "all_private_chats" } as const },
     { commands: shared, scope: { type: "all_group_chats" } as const },
-    { commands: toMenu(entries), scope: { type: "chat", chat_id: ownerId } as const },
+    { commands: owners, scope: { type: "chat", chat_id: bot.ownerId } as const },
   ];
   for (const { commands, scope } of menus) {
     try {
@@ -82,7 +87,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     ) {
       recentForward = { message, at: Date.now() };
     }
-    const decision = route(message, identity, store.access(bot.ownerId));
+    const decision = route(message, identity, store.access(bot.ownerId), bot.commands);
     store.record(message, decision);
     if (decision.action === "ignore" && message.chat.type !== "private") {
       // Entity types only, never text: enough to see why a mention was not recognised.
@@ -105,6 +110,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         describe,
       });
       await telegram.send(message.chat.id, reply, threadOf(message));
+      return;
+    }
+    if (decision.action === "respond") {
+      await telegram.send(message.chat.id, decision.text, threadOf(message));
       return;
     }
     if (decision.action === "refuse") {
@@ -131,6 +140,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ...(name !== undefined && { name }),
         ...(from?.username !== undefined && { username: from.username }),
       },
+      ...(decision.command !== undefined && { command: decision.command }),
     });
   };
 
@@ -212,7 +222,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   });
 
   await server.listen(deps.socketPath);
-  await publishMenus(telegram, bot.ownerId, log);
+  await publishMenus(telegram, bot, log);
   startPolling();
 
   return {
