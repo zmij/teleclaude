@@ -26,6 +26,7 @@ from the `release` branch, which is published automatically from `master`.
 
 Configure your bot (below), start a Claude Code session, and run `/teleclaude connect`. To keep a
 session reachable around the clock, see [Running Claude Code as a service](docs/running-as-a-service.md).
+To let Claude read voice notes, see [Transcribing voice notes](docs/transcription.md) (opt-in).
 
 | Command                                 | What it does                                                   |
 | --------------------------------------- | -------------------------------------------------------------- |
