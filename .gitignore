@@ -52,3 +52,6 @@ Thumbs.db
 
 # Package archives
 *.tgz
+
+# Claude Code writes its plugin API types here for editors
+.claude-plugin/types/

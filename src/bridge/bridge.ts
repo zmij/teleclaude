@@ -1,0 +1,86 @@
+import type { SidecarConnection } from "../shared/client.js";
+import type { SessionEvent } from "../shared/protocol.js";
+
+/**
+ * The per-session bridge loop: keeps one registered connection to the bot's
+ * sidecar and reports everything to the mod as output lines. When the
+ * connection drops (the sidecar exited or restarted), it reconnects and
+ * registers again, but never re-attaches: attachment is only ever restored by
+ * an explicit connect.
+ */
+
+/** Lines the bridge writes for the mod, one JSON value each. */
+export type BridgeOutput =
+  /** Registered with the sidecar; `reconnect` is true after a lost connection. */
+  | { type: "ready"; bot: string; reconnect: boolean }
+  | { type: "event"; event: SessionEvent }
+  /** The connection to the sidecar dropped; the bridge is reconnecting. */
+  | { type: "sidecar-lost" }
+  | { type: "error"; message: string };
+
+export interface BridgeOptions {
+  bot: string;
+  sessionId: string;
+  label: string;
+  /** Connects to the sidecar, starting it if needed. */
+  connect: () => Promise<SidecarConnection>;
+  emit: (output: BridgeOutput) => void;
+  /** Waits between reconnection attempts, growing up to the last value. */
+  retryDelaysMs?: readonly number[];
+  signal?: AbortSignal;
+}
+
+const DEFAULT_RETRY_DELAYS_MS = [250, 1000, 2000, 5000, 10_000];
+
+export async function runBridge(options: BridgeOptions): Promise<void> {
+  const { bot, sessionId, label, emit, signal } = options;
+  const delays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+  let registeredBefore = false;
+  let failures = 0;
+
+  while (!signal?.aborted) {
+    let connection: SidecarConnection | undefined;
+    try {
+      connection = await options.connect();
+      const closed = new Promise<void>((resolve) => connection?.onClose(resolve));
+      connection.onEvent((event) => emit({ type: "event", event }));
+      await connection.request({ type: "register", sessionId, label });
+      emit({ type: "ready", bot, reconnect: registeredBefore });
+      registeredBefore = true;
+      failures = 0;
+
+      const aborted = new Promise<void>((resolve) =>
+        signal?.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      await Promise.race([closed, aborted]);
+      if (signal?.aborted) {
+        connection.close();
+        return;
+      }
+      emit({ type: "sidecar-lost" });
+    } catch (error) {
+      connection?.close();
+      // Report the first failure of a streak, not every retry.
+      if (failures === 0) {
+        emit({ type: "error", message: (error as Error).message });
+      }
+      failures++;
+    }
+    const wait = delays[Math.min(failures, delays.length - 1)] ?? 1000;
+    await sleep(wait, signal);
+  }
+}
+
+function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}

@@ -1,0 +1,17 @@
+{
+  "name": "teleclaude",
+  "owner": {
+    "name": "zmij"
+  },
+  "plugins": [
+    {
+      "name": "teleclaude",
+      "source": "./",
+      "description": "Talk to a running Claude Code session from Telegram through a per-bot sidecar.",
+      "author": {
+        "name": "zmij"
+      }
+    }
+  ],
+  "description": "teleclaude: drive a Claude Code session from Telegram"
+}

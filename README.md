@@ -8,8 +8,27 @@ one Claude Code session to your bot; messages you send the bot are delivered to 
 number of sessions can run; only one is attached to a given bot at a time, and attaching
 another session takes over from the previous one.
 
-> **Status:** under development. Installation instructions will follow once the plugin
-> is usable. The design is tracked in [issue #2](https://github.com/zmij/teleclaude/issues/2).
+> **Status:** under development; the design is tracked in
+> [issue #2](https://github.com/zmij/teleclaude/issues/2).
+
+## Quick start
+
+```sh
+git clone https://github.com/zmij/teleclaude.git ~/src/teleclaude
+cd ~/src/teleclaude && corepack enable && pnpm install && pnpm build
+claude plugin marketplace add ~/src/teleclaude
+claude plugin install teleclaude@teleclaude
+```
+
+Configure your bot (below), start a Claude Code session, and run `/teleclaude connect`. To keep a
+session reachable around the clock, see [Running Claude Code as a service](docs/running-as-a-service.md).
+
+| Command                  | What it does                                                  |
+| ------------------------ | ------------------------------------------------------------- |
+| `/teleclaude connect`    | Attach this session to the bot (taking over from another one) |
+| `/teleclaude disconnect` | Detach this session                                           |
+| `/teleclaude status`     | Show the bot, its polling state and the attached session      |
+| `/teleclaude resume`     | Resume polling after another program took the bot             |
 
 ## Requirements
 
