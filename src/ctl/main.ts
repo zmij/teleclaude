@@ -9,12 +9,16 @@
 //       (model, mode, instructions; the project file's text, as the plugin read it, on stdin)
 //   node ctl.mjs history --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--last N | --since-id ID | --from-id A --to-id B | --since 2h|ISO [--until …]]
+//   node ctl.mjs poll --session <id> [--bot <name>]  < poll tool input (JSON)
+//   node ctl.mjs poll-close|poll-results --session <id> [--bot <name>] --poll <id>
+//   node ctl.mjs polls --session <id> [--bot <name>] [--open]
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 import { parseArgs } from "node:util";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import { DELEGATE_MODES, type DelegateMode } from "../shared/config.js";
 import { historyRange } from "../shared/history.js";
+import { pollSpecFromTool } from "../shared/polls.js";
 import { parseProjectFile } from "../shared/project.js";
 import type { RequestBody } from "../shared/protocol.js";
 import { delegateSettings, listBots, resolveTarget } from "../shared/sidecar.js";
@@ -36,6 +40,8 @@ const { values, positionals } = parseArgs({
     "to-id": { type: "string" },
     since: { type: "string" },
     until: { type: "string" },
+    poll: { type: "string" },
+    open: { type: "boolean" },
   },
 });
 
@@ -110,6 +116,31 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(threadId !== undefined && { threadId }),
       };
     }
+    case "poll": {
+      let input: unknown;
+      try {
+        input = JSON.parse(await readStdin());
+      } catch {
+        throw new Error("the poll settings must be JSON");
+      }
+      if (input === null || typeof input !== "object" || Array.isArray(input)) {
+        throw new Error("the poll settings must be a JSON object");
+      }
+      return {
+        type: "poll-create",
+        sessionId,
+        poll: pollSpecFromTool(input as Record<string, unknown>),
+      };
+    }
+    case "poll-close":
+    case "poll-results": {
+      if (!values.poll) {
+        throw new Error("--poll is required");
+      }
+      return { type: verb, sessionId, pollId: values.poll };
+    }
+    case "polls":
+      return { type: "polls", sessionId, ...(values.open === true && { open: true }) };
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...(chatId !== undefined && { chatId }) };
@@ -128,7 +159,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
       );
   }
 }

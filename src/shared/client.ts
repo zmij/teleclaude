@@ -1,5 +1,6 @@
 import { connect, type Socket } from "node:net";
 import { encode, NdjsonDecoder } from "./ndjson.js";
+import type { PollState, PollSummary } from "./polls.js";
 import {
   type ErrorCode,
   type HistoryResult,
@@ -26,6 +27,8 @@ export interface Reply {
   status?: StatusResult;
   info?: InfoResult;
   history?: HistoryResult;
+  poll?: PollState;
+  polls?: PollSummary[];
 }
 
 /** A connection to a sidecar's IPC socket. */
@@ -116,6 +119,8 @@ export class SidecarConnection {
         ...(message.status !== undefined && { status: message.status }),
         ...(message.info !== undefined && { info: message.info }),
         ...(message.history !== undefined && { history: message.history }),
+        ...(message.poll !== undefined && { poll: message.poll }),
+        ...(message.polls !== undefined && { polls: message.polls }),
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

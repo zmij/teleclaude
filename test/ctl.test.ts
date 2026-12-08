@@ -104,4 +104,28 @@ describe("ctl command line", () => {
       message: "since must be a span such as 30m, 2h or 1d, or an ISO time",
     });
   });
+
+  it("validates poll settings before reaching the sidecar", () => {
+    const poll = (input: unknown) => run(["poll", "--session=s"], JSON.stringify(input)).out;
+    expect(poll({ question: "Ship?", options: ["yes", "no"], close_after: "2h" })).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(poll({ question: "Ship?", options: ["yes"] })).toMatchObject({
+      ok: false,
+      message: "a poll needs at least 2 options, unless voters may add options",
+    });
+    expect(run(["poll", "--session=s"], "not json").out).toMatchObject({
+      ok: false,
+      message: "the poll settings must be JSON",
+    });
+    expect(run(["poll-close", "--session=s"]).out).toMatchObject({
+      ok: false,
+      message: "--poll is required",
+    });
+    expect(run(["polls", "--session=s", "--open"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+  });
 });

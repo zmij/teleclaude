@@ -10,6 +10,7 @@ import { type Sidecar, startSidecar } from "../src/sidecar/app.js";
 import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
 import { MessageStore } from "../src/sidecar/store.js";
 import type { PollingEnd, TelegramPort } from "../src/sidecar/telegram.js";
+import type { PollUpdate, SendPollArgs, TgPoll } from "../src/sidecar/tg-poll.js";
 
 const OWNER = 1001;
 const FRIEND = 1002;
@@ -26,6 +27,11 @@ class FakeTelegram implements TelegramPort {
   starts = 0;
   menus: { scope: string; commands: string[] }[] = [];
   #onMessage: ((message: TgMessage) => Promise<void>) | undefined;
+  #onPoll: ((update: PollUpdate) => Promise<void>) | undefined;
+  readonly polls: SendPollArgs[] = [];
+  readonly stopped: { chatId: number; messageId: number }[] = [];
+  #nextPoll = 1;
+  #pollState = new Map<string, TgPoll>();
   #onEnd: ((end: PollingEnd) => void) | undefined;
 
   async identify() {
@@ -44,7 +50,43 @@ class FakeTelegram implements TelegramPort {
     this.typing.push({ chatId, ...(threadId !== undefined && { threadId }) });
   }
 
-  startPolling(onMessage: (message: TgMessage) => Promise<void>, onEnd: (end: PollingEnd) => void) {
+  async sendPoll(args: SendPollArgs) {
+    this.polls.push(args);
+    const id = `poll${this.#nextPoll++}`;
+    const poll: TgPoll = {
+      id,
+      question: args.question,
+      options: args.options.map((option, index) => ({
+        text: option.text,
+        voter_count: 0,
+        persistent_id: `${id}-${index}`,
+      })),
+      total_voter_count: 0,
+      is_closed: false,
+      is_anonymous: args.is_anonymous,
+      type: args.type,
+      allows_multiple_answers: args.allows_multiple_answers ?? false,
+    };
+    this.#pollState.set(id, poll);
+    return { messageId: 500 + this.#nextPoll, poll };
+  }
+
+  async stopPoll(chatId: number, messageId: number) {
+    this.stopped.push({ chatId, messageId });
+    const poll = [...this.#pollState.values()].at(-1) as TgPoll;
+    return { ...poll, is_closed: true, total_voter_count: 2 };
+  }
+
+  pollUpdate(update: PollUpdate) {
+    return this.#onPoll?.(update);
+  }
+
+  startPolling(
+    onMessage: (message: TgMessage) => Promise<void>,
+    onEnd: (end: PollingEnd) => void,
+    onPoll?: (update: PollUpdate) => Promise<void>,
+  ) {
+    this.#onPoll = onPoll;
     this.#onMessage = onMessage;
     this.#onEnd = onEnd;
     this.polling = true;
@@ -318,6 +360,144 @@ describe("sidecar with Telegram, store and sessions", () => {
       "chatter",
       "@test_bot hi",
     ]);
+  });
+
+  describe("polls", () => {
+    const vote = (pollId: string, userId: number, optionIds: number[]) =>
+      telegram.pollUpdate({
+        kind: "answer",
+        answer: {
+          poll_id: pollId,
+          user: { id: userId, first_name: `user${userId}` },
+          option_ids: optionIds,
+        },
+      });
+
+    it("sends a non-anonymous poll by default and stores every vote and change", async () => {
+      const events = await attachedSession("a");
+      const reply = await request({
+        type: "poll-create",
+        sessionId: "a",
+        poll: { question: "Ship on Friday?", options: ["yes", "no"] },
+      });
+      expect(telegram.polls[0]).toEqual({
+        chat_id: OWNER,
+        question: "Ship on Friday?",
+        options: [{ text: "yes" }, { text: "no" }],
+        is_anonymous: false,
+        type: "regular",
+      });
+      const id = reply.poll?.id as string;
+      await vote(id, OWNER, [0]);
+      await vote(id, OWNER, [1]);
+      await vote(id, 2001, [0]);
+      await vote(id, 2001, []);
+
+      const results = await request({ type: "poll-results", sessionId: "a", pollId: id });
+      expect(results.poll?.voters).toEqual([
+        expect.objectContaining({
+          voter: { id: OWNER, name: `user${OWNER}` },
+          allowed: true,
+          optionIds: [1],
+          history: [
+            expect.objectContaining({ optionIds: [0] }),
+            expect.objectContaining({ optionIds: [1] }),
+          ],
+        }),
+        expect.objectContaining({
+          voter: expect.objectContaining({ id: 2001 }),
+          allowed: false,
+          optionIds: [],
+        }),
+      ]);
+      // Votes are not delivered unless asked for.
+      expect(events.filter((event) => event.type === "poll-vote")).toEqual([]);
+      const list = await request({ type: "polls", sessionId: "a", open: true });
+      expect(list.polls?.map((poll) => poll.question)).toEqual(["Ship on Friday?"]);
+    });
+
+    it("delivers votes when asked and closes after enough answers", async () => {
+      const events = await attachedSession("a");
+      const reply = await request({
+        type: "poll-create",
+        sessionId: "a",
+        poll: { question: "Lunch?", options: ["pizza", "sushi"], minAnswers: 2, notifyVotes: true },
+      });
+      const id = reply.poll?.id as string;
+      await vote(id, OWNER, [1]);
+      await vote(id, PEN_PAL, [0]);
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({ type: "poll-closed", reason: "min-answers" }),
+      );
+      expect(events.filter((event) => event.type === "poll-vote")).toEqual([
+        expect.objectContaining({ options: ["sushi"], allowed: true, totalVoters: 1 }),
+        expect.objectContaining({ options: ["pizza"], totalVoters: 2 }),
+      ]);
+      expect(telegram.stopped).toHaveLength(1);
+      // A late Telegram close update does not report the poll twice.
+      await telegram.pollUpdate({
+        kind: "poll",
+        poll: {
+          id,
+          question: "Lunch?",
+          options: [],
+          total_voter_count: 2,
+          is_closed: true,
+          is_anonymous: false,
+          type: "regular",
+          allows_multiple_answers: false,
+        },
+      });
+      expect(events.filter((event) => event.type === "poll-closed")).toHaveLength(1);
+    });
+
+    it("closes on its timer, passes the close date to Telegram, and closes on request", async () => {
+      const events = await attachedSession("a");
+      await request({
+        type: "poll-create",
+        sessionId: "a",
+        poll: { question: "Quick?", options: ["a", "b"], closeAfterMs: 5000, silent: true },
+      });
+      expect(telegram.polls[0]).toMatchObject({ disable_notification: true });
+      expect(telegram.polls[0]?.close_date).toBeGreaterThan(Date.now() / 1000);
+      await vi.waitFor(
+        () => expect(events.at(-1)).toMatchObject({ type: "poll-closed", reason: "timer" }),
+        { timeout: 8000 },
+      );
+
+      const other = await request({
+        type: "poll-create",
+        sessionId: "a",
+        poll: { question: "Manual?", options: ["a", "b"] },
+      });
+      const closed = await request({
+        type: "poll-close",
+        sessionId: "a",
+        pollId: other.poll?.id as string,
+      });
+      expect(closed.poll).toMatchObject({ closedBy: "session", totalVoters: 2 });
+    }, 15_000);
+
+    it("lets only the attached session use polls, and only in chats it may send to", async () => {
+      await attachedSession("a");
+      await expect(
+        request({
+          type: "poll-create",
+          sessionId: "b",
+          poll: { question: "q", options: ["a", "b"] },
+        }),
+      ).rejects.toThrow(/only the attached session/);
+      await expect(
+        request({
+          type: "poll-create",
+          sessionId: "a",
+          poll: { question: "q", options: ["a", "b"], chatId: GROUP },
+        }),
+      ).rejects.toThrow(/polls go only to/);
+      await expect(
+        request({ type: "poll-results", sessionId: "a", pollId: "nope" }),
+      ).rejects.toThrow(/no poll nope/);
+    });
   });
 
   it("lets the owner grant access by forwarding a message and sending /allow", async () => {
