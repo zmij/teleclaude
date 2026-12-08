@@ -7433,6 +7433,7 @@ import { inspect } from "node:util";
 var BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
 var DAY_MS = 24 * 60 * 60 * 1e3;
+var DEFAULT_STALE_AFTER_MS = 10 * 60 * 1e3;
 var DEFAULT_RETENTION_MS = 7 * DAY_MS;
 var DURATION_UNITS = {
   h: 60 * 60 * 1e3,
@@ -7524,9 +7525,10 @@ function parseConfig(text2, source = "config") {
   const root = expectMap(raw, source);
   rejectUnknownKeys(
     root,
-    ["telegram", "default-bot", "projects", "retention", "transcribe"],
+    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe"],
     source
   );
+  const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
   const defaultTranscribe = root.transcribe === void 0 ? void 0 : parseTranscribe(root.transcribe, `${source}: transcribe`);
   const defaultRetentionMs = root.retention === void 0 ? DEFAULT_RETENTION_MS : parseDuration(root.retention, `${source}: retention`);
   const telegram = expectMap(root.telegram, `${source}: telegram`);
@@ -7539,7 +7541,7 @@ function parseConfig(text2, source = "config") {
     const bot = expectMap(value, where);
     rejectUnknownKeys(
       bot,
-      ["api-key", "owner-id", "retention", "delegate", "commands", "transcribe"],
+      ["api-key", "owner-id", "retention", "stale-after", "delegate", "commands", "transcribe"],
       where
     );
     const token = bot["api-key"];
@@ -7559,6 +7561,7 @@ function parseConfig(text2, source = "config") {
       token: new Secret(token.trim()),
       ownerId,
       retentionMs,
+      staleAfterMs: bot["stale-after"] === void 0 ? defaultStaleAfterMs : parseStaleAfter(bot["stale-after"], `${where}: stale-after`),
       ...delegate !== void 0 && { delegate },
       commands,
       ...transcribe !== void 0 && { transcribe }
@@ -7706,6 +7709,12 @@ function parseShortDuration(value, where) {
     throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
   }
   return amount * unit;
+}
+function parseStaleAfter(value, where) {
+  if (value === 0 || value === "0" || value === false || value === "off") {
+    return 0;
+  }
+  return parseShortDuration(value, where);
 }
 var MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
 var BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];

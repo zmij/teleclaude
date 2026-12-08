@@ -114,6 +114,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     api-key: "123456789:AA..." # required: the bot token
     owner-id: 123456789 # required: your numeric Telegram user ID
     retention: 2w # optional: overrides the top-level retention for this bot
+    stale-after: 30m # optional: overrides the top-level stale-after for this bot
     commands: # optional: Telegram commands for the bot's menu (not Claude Code commands)
       start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
       hello: { description: "Get a greeting" } # no response: goes to the session
@@ -130,6 +131,8 @@ projects: # optional: which bot a project uses (a folder covers everything below
 default-bot: my_bot # optional: the bot for projects not listed (not needed with one bot)
 
 retention: 1w # optional: how long messages are kept: h, d, w, m (months) or y; default 1w
+
+stale-after: 10m # optional: older messages arriving (a backlog) are kept, not acted on: s, m, h; 0 or off; default 10m
 
 transcribe: # optional: voice transcription (opt-in), see docs/transcription.md
   venv: ~/.local/share/teleclaude/whisper # managed environment (default)

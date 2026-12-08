@@ -22379,6 +22379,7 @@ import { inspect } from "node:util";
 var BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
 var DAY_MS = 24 * 60 * 60 * 1e3;
+var DEFAULT_STALE_AFTER_MS = 10 * 60 * 1e3;
 var DEFAULT_RETENTION_MS = 7 * DAY_MS;
 var DURATION_UNITS = {
   h: 60 * 60 * 1e3,
@@ -22479,9 +22480,10 @@ function parseConfig(text2, source = "config") {
   const root = expectMap(raw, source);
   rejectUnknownKeys(
     root,
-    ["telegram", "default-bot", "projects", "retention", "transcribe"],
+    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe"],
     source
   );
+  const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
   const defaultTranscribe = root.transcribe === void 0 ? void 0 : parseTranscribe(root.transcribe, `${source}: transcribe`);
   const defaultRetentionMs = root.retention === void 0 ? DEFAULT_RETENTION_MS : parseDuration(root.retention, `${source}: retention`);
   const telegram = expectMap(root.telegram, `${source}: telegram`);
@@ -22494,7 +22496,7 @@ function parseConfig(text2, source = "config") {
     const bot = expectMap(value, where);
     rejectUnknownKeys(
       bot,
-      ["api-key", "owner-id", "retention", "delegate", "commands", "transcribe"],
+      ["api-key", "owner-id", "retention", "stale-after", "delegate", "commands", "transcribe"],
       where
     );
     const token = bot["api-key"];
@@ -22514,6 +22516,7 @@ function parseConfig(text2, source = "config") {
       token: new Secret(token.trim()),
       ownerId,
       retentionMs,
+      staleAfterMs: bot["stale-after"] === void 0 ? defaultStaleAfterMs : parseStaleAfter(bot["stale-after"], `${where}: stale-after`),
       ...delegate !== void 0 && { delegate },
       commands,
       ...transcribe !== void 0 && { transcribe }
@@ -22626,6 +22629,12 @@ function parseShortDuration(value, where) {
     throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
   }
   return amount * unit;
+}
+function parseStaleAfter(value, where) {
+  if (value === 0 || value === "0" || value === false || value === "off") {
+    return 0;
+  }
+  return parseShortDuration(value, where);
 }
 var MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
 var BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];
@@ -26121,6 +26130,11 @@ var CUSTOM_EMOJI_WAIT_MS = 3e3;
 var CUSTOM_REACTION_REFUSED = "Telegram refused this custom emoji here: it must already be on the message or be allowed in the chat";
 var ADMIN_STATUS_TTL_MS = 6e4;
 var EPHEMERAL_REPLY_MARGIN_MS = 2e3;
+var STALE_SETTLE_MS = 2e3;
+var LATE_DELIVERY_MS = 6e4;
+function staleNotice(count) {
+  return `I was offline; ${count} earlier message${count === 1 ? " is" : "s are"} kept for the session, but not acted on automatically.`;
+}
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
   const { bot, telegram, store, log: log2 } = deps;
@@ -26330,34 +26344,106 @@ async function startSidecar(deps) {
       await setReaction(chatId, messageId, ANSWERED_REACTION, true);
     }
   };
+  const answerBySidecar = async (message, decision) => {
+    if (decision.action === "refuse") {
+      log2(`refused a private message from user ${message.from?.id}`);
+      await sendText(message.chat.id, REFUSAL, threadOf(message), "sidecar");
+      return;
+    }
+    if (decision.action === "respond") {
+      await answerIn(message, decision.text);
+      return;
+    }
+    const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
+    const reply = await answerCommand(decision.command, decision.args, message, {
+      ownerId: bot.ownerId,
+      store,
+      attachedLabel: server.attachedLabel,
+      delegation: server.attachedDelegation,
+      recentForward: recent,
+      describe: describe2,
+      transcription: await transcription.state()
+    });
+    await answerIn(message, reply);
+  };
+  const backlogs = /* @__PURE__ */ new Map();
+  const settleMs = deps.staleSettleMs ?? STALE_SETTLE_MS;
+  const holdStale = (message, decision) => {
+    const chatId = message.chat.id;
+    let backlog = backlogs.get(chatId);
+    if (backlog === void 0) {
+      backlog = { forwards: [], answers: /* @__PURE__ */ new Map() };
+      backlogs.set(chatId, backlog);
+    }
+    if (decision.action === "forward") {
+      backlog.forwards.push(message);
+    } else if (decision.action === "command" || decision.action === "respond" || decision.action === "refuse") {
+      const key = decision.action === "command" ? `command:${decision.command}` : decision.action === "respond" ? `respond:${decision.text}` : "refuse";
+      backlog.answers.set(key, { message, decision });
+    }
+    clearTimeout(backlog.timer);
+    backlog.timer = setTimeout(() => {
+      backlogs.delete(chatId);
+      flushStale(backlog).catch(
+        (error) => log2(`summarising a backlog in chat ${chatId} failed: ${error.message}`)
+      );
+    }, settleMs);
+    backlog.timer.unref();
+  };
+  const flushStale = async (backlog) => {
+    for (const { message, decision } of backlog.answers.values()) {
+      await answerBySidecar(message, decision);
+    }
+    const { forwards } = backlog;
+    const last = forwards.at(-1);
+    if (last === void 0) {
+      return;
+    }
+    const chatId = last.chat.id;
+    const threadId = threadOf(last);
+    log2(`${forwards.length} late message(s) in chat ${chatId} kept, not delivered`);
+    if (server.attachedLabel === void 0) {
+      await sendText(chatId, NO_SESSION_REPLY, threadId, "sidecar");
+      return;
+    }
+    const times = forwards.map((message) => message.date * 1e3);
+    const { chat } = last;
+    server.notifyAttached({
+      type: "backlog",
+      chat: {
+        id: chat.id,
+        type: chat.type === "channel" ? "supergroup" : chat.type,
+        ...chat.title !== void 0 && { title: chat.title },
+        ...threadId !== void 0 && { threadId }
+      },
+      count: forwards.length,
+      oldest: Math.min(...times),
+      newest: Math.max(...times),
+      ids: forwards.filter((message) => !isEphemeral(message)).map((m) => m.message_id)
+    });
+    await sendText(chatId, staleNotice(forwards.length), threadId, "sidecar");
+  };
   const handle = async (message) => {
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
     }
     const decision = route(message, identity, store.access(bot.ownerId), commands());
-    store.record(message, decision);
+    const lateBy = Date.now() - message.date * 1e3;
+    const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
+    const recorded = stale && decision.action === "forward" ? { action: "stale" } : decision;
+    store.record(message, recorded);
+    if (stale && (decision.action === "forward" || decision.action === "command" || decision.action === "respond" || decision.action === "refuse")) {
+      holdStale(message, decision);
+      return;
+    }
     if (decision.action === "ignore" && message.chat.type !== "private") {
       const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
       log2(
         `ignored a ${message.chat.type} message (${decision.reason}); entities: [${entities.join(", ")}]`
       );
     }
-    if (decision.action === "command") {
-      const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
-      const reply = await answerCommand(decision.command, decision.args, message, {
-        ownerId: bot.ownerId,
-        store,
-        attachedLabel: server.attachedLabel,
-        delegation: server.attachedDelegation,
-        recentForward: recent,
-        describe: describe2,
-        transcription: await transcription.state()
-      });
-      await answerIn(message, reply);
-      return;
-    }
-    if (decision.action === "respond") {
-      await answerIn(message, decision.text);
+    if (decision.action === "command" || decision.action === "respond") {
+      await answerBySidecar(message, decision);
       return;
     }
     if (decision.action === "collect") {
@@ -26365,8 +26451,7 @@ async function startSidecar(deps) {
       return;
     }
     if (decision.action === "refuse") {
-      log2(`refused a private message from user ${message.from?.id}`);
-      await sendText(message.chat.id, REFUSAL, threadOf(message), "sidecar");
+      await answerBySidecar(message, decision);
       return;
     }
     const { chat, from } = message;
@@ -26405,7 +26490,8 @@ async function startSidecar(deps) {
       ...ephemeral === void 0 ? { messageId: message.message_id } : { ephemeral: { id: ephemeral } },
       ...media !== void 0 && {
         media: ephemeral === void 0 ? describeDelivered(media) : toDescription(media)
-      }
+      },
+      ...lateBy > LATE_DELIVERY_MS && { age: Math.round(lateBy / 1e3) }
     });
     if (delivered && ephemeral === void 0) {
       typing.start(chat.id, threadId);
@@ -26715,6 +26801,10 @@ async function startSidecar(deps) {
     transcription,
     async stop() {
       clearInterval(pruneTimer);
+      for (const backlog of backlogs.values()) {
+        clearTimeout(backlog.timer);
+      }
+      backlogs.clear();
       typing.stopAll();
       recording.stopAll();
       polls.stopAll();
@@ -27032,6 +27122,7 @@ function toHistoryMessage(row) {
     ...row.reply_to !== null && { replyTo: row.reply_to },
     ...row.reply_to_option !== null && { replyToOption: { persistentId: row.reply_to_option } },
     ...row.action === "forward" && { delivered: true },
+    ...row.action === "stale" && { stale: true },
     ...row.action === "collect" && row.read_at === null && { unread: true },
     ...row.kind !== null && { media: toDescription(toMediaInfo(row)) },
     ...row.sent_by !== null && { fromBot: row.sent_by },
@@ -27069,7 +27160,7 @@ var MessageStore = class _MessageStore {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     this.#forwardedInChat = db.prepare(
-      "SELECT 1 FROM messages WHERE chat_id = ? AND action = 'forward' LIMIT 1"
+      "SELECT 1 FROM messages WHERE chat_id = ? AND action IN ('forward', 'stale') LIMIT 1"
     );
     this.#grants = db.prepare(
       "SELECT user_id, name, username, dm, grp, updated_at FROM access WHERE dm = 1 OR grp = 1 ORDER BY user_id"
@@ -27442,7 +27533,7 @@ var MessageStore = class _MessageStore {
          WHERE ${where} ORDER BY id DESC LIMIT ?`
     ).all(...params, limit + 1);
     const truncated = rows.length > limit;
-    const messages = rows.slice(0, limit).reverse().map(toHistoryMessage);
+    const messages = rows.slice(0, limit).reverse().map(toHistoryMessage).sort((a, b) => a.at - b.at);
     const reactions = this.reactionsOn(
       query.chatId,
       messages.filter((message) => message.ephemeral === void 0).map((message) => message.id)
