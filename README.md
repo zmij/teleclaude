@@ -53,8 +53,10 @@ messages: `/teleclaude delegate [bot] [mode]` (or Claude itself, through its `de
 | `agent+triage` | the small model screens first: routine messages to the agent, the rest to the main session |
 
 What the helpers may handle comes from, combined: the bot's `delegate.instructions` file in the
-config, the [project file](#the-project-file), and anything the session adds when delegating. The
-agent can only reply, read bot info and pass messages on; it cannot touch files or run commands.
+config, the [project file](#the-project-file), and anything the session adds when delegating. All
+of these are optional, and the session can also replace the first two with its own instructions
+(the `delegate` tool's `replace_instructions`), along with choosing the mode, model and escalation.
+The agent can only reply, read bot info and pass messages on; it cannot touch files or run commands.
 It passes on what it cannot handle by messaging the main session directly (Claude Code's own agent
 messaging), quoting the original message; `escalation: tool` routes this through teleclaude
 instead, for setups where agents cannot message the main session. If the agent stops or fails,
