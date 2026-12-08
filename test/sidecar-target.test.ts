@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -76,7 +76,8 @@ default-bot: alpha
       model: "sonnet",
       mode: "triage",
       configured: true,
-      instructions: "Answer status questions yourself.\n",
+      instructions: "Answer status questions yourself.",
+      instructionSources: [instructions],
     });
     expect(JSON.stringify(beta)).not.toContain(TOKEN(2));
     expect(await delegateSettings(undefined)).toEqual({
@@ -84,7 +85,23 @@ default-bot: alpha
       model: "haiku",
       mode: "agent",
       configured: false,
+      instructionSources: [],
     });
+
+    // A project's .claude/teleclaude.md adds to the bot's instructions.
+    const project = path.join(dir, "project");
+    await mkdir(path.join(project, ".claude"), { recursive: true });
+    await writeFile(
+      path.join(project, ".claude", "teleclaude.md"),
+      "Release dates are on the wiki.\n",
+    );
+    expect(await delegateSettings(project, "beta")).toMatchObject({
+      instructions: "Answer status questions yourself.\n\nRelease dates are on the wiki.",
+      instructionSources: [instructions, path.join(project, ".claude", "teleclaude.md")],
+    });
+    expect(
+      (await delegateSettings(path.join(dir, "elsewhere"), "beta")).instructionSources,
+    ).toEqual([instructions]);
   });
 
   it("reports an unreadable instructions file", async () => {
