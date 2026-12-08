@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedTranscribeConfig } from "../shared/config.js";
 import type { Runner } from "../shared/transcription-env.js";
 import { Transcription } from "./transcription.js";
@@ -10,7 +10,12 @@ describe("Transcription (sidecar)", () => {
   let root: string;
   let config: ManagedTranscribeConfig;
   let log: string[];
-  let release: () => void;
+  let release: (() => void) | undefined;
+  // Waits until the fake pip step is running, however slow the machine.
+  const releasePip = async (): Promise<void> => {
+    await vi.waitFor(() => expect(release).toBeDefined());
+    release?.();
+  };
   let failPip: boolean;
 
   const run: Runner = async (_program, args) => {
@@ -42,6 +47,7 @@ describe("Transcription (sidecar)", () => {
     };
     log = [];
     failPip = false;
+    release = undefined;
   });
 
   afterEach(async () => {
@@ -52,8 +58,7 @@ describe("Transcription (sidecar)", () => {
     const transcription = new Transcription(config, (line) => log.push(line), { run, script: "s" });
     await transcription.start();
     expect(await transcription.state()).toBe("installing");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    release();
+    await releasePip();
     await transcription.settled();
     expect(await transcription.state()).toBe("ready");
     expect(log).toContain("transcription: installing faster-whisper");
@@ -63,8 +68,7 @@ describe("Transcription (sidecar)", () => {
     failPip = true;
     const transcription = new Transcription(config, (line) => log.push(line), { run, script: "s" });
     await transcription.start();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    release();
+    await releasePip();
     await transcription.settled();
     expect(await transcription.state()).toMatch(
       /^failed: installing faster-whisper failed: no network/,
