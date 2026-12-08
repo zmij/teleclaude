@@ -97,6 +97,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     name: "test_bot",
     token: new Secret("1:fake"),
     ownerId: OWNER,
+    retentionMs: 7 * 24 * 60 * 60 * 1000,
   };
 
   async function attachedSession(id: string): Promise<SessionEvent[]> {

@@ -13,6 +13,7 @@ import { parse } from "yaml";
  *     api-key: "123:ABC…"   # token from BotFather
  *     owner-id: 123456789   # numeric Telegram user ID of the only accepted sender
  * default-bot: my_bot       # optional; needed only with several bots
+ * retention: 1w             # optional; how long messages are kept (also per bot)
  * projects:                 # optional; which bot a project (and its worktrees) uses
  *   ~/src/some-project: my_bot
  * ```
@@ -24,6 +25,30 @@ import { parse } from "yaml";
 export const BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 const TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Message retention when the config sets none. */
+export const DEFAULT_RETENTION_MS = 7 * DAY_MS;
+
+const DURATION_UNITS: Record<string, number> = {
+  h: 60 * 60 * 1000,
+  d: DAY_MS,
+  w: 7 * DAY_MS,
+  m: 30 * DAY_MS, // months, approximated as 30 days
+  y: 365 * DAY_MS,
+};
+
+/** Parses a duration such as `12h`, `1d`, `1w`, `2m` (months) or `1y` into milliseconds. */
+export function parseDuration(value: unknown, where = "duration"): number {
+  const match = typeof value === "string" ? /^\s*(\d+)\s*([hdwmy])\s*$/i.exec(value) : null;
+  const amount = Number(match?.[1]);
+  const unit = DURATION_UNITS[match?.[2]?.toLowerCase() ?? ""];
+  if (unit === undefined || !Number.isSafeInteger(amount) || amount <= 0) {
+    throw new ConfigError(`${where} must be a duration such as 12h, 1d, 1w, 2m (months) or 1y`);
+  }
+  return amount * unit;
+}
 
 export class ConfigError extends Error {
   override name = "ConfigError";
@@ -59,6 +84,8 @@ export interface BotConfig {
   name: string;
   token: Secret;
   ownerId: number;
+  /** How long received messages are kept, in milliseconds. */
+  retentionMs: number;
 }
 
 export interface Config {
@@ -106,7 +133,11 @@ export function parseConfig(text: string, source = "config"): Config {
     throw new ConfigError(`${source}: invalid YAML: ${(error as Error).message}`);
   }
   const root = expectMap(raw, source);
-  rejectUnknownKeys(root, ["telegram", "default-bot", "projects"], source);
+  rejectUnknownKeys(root, ["telegram", "default-bot", "projects", "retention"], source);
+  const defaultRetentionMs =
+    root.retention === undefined
+      ? DEFAULT_RETENTION_MS
+      : parseDuration(root.retention, `${source}: retention`);
 
   const telegram = expectMap(root.telegram, `${source}: telegram`);
   const bots = new Map<string, BotConfig>();
@@ -116,7 +147,7 @@ export function parseConfig(text: string, source = "config"): Config {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id"], where);
+    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention"], where);
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -125,7 +156,11 @@ export function parseConfig(text: string, source = "config"): Config {
     if (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0) {
       throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
     }
-    bots.set(name, { name, token: new Secret(token.trim()), ownerId });
+    const retentionMs =
+      bot.retention === undefined
+        ? defaultRetentionMs
+        : parseDuration(bot.retention, `${where}: retention`);
+    bots.set(name, { name, token: new Secret(token.trim()), ownerId, retentionMs });
   }
   if (bots.size === 0) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);

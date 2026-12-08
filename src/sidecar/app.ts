@@ -42,6 +42,9 @@ async function publishMenus(
   }
 }
 
+/** How often the sidecar deletes messages past their retention. */
+export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+
 export interface SidecarDeps {
   bot: BotConfig;
   telegram: TelegramPort;
@@ -144,6 +147,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   const startPolling = (): void => telegram.startPolling(handle, onEnd);
 
+  const prune = (): void => {
+    const removed = store.pruneBefore(Date.now() - bot.retentionMs);
+    if (removed > 0) {
+      log(`deleted ${removed} message(s) past the retention period`);
+    }
+  };
+  prune();
+  const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
+  pruneTimer.unref();
+
   const server = new SidecarServer({
     messenger: telegram,
     ownerChatId: bot.ownerId,
@@ -170,6 +183,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   return {
     server,
     async stop() {
+      clearInterval(pruneTimer);
       await telegram.stopPolling();
       await server.close();
     },
