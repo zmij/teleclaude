@@ -12,6 +12,11 @@ import type { EngineInterface, Register } from "claude-code";
  * hence the helper processes.
  */
 
+interface TelegramCommand {
+  name: string;
+  args: string;
+}
+
 interface Chat {
   id: number;
   type: string;
@@ -28,7 +33,14 @@ interface Sender {
 type SessionEvent =
   | { type: "attached" }
   | { type: "detached"; reason: string; by?: string }
-  | { type: "message"; text: string; chat: Chat; from: Sender }
+  | {
+      type: "message";
+      text: string;
+      chat: Chat;
+      from: Sender;
+      /** Set when the message is a Telegram bot command (not a Claude Code command). */
+      command?: TelegramCommand;
+    }
   | { type: "polling-stopped"; reason: string; message?: string }
   | { type: "polling-resumed" };
 
@@ -683,7 +695,14 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       const who =
         event.from.name ??
         (event.from.username ? `@${event.from.username}` : `user ${event.from.id}`);
-      void routeMessage($, { bot, text: event.text, chat: event.chat, from: event.from, who });
+      void routeMessage($, {
+        bot,
+        text: event.text,
+        chat: event.chat,
+        from: event.from,
+        who,
+        ...(event.command !== undefined && { command: event.command }),
+      });
     }
   }
 }
@@ -721,6 +740,7 @@ function toMainSession($: EngineInterface, message: IncomingMessage, note?: stri
     text: message.text,
     chat: message.chat,
     from: message.from,
+    ...(message.command !== undefined && { command: message.command }),
   };
   const text = formatMessage(message.bot, event, message.who);
   void $.prompt.submit({ text: note === undefined ? text : `${text}\n(teleclaude: ${note}.)` });
@@ -736,8 +756,12 @@ function formatMessage(
       ? "a private chat"
       : `the group "${event.chat.title ?? event.chat.id}"${event.chat.threadId !== undefined ? " (in a topic)" : ""}`;
   const ids = `bot ${bot}, chat_id ${event.chat.id}${event.chat.threadId !== undefined ? `, thread_id ${event.chat.threadId}` : ""}`;
+  const what =
+    event.command === undefined
+      ? "Telegram message"
+      : `Telegram bot command /${event.command.name} (a command of the Telegram bot, not a Claude Code command; handle it as the bot's instructions describe, or say it is not supported)`;
   return (
-    `Telegram message to @${bot} from ${who} in ${where}:\n\n${event.text}\n\n` +
+    `${what} to @${bot} from ${who} in ${where}:\n\n${event.text}\n\n` +
     `(Reply with the ${TOOL_NAME} tool; it answers this chat through this bot by default. ${ids}.)`
   );
 }
@@ -849,6 +873,8 @@ interface IncomingMessage {
   from: { id: number; name?: string; username?: string };
   /** A display name for the sender. */
   who: string;
+  /** Set when the message is a Telegram bot command. */
+  command?: TelegramCommand;
 }
 
 /**
@@ -1139,7 +1165,10 @@ async function triage(
   const result = await $.model.complete({
     model: delegation.model,
     system: triageSystem(delegation.instructions, delegation.mode === "triage"),
-    prompt: `Message from ${message.who}:\n${message.text}`,
+    prompt:
+      message.command === undefined
+        ? `Message from ${message.who}:\n${message.text}`
+        : `Telegram bot command /${message.command.name} from ${message.who} (routine only if the instructions describe how to handle it):\n${message.text}`,
     maxTokens: 400,
   });
   if (!result.isAnswered) {
@@ -1171,5 +1200,9 @@ function forAgent(message: IncomingMessage): string {
       ? "a private chat"
       : `the group "${message.chat.title ?? message.chat.id}"`;
   const ids = `chat_id ${message.chat.id}${message.chat.threadId !== undefined ? `, thread_id ${message.chat.threadId}` : ""}`;
-  return `Telegram message from ${message.who} in ${where} (${ids}):\n\n${message.text}`;
+  const what =
+    message.command === undefined
+      ? "Telegram message"
+      : `Telegram bot command /${message.command.name} (not a Claude Code command; handle it as your instructions describe, otherwise pass it on)`;
+  return `${what} from ${message.who} in ${where} (${ids}):\n\n${message.text}`;
 }

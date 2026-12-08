@@ -22428,6 +22428,9 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
+var RESERVED_COMMANDS = ["status", "allow", "revoke", "users", "info"];
+var DEFAULT_START_DESCRIPTION = "Start talking to the bot";
 var DELEGATE_MODES = ["off", "triage", "agent", "agent+triage"];
 var DEFAULT_DELEGATE_MODEL = "haiku";
 function defaultConfigPath(env = process.env) {
@@ -22473,7 +22476,7 @@ function parseConfig(text, source = "config") {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate"], where);
+    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate", "commands"], where);
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -22484,12 +22487,14 @@ function parseConfig(text, source = "config") {
     }
     const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
     const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
+    const commands = parseCommands(bot.commands, `${where}.commands`);
     bots.set(name, {
       name,
       token: new Secret(token.trim()),
       ownerId,
       retentionMs,
-      ...delegate !== void 0 && { delegate }
+      ...delegate !== void 0 && { delegate },
+      commands
     });
   }
   if (bots.size === 0) {
@@ -22512,6 +22517,38 @@ function parseConfig(text, source = "config") {
     ...typeof defaultBot === "string" && { defaultBot },
     projects
   };
+}
+function parseCommands(value, where) {
+  const commands = /* @__PURE__ */ new Map();
+  const entries = value === void 0 ? {} : expectMap(value, where);
+  for (const [name, spec] of Object.entries(entries)) {
+    const at = `${where}.${name}`;
+    if (!COMMAND_NAME.test(name)) {
+      throw new ConfigError(
+        `${at}: command names may contain only lowercase letters, digits and _ (up to 32)`
+      );
+    }
+    if (RESERVED_COMMANDS.includes(name)) {
+      throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
+    }
+    const map = spec === null ? {} : expectMap(spec, at);
+    rejectUnknownKeys(map, ["description", "response"], at);
+    const description = map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : void 0);
+    if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
+      throw new ConfigError(`${at}.description must be a text of up to 256 characters`);
+    }
+    if (map.response !== void 0 && (typeof map.response !== "string" || map.response.trim() === "")) {
+      throw new ConfigError(`${at}.response must be a non-empty text`);
+    }
+    commands.set(name, {
+      description: description.trim(),
+      ...typeof map.response === "string" && { response: map.response }
+    });
+  }
+  if (!commands.has("start")) {
+    commands.set("start", { description: DEFAULT_START_DESCRIPTION });
+  }
+  return commands;
 }
 function parseDelegate(value, where) {
   const map = expectMap(value, where);
@@ -22635,7 +22672,7 @@ var BOT_COMMANDS = {
   info: { description: "Show the bot's settings and its rights in groups", ownerOnly: true }
 };
 var REFUSAL = "Sorry, this is a private bot; you are not on its list of allowed users.";
-function route(message, bot, access) {
+function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
   const { chat, from } = message;
   if (from === void 0 || chat.type === "channel") {
     return { action: "ignore", reason: "unsupported-chat" };
@@ -22644,6 +22681,23 @@ function route(message, bot, access) {
     return { action: "ignore", reason: "from-bot" };
   }
   const text = message.text ?? message.caption;
+  const candidate = addressedCommand(message, bot);
+  const addressed = candidate !== void 0 && (chat.type === "private" || candidate.explicit || Object.hasOwn(BOT_COMMANDS, candidate.name) || responses.has(candidate.name)) ? candidate : void 0;
+  if (addressed !== void 0 && !Object.hasOwn(BOT_COMMANDS, addressed.name)) {
+    const allowedHere = from.id === access.ownerId || (chat.type === "private" ? access.dmUsers.has(from.id) : access.groupUsers.has(from.id));
+    if (!allowedHere) {
+      return chat.type === "private" ? { action: "refuse" } : { action: "ignore", reason: "not-allowed" };
+    }
+    const response = responses.get(addressed.name)?.response;
+    if (response !== void 0) {
+      return { action: "respond", text: response };
+    }
+    return {
+      action: "forward",
+      text: message.text ?? `/${addressed.name}`,
+      command: { name: addressed.name, args: addressed.args }
+    };
+  }
   const command = botCommand(message, bot);
   if (command !== void 0) {
     const allowed = from.id === access.ownerId || access.dmUsers.has(from.id) || access.groupUsers.has(from.id);
@@ -22667,6 +22721,13 @@ function route(message, bot, access) {
   return text ? { action: "forward", text } : { action: "ignore", reason: "no-text" };
 }
 function botCommand(message, bot) {
+  const command = addressedCommand(message, bot);
+  if (command === void 0 || !Object.hasOwn(BOT_COMMANDS, command.name)) {
+    return void 0;
+  }
+  return { name: command.name, args: command.args };
+}
+function addressedCommand(message, bot) {
   const text = message.text;
   const first = message.entities?.find((entity) => entity.offset === 0);
   if (text === void 0 || first?.type !== "bot_command") {
@@ -22676,10 +22737,7 @@ function botCommand(message, bot) {
   if (target !== void 0 && target !== bot.username.toLowerCase()) {
     return void 0;
   }
-  if (!Object.hasOwn(BOT_COMMANDS, name)) {
-    return void 0;
-  }
-  return { name, args: text.slice(first.length).trim() };
+  return { name, args: text.slice(first.length).trim(), explicit: target !== void 0 };
 }
 function mentionsBot(message, bot) {
   const text = message.text ?? message.caption ?? "";
@@ -23398,14 +23456,16 @@ var SidecarServer = class {
 function threadOf(message) {
   return message.is_topic_message ? message.message_thread_id : void 0;
 }
-async function publishMenus(telegram, ownerId, log2) {
+async function publishMenus(telegram, bot, log2) {
+  const configured = [...bot.commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0).map(([command, { description }]) => ({ command, description }));
   const entries = Object.entries(BOT_COMMANDS);
   const toMenu = (list) => list.map(([command, { description }]) => ({ command, description }));
-  const shared = toMenu(entries.filter(([, spec]) => !spec.ownerOnly));
+  const shared = [...configured, ...toMenu(entries.filter(([, spec]) => !spec.ownerOnly))];
+  const owners = [...configured, ...toMenu(entries)];
   const menus = [
     { commands: shared, scope: { type: "all_private_chats" } },
     { commands: shared, scope: { type: "all_group_chats" } },
-    { commands: toMenu(entries), scope: { type: "chat", chat_id: ownerId } }
+    { commands: owners, scope: { type: "chat", chat_id: bot.ownerId } }
   ];
   for (const { commands, scope } of menus) {
     try {
@@ -23425,7 +23485,7 @@ async function startSidecar(deps) {
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
     }
-    const decision = route(message, identity, store.access(bot.ownerId));
+    const decision = route(message, identity, store.access(bot.ownerId), bot.commands);
     store.record(message, decision);
     if (decision.action === "ignore" && message.chat.type !== "private") {
       const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
@@ -23444,6 +23504,10 @@ async function startSidecar(deps) {
         describe: describe2
       });
       await telegram.send(message.chat.id, reply, threadOf(message));
+      return;
+    }
+    if (decision.action === "respond") {
+      await telegram.send(message.chat.id, decision.text, threadOf(message));
       return;
     }
     if (decision.action === "refuse") {
@@ -23469,7 +23533,8 @@ async function startSidecar(deps) {
         id: from?.id ?? 0,
         ...name !== void 0 && { name },
         ...from?.username !== void 0 && { username: from.username }
-      }
+      },
+      ...decision.command !== void 0 && { command: decision.command }
     });
   };
   const onEnd = (end) => {
@@ -23545,7 +23610,7 @@ async function startSidecar(deps) {
     log: log2
   });
   await server.listen(deps.socketPath);
-  await publishMenus(telegram, bot.ownerId, log2);
+  await publishMenus(telegram, bot, log2);
   startPolling();
   return {
     server,

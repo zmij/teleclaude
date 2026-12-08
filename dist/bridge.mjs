@@ -7609,6 +7609,9 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
+var RESERVED_COMMANDS = ["status", "allow", "revoke", "users", "info"];
+var DEFAULT_START_DESCRIPTION = "Start talking to the bot";
 var DELEGATE_MODES = ["off", "triage", "agent", "agent+triage"];
 var DEFAULT_DELEGATE_MODEL = "haiku";
 function defaultConfigPath(env = process.env) {
@@ -7654,7 +7657,7 @@ function parseConfig(text, source = "config") {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate"], where);
+    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate", "commands"], where);
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -7665,12 +7668,14 @@ function parseConfig(text, source = "config") {
     }
     const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
     const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
+    const commands = parseCommands(bot.commands, `${where}.commands`);
     bots.set(name, {
       name,
       token: new Secret(token.trim()),
       ownerId,
       retentionMs,
-      ...delegate !== void 0 && { delegate }
+      ...delegate !== void 0 && { delegate },
+      commands
     });
   }
   if (bots.size === 0) {
@@ -7728,6 +7733,38 @@ function resolveBot(config, options = {}) {
   throw new ConfigError(
     `several bots are configured (${botList(config)}); set default-bot, map this project under projects, or set TELECLAUDE_BOT`
   );
+}
+function parseCommands(value, where) {
+  const commands = /* @__PURE__ */ new Map();
+  const entries = value === void 0 ? {} : expectMap(value, where);
+  for (const [name, spec] of Object.entries(entries)) {
+    const at = `${where}.${name}`;
+    if (!COMMAND_NAME.test(name)) {
+      throw new ConfigError(
+        `${at}: command names may contain only lowercase letters, digits and _ (up to 32)`
+      );
+    }
+    if (RESERVED_COMMANDS.includes(name)) {
+      throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
+    }
+    const map = spec === null ? {} : expectMap(spec, at);
+    rejectUnknownKeys(map, ["description", "response"], at);
+    const description = map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : void 0);
+    if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
+      throw new ConfigError(`${at}.description must be a text of up to 256 characters`);
+    }
+    if (map.response !== void 0 && (typeof map.response !== "string" || map.response.trim() === "")) {
+      throw new ConfigError(`${at}.response must be a non-empty text`);
+    }
+    commands.set(name, {
+      description: description.trim(),
+      ...typeof map.response === "string" && { response: map.response }
+    });
+  }
+  if (!commands.has("start")) {
+    commands.set("start", { description: DEFAULT_START_DESCRIPTION });
+  }
+  return commands;
 }
 function parseDelegate(value, where) {
   const map = expectMap(value, where);
