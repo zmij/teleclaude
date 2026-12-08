@@ -138,9 +138,14 @@ yours alone. Escalations arrive as messages from the agent, quoting the original
 ## When something is wrong
 
 - "No sidecar is running" or a send fails: the session may be detached (after a plugin reload, a
-  disconnect or a take-over; a sidecar restart re-attaches by itself). Ask the person to run
-  `/teleclaude connect`, or `/teleclaude restart` when the sidecar itself misbehaves or teleclaude
-  was just updated.
+  disconnect or a take-over; a sidecar restart re-attaches by itself). Reconnect with the
+  `connect` tool when the person asked for this bot (or the project is set up for it), or ask
+  them to run `/teleclaude connect`. `restart` (the tool or `/teleclaude restart`) is for a
+  sidecar that misbehaves or after teleclaude was updated; only when the person asks.
+- The person may ask in plain words ("connect to the bot", "disconnect", "restart it", "status"):
+  the `connect`, `disconnect`, `restart` and `status` tools do what the `/teleclaude` subcommands
+  do. In remote-control sessions the app may not list `/teleclaude` at all, so the tools are the
+  way to connect there.
 - "Polling stopped": another program polls the same bot. `/teleclaude resume` takes it back once
   the other program has stopped.
 - `/teleclaude status` shows the bot, polling, the attached session and transcription.
