@@ -20,6 +20,7 @@
 //   node ctl.mjs polls --session <id> [--bot <name>] [--open]
 //   node ctl.mjs contacts --session <id> [--bot <name>] [--kind users|groups|all] [--limit N]
 //   node ctl.mjs download --session <id> [--bot <name>] [--chat <id>] --message <id> --dir <absolute dir>
+//   node ctl.mjs transcribe --session <id> [--bot <name>] [--chat <id>] --message <id> [--retry]
 //   node ctl.mjs send-media --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
 //       < {"files":[{"path":"/abs/file.png","kind":"photo"}],"caption":"…","silent":false,"spoiler":false}
 //   node ctl.mjs transcription status|install|uninstall [--bot <name>]   (no sidecar needed)
@@ -61,6 +62,7 @@ const { values, positionals } = parseArgs({
     kind: { type: "string" },
     limit: { type: "string" },
     message: { type: "string" },
+    retry: { type: "boolean" },
     dir: { type: "string" },
     emoji: { type: "string" },
     "custom-emoji": { type: "string" },
@@ -158,6 +160,20 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         messageId,
         dir: values.dir,
         ...(chatId !== undefined && { chatId }),
+      };
+    }
+    case "transcribe": {
+      const messageId = integer("message", values.message);
+      if (messageId === undefined) {
+        throw new Error("--message is required");
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "transcribe",
+        sessionId,
+        messageId,
+        ...(chatId !== undefined && { chatId }),
+        ...(values.retry === true && { retry: true }),
       };
     }
     case "send-media": {
@@ -271,7 +287,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, download, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
       );
   }
 }

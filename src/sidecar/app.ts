@@ -1,4 +1,5 @@
 import type { BotConfig, CommandConfig } from "../shared/config.js";
+import type { TranscribeRequest, TranscribeResult } from "../shared/protocol.js";
 import {
   type InfoResult,
   MAX_HISTORY_MESSAGES,
@@ -7,13 +8,14 @@ import {
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
-import { mediaOf, toDescription } from "./media.js";
+import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { PollManager } from "./polls.js";
 import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./routing.js";
 import { type HistoryLookup, SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
 import type { MenuCommand, PollingEnd, ReactionUpdate, TelegramPort } from "./telegram.js";
+import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 
@@ -120,6 +122,9 @@ export interface SidecarDeps {
   transcriptionInstall?: InstallDeps;
   /** How long after-instruction history waits for forwards (tests shorten it). */
   forwardBurst?: Partial<ForwardBurst>;
+  /** Runs the transcriber, and the command it runs (tests fake both). */
+  transcribeRun?: CommandRunner;
+  transcribeCommand?: readonly string[];
 }
 
 export interface Sidecar {
@@ -155,6 +160,101 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     ...(deps.typingTimeoutMs !== undefined && { timeoutMs: deps.typingTimeoutMs }),
     log,
   });
+
+  // "recording a voice message…" while a note is being transcribed.
+  const recording = new TypingIndicator(
+    (chatId, threadId, action) => telegram.sendTyping(chatId, threadId, action),
+    { log },
+  );
+  const transcriber = new Transcriber({
+    config: bot.transcribe,
+    state: () => transcription.state(),
+    download: (fileId, destination) => telegram.downloadFile(fileId, destination),
+    ...(deps.transcribeRun !== undefined && { run: deps.transcribeRun }),
+    ...(deps.transcribeCommand !== undefined && { command: deps.transcribeCommand }),
+    log,
+  });
+
+  /**
+   * The text of a stored voice or video note: the stored transcript when there
+   * is one (a failed attempt is retried only when asked), else a new run,
+   * with "recording…" shown in the chat meanwhile. Failed runs are stored too.
+   */
+  const transcribeNote = async (
+    chatId: number,
+    messageId: number,
+    retry: boolean,
+    threadId: number | undefined = store.threadOf(chatId, messageId),
+  ): Promise<TranscribeResult> => {
+    const media = store.mediaFor(chatId, messageId);
+    if (media === undefined) {
+      throw new TranscribeError(`message ${messageId} in chat ${chatId} has no stored media`);
+    }
+    const result = (text: string, stored: boolean): TranscribeResult => ({
+      chatId,
+      messageId,
+      kind: media.kind === "video_note" ? "video_note" : "voice",
+      ...(media.duration !== undefined && { duration: media.duration }),
+      text,
+      stored,
+    });
+    if (media.transcript?.ok === true) {
+      return result(media.transcript.text, true);
+    }
+    if (media.transcript?.ok === false && !retry) {
+      throw new TranscribeError(
+        `transcribing it failed before (${media.transcript.error}); ask again with retry to try once more`,
+      );
+    }
+    recording.start(
+      chatId,
+      threadId,
+      media.kind === "video_note" ? "record_video_note" : "record_voice",
+    );
+    try {
+      const text = await transcriber.transcribe(media);
+      store.saveTranscript(chatId, messageId, { ok: true, text });
+      return result(text, false);
+    } catch (error) {
+      if (error instanceof TranscribeError && error.ran) {
+        store.saveTranscript(chatId, messageId, { ok: false, error: error.message });
+      }
+      throw error;
+    } finally {
+      recording.stop(chatId, threadId);
+    }
+  };
+
+  /**
+   * A delivered voice note within the `auto` limit is transcribed before it
+   * goes to the session. Returns its media as the session should see it (with
+   * the transcript, or the failure).
+   */
+  const autoTranscribe = async (
+    chatId: number,
+    messageId: number,
+    threadId: number | undefined,
+    media: MediaInfo,
+  ): Promise<MediaInfo> => {
+    const auto = bot.transcribe?.autoMaxMs;
+    if (auto === undefined || !transcriber.accepts(media, auto)) {
+      return media;
+    }
+    try {
+      await transcribeNote(chatId, messageId, false, threadId);
+    } catch (error) {
+      log(`transcribing a delivered note failed: ${(error as Error).message}`);
+    }
+    return store.mediaFor(chatId, messageId) ?? media;
+  };
+
+  /** What the session sees of a delivered message's media, with whether it can be transcribed. */
+  const describeDelivered = (media: MediaInfo) => {
+    const summary = toDescription(media);
+    return media.transcript === undefined && transcriber.accepts(media)
+      ? { ...summary, transcribable: true }
+      : summary;
+  };
 
   /** Who sends on behalf of the attached session, for the audit trail. */
   const sessionBy = (): string => `session ${server.attachedLabel ?? "(unknown)"}`;
@@ -305,7 +405,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const threadId = threadOf(message);
     const unread = store.unreadCount(chat.id, threadId);
     const replyTo = message.reply_to_message?.message_id;
-    const media = mediaOf(message);
+    const received = mediaOf(message);
+    const media =
+      received === undefined
+        ? undefined
+        : await autoTranscribe(chat.id, message.message_id, threadId, received);
     const delivered = await server.deliverMessage({
       text: decision.text,
       chat: {
@@ -323,7 +427,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       ...(unread > 0 && { unread }),
       ...(replyTo !== undefined && { replyTo }),
       messageId: message.message_id,
-      ...(media !== undefined && { media: toDescription(media) }),
+      ...(media !== undefined && { media: describeDelivered(media) }),
     });
     if (delivered) {
       typing.start(chat.id, threadId);
@@ -554,6 +658,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
     history: readHistory,
     historyCount: (query) => store.historyCount(query),
+    transcribe: (request: TranscribeRequest & { chatId: number }) =>
+      transcribeNote(request.chatId, request.messageId, request.retry === true),
     media: {
       download: (request) => downloadMedia(store, telegram, request),
       send: async (request) => {
@@ -597,6 +703,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     async stop() {
       clearInterval(pruneTimer);
       typing.stopAll();
+      recording.stopAll();
       polls.stopAll();
       await menus;
       await telegram.stopPolling();

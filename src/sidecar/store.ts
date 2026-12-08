@@ -34,7 +34,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 /** Schema 4: the media table. */
 const MEDIA_SCHEMA = `
@@ -162,7 +162,8 @@ export interface HistoryPage {
 }
 
 const MEDIA_COLUMNS =
-  "kind, file_id, file_unique_id, mime, size, file_name, width, height, duration, emoji";
+  "kind, file_id, file_unique_id, mime, size, file_name, width, height, duration, emoji, " +
+  "transcript, transcript_status";
 
 interface MediaRow {
   kind: string | null;
@@ -175,6 +176,8 @@ interface MediaRow {
   height: number | null;
   duration: number | null;
   emoji: string | null;
+  transcript: string | null;
+  transcript_status: string | null;
 }
 
 function toMediaInfo(row: MediaRow): MediaInfo {
@@ -189,6 +192,10 @@ function toMediaInfo(row: MediaRow): MediaInfo {
     ...(row.height !== null && { height: row.height }),
     ...(row.duration !== null && { duration: row.duration }),
     ...(row.emoji !== null && { emoji: row.emoji }),
+    ...(row.transcript_status === "ok" && { transcript: { ok: true, text: row.transcript ?? "" } }),
+    ...(row.transcript_status === "failed" && {
+      transcript: { ok: false, error: row.transcript ?? "unknown error" },
+    }),
   };
 }
 
@@ -362,6 +369,16 @@ export class MessageStore {
     }
     db.exec(REACTIONS_SCHEMA);
     db.exec(CUSTOM_EMOJI_SCHEMA); // 6 → 7: custom emoji descriptions
+    const mediaColumns = db.prepare("PRAGMA table_info(media)").all() as { name: string }[];
+    if (!mediaColumns.some((column) => column.name === "transcript_status")) {
+      // 7 → 8: transcripts of voice and video notes, kept so a note is
+      // transcribed once. transcript holds the text, or the error when failed.
+      db.exec(`
+        ALTER TABLE media ADD COLUMN transcript TEXT;
+        ALTER TABLE media ADD COLUMN transcript_status TEXT;
+        ALTER TABLE media ADD COLUMN transcribed_at INTEGER;
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -415,6 +432,41 @@ export class MessageStore {
       )
       .get(chatId, messageId) as MediaRow | undefined;
     return row === undefined || row.kind === null ? undefined : toMediaInfo(row);
+  }
+
+  /** The thread a stored message was in, if any. */
+  threadOf(chatId: number, messageId: number): number | undefined {
+    const row = this.#db
+      .prepare(
+        "SELECT thread_id FROM messages WHERE chat_id = ? AND message_id = ? ORDER BY id DESC LIMIT 1",
+      )
+      .get(chatId, messageId) as { thread_id: number | null } | undefined;
+    return row?.thread_id ?? undefined;
+  }
+
+  /**
+   * Stores a transcript (or the error of a failed attempt) on a stored
+   * message's media; returns whether there was such media to store it on.
+   */
+  saveTranscript(
+    chatId: number,
+    messageId: number,
+    result: { ok: true; text: string } | { ok: false; error: string },
+    at = Date.now(),
+  ): boolean {
+    const changed = this.#db
+      .prepare(
+        `UPDATE media SET transcript = ?, transcript_status = ?, transcribed_at = ?
+         WHERE message_row IN (SELECT id FROM messages WHERE chat_id = ? AND message_id = ?)`,
+      )
+      .run(
+        result.ok ? result.text : result.error,
+        result.ok ? "ok" : "failed",
+        at,
+        chatId,
+        messageId,
+      );
+    return Number(changed.changes) > 0;
   }
 
   /**

@@ -16,6 +16,7 @@ import { type CustomEmojiInfo, customEmojiIdOf, type TgReactionType } from "../s
 import { MAX_DOWNLOAD_BYTES, type SendKind } from "./media.js";
 import type { BotIdentity, TgMessage } from "./routing.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "./tg-poll.js";
+import type { ChatAction } from "./typing.js";
 
 /** Telegram's limit for one text message, in UTF-16 code units. */
 export const MAX_MESSAGE_LENGTH = 4096;
@@ -99,8 +100,8 @@ export interface TelegramPort {
   react(chatId: number, messageId: number, reaction: string | undefined): Promise<void>;
   /** What custom emoji are: the plain emoji each stands for, its set and format. */
   describeCustomEmoji(ids: readonly string[]): Promise<CustomEmojiInfo[]>;
-  /** Shows "typing…" in a chat for a few seconds. */
-  sendTyping(chatId: number, threadId?: number): Promise<void>;
+  /** Shows "typing…" (or another chat action) in a chat for a few seconds. */
+  sendTyping(chatId: number, threadId?: number, action?: ChatAction): Promise<void>;
   /** Sends a poll; returns its message id and the poll as Telegram created it. */
   sendPoll(args: SendPollArgs): Promise<{ messageId: number; poll: TgPoll }>;
   /** Closes a poll the bot sent; returns its final state. */
@@ -295,18 +296,22 @@ export class Telegram implements TelegramPort {
     return result;
   }
 
-  async sendTyping(chatId: number, threadId?: number): Promise<void> {
+  async sendTyping(
+    chatId: number,
+    threadId?: number,
+    action: ChatAction = "typing",
+  ): Promise<void> {
     try {
       await this.#api.sendChatAction(
         chatId,
-        "typing",
+        action,
         threadId === undefined ? {} : { message_thread_id: threadId },
       );
     } catch (error) {
       if (threadId === undefined || !isMissingThread(error)) {
         throw error;
       }
-      await this.#api.sendChatAction(chatId, "typing");
+      await this.#api.sendChatAction(chatId, action);
     }
   }
 

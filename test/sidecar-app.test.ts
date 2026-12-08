@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SidecarConnection } from "../src/shared/client.js";
-import { type BotConfig, Secret } from "../src/shared/config.js";
+import { type BotConfig, Secret, type TranscribeConfig } from "../src/shared/config.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import type { CustomEmojiInfo } from "../src/shared/reactions.js";
 import { type Sidecar, startSidecar } from "../src/sidecar/app.js";
@@ -18,6 +18,7 @@ import type {
   TelegramPort,
 } from "../src/sidecar/telegram.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "../src/sidecar/tg-poll.js";
+import type { CommandResult } from "../src/sidecar/transcriber.js";
 
 const OWNER = 1001;
 const FRIEND = 1002;
@@ -29,6 +30,8 @@ const GROUP = -100777;
 class FakeTelegram implements TelegramPort {
   readonly sent: { chatId: number; text: string; threadId?: number }[] = [];
   readonly typing: { chatId: number; threadId?: number }[] = [];
+  /** Chat actions other than "typing" (recording while transcribing). */
+  readonly actions: { chatId: number; action: string }[] = [];
   readonly reactions: { chatId: number; messageId: number; emoji: string | undefined }[] = [];
   #nextSent = 7000;
   failReactions = false;
@@ -89,7 +92,11 @@ class FakeTelegram implements TelegramPort {
     });
   }
 
-  async sendTyping(chatId: number, threadId?: number) {
+  async sendTyping(chatId: number, threadId?: number, action = "typing") {
+    if (action !== "typing") {
+      this.actions.push({ chatId, action });
+      return;
+    }
     this.typing.push({ chatId, ...(threadId !== undefined && { threadId }) });
   }
 
@@ -310,6 +317,228 @@ describe("sidecar with Telegram, store and sessions", () => {
     await sidecar.stop();
     store.close();
     await rm(dir, { recursive: true, force: true });
+  });
+
+  describe("transcription", () => {
+    let runs: { program: string; args: readonly string[]; input: string; existed: boolean }[];
+    let answer: (input: string) => CommandResult;
+    const ok = (text: string) => (): CommandResult => ({
+      code: 0,
+      stdout: `${text}\n`,
+      stderr: "",
+      timedOut: false,
+    });
+
+    async function restartWith(transcribe: Partial<TranscribeConfig> = {}) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: {
+          ...bot,
+          transcribe: {
+            kind: "command",
+            command: ["fake-whisper", "--quiet", "{input}"],
+            videoNotes: false,
+            maxDurationMs: 10 * 60 * 1000,
+            timeoutMs: 60_000,
+            ...transcribe,
+          } as TranscribeConfig,
+        },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
+        transcribeRun: async (program, args) => {
+          const input = args[args.length - 1] ?? "";
+          const existed = await readFile(input).then(
+            () => true,
+            () => false,
+          );
+          runs.push({ program, args, input, existed });
+          return answer(input);
+        },
+        onIdle: () => {},
+        log: () => {},
+      });
+      await sidecar.transcription.start();
+    }
+
+    const voice = (from: number, duration: number, extra: Partial<TgMessage> = {}): TgMessage => ({
+      message_id: nextId++,
+      date: 1_700_000_000,
+      chat: { id: from, type: "private" },
+      from: { id: from, first_name: `user${from}` },
+      voice: {
+        file_id: `voice-${duration}`,
+        file_unique_id: `u-${duration}`,
+        duration,
+        file_size: 9000,
+      },
+      ...extra,
+    });
+
+    beforeEach(() => {
+      runs = [];
+      answer = ok("hello from the voice note");
+    });
+
+    it("transcribes a voice message on request, once, showing 'recording' meanwhile", async () => {
+      await restartWith();
+      const events = await attachedSession("a");
+      const note = voice(OWNER, 12);
+      await telegram.receive(note);
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message" }));
+      expect(events.at(-1)).toMatchObject({
+        media: { kind: "voice", transcribable: true, description: "[voice message 0:12, 9 KB]" },
+      });
+      expect(runs).toEqual([]);
+
+      const first = await request({
+        type: "transcribe",
+        sessionId: "a",
+        messageId: note.message_id,
+      });
+      expect(first.transcript).toEqual({
+        chatId: OWNER,
+        messageId: note.message_id,
+        kind: "voice",
+        duration: 12,
+        text: "hello from the voice note",
+        stored: false,
+      });
+      expect(runs).toHaveLength(1);
+      expect(runs[0]?.program).toBe("fake-whisper");
+      expect(runs[0]?.args[0]).toBe("--quiet");
+      expect(runs[0]?.existed).toBe(true);
+      // The temporary copy is gone once the transcriber is done.
+      await expect(readFile(runs[0]?.input ?? "")).rejects.toThrow();
+      expect(telegram.actions).toContainEqual({ chatId: OWNER, action: "record_voice" });
+
+      const again = await request({
+        type: "transcribe",
+        sessionId: "a",
+        messageId: note.message_id,
+      });
+      expect(again.transcript).toMatchObject({ text: "hello from the voice note", stored: true });
+      expect(runs).toHaveLength(1);
+
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        range: { kind: "list", ids: [note.message_id] },
+      });
+      expect(history.history?.messages[0]?.media?.description).toBe(
+        "[voice message 0:12, transcribed] hello from the voice note",
+      );
+    });
+
+    it("stores a failure, and retries only when asked", async () => {
+      await restartWith();
+      await attachedSession("a");
+      const note = voice(OWNER, 5);
+      await telegram.receive(note);
+      answer = () => ({ code: 1, stdout: "", stderr: "loading\nmodel not found", timedOut: false });
+      await expect(
+        request({ type: "transcribe", sessionId: "a", messageId: note.message_id }),
+      ).rejects.toThrow(/transcriber failed \(exit 1\): model not found/);
+      expect(store.mediaFor(OWNER, note.message_id)?.transcript).toMatchObject({ ok: false });
+
+      answer = ok("second time lucky");
+      await expect(
+        request({ type: "transcribe", sessionId: "a", messageId: note.message_id }),
+      ).rejects.toThrow(/failed before.*retry/);
+      expect(runs).toHaveLength(1);
+      const retried = await request({
+        type: "transcribe",
+        sessionId: "a",
+        messageId: note.message_id,
+        retry: true,
+      });
+      expect(retried.transcript?.text).toBe("second time lucky");
+    });
+
+    it("transcribes delivered voice messages within the auto limit, never forwards", async () => {
+      await restartWith({ autoMaxMs: 60_000 });
+      const events = await attachedSession("a");
+      await telegram.receive(voice(OWNER, 12));
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message" }));
+      expect(events.at(-1)).toMatchObject({
+        media: {
+          description: "[voice message 0:12, transcribed] hello from the voice note",
+          transcription: "ok",
+        },
+      });
+      expect(telegram.actions).toEqual([{ chatId: OWNER, action: "record_voice" }]);
+
+      // Too long for auto: delivered untranscribed, still transcribable on request.
+      await telegram.receive(voice(OWNER, 120));
+      await vi.waitFor(() => expect(events.filter((e) => e.type === "message")).toHaveLength(2));
+      expect(events.at(-1)).toMatchObject({ media: { transcribable: true } });
+
+      // A forwarded voice message is collected, not transcribed.
+      await telegram.receive(
+        voice(OWNER, 8, { forward_origin: { type: "hidden_user", sender_user_name: "Elena" } }),
+      );
+      await vi.waitFor(() => expect(telegram.reactions.at(-1)?.emoji).toBe("👀"));
+      expect(runs).toHaveLength(1);
+    });
+
+    it("delivers with a failure marker when auto transcription fails", async () => {
+      await restartWith({ autoMaxMs: 60_000 });
+      const events = await attachedSession("a");
+      answer = () => ({ code: 0, stdout: "", stderr: "", timedOut: true });
+      await telegram.receive(voice(OWNER, 12));
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message" }));
+      expect(events.at(-1)).toMatchObject({
+        media: {
+          description: "[voice message 0:12, transcription failed]",
+          transcription: "failed",
+        },
+      });
+    });
+
+    it("transcribes video notes only when allowed, and refuses notes over the limit", async () => {
+      await restartWith({ maxDurationMs: 30_000 });
+      await attachedSession("a");
+      const round: TgMessage = {
+        message_id: nextId++,
+        date: 1_700_000_000,
+        chat: { id: OWNER, type: "private" },
+        from: { id: OWNER, first_name: "owner" },
+        video_note: { file_id: "vn", file_unique_id: "vnu", duration: 9, length: 240 },
+      };
+      await telegram.receive(round);
+      await expect(
+        request({ type: "transcribe", sessionId: "a", messageId: round.message_id }),
+      ).rejects.toThrow(/video notes are not transcribed/);
+
+      const long = voice(OWNER, 45);
+      await telegram.receive(long);
+      await expect(
+        request({ type: "transcribe", sessionId: "a", messageId: long.message_id }),
+      ).rejects.toThrow(/over 30 s are not transcribed/);
+      expect(telegram.downloads).toEqual([]);
+
+      await restartWith({ videoNotes: true });
+      await attachedSession("b");
+      const text = await request({
+        type: "transcribe",
+        sessionId: "b",
+        messageId: round.message_id,
+      });
+      expect(text.transcript).toMatchObject({ kind: "video_note", stored: false });
+      expect(runs[0]?.input).toMatch(/\.mp4$/);
+      expect(telegram.actions).toContainEqual({ chatId: OWNER, action: "record_video_note" });
+    });
+
+    it("says when transcription is not set up", async () => {
+      await attachedSession("a");
+      const note = voice(OWNER, 5);
+      await telegram.receive(note);
+      await expect(
+        request({ type: "transcribe", sessionId: "a", messageId: note.message_id }),
+      ).rejects.toThrow(/not set up/);
+    });
   });
 
   it("starts polling and publishes command menus by target", () => {

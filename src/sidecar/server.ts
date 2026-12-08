@@ -22,6 +22,8 @@ import {
   type SendMediaRequest,
   type ServerMessage,
   type SessionEvent,
+  type TranscribeRequest,
+  type TranscribeResult,
 } from "../shared/protocol.js";
 import { customReaction } from "../shared/reactions.js";
 import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
@@ -92,6 +94,8 @@ export interface SidecarServerOptions {
     download(request: DownloadRequest & { chatId: number }): Promise<DownloadResult>;
     send(request: SendMediaRequest & { chatId: number }): Promise<number[]>;
   };
+  /** Transcribes a stored voice note (or video note), or returns its stored transcript. */
+  transcribe?: (request: TranscribeRequest & { chatId: number }) => Promise<TranscribeResult>;
   /** Sends, closes and reports polls. */
   polls?: {
     create(spec: PollSpec, chatId: number): Promise<PollState>;
@@ -495,6 +499,34 @@ export class SidecarServer {
           });
         } catch (error) {
           this.#respond(connection, id, "contacts-failed", error as Error);
+        }
+        return;
+      }
+      case "transcribe": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot",
+          );
+          return;
+        }
+        const transcribe = this.#options.transcribe;
+        if (transcribe === undefined) {
+          this.#respond(connection, id, "transcribe-failed", "this sidecar does not transcribe");
+          return;
+        }
+        try {
+          const transcript = await transcribe({ ...request, chatId });
+          this.#write(connection, { type: "response", id, ok: true, transcript });
+        } catch (error) {
+          this.#respond(connection, id, "transcribe-failed", error as Error);
         }
         return;
       }

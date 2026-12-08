@@ -100,6 +100,55 @@ describe("route: groups", () => {
   });
 });
 
+describe("route: replies to the bot", () => {
+  const botMessage: TgMessage = {
+    message_id: 10,
+    date: 1_700_000_000,
+    chat: { id: -100123, type: "supergroup", title: "Team" },
+    from: { id: bot.id, is_bot: true, first_name: "Bot" },
+    text: "earlier answer",
+  };
+  const reply = (from: number, extra: Partial<TgMessage> = {}): TgMessage => ({
+    ...group(from, "and also this"),
+    reply_to_message: botMessage,
+    ...extra,
+  });
+
+  it("counts a reply to the bot's message as addressing it, for people with group access", () => {
+    expect(route(reply(OWNER), bot, access)).toEqual({ action: "forward", text: "and also this" });
+    expect(route(reply(FRIEND), bot, access)).toEqual({ action: "forward", text: "and also this" });
+    expect(route(reply(STRANGER), bot, access)).toEqual({
+      action: "ignore",
+      reason: "not-allowed",
+    });
+  });
+
+  it("takes any kind of reply, a voice message included", () => {
+    const { text: _text, ...noText } = reply(FRIEND);
+    const voice: TgMessage = {
+      ...noText,
+      voice: { file_id: "f", file_unique_id: "u", duration: 4 },
+    } as TgMessage;
+    expect(route(voice, bot, access)).toEqual({ action: "forward", text: "" });
+  });
+
+  it("ignores replies to other people and a forum topic's first message", () => {
+    const other = { ...botMessage, from: { id: 55, first_name: "Someone" } };
+    expect(route(reply(OWNER, { reply_to_message: other }), bot, access)).toEqual({
+      action: "ignore",
+      reason: "not-addressed",
+    });
+    const topicRoot = { ...botMessage, message_id: 7 };
+    expect(
+      route(
+        reply(OWNER, { reply_to_message: topicRoot, is_topic_message: true, message_thread_id: 7 }),
+        bot,
+        access,
+      ),
+    ).toEqual({ action: "ignore", reason: "not-addressed" });
+  });
+});
+
 describe("route: bot commands", () => {
   const command = (message: TgMessage, text: string): TgMessage => ({
     ...message,
