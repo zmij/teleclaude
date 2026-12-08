@@ -20,6 +20,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # macOS runners are scarce for open-source projects and can queue for a long time; the
+    # macOS job is informational (only the Linux job is required on master), and neither may
+    # hang for hours.
+    timeout-minutes: 20
     steps:
       # This repository uses SHA-256 object IDs. actions/checkout initialises a
       # SHA-1 repository and cannot fetch them, so check out manually.
