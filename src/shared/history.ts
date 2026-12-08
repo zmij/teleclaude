@@ -1,4 +1,4 @@
-import type { HistoryRange } from "./protocol.js";
+import { type HistoryRange, MAX_HISTORY_MESSAGES } from "./protocol.js";
 
 const UNITS: Record<string, number> = {
   s: 1000,
@@ -29,6 +29,10 @@ export function parseTimePoint(value: string, now: number, where: string): numbe
 }
 
 export interface HistoryOptions {
+  /** What came after the latest instruction. */
+  afterInstruction?: boolean | undefined;
+  /** Exact message ids: a list, or comma-separated text (`3948,3949`). */
+  ids?: string | readonly number[] | undefined;
   last?: string | number | undefined;
   sinceId?: string | number | undefined;
   fromId?: string | number | undefined;
@@ -48,22 +52,46 @@ function positive(value: string | number | undefined, name: string): number | un
   return parsed;
 }
 
+function idList(value: string | readonly number[] | undefined): number[] | undefined {
+  if (value === undefined || value === "" || (Array.isArray(value) && value.length === 0)) {
+    return undefined;
+  }
+  const items = typeof value === "string" ? value.split(",").map((part) => part.trim()) : value;
+  const ids = items.map((item) => positive(item, "ids"));
+  if (ids.length > MAX_HISTORY_MESSAGES) {
+    throw new Error(`ids may list at most ${MAX_HISTORY_MESSAGES} messages`);
+  }
+  return ids as number[];
+}
+
 /** Turns history options (one kind of range at most) into a range; none means since-instruction. */
 export function historyRange(options: HistoryOptions, now = Date.now()): HistoryRange {
+  const ids = idList(options.ids);
   const last = positive(options.last, "last");
   const sinceId = positive(options.sinceId, "since_id");
   const fromId = positive(options.fromId, "from_id");
   const toId = positive(options.toId, "to_id");
   const since = options.since ? options.since : undefined;
   const until = options.until ? options.until : undefined;
+  const after = options.afterInstruction === true;
   const kinds = [
+    after,
+    ids !== undefined,
     last !== undefined,
     sinceId !== undefined,
     fromId !== undefined || toId !== undefined,
     since !== undefined || until !== undefined,
   ].filter(Boolean).length;
   if (kinds > 1) {
-    throw new Error("give one range: last, since_id, from_id/to_id, or since/until");
+    throw new Error(
+      "give one range: after_instruction, ids, last, since_id, from_id/to_id, or since/until",
+    );
+  }
+  if (after) {
+    return { kind: "after-instruction" };
+  }
+  if (ids !== undefined) {
+    return { kind: "list", ids };
   }
   if (last !== undefined) {
     return { kind: "last", count: last };

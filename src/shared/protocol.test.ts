@@ -76,3 +76,52 @@ describe("parseServerMessage", () => {
     },
   );
 });
+
+describe("history ranges", () => {
+  const history = (range: unknown) =>
+    parseRequest({ id: 1, type: "history", sessionId: "s", range });
+
+  it("accepts an exact id list, without duplicates", () => {
+    expect(history({ kind: "list", ids: [5, 3, 5] })).toMatchObject({
+      range: { kind: "list", ids: [5, 3] },
+    });
+  });
+
+  it("accepts after-instruction, the unread filter and history-count", () => {
+    expect(history({ kind: "after-instruction" })).toMatchObject({
+      range: { kind: "after-instruction" },
+    });
+    expect(
+      parseRequest({
+        id: 2,
+        type: "history-count",
+        sessionId: "s",
+        range: { kind: "last", count: 5 },
+        unread: true,
+      }),
+    ).toEqual({
+      id: 2,
+      type: "history-count",
+      sessionId: "s",
+      range: { kind: "last", count: 5 },
+      unread: true,
+    });
+    expect(() =>
+      parseRequest({
+        id: 3,
+        type: "history",
+        sessionId: "s",
+        range: { kind: "since-instruction" },
+        unread: "yes",
+      }),
+    ).toThrow(ProtocolError);
+  });
+
+  it("refuses empty, oversized or non-integer id lists", () => {
+    expect(() => history({ kind: "list", ids: [] })).toThrow(ProtocolError);
+    expect(() => history({ kind: "list", ids: [1.5] })).toThrow(ProtocolError);
+    expect(() => history({ kind: "list", ids: Array.from({ length: 201 }, (_, i) => i) })).toThrow(
+      ProtocolError,
+    );
+  });
+});

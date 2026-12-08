@@ -10,7 +10,7 @@ import { mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { PollManager } from "./polls.js";
 import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./routing.js";
-import { SidecarServer } from "./server.js";
+import { type HistoryLookup, SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
 import type { MenuCommand, PollingEnd, TelegramPort } from "./telegram.js";
 import { Transcription } from "./transcription.js";
@@ -71,6 +71,21 @@ export function mergeCommands(
 
 /** The reaction a collected (forwarded, not delivered) message gets. */
 export const COLLECTED_REACTION = "👀";
+/** The reaction a forwarded message gets once the session has read it through history. */
+export const READ_REACTION = "👌";
+
+/**
+ * A history request for what came after an instruction, made right after it,
+ * waits for the forwards Telegram sends after a comment (one by one, some
+ * 50-150 ms apart): until the chat has been quiet for `quietMs`, at most
+ * `maxMs` after the instruction.
+ */
+export interface ForwardBurst {
+  quietMs: number;
+  maxMs: number;
+}
+
+export const FORWARD_BURST: ForwardBurst = { quietMs: 700, maxMs: 5000 };
 
 /** How often the sidecar deletes messages past their retention. */
 export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
@@ -88,6 +103,8 @@ export interface SidecarDeps {
   typingTimeoutMs?: number;
   /** How the managed transcription environment is installed (tests fake the programs). */
   transcriptionInstall?: InstallDeps;
+  /** How long after-instruction history waits for forwards (tests shorten it). */
+  forwardBurst?: Partial<ForwardBurst>;
 }
 
 export interface Sidecar {
@@ -133,7 +150,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       recentForward = { message, at: Date.now() };
     }
     const decision = route(message, identity, store.access(bot.ownerId), commands());
-    const row = store.record(message, decision);
+    store.record(message, decision);
     if (decision.action === "ignore" && message.chat.type !== "private") {
       // Entity types only, never text: enough to see why a mention was not recognised.
       const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
@@ -182,7 +199,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     const name = senderName(from);
     const threadId = threadOf(message);
-    const forwarded = store.collectedBefore(chat.id, row);
+    const unread = store.unreadCount(chat.id, threadId);
+    const replyTo = message.reply_to_message?.message_id;
     const media = mediaOf(message);
     const delivered = await server.deliverMessage({
       text: decision.text,
@@ -198,7 +216,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ...(from?.username !== undefined && { username: from.username }),
       },
       ...(decision.command !== undefined && { command: decision.command }),
-      ...(forwarded > 0 && { forwarded }),
+      ...(unread > 0 && { unread }),
+      ...(replyTo !== undefined && { replyTo }),
       messageId: message.message_id,
       ...(media !== undefined && { media: toDescription(media) }),
     });
@@ -283,6 +302,43 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
   pruneTimer.unref();
 
+  const burst: ForwardBurst = { ...FORWARD_BURST, ...deps.forwardBurst };
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** Waits for the forwards that may still follow the latest instruction in a chat. */
+  const awaitBurst = async (chatId: number, threadId?: number): Promise<void> => {
+    for (;;) {
+      const { lastAt, instructionAt } = store.activity(chatId, threadId);
+      const now = Date.now();
+      if (instructionAt === undefined || lastAt === undefined) {
+        return;
+      }
+      const deadline = instructionAt + burst.maxMs;
+      const quietAt = lastAt + burst.quietMs;
+      if (now >= deadline || now >= quietAt) {
+        return;
+      }
+      await sleep(Math.min(quietAt, deadline) - now);
+    }
+  };
+
+  /** History for the session: unread forwards it returns become read (👀 turns 👌). */
+  const readHistory = async (query: HistoryLookup) => {
+    if (query.range.kind === "after-instruction") {
+      await awaitBurst(query.chatId, query.threadId);
+    }
+    const page = store.history({ ...query, limit: MAX_HISTORY_MESSAGES });
+    const unread = page.messages.filter((message) => message.unread === true).map((m) => m.id);
+    for (const messageId of store.markRead(query.chatId, unread)) {
+      try {
+        await telegram.react(query.chatId, messageId, READ_REACTION);
+      } catch (error) {
+        log(`marking a forwarded message read failed: ${(error as Error).message}`);
+      }
+    }
+    return page;
+  };
+
   const server = new SidecarServer({
     messenger: {
       // Any answer to a chat ends its "typing…", in every thread.
@@ -311,7 +367,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       list: (openOnly) => polls.list(openOnly),
     },
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
-    history: (query) => store.history({ ...query, limit: MAX_HISTORY_MESSAGES }),
+    history: readHistory,
+    historyCount: (query) => store.historyCount(query),
     media: {
       download: (request) => downloadMedia(store, telegram, request),
       send: async (request) => {

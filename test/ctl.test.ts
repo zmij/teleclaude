@@ -101,7 +101,24 @@ describe("ctl command line", () => {
     });
     expect(run(["history", "--session=s", "--last=5", "--since=1h"]).out).toMatchObject({
       ok: false,
-      message: "give one range: last, since_id, from_id/to_id, or since/until",
+      message:
+        "give one range: after_instruction, ids, last, since_id, from_id/to_id, or since/until",
+    });
+    expect(run(["history", "--session=s", "--ids=3948,3949"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(
+      run(["history-count", "--session=s", "--after-instruction", "--unread"]).out,
+    ).toMatchObject({ ok: false, error: "not-running" });
+    expect(run(["history", "--session=s", "--after-instruction", "--last=2"]).out).toMatchObject({
+      ok: false,
+      message:
+        "give one range: after_instruction, ids, last, since_id, from_id/to_id, or since/until",
+    });
+    expect(run(["history", "--session=s", "--ids=3948,x"]).out).toMatchObject({
+      ok: false,
+      message: "ids must be a positive integer",
     });
     expect(run(["history", "--session=s", "--since=yesterday"]).out).toMatchObject({
       ok: false,

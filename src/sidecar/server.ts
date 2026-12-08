@@ -25,6 +25,15 @@ import {
 } from "../shared/protocol.js";
 import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
 
+/** Which stored messages a history or history-count request asks for. */
+export interface HistoryLookup {
+  chatId: number;
+  threadId?: number;
+  range: HistoryRange;
+  /** Only unread forwarded messages. */
+  unread?: boolean;
+}
+
 /** Sends Telegram messages. Implemented by the Telegram adapter. */
 export interface Messenger {
   send(chatId: number, text: string, threadId?: number): Promise<void>;
@@ -43,8 +52,10 @@ export interface IncomingMessage {
   from: SenderRef;
   /** Set when the message is a Telegram bot command (not a Claude Code command). */
   command?: { name: string; args: string };
-  /** Forwarded messages collected in the chat since the last delivered one. */
-  forwarded?: number;
+  /** Unread forwarded messages in the chat (and thread) when it was delivered. */
+  unread?: number;
+  /** The message id it replies to. */
+  replyTo?: number;
   /** Telegram's message id in the chat (for download). */
   messageId?: number;
   media?: MediaSummary;
@@ -80,10 +91,9 @@ export interface SidecarServerOptions {
     list(openOnly: boolean): PollSummary[];
   };
   /** Answers history requests from the message store. */
-  history?: (query: { chatId: number; threadId?: number; range: HistoryRange }) => {
-    messages: HistoryMessage[];
-    truncated: boolean;
-  };
+  history?: (query: HistoryLookup) => Promise<{ messages: HistoryMessage[]; truncated: boolean }>;
+  /** Counts what a history request would return, unread forwards apart; marks nothing read. */
+  historyCount?: (query: HistoryLookup) => { total: number; unread: number };
   /** Answers contacts requests from the message store. */
   contacts?: (kind: ContactsKind, limit: number) => ContactsResult;
   /** Called when the attached session's project commands change (on attach, detach, update). */
@@ -387,7 +397,8 @@ export class SidecarServer {
         }
         return;
       }
-      case "history": {
+      case "history":
+      case "history-count": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(
             connection,
@@ -407,18 +418,35 @@ export class SidecarServer {
           );
           return;
         }
-        const history = this.#options.history;
-        if (history === undefined) {
+        const { history, historyCount } = this.#options;
+        if (history === undefined || historyCount === undefined) {
           this.#respond(connection, id, "history-failed", "this sidecar keeps no history");
           return;
         }
+        const lookup: HistoryLookup = {
+          chatId,
+          ...(request.threadId !== undefined && { threadId: request.threadId }),
+          range: request.range,
+          ...(request.unread === true && { unread: true }),
+        };
         try {
-          const page = history({
-            chatId,
-            ...(request.threadId !== undefined && { threadId: request.threadId }),
-            range: request.range,
-          });
-          this.#write(connection, { type: "response", id, ok: true, history: { chatId, ...page } });
+          if (request.type === "history-count") {
+            const count = historyCount(lookup);
+            this.#write(connection, {
+              type: "response",
+              id,
+              ok: true,
+              count: { chatId, ...count },
+            });
+          } else {
+            const page = await history(lookup);
+            this.#write(connection, {
+              type: "response",
+              id,
+              ok: true,
+              history: { chatId, ...page },
+            });
+          }
         } catch (error) {
           this.#respond(connection, id, "history-failed", error as Error);
         }

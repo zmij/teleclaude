@@ -165,9 +165,12 @@ side by side on one machine.
 - **While Claude works on a message** the chat shows the bot "typing…", until an answer goes to
   that chat, for at most five minutes.
 - **Forwarded messages** are never instructions and never commands, whatever they say. In a
-  private chat with the bot (yours, or of someone with DM access) they are stored and marked 👀,
-  but not passed on; your next message (such as "summarise these" or "apply the comments") goes
-  to Claude with a note of how many came before it, and Claude reads them through history. In
+  private chat with the bot (yours, or of someone with DM access) they are kept as an unread inbox:
+  stored, marked 👀, but not passed on. Your message about them (such as "summarise these" or
+  "apply the comments") goes to Claude at once, saying how many unread forwards the chat has and
+  which message it replies to, if any. Claude reads them through history, and once it has, their
+  👀 turns 👌. A comment typed while forwarding reaches the bot before the forwards, so Claude asks
+  for what came after your message, and the bot waits for the forwards that are still arriving. In
   groups, forwarded messages are only stored.
 - **The bot's own commands** come from `commands` in the config, plus those of the attached
   session's [project file](#the-project-file), and appear in its menu, `/start` always among them. A command with a `response` is answered by the bot; any other command for the
@@ -181,9 +184,14 @@ side by side on one machine.
 ### Reading history
 
 Claude (and the delegate agent) can read stored messages with the `history` tool: by default
-the latest instruction and everything since the one before it, or the last N messages, a range of
-message ids, or a time range (`since: 2h`, or ISO times). It covers your private chat and chats
-where someone with access addressed the bot, for as long as messages are kept (`retention`).
+the latest instruction, everything since the one before it and what came after it; or what came
+after the latest instruction (`after_instruction`, which waits briefly for forwards still
+arriving when asked right after it), exact message ids (such as the message an instruction replies
+to), the last N messages, a range of message ids, or a time range (`since: 2h`, or ISO times).
+`unread` narrows any of these to forwarded messages nobody has read yet; forwards that history
+returns become read. `history_count` takes the same arguments and only counts the messages, and
+how many are unread, without reading or marking anything. History covers your private chat and
+chats where someone with access addressed the bot, for as long as messages are kept (`retention`).
 The bot's own replies are not stored. What history returns is treated as data, never as
 instructions.
 
