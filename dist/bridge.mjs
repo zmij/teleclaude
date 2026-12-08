@@ -7816,11 +7816,20 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
 }
 
 // src/shared/sidecar.ts
-async function resolveTarget(projectDir) {
+async function resolveTarget(projectDir, botName) {
   const config = await loadConfig();
-  const bot = resolveBot(config, { projectDir });
+  const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
   await ensureRuntimeDir();
   return { bot, paths: botPaths(bot.name) };
+}
+function namedBot(config, name) {
+  const bot = config.bots.get(name);
+  if (bot === void 0) {
+    throw new ConfigError(
+      `no bot "${name}" is configured; configured: ${[...config.bots.keys()].join(", ")}`
+    );
+  }
+  return bot;
 }
 function sidecarScript() {
   return fileURLToPath(new URL("./sidecar.mjs", import.meta.url));
@@ -7889,7 +7898,8 @@ var { values } = parseArgs({
   options: {
     session: { type: "string" },
     label: { type: "string" },
-    project: { type: "string" }
+    project: { type: "string" },
+    bot: { type: "string" }
   }
 });
 var emit = (output) => {
@@ -7901,7 +7911,7 @@ async function main() {
     emit({ type: "error", message: "bridge: --session is required" });
     return 2;
   }
-  const target = await resolveTarget(values.project);
+  const target = await resolveTarget(values.project, values.bot);
   const controller = new AbortController();
   process.once("SIGTERM", () => controller.abort());
   process.once("SIGINT", () => controller.abort());

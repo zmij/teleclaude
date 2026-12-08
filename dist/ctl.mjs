@@ -7763,11 +7763,32 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
 }
 
 // src/shared/sidecar.ts
-async function resolveTarget(projectDir) {
+async function resolveTarget(projectDir, botName) {
   const config = await loadConfig();
-  const bot = resolveBot(config, { projectDir });
+  const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
   await ensureRuntimeDir();
   return { bot, paths: botPaths(bot.name) };
+}
+async function listBots(projectDir) {
+  const config = await loadConfig();
+  let defaultBot = null;
+  try {
+    defaultBot = resolveBot(config, { projectDir }).name;
+  } catch (error) {
+    if (!(error instanceof ConfigError)) {
+      throw error;
+    }
+  }
+  return { bots: [...config.bots.keys()], default: defaultBot };
+}
+function namedBot(config, name) {
+  const bot = config.bots.get(name);
+  if (bot === void 0) {
+    throw new ConfigError(
+      `no bot "${name}" is configured; configured: ${[...config.bots.keys()].join(", ")}`
+    );
+  }
+  return bot;
 }
 
 // src/ctl/main.ts
@@ -7776,6 +7797,7 @@ var { values, positionals } = parseArgs({
   options: {
     session: { type: "string" },
     project: { type: "string" },
+    bot: { type: "string" },
     chat: { type: "string" },
     thread: { type: "string" }
   }
@@ -7822,17 +7844,23 @@ async function request(verb, sessionId) {
       };
     }
     default:
-      throw new Error(`unknown command "${verb}"; use attach, detach, status, resume or send`);
+      throw new Error(
+        `unknown command "${verb}"; use attach, detach, status, resume, send or bots`
+      );
   }
 }
 async function main() {
   const [verb = ""] = positionals;
+  if (verb === "bots") {
+    print({ ok: true, ...await listBots(values.project) });
+    return 0;
+  }
   const sessionId = values.session;
   if (!sessionId) {
     throw new Error("--session is required");
   }
   const body = await request(verb, sessionId);
-  const target = await resolveTarget(values.project);
+  const target = await resolveTarget(values.project, values.bot);
   let connection;
   try {
     connection = await SidecarConnection.connect(target.paths.socket);
