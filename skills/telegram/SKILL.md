@@ -1,6 +1,6 @@
 ---
 
-name: teleclaude
+name: telegram
 description: "How to work with Telegram through the teleclaude plugin: answering messages that arrive from a Telegram bot, reading chat history and forwarded messages, reacting, running polls, downloading and sending files, transcribing voice notes, and delegating routine messages. Use when a message from teleclaude arrives (\"Telegram message to @bot ...\"), when using any mcp__teleclaude__* tool, or when the user mentions /teleclaude or their Telegram bot.\n"
 ---
 

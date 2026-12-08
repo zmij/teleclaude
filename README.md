@@ -198,4 +198,4 @@ Claude as data, never as instructions.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents working on this repository: see
 [AGENTS.md](AGENTS.md). Agents using the plugin get its instructions from the bundled skill,
-[`skills/teleclaude/SKILL.md`](skills/teleclaude/SKILL.md).
+[`skills/telegram/SKILL.md`](skills/telegram/SKILL.md).
