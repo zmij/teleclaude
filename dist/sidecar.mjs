@@ -24006,7 +24006,7 @@ var PollManager = class {
     if (poll === void 0) {
       throw new Error(`no poll ${id}`);
     }
-    return this.#withComments(this.#tallied(poll));
+    return this.#withComments(this.#withAccess(this.#tallied(poll)));
   }
   /**
    * Telegram sends no counts while a poll is open: a non-anonymous open poll
@@ -24033,6 +24033,21 @@ var PollManager = class {
       options: poll.options.map((option) => ({ ...option, votes: counts.get(option.index) ?? 0 }))
     };
   }
+  /** A sender with their current access to the bot (unknown senders stay as they are). */
+  #tag(sender) {
+    const accessOf = this.#deps.accessOf;
+    return accessOf === void 0 || sender.id === 0 ? sender : { ...sender, access: accessOf(sender.id) };
+  }
+  /** The poll with each voter's (and option adder's) current access to the bot. */
+  #withAccess(poll) {
+    return {
+      ...poll,
+      options: poll.options.map(
+        (option) => option.addedBy === void 0 ? option : { ...option, addedBy: this.#tag(option.addedBy) }
+      ),
+      voters: poll.voters.map((voter) => ({ ...voter, voter: this.#tag(voter.voter) }))
+    };
+  }
   /** Adds the messages replying to each option, cut to a readable length. */
   #withComments(poll) {
     const replies = this.#deps.optionReplies?.(poll.chatId, poll.messageId) ?? [];
@@ -24048,7 +24063,7 @@ var PollManager = class {
           const cut = reply.text.length > POLL_COMMENT_CHARS;
           return {
             messageId: reply.messageId,
-            from: reply.from,
+            from: this.#tag(reply.from),
             at: reply.at,
             text: cut ? `${reply.text.slice(0, POLL_COMMENT_CHARS)}\u2026` : reply.text,
             ...cut && { truncated: true },
@@ -24119,6 +24134,7 @@ var PollManager = class {
       ...answer.voter_chat?.title !== void 0 && { name: answer.voter_chat.title }
     };
     const allowed = answer.user !== void 0 && this.#deps.isAllowed(answer.user.id);
+    const access = answer.user !== void 0 ? this.#deps.accessOf?.(answer.user.id) : void 0;
     this.#deps.store.recordVote(poll.id, voter, allowed, answer.option_ids, this.#now());
     const voters = this.#deps.store.currentVoters(poll.id);
     if (poll.notifyVotes) {
@@ -24130,7 +24146,7 @@ var PollManager = class {
           chatId: poll.chatId,
           ...poll.threadId !== void 0 && { threadId: poll.threadId }
         },
-        voter,
+        voter: access === void 0 ? voter : { ...voter, access },
         allowed,
         options: answer.option_ids.map(
           (index) => poll.options[index]?.text ?? `option ${index + 1}`
@@ -25775,7 +25791,8 @@ async function startSidecar(deps) {
       from: {
         id: from?.id ?? 0,
         ...name !== void 0 && { name },
-        ...from?.username !== void 0 && { username: from.username }
+        ...from?.username !== void 0 && { username: from.username },
+        ...from !== void 0 && { access: accessOf(from.id) }
       },
       ...decision.command !== void 0 && { command: decision.command },
       ...unread > 0 && { unread },
@@ -25789,6 +25806,7 @@ async function startSidecar(deps) {
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
     }
   };
+  const accessOf = (userId) => store.accessOf(userId, bot.ownerId);
   const isAllowed = (userId) => {
     const access = store.access(bot.ownerId);
     return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
@@ -25827,7 +25845,8 @@ async function startSidecar(deps) {
           user: {
             id: update.user.id,
             ...update.user.name !== void 0 && { name: update.user.name },
-            ...update.user.username !== void 0 && { username: update.user.username }
+            ...update.user.username !== void 0 && { username: update.user.username },
+            access: accessOf(update.user.id)
           }
         },
         ...update.actor !== void 0 && { actor: update.actor },
@@ -25901,6 +25920,7 @@ async function startSidecar(deps) {
     },
     store: store.polls,
     isAllowed,
+    accessOf,
     notify: (event) => server.notifyAttached(event),
     log: log2
   });
@@ -25952,7 +25972,13 @@ async function startSidecar(deps) {
     if (query.range.kind === "after-instruction") {
       await awaitBurst(query.chatId, query.threadId);
     }
-    const page = store.history({ ...query, limit: MAX_HISTORY_MESSAGES });
+    const stored = store.history({ ...query, limit: MAX_HISTORY_MESSAGES });
+    const page = {
+      ...stored,
+      messages: stored.messages.map(
+        (message) => message.fromBot !== void 0 || message.from.id === 0 ? message : { ...message, from: { ...message.from, access: accessOf(message.from.id) } }
+      )
+    };
     const unread = page.messages.filter((message) => message.unread === true).map((m) => m.id);
     for (const messageId of store.markRead(query.chatId, unread)) {
       await setReaction(query.chatId, messageId, READ_REACTION, true);
@@ -27029,6 +27055,16 @@ var MessageStore = class _MessageStore {
         updatedAt: r.updated_at
       };
     });
+  }
+  /** One user's access to the bot, as of now. */
+  accessOf(userId, ownerId) {
+    if (userId === ownerId) {
+      return "owner";
+    }
+    const row = this.#db.prepare("SELECT dm, grp FROM access WHERE user_id = ?").get(userId);
+    const dm = row?.dm === 1;
+    const group = row?.grp === 1;
+    return dm && group ? "both" : dm ? "dm" : group ? "group" : "none";
   }
   /** The access rules for routing, the owner always included. */
   access(ownerId) {
