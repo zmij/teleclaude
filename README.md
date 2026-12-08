@@ -54,8 +54,11 @@ messages: `/teleclaude delegate [bot] [mode]` (or Claude itself, through its `de
 
 What the helpers may handle comes from, combined: the bot's `delegate.instructions` file in the
 config, the project's `.claude/teleclaude.md`, and anything the session adds when delegating. The
-agent can only reply, escalate and read bot info; it cannot touch files or run commands. If it
-stops or fails, messages come back to the main session.
+agent can only reply, read bot info and pass messages on; it cannot touch files or run commands.
+It passes on what it cannot handle by messaging the main session directly (Claude Code's own agent
+messaging), quoting the original message; `escalation: tool` routes this through teleclaude
+instead, for setups where agents cannot message the main session. If the agent stops or fails,
+messages come back to the main session.
 
 Without a bot name the commands use the project's default bot (see below). A session can be
 connected to several bots at once; messages say which bot they came through, and Claude replies
