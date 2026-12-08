@@ -965,6 +965,9 @@ describe("sidecar with Telegram, store and sessions", () => {
           optionIds: [],
         }),
       ]);
+      // While open, the tally comes from the stored votes (Telegram sends no counts).
+      expect(results.poll?.totalVoters).toBe(1);
+      expect(results.poll?.options.map((option) => option.votes)).toEqual([0, 1]);
       // Votes are not delivered unless asked for.
       expect(events.filter((event) => event.type === "poll-vote")).toEqual([]);
       const list = await request({ type: "polls", sessionId: "a", open: true });
