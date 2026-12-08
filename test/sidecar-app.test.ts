@@ -1810,6 +1810,70 @@ describe("sidecar with Telegram, store and sessions", () => {
     ]);
   });
 
+  describe("topics", () => {
+    const topicMessage = (extra: Partial<TgMessage>): TgMessage => ({
+      ...inGroup(OWNER, "", false),
+      message_thread_id: 42,
+      is_topic_message: true,
+      ...extra,
+    });
+
+    it("names the topic of delivered messages and lists the group's topics with links", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(
+        topicMessage({ text: undefined, forum_topic_created: { name: "Release planning" } }),
+      );
+      await telegram.receive({
+        ...inGroup(OWNER, "@test_bot ship it?"),
+        message_thread_id: 42,
+        is_topic_message: true,
+      });
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          type: "message",
+          chat: { id: GROUP, threadId: 42, topic: "Release planning" },
+        }),
+      );
+
+      const reply = await request({ type: "topics", sessionId: "a", chatId: GROUP });
+      expect(reply.topics).toEqual({
+        chatId: GROUP,
+        topics: [
+          expect.objectContaining({
+            threadId: 42,
+            name: "Release planning",
+            closed: false,
+            link: "https://t.me/c/777/42",
+          }),
+        ],
+      });
+      await expect(request({ type: "topics", sessionId: "b", chatId: GROUP })).rejects.toThrow(
+        /only the attached session/,
+      );
+      await expect(request({ type: "topics", sessionId: "a", chatId: -100555 })).rejects.toThrow(
+        /topics cover only/,
+      );
+    });
+
+    it("keeps a private-chat topic for answers, and links it through the bot", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive({
+        ...dm(OWNER, "in a topic"),
+        message_thread_id: 5,
+        is_topic_message: true,
+      });
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({ type: "message", chat: { id: OWNER, threadId: 5 } }),
+      );
+      await request({ type: "send", sessionId: "a", text: "answer", chatId: OWNER, threadId: 5 });
+      expect(telegram.sent.at(-1)).toMatchObject({ chatId: OWNER, text: "answer", threadId: 5 });
+      const reply = await request({ type: "topics", sessionId: "a" });
+      expect(reply.topics?.topics).toEqual([
+        expect.objectContaining({ threadId: 5, link: "https://t.me/test_bot/5" }),
+      ]);
+    });
+  });
+
   it("forwards private messages from users granted DM access, and lets the session reply", async () => {
     const events = await attachedSession("a");
     await telegram.receive(dm(PEN_PAL, "hello"));

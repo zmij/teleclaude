@@ -453,6 +453,8 @@ export class Telegram implements TelegramPort {
       canJoinGroups: me.can_join_groups === true,
       canReadAllGroupMessages: me.can_read_all_group_messages === true,
       topicsEnabled: me.has_topics_enabled === true,
+      usersCreateTopics: me.allows_users_to_create_topics === true,
+      topicSidebar: me.has_topic_sidebar === true,
       canManageBots: me.can_manage_bots === true,
     };
   }

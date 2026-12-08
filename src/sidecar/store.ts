@@ -11,6 +11,7 @@ import type {
   ReactionSummary,
   ReplyToOption,
   SenderAccess,
+  TopicInfo,
   UserContact,
 } from "../shared/protocol.js";
 import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
@@ -43,7 +44,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 /** Schema 4: the media table. */
 const MEDIA_SCHEMA = `
@@ -75,6 +76,27 @@ const MEDIA_SCHEMA = `
  * `custom:<id>`; Telegram's description of each id (the plain emoji it
  * stands for, its sticker set, its format) is looked up once and kept here.
  */
+// Schema 11: forum topics (and private-chat topics) the bot has seen, named
+// from their service messages. The General topic is thread 1.
+const TOPICS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS topics (
+    chat_id              INTEGER NOT NULL,
+    thread_id            INTEGER NOT NULL,
+    name                 TEXT,
+    icon_color           INTEGER,
+    icon_custom_emoji_id TEXT,
+    closed               INTEGER NOT NULL DEFAULT 0,
+    hidden               INTEGER NOT NULL DEFAULT 0,
+    created_at           INTEGER,
+    updated_at           INTEGER NOT NULL,
+    last_activity        INTEGER,
+    PRIMARY KEY (chat_id, thread_id)
+  );
+`;
+
+/** The General topic's thread id (its messages carry none). */
+export const GENERAL_TOPIC = 1;
+
 const CUSTOM_EMOJI_SCHEMA = `
   CREATE TABLE IF NOT EXISTS custom_emoji (
     id           TEXT    PRIMARY KEY,
@@ -416,6 +438,15 @@ export class MessageStore {
         ALTER TABLE messages ADD COLUMN receiver_id INTEGER;
       `);
     }
+    db.exec(TOPICS_SCHEMA);
+    if (version > 0 && version < 11) {
+      // 10 → 11: topics seen so far, unnamed until a service message names them.
+      db.exec(`
+        INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at, last_activity)
+        SELECT chat_id, thread_id, max(received_at), max(sent_at) FROM messages
+        WHERE thread_id IS NOT NULL GROUP BY chat_id, thread_id;
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -447,6 +478,7 @@ export class MessageStore {
       isEphemeral(message) ? (message.receiver_user?.id ?? null) : null,
     );
     const row = Number(result.lastInsertRowid);
+    this.#noteTopic(message, receivedAt);
     const media = mediaOf(message);
     if (media !== undefined) {
       this.#insertMedia.run(
@@ -464,6 +496,128 @@ export class MessageStore {
       );
     }
     return row;
+  }
+
+  /**
+   * Keeps the topics table up to date from a received message: its thread's
+   * activity, and names, icons and open/closed state from topic service
+   * messages (whose thread id is the topic's).
+   */
+  #noteTopic(message: TgMessage, at: number): void {
+    const chatId = message.chat.id;
+    const general =
+      message.general_forum_topic_hidden !== undefined
+        ? 1
+        : message.general_forum_topic_unhidden !== undefined
+          ? 0
+          : undefined;
+    if (general !== undefined) {
+      this.#upsertTopic(chatId, GENERAL_TOPIC, at, { name: "General", hidden: general });
+    }
+    const thread = message.is_topic_message ? message.message_thread_id : undefined;
+    if (thread === undefined) {
+      return;
+    }
+    const created = message.forum_topic_created;
+    const edited = message.forum_topic_edited;
+    const icon = (service: { icon_custom_emoji_id?: string | undefined } | undefined) =>
+      service?.icon_custom_emoji_id === undefined
+        ? undefined
+        : service.icon_custom_emoji_id === ""
+          ? null
+          : service.icon_custom_emoji_id;
+    this.#upsertTopic(chatId, thread, at, {
+      activity: message.date * 1000,
+      ...(created !== undefined && {
+        name: created.name,
+        createdAt: message.date * 1000,
+        ...(created.icon_color !== undefined && { iconColor: created.icon_color }),
+        ...(icon(created) !== undefined && { iconEmoji: icon(created) }),
+      }),
+      ...(edited?.name !== undefined && edited.name !== "" && { name: edited.name }),
+      ...(icon(edited) !== undefined && { iconEmoji: icon(edited) }),
+      ...(message.forum_topic_closed !== undefined && { closed: 1 }),
+      ...(message.forum_topic_reopened !== undefined && { closed: 0 }),
+    });
+  }
+
+  #upsertTopic(
+    chatId: number,
+    threadId: number,
+    at: number,
+    change: {
+      name?: string | undefined;
+      iconColor?: number;
+      iconEmoji?: string | null | undefined;
+      closed?: number;
+      hidden?: number;
+      createdAt?: number;
+      activity?: number;
+    },
+  ): void {
+    this.#db
+      .prepare("INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at) VALUES (?, ?, ?)")
+      .run(chatId, threadId, at);
+    const sets: string[] = ["updated_at = ?"];
+    const values: (number | string | null)[] = [at];
+    const set = (column: string, value: number | string | null | undefined) => {
+      if (value !== undefined) {
+        sets.push(`${column} = ?`);
+        values.push(value);
+      }
+    };
+    set("name", change.name);
+    set("icon_color", change.iconColor);
+    set("icon_custom_emoji_id", change.iconEmoji);
+    set("closed", change.closed);
+    set("hidden", change.hidden);
+    set("created_at", change.createdAt);
+    if (change.activity !== undefined) {
+      sets.push("last_activity = max(coalesce(last_activity, 0), ?)");
+      values.push(change.activity);
+    }
+    this.#db
+      .prepare(`UPDATE topics SET ${sets.join(", ")} WHERE chat_id = ? AND thread_id = ?`)
+      .run(...values, chatId, threadId);
+  }
+
+  /** A topic's name, when the bot has seen it named. */
+  topicName(chatId: number, threadId: number | undefined): string | undefined {
+    if (threadId === undefined) {
+      return undefined;
+    }
+    const row = this.#db
+      .prepare("SELECT name FROM topics WHERE chat_id = ? AND thread_id = ?")
+      .get(chatId, threadId) as { name: string | null } | undefined;
+    return row?.name ?? undefined;
+  }
+
+  /** The topics the bot has seen in a chat, most recently active first. */
+  topics(chatId: number): TopicInfo[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT thread_id, name, icon_color, icon_custom_emoji_id, closed, hidden, last_activity
+         FROM topics WHERE chat_id = ?
+         ORDER BY coalesce(last_activity, updated_at) DESC, thread_id`,
+      )
+      .all(chatId) as {
+      thread_id: number;
+      name: string | null;
+      icon_color: number | null;
+      icon_custom_emoji_id: string | null;
+      closed: number;
+      hidden: number;
+      last_activity: number | null;
+    }[];
+    return rows.map((row) => ({
+      threadId: row.thread_id,
+      ...(row.name !== null && { name: row.name }),
+      closed: row.closed === 1,
+      ...(row.thread_id === GENERAL_TOPIC && row.hidden === 1 && { hidden: true }),
+      ...(row.icon_color !== null && { iconColor: row.icon_color }),
+      ...(row.icon_custom_emoji_id !== null && { iconCustomEmojiId: row.icon_custom_emoji_id }),
+      ...(row.last_activity !== null && { lastActivity: row.last_activity }),
+    }));
   }
 
   /** The media of a stored message (latest copy, by Telegram message id in a chat). */
@@ -822,7 +976,11 @@ export class MessageStore {
       .slice(0, limit)
       .reverse()
       .map(toHistoryMessage)
-      .sort((a, b) => a.at - b.at);
+      .sort((a, b) => a.at - b.at)
+      .map((message) => {
+        const topic = this.topicName(query.chatId, message.threadId);
+        return topic === undefined ? message : { ...message, topic };
+      });
     // Ephemeral messages (id 0) take no reactions.
     const reactions = this.reactionsOn(
       query.chatId,

@@ -24,6 +24,7 @@ import {
   type SendOutcome,
   type ServerMessage,
   type SessionEvent,
+  type TopicsResult,
   type TranscribeRequest,
   type TranscribeResult,
 } from "../shared/protocol.js";
@@ -136,6 +137,8 @@ export interface SidecarServerOptions {
   historyCount?: (query: HistoryLookup) => { total: number; unread: number };
   /** Answers contacts requests from the message store. */
   contacts?: (kind: ContactsKind, limit: number) => ContactsResult;
+  /** The topics the bot has seen in a chat, with links. */
+  topics?: (chatId: number) => TopicsResult;
   /** The bot's reactions, and which messages' reactions the session hears about. */
   reactions?: {
     /** `reaction`: an emoji, a custom emoji as `custom:<id>`, or `undefined` to clear. */
@@ -545,6 +548,38 @@ export class SidecarServer {
               history: { chatId, ...page },
             });
           }
+        } catch (error) {
+          this.#respond(connection, id, "history-failed", error as Error);
+        }
+        return;
+      }
+      case "topics": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the attached session can list topics",
+          );
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "topics cover only the owner's chat and chats where an allowed user addressed the bot",
+          );
+          return;
+        }
+        const topics = this.#options.topics;
+        if (topics === undefined) {
+          this.#respond(connection, id, "history-failed", "this sidecar keeps no topics");
+          return;
+        }
+        try {
+          this.#write(connection, { type: "response", id, ok: true, topics: topics(chatId) });
         } catch (error) {
           this.#respond(connection, id, "history-failed", error as Error);
         }

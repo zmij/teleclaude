@@ -20,6 +20,7 @@
 //   node ctl.mjs poll-close|poll-results --session <id> [--bot <name>] --poll <id>
 //   node ctl.mjs polls --session <id> [--bot <name>] [--open]
 //   node ctl.mjs contacts --session <id> [--bot <name>] [--kind users|groups|all] [--limit N]
+//   node ctl.mjs topics --session <id> [--bot <name>] [--chat <id>]   (topics the bot has seen, with links)
 //   node ctl.mjs download --session <id> [--bot <name>] [--chat <id>] --message <id> --dir <absolute dir>
 //   node ctl.mjs transcribe --session <id> [--bot <name>] [--chat <id>] --message <id> [--retry]
 //   node ctl.mjs send-media --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
@@ -252,6 +253,10 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       const limit = integer("limit", values.limit);
       return { type: "contacts", sessionId, kind, limit: limit ?? 50 };
     }
+    case "topics": {
+      const chatId = integer("chat", values.chat);
+      return { type: "topics", sessionId, ...(chatId !== undefined && { chatId }) };
+    }
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...(chatId !== undefined && { chatId }) };
@@ -311,7 +316,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
       );
   }
 }

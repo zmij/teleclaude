@@ -181,6 +181,17 @@ describe("ctl command line", () => {
     });
   });
 
+  it("builds topics requests and refuses a malformed chat id", () => {
+    expect(run(["topics", "--session=s", "--chat=-100777"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["topics", "--session=s", "--chat=team"]).out).toMatchObject({
+      ok: false,
+      message: "--chat must be an integer",
+    });
+  });
+
   it("checks download and send-media arguments before reaching the sidecar", () => {
     expect(run(["download", "--session=s", "--message=5"]).out).toMatchObject({
       ok: false,

@@ -146,7 +146,7 @@ export function formatBotInfo(info: BotInfo): string[] {
         : ""
     }`,
     `• Privacy mode: ${privacy}`,
-    `• Can be added to groups: ${yes(info.bot.canJoinGroups)}; threads in private chats: ${yes(info.bot.topicsEnabled)}; manages bots: ${yes(info.bot.canManageBots)}`,
+    `• Can be added to groups: ${yes(info.bot.canJoinGroups)}; topics in private chats: ${yes(info.bot.topicsEnabled)}${info.bot.topicsEnabled ? ` (users may create them: ${yes(info.bot.usersCreateTopics === true)}; sidebar: ${yes(info.bot.topicSidebar === true)})` : ""}; manages bots: ${yes(info.bot.canManageBots)}`,
     `• Messages kept for ${formatDuration(info.retentionMs)}; access granted: ${info.grants.dm} DM, ${info.grants.group} group`,
     ...(info.transcription !== undefined && info.transcription !== "not-configured"
       ? [`• Voice transcription: ${info.transcription}`]

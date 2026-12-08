@@ -36,6 +36,16 @@ export interface TgChat {
   id: number;
   type: "private" | "group" | "supergroup" | "channel";
   title?: string | undefined;
+  /** A supergroup with topics. */
+  is_forum?: boolean | undefined;
+}
+
+/** A forum topic as its service messages describe it (Bot API ForumTopicCreated / Edited). */
+export interface TgTopicService {
+  name?: string | undefined;
+  icon_color?: number | undefined;
+  /** Edited: an empty string means the icon was removed. */
+  icon_custom_emoji_id?: string | undefined;
 }
 
 export interface TgEntity {
@@ -94,6 +104,14 @@ export interface TgMessage extends TgMedia {
   message_thread_id?: number | undefined;
   /** Whether the message belongs to a topic (forum topic or private-chat thread). */
   is_topic_message?: boolean | undefined;
+  /** Topic service messages; the message's thread id is the topic's. */
+  forum_topic_created?: TgTopicService | undefined;
+  forum_topic_edited?: TgTopicService | undefined;
+  forum_topic_closed?: object | undefined;
+  forum_topic_reopened?: object | undefined;
+  /** The General topic, which has no thread id of its own in messages. */
+  general_forum_topic_hidden?: object | undefined;
+  general_forum_topic_unhidden?: object | undefined;
   date: number;
   chat: TgChat;
   from?: TgUser | undefined;
