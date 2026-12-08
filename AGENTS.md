@@ -45,6 +45,10 @@ and report the real results.
 - `src/ctl/` — one-shot client for attach / detach / status / send requests.
 - `src/shared/` — code shared between them (config, IPC framing, protocol, client).
 - `test/` — integration tests spanning several modules.
+- `.claude-plugin/`, `hooks/` — the Claude Code plugin: manifest, local marketplace entry, and the
+  mod (`hooks/register.ts`), which runs inside Claude Code without Node and drives `dist/bridge.mjs`
+  and `dist/ctl.mjs`. Check it with `claude plugin validate .`; it is not covered by `pnpm typecheck`.
+- `docs/` — human-facing guides.
 
 The design decisions are recorded on issue #2.
 
