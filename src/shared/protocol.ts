@@ -1,3 +1,4 @@
+import { type CommandConfig, parseCommandEntries } from "./config.js";
 /**
  * Messages exchanged between the sidecar and its clients over the IPC socket,
  * one JSON value per line (see `ndjson.ts`).
@@ -81,7 +82,15 @@ export type Request =
   /** The bot's settings and known groups, or its role in one group (`chatId`). */
   | { id: number; type: "info"; sessionId: string; chatId?: number }
   /** Records how the session handles this bot's messages (for status and /status). */
-  | { id: number; type: "delegation"; sessionId: string; mode: DelegationMode; model?: string };
+  | { id: number; type: "delegation"; sessionId: string; mode: DelegationMode; model?: string }
+  /**
+   * The Telegram commands the session's project adds to the bot (its
+   * teleclaude file), used in the menu and routing while it is attached.
+   */
+  | { id: number; type: "commands"; sessionId: string; commands: Record<string, CommandConfig> };
+
+/** Telegram allows this many commands in a menu. */
+export const MAX_SESSION_COMMANDS = 50;
 
 /** How a session handles a bot's messages: itself, or through cheaper helpers. */
 export type DelegationMode = "off" | "triage" | "agent" | "agent+triage";
@@ -222,6 +231,24 @@ export function parseRequest(value: unknown): Request {
         mode: mode as DelegationMode,
         ...(typeof model === "string" && model !== "" && { model }),
       };
+    }
+    case "commands": {
+      if (
+        typeof record.commands !== "object" ||
+        record.commands === null ||
+        Array.isArray(record.commands)
+      ) {
+        throw new ProtocolError("commands must be a map of command names");
+      }
+      if (Object.keys(record.commands).length > MAX_SESSION_COMMANDS) {
+        throw new ProtocolError(`a session may add at most ${MAX_SESSION_COMMANDS} commands`);
+      }
+      try {
+        const commands = parseCommandEntries(record.commands, "commands");
+        return { id, type, sessionId, commands: Object.fromEntries(commands) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
     }
     case "info": {
       const chatId = optionalInteger(record, "chatId");

@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -88,19 +88,18 @@ default-bot: alpha
       instructionSources: [],
     });
 
-    // A project's .claude/teleclaude.md adds to the bot's instructions.
-    const project = path.join(dir, "project");
-    await mkdir(path.join(project, ".claude"), { recursive: true });
-    await writeFile(
-      path.join(project, ".claude", "teleclaude.md"),
-      "<!-- a note for people, not the model -->\nRelease dates are on the wiki.\n",
-    );
-    expect(await delegateSettings(project, "beta")).toMatchObject({
+    // The project file's text, as the plugin read it, adds to the bot's instructions.
+    const where = "/somewhere/project/.claude/teleclaude.md";
+    const text =
+      "---\ncommands:\n  deploy: {description: Deploy}\n---\n" +
+      "<!-- a note for people, not the model -->\nRelease dates are on the wiki.\n";
+    expect(await delegateSettings(undefined, "beta", { text, where })).toMatchObject({
       instructions: "Answer status questions yourself.\n\nRelease dates are on the wiki.",
-      instructionSources: [instructions, path.join(project, ".claude", "teleclaude.md")],
+      instructionSources: [instructions, where],
     });
     expect(
-      (await delegateSettings(path.join(dir, "elsewhere"), "beta")).instructionSources,
+      (await delegateSettings(undefined, "beta", { text: "<!-- notes only -->", where }))
+        .instructionSources,
     ).toEqual([instructions]);
   });
 

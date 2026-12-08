@@ -53,13 +53,39 @@ messages: `/teleclaude delegate [bot] [mode]` (or Claude itself, through its `de
 | `agent+triage` | the small model screens first: routine messages to the agent, the rest to the main session |
 
 What the helpers may handle comes from, combined: the bot's `delegate.instructions` file in the
-config, the project's `.claude/teleclaude.md`, and anything the session adds when delegating. This
-repository's own [`.claude/teleclaude.md`](.claude/teleclaude.md) is an example. The
+config, the [project file](#the-project-file), and anything the session adds when delegating. The
 agent can only reply, read bot info and pass messages on; it cannot touch files or run commands.
 It passes on what it cannot handle by messaging the main session directly (Claude Code's own agent
 messaging), quoting the original message; `escalation: tool` routes this through teleclaude
 instead, for setups where agents cannot message the main session. If the agent stops or fails,
 messages come back to the main session.
+
+### The project file
+
+A project can keep its own Telegram commands and delegation instructions in `.claude/teleclaude.md`.
+The plugin reads it, so it is part of the project rather than the bot's configuration: when a
+session connects, the commands join the bot's menu and routing for as long as that session is
+attached, and the text after the frontmatter goes to the helpers when the session delegates.
+
+```text
+---
+commands:
+  deploy: { description: "Deploy the staging build" } # goes to the session
+  hours: { description: "Office hours", response: "Usually 10 to 18 CET." } # answered by the bot
+---
+
+<!-- Notes for people; dropped before the text reaches a model. -->
+
+- Greetings and pings: answer briefly.
+- Anything about code or releases: pass it on to the main session.
+```
+
+The commands use the same form as `commands` in the config; a project command replaces a configured
+one of the same name, and teleclaude's own commands (`/status`, `/allow`, ...) cannot be redefined.
+Changes take effect on the next `/teleclaude connect` (or delegate, for the instructions). This
+repository's own [`.claude/teleclaude.md`](.claude/teleclaude.md) is an example. To keep the file
+elsewhere, set the plugin's `projectFile` option (`/config`, or `pluginConfigs.teleclaude.options`
+in Claude Code's settings) to a path relative to the project, or an absolute one.
 
 Without a bot name the commands use the project's default bot (see below). A session can be
 connected to several bots at once; messages say which bot they came through, and Claude replies
@@ -133,8 +159,8 @@ side by side on one machine.
   Sessions can send only to your private chat and to chats where an allowed user has
   addressed the bot.
 - **No session attached:** the bot says so in the chat the message came from.
-- **The bot's own commands** come from `commands` in the config and appear in its menu, `/start`
-  always among them. A command with a `response` is answered by the bot; any other command for the
+- **The bot's own commands** come from `commands` in the config, plus those of the attached
+  session's [project file](#the-project-file), and appear in its menu, `/start` always among them. A command with a `response` is answered by the bot; any other command for the
   bot, from someone with access, goes to the session marked as a Telegram command (never a Claude
   Code command). In groups a bare `/command` counts as the bot's when the bot declares it (Telegram
   adds `@bot` only when several bots declare the same command); `/command@your_bot` always does.

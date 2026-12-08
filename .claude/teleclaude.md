@@ -1,9 +1,16 @@
+---
+commands:
+  hours:
+    description: When the developer is around
+    response: Usually within the hour, while working on teleclaude.
+---
+
 <!--
-Example teleclaude delegation instructions (see the README, "Delegating routine messages").
-When a session delegates a bot's messages, the text of this file is added to the helpers'
-instructions for every bot used from this project. Copy it to your own project's
-.claude/teleclaude.md and adapt it; the helpers can only reply, read bot info and pass
-messages on to the main session.
+Example teleclaude project file (see the README, "The project file"). The commands above join
+the bot's Telegram menu while a session from this project is attached. When a session delegates
+a bot's messages, the text below is added to the helpers' instructions for every bot used from
+this project. Copy it to your own project's .claude/teleclaude.md and adapt it; the helpers can
+only reply, read bot info and pass messages on to the main session.
 -->
 
 - Greetings and pings: answer briefly.

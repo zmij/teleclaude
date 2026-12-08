@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SidecarConnection } from "./client.js";
 import {
@@ -13,6 +12,7 @@ import {
 } from "./config.js";
 import { connectOrStart } from "./launcher.js";
 import { type BotPaths, botPaths, ensureRuntimeDir } from "./paths.js";
+import { parseProjectFile } from "./project.js";
 
 /**
  * How the plugin side (bridge and ctl) finds a bot's sidecar: the bot named
@@ -59,16 +59,13 @@ export interface DelegateSettings {
   /** Whether the config sets delegation defaults for this bot. */
   configured: boolean;
   /**
-   * The instructions: the bot's configured instruction file, then the project's
-   * `.claude/teleclaude.md`, each when present.
+   * The instructions: the bot's configured instruction file, then the
+   * project file's (as the plugin read it), each when present.
    */
   instructions?: string;
   /** Where the instructions came from, for display. */
   instructionSources: string[];
 }
-
-/** Project-level delegation instructions, relative to the project directory. */
-export const PROJECT_INSTRUCTIONS = path.join(".claude", "teleclaude.md");
 
 /** Instruction files larger than this are refused (they go into prompts). */
 const MAX_INSTRUCTIONS_BYTES = 64 * 1024;
@@ -76,6 +73,7 @@ const MAX_INSTRUCTIONS_BYTES = 64 * 1024;
 export async function delegateSettings(
   projectDir: string | undefined,
   botName?: string | undefined,
+  projectFile?: { text: string; where: string },
 ): Promise<DelegateSettings> {
   const config = await loadConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
@@ -84,15 +82,14 @@ export async function delegateSettings(
   const sources: string[] = [];
   if (delegate?.instructionsFile !== undefined) {
     // A configured file must be readable: a typo should not go unnoticed.
-    parts.push(await readInstructions(delegate.instructionsFile, true));
+    parts.push(await readInstructions(delegate.instructionsFile));
     sources.push(delegate.instructionsFile);
   }
-  if (projectDir !== undefined) {
-    const projectFile = path.join(projectDir, PROJECT_INSTRUCTIONS);
-    const text = await readInstructions(projectFile, false);
-    if (text !== "") {
-      parts.push(text);
-      sources.push(projectFile);
+  if (projectFile !== undefined) {
+    const { instructions } = parseProjectFile(projectFile.text, projectFile.where);
+    if (instructions !== undefined) {
+      parts.push(instructions);
+      sources.push(projectFile.where);
     }
   }
   const instructions = parts
@@ -109,15 +106,12 @@ export async function delegateSettings(
   };
 }
 
-/** Reads an instruction file; a missing optional file reads as empty. */
-async function readInstructions(file: string, required: boolean): Promise<string> {
+/** Reads the configured instruction file. */
+async function readInstructions(file: string): Promise<string> {
   let text: string;
   try {
     text = await readFile(file, "utf8");
   } catch (error) {
-    if (!required && (error as NodeJS.ErrnoException).code === "ENOENT") {
-      return "";
-    }
     throw new ConfigError(
       `cannot read the delegate instructions ${file}: ${(error as Error).message}`,
     );

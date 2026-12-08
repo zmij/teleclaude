@@ -68,4 +68,21 @@ describe("ctl command line", () => {
       message: "--chat must be an integer",
     });
   });
+
+  it("parses the project file the plugin pipes in, naming it in errors", () => {
+    const where = "--project-file=/p/.claude/teleclaude.md";
+    expect(
+      run(["commands", "--session=s", where], "---\ncommands:\n  deploy: {description: Go}\n---\n")
+        .out,
+    ).toMatchObject({ ok: false, error: "not-running" });
+    expect(run(["commands", "--session=s", where], "---\nmodel: x\n---\n").out).toMatchObject({
+      ok: false,
+      message: "/p/.claude/teleclaude.md: unknown frontmatter key(s): model",
+    });
+    expect(run(["delegate-settings", where], "Be brief.\n").out).toMatchObject({
+      ok: true,
+      instructions: "Be brief.",
+      instructionSources: ["/p/.claude/teleclaude.md"],
+    });
+  });
 });
