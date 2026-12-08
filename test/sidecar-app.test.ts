@@ -544,11 +544,11 @@ describe("sidecar with Telegram, store and sessions", () => {
   it("starts polling and publishes command menus by target", () => {
     expect(telegram.polling).toBe(true);
     expect(telegram.menus).toEqual([
-      { scope: "all_private_chats", commands: ["start", "hello", "status"] },
-      { scope: "all_group_chats", commands: ["start", "hello", "status"] },
+      { scope: "all_private_chats", commands: ["start", "hello", "help", "status"] },
+      { scope: "all_group_chats", commands: ["start", "hello", "help", "status"] },
       {
         scope: `chat:${OWNER}`,
-        commands: ["start", "hello", "status", "allow", "revoke", "users", "info"],
+        commands: ["start", "hello", "help", "status", "allow", "revoke", "users", "info"],
       },
     ]);
   });
@@ -567,7 +567,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     await vi.waitFor(() => expect(telegram.menus).toHaveLength(3));
     expect(telegram.menus[0]).toEqual({
       scope: "all_private_chats",
-      commands: ["start", "hello", "deploy", "hours", "status"],
+      commands: ["start", "hello", "deploy", "hours", "help", "status"],
     });
 
     // A bare /deploy in a group is ours now, and goes to the session.
@@ -586,7 +586,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     telegram.menus.length = 0;
     await request({ type: "detach", sessionId: "a" });
     await vi.waitFor(() => expect(telegram.menus).toHaveLength(3));
-    expect(telegram.menus[0]?.commands).toEqual(["start", "hello", "status"]);
+    expect(telegram.menus[0]?.commands).toEqual(["start", "hello", "help", "status"]);
   });
 
   it("refuses project commands that clash with teleclaude's own", async () => {

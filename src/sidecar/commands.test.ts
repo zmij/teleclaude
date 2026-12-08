@@ -184,4 +184,16 @@ describe("answerCommand", () => {
     expect(store.grants()).toEqual([]);
     expect(await run("status", "", fromBea)).toBe("No Claude session is connected.");
   });
+
+  it("explains the bot with /help, listing owner commands only to the owner", async () => {
+    const forOwner = await run("help");
+    expect(forOwner).toMatch(/I pass messages on to a Claude Code session/);
+    expect(forOwner).toMatch(/\/allow dm\|group\|both/);
+    const fromBea: TgMessage = { ...ownerDm(), chat: { id: 5, type: "private" }, from: BEA };
+    const forOthers = await run("help", "", fromBea);
+    expect(forOthers).toMatch(/\/status/);
+    expect(forOthers).not.toMatch(/\/allow/);
+    const inGroup: TgMessage = { ...ownerDm(), chat: { id: -100, type: "supergroup" }, from: BEA };
+    expect(await run("help", "", inGroup)).toBe(forOthers);
+  });
 });
