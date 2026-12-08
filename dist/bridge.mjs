@@ -7608,6 +7608,8 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DELEGATE_MODES = ["off", "triage", "agent", "agent+triage"];
+var DEFAULT_DELEGATE_MODEL = "haiku";
 function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
@@ -7651,7 +7653,7 @@ function parseConfig(text, source = "config") {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention"], where);
+    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate"], where);
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -7661,7 +7663,14 @@ function parseConfig(text, source = "config") {
       throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
     }
     const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
-    bots.set(name, { name, token: new Secret(token.trim()), ownerId, retentionMs });
+    const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
+    bots.set(name, {
+      name,
+      token: new Secret(token.trim()),
+      ownerId,
+      retentionMs,
+      ...delegate !== void 0 && { delegate }
+    });
   }
   if (bots.size === 0) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
@@ -7719,6 +7728,30 @@ function resolveBot(config, options = {}) {
     `several bots are configured (${botList(config)}); set default-bot, map this project under projects, or set TELECLAUDE_BOT`
   );
 }
+function parseDelegate(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["model", "mode", "instructions"], where);
+  const model = map.model ?? DEFAULT_DELEGATE_MODEL;
+  if (typeof model !== "string" || model.trim() === "") {
+    throw new ConfigError(`${where}.model must be a model name such as haiku`);
+  }
+  const mode = map.mode ?? "agent";
+  if (typeof mode !== "string" || !DELEGATE_MODES.includes(mode)) {
+    throw new ConfigError(`${where}.mode must be one of ${DELEGATE_MODES.join(", ")}`);
+  }
+  let instructionsFile;
+  if (map.instructions !== void 0) {
+    if (typeof map.instructions !== "string" || map.instructions === "") {
+      throw new ConfigError(`${where}.instructions must be the path of a file`);
+    }
+    instructionsFile = normaliseDir(map.instructions, `${where}.instructions`);
+  }
+  return {
+    model: model.trim(),
+    mode,
+    ...instructionsFile !== void 0 && { instructionsFile }
+  };
+}
 function expectMap(value, where) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be a mapping`);
@@ -7740,7 +7773,7 @@ function expectBot(value, bots, where) {
 function normaliseDir(dir, where) {
   const expanded = dir === "~" || dir.startsWith("~/") ? path.join(homedir(), dir.slice(1)) : dir;
   if (!path.isAbsolute(expanded)) {
-    throw new ConfigError(`${where}: project directories must be absolute or start with ~/`);
+    throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
   return path.resolve(expanded);
 }
@@ -7846,6 +7879,7 @@ async function resolveTarget(projectDir, botName) {
   await ensureRuntimeDir();
   return { bot, paths: botPaths(bot.name) };
 }
+var MAX_INSTRUCTIONS_BYTES = 64 * 1024;
 function namedBot(config, name) {
   const bot = config.bots.get(name);
   if (bot === void 0) {

@@ -22428,6 +22428,8 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DELEGATE_MODES = ["off", "triage", "agent", "agent+triage"];
+var DEFAULT_DELEGATE_MODEL = "haiku";
 function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
@@ -22471,7 +22473,7 @@ function parseConfig(text, source = "config") {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention"], where);
+    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate"], where);
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -22481,7 +22483,14 @@ function parseConfig(text, source = "config") {
       throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
     }
     const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
-    bots.set(name, { name, token: new Secret(token.trim()), ownerId, retentionMs });
+    const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
+    bots.set(name, {
+      name,
+      token: new Secret(token.trim()),
+      ownerId,
+      retentionMs,
+      ...delegate !== void 0 && { delegate }
+    });
   }
   if (bots.size === 0) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
@@ -22502,6 +22511,30 @@ function parseConfig(text, source = "config") {
     bots,
     ...typeof defaultBot === "string" && { defaultBot },
     projects
+  };
+}
+function parseDelegate(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["model", "mode", "instructions"], where);
+  const model = map.model ?? DEFAULT_DELEGATE_MODEL;
+  if (typeof model !== "string" || model.trim() === "") {
+    throw new ConfigError(`${where}.model must be a model name such as haiku`);
+  }
+  const mode = map.mode ?? "agent";
+  if (typeof mode !== "string" || !DELEGATE_MODES.includes(mode)) {
+    throw new ConfigError(`${where}.mode must be one of ${DELEGATE_MODES.join(", ")}`);
+  }
+  let instructionsFile;
+  if (map.instructions !== void 0) {
+    if (typeof map.instructions !== "string" || map.instructions === "") {
+      throw new ConfigError(`${where}.instructions must be the path of a file`);
+    }
+    instructionsFile = normaliseDir(map.instructions, `${where}.instructions`);
+  }
+  return {
+    model: model.trim(),
+    mode,
+    ...instructionsFile !== void 0 && { instructionsFile }
   };
 }
 function expectMap(value, where) {
@@ -22525,7 +22558,7 @@ function expectBot(value, bots, where) {
 function normaliseDir(dir, where) {
   const expanded = dir === "~" || dir.startsWith("~/") ? path.join(homedir(), dir.slice(1)) : dir;
   if (!path.isAbsolute(expanded)) {
-    throw new ConfigError(`${where}: project directories must be absolute or start with ~/`);
+    throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
   return path.resolve(expanded);
 }
@@ -22683,8 +22716,14 @@ async function answerCommand(command, args, message, context) {
     }
   }
   switch (command) {
-    case "status":
-      return context.attachedLabel === void 0 ? "No Claude session is connected." : `Connected to Claude session: ${context.attachedLabel}`;
+    case "status": {
+      if (context.attachedLabel === void 0) {
+        return "No Claude session is connected.";
+      }
+      const delegation = context.delegation;
+      const delegated = delegation === void 0 ? "" : ` (delegating: ${delegation.mode}${delegation.model ? `, ${delegation.model}` : ""})`;
+      return `Connected to Claude session: ${context.attachedLabel}${delegated}`;
+    }
     case "users":
       return listUsers(context.store);
     case "allow":
@@ -22721,7 +22760,7 @@ function formatBotInfo(info2) {
   const privacy = info2.bot.canReadAllGroupMessages ? "off (sees all group messages)" : "on (sees mentions and commands only)";
   return [
     `@${info2.bot.username} (${info2.bot.id})`,
-    `\u2022 Polling: ${info2.polling ? "on" : "stopped"}; session: ${info2.attachedLabel ?? "none connected"}`,
+    `\u2022 Polling: ${info2.polling ? "on" : "stopped"}; session: ${info2.attachedLabel ?? "none connected"}${info2.delegation ? ` (delegating: ${info2.delegation.mode}${info2.delegation.model ? `, ${info2.delegation.model}` : ""})` : ""}`,
     `\u2022 Privacy mode: ${privacy}`,
     `\u2022 Can be added to groups: ${yes(info2.bot.canJoinGroups)}; threads in private chats: ${yes(info2.bot.topicsEnabled)}; manages bots: ${yes(info2.bot.canManageBots)}`,
     `\u2022 Messages kept for ${formatDuration(info2.retentionMs)}; access granted: ${info2.grants.dm} DM, ${info2.grants.group} group`
@@ -22891,6 +22930,7 @@ var LIMITS = {
   label: 256,
   text: 64 * 1024
 };
+var DELEGATION_MODES = ["off", "triage", "agent", "agent+triage"];
 var ProtocolError = class extends Error {
   name = "ProtocolError";
 };
@@ -22912,6 +22952,23 @@ function parseRequest(value) {
     case "status":
     case "resume-polling":
       return { id, type, sessionId };
+    case "delegation": {
+      const mode = record.mode;
+      if (typeof mode !== "string" || !DELEGATION_MODES.includes(mode)) {
+        throw new ProtocolError(`mode must be one of ${DELEGATION_MODES.join(", ")}`);
+      }
+      const model = record.model;
+      if (model !== void 0 && (typeof model !== "string" || model.length > 128)) {
+        throw new ProtocolError("model must be a short string");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        mode,
+        ...typeof model === "string" && model !== "" && { model }
+      };
+    }
     case "info": {
       const chatId = optionalInteger(record, "chatId");
       return { id, type, sessionId, ...chatId !== void 0 && { chatId } };
@@ -23022,6 +23079,10 @@ var Attachments = class {
   get attached() {
     return this.#attached === void 0 ? void 0 : this.#byConnection.get(this.#attached);
   }
+  /** The registration of a connection, if it registered. */
+  registration(connection) {
+    return this.#byConnection.get(connection);
+  }
   /** Number of registered connections (for idle shutdown). */
   get size() {
     return this.#byConnection.size;
@@ -23071,6 +23132,8 @@ var NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 var SidecarServer = class {
   #attachments = new Attachments();
   #connections = /* @__PURE__ */ new Map();
+  /** How each registered session handles messages, when it delegates them. */
+  #delegations = /* @__PURE__ */ new Map();
   #options;
   #server;
   #nextConnection = 1;
@@ -23120,6 +23183,11 @@ var SidecarServer = class {
   get attachedLabel() {
     return this.#attachments.attached?.label;
   }
+  /** How the attached session handles messages, when it delegates them. */
+  get attachedDelegation() {
+    const attached = this.#attachments.attached;
+    return attached === void 0 ? void 0 : this.#delegations.get(attached.sessionId);
+  }
   /** Number of registered sessions. */
   get sessions() {
     return this.#attachments.size;
@@ -23146,7 +23214,11 @@ var SidecarServer = class {
     socket.on("error", (error) => this.#log(`connection ${connection}: ${error.message}`));
     socket.on("close", () => {
       this.#connections.delete(connection);
+      const sessionId = this.#attachments.registration(connection)?.sessionId;
       void this.#apply(this.#attachments.unregister(connection));
+      if (sessionId !== void 0 && !this.#attachments.status(sessionId).registered) {
+        this.#delegations.delete(sessionId);
+      }
       this.#armIdleTimer();
     });
   }
@@ -23199,9 +23271,26 @@ var SidecarServer = class {
           ok: true,
           status: {
             ...this.#attachments.status(sessionId),
-            ...polling !== void 0 && { polling: polling.active }
+            ...polling !== void 0 && { polling: polling.active },
+            ...this.attachedDelegation !== void 0 && { delegation: this.attachedDelegation }
           }
         });
+        return;
+      }
+      case "delegation": {
+        if (!this.#attachments.status(sessionId).registered) {
+          this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
+        }
+        if (request.mode === "off") {
+          this.#delegations.delete(sessionId);
+        } else {
+          this.#delegations.set(sessionId, {
+            mode: request.mode,
+            ...request.model !== void 0 && { model: request.model }
+          });
+        }
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "info": {
@@ -23350,6 +23439,7 @@ async function startSidecar(deps) {
         ownerId: bot.ownerId,
         store,
         attachedLabel: server.attachedLabel,
+        delegation: server.attachedDelegation,
         recentForward: recent,
         describe: describe2
       });
@@ -23415,6 +23505,7 @@ async function startSidecar(deps) {
         bot: await telegram.describeBot(),
         polling: telegram.polling,
         ...label !== void 0 && { attachedLabel: label },
+        ...server.attachedDelegation !== void 0 && { delegation: server.attachedDelegation },
         retentionMs: bot.retentionMs,
         grants: {
           dm: grants.filter((grant) => grant.dm).length,

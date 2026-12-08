@@ -61,6 +61,13 @@ telegram:
   work_bot:
     api-key: "987654321:BB..."
     owner-id: 123456789
+    # Optional. Defaults for letting a cheaper model handle routine messages while a session
+    # is busy (a session switches it on with /teleclaude delegate; modes: off, triage, agent,
+    # agent+triage).
+    delegate:
+      model: haiku
+      mode: agent+triage
+      instructions: ~/.config/teleclaude/agents/work_bot.md # what it may handle itself
 
 # Optional. Which bot a project uses. Not stored in the project, so nothing is committed;
 # a directory also covers everything below it, such as Claude Code worktrees.

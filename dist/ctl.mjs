@@ -7605,6 +7605,8 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DELEGATE_MODES = ["off", "triage", "agent", "agent+triage"];
+var DEFAULT_DELEGATE_MODEL = "haiku";
 function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
@@ -7648,7 +7650,7 @@ function parseConfig(text, source = "config") {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention"], where);
+    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate"], where);
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -7658,7 +7660,14 @@ function parseConfig(text, source = "config") {
       throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
     }
     const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
-    bots.set(name, { name, token: new Secret(token.trim()), ownerId, retentionMs });
+    const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
+    bots.set(name, {
+      name,
+      token: new Secret(token.trim()),
+      ownerId,
+      retentionMs,
+      ...delegate !== void 0 && { delegate }
+    });
   }
   if (bots.size === 0) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
@@ -7716,6 +7725,30 @@ function resolveBot(config, options = {}) {
     `several bots are configured (${botList(config)}); set default-bot, map this project under projects, or set TELECLAUDE_BOT`
   );
 }
+function parseDelegate(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["model", "mode", "instructions"], where);
+  const model = map.model ?? DEFAULT_DELEGATE_MODEL;
+  if (typeof model !== "string" || model.trim() === "") {
+    throw new ConfigError(`${where}.model must be a model name such as haiku`);
+  }
+  const mode = map.mode ?? "agent";
+  if (typeof mode !== "string" || !DELEGATE_MODES.includes(mode)) {
+    throw new ConfigError(`${where}.mode must be one of ${DELEGATE_MODES.join(", ")}`);
+  }
+  let instructionsFile;
+  if (map.instructions !== void 0) {
+    if (typeof map.instructions !== "string" || map.instructions === "") {
+      throw new ConfigError(`${where}.instructions must be the path of a file`);
+    }
+    instructionsFile = normaliseDir(map.instructions, `${where}.instructions`);
+  }
+  return {
+    model: model.trim(),
+    mode,
+    ...instructionsFile !== void 0 && { instructionsFile }
+  };
+}
 function expectMap(value, where) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be a mapping`);
@@ -7737,13 +7770,16 @@ function expectBot(value, bots, where) {
 function normaliseDir(dir, where) {
   const expanded = dir === "~" || dir.startsWith("~/") ? path.join(homedir(), dir.slice(1)) : dir;
   if (!path.isAbsolute(expanded)) {
-    throw new ConfigError(`${where}: project directories must be absolute or start with ~/`);
+    throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
   return path.resolve(expanded);
 }
 function botList(config) {
   return [...config.bots.keys()].join(", ");
 }
+
+// src/shared/sidecar.ts
+import { readFile as readFile2 } from "node:fs/promises";
 
 // src/shared/paths.ts
 import { createHash } from "node:crypto";
@@ -7805,6 +7841,36 @@ async function listBots(projectDir) {
   }
   return { bots: [...config.bots.keys()], default: defaultBot };
 }
+var MAX_INSTRUCTIONS_BYTES = 64 * 1024;
+async function delegateSettings(projectDir, botName) {
+  const config = await loadConfig();
+  const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
+  const delegate = bot.delegate;
+  let instructions;
+  if (delegate?.instructionsFile !== void 0) {
+    try {
+      const text = await readFile2(delegate.instructionsFile, "utf8");
+      if (Buffer.byteLength(text) > MAX_INSTRUCTIONS_BYTES) {
+        throw new ConfigError(`${delegate.instructionsFile} is larger than 64 KiB`);
+      }
+      instructions = text;
+    } catch (error) {
+      if (error instanceof ConfigError) {
+        throw error;
+      }
+      throw new ConfigError(
+        `cannot read the delegate instructions ${delegate.instructionsFile}: ${error.message}`
+      );
+    }
+  }
+  return {
+    bot: bot.name,
+    model: delegate?.model ?? DEFAULT_DELEGATE_MODEL,
+    mode: delegate?.mode ?? "agent",
+    configured: delegate !== void 0,
+    ...instructions !== void 0 && { instructions }
+  };
+}
 function namedBot(config, name) {
   const bot = config.bots.get(name);
   if (bot === void 0) {
@@ -7822,6 +7888,8 @@ var { values, positionals } = parseArgs({
     session: { type: "string" },
     project: { type: "string" },
     bot: { type: "string" },
+    mode: { type: "string" },
+    model: { type: "string" },
     chat: { type: "string" },
     thread: { type: "string" }
   }
@@ -7855,6 +7923,18 @@ async function request(verb, sessionId) {
       return { type: verb, sessionId };
     case "resume":
       return { type: "resume-polling", sessionId };
+    case "delegation": {
+      const mode = values.mode;
+      if (mode === void 0 || !DELEGATE_MODES.includes(mode)) {
+        throw new Error(`--mode must be one of ${DELEGATE_MODES.join(", ")}`);
+      }
+      return {
+        type: "delegation",
+        sessionId,
+        mode,
+        ...values.model !== void 0 && values.model !== "" && { model: values.model }
+      };
+    }
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...chatId !== void 0 && { chatId } };
@@ -7873,7 +7953,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, delegation, delegate-settings or bots`
       );
   }
 }
@@ -7881,6 +7961,10 @@ async function main() {
   const [verb = ""] = positionals;
   if (verb === "bots") {
     print({ ok: true, ...await listBots(values.project) });
+    return 0;
+  }
+  if (verb === "delegate-settings") {
+    print({ ok: true, ...await delegateSettings(values.project, values.bot) });
     return 0;
   }
   const sessionId = values.session;
