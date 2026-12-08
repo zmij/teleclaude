@@ -4,6 +4,7 @@ import {
   MAX_HISTORY_MESSAGES,
   type PollingStopReason,
 } from "../shared/protocol.js";
+import type { InstallDeps } from "../shared/transcription-env.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
@@ -12,6 +13,7 @@ import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./rout
 import { SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
 import type { MenuCommand, PollingEnd, TelegramPort } from "./telegram.js";
+import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 
 /**
@@ -84,10 +86,13 @@ export interface SidecarDeps {
   log: (line: string) => void;
   /** How long "typing…" is shown without an answer; defaults to five minutes. */
   typingTimeoutMs?: number;
+  /** How the managed transcription environment is installed (tests fake the programs). */
+  transcriptionInstall?: InstallDeps;
 }
 
 export interface Sidecar {
   server: SidecarServer;
+  transcription: Transcription;
   stop(): Promise<void>;
 }
 
@@ -113,6 +118,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   // "typing…" in a chat from the moment a message goes to the session until
   // the session answers there, or the time limit passes.
+  const transcription = new Transcription(bot.transcribe, log, deps.transcriptionInstall);
   const typing = new TypingIndicator((chatId, threadId) => telegram.sendTyping(chatId, threadId), {
     ...(deps.typingTimeoutMs !== undefined && { timeoutMs: deps.typingTimeoutMs }),
     log,
@@ -147,6 +153,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         delegation: server.attachedDelegation,
         recentForward: recent,
         describe,
+        transcription: await transcription.state(),
       });
       await telegram.send(message.chat.id, reply, threadOf(message));
       return;
@@ -235,6 +242,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         polling: telegram.polling,
         ...(label !== undefined && { attachedLabel: label }),
         ...(server.attachedDelegation !== undefined && { delegation: server.attachedDelegation }),
+        transcription: await transcription.state(),
         retentionMs: bot.retentionMs,
         grants: {
           dm: grants.filter((grant) => grant.dm).length,
@@ -316,6 +324,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
       updateMenus();
     },
+    transcription: () => transcription.state(),
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: deps.onIdle,
     log,
@@ -326,9 +335,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   await menus;
   polls.restore();
   startPolling();
+  // Never blocks start-up: a missing environment installs in the background.
+  transcription.start().catch((error: unknown) => {
+    log(`transcription: ${(error as Error).message}`);
+  });
 
   return {
     server,
+    transcription,
     async stop() {
       clearInterval(pruneTimer);
       typing.stopAll();

@@ -107,7 +107,51 @@ export interface BotConfig {
   delegate?: DelegateConfig;
   /** Telegram commands for the bot's menu, by name (without the slash). */
   commands: ReadonlyMap<string, CommandConfig>;
+  /** Voice note transcription, when set up (opt-in). */
+  transcribe?: TranscribeConfig;
 }
+
+/** Where speech-to-text runs: a teleclaude-managed environment, or the user's own command. */
+export type TranscribeConfig = (ManagedTranscribe | CommandTranscribe) & TranscribeBehaviour;
+
+/** A complete managed transcription config. */
+export type ManagedTranscribeConfig = ManagedTranscribe & TranscribeBehaviour;
+
+/** A per-user Python environment teleclaude installs and removes itself. */
+export interface ManagedTranscribe {
+  kind: "managed";
+  /** The environment's folder (absolute). */
+  venv: string;
+  model: string;
+  device: TranscribeDevice;
+  /** Install NVIDIA's CUDA libraries into the environment: always, never, or when a GPU is found. */
+  gpuLibraries: "auto" | boolean;
+  language?: string;
+}
+
+/** A command the user installed: an argument list, `{input}` standing for the audio file. */
+export interface CommandTranscribe {
+  kind: "command";
+  command: readonly string[];
+}
+
+export type TranscribeDevice = "auto" | "cuda" | "cpu";
+
+/** How transcription is used once it can run. */
+export interface TranscribeBehaviour {
+  /** Delivered notes up to this long are transcribed on arrival; unset: on request only. */
+  autoMaxMs?: number;
+  videoNotes: boolean;
+  /** Longer notes are never transcribed. */
+  maxDurationMs: number;
+  /** The command is stopped after this long. */
+  timeoutMs: number;
+}
+
+export const DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
+export const DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
+const DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1000;
+const DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1000;
 
 /** A Telegram command of the bot (not a Claude Code command). */
 export interface CommandConfig {
@@ -186,7 +230,15 @@ export function parseConfig(text: string, source = "config"): Config {
     throw new ConfigError(`${source}: invalid YAML: ${(error as Error).message}`);
   }
   const root = expectMap(raw, source);
-  rejectUnknownKeys(root, ["telegram", "default-bot", "projects", "retention"], source);
+  rejectUnknownKeys(
+    root,
+    ["telegram", "default-bot", "projects", "retention", "transcribe"],
+    source,
+  );
+  const defaultTranscribe =
+    root.transcribe === undefined
+      ? undefined
+      : parseTranscribe(root.transcribe, `${source}: transcribe`);
   const defaultRetentionMs =
     root.retention === undefined
       ? DEFAULT_RETENTION_MS
@@ -200,7 +252,11 @@ export function parseConfig(text: string, source = "config"): Config {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate", "commands"], where);
+    rejectUnknownKeys(
+      bot,
+      ["api-key", "owner-id", "retention", "delegate", "commands", "transcribe"],
+      where,
+    );
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -216,6 +272,13 @@ export function parseConfig(text: string, source = "config"): Config {
     const delegate =
       bot.delegate === undefined ? undefined : parseDelegate(bot.delegate, `${where}.delegate`);
     const commands = parseCommands(bot.commands, `${where}.commands`);
+    // A bot's own transcribe section replaces the top-level one; `false` turns it off.
+    const transcribe =
+      bot.transcribe === false
+        ? undefined
+        : bot.transcribe === undefined
+          ? defaultTranscribe
+          : parseTranscribe(bot.transcribe, `${where}.transcribe`);
     bots.set(name, {
       name,
       token: new Secret(token.trim()),
@@ -223,6 +286,7 @@ export function parseConfig(text: string, source = "config"): Config {
       retentionMs,
       ...(delegate !== undefined && { delegate }),
       commands,
+      ...(transcribe !== undefined && { transcribe }),
     });
   }
   if (bots.size === 0) {
@@ -381,6 +445,102 @@ function rejectUnknownKeys(map: Record<string, unknown>, known: string[], where:
       throw new ConfigError(`${where}: unknown key "${key}" (expected: ${known.join(", ")})`);
     }
   }
+}
+
+const SHORT_UNITS: Record<string, number> = { s: 1000, m: 60 * 1000, h: 60 * 60 * 1000 };
+
+/** Parses a short duration such as `90s`, `2m` (minutes) or `1h` into milliseconds. */
+export function parseShortDuration(value: unknown, where: string): number {
+  const match = typeof value === "string" ? /^\s*(\d+)\s*([smh])\s*$/i.exec(value) : null;
+  const amount = Number(match?.[1]);
+  const unit = SHORT_UNITS[match?.[2]?.toLowerCase() ?? ""];
+  if (unit === undefined || !Number.isSafeInteger(amount) || amount <= 0) {
+    throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
+  }
+  return amount * unit;
+}
+
+const MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
+const BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];
+
+function parseTranscribe(value: unknown, where: string): TranscribeConfig {
+  // `transcribe: {}` (or an empty section) means the managed environment with its defaults.
+  const map = value === null ? {} : expectMap(value, where);
+  rejectUnknownKeys(map, ["command", ...MANAGED_KEYS, ...BEHAVIOUR_KEYS], where);
+  const behaviour: TranscribeBehaviour = {
+    ...(map.auto !== undefined &&
+      map.auto !== false && { autoMaxMs: parseShortDuration(map.auto, `${where}.auto`) }),
+    videoNotes: optionalBoolean(map["video-notes"], `${where}.video-notes`) ?? false,
+    maxDurationMs:
+      map["max-duration"] === undefined
+        ? DEFAULT_TRANSCRIBE_MAX_DURATION_MS
+        : parseShortDuration(map["max-duration"], `${where}.max-duration`),
+    timeoutMs:
+      map.timeout === undefined
+        ? DEFAULT_TRANSCRIBE_TIMEOUT_MS
+        : parseShortDuration(map.timeout, `${where}.timeout`),
+  };
+  if (map.command !== undefined) {
+    const managed = MANAGED_KEYS.filter((key) => map[key] !== undefined);
+    if (managed.length > 0) {
+      throw new ConfigError(
+        `${where}: command replaces the managed environment; drop ${managed.join(", ")}`,
+      );
+    }
+    const command = map.command;
+    if (
+      !Array.isArray(command) ||
+      command.length === 0 ||
+      !command.every((arg) => typeof arg === "string" && arg !== "")
+    ) {
+      throw new ConfigError(`${where}.command must be a list: the program, then its arguments`);
+    }
+    if (!command.some((arg) => arg.includes("{input}"))) {
+      throw new ConfigError(`${where}.command must pass the audio file as {input}`);
+    }
+    const [program, ...args] = command as string[];
+    return { kind: "command", command: [expandHome(program as string), ...args], ...behaviour };
+  }
+  const venv = map.venv ?? DEFAULT_TRANSCRIBE_VENV;
+  if (typeof venv !== "string" || venv.trim() === "") {
+    throw new ConfigError(`${where}.venv must be a folder`);
+  }
+  const model = map.model ?? DEFAULT_TRANSCRIBE_MODEL;
+  if (typeof model !== "string" || !/^[\w./-]{1,200}$/.test(model)) {
+    throw new ConfigError(`${where}.model must be a model name such as large-v3-turbo or small`);
+  }
+  const device = map.device ?? "auto";
+  if (device !== "auto" && device !== "cuda" && device !== "cpu") {
+    throw new ConfigError(`${where}.device must be auto, cuda or cpu`);
+  }
+  const gpu = map["gpu-libraries"] ?? "auto";
+  if (gpu !== "auto" && typeof gpu !== "boolean") {
+    throw new ConfigError(`${where}.gpu-libraries must be auto, true or false`);
+  }
+  const language = map.language;
+  if (language !== undefined && (typeof language !== "string" || !/^[a-z]{2,3}$/.test(language))) {
+    throw new ConfigError(`${where}.language must be a language code such as ru or en`);
+  }
+  return {
+    kind: "managed",
+    venv: normaliseDir(venv, `${where}.venv`),
+    model,
+    device,
+    gpuLibraries: gpu,
+    ...(typeof language === "string" && { language }),
+    ...behaviour,
+  };
+}
+
+function optionalBoolean(value: unknown, where: string): boolean | undefined {
+  if (value !== undefined && typeof value !== "boolean") {
+    throw new ConfigError(`${where} must be true or false`);
+  }
+  return value;
+}
+
+function expandHome(file: string): string {
+  return file === "~" || file.startsWith("~/") ? path.join(homedir(), file.slice(1)) : file;
 }
 
 function expectBot(

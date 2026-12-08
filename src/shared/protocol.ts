@@ -332,6 +332,8 @@ export interface StatusResult {
   polling?: boolean;
   /** How the attached session handles messages, when it delegates them. */
   delegation?: Delegation;
+  /** Voice transcription: not-configured, not-installed, installing, ready, or failed: why. */
+  transcription?: string;
 }
 
 /** The bot's own settings, as Telegram reports them. */
@@ -372,6 +374,8 @@ export interface BotInfo {
   attachedLabel?: string;
   /** How the attached session handles messages, when it delegates them. */
   delegation?: Delegation;
+  /** Voice transcription: not-configured, not-installed, installing, ready, or failed: why. */
+  transcription?: string;
   retentionMs: number;
   grants: { dm: number; group: number };
   /** Groups the bot has stored messages from, most recent first. */

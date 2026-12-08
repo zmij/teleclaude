@@ -14,7 +14,14 @@ if (!outDir || !version) {
 }
 
 const BUNDLES = ["sidecar.mjs", "bridge.mjs", "ctl.mjs"];
-const COPIES = ["hooks/hooks.json", "hooks/register.ts", "README.md", "LICENSE", "docs"];
+const COPIES = [
+  "hooks/hooks.json",
+  "hooks/register.ts",
+  "README.md",
+  "LICENSE",
+  "docs",
+  "scripts/transcribe.py",
+];
 
 await rm(outDir, { recursive: true, force: true });
 await mkdir(path.join(outDir, ".claude-plugin"), { recursive: true });

@@ -57,6 +57,8 @@ export interface SidecarServerOptions {
   /** Whether sessions may send to a chat. */
   canSendTo: (chatId: number) => boolean;
   polling?: PollingControl;
+  /** The transcription state, for status requests. */
+  transcription?: () => Promise<string>;
   /** Answers `info` requests: the bot overview, or one group when `chatId` is given. */
   describe?: (chatId?: number) => Promise<InfoResult>;
   /** How long to wait with no registered session before {@link onIdle} fires. */
@@ -273,6 +275,7 @@ export class SidecarServer {
       }
       case "status": {
         const polling = this.#options.polling;
+        const transcription = await this.#options.transcription?.();
         this.#write(connection, {
           type: "response",
           id,
@@ -281,6 +284,7 @@ export class SidecarServer {
             ...this.#attachments.status(sessionId),
             ...(polling !== undefined && { polling: polling.active }),
             ...(this.attachedDelegation !== undefined && { delegation: this.attachedDelegation }),
+            ...(transcription !== undefined && { transcription }),
           },
         });
         return;
