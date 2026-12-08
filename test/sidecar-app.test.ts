@@ -1,0 +1,292 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SidecarConnection } from "../src/shared/client.js";
+import { type BotConfig, Secret } from "../src/shared/config.js";
+import type { SessionEvent } from "../src/shared/protocol.js";
+import { type Sidecar, startSidecar } from "../src/sidecar/app.js";
+import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
+import { MessageStore } from "../src/sidecar/store.js";
+import type { PollingEnd, TelegramPort } from "../src/sidecar/telegram.js";
+
+const OWNER = 1001;
+const FRIEND = 1002;
+const STRANGER = 1003;
+const PEN_PAL = 1004;
+const GROUP = -100777;
+
+/** Stands in for Telegram: lets the test inject updates and polling failures. */
+class FakeTelegram implements TelegramPort {
+  readonly sent: { chatId: number; text: string; threadId?: number }[] = [];
+  polling = false;
+  starts = 0;
+  #onMessage: ((message: TgMessage) => Promise<void>) | undefined;
+  #onEnd: ((end: PollingEnd) => void) | undefined;
+
+  async identify() {
+    return { id: 900, username: "test_bot" };
+  }
+
+  async send(chatId: number, text: string, threadId?: number) {
+    this.sent.push({ chatId, text, ...(threadId !== undefined && { threadId }) });
+  }
+
+  startPolling(onMessage: (message: TgMessage) => Promise<void>, onEnd: (end: PollingEnd) => void) {
+    this.#onMessage = onMessage;
+    this.#onEnd = onEnd;
+    this.polling = true;
+    this.starts++;
+  }
+
+  async stopPolling() {
+    this.polling = false;
+  }
+
+  receive(message: TgMessage) {
+    return this.#onMessage?.(message);
+  }
+
+  fail(end: PollingEnd) {
+    this.polling = false;
+    this.#onEnd?.(end);
+  }
+}
+
+let nextId = 1;
+function dm(from: number, text: string): TgMessage {
+  return {
+    message_id: nextId++,
+    date: 1_700_000_000,
+    chat: { id: from, type: "private" },
+    from: { id: from, first_name: `user${from}` },
+    text,
+  };
+}
+
+function inGroup(from: number, text: string, mention = true): TgMessage {
+  return {
+    message_id: nextId++,
+    date: 1_700_000_000,
+    chat: { id: GROUP, type: "supergroup", title: "Team" },
+    from: { id: from, first_name: `user${from}`, username: `u${from}` },
+    text,
+    entities: mention ? [{ type: "mention", offset: 0, length: 9 }] : [],
+  };
+}
+
+describe("sidecar with Telegram, store and sessions", () => {
+  let dir: string;
+  let telegram: FakeTelegram;
+  let store: MessageStore;
+  let sidecar: Sidecar;
+  let socketPath: string;
+  const connections: SidecarConnection[] = [];
+
+  const bot: BotConfig = {
+    name: "test_bot",
+    token: new Secret("1:fake"),
+    ownerId: OWNER,
+  };
+
+  async function attachedSession(id: string): Promise<SessionEvent[]> {
+    const bridge = await SidecarConnection.connect(socketPath);
+    connections.push(bridge);
+    const events: SessionEvent[] = [];
+    bridge.onEvent((event) => events.push(event));
+    await bridge.request({ type: "register", sessionId: id, label: id });
+    await bridge.request({ type: "attach", sessionId: id });
+    return events;
+  }
+
+  async function request(body: Parameters<SidecarConnection["request"]>[0]) {
+    const connection = await SidecarConnection.connect(socketPath);
+    connections.push(connection);
+    return connection.request(body);
+  }
+
+  const storedActions = () => {
+    const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
+    try {
+      return db.prepare("SELECT sender_id, action, reason FROM messages ORDER BY id").all();
+    } finally {
+      db.close();
+    }
+  };
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-app-"));
+    socketPath = path.join(dir, "bot.sock");
+    telegram = new FakeTelegram();
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    store.grant({ id: FRIEND }, "group");
+    store.grant({ id: PEN_PAL }, "dm");
+    sidecar = await startSidecar({
+      bot,
+      telegram,
+      store,
+      socketPath,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      log: () => {},
+    });
+  });
+
+  afterEach(async () => {
+    for (const connection of connections.splice(0)) {
+      connection.close();
+    }
+    await sidecar.stop();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("starts polling", () => {
+    expect(telegram.polling).toBe(true);
+  });
+
+  it("forwards the owner's private messages with their chat", async () => {
+    const events = await attachedSession("a");
+    await telegram.receive(dm(OWNER, "run the tests"));
+
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toEqual({
+        type: "message",
+        text: "run the tests",
+        chat: { id: OWNER, type: "private" },
+        from: { id: OWNER, name: `user${OWNER}` },
+      }),
+    );
+  });
+
+  it("forwards private messages from users granted DM access, and lets the session reply", async () => {
+    const events = await attachedSession("a");
+    await telegram.receive(dm(PEN_PAL, "hello"));
+
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toMatchObject({ type: "message", chat: { id: PEN_PAL } }),
+    );
+    await request({ type: "send", sessionId: "a", text: "hi back", chatId: PEN_PAL });
+    expect(telegram.sent.at(-1)).toEqual({ chatId: PEN_PAL, text: "hi back" });
+  });
+
+  it("applies access granted while running", async () => {
+    const events = await attachedSession("a");
+    await telegram.receive(dm(STRANGER, "first"));
+    expect(telegram.sent.at(-1)).toEqual({ chatId: STRANGER, text: REFUSAL });
+
+    store.grant({ id: STRANGER }, "dm");
+    await telegram.receive(dm(STRANGER, "second"));
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toMatchObject({ type: "message", text: "second" }),
+    );
+  });
+
+  it("keeps the thread of a private-chat thread message and replies into it", async () => {
+    const events = await attachedSession("a");
+    await telegram.receive({
+      ...dm(OWNER, "in a thread"),
+      message_thread_id: 42,
+      is_topic_message: true,
+    });
+
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toMatchObject({
+        type: "message",
+        chat: { id: OWNER, type: "private", threadId: 42 },
+      }),
+    );
+    await request({
+      type: "send",
+      sessionId: "a",
+      text: "threaded reply",
+      chatId: OWNER,
+      threadId: 42,
+    });
+    expect(telegram.sent.at(-1)).toEqual({ chatId: OWNER, text: "threaded reply", threadId: 42 });
+  });
+
+  it("ignores a thread id on messages that are not topic messages", async () => {
+    const events = await attachedSession("a");
+    await telegram.receive({ ...inGroup(OWNER, "@test_bot hi"), message_thread_id: 7 });
+    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message" }));
+    expect(events.at(-1)).not.toHaveProperty("chat.threadId");
+  });
+
+  it("answers in the thread when refusing or when no session is attached", async () => {
+    await telegram.receive({ ...dm(STRANGER, "hi"), message_thread_id: 5, is_topic_message: true });
+    expect(telegram.sent.at(-1)).toEqual({ chatId: STRANGER, text: REFUSAL, threadId: 5 });
+
+    await telegram.receive({
+      ...dm(OWNER, "anyone?"),
+      message_thread_id: 6,
+      is_topic_message: true,
+    });
+    expect(telegram.sent.at(-1)).toMatchObject({ chatId: OWNER, threadId: 6 });
+  });
+
+  it("refuses strangers politely and never forwards them", async () => {
+    const events = await attachedSession("a");
+    await telegram.receive(dm(STRANGER, "let me in"));
+
+    expect(telegram.sent.at(-1)).toEqual({ chatId: STRANGER, text: REFUSAL });
+    expect(events).toEqual([{ type: "attached" }]);
+  });
+
+  it("forwards group mentions from allowed users and lets the session reply there", async () => {
+    const events = await attachedSession("a");
+    await telegram.receive(inGroup(FRIEND, "@test_bot summarise"));
+
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toMatchObject({
+        type: "message",
+        text: "@test_bot summarise",
+        chat: { id: GROUP, type: "supergroup", title: "Team" },
+        from: { id: FRIEND, username: `u${FRIEND}` },
+      }),
+    );
+    await request({ type: "send", sessionId: "a", text: "here you go", chatId: GROUP });
+    expect(telegram.sent.at(-1)).toEqual({ chatId: GROUP, text: "here you go" });
+  });
+
+  it("does not let the session send to a group nobody allowed addressed", async () => {
+    await attachedSession("a");
+    await telegram.receive(inGroup(STRANGER, "@test_bot do my homework"));
+    await telegram.receive(inGroup(OWNER, "just chatting", false));
+
+    await expect(
+      request({ type: "send", sessionId: "a", text: "hi", chatId: GROUP }),
+    ).rejects.toMatchObject({ code: "chat-not-allowed" });
+  });
+
+  it("stores every received message with its outcome", async () => {
+    await attachedSession("a");
+    await telegram.receive(dm(OWNER, "one"));
+    await telegram.receive(dm(STRANGER, "two"));
+    await telegram.receive(inGroup(OWNER, "three", false));
+    await telegram.receive(inGroup(STRANGER, "@test_bot four"));
+
+    expect(storedActions()).toEqual([
+      { sender_id: OWNER, action: "forward", reason: null },
+      { sender_id: STRANGER, action: "refuse", reason: null },
+      { sender_id: OWNER, action: "ignore", reason: "not-addressed" },
+      { sender_id: STRANGER, action: "ignore", reason: "not-allowed" },
+    ]);
+  });
+
+  it("stops on a polling conflict, tells the attached session, and resumes on request", async () => {
+    const events = await attachedSession("a");
+
+    telegram.fail({ kind: "conflict" });
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toEqual({ type: "polling-stopped", reason: "conflict" }),
+    );
+    expect(telegram.starts).toBe(1); // no automatic retry
+    expect((await request({ type: "status", sessionId: "a" })).status?.polling).toBe(false);
+
+    await request({ type: "resume-polling", sessionId: "a" });
+    expect(telegram.starts).toBe(2);
+    await vi.waitFor(() => expect(events.at(-1)).toEqual({ type: "polling-resumed" }));
+  });
+});

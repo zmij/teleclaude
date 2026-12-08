@@ -1,0 +1,67 @@
+import { GrammyError, HttpError } from "grammy";
+import { describe, expect, it } from "vitest";
+import { classifyPollingError, MAX_MESSAGE_LENGTH, splitMessage } from "./telegram.js";
+
+describe("splitMessage", () => {
+  it("keeps short messages whole", () => {
+    expect(splitMessage("hello")).toEqual(["hello"]);
+    expect(splitMessage("")).toEqual([""]);
+    expect(splitMessage("x".repeat(MAX_MESSAGE_LENGTH))).toHaveLength(1);
+  });
+
+  it("breaks at line ends where possible", () => {
+    expect(splitMessage("aaaa\nbbbb\ncc", 10)).toEqual(["aaaa\nbbbb", "cc"]);
+  });
+
+  it("falls back to spaces, then to a hard cut", () => {
+    expect(splitMessage("aaaa bbbb cc", 10)).toEqual(["aaaa bbbb", "cc"]);
+    expect(splitMessage("abcdefghijkl", 5)).toEqual(["abcde", "fghij", "kl"]);
+  });
+
+  it("never splits a surrogate pair", () => {
+    const parts = splitMessage("abcd🙂efgh", 5);
+    expect(parts).toEqual(["abcd", "🙂efg", "h"]);
+    expect(parts.join("")).toBe("abcd🙂efgh");
+  });
+
+  it("produces parts within the limit for long text", () => {
+    const text = Array.from({ length: 2000 }, (_, i) => `line ${i} of the reply`).join("\n");
+    const parts = splitMessage(text);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((part) => part.length <= MAX_MESSAGE_LENGTH)).toBe(true);
+  });
+});
+
+describe("classifyPollingError", () => {
+  const apiError = (code: number) =>
+    new GrammyError(
+      "Call to 'getUpdates' failed!",
+      {
+        ok: false,
+        error_code: code,
+        description: "Conflict: terminated by other getUpdates request",
+      },
+      "getUpdates",
+      {},
+    );
+
+  it("recognises a conflict with another poller", () => {
+    expect(classifyPollingError(apiError(409))).toEqual({ kind: "conflict" });
+  });
+
+  it("recognises a rejected token", () => {
+    expect(classifyPollingError(apiError(401))).toEqual({ kind: "unauthorized" });
+  });
+
+  it("reports anything else as an error with its message", () => {
+    expect(
+      classifyPollingError(
+        new HttpError("Network request for 'getUpdates' failed!", new Error("x")),
+      ),
+    ).toEqual({
+      kind: "error",
+      message: "Network request for 'getUpdates' failed!",
+    });
+    expect(classifyPollingError("weird")).toEqual({ kind: "error", message: "weird" });
+  });
+});

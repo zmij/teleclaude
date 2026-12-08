@@ -49,6 +49,25 @@ just one is configured.
 Each bot gets its own sidecar, so several bots (for example a personal and a work bot) can run
 side by side on one machine.
 
+## How the bot handles messages
+
+- **Private chats:** messages from you (the `owner-id`) and from users you have granted DM
+  access reach the attached session. Anyone else gets a polite refusal.
+- **Groups:** only messages that mention the bot (`@your_bot ...`) from you or from users you
+  have granted group access reach the session. Everything else is only stored. For the bot to
+  see group messages that do not mention it, turn off its privacy mode in BotFather
+  (`/setprivacy` → _Disable_).
+- **Replies** go back to the chat, and the thread or forum topic, the message came from.
+  Sessions can send only to your private chat and to chats where an allowed user has
+  addressed the bot.
+- **No session attached:** the bot says so in the chat the message came from.
+- **Storage:** every message the bot receives is kept in one SQLite database per bot,
+  `~/.local/share/teleclaude/<bot>.sqlite` (or under `$XDG_DATA_HOME`), readable by you only,
+  along with the access you have granted. Retention settings will follow.
+- **Polling conflicts:** if another program polls the same bot token, the sidecar stops
+  polling and tells the attached session instead of fighting over the bot; polling resumes
+  when you ask for it.
+
 ## Securing your bot
 
 A Telegram bot is public: anyone who finds its username can message it. Whoever gets messages
@@ -58,18 +77,19 @@ spend your Claude usage. Protect it in layers:
 1. **Restrict the bot in BotFather.** In the bot's settings, under _Access_, turn on
    **Restrict bot usage** and leave **Allowed users** as just you. Telegram then keeps
    other users from interacting with the bot at all.
-2. **Set `owner-id`.** teleclaude accepts messages only from this numeric user ID, in a
-   private chat, and silently ignores everything else; such messages never reach Claude.
+2. **Set `owner-id`.** teleclaude forwards only your messages, plus those of users you
+   explicitly grant access; everyone else is refused or ignored, and never reaches Claude.
    This still protects you if the BotFather restriction is turned off or someone else is
-   added to the allowed users. It is also the chat teleclaude sends replies to.
+   added to the allowed users. Your private chat also receives teleclaude's notices.
    To find your ID, message [@userinfobot](https://t.me/userinfobot) (or any similar bot).
 3. **Keep the token secret.** The token is full control of the bot. Keep it only in the
    config file, which must be readable by you alone (`chmod 600`; teleclaude refuses to
    start otherwise; keep the directory private too, with `chmod 700`). Never commit it.
    teleclaude never logs the token or shows it to Claude. If it leaks, revoke it in
    BotFather (`/revoke`) and update the config.
-4. **Keep the bot out of groups.** In BotFather, disable _Allow Groups_ (`/setjoingroups`).
-   teleclaude only handles private chats anyway.
+4. **Grant access sparingly.** Anyone with DM or group access can make your attached session
+   act on their messages. If you do not use the bot in groups, disable _Allow Groups_ in
+   BotFather (`/setjoingroups`).
 5. **Mind the session's permission mode.** Messages from Telegram are handled with the
    attached session's permissions. Attaching a session that runs with permission checks
    bypassed lets anyone who can message it run commands unchecked.

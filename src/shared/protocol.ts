@@ -23,19 +23,55 @@ export type DetachReason =
   /** A newer bridge connection registered for the same session. */
   | "replaced";
 
+/** The Telegram chat a message came from; replies go back to it. */
+export interface ChatRef {
+  id: number;
+  type: "private" | "group" | "supergroup";
+  title?: string;
+  /** The forum topic or private-chat thread the message is in, if any. */
+  threadId?: number;
+}
+
+export interface SenderRef {
+  id: number;
+  name?: string;
+  username?: string;
+}
+
+/** Why the sidecar stopped polling Telegram. */
+export type PollingStopReason =
+  /** Another process polls the same bot; the sidecar does not fight it. */
+  | "conflict"
+  /** Telegram rejected the bot token. */
+  | "unauthorized"
+  | "error";
+
 /** Events the sidecar pushes to a session's bridge. */
 export type SessionEvent =
   | { type: "attached" }
   | { type: "detached"; reason: DetachReason; by?: string }
-  /** A message from the Telegram owner, for the attached session. */
-  | { type: "message"; text: string };
+  /** A Telegram message for the attached session. */
+  | { type: "message"; text: string; chat: ChatRef; from: SenderRef }
+  /** Polling stopped; sent to the attached session only. */
+  | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
+  | { type: "polling-resumed" };
 
 export type Request =
   | { id: number; type: "register"; sessionId: string; label: string }
   | { id: number; type: "attach"; sessionId: string }
   | { id: number; type: "detach"; sessionId: string }
   | { id: number; type: "status"; sessionId: string }
-  | { id: number; type: "send"; sessionId: string; text: string };
+  /** Sends to `chatId` (in `threadId`, if given), or to the owner's private chat when omitted. */
+  | {
+      id: number;
+      type: "send";
+      sessionId: string;
+      text: string;
+      chatId?: number;
+      threadId?: number;
+    }
+  /** Resumes polling after it stopped (for example after a conflict). */
+  | { id: number; type: "resume-polling"; sessionId: string };
 
 export type RequestType = Request["type"];
 
@@ -53,14 +89,20 @@ export type ErrorCode =
   | "not-registered"
   /** Only the attached session may do this. */
   | "not-attached"
+  /** The session may not send to that chat. */
+  | "chat-not-allowed"
   /** Telegram did not accept the message. */
-  | "send-failed";
+  | "send-failed"
+  /** Polling could not be resumed. */
+  | "polling-failed";
 
 export interface StatusResult {
   registered: boolean;
   attached: boolean;
   /** Label of the session attached to this bot, if any. */
   attachedLabel?: string;
+  /** Whether the sidecar is receiving Telegram messages. */
+  polling?: boolean;
 }
 
 export type Response =
@@ -90,9 +132,21 @@ export function parseRequest(value: unknown): Request {
     case "attach":
     case "detach":
     case "status":
+    case "resume-polling":
       return { id, type, sessionId };
-    case "send":
-      return { id, type, sessionId, text: field(record, "text", LIMITS.text) };
+    case "send": {
+      const text = field(record, "text", LIMITS.text);
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      return {
+        id,
+        type,
+        sessionId,
+        text,
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+      };
+    }
     default:
       throw new ProtocolError(`unknown request type: ${String(type).slice(0, 32)}`);
   }
@@ -114,6 +168,17 @@ export function parseServerMessage(value: unknown): ServerMessage {
     return value as ServerMessage;
   }
   throw new ProtocolError("unknown message from sidecar");
+}
+
+function optionalInteger(record: Record<string, unknown>, name: string): number | undefined {
+  const value = record[name];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    throw new ProtocolError(`${name} must be an integer`);
+  }
+  return value;
 }
 
 function field(record: Record<string, unknown>, name: string, maxLength: number): string {

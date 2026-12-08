@@ -5,21 +5,50 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Reply, SidecarConnection, SidecarError } from "../src/shared/client.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
-import { NO_SESSION_REPLY, type OwnerChannel, SidecarServer } from "../src/sidecar/server.js";
+import {
+  type IncomingMessage,
+  type Messenger,
+  NO_SESSION_REPLY,
+  type PollingControl,
+  SidecarServer,
+} from "../src/sidecar/server.js";
 
-/** Records what the sidecar sends to the Telegram owner. */
-class FakeOwner implements OwnerChannel {
+const OWNER_CHAT = 1001;
+const GROUP_CHAT = -100500;
+
+/** Records what the sidecar sends over Telegram. */
+class FakeOwner implements Messenger {
+  /** Texts sent to the owner's private chat. */
   readonly sent: string[] = [];
+  /** Everything sent, to any chat. */
+  readonly all: { chatId: number; text: string }[] = [];
   failNext = false;
 
-  async send(text: string): Promise<void> {
+  async send(chatId: number, text: string): Promise<void> {
     if (this.failNext) {
       this.failNext = false;
       throw new Error("telegram is down");
     }
-    this.sent.push(text);
+    this.all.push({ chatId, text });
+    if (chatId === OWNER_CHAT) {
+      this.sent.push(text);
+    }
   }
 }
+
+/** A forwarded message from the owner's private chat (or another chat). */
+function incoming(text: string, chatId = OWNER_CHAT): IncomingMessage {
+  return {
+    text,
+    chat: chatId === OWNER_CHAT ? { id: chatId, type: "private" } : { id: chatId, type: "group" },
+    from: { id: OWNER_CHAT, name: "Owner" },
+  };
+}
+
+const messageEvent = (text: string, chatId = OWNER_CHAT): SessionEvent => ({
+  type: "message",
+  ...incoming(text, chatId),
+});
 
 /** A simulated plugin instance: a registered bridge connection collecting events. */
 interface Session {
@@ -34,10 +63,19 @@ describe("sidecar IPC with several sessions", () => {
   let owner: FakeOwner;
   let server: SidecarServer;
   let onIdle: () => void;
+  let allowedChats: Set<number>;
+  let polling: PollingControl & { active: boolean; resumes: number; failResume: boolean };
   const open: SidecarConnection[] = [];
 
   async function startServer(idleTimeoutMs = 60_000): Promise<void> {
-    server = new SidecarServer({ owner, idleTimeoutMs, onIdle: () => onIdle() });
+    server = new SidecarServer({
+      messenger: owner,
+      ownerChatId: OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT || allowedChats.has(chatId),
+      polling,
+      idleTimeoutMs,
+      onIdle: () => onIdle(),
+    });
     await server.listen(socketPath);
   }
 
@@ -65,6 +103,19 @@ describe("sidecar IPC with several sessions", () => {
     socketPath = path.join(dir, "bot.sock");
     owner = new FakeOwner();
     onIdle = () => {};
+    allowedChats = new Set();
+    polling = {
+      active: true,
+      resumes: 0,
+      failResume: false,
+      async resume() {
+        if (this.failResume) {
+          throw new Error("still conflicting");
+        }
+        this.resumes++;
+        this.active = true;
+      },
+    };
     await startServer();
   });
 
@@ -85,10 +136,10 @@ describe("sidecar IPC with several sessions", () => {
     const b = await session("b");
 
     await ctl({ type: "attach", sessionId: "a" });
-    await server.deliverOwnerMessage("hello a");
+    await server.deliverMessage(incoming("hello a"));
 
     await vi.waitFor(() =>
-      expect(a.events).toEqual([{ type: "attached" }, { type: "message", text: "hello a" }]),
+      expect(a.events).toEqual([{ type: "attached" }, messageEvent("hello a")]),
     );
     expect(b.events).toEqual([]);
     expect(owner.sent).toEqual(["Attached to project-a."]);
@@ -100,11 +151,9 @@ describe("sidecar IPC with several sessions", () => {
 
     await ctl({ type: "attach", sessionId: "a" });
     await ctl({ type: "attach", sessionId: "b" });
-    await server.deliverOwnerMessage("for b");
+    await server.deliverMessage(incoming("for b"));
 
-    await vi.waitFor(() =>
-      expect(b.events).toEqual([{ type: "attached" }, { type: "message", text: "for b" }]),
-    );
+    await vi.waitFor(() => expect(b.events).toEqual([{ type: "attached" }, messageEvent("for b")]));
     expect(a.events).toEqual([
       { type: "attached" },
       { type: "detached", reason: "taken-over", by: "project-b" },
@@ -114,6 +163,7 @@ describe("sidecar IPC with several sessions", () => {
       registered: true,
       attached: false,
       attachedLabel: "project-b",
+      polling: true,
     });
   });
 
@@ -153,7 +203,7 @@ describe("sidecar IPC with several sessions", () => {
 
     a.bridge.close();
     await vi.waitFor(() => expect(owner.sent).toContain("project-a disconnected."));
-    await server.deliverOwnerMessage("anyone there?");
+    await server.deliverMessage(incoming("anyone there?"));
 
     expect(owner.sent.at(-1)).toBe(NO_SESSION_REPLY);
     expect((await ctl({ type: "status", sessionId: "b" })).status?.attachedLabel).toBeUndefined();
@@ -166,11 +216,9 @@ describe("sidecar IPC with several sessions", () => {
 
     b.bridge.close();
     await vi.waitFor(() => expect(server.sessions).toBe(1));
-    await server.deliverOwnerMessage("still here");
+    await server.deliverMessage(incoming("still here"));
 
-    await vi.waitFor(() =>
-      expect(a.events.at(-1)).toEqual({ type: "message", text: "still here" }),
-    );
+    await vi.waitFor(() => expect(a.events.at(-1)).toEqual(messageEvent("still here")));
   });
 
   it("does not restore attachment when a session reconnects", async () => {
@@ -180,7 +228,7 @@ describe("sidecar IPC with several sessions", () => {
     a.bridge.close();
     await vi.waitFor(() => expect(server.sessions).toBe(0));
     const again = await session("a");
-    await server.deliverOwnerMessage("hello?");
+    await server.deliverMessage(incoming("hello?"));
 
     expect(owner.sent.at(-1)).toBe(NO_SESSION_REPLY);
     expect(again.events).toEqual([]);
@@ -188,7 +236,7 @@ describe("sidecar IPC with several sessions", () => {
 
   it("answers the owner when no session is attached", async () => {
     await session("a");
-    await server.deliverOwnerMessage("hi");
+    await server.deliverMessage(incoming("hi"));
     expect(owner.sent).toEqual([NO_SESSION_REPLY]);
   });
 
@@ -201,6 +249,67 @@ describe("sidecar IPC with several sessions", () => {
     expect((await connection.request({ type: "status", sessionId: "a" })).status).toEqual({
       registered: false,
       attached: false,
+      polling: true,
+    });
+  });
+
+  it("replies only to the owner and to chats the sidecar allows", async () => {
+    await session("a");
+    await ctl({ type: "attach", sessionId: "a" });
+
+    await expect(
+      ctl({ type: "send", sessionId: "a", text: "to group", chatId: GROUP_CHAT }),
+    ).rejects.toMatchObject({ code: "chat-not-allowed" });
+
+    allowedChats.add(GROUP_CHAT);
+    await ctl({ type: "send", sessionId: "a", text: "to group", chatId: GROUP_CHAT });
+    await ctl({ type: "send", sessionId: "a", text: "to owner" });
+
+    expect(owner.all.slice(-2)).toEqual([
+      { chatId: GROUP_CHAT, text: "to group" },
+      { chatId: OWNER_CHAT, text: "to owner" },
+    ]);
+  });
+
+  it("forwards a group message with its chat so the session can reply there", async () => {
+    const a = await session("a");
+    await ctl({ type: "attach", sessionId: "a" });
+    await server.deliverMessage(incoming("@bot hi", GROUP_CHAT));
+    await vi.waitFor(() => expect(a.events.at(-1)).toEqual(messageEvent("@bot hi", GROUP_CHAT)));
+  });
+
+  it("answers in the source chat when no session is attached", async () => {
+    await server.deliverMessage(incoming("@bot anyone?", GROUP_CHAT));
+    expect(owner.all).toEqual([{ chatId: GROUP_CHAT, text: NO_SESSION_REPLY }]);
+  });
+
+  it("tells only the attached session about polling changes", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await ctl({ type: "attach", sessionId: "a" });
+
+    server.notifyAttached({ type: "polling-stopped", reason: "conflict" });
+
+    await vi.waitFor(() =>
+      expect(a.events.at(-1)).toEqual({ type: "polling-stopped", reason: "conflict" }),
+    );
+    expect(b.events).toEqual([]);
+  });
+
+  it("resumes polling on request and reports failures", async () => {
+    polling.active = false;
+    expect((await ctl({ type: "status", sessionId: "a" })).status?.polling).toBe(false);
+
+    await ctl({ type: "resume-polling", sessionId: "a" });
+    expect(polling.resumes).toBe(1);
+    await ctl({ type: "resume-polling", sessionId: "a" });
+    expect(polling.resumes).toBe(1); // already polling: nothing to do
+
+    polling.active = false;
+    polling.failResume = true;
+    await expect(ctl({ type: "resume-polling", sessionId: "a" })).rejects.toMatchObject({
+      code: "polling-failed",
+      message: "still conflicting",
     });
   });
 

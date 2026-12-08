@@ -2,21 +2,42 @@ import { chmod } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import {
+  type ChatRef,
   type ErrorCode,
   parseRequest,
   type Request,
   type Response,
+  type SenderRef,
   type ServerMessage,
+  type SessionEvent,
 } from "../shared/protocol.js";
 import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
 
-/** Where messages for the Telegram owner go. Implemented by the Telegram adapter. */
-export interface OwnerChannel {
-  send(text: string): Promise<void>;
+/** Sends Telegram messages. Implemented by the Telegram adapter. */
+export interface Messenger {
+  send(chatId: number, text: string, threadId?: number): Promise<void>;
+}
+
+/** Control over Telegram polling, for status and resume requests. */
+export interface PollingControl {
+  readonly active: boolean;
+  resume(): Promise<void>;
+}
+
+/** A Telegram message the routing rules decided to forward. */
+export interface IncomingMessage {
+  text: string;
+  chat: ChatRef;
+  from: SenderRef;
 }
 
 export interface SidecarServerOptions {
-  owner: OwnerChannel;
+  messenger: Messenger;
+  /** The owner's private chat: attachment notices go here, and sends default to it. */
+  ownerChatId: number;
+  /** Whether sessions may send to a chat. */
+  canSendTo: (chatId: number) => boolean;
+  polling?: PollingControl;
   /** How long to wait with no registered session before {@link onIdle} fires. */
   idleTimeoutMs: number;
   /** Called once the sidecar has been idle for {@link idleTimeoutMs}. */
@@ -25,14 +46,14 @@ export interface SidecarServerOptions {
   log?: (line: string) => void;
 }
 
-/** Reply to the owner when nobody can receive their message. */
+/** Reply when nobody can receive a forwarded message. */
 export const NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 
 /**
  * The sidecar's IPC endpoint: accepts bridge and ctl connections on a Unix
  * socket, applies their requests to the attachment registry and delivers the
- * resulting events. Telegram stays outside: owner messages come in through
- * {@link deliverOwnerMessage} and go out through the {@link OwnerChannel}.
+ * resulting events. Telegram stays outside: forwarded messages come in through
+ * {@link deliverMessage} and go out through the {@link Messenger}.
  */
 export class SidecarServer {
   readonly #attachments = new Attachments();
@@ -70,14 +91,22 @@ export class SidecarServer {
     await new Promise<void>((resolve) => this.#server.close(() => resolve()));
   }
 
-  /** Routes a message from the Telegram owner to the attached session. */
-  async deliverOwnerMessage(text: string): Promise<void> {
+  /** Routes a forwarded Telegram message to the attached session, or says nobody is there. */
+  async deliverMessage(message: IncomingMessage): Promise<void> {
     const attached = this.#attachments.attached;
     if (attached === undefined) {
-      await this.#sendToOwner(NO_SESSION_REPLY);
+      await this.#sendTo(message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
       return;
     }
-    this.#write(attached.connection, { type: "event", event: { type: "message", text } });
+    this.#write(attached.connection, { type: "event", event: { type: "message", ...message } });
+  }
+
+  /** Tells the attached session (only) about a polling change. */
+  notifyAttached(event: SessionEvent): void {
+    const attached = this.#attachments.attached;
+    if (attached !== undefined) {
+      this.#write(attached.connection, { type: "event", event });
+    }
   }
 
   /** Number of registered sessions. */
@@ -155,21 +184,53 @@ export class SidecarServer {
         await this.#apply(effects);
         return;
       }
-      case "status":
+      case "status": {
+        const polling = this.#options.polling;
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
-          status: this.#attachments.status(sessionId),
+          status: {
+            ...this.#attachments.status(sessionId),
+            ...(polling !== undefined && { polling: polling.active }),
+          },
         });
         return;
+      }
+      case "resume-polling": {
+        const polling = this.#options.polling;
+        if (polling === undefined) {
+          this.#respond(connection, id, "polling-failed", "this sidecar does not poll");
+          return;
+        }
+        try {
+          if (!polling.active) {
+            await polling.resume();
+          }
+        } catch (error) {
+          this.#respond(connection, id, "polling-failed", error as Error);
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
       case "send": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(connection, id, "not-attached", "only the attached session can send");
           return;
         }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "sessions may send only to the owner and to chats where an allowed user addressed the bot",
+          );
+          return;
+        }
         try {
-          await this.#options.owner.send(request.text);
+          await this.#options.messenger.send(chatId, request.text, request.threadId);
         } catch (error) {
           this.#respond(connection, id, "send-failed", error as Error);
           return;
@@ -185,16 +246,16 @@ export class SidecarServer {
       if (effect.kind === "session") {
         this.#write(effect.connection, { type: "event", event: effect.event });
       } else {
-        await this.#sendToOwner(effect.text);
+        await this.#sendTo(this.#options.ownerChatId, effect.text);
       }
     }
   }
 
-  async #sendToOwner(text: string): Promise<void> {
+  async #sendTo(chatId: number, text: string, threadId?: number): Promise<void> {
     try {
-      await this.#options.owner.send(text);
+      await this.#options.messenger.send(chatId, text, threadId);
     } catch (error) {
-      this.#log(`notifying the owner failed: ${(error as Error).message}`);
+      this.#log(`sending a notice to chat ${chatId} failed: ${(error as Error).message}`);
     }
   }
 
