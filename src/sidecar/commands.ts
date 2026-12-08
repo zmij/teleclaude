@@ -1,3 +1,5 @@
+import { formatDuration } from "../shared/config.js";
+import type { BotInfo, GroupInfo, InfoResult } from "../shared/protocol.js";
 import {
   BOT_COMMANDS,
   type BotCommand,
@@ -24,17 +26,22 @@ export interface CommandContext {
   attachedLabel: string | undefined;
   /** The owner's latest forwarded message, if recent enough to count. */
   recentForward: TgMessage | undefined;
+  /** The bot overview, or one group's details. */
+  describe: (chatId?: number) => Promise<InfoResult>;
 }
+
+/** At most this many groups are looked up for /info. */
+const INFO_MAX_GROUPS = 10;
 
 /** How long after forwarding a message the owner may send the command alone. */
 export const RECENT_FORWARD_MS = 10 * 60 * 1000;
 
-export function answerCommand(
+export async function answerCommand(
   command: BotCommand,
   args: string,
   message: TgMessage,
   context: CommandContext,
-): string {
+): Promise<string> {
   if (BOT_COMMANDS[command].ownerOnly) {
     if (message.from?.id !== context.ownerId) {
       return `Only the bot's owner can use /${command}.`;
@@ -54,7 +61,53 @@ export function answerCommand(
       return allow(args, message, context);
     case "revoke":
       return revoke(args, message, context);
+    case "info":
+      return info(context);
   }
+}
+
+async function info(context: CommandContext): Promise<string> {
+  const overview = await context.describe();
+  if (overview.kind !== "bot") {
+    return "Could not describe the bot.";
+  }
+  const lines = formatBotInfo(overview.info);
+  const groups = overview.info.groups.slice(0, INFO_MAX_GROUPS);
+  if (groups.length > 0) {
+    lines.push("", "Groups (seen recently):");
+    for (const group of groups) {
+      const detail = await context.describe(group.id);
+      if (detail.kind === "group" && detail.error === undefined && "status" in detail.group) {
+        lines.push(`• ${formatGroupLine(detail.group)}`);
+      } else {
+        const why = detail.kind === "group" ? detail.error : undefined;
+        lines.push(`• ${group.title ?? group.id}: unavailable${why ? ` (${why})` : ""}`);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+/** The bot overview as text lines. */
+export function formatBotInfo(info: BotInfo): string[] {
+  const yes = (on: boolean) => (on ? "yes" : "no");
+  const privacy = info.bot.canReadAllGroupMessages
+    ? "off (sees all group messages)"
+    : "on (sees mentions and commands only)";
+  return [
+    `@${info.bot.username} (${info.bot.id})`,
+    `• Polling: ${info.polling ? "on" : "stopped"}; session: ${info.attachedLabel ?? "none connected"}`,
+    `• Privacy mode: ${privacy}`,
+    `• Can be added to groups: ${yes(info.bot.canJoinGroups)}; threads in private chats: ${yes(info.bot.topicsEnabled)}; manages bots: ${yes(info.bot.canManageBots)}`,
+    `• Messages kept for ${formatDuration(info.retentionMs)}; access granted: ${info.grants.dm} DM, ${info.grants.group} group`,
+  ];
+}
+
+/** One group's role and rights, on one line. */
+export function formatGroupLine(group: GroupInfo): string {
+  const name = group.title ?? String(group.id);
+  const rights = group.rights.map((right) => right.replace(/^can_/, "").replaceAll("_", " "));
+  return `${name}: ${group.status}${rights.length > 0 ? ` (${rights.join(", ")})` : ""}`;
 }
 
 const SCOPE_WORDS: Record<string, AccessScope[]> = {

@@ -1,5 +1,6 @@
 import { Api, Bot, GrammyError } from "grammy";
 import type { Secret } from "../shared/config.js";
+import type { BotSettings, GroupInfo } from "../shared/protocol.js";
 import type { BotIdentity, TgMessage } from "./routing.js";
 
 /** Telegram's limit for one text message, in UTF-16 code units. */
@@ -33,6 +34,10 @@ export interface TelegramPort {
     onEnd: (end: PollingEnd) => void,
   ): void;
   stopPolling(): Promise<void>;
+  /** The bot's own settings. */
+  describeBot(): Promise<BotSettings>;
+  /** The bot's role and rights in a group, and the group's settings. */
+  describeGroup(chatId: number, botId: number): Promise<GroupInfo>;
   /** Publishes a command list for Telegram's command menu, in a scope (default: everywhere). */
   setCommands(commands: MenuCommand[], scope?: MenuScope): Promise<void>;
   readonly polling: boolean;
@@ -64,10 +69,58 @@ export class Telegram implements TelegramPort {
   }
 
   async send(chatId: number, text: string, threadId?: number): Promise<void> {
-    const options = threadId === undefined ? {} : { message_thread_id: threadId };
+    let thread = threadId;
     for (const part of splitMessage(text)) {
-      await this.#api.sendMessage(chatId, part, options);
+      try {
+        await this.#api.sendMessage(
+          chatId,
+          part,
+          thread === undefined ? {} : { message_thread_id: thread },
+        );
+      } catch (error) {
+        // Threads can disappear (deleted, or threaded mode turned off): deliver
+        // to the chat itself rather than not at all.
+        if (thread === undefined || !isMissingThread(error)) {
+          throw error;
+        }
+        this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
+        thread = undefined;
+        await this.#api.sendMessage(chatId, part);
+      }
     }
+  }
+
+  async describeBot(): Promise<BotSettings> {
+    const me = (await this.#api.getMe()) as unknown as Record<string, unknown>;
+    return {
+      id: Number(me.id),
+      username: String(me.username ?? ""),
+      canJoinGroups: me.can_join_groups === true,
+      canReadAllGroupMessages: me.can_read_all_group_messages === true,
+      topicsEnabled: me.has_topics_enabled === true,
+      canManageBots: me.can_manage_bots === true,
+    };
+  }
+
+  async describeGroup(chatId: number, botId: number): Promise<GroupInfo> {
+    const [chat, member] = (await Promise.all([
+      this.#api.getChat(chatId),
+      this.#api.getChatMember(chatId, botId),
+    ])) as unknown as [Record<string, unknown>, Record<string, unknown>];
+    const switchedOn = (value: unknown): string[] =>
+      Object.entries((value as Record<string, unknown> | undefined) ?? {})
+        .filter(([key, on]) => key.startsWith("can_") && on === true)
+        .map(([key]) => key);
+    return {
+      id: Number(chat.id),
+      ...(typeof chat.title === "string" && { title: chat.title }),
+      type: String(chat.type),
+      status: String(member.status),
+      rights: switchedOn(member),
+      isForum: chat.is_forum === true,
+      joinToSend: chat.join_to_send_messages === true,
+      memberPermissions: switchedOn(chat.permissions),
+    };
   }
 
   async setCommands(commands: MenuCommand[], scope?: MenuScope): Promise<void> {
@@ -109,6 +162,15 @@ export class Telegram implements TelegramPort {
     this.#bot = undefined;
     await bot?.stop();
   }
+}
+
+/** Whether Telegram refused a message because its thread no longer exists. */
+export function isMissingThread(error: unknown): boolean {
+  return (
+    error instanceof GrammyError &&
+    error.error_code === 400 &&
+    /thread not found|topic.*(closed|deleted|not found)/i.test(error.description)
+  );
 }
 
 export function classifyPollingError(error: unknown): PollingEnd {

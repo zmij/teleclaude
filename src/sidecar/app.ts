@@ -1,5 +1,5 @@
 import type { BotConfig } from "../shared/config.js";
-import type { PollingStopReason } from "../shared/protocol.js";
+import type { InfoResult, PollingStopReason } from "../shared/protocol.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./routing.js";
 import { SidecarServer } from "./server.js";
@@ -96,11 +96,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         recentForward !== undefined && Date.now() - recentForward.at <= RECENT_FORWARD_MS
           ? recentForward.message
           : undefined;
-      const reply = answerCommand(decision.command, decision.args, message, {
+      const reply = await answerCommand(decision.command, decision.args, message, {
         ownerId: bot.ownerId,
         store,
         attachedLabel: server.attachedLabel,
         recentForward: recent,
+        describe,
       });
       await telegram.send(message.chat.id, reply, threadOf(message));
       return;
@@ -145,6 +146,37 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     });
   };
 
+  const describe = async (chatId?: number): Promise<InfoResult> => {
+    if (chatId !== undefined) {
+      const known = store.knownGroups().find((group) => group.id === chatId);
+      try {
+        return { kind: "group", group: await telegram.describeGroup(chatId, identity.id) };
+      } catch (error) {
+        return {
+          kind: "group",
+          group: known ?? { id: chatId, type: "unknown" },
+          error: (error as Error).message,
+        };
+      }
+    }
+    const grants = store.grants();
+    const label = server.attachedLabel;
+    return {
+      kind: "bot",
+      info: {
+        bot: await telegram.describeBot(),
+        polling: telegram.polling,
+        ...(label !== undefined && { attachedLabel: label }),
+        retentionMs: bot.retentionMs,
+        grants: {
+          dm: grants.filter((grant) => grant.dm).length,
+          group: grants.filter((grant) => grant.group).length,
+        },
+        groups: store.knownGroups(),
+      },
+    };
+  };
+
   const startPolling = (): void => telegram.startPolling(handle, onEnd);
 
   const prune = (): void => {
@@ -171,6 +203,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         server.notifyAttached({ type: "polling-resumed" });
       },
     },
+    describe,
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: deps.onIdle,
     log,

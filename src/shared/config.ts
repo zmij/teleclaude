@@ -50,6 +50,17 @@ export function parseDuration(value: unknown, where = "duration"): number {
   return amount * unit;
 }
 
+/** Formats milliseconds in the largest config unit that divides them exactly (e.g. `1w`). */
+export function formatDuration(ms: number): string {
+  for (const unit of ["y", "m", "w", "d", "h"]) {
+    const size = DURATION_UNITS[unit] as number;
+    if (ms >= size && ms % size === 0) {
+      return `${ms / size}${unit}`;
+    }
+  }
+  return `${Math.round(ms / 1000)}s`;
+}
+
 export class ConfigError extends Error {
   override name = "ConfigError";
 }

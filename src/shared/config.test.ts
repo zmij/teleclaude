@@ -7,6 +7,7 @@ import {
   type Config,
   ConfigError,
   defaultConfigPath,
+  formatDuration,
   loadConfig,
   parseConfig,
   parseDuration,
@@ -141,6 +142,13 @@ telegram:
 
   it.each(["", "1", "w", "0d", "-1d", "1.5d", "1 week", 7])("rejects %j", (value) => {
     expect(() => parseDuration(value, "retention")).toThrow(/retention must be a duration/);
+  });
+
+  it("formats durations in the largest exact unit", () => {
+    expect(formatDuration(7 * DAY)).toBe("1w");
+    expect(formatDuration(60 * DAY)).toBe("2m");
+    expect(formatDuration(3 * DAY)).toBe("3d");
+    expect(formatDuration(36 * 60 * 60 * 1000)).toBe("36h");
   });
 
   it("rejects an invalid retention in the config", () => {
