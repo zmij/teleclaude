@@ -8278,8 +8278,76 @@ function parseProjectFile(text2, where) {
   };
 }
 
-// src/shared/sidecar.ts
+// src/shared/restart.ts
 import { readFile as readFile2 } from "node:fs/promises";
+var RestartError = class extends Error {
+  name = "RestartError";
+};
+async function restartSidecar(target, deps) {
+  const timeoutMs = deps.timeoutMs ?? 1e4;
+  const connect2 = deps.connect ?? ((socket) => SidecarConnection.connect(socket));
+  const alive = deps.ownProcessAlive ?? ownProcessAlive;
+  const kill = deps.kill ?? ((pid2, signal) => process.kill(pid2, signal));
+  const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const pid = await lockPid(target.lock);
+  const exited = async () => {
+    const holder = await lockPid(target.lock);
+    return holder === void 0 || holder !== pid || !alive(holder);
+  };
+  const waitForExit = async () => {
+    for (let waited = 0; waited < timeoutMs; waited += 100) {
+      if (await exited()) {
+        return true;
+      }
+      await sleep(100);
+    }
+    return exited();
+  };
+  let reason;
+  try {
+    const connection = await connect2(target.socket);
+    try {
+      await connection.request({ type: "shutdown", sessionId: deps.sessionId });
+    } finally {
+      connection.close();
+    }
+    if (await waitForExit()) {
+      return { stopped: "requested", ...pid !== void 0 && { pid } };
+    }
+    reason = `it did not exit within ${Math.round(timeoutMs / 1e3)} s`;
+  } catch (error) {
+    reason = `it did not answer (${error.message})`;
+  }
+  if (pid === void 0 || !alive(pid)) {
+    if (pid === void 0) {
+      return { stopped: "not-running" };
+    }
+    return { stopped: "requested", pid };
+  }
+  kill(pid, "SIGTERM");
+  if (!await waitForExit()) {
+    throw new RestartError(
+      `the sidecar (pid ${pid}) did not exit after SIGTERM; stop it by hand (${reason})`
+    );
+  }
+  return { stopped: "signalled", pid, reason };
+}
+async function lockPid(file) {
+  const text2 = await readFile2(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text2.trim(), 10);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
+}
+function ownProcessAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// src/shared/sidecar.ts
+import { readFile as readFile3 } from "node:fs/promises";
 
 // src/shared/paths.ts
 import { createHash } from "node:crypto";
@@ -8372,7 +8440,7 @@ async function delegateSettings(projectDir, botName, projectFile) {
 async function readInstructions(file) {
   let text2;
   try {
-    text2 = await readFile2(file, "utf8");
+    text2 = await readFile3(file, "utf8");
   } catch (error) {
     throw new ConfigError(
       `cannot read the delegate instructions ${file}: ${error.message}`
@@ -8396,12 +8464,12 @@ function namedBot(config, name) {
 // src/shared/transcription-env.ts
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir as mkdir2, readdir, readFile as readFile4, rm, stat as stat3, writeFile } from "node:fs/promises";
+import { mkdir as mkdir2, readdir, readFile as readFile5, rm, stat as stat3, writeFile } from "node:fs/promises";
 import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/sidecar/lock.ts
-import { open, readFile as readFile3, stat as stat2, unlink } from "node:fs/promises";
+import { open, readFile as readFile4, stat as stat2, unlink } from "node:fs/promises";
 var DEFAULT_GRACE_MS = 1e4;
 var BREAK_STALE_MS = 1e4;
 var MAX_ATTEMPTS = 20;
@@ -8499,7 +8567,7 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
   }
 }
 async function readPid(file) {
-  const text2 = await readFile3(file, "utf8").catch(() => "");
+  const text2 = await readFile4(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text2.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
@@ -8550,7 +8618,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile4(path3.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile5(path3.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -9027,6 +9095,20 @@ async function main() {
   }
   if (verb === "transcription") {
     return transcription(positionals[1] ?? "status");
+  }
+  if (verb === "restart") {
+    const target2 = await resolveTarget(values.project, values.bot);
+    try {
+      const outcome = await restartSidecar(target2.paths, { sessionId: values.session || "ctl" });
+      print({ ok: true, bot: target2.bot.name, ...outcome });
+      return 0;
+    } catch (error) {
+      if (error instanceof RestartError) {
+        print({ ok: false, bot: target2.bot.name, error: "restart-failed", message: error.message });
+        return 1;
+      }
+      throw error;
+    }
   }
   if (verb === "delegate-settings") {
     const projectFile = values["project-file"] === void 0 ? void 0 : { text: await readStdin(), where: projectFileName() };

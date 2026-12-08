@@ -23060,6 +23060,7 @@ function parseRequest(value) {
     case "detach":
     case "status":
     case "resume-polling":
+    case "shutdown":
       return { id, type, sessionId };
     case "delegation": {
       const mode = record.mode;
@@ -24417,6 +24418,15 @@ var Attachments = class {
   registration(connection) {
     return this.#byConnection.get(connection);
   }
+  /** Every registered connection. */
+  registrations() {
+    return [...this.#byConnection.values()];
+  }
+  /** The registration of a session, if its bridge is connected. */
+  bySession(sessionId) {
+    const connection = this.#bySession.get(sessionId);
+    return connection === void 0 ? void 0 : this.#byConnection.get(connection);
+  }
   /** Number of registered connections (for idle shutdown). */
   get size() {
     return this.#byConnection.size;
@@ -24657,6 +24667,7 @@ var SidecarServer = class {
           ok: true,
           status: {
             ...this.#attachments.status(sessionId),
+            pid: process.pid,
             ...polling !== void 0 && { polling: polling.active },
             ...this.attachedDelegation !== void 0 && { delegation: this.attachedDelegation },
             ...transcription !== void 0 && { transcription }
@@ -24701,6 +24712,25 @@ var SidecarServer = class {
         } catch (error) {
           this.#respond(connection, id, "info-failed", error);
         }
+        return;
+      }
+      case "shutdown": {
+        const onShutdown = this.#options.onShutdown;
+        if (onShutdown === void 0) {
+          this.#respond(connection, id, "bad-request", "this sidecar cannot be shut down remotely");
+          return;
+        }
+        const by = this.#attachments.bySession(sessionId)?.label ?? "teleclaude ctl";
+        this.#log(`shutting down, requested by ${by}`);
+        this.#write(connection, { type: "response", id, ok: true });
+        for (const registration of this.#attachments.registrations()) {
+          this.#write(registration.connection, {
+            type: "event",
+            event: { type: "restarting", by }
+          });
+        }
+        await this.#sendTo(this.#options.ownerChatId, `Restarting (requested by ${by}).`);
+        onShutdown(by);
         return;
       }
       case "resume-polling": {
@@ -26669,6 +26699,7 @@ async function startSidecar(deps) {
     transcription: () => transcription.state(),
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: deps.onIdle,
+    ...deps.onShutdown !== void 0 && { onShutdown: deps.onShutdown },
     log: log2
   });
   await server.listen(deps.socketPath);
@@ -27787,6 +27818,10 @@ async function main() {
       idleTimeoutMs: idleTimeoutS * 1e3,
       onIdle: () => {
         log("no sessions; exiting");
+        shutdown();
+      },
+      onShutdown: (by) => {
+        log(`restart requested by ${by}; exiting`);
         shutdown();
       },
       log
