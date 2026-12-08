@@ -51,6 +51,8 @@ Requirements: Claude Code with mods (plugin hooks modules) enabled, Node.js 24 o
    ```
 
 3. **Connect:** start Claude Code in your project and run `/teleclaude connect`. Write to your bot.
+   In a remote-controlled session where the app does not list `/teleclaude`, ask the session to
+   connect ("connect to my bot"); it has a tool for it.
 
 Then read [Securing your bot](#securing-your-bot). To keep a session reachable around the clock,
 see [Running Claude Code as a service](docs/running-as-a-service.md).

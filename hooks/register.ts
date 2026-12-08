@@ -294,6 +294,12 @@ interface BotState {
 }
 
 const COMMAND = "teleclaude";
+/** How long after startup /teleclaude is registered again. */
+const COMMAND_REFRESH_DELAY_MS = 3000;
+// The home folder the startup log lives under, and whether the command was
+// registered again on the first turn (module state: a reload starts it over).
+let startupHome: string | undefined;
+let commandRefreshed = false;
 const TOOL = "send";
 const TOOL_NAME = "mcp__teleclaude__send";
 const INFO_TOOL = "info";
@@ -351,6 +357,43 @@ interface StartupReport {
   sessionIdFrom?: string | undefined;
   version?: string;
   problems?: string[];
+}
+
+/** The /teleclaude command: registered at startup, and again once the session runs. */
+async function registerCommand($: EngineInterface): Promise<void> {
+  await $.command.register({
+    name: COMMAND,
+    description:
+      "Telegram bridge: connect, disconnect, status, resume, restart, info [bot]; group <id|title>; transcription status|install|uninstall; bots; help",
+    argumentHint:
+      "[connect|disconnect|status|resume|restart|info|group|transcription|bots|help] [bot]",
+  });
+}
+
+/** Registers /teleclaude again a few seconds after startup (a fallback for the first turn). */
+async function refreshCommandLater($: EngineInterface): Promise<void> {
+  if (startupProblem !== undefined) {
+    return;
+  }
+  await $.clock.sleep(COMMAND_REFRESH_DELAY_MS);
+  await refreshCommand($, "delay");
+}
+
+/** Registers /teleclaude again and notes it in the startup log; never throws. */
+async function refreshCommand($: EngineInterface, how: string): Promise<void> {
+  let entry: Record<string, unknown>;
+  try {
+    await registerCommand($);
+    entry = { at: new Date().toISOString(), refreshed: how, ok: true };
+  } catch (error) {
+    entry = {
+      at: new Date().toISOString(),
+      refreshed: how,
+      ok: false,
+      problem: (error as Error).message,
+    };
+  }
+  await appendStartupLog($, startupHome, entry);
 }
 
 /** Records a failed step; the first one becomes what /teleclaude reports. */
@@ -471,6 +514,10 @@ const REACTION_EMOJI = [
   "😡",
 ];
 const CONTACTS_TOOL_NAME = "mcp__teleclaude__contacts";
+const CONNECT_TOOL_NAME = "mcp__teleclaude__connect";
+const DISCONNECT_TOOL_NAME = "mcp__teleclaude__disconnect";
+const RESTART_TOOL_NAME = "mcp__teleclaude__restart";
+const STATUS_TOOL_NAME = "mcp__teleclaude__status";
 const ESCALATE_TOOL_NAME = "mcp__teleclaude__escalate";
 const POLL_TOOL_NAME = "mcp__teleclaude__poll";
 const POLL_CLOSE_TOOL_NAME = "mcp__teleclaude__poll_close";
@@ -511,13 +558,7 @@ export const register: Register = (on, options) => {
     // The command first, so /teleclaude exists (and can say what went wrong)
     // whatever fails after it.
     try {
-      await $.command.register({
-        name: COMMAND,
-        description:
-          "Telegram bridge: connect, disconnect, status, resume, restart, info [bot]; group <id|title>; transcription status|install|uninstall; bots; help",
-        argumentHint:
-          "[connect|disconnect|status|resume|restart|info|group|transcription|bots|help] [bot]",
-      });
+      await registerCommand($);
       report.steps.push("command");
     } catch (error) {
       noteProblem(report, "registering /teleclaude", error);
@@ -1098,6 +1139,73 @@ export const register: Register = (on, options) => {
         isDeferred: true,
       });
       await $.tool.register({
+        name: "connect",
+        description:
+          "Attach this session to a teleclaude Telegram bot, so its Telegram messages reach you " +
+          "(the same as /teleclaude connect). Use it when the person asks you to connect, or when " +
+          "sends fail because this session is detached. Never connect to a bot the person did not " +
+          "ask for or this project is not set up for.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            bot: {
+              type: "string",
+              description: "The bot; defaults to the project's bot (see /teleclaude bots).",
+            },
+          },
+        },
+        isDeferred: false,
+      });
+      await $.tool.register({
+        name: "disconnect",
+        description:
+          "Detach this session from a teleclaude Telegram bot (the same as /teleclaude disconnect); " +
+          "its messages stop reaching you. Only when the person asks.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            bot: {
+              type: "string",
+              description: "The bot; defaults to the project's bot (see /teleclaude bots).",
+            },
+          },
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
+        name: "restart",
+        description:
+          "Restart a teleclaude bot's sidecar and attach this session again (the same as " +
+          "/teleclaude restart): after an update, or when the sidecar misbehaves. Only when the " +
+          "person asks.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            bot: {
+              type: "string",
+              description: "The bot; defaults to the project's bot (see /teleclaude bots).",
+            },
+          },
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
+        name: "status",
+        description:
+          "Read-only: a teleclaude bot's status (the same as /teleclaude status): whether its " +
+          "sidecar runs and polls, which session is attached, and transcription.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            bot: {
+              type: "string",
+              description: "The bot; defaults to the project's bot (see /teleclaude bots).",
+            },
+          },
+        },
+        isDeferred: false,
+      });
+      await $.tool.register({
         name: "escalate",
         description:
           "Delegate agent only: pass the Telegram message you are handling to the developer's main " +
@@ -1122,7 +1230,20 @@ export const register: Register = (on, options) => {
     });
     report.steps.push("ready");
     await finishStartup($, report, home);
+    startupHome = home;
+    commandRefreshed = false;
+    // Remote-control clients seem to read the command list once, before this
+    // hook registers /teleclaude: register it again once the session runs.
+    void refreshCommandLater($);
     return started;
+  });
+
+  on("turn.start", async ($, e, next) => {
+    if (e.agentId === undefined && !commandRefreshed && startupProblem === undefined) {
+      commandRefreshed = true;
+      await refreshCommand($, "turn.start");
+    }
+    return next(e);
   });
 
   on("command.run", { command: COMMAND }, async ($, e) => {
@@ -1191,36 +1312,12 @@ export const register: Register = (on, options) => {
       };
     }
     switch (verb) {
-      case "connect": {
-        const state = stateOf(bot);
-        if (!state.bridgeStarted) {
-          state.bridgeStarted = true;
-          void superviseBridge($, bot);
-        }
-        if (!(await waitForBridge($, state))) {
-          return {
-            text: `teleclaude: the bridge for ${bot} did not come up; check the toast or the sidecar log`,
-          };
-        }
-        const commands = await sendProjectCommands($, bot);
-        const result = await ctl($, ["attach"], bot);
-        if (!result.ok) {
-          return { text: failure(result) };
-        }
-        await rememberAttachments($, (saved) => withBot(saved, bot));
-        return {
-          text: [`Connected to Telegram bot ${result.bot}.`, commands].filter(Boolean).join("\n"),
-        };
-      }
+      case "connect":
+        return { text: await connectBot($, bot) };
       case "restart":
         return { text: await restartBot($, bot) };
-      case "disconnect": {
-        const result = await ctl($, ["detach"], bot);
-        if (result.ok) {
-          await rememberAttachments($, (saved) => withoutBot(saved, bot));
-        }
-        return { text: result.ok ? `Disconnected from Telegram bot ${bot}.` : failure(result) };
-      }
+      case "disconnect":
+        return { text: await disconnectBot($, bot) };
       case "resume": {
         const result = await ctl($, ["resume"], bot);
         if (!result.ok) {
@@ -1238,12 +1335,25 @@ export const register: Register = (on, options) => {
         const result = await ctl($, ["info"], bot);
         return { text: result.ok && result.info ? formatInfo(result.info) : failure(result) };
       }
-      default: {
-        const result = await ctl($, ["status"], bot);
-        return { text: result.ok ? describeStatus(result) : failure(result) };
-      }
+      default:
+        return { text: await statusOf($, bot) };
     }
   }).catch((_$, e, next) => (next.called ? next(e) : { text: "teleclaude: the command failed" }));
+
+  // The same as /teleclaude connect|disconnect|restart|status, for the main
+  // session: remote-control clients may not list /teleclaude at all.
+  on("tool.run", { tool: CONNECT_TOOL_NAME }, ($, e) =>
+    connectionTool($, CONNECT_TOOL_NAME, e),
+  ).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: connect failed" }));
+  on("tool.run", { tool: DISCONNECT_TOOL_NAME }, ($, e) =>
+    connectionTool($, DISCONNECT_TOOL_NAME, e),
+  ).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: disconnect failed" }));
+  on("tool.run", { tool: RESTART_TOOL_NAME }, ($, e) =>
+    connectionTool($, RESTART_TOOL_NAME, e),
+  ).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: restart failed" }));
+  on("tool.run", { tool: STATUS_TOOL_NAME }, ($, e) =>
+    connectionTool($, STATUS_TOOL_NAME, e),
+  ).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: status failed" }));
 
   on("tool.run", { tool: TOOL_NAME }, async ($, e) => {
     const input = e as unknown as {
@@ -2550,6 +2660,15 @@ async function finishStartup(
   if (startupProblem !== undefined) {
     $.ui.toast(`teleclaude did not start: ${startupProblem} (run /teleclaude for details)`);
   }
+  await appendStartupLog($, home, { ...report, ok: startupProblem === undefined });
+}
+
+/** Appends one JSON line to the startup log, keeping the last few; never throws. */
+async function appendStartupLog(
+  $: EngineInterface,
+  home: string | undefined,
+  entry: object,
+): Promise<void> {
   if (home === undefined || home === "") {
     return;
   }
@@ -2567,7 +2686,7 @@ async function finishStartup(
       .split("\n")
       .filter(Boolean)
       .slice(-(STARTUP_LOG_LINES - 1));
-    lines.push(JSON.stringify({ ...report, ok: startupProblem === undefined }));
+    lines.push(JSON.stringify(entry));
     await $.fs.write(path, `${lines.join("\n")}\n`);
   } catch {
     // A log we cannot write must not stop the plugin.
@@ -2658,6 +2777,76 @@ async function reattach($: EngineInterface, bot: string): Promise<void> {
  * project commands and delegation. Attaching is refused while another session
  * got there first.
  */
+/** A connection tool's call: the main session only, a bot by name or the project's. */
+async function connectionTool(
+  $: EngineInterface,
+  tool: string,
+  e: { agentId?: string | undefined },
+): Promise<{ result: string } | { deny: string }> {
+  if (botOfAgent(e.agentId) !== undefined) {
+    return { deny: "only the main session manages its connection to a bot" };
+  }
+  if (startupProblem !== undefined) {
+    return { deny: `teleclaude could not start in this session: ${startupProblem}` };
+  }
+  const input = e as unknown as { bot?: unknown };
+  const bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : await defaultBot($);
+  if (bot === undefined) {
+    return { deny: "teleclaude: no default bot for this project; name one" };
+  }
+  const text = await runConnectionTool($, tool, bot);
+  updateStatus($);
+  return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
+}
+
+/** The connection tools, by name: the same functions as the /teleclaude subcommands. */
+async function runConnectionTool($: EngineInterface, tool: string, bot: string): Promise<string> {
+  switch (tool) {
+    case CONNECT_TOOL_NAME:
+      return connectBot($, bot);
+    case DISCONNECT_TOOL_NAME:
+      return disconnectBot($, bot);
+    case RESTART_TOOL_NAME:
+      return restartBot($, bot);
+    default:
+      return statusOf($, bot);
+  }
+}
+
+/** Attaches this session to a bot (starting its bridge, and sidecar, if needed). */
+async function connectBot($: EngineInterface, bot: string): Promise<string> {
+  const state = stateOf(bot);
+  if (!state.bridgeStarted) {
+    state.bridgeStarted = true;
+    void superviseBridge($, bot);
+  }
+  if (!(await waitForBridge($, state))) {
+    return `teleclaude: the bridge for ${bot} did not come up; check the toast or the sidecar log`;
+  }
+  const commands = await sendProjectCommands($, bot);
+  const result = await ctl($, ["attach"], bot);
+  if (!result.ok) {
+    return failure(result);
+  }
+  await rememberAttachments($, (saved) => withBot(saved, bot));
+  return [`Connected to Telegram bot ${result.bot}.`, commands].filter(Boolean).join("\n");
+}
+
+/** Detaches this session from a bot. */
+async function disconnectBot($: EngineInterface, bot: string): Promise<string> {
+  const result = await ctl($, ["detach"], bot);
+  if (result.ok) {
+    await rememberAttachments($, (saved) => withoutBot(saved, bot));
+  }
+  return result.ok ? `Disconnected from Telegram bot ${bot}.` : failure(result);
+}
+
+/** A bot's status: its sidecar, polling, the attached session, transcription. */
+async function statusOf($: EngineInterface, bot: string): Promise<string> {
+  const result = await ctl($, ["status"], bot);
+  return result.ok ? describeStatus(result) : failure(result);
+}
+
 async function restartBot($: EngineInterface, bot: string): Promise<string> {
   const state = stateOf(bot);
   state.restarting = true;
