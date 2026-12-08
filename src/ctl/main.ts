@@ -2,7 +2,12 @@
 // `{"ok":true,...}` or `{"ok":false,"error":...,"message":...}`.
 //
 //   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>] [--bot <name>]
-//   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]  < text
+//   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]
+//       [--notify-reactions]  < text
+//   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍]
+//       (no --emoji clears the bot's reaction)
+//   node ctl.mjs reactions-subscribe|reactions-unsubscribe --session <id> [--bot <name>] [--chat <id>]
+//       [--message <id>]   (no --message: every message in the chat)
 //   node ctl.mjs info --session <id> [--project <dir>] [--bot <name>] [--chat <id>]
 //   node ctl.mjs bots [--project <dir>]   (bot names and the default; never tokens)
 //   node ctl.mjs delegate-settings [--project <dir>] [--bot <name>] [--project-file <path> < text]
@@ -56,6 +61,8 @@ const { values, positionals } = parseArgs({
     limit: { type: "string" },
     message: { type: "string" },
     dir: { type: "string" },
+    emoji: { type: "string" },
+    "notify-reactions": { type: "boolean" },
   },
 });
 
@@ -179,10 +186,12 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       if (input === null || typeof input !== "object" || Array.isArray(input)) {
         throw new Error("the poll settings must be a JSON object");
       }
+      const { notify_reactions: notify, ...settings } = input as Record<string, unknown>;
       return {
         type: "poll-create",
         sessionId,
-        poll: pollSpecFromTool(input as Record<string, unknown>),
+        poll: pollSpecFromTool(settings),
+        ...(notify === true && { notifyReactions: true }),
       };
     }
     case "poll-close":
@@ -206,6 +215,31 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...(chatId !== undefined && { chatId }) };
     }
+    case "react": {
+      const messageId = integer("message", values.message);
+      if (messageId === undefined) {
+        throw new Error("--message is required");
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "react",
+        sessionId,
+        messageId,
+        ...(chatId !== undefined && { chatId }),
+        ...(values.emoji !== undefined && values.emoji !== "" && { emoji: values.emoji }),
+      };
+    }
+    case "reactions-subscribe":
+    case "reactions-unsubscribe": {
+      const chatId = integer("chat", values.chat);
+      const messageId = integer("message", values.message);
+      return {
+        type: verb,
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        ...(messageId !== undefined && { messageId }),
+      };
+    }
     case "send": {
       const text = await readStdin();
       const chatId = integer("chat", values.chat);
@@ -216,11 +250,12 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         text,
         ...(chatId !== undefined && { chatId }),
         ...(threadId !== undefined && { threadId }),
+        ...(values["notify-reactions"] === true && { notifyReactions: true }),
       };
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, history-count, contacts, download, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, download, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
       );
   }
 }

@@ -404,7 +404,7 @@ describe("MessageStore", () => {
     );
     expect(store.unreadCount(OWNER)).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 5 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
     check.close();
   });
 
@@ -444,7 +444,7 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 5 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
     check.close();
     store = MessageStore.open(file);
   });
@@ -542,6 +542,124 @@ describe("MessageStore", () => {
     expect(store.revoke(6)).toBe(true);
     expect(store.revoke(99)).toBe(false);
     expect(store.grants().map((g) => g.userId)).toEqual([5]);
+  });
+
+  describe("the bot's own messages and reactions", () => {
+    it("records sent messages as the bot's, outside contacts and instruction ranges", () => {
+      store.record(message(OWNER, "do it"), { action: "forward", text: "do it" }, 1_000);
+      store.recordSent(
+        { chatId: OWNER, messageIds: [20, 21], text: "a long answer", by: "session a" },
+        2_000,
+      );
+      const page = store.history({ chatId: OWNER, range: { kind: "last", count: 10 }, limit: 10 });
+      expect(page.messages.map((m) => [m.id, m.fromBot ?? null, m.delivered ?? null])).toEqual([
+        [7, null, true],
+        [20, "session a", null],
+        [21, "session a", null],
+      ]);
+      expect(store.sentByBot(OWNER, 20)).toBe(true);
+      expect(store.sentByBot(OWNER, 7)).toBe(false);
+      // Not a contact, and not the chat's latest activity for the forward burst.
+      expect(store.contacts(OWNER, "users", 10).users.map((u) => u.id)).toEqual([OWNER]);
+      expect(store.activity(OWNER).lastAt).toBe(1_000);
+      expect(store.historyCount({ chatId: OWNER, range: { kind: "after-instruction" } })).toEqual({
+        total: 2,
+        unread: 0,
+      });
+    });
+
+    it("keeps the bot's reaction and tells teleclaude's own from a session's", () => {
+      store.record(message(OWNER, "a"), { action: "forward", text: "a" });
+      store.record({ ...message(OWNER, "b"), message_id: 8 }, { action: "forward", text: "b" });
+      store.setBotReaction(OWNER, 7, "👀", true);
+      store.setBotReaction(OWNER, 8, "👀", false);
+      expect(store.autoReacted(OWNER, "👀")).toEqual([7]);
+      store.setBotReaction(OWNER, 7, "👌", true);
+      expect(store.autoReacted(OWNER, "👀")).toEqual([]);
+      const page = store.history({ chatId: OWNER, range: { kind: "last", count: 5 }, limit: 5 });
+      expect(page.messages.map((m) => m.botReaction)).toEqual(["👌", "👀"]);
+    });
+
+    it("keeps each person's latest reaction, merged with anonymous totals", () => {
+      store.recordSent({ chatId: GROUP, messageIds: [30], text: "vote", by: "session a" });
+      const change = (user: number, name: string, old: string[], now: string[], at: number) =>
+        store.recordReaction({
+          chatId: GROUP,
+          messageId: 30,
+          user: { id: user, name },
+          old,
+          new: now,
+          at,
+        });
+      change(1, "Ada", [], ["👍"], 1);
+      change(2, "Bob", [], ["👍", "🔥"], 2);
+      change(1, "Ada", ["👍"], ["👎"], 3);
+      expect(store.reactionsOn(GROUP, [30]).get(30)).toEqual([
+        { reaction: "👍", count: 1, by: ["Bob"] },
+        { reaction: "🔥", count: 1, by: ["Bob"] },
+        { reaction: "👎", count: 1, by: ["Ada"] },
+      ]);
+      // Anonymous totals: the larger count wins, names stay where known.
+      store.recordReactionCounts(GROUP, 30, [
+        { reaction: "👍", count: 5 },
+        { reaction: "❤", count: 2 },
+      ]);
+      expect(store.reactionsOn(GROUP, [30]).get(30)).toEqual([
+        { reaction: "👍", count: 5, by: ["Bob"] },
+        { reaction: "🔥", count: 1, by: ["Bob"] },
+        { reaction: "👎", count: 1, by: ["Ada"] },
+        { reaction: "❤", count: 2 },
+      ]);
+      // A retracted reaction disappears.
+      change(2, "Bob", ["👍", "🔥"], [], 4);
+      expect(
+        store
+          .reactionsOn(GROUP, [30])
+          .get(30)
+          ?.find((r) => r.reaction === "🔥"),
+      ).toBeUndefined();
+    });
+
+    it("subscribes to one message or a whole chat, and unsubscribes", () => {
+      expect(store.reactionsSubscribed(OWNER, 5)).toBe(false);
+      store.subscribeReactions(OWNER, 5);
+      store.subscribeReactions(OWNER, 5); // repeating is harmless
+      expect(store.reactionsSubscribed(OWNER, 5)).toBe(true);
+      expect(store.reactionsSubscribed(OWNER, 6)).toBe(false);
+      store.subscribeReactions(GROUP);
+      expect(store.reactionsSubscribed(GROUP, 99)).toBe(true);
+      expect(store.unsubscribeReactions(OWNER, 5)).toBe(1);
+      expect(store.reactionsSubscribed(OWNER, 5)).toBe(false);
+      expect(store.unsubscribeReactions(GROUP)).toBe(1);
+      expect(store.reactionsSubscribed(GROUP, 99)).toBe(false);
+    });
+
+    it("upgrades a schema 5 store", () => {
+      store.record(message(OWNER, "kept"), { action: "forward", text: "kept" });
+      store.close();
+      const db = new DatabaseSync(file);
+      db.exec(`
+        ALTER TABLE messages DROP COLUMN sent_by;
+        ALTER TABLE messages DROP COLUMN bot_reaction;
+        ALTER TABLE messages DROP COLUMN bot_reaction_auto;
+        DROP TABLE reactions; DROP TABLE reaction_counts; DROP TABLE reaction_subscriptions;
+        PRAGMA user_version = 5;
+      `);
+      db.close();
+
+      store = MessageStore.open(file);
+      store.recordSent({ chatId: OWNER, messageIds: [40], text: "answer", by: "sidecar" });
+      store.setBotReaction(OWNER, 7, "👀", true);
+      store.subscribeReactions(OWNER);
+      const page = store.history({ chatId: OWNER, range: { kind: "last", count: 5 }, limit: 5 });
+      expect(page.messages.map((m) => [m.text, m.botReaction ?? null, m.fromBot ?? null])).toEqual([
+        ["kept", "👀", null],
+        ["answer", null, "sidecar"],
+      ]);
+      const check = new DatabaseSync(file, { readOnly: true });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+      check.close();
+    });
   });
 
   it("keeps grants across restarts", () => {

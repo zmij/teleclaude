@@ -7,6 +7,7 @@ import {
   type PollSummary,
   parsePollSpec,
 } from "./polls.js";
+import { isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
 /**
  * Messages exchanged between the sidecar and its clients over the IPC socket,
  * one JSON value per line (see `ndjson.ts`).
@@ -89,7 +90,23 @@ export type SessionEvent =
       totalVoters: number;
     }
   /** A poll closed, with its final result. */
-  | { type: "poll-closed"; poll: PollState; reason: PollCloseReason };
+  | { type: "poll-closed"; poll: PollState; reason: PollCloseReason }
+  /** Someone changed their reaction on a message the session subscribed to. */
+  | {
+      type: "reaction";
+      chatId: number;
+      /** The message reacted to (Telegram id), and whether the bot sent it. */
+      messageId: number;
+      onBotMessage: boolean;
+      /** Who reacted; absent for anonymous reactions (then `actor` names the chat). */
+      user?: SenderRef;
+      actor?: string;
+      /** Whether the user has access to the bot. */
+      allowed: boolean;
+      /** Their reactions before and after the change (emoji, custom:<id> or paid). */
+      old: string[];
+      new: string[];
+    };
 
 export type Request =
   | { id: number; type: "register"; sessionId: string; label: string }
@@ -104,6 +121,8 @@ export type Request =
       text: string;
       chatId?: number;
       threadId?: number;
+      /** Tell the session about reactions to the sent message(s). */
+      notifyReactions?: boolean;
     }
   /** Resumes polling after it stopped (for example after a conflict). */
   | { id: number; type: "resume-polling"; sessionId: string }
@@ -141,7 +160,14 @@ export type Request =
       unread?: boolean;
     }
   /** Sends a poll (to the owner's private chat by default); the attached session only. */
-  | { id: number; type: "poll-create"; sessionId: string; poll: PollSpec }
+  | {
+      id: number;
+      type: "poll-create";
+      sessionId: string;
+      poll: PollSpec;
+      /** Tell the session about reactions to the poll message. */
+      notifyReactions?: boolean;
+    }
   | { id: number; type: "poll-close"; sessionId: string; pollId: string }
   | { id: number; type: "poll-results"; sessionId: string; pollId: string }
   /** Polls, latest first; only open ones with `open`. */
@@ -151,6 +177,33 @@ export type Request =
    * message store and access grants; for the attached session.
    */
   | { id: number; type: "contacts"; sessionId: string; kind: ContactsKind; limit: number }
+  /** Sets the bot's reaction on a message (one emoji), or clears it (no emoji). */
+  | {
+      id: number;
+      type: "react";
+      sessionId: string;
+      chatId?: number;
+      messageId: number;
+      emoji?: string;
+    }
+  /**
+   * Tell the session about reactions to one message, or to every message in a
+   * chat (no messageId), until unsubscribed; reactions are always stored.
+   */
+  | {
+      id: number;
+      type: "reactions-subscribe";
+      sessionId: string;
+      chatId?: number;
+      messageId?: number;
+    }
+  | {
+      id: number;
+      type: "reactions-unsubscribe";
+      sessionId: string;
+      chatId?: number;
+      messageId?: number;
+    }
   | DownloadRequest
   | SendMediaRequest;
 
@@ -218,6 +271,8 @@ export type SendMediaRequest = {
   threadId?: number;
   silent?: boolean;
   spoiler?: boolean;
+  /** Tell the session about reactions to the sent message(s). */
+  notifyReactions?: boolean;
 };
 
 /** Which stored messages a history request wants. Telegram message ids; times in ms since epoch. */
@@ -260,6 +315,20 @@ export interface HistoryMessage {
   /** A forwarded message no history request had returned before this one (it is now read). */
   unread?: true;
   media?: MediaSummary;
+  /** Set on the bot's own messages: who sent it (a session's label, or the sidecar). */
+  fromBot?: string;
+  /** People's current reactions on the message. */
+  reactions?: ReactionSummary[];
+  /** The bot's own reaction on the message. */
+  botReaction?: string;
+}
+
+/** One reaction on a message: how many, and who (when Telegram said). */
+export interface ReactionSummary {
+  /** The emoji, custom:<id> for a custom emoji, or paid. */
+  reaction: string;
+  count: number;
+  by?: string[];
 }
 
 /** The media a message carries, as sessions see it (no Telegram file ids). */
@@ -355,7 +424,9 @@ export type ErrorCode =
   /** This sidecar cannot list contacts. */
   | "contacts-failed"
   /** The message has no media, or it cannot be downloaded or written. */
-  | "download-failed";
+  | "download-failed"
+  /** Telegram refused the reaction, or the request was not valid. */
+  | "react-failed";
 
 export interface StatusResult {
   registered: boolean;
@@ -556,14 +627,54 @@ export function parseRequest(value: unknown): Request {
         ...(threadId !== undefined && { threadId }),
         ...(record.silent === true && { silent: true }),
         ...(record.spoiler === true && { spoiler: true }),
+        ...(notifyReactions(record) && { notifyReactions: true }),
       };
     }
     case "poll-create":
       try {
-        return { id, type, sessionId, poll: parsePollSpec(record.poll) };
+        return {
+          id,
+          type,
+          sessionId,
+          poll: parsePollSpec(record.poll),
+          ...(notifyReactions(record) && { notifyReactions: true }),
+        };
       } catch (error) {
         throw error instanceof PollSpecError ? new ProtocolError(error.message) : error;
       }
+    case "react": {
+      const chatId = optionalInteger(record, "chatId");
+      const messageId = optionalInteger(record, "messageId");
+      if (messageId === undefined) {
+        throw new ProtocolError("messageId is required");
+      }
+      const emoji = record.emoji;
+      if (emoji !== undefined && (typeof emoji !== "string" || !isReactionEmoji(emoji))) {
+        throw new ProtocolError(
+          `emoji must be one of Telegram's reactions: ${REACTION_EMOJI.join(" ")}`,
+        );
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        messageId,
+        ...(typeof emoji === "string" && { emoji }),
+      };
+    }
+    case "reactions-subscribe":
+    case "reactions-unsubscribe": {
+      const chatId = optionalInteger(record, "chatId");
+      const messageId = optionalInteger(record, "messageId");
+      return {
+        id,
+        type,
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        ...(messageId !== undefined && { messageId }),
+      };
+    }
     case "poll-close":
     case "poll-results":
       return { id, type, sessionId, pollId: field(record, "pollId", 64) };
@@ -608,6 +719,7 @@ export function parseRequest(value: unknown): Request {
         text,
         ...(chatId !== undefined && { chatId }),
         ...(threadId !== undefined && { threadId }),
+        ...(notifyReactions(record) && { notifyReactions: true }),
       };
     }
     default:
@@ -692,6 +804,14 @@ function parseHistoryRange(value: unknown): HistoryRange {
         "range.kind must be since-instruction, after-instruction, last, list, ids or time",
       );
   }
+}
+
+function notifyReactions(record: Record<string, unknown>): boolean {
+  const value = record.notifyReactions;
+  if (value !== undefined && typeof value !== "boolean") {
+    throw new ProtocolError("notifyReactions must be true or false");
+  }
+  return value === true;
 }
 
 function optionalInteger(record: Record<string, unknown>, name: string): number | undefined {

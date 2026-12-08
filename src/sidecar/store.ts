@@ -8,6 +8,7 @@ import type {
   GroupContact,
   HistoryMessage,
   HistoryRange,
+  ReactionSummary,
   UserContact,
 } from "../shared/protocol.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
@@ -32,7 +33,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 /** Schema 4: the media table. */
 const MEDIA_SCHEMA = `
@@ -53,6 +54,41 @@ const MEDIA_SCHEMA = `
   );
 `;
 
+/**
+ * Schema 6: reactions. People's reaction changes (one row per change, so the
+ * latest row per person is their current reaction), anonymous totals where
+ * Telegram only reports those, and which messages or chats a session wants
+ * to hear about.
+ */
+const REACTIONS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS reactions (
+    id          INTEGER PRIMARY KEY,
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    user_id     INTEGER,            -- absent for anonymous reactions
+    user_name   TEXT,
+    username    TEXT,
+    actor       TEXT,               -- the chat an anonymous reaction was made on behalf of
+    old         TEXT    NOT NULL,   -- JSON list of reactions before the change
+    new         TEXT    NOT NULL,   -- and after
+    at          INTEGER NOT NULL    -- ms since epoch
+  );
+  CREATE INDEX IF NOT EXISTS reactions_by_message ON reactions (chat_id, message_id);
+  CREATE TABLE IF NOT EXISTS reaction_counts (
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    counts      TEXT    NOT NULL,   -- JSON [{reaction, count}]
+    at          INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+  );
+  CREATE TABLE IF NOT EXISTS reaction_subscriptions (
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,   -- 0: every message in the chat
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+  );
+`;
+
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS messages (
     id              INTEGER PRIMARY KEY,
@@ -66,7 +102,7 @@ const SCHEMA = `
     sender_username TEXT,
     sender_name     TEXT,
     text            TEXT,
-    action          TEXT    NOT NULL,  -- forward | collect | respond | command | refuse | ignore
+    action          TEXT    NOT NULL,  -- forward | collect | respond | command | refuse | ignore | sent
     reason          TEXT,              -- why it was ignored
     thread_id       INTEGER,           -- schema 2: topic or thread, when in one
     forward_from    TEXT,              -- schema 2: who a forwarded message came from
@@ -152,6 +188,9 @@ interface HistoryRow extends MediaRow {
   forward_from: string | null;
   reply_to: number | null;
   read_at: number | null;
+  sent_by: string | null;
+  bot_reaction: string | null;
+  chat_id: number;
 }
 
 function toHistoryMessage(row: HistoryRow): HistoryMessage {
@@ -170,7 +209,32 @@ function toHistoryMessage(row: HistoryRow): HistoryMessage {
     ...(row.action === "forward" && { delivered: true }),
     ...(row.action === "collect" && row.read_at === null && { unread: true }),
     ...(row.kind !== null && { media: toDescription(toMediaInfo(row)) }),
+    ...(row.sent_by !== null && { fromBot: row.sent_by }),
+    ...(row.bot_reaction !== null && { botReaction: row.bot_reaction }),
   };
+}
+
+/** A message the bot sent, for the audit trail. */
+export interface SentMessage {
+  chatId: number;
+  threadId?: number | undefined;
+  /** Telegram's id for each message sent (a long text is split into several). */
+  messageIds: number[];
+  /** The text (or caption), or a short description such as `[poll] question`. */
+  text: string;
+  /** Who sent it: `session <label>`, or `sidecar`. */
+  by: string;
+}
+
+/** A change of one person's reaction, as Telegram reports it. */
+export interface ReactionChange {
+  chatId: number;
+  messageId: number;
+  user?: { id: number; name?: string | undefined; username?: string | undefined } | undefined;
+  actor?: string | undefined;
+  old: string[];
+  new: string[];
+  at: number;
 }
 
 /** What a grant covers: private messages, or mentions in groups. */
@@ -271,6 +335,16 @@ export class MessageStore {
         UPDATE messages SET read_at = received_at WHERE action = 'collect';
       `);
     }
+    if (!columns.some((column) => column.name === "sent_by")) {
+      // 5 → 6: the bot's own messages (action 'sent', who sent them), the
+      // bot's reaction on each message, and people's reactions.
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN sent_by TEXT;
+        ALTER TABLE messages ADD COLUMN bot_reaction TEXT;
+        ALTER TABLE messages ADD COLUMN bot_reaction_auto INTEGER;
+      `);
+    }
+    db.exec(REACTIONS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -326,6 +400,216 @@ export class MessageStore {
     return row === undefined || row.kind === null ? undefined : toMediaInfo(row);
   }
 
+  /**
+   * Records messages the bot sent (one row per Telegram message), for the
+   * audit trail and history. They are never unread and never instructions.
+   */
+  recordSent(sent: SentMessage, at = Date.now()): void {
+    for (const messageId of sent.messageIds) {
+      this.#insert.run(
+        at,
+        at,
+        sent.chatId,
+        "sent",
+        null,
+        messageId,
+        null,
+        null,
+        "Bot",
+        sent.text,
+        "sent",
+        null,
+        sent.threadId ?? null,
+        null,
+        null,
+      );
+      this.#db
+        .prepare("UPDATE messages SET sent_by = ? WHERE id = last_insert_rowid()")
+        .run(sent.by);
+    }
+  }
+
+  /**
+   * Records the bot's own reaction on a message (`undefined` when cleared);
+   * `auto` marks one teleclaude set by itself, as opposed to a session's.
+   */
+  setBotReaction(
+    chatId: number,
+    messageId: number,
+    emoji: string | undefined,
+    auto: boolean,
+  ): void {
+    this.#db
+      .prepare(
+        `UPDATE messages SET bot_reaction = ?, bot_reaction_auto = ?
+         WHERE id = (SELECT max(id) FROM messages WHERE chat_id = ? AND message_id = ?)`,
+      )
+      .run(emoji ?? null, auto ? 1 : 0, chatId, messageId);
+  }
+
+  /** Instructions in a chat still carrying the reaction teleclaude set by itself (not a session's). */
+  autoReacted(chatId: number, emoji: string): number[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT message_id FROM messages WHERE chat_id = ? AND action = 'forward'
+         AND bot_reaction = ? AND bot_reaction_auto = 1`,
+      )
+      .all(chatId, emoji) as { message_id: number }[];
+    return rows.map((row) => row.message_id);
+  }
+
+  /** Whether the bot sent this message (it is in the store as sent). */
+  sentByBot(chatId: number, messageId: number): boolean {
+    return (
+      this.#db
+        .prepare("SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ? AND action = 'sent'")
+        .get(chatId, messageId) !== undefined
+    );
+  }
+
+  /** Records a change of someone's reaction. */
+  recordReaction(change: ReactionChange): void {
+    this.#db
+      .prepare(
+        `INSERT INTO reactions (chat_id, message_id, user_id, user_name, username, actor, old, new, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        change.chatId,
+        change.messageId,
+        change.user?.id ?? null,
+        change.user?.name ?? null,
+        change.user?.username ?? null,
+        change.actor ?? null,
+        JSON.stringify(change.old),
+        JSON.stringify(change.new),
+        change.at,
+      );
+  }
+
+  /** Records the anonymous reaction totals Telegram reports for a message. */
+  recordReactionCounts(
+    chatId: number,
+    messageId: number,
+    counts: { reaction: string; count: number }[],
+    at = Date.now(),
+  ): void {
+    this.#db
+      .prepare(
+        `INSERT INTO reaction_counts (chat_id, message_id, counts, at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (chat_id, message_id) DO UPDATE SET counts = excluded.counts, at = excluded.at`,
+      )
+      .run(chatId, messageId, JSON.stringify(counts), at);
+  }
+
+  /**
+   * Current reactions on messages of a chat: each person's latest change,
+   * merged with anonymous totals (the larger count wins).
+   */
+  reactionsOn(chatId: number, messageIds: readonly number[]): Map<number, ReactionSummary[]> {
+    const result = new Map<number, ReactionSummary[]>();
+    if (messageIds.length === 0) {
+      return result;
+    }
+    const marks = messageIds.map(() => "?").join(", ");
+    const latest = this.#db
+      .prepare(
+        `SELECT r.message_id, r.user_id, r.user_name, r.username, r.actor, r.new FROM reactions r
+         WHERE r.chat_id = ? AND r.message_id IN (${marks})
+           AND r.id = (SELECT max(id) FROM reactions q
+                       WHERE q.chat_id = r.chat_id AND q.message_id = r.message_id
+                         AND coalesce(q.user_id, -1) = coalesce(r.user_id, -1)
+                         AND coalesce(q.actor, '') = coalesce(r.actor, ''))`,
+      )
+      .all(chatId, ...messageIds) as {
+      message_id: number;
+      user_id: number | null;
+      user_name: string | null;
+      username: string | null;
+      actor: string | null;
+      new: string;
+    }[];
+    const tallies = new Map<number, Map<string, { count: number; by: string[] }>>();
+    const tally = (messageId: number) => {
+      let map = tallies.get(messageId);
+      if (map === undefined) {
+        map = new Map();
+        tallies.set(messageId, map);
+      }
+      return map;
+    };
+    for (const row of latest) {
+      const who =
+        row.user_name ?? (row.username !== null ? `@${row.username}` : (row.actor ?? "someone"));
+      for (const reaction of JSON.parse(row.new) as string[]) {
+        const entry = tally(row.message_id).get(reaction) ?? { count: 0, by: [] };
+        entry.count++;
+        entry.by.push(who);
+        tally(row.message_id).set(reaction, entry);
+      }
+    }
+    const counts = this.#db
+      .prepare(
+        `SELECT message_id, counts FROM reaction_counts WHERE chat_id = ? AND message_id IN (${marks})`,
+      )
+      .all(chatId, ...messageIds) as { message_id: number; counts: string }[];
+    for (const row of counts) {
+      for (const { reaction, count } of JSON.parse(row.counts) as {
+        reaction: string;
+        count: number;
+      }[]) {
+        const entry = tally(row.message_id).get(reaction) ?? { count: 0, by: [] };
+        entry.count = Math.max(entry.count, count);
+        tally(row.message_id).set(reaction, entry);
+      }
+    }
+    for (const [messageId, map] of tallies) {
+      result.set(
+        messageId,
+        [...map]
+          .filter(([, entry]) => entry.count > 0)
+          .map(([reaction, entry]) => ({
+            reaction,
+            count: entry.count,
+            ...(entry.by.length > 0 && { by: entry.by }),
+          })),
+      );
+    }
+    return result;
+  }
+
+  /** Subscribes to reactions on a message, or (no message id) on every message of a chat. */
+  subscribeReactions(chatId: number, messageId?: number, at = Date.now()): void {
+    this.#db
+      .prepare(
+        `INSERT INTO reaction_subscriptions (chat_id, message_id, created_at) VALUES (?, ?, ?)
+         ON CONFLICT DO NOTHING`,
+      )
+      .run(chatId, messageId ?? 0, at);
+  }
+
+  /** Ends a subscription; without a message id, every subscription in the chat. Returns how many. */
+  unsubscribeReactions(chatId: number, messageId?: number): number {
+    const result =
+      messageId === undefined
+        ? this.#db.prepare("DELETE FROM reaction_subscriptions WHERE chat_id = ?").run(chatId)
+        : this.#db
+            .prepare("DELETE FROM reaction_subscriptions WHERE chat_id = ? AND message_id = ?")
+            .run(chatId, messageId);
+    return Number(result.changes);
+  }
+
+  /** Whether reactions on a message are subscribed to (the message itself, or its whole chat). */
+  reactionsSubscribed(chatId: number, messageId: number): boolean {
+    return (
+      this.#db
+        .prepare(
+          "SELECT 1 FROM reaction_subscriptions WHERE chat_id = ? AND message_id IN (?, 0) LIMIT 1",
+        )
+        .get(chatId, messageId) !== undefined
+    );
+  }
+
   /** Unread forwarded messages in a chat (and thread, if given). */
   unreadCount(chatId: number, threadId?: number): number {
     const { scope, params } = scopeOf(chatId, threadId);
@@ -360,7 +644,7 @@ export class MessageStore {
       .prepare(
         `SELECT max(received_at) AS last,
                 max(CASE WHEN action = 'forward' THEN received_at END) AS instruction
-         FROM messages WHERE ${scope}`,
+         FROM messages WHERE ${scope} AND action <> 'sent'`,
       )
       .get(...params) as { last: number | null; instruction: number | null };
     return {
@@ -397,16 +681,25 @@ export class MessageStore {
     const rows = this.#db
       .prepare(
         `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
-                action, forward_from, reply_to, read_at, ${MEDIA_COLUMNS}
+                action, forward_from, reply_to, read_at, sent_by, bot_reaction, chat_id,
+                ${MEDIA_COLUMNS}
          FROM messages LEFT JOIN media ON media.message_row = messages.id
          WHERE ${where} ORDER BY id DESC LIMIT ?`,
       )
       .all(...params, limit + 1) as unknown as HistoryRow[];
     const truncated = rows.length > limit;
-    return {
-      messages: rows.slice(0, limit).reverse().map(toHistoryMessage),
-      truncated,
-    };
+    const messages = rows.slice(0, limit).reverse().map(toHistoryMessage);
+    const reactions = this.reactionsOn(
+      query.chatId,
+      messages.map((message) => message.id),
+    );
+    for (const message of messages) {
+      const summary = reactions.get(message.id);
+      if (summary !== undefined && summary.length > 0) {
+        message.reactions = summary;
+      }
+    }
+    return { messages, truncated };
   }
 
   #historyWhere(query: Omit<HistoryQuery, "limit">): { where: string; params: number[] } {
@@ -585,6 +878,8 @@ export class MessageStore {
   pruneBefore(before: number): number {
     const result = this.#db.prepare("DELETE FROM messages WHERE received_at < ?").run(before);
     this.#db.exec("DELETE FROM media WHERE message_row NOT IN (SELECT id FROM messages)");
+    this.#db.prepare("DELETE FROM reactions WHERE at < ?").run(before);
+    this.#db.prepare("DELETE FROM reaction_counts WHERE at < ?").run(before);
     this.polls.pruneClosedBefore(before);
     return Number(result.changes);
   }

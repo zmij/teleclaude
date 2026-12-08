@@ -186,6 +186,25 @@ describe("ctl command line", () => {
     ).toMatchObject({ ok: false, error: "not-running" });
   });
 
+  it("checks react and reaction subscription arguments before reaching the sidecar", () => {
+    expect(run(["react", "--session=s", "--emoji=👍"]).out).toMatchObject({
+      ok: false,
+      message: "--message is required",
+    });
+    expect(run(["react", "--session=s", "--message=5", "--emoji=👍"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["reactions-subscribe", "--session=s", "--chat=-100123"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["send", "--session=s", "--notify-reactions"], "ok?").out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+  });
+
   it("reports and refuses transcription environments without a sidecar or Telegram", async () => {
     const config = path.join(dir, "transcribe.yaml");
     const venv = path.join(dir, "whisper");

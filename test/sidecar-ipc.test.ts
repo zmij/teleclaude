@@ -24,7 +24,7 @@ class FakeOwner implements Messenger {
   readonly all: { chatId: number; text: string }[] = [];
   failNext = false;
 
-  async send(chatId: number, text: string): Promise<void> {
+  async send(chatId: number, text: string): Promise<number[]> {
     if (this.failNext) {
       this.failNext = false;
       throw new Error("telegram is down");
@@ -33,6 +33,7 @@ class FakeOwner implements Messenger {
     if (chatId === OWNER_CHAT) {
       this.sent.push(text);
     }
+    return [this.all.length];
   }
 }
 

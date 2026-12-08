@@ -4,6 +4,7 @@ import {
   MAX_HISTORY_MESSAGES,
   type PollingStopReason,
 } from "../shared/protocol.js";
+import { reactionText } from "../shared/reactions.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { mediaOf, toDescription } from "./media.js";
@@ -12,7 +13,7 @@ import { PollManager } from "./polls.js";
 import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./routing.js";
 import { type HistoryLookup, SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
-import type { MenuCommand, PollingEnd, TelegramPort } from "./telegram.js";
+import type { MenuCommand, PollingEnd, ReactionUpdate, TelegramPort } from "./telegram.js";
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 
@@ -73,6 +74,10 @@ export function mergeCommands(
 export const COLLECTED_REACTION = "👀";
 /** The reaction a forwarded message gets once the session has read it through history. */
 export const READ_REACTION = "👌";
+/** The reaction a message delivered to the session gets: seen, being handled. */
+export const DELIVERED_REACTION = "👀";
+/** What that reaction turns into once the session answers in the chat. */
+export const ANSWERED_REACTION = "👌";
 
 /**
  * A history request for what came after an instruction, made right after it,
@@ -141,6 +146,54 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     log,
   });
 
+  /** Who sends on behalf of the attached session, for the audit trail. */
+  const sessionBy = (): string => `session ${server.attachedLabel ?? "(unknown)"}`;
+
+  /** Sends a text and records it in the audit trail; returns the sent message ids. */
+  const sendText = async (
+    chatId: number,
+    text: string,
+    threadId: number | undefined,
+    by: string,
+  ): Promise<number[]> => {
+    const messageIds = await telegram.send(chatId, text, threadId);
+    store.recordSent({ chatId, threadId, messageIds, text, by });
+    return messageIds;
+  };
+
+  /**
+   * Sets (or clears) the bot's reaction on a message and records it. `auto`
+   * reactions are teleclaude's own: failures are logged, never thrown.
+   */
+  const setReaction = async (
+    chatId: number,
+    messageId: number,
+    emoji: string | undefined,
+    auto: boolean,
+  ): Promise<void> => {
+    try {
+      await telegram.react(chatId, messageId, emoji);
+      store.setBotReaction(chatId, messageId, emoji, auto);
+    } catch (error) {
+      if (!auto) {
+        throw error;
+      }
+      log(`setting a reaction in chat ${chatId} failed: ${(error as Error).message}`);
+    }
+  };
+
+  /**
+   * The session answered in a chat: "typing…" ends, and its instructions
+   * there that still carry teleclaude's 👀 get 👌 (a reaction the session set
+   * itself is left alone).
+   */
+  const answered = async (chatId: number): Promise<void> => {
+    typing.stop(chatId);
+    for (const messageId of store.autoReacted(chatId, DELIVERED_REACTION)) {
+      await setReaction(chatId, messageId, ANSWERED_REACTION, true);
+    }
+  };
+
   const handle = async (message: TgMessage): Promise<void> => {
     if (
       message.forward_origin !== undefined &&
@@ -172,25 +225,21 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         describe,
         transcription: await transcription.state(),
       });
-      await telegram.send(message.chat.id, reply, threadOf(message));
+      await sendText(message.chat.id, reply, threadOf(message), "sidecar");
       return;
     }
     if (decision.action === "respond") {
-      await telegram.send(message.chat.id, decision.text, threadOf(message));
+      await sendText(message.chat.id, decision.text, threadOf(message), "sidecar");
       return;
     }
     if (decision.action === "collect") {
       // Not delivered: the reaction tells the sender it is kept for the next instruction.
-      try {
-        await telegram.react(message.chat.id, message.message_id, COLLECTED_REACTION);
-      } catch (error) {
-        log(`reacting to a forwarded message failed: ${(error as Error).message}`);
-      }
+      await setReaction(message.chat.id, message.message_id, COLLECTED_REACTION, true);
       return;
     }
     if (decision.action === "refuse") {
       log(`refused a private message from user ${message.from?.id}`);
-      await telegram.send(message.chat.id, REFUSAL, threadOf(message));
+      await sendText(message.chat.id, REFUSAL, threadOf(message), "sidecar");
       return;
     }
     const { chat, from } = message;
@@ -223,6 +272,56 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     });
     if (delivered) {
       typing.start(chat.id, threadId);
+      await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
+    }
+  };
+
+  const isAllowed = (userId: number): boolean => {
+    const access = store.access(bot.ownerId);
+    return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
+  };
+
+  /** Stores reaction updates; tells the session about the ones it subscribed to. */
+  const onReaction = async (update: ReactionUpdate): Promise<void> => {
+    const at = update.date * 1000;
+    if (update.kind === "count") {
+      store.recordReactionCounts(
+        update.chatId,
+        update.messageId,
+        update.counts.map((count) => ({ reaction: reactionText(count.type), count: count.total })),
+        at,
+      );
+      return;
+    }
+    const old = update.old.map(reactionText);
+    const now = update.new.map(reactionText);
+    store.recordReaction({
+      chatId: update.chatId,
+      messageId: update.messageId,
+      user: update.user,
+      actor: update.actor,
+      old,
+      new: now,
+      at,
+    });
+    if (store.reactionsSubscribed(update.chatId, update.messageId)) {
+      server.notifyAttached({
+        type: "reaction",
+        chatId: update.chatId,
+        messageId: update.messageId,
+        onBotMessage: store.sentByBot(update.chatId, update.messageId),
+        ...(update.user !== undefined && {
+          user: {
+            id: update.user.id,
+            ...(update.user.name !== undefined && { name: update.user.name }),
+            ...(update.user.username !== undefined && { username: update.user.username }),
+          },
+        }),
+        ...(update.actor !== undefined && { actor: update.actor }),
+        allowed: update.user !== undefined && isAllowed(update.user.id),
+        old,
+        new: now,
+      });
     }
   };
 
@@ -273,24 +372,47 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
 
   const polls = new PollManager({
-    telegram,
-    store: store.polls,
-    isAllowed: (userId) => {
-      const access = store.access(bot.ownerId);
-      return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
+    telegram: {
+      // A poll is the session asking in the chat: recorded, and an answer there.
+      sendPoll: async (args) => {
+        const sent = await telegram.sendPoll(args);
+        store.recordSent({
+          chatId: args.chat_id,
+          threadId: args.message_thread_id,
+          messageIds: [sent.messageId],
+          text: `[poll] ${args.question}`,
+          by: sessionBy(),
+        });
+        await answered(args.chat_id);
+        return sent;
+      },
+      stopPoll: (chatId, messageId) => telegram.stopPoll(chatId, messageId),
     },
+    store: store.polls,
+    isAllowed,
     notify: (event) => server.notifyAttached(event),
     log,
   });
 
   const startPolling = (): void =>
-    telegram.startPolling(handle, onEnd, async (update) => {
-      try {
-        await polls.onUpdate(update);
-      } catch (error) {
-        log(`handling a poll update failed: ${(error as Error).message}`);
-      }
-    });
+    telegram.startPolling(
+      handle,
+      onEnd,
+      async (update) => {
+        try {
+          await polls.onUpdate(update);
+        } catch (error) {
+          log(`handling a poll update failed: ${(error as Error).message}`);
+        }
+      },
+      async (update) => {
+        try {
+          await onReaction(update);
+        } catch (error) {
+          log(`handling a reaction update failed: ${(error as Error).message}`);
+        }
+      },
+    );
 
   const prune = (): void => {
     const removed = store.pruneBefore(Date.now() - bot.retentionMs);
@@ -330,22 +452,27 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const page = store.history({ ...query, limit: MAX_HISTORY_MESSAGES });
     const unread = page.messages.filter((message) => message.unread === true).map((m) => m.id);
     for (const messageId of store.markRead(query.chatId, unread)) {
-      try {
-        await telegram.react(query.chatId, messageId, READ_REACTION);
-      } catch (error) {
-        log(`marking a forwarded message read failed: ${(error as Error).message}`);
-      }
+      await setReaction(query.chatId, messageId, READ_REACTION, true);
     }
     return page;
   };
 
   const server = new SidecarServer({
     messenger: {
-      // Any answer to a chat ends its "typing…", in every thread.
-      send: async (chatId, text, threadId) => {
-        typing.stop(chatId);
-        await telegram.send(chatId, text, threadId);
+      send: async (chatId, text, threadId, from) => {
+        if (from === "sidecar") {
+          return sendText(chatId, text, threadId, "sidecar");
+        }
+        // A session's answer ends "typing…" and marks the instructions answered.
+        const messageIds = await sendText(chatId, text, threadId, sessionBy());
+        await answered(chatId);
+        return messageIds;
       },
+    },
+    reactions: {
+      react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
+      subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),
+      unsubscribe: (chatId, messageId) => store.unsubscribeReactions(chatId, messageId),
     },
     ownerChatId: bot.ownerId,
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
@@ -372,9 +499,18 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     media: {
       download: (request) => downloadMedia(store, telegram, request),
       send: async (request) => {
-        // Sending is an answer, like a text reply: it ends "typing…".
-        typing.stop(request.chatId);
-        return sendMedia(telegram, request);
+        const messageIds = await sendMedia(telegram, request);
+        const count = request.files.length;
+        store.recordSent({
+          chatId: request.chatId,
+          threadId: request.threadId,
+          messageIds,
+          text: `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`,
+          by: sessionBy(),
+        });
+        // Sending is an answer, like a text reply.
+        await answered(request.chatId);
+        return messageIds;
       },
     },
     onCommandsChange: (project) => {

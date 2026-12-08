@@ -18,7 +18,7 @@ describe("bridge", () => {
 
   async function startServer(): Promise<SidecarServer> {
     const started = new SidecarServer({
-      messenger: { send: async () => {} },
+      messenger: { send: async () => [] },
       ownerChatId: OWNER,
       canSendTo: () => true,
       idleTimeoutMs: 60_000,
