@@ -28,6 +28,8 @@ export type PollingEnd =
 export interface TelegramPort {
   identify(): Promise<BotIdentity>;
   send(chatId: number, text: string, threadId?: number): Promise<void>;
+  /** Shows "typing…" in a chat for a few seconds. */
+  sendTyping(chatId: number, threadId?: number): Promise<void>;
   /** Starts long polling in the background; `onEnd` runs once when it stops. */
   startPolling(
     onMessage: (message: TgMessage) => Promise<void>,
@@ -66,6 +68,21 @@ export class Telegram implements TelegramPort {
       throw new Error("Telegram returned no username for the bot");
     }
     return { id: me.id, username: me.username };
+  }
+
+  async sendTyping(chatId: number, threadId?: number): Promise<void> {
+    try {
+      await this.#api.sendChatAction(
+        chatId,
+        "typing",
+        threadId === undefined ? {} : { message_thread_id: threadId },
+      );
+    } catch (error) {
+      if (threadId === undefined || !isMissingThread(error)) {
+        throw error;
+      }
+      await this.#api.sendChatAction(chatId, "typing");
+    }
   }
 
   async send(chatId: number, text: string, threadId?: number): Promise<void> {

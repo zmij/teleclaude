@@ -100,13 +100,14 @@ export class SidecarServer {
   }
 
   /** Routes a forwarded Telegram message to the attached session, or says nobody is there. */
-  async deliverMessage(message: IncomingMessage): Promise<void> {
+  async deliverMessage(message: IncomingMessage): Promise<boolean> {
     const attached = this.#attachments.attached;
     if (attached === undefined) {
       await this.#sendTo(message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
-      return;
+      return false;
     }
     this.#write(attached.connection, { type: "event", event: { type: "message", ...message } });
+    return true;
   }
 
   /** Tells the attached session (only) about a polling change. */

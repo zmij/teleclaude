@@ -20,6 +20,7 @@ const GROUP = -100777;
 /** Stands in for Telegram: lets the test inject updates and polling failures. */
 class FakeTelegram implements TelegramPort {
   readonly sent: { chatId: number; text: string; threadId?: number }[] = [];
+  readonly typing: { chatId: number; threadId?: number }[] = [];
   polling = false;
   starts = 0;
   menus: { scope: string; commands: string[] }[] = [];
@@ -32,6 +33,10 @@ class FakeTelegram implements TelegramPort {
 
   async send(chatId: number, text: string, threadId?: number) {
     this.sent.push({ chatId, text, ...(threadId !== undefined && { threadId }) });
+  }
+
+  async sendTyping(chatId: number, threadId?: number) {
+    this.typing.push({ chatId, ...(threadId !== undefined && { threadId }) });
   }
 
   startPolling(onMessage: (message: TgMessage) => Promise<void>, onEnd: (end: PollingEnd) => void) {
@@ -360,6 +365,18 @@ describe("sidecar with Telegram, store and sessions", () => {
         from: { id: OWNER, name: `user${OWNER}` },
       }),
     );
+  });
+
+  it("shows typing while the attached session works on a message, and not without one", async () => {
+    await telegram.receive(dm(PEN_PAL, "anyone there?"));
+    expect(telegram.typing).toEqual([]);
+
+    const events = await attachedSession("a");
+    await telegram.receive(dm(PEN_PAL, "hello"));
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toMatchObject({ type: "message", chat: { id: PEN_PAL } }),
+    );
+    expect(telegram.typing).toEqual([{ chatId: PEN_PAL }]);
   });
 
   it("forwards private messages from users granted DM access, and lets the session reply", async () => {
