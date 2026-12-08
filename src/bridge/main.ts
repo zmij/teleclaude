@@ -1,7 +1,7 @@
 // The per-session bridge, spawned by the teleclaude mod for each Claude Code
 // session. Writes one JSON value per line to stdout (see BridgeOutput).
 //
-//   node bridge.mjs --session <id> --label <label> [--project <dir>]
+//   node bridge.mjs --session <id> --label <label> [--project <dir>] [--bot <name>]
 import { parseArgs } from "node:util";
 import { encode } from "../shared/ndjson.js";
 import { connectOrStartSidecar, resolveTarget } from "../shared/sidecar.js";
@@ -12,6 +12,7 @@ const { values } = parseArgs({
     session: { type: "string" },
     label: { type: "string" },
     project: { type: "string" },
+    bot: { type: "string" },
   },
 });
 
@@ -25,7 +26,7 @@ async function main(): Promise<number> {
     emit({ type: "error", message: "bridge: --session is required" });
     return 2;
   }
-  const target = await resolveTarget(values.project);
+  const target = await resolveTarget(values.project, values.bot);
   const controller = new AbortController();
   process.once("SIGTERM", () => controller.abort());
   process.once("SIGINT", () => controller.abort());
