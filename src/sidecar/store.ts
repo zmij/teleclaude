@@ -7,7 +7,8 @@ import { type Access, type Route, senderName, type TgMessage } from "./routing.j
 /**
  * Per-bot state in one SQLite database per bot identity:
  * `$XDG_DATA_HOME/teleclaude/<bot>.sqlite` (default `~/.local/share/…`):
- * every message the bot receives, and the access the owner has granted.
+ * every message the bot receives (kept for the configured retention), and the
+ * access the owner has granted (kept until revoked).
  * Uses Node's built-in `node:sqlite`, so there is no native dependency.
  * The directory is private to the user; retention is not implemented yet.
  */
@@ -138,6 +139,12 @@ export class MessageStore {
       route.action,
       route.action === "ignore" ? route.reason : null,
     );
+  }
+
+  /** Deletes messages received before `before` (ms since epoch); returns how many. */
+  pruneBefore(before: number): number {
+    const result = this.#db.prepare("DELETE FROM messages WHERE received_at < ?").run(before);
+    return Number(result.changes);
   }
 
   /**

@@ -9,6 +9,7 @@ import {
   defaultConfigPath,
   loadConfig,
   parseConfig,
+  parseDuration,
   resolveBot,
   Secret,
 } from "./config.js";
@@ -102,6 +103,50 @@ projects:
     } catch (error) {
       expect((error as Error).message).not.toContain(TOKEN_A);
     }
+  });
+});
+
+describe("retention", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it("defaults to one week", () => {
+    expect(parseConfig(twoBots).bots.get("alpha_bot")?.retentionMs).toBe(7 * DAY);
+  });
+
+  it("applies the top-level setting, overridden per bot", () => {
+    const config = parseConfig(`retention: 2m
+telegram:
+  a:
+    api-key: "${TOKEN_A}"
+    owner-id: 1
+  b:
+    api-key: "${TOKEN_B}"
+    owner-id: 1
+    retention: 1y
+`);
+    expect(config.bots.get("a")?.retentionMs).toBe(60 * DAY);
+    expect(config.bots.get("b")?.retentionMs).toBe(365 * DAY);
+  });
+
+  it.each([
+    ["12h", 12 * 60 * 60 * 1000],
+    ["1d", DAY],
+    ["1w", 7 * DAY],
+    ["2m", 60 * DAY],
+    ["1y", 365 * DAY],
+    [" 3 D ", 3 * DAY],
+  ])("parses %j", (text, ms) => {
+    expect(parseDuration(text)).toBe(ms);
+  });
+
+  it.each(["", "1", "w", "0d", "-1d", "1.5d", "1 week", 7])("rejects %j", (value) => {
+    expect(() => parseDuration(value, "retention")).toThrow(/retention must be a duration/);
+  });
+
+  it("rejects an invalid retention in the config", () => {
+    expect(() => parseConfig(`${twoBots}\nretention: forever`)).toThrow(
+      /retention must be a duration/,
+    );
   });
 });
 

@@ -136,6 +136,17 @@ describe("MessageStore", () => {
     expect(store.access(OWNER).dmUsers).toEqual(new Set([5]));
   });
 
+  it("deletes messages received before a cut-off, keeping access grants", () => {
+    store.record(message(OWNER, "old"), { action: "forward", text: "old" }, 1000);
+    store.record(message(OWNER, "new"), { action: "forward", text: "new" }, 5000);
+    store.grant({ id: 5 }, "dm");
+
+    expect(store.pruneBefore(3000)).toBe(1);
+    expect(rows()).toEqual([expect.objectContaining({ text: "new" })]);
+    expect(store.pruneBefore(3000)).toBe(0);
+    expect(store.access(OWNER).dmUsers).toEqual(new Set([5]));
+  });
+
   it("reopens an existing database", () => {
     store.record(message(OWNER, "kept"), { action: "forward", text: "kept" });
     store.close();
