@@ -45,6 +45,22 @@ Before declaring a task done, run typecheck, lint and tests, and report the real
 - Do not open PRs, push, or change repository settings unless asked.
 - Do not rewrite history on branches you did not create.
 
+### Agent identity
+
+Agent commits, pushes, PRs and comments are made as the **`zmij-slave[bot]`** GitHub App,
+never as the maintainer, so the maintainer can review and approve agent PRs.
+
+On the maintainer's machine this is wired up in the checkout's local git config:
+
+- author: `zmij-slave[bot] <366444116+zmij-slave[bot]@users.noreply.github.com>`
+- pushes go over HTTPS with a short-lived installation token from
+  `~/.config/teleclaude-bot/token.sh` (via a git credential helper)
+- GitHub API calls: `GH_TOKEN="$(~/.config/teleclaude-bot/token.sh)" gh api ...`
+
+Never read, print, copy or commit the app private key, the token, or anything else in
+`~/.config/teleclaude-bot/`. If the token helper fails, stop and tell the maintainer
+rather than falling back to the maintainer's own credentials.
+
 ## Code conventions
 
 - Prefer small, pure, testable modules; isolate I/O (Telegram API, harness IPC, filesystem)
