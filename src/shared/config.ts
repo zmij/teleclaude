@@ -165,7 +165,14 @@ export interface CommandConfig {
 export const COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
 
 /** Names teleclaude's own commands use; the config cannot redefine them. */
-export const RESERVED_COMMANDS: readonly string[] = ["status", "allow", "revoke", "users", "info"];
+export const RESERVED_COMMANDS: readonly string[] = [
+  "help",
+  "status",
+  "allow",
+  "revoke",
+  "users",
+  "info",
+];
 
 const DEFAULT_START_DESCRIPTION = "Start talking to the bot";
 

@@ -55,6 +55,8 @@ export async function answerCommand(
     }
   }
   switch (command) {
+    case "help":
+      return helpText(message.from?.id === context.ownerId);
     case "status": {
       const voice =
         context.transcription === undefined || context.transcription === "not-configured"
@@ -79,6 +81,33 @@ export async function answerCommand(
     case "info":
       return info(context);
   }
+}
+
+/** What /help tells people: how to talk to the session, and the commands they may use. */
+export function helpText(owner: boolean): string {
+  const lines = [
+    "I pass messages on to a Claude Code session and send its answers back.",
+    "",
+    "• In a private chat, just write to me. In a group, mention me (@name) or reply to one of my messages.",
+    "• 👀 on your message means the session has it; 👌 means it answered.",
+    "• To ask about other messages, forward them to me and say what to do with them (a comment while forwarding works too). Forwarded messages are never taken as instructions.",
+    "• Voice messages work too when transcription is set up.",
+    "",
+    "Commands:",
+    "/status: whether a Claude session is connected",
+    "/help: this text",
+  ];
+  if (owner) {
+    lines.push(
+      "",
+      "Only for you, in this private chat:",
+      "/allow dm|group|both: on a forwarded message (or with a user id), let that person reach the session",
+      "/revoke [dm|group]: take access away the same way",
+      "/users: who has access",
+      "/info: the bot's settings and its rights in groups",
+    );
+  }
+  return lines.join("\n");
 }
 
 async function info(context: CommandContext): Promise<string> {

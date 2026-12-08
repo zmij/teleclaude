@@ -14,7 +14,12 @@ cd teleclaude
 pnpm install
 ```
 
-Run `pnpm check` (typecheck, lint, tests) and `pnpm build` before pushing.
+Run `pnpm check` (typecheck, lint, tests) and `pnpm build` before pushing. To try your checkout in
+Claude Code, build it and start Claude Code with `--plugin-dir .`; check the plugin with
+`claude plugin validate .`.
+
+How the pieces fit (and what to touch when adding a feature) is in the architecture notes of
+[AGENTS.md](AGENTS.md#architecture-notes).
 
 ## Workflow
 
@@ -55,7 +60,12 @@ Merged branches are deleted automatically.
 - TypeScript in `strict` mode, ES modules.
 - Formatting and linting are enforced by Biome (`pnpm format` fixes most issues); don't
   hand-format against it.
-- Write tests for behavior changes. Tests must not call the real Telegram API.
+- Write tests for behavior changes. Tests must not call the real Telegram API or run the real
+  transcriber. Give timing-sensitive tests wide margins, or use fake timers.
+- A change to the store's tables bumps the schema version and adds a migration, with a test that
+  upgrades from the previous version.
+- Keep the user guides (`docs/`), the README's configuration reference and the plugin skill
+  (`skills/teleclaude/SKILL.md`) in step with behavior changes.
 - Avoid adding dependencies without a clear reason stated in the PR.
 
 ## Secrets and security

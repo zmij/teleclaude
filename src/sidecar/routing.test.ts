@@ -165,6 +165,13 @@ describe("route: bot commands", () => {
     expect(route(command(group(PEN_PAL, ""), "/status@Test_Bot"), bot, access)).toEqual(status);
   });
 
+  it("answers /help itself, for anyone with access, and refuses strangers", () => {
+    const help = { action: "command", command: "help", args: "" };
+    expect(route(command(dm(PEN_PAL), "/help"), bot, access)).toEqual(help);
+    expect(route(command(group(FRIEND, ""), "/help"), bot, access)).toEqual(help);
+    expect(route(command(dm(STRANGER), "/help"), bot, access)).toEqual({ action: "refuse" });
+  });
+
   it("refuses strangers in private and ignores them in groups", () => {
     expect(route(command(dm(STRANGER), "/status"), bot, access)).toEqual({ action: "refuse" });
     expect(route(command(group(STRANGER, ""), "/status"), bot, access)).toEqual({

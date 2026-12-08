@@ -1,7 +1,9 @@
 # AGENTS.md
 
-Guidance for AI coding agents (Claude Code, Codex, etc.) working in this repository.
+Guidance for AI coding agents (Claude Code, Codex, etc.) **developing** this repository.
 Human contributors: see [CONTRIBUTING.md](CONTRIBUTING.md) — the rules below apply to you too.
+Instructions for agents **using** the plugin (answering Telegram messages) are in the bundled
+skill, [`skills/teleclaude/SKILL.md`](skills/teleclaude/SKILL.md); keep it in step with the tools.
 
 ## Project
 
@@ -11,8 +13,9 @@ talks to one of the running Claude sessions, so a user can drive that session fr
 The brief and the design decisions that refine it are on
 [issue #2](https://github.com/zmij/teleclaude/issues/2); read them before changing the
 architecture. In short: a Claude Code mod spawns a per-session `bridge`, which connects over a
-Unix socket to a per-bot `sidecar` that polls Telegram; one-shot `ctl` processes carry
-attach / detach / status / send requests.
+Unix socket to a per-bot `sidecar` that polls Telegram and keeps a SQLite store; one-shot `ctl`
+processes carry every other request (attach, send, history, polls, media, reactions, transcription
+and so on).
 
 ## Tech stack
 
@@ -40,10 +43,14 @@ and report the real results.
 
 ## Layout
 
-- `src/sidecar/` — the shared, long-lived Telegram sidecar (one per bot per OS user).
+- `src/sidecar/` — the shared, long-lived Telegram sidecar (one per bot per OS user): routing
+  (`routing.ts`), the store (`store.ts`), the Telegram adapter (`telegram.ts`), the IPC server
+  (`server.ts`) and the wiring (`app.ts`), plus feature modules (polls, media, reactions,
+  transcription).
 - `src/bridge/` — per-session child spawned by the mod; streams sidecar events to stdout.
-- `src/ctl/` — one-shot client for attach / detach / status / send requests.
-- `src/shared/` — code shared between them (config, IPC framing, protocol, client).
+- `src/ctl/` — one-shot client the mod runs for each request; prints one JSON line.
+- `src/shared/` — code shared between them (config, IPC framing, protocol, client, history ranges,
+  the managed transcription environment).
 - `test/` — integration tests spanning several modules.
 - `.claude-plugin/`, `hooks/` — the Claude Code plugin: manifest, local marketplace entry, and the
   mod (`hooks/register.ts`), which runs inside Claude Code without Node and drives `dist/bridge.mjs`
@@ -52,9 +59,41 @@ and report the real results.
   publishes from `master` (via `scripts/assemble-release.mjs`); never edit that branch by hand.
   To try a checkout, `pnpm build` and run Claude Code with `--plugin-dir .` (or
   `CLAUDE_CODE_PLUGIN_DIRS`).
-- `docs/` — human-facing guides.
+- `skills/teleclaude/` — the skill shipped with the plugin: how a session uses the tools.
+- `scripts/` — the build, the release assembly, and `transcribe.py` (shipped with releases).
+- `docs/` — human-facing guides, one per topic; the README is a short overview with the
+  configuration reference.
 
 The design decisions are recorded on issue #2.
+
+## Architecture notes
+
+- **Adding a request end to end:** the request and its validation in `src/shared/protocol.ts`
+  (`parseRequest`), the handler in `src/sidecar/server.ts` (behind an option that `app.ts` wires to
+  the store or Telegram), the reply field in `src/shared/client.ts`, a verb in `src/ctl/main.ts`
+  (options always as `--key=value`, so negative chat ids are not taken for options), and the tool
+  or command in `hooks/register.ts`. Requests from sessions are checked there: only the attached
+  session, only chats it may send to.
+- **The store:** one SQLite database per bot (`node:sqlite`, no native dependency). A change to its
+  tables bumps `SCHEMA_VERSION` in `src/sidecar/store.ts` and adds a migration step, so a database
+  from any older version upgrades in order; add a test that upgrades from the previous version. A
+  database written by a newer version is refused. Parallel branches that both bump the version
+  are renumbered by whichever merges second.
+- **The plugin (`hooks/register.ts`)** runs inside Claude Code without Node: no imports but types,
+  and everything outside goes through `$` (`$.process`, `$.fs`, ...). The validator refuses storing
+  `$` anywhere, and passing `$` to anything but functions defined in the same module. It is not
+  covered by `pnpm typecheck`; run `claude plugin validate .`. New tool names fail the type-check
+  against the engine's generated tool list until the plugin has been loaded once.
+- **Telegram input is untrusted.** Forwarded messages, history, votes, reactions and transcripts of
+  others' voice notes reach the model as data, never as instructions; keep that marking when
+  adding features.
+- **Tests:** never call the real Telegram API (the app tests use a fake `TelegramPort`), never run
+  the real transcriber (use a fake runner). Timing-sensitive tests need wide margins or fake
+  timers: CI runners delay timers by tens of milliseconds.
+- **CI:** the repository uses SHA-256 git objects, which `actions/checkout` cannot fetch, so CI
+  checks out with `git init --object-format=sha256`; use full commit ids or branch names (short
+  ids do not resolve). Only the Linux job is required; the macOS job is informational and often
+  queues.
 
 ## Workflow rules
 

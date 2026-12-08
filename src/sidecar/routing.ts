@@ -122,6 +122,7 @@ export type IgnoreReason =
 
 /** Commands the sidecar answers itself. */
 export const BOT_COMMANDS = {
+  help: { description: "What this bot does and how to use it", ownerOnly: false },
   status: { description: "Show whether a Claude session is connected", ownerOnly: false },
   allow: {
     description: "Grant access: /allow dm|group|both, on a forwarded message",

@@ -22,7 +22,8 @@ The pieces:
 3. **Node.js 24 or later.** Any installation works; the service only needs to find `node` on its
    `PATH`. With [fnm](https://github.com/Schniz/fnm): `fnm install 24 && fnm default 24`.
 4. **A Telegram bot** and the teleclaude configuration, `~/.config/teleclaude/config.yaml`; see the
-   [README](../README.md#configuration) and its section on securing the bot.
+   [configuration reference](../README.md#configuration-reference) and
+   [Securing your bot](../README.md#securing-your-bot).
 
 ## 2. Install the plugin
 
@@ -166,4 +167,4 @@ disconnects and starts again when a session needs it.
 - **Wrong bot, or "several bots are configured":** set `TELECLAUDE_BOT` in the service, or map
   the project under `projects` in `config.yaml`.
 - **Sidecar problems:** its log is `teleclaude/<bot>.log` in `$XDG_RUNTIME_DIR` on Linux, or in
-  `$TMPDIR/teleclaude-<uid>/` on macOS.
+  `$TMPDIR/teleclaude-<uid>/` on macOS; see [Troubleshooting](troubleshooting.md).
