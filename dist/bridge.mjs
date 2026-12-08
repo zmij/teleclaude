@@ -7476,6 +7476,10 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
+var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
+var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
+var DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1e3;
 var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
 var RESERVED_COMMANDS = ["status", "allow", "revoke", "users", "info"];
 var DEFAULT_START_DESCRIPTION = "Start talking to the bot";
@@ -7514,7 +7518,12 @@ function parseConfig(text, source = "config") {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
   const root = expectMap(raw, source);
-  rejectUnknownKeys(root, ["telegram", "default-bot", "projects", "retention"], source);
+  rejectUnknownKeys(
+    root,
+    ["telegram", "default-bot", "projects", "retention", "transcribe"],
+    source
+  );
+  const defaultTranscribe = root.transcribe === void 0 ? void 0 : parseTranscribe(root.transcribe, `${source}: transcribe`);
   const defaultRetentionMs = root.retention === void 0 ? DEFAULT_RETENTION_MS : parseDuration(root.retention, `${source}: retention`);
   const telegram = expectMap(root.telegram, `${source}: telegram`);
   const bots = /* @__PURE__ */ new Map();
@@ -7524,7 +7533,11 @@ function parseConfig(text, source = "config") {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate", "commands"], where);
+    rejectUnknownKeys(
+      bot,
+      ["api-key", "owner-id", "retention", "delegate", "commands", "transcribe"],
+      where
+    );
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -7536,13 +7549,15 @@ function parseConfig(text, source = "config") {
     const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
     const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
     const commands = parseCommands(bot.commands, `${where}.commands`);
+    const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`);
     bots.set(name, {
       name,
       token: new Secret(token.trim()),
       ownerId,
       retentionMs,
       ...delegate !== void 0 && { delegate },
-      commands
+      commands,
+      ...transcribe !== void 0 && { transcribe }
     });
   }
   if (bots.size === 0) {
@@ -7673,6 +7688,83 @@ function rejectUnknownKeys(map, known, where) {
       throw new ConfigError(`${where}: unknown key "${key}" (expected: ${known.join(", ")})`);
     }
   }
+}
+var SHORT_UNITS = { s: 1e3, m: 60 * 1e3, h: 60 * 60 * 1e3 };
+function parseShortDuration(value, where) {
+  const match = typeof value === "string" ? /^\s*(\d+)\s*([smh])\s*$/i.exec(value) : null;
+  const amount = Number(match?.[1]);
+  const unit = SHORT_UNITS[match?.[2]?.toLowerCase() ?? ""];
+  if (unit === void 0 || !Number.isSafeInteger(amount) || amount <= 0) {
+    throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
+  }
+  return amount * unit;
+}
+var MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
+var BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];
+function parseTranscribe(value, where) {
+  const map = value === null ? {} : expectMap(value, where);
+  rejectUnknownKeys(map, ["command", ...MANAGED_KEYS, ...BEHAVIOUR_KEYS], where);
+  const behaviour = {
+    ...map.auto !== void 0 && map.auto !== false && { autoMaxMs: parseShortDuration(map.auto, `${where}.auto`) },
+    videoNotes: optionalBoolean(map["video-notes"], `${where}.video-notes`) ?? false,
+    maxDurationMs: map["max-duration"] === void 0 ? DEFAULT_TRANSCRIBE_MAX_DURATION_MS : parseShortDuration(map["max-duration"], `${where}.max-duration`),
+    timeoutMs: map.timeout === void 0 ? DEFAULT_TRANSCRIBE_TIMEOUT_MS : parseShortDuration(map.timeout, `${where}.timeout`)
+  };
+  if (map.command !== void 0) {
+    const managed = MANAGED_KEYS.filter((key) => map[key] !== void 0);
+    if (managed.length > 0) {
+      throw new ConfigError(
+        `${where}: command replaces the managed environment; drop ${managed.join(", ")}`
+      );
+    }
+    const command = map.command;
+    if (!Array.isArray(command) || command.length === 0 || !command.every((arg) => typeof arg === "string" && arg !== "")) {
+      throw new ConfigError(`${where}.command must be a list: the program, then its arguments`);
+    }
+    if (!command.some((arg) => arg.includes("{input}"))) {
+      throw new ConfigError(`${where}.command must pass the audio file as {input}`);
+    }
+    const [program, ...args] = command;
+    return { kind: "command", command: [expandHome(program), ...args], ...behaviour };
+  }
+  const venv = map.venv ?? DEFAULT_TRANSCRIBE_VENV;
+  if (typeof venv !== "string" || venv.trim() === "") {
+    throw new ConfigError(`${where}.venv must be a folder`);
+  }
+  const model = map.model ?? DEFAULT_TRANSCRIBE_MODEL;
+  if (typeof model !== "string" || !/^[\w./-]{1,200}$/.test(model)) {
+    throw new ConfigError(`${where}.model must be a model name such as large-v3-turbo or small`);
+  }
+  const device = map.device ?? "auto";
+  if (device !== "auto" && device !== "cuda" && device !== "cpu") {
+    throw new ConfigError(`${where}.device must be auto, cuda or cpu`);
+  }
+  const gpu = map["gpu-libraries"] ?? "auto";
+  if (gpu !== "auto" && typeof gpu !== "boolean") {
+    throw new ConfigError(`${where}.gpu-libraries must be auto, true or false`);
+  }
+  const language = map.language;
+  if (language !== void 0 && (typeof language !== "string" || !/^[a-z]{2,3}$/.test(language))) {
+    throw new ConfigError(`${where}.language must be a language code such as ru or en`);
+  }
+  return {
+    kind: "managed",
+    venv: normaliseDir(venv, `${where}.venv`),
+    model,
+    device,
+    gpuLibraries: gpu,
+    ...typeof language === "string" && { language },
+    ...behaviour
+  };
+}
+function optionalBoolean(value, where) {
+  if (value !== void 0 && typeof value !== "boolean") {
+    throw new ConfigError(`${where} must be true or false`);
+  }
+  return value;
+}
+function expandHome(file) {
+  return file === "~" || file.startsWith("~/") ? path.join(homedir(), file.slice(1)) : file;
 }
 function expectBot(value, bots, where) {
   if (typeof value !== "string" || !bots.has(value)) {

@@ -112,17 +112,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path3) {
-      const ctrl = callVisitor(key, node, visitor, path3);
+    function visit_(key, node, visitor, path4) {
+      const ctrl = callVisitor(key, node, visitor, path4);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path3, ctrl);
-        return visit_(key, ctrl, visitor, path3);
+        replaceNode(key, path4, ctrl);
+        return visit_(key, ctrl, visitor, path4);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path3 = Object.freeze(path3.concat(node));
+          path4 = Object.freeze(path4.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path3);
+            const ci = visit_(i, node.items[i], visitor, path4);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -133,13 +133,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path3 = Object.freeze(path3.concat(node));
-          const ck = visit_("key", node.key, visitor, path3);
+          path4 = Object.freeze(path4.concat(node));
+          const ck = visit_("key", node.key, visitor, path4);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path3);
+          const cv = visit_("value", node.value, visitor, path4);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -160,17 +160,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path3) {
-      const ctrl = await callVisitor(key, node, visitor, path3);
+    async function visitAsync_(key, node, visitor, path4) {
+      const ctrl = await callVisitor(key, node, visitor, path4);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path3, ctrl);
-        return visitAsync_(key, ctrl, visitor, path3);
+        replaceNode(key, path4, ctrl);
+        return visitAsync_(key, ctrl, visitor, path4);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path3 = Object.freeze(path3.concat(node));
+          path4 = Object.freeze(path4.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path3);
+            const ci = await visitAsync_(i, node.items[i], visitor, path4);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -181,13 +181,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path3 = Object.freeze(path3.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path3);
+          path4 = Object.freeze(path4.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path4);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path3);
+          const cv = await visitAsync_("value", node.value, visitor, path4);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -214,23 +214,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node, visitor, path3) {
+    function callVisitor(key, node, visitor, path4) {
       if (typeof visitor === "function")
-        return visitor(key, node, path3);
+        return visitor(key, node, path4);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path3);
+        return visitor.Map?.(key, node, path4);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path3);
+        return visitor.Seq?.(key, node, path4);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path3);
+        return visitor.Pair?.(key, node, path4);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path3);
+        return visitor.Scalar?.(key, node, path4);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path3);
+        return visitor.Alias?.(key, node, path4);
       return void 0;
     }
-    function replaceNode(key, path3, node) {
-      const parent = path3[path3.length - 1];
+    function replaceNode(key, path4, node) {
+      const parent = path4[path4.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -842,10 +842,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path3, value) {
+    function collectionFromPath(schema, path4, value) {
       let v = value;
-      for (let i = path3.length - 1; i >= 0; --i) {
-        const k = path3[i];
+      for (let i = path4.length - 1; i >= 0; --i) {
+        const k = path4[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -864,7 +864,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path3) => path3 == null || typeof path3 === "object" && !!path3[Symbol.iterator]().next().done;
+    var isEmptyPath = (path4) => path4 == null || typeof path4 === "object" && !!path4[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -894,11 +894,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path3, value) {
-        if (isEmptyPath(path3))
+      addIn(path4, value) {
+        if (isEmptyPath(path4))
           this.add(value);
         else {
-          const [key, ...rest] = path3;
+          const [key, ...rest] = path4;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -912,8 +912,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path3) {
-        const [key, ...rest] = path3;
+      deleteIn(path4) {
+        const [key, ...rest] = path4;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -927,8 +927,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path3, keepScalar) {
-        const [key, ...rest] = path3;
+      getIn(path4, keepScalar) {
+        const [key, ...rest] = path4;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -946,8 +946,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path3) {
-        const [key, ...rest] = path3;
+      hasIn(path4) {
+        const [key, ...rest] = path4;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -957,8 +957,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path3, value) {
-        const [key, ...rest] = path3;
+      setIn(path4, value) {
+        const [key, ...rest] = path4;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3473,9 +3473,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path3, value) {
+      addIn(path4, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path3, value);
+          this.contents.addIn(path4, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3550,14 +3550,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path3) {
-        if (Collection.isEmptyPath(path3)) {
+      deleteIn(path4) {
+        if (Collection.isEmptyPath(path4)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path3) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path4) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3572,10 +3572,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path3, keepScalar) {
-        if (Collection.isEmptyPath(path3))
+      getIn(path4, keepScalar) {
+        if (Collection.isEmptyPath(path4))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path3, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path4, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3586,10 +3586,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path3) {
-        if (Collection.isEmptyPath(path3))
+      hasIn(path4) {
+        if (Collection.isEmptyPath(path4))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path3) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path4) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3606,13 +3606,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path3, value) {
-        if (Collection.isEmptyPath(path3)) {
+      setIn(path4, value) {
+        if (Collection.isEmptyPath(path4)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path3), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path4), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path3, value);
+          this.contents.setIn(path4, value);
         }
       }
       /**
@@ -5573,9 +5573,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path3) => {
+    visit.itemAtPath = (cst, path4) => {
       let item = cst;
-      for (const [field, index] of path3) {
+      for (const [field, index] of path4) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5584,23 +5584,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path3) => {
-      const parent = visit.itemAtPath(cst, path3.slice(0, -1));
-      const field = path3[path3.length - 1][0];
+    visit.parentCollection = (cst, path4) => {
+      const parent = visit.itemAtPath(cst, path4.slice(0, -1));
+      const field = path4[path4.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path3, item, visitor) {
-      let ctrl = visitor(item, path3);
+    function _visit(path4, item, visitor) {
+      let ctrl = visitor(item, path4);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path3.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path4.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5611,10 +5611,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path3);
+            ctrl = ctrl(item, path4);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path3) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path4) : ctrl;
     }
     exports.visit = visit;
   }
@@ -7473,6 +7473,10 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
+var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
+var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
+var DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1e3;
 var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
 var RESERVED_COMMANDS = ["status", "allow", "revoke", "users", "info"];
 var DEFAULT_START_DESCRIPTION = "Start talking to the bot";
@@ -7511,7 +7515,12 @@ function parseConfig(text2, source = "config") {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
   const root = expectMap(raw, source);
-  rejectUnknownKeys(root, ["telegram", "default-bot", "projects", "retention"], source);
+  rejectUnknownKeys(
+    root,
+    ["telegram", "default-bot", "projects", "retention", "transcribe"],
+    source
+  );
+  const defaultTranscribe = root.transcribe === void 0 ? void 0 : parseTranscribe(root.transcribe, `${source}: transcribe`);
   const defaultRetentionMs = root.retention === void 0 ? DEFAULT_RETENTION_MS : parseDuration(root.retention, `${source}: retention`);
   const telegram = expectMap(root.telegram, `${source}: telegram`);
   const bots = /* @__PURE__ */ new Map();
@@ -7521,7 +7530,11 @@ function parseConfig(text2, source = "config") {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate", "commands"], where);
+    rejectUnknownKeys(
+      bot,
+      ["api-key", "owner-id", "retention", "delegate", "commands", "transcribe"],
+      where
+    );
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -7533,13 +7546,15 @@ function parseConfig(text2, source = "config") {
     const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
     const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
     const commands = parseCommands(bot.commands, `${where}.commands`);
+    const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`);
     bots.set(name, {
       name,
       token: new Secret(token.trim()),
       ownerId,
       retentionMs,
       ...delegate !== void 0 && { delegate },
-      commands
+      commands,
+      ...transcribe !== void 0 && { transcribe }
     });
   }
   if (bots.size === 0) {
@@ -7670,6 +7685,83 @@ function rejectUnknownKeys(map, known, where) {
       throw new ConfigError(`${where}: unknown key "${key}" (expected: ${known.join(", ")})`);
     }
   }
+}
+var SHORT_UNITS = { s: 1e3, m: 60 * 1e3, h: 60 * 60 * 1e3 };
+function parseShortDuration(value, where) {
+  const match = typeof value === "string" ? /^\s*(\d+)\s*([smh])\s*$/i.exec(value) : null;
+  const amount = Number(match?.[1]);
+  const unit = SHORT_UNITS[match?.[2]?.toLowerCase() ?? ""];
+  if (unit === void 0 || !Number.isSafeInteger(amount) || amount <= 0) {
+    throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
+  }
+  return amount * unit;
+}
+var MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
+var BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];
+function parseTranscribe(value, where) {
+  const map = value === null ? {} : expectMap(value, where);
+  rejectUnknownKeys(map, ["command", ...MANAGED_KEYS, ...BEHAVIOUR_KEYS], where);
+  const behaviour = {
+    ...map.auto !== void 0 && map.auto !== false && { autoMaxMs: parseShortDuration(map.auto, `${where}.auto`) },
+    videoNotes: optionalBoolean(map["video-notes"], `${where}.video-notes`) ?? false,
+    maxDurationMs: map["max-duration"] === void 0 ? DEFAULT_TRANSCRIBE_MAX_DURATION_MS : parseShortDuration(map["max-duration"], `${where}.max-duration`),
+    timeoutMs: map.timeout === void 0 ? DEFAULT_TRANSCRIBE_TIMEOUT_MS : parseShortDuration(map.timeout, `${where}.timeout`)
+  };
+  if (map.command !== void 0) {
+    const managed = MANAGED_KEYS.filter((key) => map[key] !== void 0);
+    if (managed.length > 0) {
+      throw new ConfigError(
+        `${where}: command replaces the managed environment; drop ${managed.join(", ")}`
+      );
+    }
+    const command = map.command;
+    if (!Array.isArray(command) || command.length === 0 || !command.every((arg) => typeof arg === "string" && arg !== "")) {
+      throw new ConfigError(`${where}.command must be a list: the program, then its arguments`);
+    }
+    if (!command.some((arg) => arg.includes("{input}"))) {
+      throw new ConfigError(`${where}.command must pass the audio file as {input}`);
+    }
+    const [program, ...args] = command;
+    return { kind: "command", command: [expandHome(program), ...args], ...behaviour };
+  }
+  const venv = map.venv ?? DEFAULT_TRANSCRIBE_VENV;
+  if (typeof venv !== "string" || venv.trim() === "") {
+    throw new ConfigError(`${where}.venv must be a folder`);
+  }
+  const model = map.model ?? DEFAULT_TRANSCRIBE_MODEL;
+  if (typeof model !== "string" || !/^[\w./-]{1,200}$/.test(model)) {
+    throw new ConfigError(`${where}.model must be a model name such as large-v3-turbo or small`);
+  }
+  const device = map.device ?? "auto";
+  if (device !== "auto" && device !== "cuda" && device !== "cpu") {
+    throw new ConfigError(`${where}.device must be auto, cuda or cpu`);
+  }
+  const gpu = map["gpu-libraries"] ?? "auto";
+  if (gpu !== "auto" && typeof gpu !== "boolean") {
+    throw new ConfigError(`${where}.gpu-libraries must be auto, true or false`);
+  }
+  const language = map.language;
+  if (language !== void 0 && (typeof language !== "string" || !/^[a-z]{2,3}$/.test(language))) {
+    throw new ConfigError(`${where}.language must be a language code such as ru or en`);
+  }
+  return {
+    kind: "managed",
+    venv: normaliseDir(venv, `${where}.venv`),
+    model,
+    device,
+    gpuLibraries: gpu,
+    ...typeof language === "string" && { language },
+    ...behaviour
+  };
+}
+function optionalBoolean(value, where) {
+  if (value !== void 0 && typeof value !== "boolean") {
+    throw new ConfigError(`${where} must be true or false`);
+  }
+  return value;
+}
+function expandHome(file) {
+  return file === "~" || file.startsWith("~/") ? path.join(homedir(), file.slice(1)) : file;
 }
 function expectBot(value, bots, where) {
   if (typeof value !== "string" || !bots.has(value)) {
@@ -8261,6 +8353,338 @@ function namedBot(config, name) {
   return bot;
 }
 
+// src/shared/transcription-env.ts
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir as mkdir2, readdir, readFile as readFile4, rm, stat as stat3, writeFile } from "node:fs/promises";
+import path3 from "node:path";
+import { fileURLToPath } from "node:url";
+
+// src/sidecar/lock.ts
+import { open, readFile as readFile3, stat as stat2, unlink } from "node:fs/promises";
+var DEFAULT_GRACE_MS = 1e4;
+var BREAK_STALE_MS = 1e4;
+var MAX_ATTEMPTS = 20;
+var Lock = class {
+  #path;
+  #pid;
+  constructor(path4, pid) {
+    this.#path = path4;
+    this.#pid = pid;
+  }
+  /** Removes the lock file if it still records this lock's PID. */
+  async release() {
+    if (await readPid(this.#path) === this.#pid) {
+      await unlink(this.#path).catch(() => {
+      });
+    }
+  }
+};
+async function acquireLock(lockPath, options = {}) {
+  const pid = options.pid ?? process.pid;
+  const isAlive = options.isAlive ?? processExists;
+  const isServing = options.isServing ?? (async () => false);
+  const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
+  const holderIsLive = async () => {
+    const info = await stat2(lockPath).catch(() => void 0);
+    if (info === void 0) {
+      return false;
+    }
+    const young = Date.now() - info.mtimeMs < graceMs;
+    const holder = await readPid(lockPath);
+    if (holder === void 0) {
+      return young;
+    }
+    if (!isAlive(holder)) {
+      return false;
+    }
+    return young || await isServing();
+  };
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    if (await tryCreate(lockPath, pid)) {
+      return new Lock(lockPath, pid);
+    }
+    if (await holderIsLive()) {
+      return void 0;
+    }
+    await breakStaleLock(lockPath, pid, holderIsLive);
+  }
+  throw new Error(`could not acquire ${lockPath}`);
+}
+function processExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+async function tryCreate(lockPath, pid) {
+  let handle;
+  try {
+    handle = await open(lockPath, "wx", 384);
+  } catch (error) {
+    if (error.code === "EEXIST") {
+      return false;
+    }
+    throw error;
+  }
+  try {
+    await handle.writeFile(`${pid}
+`);
+  } finally {
+    await handle.close();
+  }
+  return true;
+}
+async function breakStaleLock(lockPath, pid, holderIsLive) {
+  const breakPath = `${lockPath}.break`;
+  if (!await tryCreate(breakPath, pid)) {
+    const info = await stat2(breakPath).catch(() => void 0);
+    if (info !== void 0 && Date.now() - info.mtimeMs > BREAK_STALE_MS) {
+      await unlink(breakPath).catch(() => {
+      });
+    }
+    await delay(10 + Math.random() * 40);
+    return;
+  }
+  try {
+    if (!await holderIsLive()) {
+      await unlink(lockPath).catch(() => {
+      });
+    }
+  } finally {
+    await unlink(breakPath).catch(() => {
+    });
+  }
+}
+async function readPid(file) {
+  const text2 = await readFile3(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text2.trim(), 10);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
+}
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// src/shared/transcription-env.ts
+var MARKER = ".teleclaude-whisper";
+var PACKAGES = ["faster-whisper==1.2.1", "av<16"];
+var GPU_PACKAGES = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"];
+var runProgram = (program, args) => new Promise((resolve) => {
+  execFile(
+    program,
+    [...args],
+    { maxBuffer: 16 * 1024 * 1024, timeout: 60 * 60 * 1e3 },
+    (error, stdout, stderr) => {
+      const code = error === null ? 0 : typeof error.code === "number" ? error.code : error.code ? 127 : 1;
+      resolve({
+        code,
+        stdout: String(stdout),
+        stderr: String(stderr) || (error !== null && code === 127 ? error.message : "")
+      });
+    }
+  );
+});
+var TranscriptionEnvError = class extends Error {
+  name = "TranscriptionEnvError";
+};
+async function envState(dir) {
+  let entries;
+  try {
+    entries = await readdir(dir);
+  } catch (error) {
+    const code = error.code;
+    if (code === "ENOENT") {
+      return { state: "missing" };
+    }
+    if (code === "ENOTDIR") {
+      return { state: "foreign" };
+    }
+    throw error;
+  }
+  if (entries.length === 0) {
+    return { state: "empty" };
+  }
+  if (!entries.includes(MARKER)) {
+    return { state: "foreign" };
+  }
+  try {
+    const marker = JSON.parse(await readFile4(path3.join(dir, MARKER), "utf8"));
+    return { state: "managed", marker };
+  } catch {
+    return {
+      state: "managed",
+      marker: {
+        status: "failed",
+        model: "",
+        gpuLibraries: false,
+        installedAt: "",
+        error: "marker unreadable"
+      }
+    };
+  }
+}
+async function installEnv(config, deps = {}) {
+  const run = deps.run ?? runProgram;
+  const progress = deps.progress ?? (() => {
+  });
+  const python = deps.python ?? "python3";
+  const script = deps.script ?? transcriberScript();
+  const dir = config.venv;
+  const before = await envState(dir);
+  if (before.state === "foreign") {
+    throw new TranscriptionEnvError(
+      `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
+    );
+  }
+  await mkdir2(path3.dirname(dir), { recursive: true });
+  const lock = await acquireLock(`${dir}.lock`, { isServing: async () => true });
+  if (lock === void 0) {
+    throw new TranscriptionEnvError(`another process is installing into ${dir}`);
+  }
+  const gpu = config.gpuLibraries === "auto" ? config.device !== "cpu" && await (deps.hasNvidiaGpu ?? hasNvidiaGpu)() : config.gpuLibraries;
+  const marker = {
+    status: "installing",
+    model: config.model,
+    gpuLibraries: gpu,
+    installedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  const step = async (label, program, args) => {
+    progress(label);
+    const result = await run(program, args);
+    if (result.code !== 0) {
+      throw new TranscriptionEnvError(
+        `${label} failed: ${lastLines(result.stderr || result.stdout)}`
+      );
+    }
+    return result;
+  };
+  try {
+    if (before.state !== "managed") {
+      const check = await run(python, ["-c", "import venv, ensurepip"]);
+      if (check.code !== 0) {
+        throw new TranscriptionEnvError(
+          `${python} cannot create virtual environments; install python3-venv (Debian/Ubuntu: sudo apt install python3-venv)`
+        );
+      }
+      await step(`creating the environment in ${dir}`, python, ["-m", "venv", dir]);
+      await writeMarker(dir, marker);
+    }
+    const bin = path3.join(dir, "bin");
+    await step("installing faster-whisper", path3.join(bin, "pip"), [
+      "install",
+      "--disable-pip-version-check",
+      ...PACKAGES
+    ]);
+    if (gpu) {
+      await step("installing the CUDA libraries (about 2.5 GB)", path3.join(bin, "pip"), [
+        "install",
+        "--disable-pip-version-check",
+        ...GPU_PACKAGES
+      ]);
+    }
+    await step(`downloading the ${config.model} model`, path3.join(bin, "python"), [
+      script,
+      "--download-only",
+      "--model",
+      config.model,
+      "--model-dir",
+      path3.join(dir, "models")
+    ]);
+    const version = await run(path3.join(bin, "python"), [
+      "-c",
+      "import faster_whisper; print(faster_whisper.__version__)"
+    ]);
+    const ready = {
+      ...marker,
+      status: "ready",
+      ...version.code === 0 && { fasterWhisper: version.stdout.trim() }
+    };
+    await writeMarker(dir, ready);
+    progress("transcription is ready");
+    return ready;
+  } catch (error) {
+    if ((await envState(dir)).state === "managed") {
+      await writeMarker(dir, { ...marker, status: "failed", error: error.message });
+    }
+    throw error;
+  } finally {
+    await lock.release();
+  }
+}
+async function uninstallEnv(dir) {
+  const state = await envState(dir);
+  if (state.state === "missing") {
+    return false;
+  }
+  if (state.state !== "managed") {
+    throw new TranscriptionEnvError(
+      `${dir} was not created by teleclaude (no ${MARKER} marker); remove it yourself if you want it gone`
+    );
+  }
+  const lock = await acquireLock(`${dir}.lock`, { isServing: async () => true });
+  if (lock === void 0) {
+    throw new TranscriptionEnvError(`an install into ${dir} is running; try again when it ends`);
+  }
+  try {
+    await rm(dir, { recursive: true, force: true });
+  } finally {
+    await lock.release();
+  }
+  return true;
+}
+async function envStatus(config) {
+  if (config === void 0) {
+    return { kind: "not-configured" };
+  }
+  if (config.kind === "command") {
+    return { kind: "command", command: config.command };
+  }
+  const state = await envState(config.venv);
+  const lock = await stat3(`${config.venv}.lock`).catch(() => void 0);
+  return {
+    kind: "managed",
+    venv: config.venv,
+    state: state.state,
+    ...state.state === "managed" && { marker: state.marker },
+    ...state.state === "managed" && {
+      modelsBytes: await folderSize(path3.join(config.venv, "models"))
+    },
+    installing: lock !== void 0
+  };
+}
+function transcriberScript(from = import.meta.url) {
+  const here = path3.dirname(fileURLToPath(from));
+  const candidates = [
+    path3.resolve(here, "..", "scripts", "transcribe.py"),
+    path3.resolve(here, "..", "..", "scripts", "transcribe.py")
+  ];
+  return candidates.find((file) => existsSync(file)) ?? candidates[0];
+}
+async function hasNvidiaGpu(run = runProgram) {
+  const result = await run("nvidia-smi", ["-L"]);
+  return result.code === 0 && /GPU/.test(result.stdout);
+}
+async function writeMarker(dir, marker) {
+  await writeFile(path3.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+`, { mode: 384 });
+}
+async function folderSize(dir) {
+  let total = 0;
+  const entries = await readdir(dir, { withFileTypes: true, recursive: true }).catch(() => []);
+  for (const entry of entries) {
+    if (entry.isFile()) {
+      const info = await stat3(path3.join(entry.parentPath, entry.name)).catch(() => void 0);
+      total += info?.size ?? 0;
+    }
+  }
+  return total;
+}
+function lastLines(text2) {
+  return text2.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
+}
+
 // src/ctl/main.ts
 var { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -8443,11 +8867,47 @@ async function request(verb, sessionId) {
       );
   }
 }
+async function transcription(action) {
+  const config = await loadConfig();
+  const bot = values.bot ? config.bots.get(values.bot) : resolveBot(config, { projectDir: values.project });
+  if (bot === void 0) {
+    throw new Error(`no bot "${values.bot}" is configured`);
+  }
+  const settings = bot.transcribe;
+  if (action === "status") {
+    print({ ok: true, bot: bot.name, transcription: await envStatus(settings) });
+    return 0;
+  }
+  if (action !== "install" && action !== "uninstall") {
+    throw new Error(`unknown transcription action "${action}"; use status, install or uninstall`);
+  }
+  if (settings === void 0) {
+    throw new Error(
+      `transcription is not set up for ${bot.name}: add a transcribe section to the config`
+    );
+  }
+  if (settings.kind !== "managed") {
+    throw new Error(
+      `${bot.name} uses its own transcribe command; teleclaude only installs its managed environment`
+    );
+  }
+  if (action === "install") {
+    await installEnv(settings, { progress: (line) => print({ progress: line }) });
+  } else {
+    const removed = await uninstallEnv(settings.venv);
+    print({ progress: removed ? `removed ${settings.venv}` : `${settings.venv} was not there` });
+  }
+  print({ ok: true, bot: bot.name, transcription: await envStatus(settings) });
+  return 0;
+}
 async function main() {
   const [verb = ""] = positionals;
   if (verb === "bots") {
     print({ ok: true, ...await listBots(values.project) });
     return 0;
+  }
+  if (verb === "transcription") {
+    return transcription(positionals[1] ?? "status");
   }
   if (verb === "delegate-settings") {
     const projectFile = values["project-file"] === void 0 ? void 0 : { text: await readStdin(), where: projectFileName() };

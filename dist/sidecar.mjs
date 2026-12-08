@@ -112,17 +112,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path5) {
-      const ctrl = callVisitor(key, node, visitor, path5);
+    function visit_(key, node, visitor, path6) {
+      const ctrl = callVisitor(key, node, visitor, path6);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path5, ctrl);
-        return visit_(key, ctrl, visitor, path5);
+        replaceNode(key, path6, ctrl);
+        return visit_(key, ctrl, visitor, path6);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path5 = Object.freeze(path5.concat(node));
+          path6 = Object.freeze(path6.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path5);
+            const ci = visit_(i, node.items[i], visitor, path6);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -133,13 +133,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path5 = Object.freeze(path5.concat(node));
-          const ck = visit_("key", node.key, visitor, path5);
+          path6 = Object.freeze(path6.concat(node));
+          const ck = visit_("key", node.key, visitor, path6);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path5);
+          const cv = visit_("value", node.value, visitor, path6);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -160,17 +160,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path5) {
-      const ctrl = await callVisitor(key, node, visitor, path5);
+    async function visitAsync_(key, node, visitor, path6) {
+      const ctrl = await callVisitor(key, node, visitor, path6);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path5, ctrl);
-        return visitAsync_(key, ctrl, visitor, path5);
+        replaceNode(key, path6, ctrl);
+        return visitAsync_(key, ctrl, visitor, path6);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path5 = Object.freeze(path5.concat(node));
+          path6 = Object.freeze(path6.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path5);
+            const ci = await visitAsync_(i, node.items[i], visitor, path6);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -181,13 +181,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path5 = Object.freeze(path5.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path5);
+          path6 = Object.freeze(path6.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path6);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path5);
+          const cv = await visitAsync_("value", node.value, visitor, path6);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -214,23 +214,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node, visitor, path5) {
+    function callVisitor(key, node, visitor, path6) {
       if (typeof visitor === "function")
-        return visitor(key, node, path5);
+        return visitor(key, node, path6);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path5);
+        return visitor.Map?.(key, node, path6);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path5);
+        return visitor.Seq?.(key, node, path6);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path5);
+        return visitor.Pair?.(key, node, path6);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path5);
+        return visitor.Scalar?.(key, node, path6);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path5);
+        return visitor.Alias?.(key, node, path6);
       return void 0;
     }
-    function replaceNode(key, path5, node) {
-      const parent = path5[path5.length - 1];
+    function replaceNode(key, path6, node) {
+      const parent = path6[path6.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -842,10 +842,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path5, value) {
+    function collectionFromPath(schema, path6, value) {
       let v = value;
-      for (let i = path5.length - 1; i >= 0; --i) {
-        const k = path5[i];
+      for (let i = path6.length - 1; i >= 0; --i) {
+        const k = path6[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -864,7 +864,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path5) => path5 == null || typeof path5 === "object" && !!path5[Symbol.iterator]().next().done;
+    var isEmptyPath = (path6) => path6 == null || typeof path6 === "object" && !!path6[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -894,11 +894,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path5, value) {
-        if (isEmptyPath(path5))
+      addIn(path6, value) {
+        if (isEmptyPath(path6))
           this.add(value);
         else {
-          const [key, ...rest] = path5;
+          const [key, ...rest] = path6;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -912,8 +912,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path5) {
-        const [key, ...rest] = path5;
+      deleteIn(path6) {
+        const [key, ...rest] = path6;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -927,8 +927,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path5, keepScalar) {
-        const [key, ...rest] = path5;
+      getIn(path6, keepScalar) {
+        const [key, ...rest] = path6;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -946,8 +946,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path5) {
-        const [key, ...rest] = path5;
+      hasIn(path6) {
+        const [key, ...rest] = path6;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -957,8 +957,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path5, value) {
-        const [key, ...rest] = path5;
+      setIn(path6, value) {
+        const [key, ...rest] = path6;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3473,9 +3473,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path5, value) {
+      addIn(path6, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path5, value);
+          this.contents.addIn(path6, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3550,14 +3550,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path5) {
-        if (Collection.isEmptyPath(path5)) {
+      deleteIn(path6) {
+        if (Collection.isEmptyPath(path6)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path5) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path6) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3572,10 +3572,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path5, keepScalar) {
-        if (Collection.isEmptyPath(path5))
+      getIn(path6, keepScalar) {
+        if (Collection.isEmptyPath(path6))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path5, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path6, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3586,10 +3586,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path5) {
-        if (Collection.isEmptyPath(path5))
+      hasIn(path6) {
+        if (Collection.isEmptyPath(path6))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path5) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path6) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3606,13 +3606,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path5, value) {
-        if (Collection.isEmptyPath(path5)) {
+      setIn(path6, value) {
+        if (Collection.isEmptyPath(path6)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path5), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path6), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path5, value);
+          this.contents.setIn(path6, value);
         }
       }
       /**
@@ -5573,9 +5573,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path5) => {
+    visit.itemAtPath = (cst, path6) => {
       let item = cst;
-      for (const [field2, index] of path5) {
+      for (const [field2, index] of path6) {
         const tok = item?.[field2];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5584,23 +5584,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path5) => {
-      const parent = visit.itemAtPath(cst, path5.slice(0, -1));
-      const field2 = path5[path5.length - 1][0];
+    visit.parentCollection = (cst, path6) => {
+      const parent = visit.itemAtPath(cst, path6.slice(0, -1));
+      const field2 = path6[path6.length - 1][0];
       const coll = parent?.[field2];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path5, item, visitor) {
-      let ctrl = visitor(item, path5);
+    function _visit(path6, item, visitor) {
+      let ctrl = visitor(item, path6);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field2 of ["key", "value"]) {
         const token = item[field2];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path5.concat([[field2, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path6.concat([[field2, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5611,10 +5611,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field2 === "key")
-            ctrl = ctrl(item, path5);
+            ctrl = ctrl(item, path6);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path5) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path6) : ctrl;
     }
     exports.visit = visit;
   }
@@ -13496,14 +13496,14 @@ var require_url_state_machine = __commonJS({
       return url.replace(/\u0009|\u000A|\u000D/g, "");
     }
     function shortenPath(url) {
-      const path5 = url.path;
-      if (path5.length === 0) {
+      const path6 = url.path;
+      if (path6.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path5.length === 1 && isNormalizedWindowsDriveLetter(path5[0])) {
+      if (url.scheme === "file" && path6.length === 1 && isNormalizedWindowsDriveLetter(path6[0])) {
         return;
       }
-      path5.pop();
+      path6.pop();
     }
     function includesCredentials(url) {
       return url.username !== "" || url.password !== "";
@@ -22367,7 +22367,7 @@ var require_mod2 = __commonJS({
 });
 
 // src/sidecar/main.ts
-import { rm as rm2 } from "node:fs/promises";
+import { rm as rm3 } from "node:fs/promises";
 import { parseArgs } from "node:util";
 
 // src/shared/config.ts
@@ -22428,6 +22428,10 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
+var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
+var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
+var DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1e3;
 var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
 var RESERVED_COMMANDS = ["status", "allow", "revoke", "users", "info"];
 var DEFAULT_START_DESCRIPTION = "Start talking to the bot";
@@ -22466,7 +22470,12 @@ function parseConfig(text2, source = "config") {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
   const root = expectMap(raw, source);
-  rejectUnknownKeys(root, ["telegram", "default-bot", "projects", "retention"], source);
+  rejectUnknownKeys(
+    root,
+    ["telegram", "default-bot", "projects", "retention", "transcribe"],
+    source
+  );
+  const defaultTranscribe = root.transcribe === void 0 ? void 0 : parseTranscribe(root.transcribe, `${source}: transcribe`);
   const defaultRetentionMs = root.retention === void 0 ? DEFAULT_RETENTION_MS : parseDuration(root.retention, `${source}: retention`);
   const telegram = expectMap(root.telegram, `${source}: telegram`);
   const bots = /* @__PURE__ */ new Map();
@@ -22476,7 +22485,11 @@ function parseConfig(text2, source = "config") {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate", "commands"], where);
+    rejectUnknownKeys(
+      bot,
+      ["api-key", "owner-id", "retention", "delegate", "commands", "transcribe"],
+      where
+    );
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -22488,13 +22501,15 @@ function parseConfig(text2, source = "config") {
     const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
     const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
     const commands = parseCommands(bot.commands, `${where}.commands`);
+    const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`);
     bots.set(name, {
       name,
       token: new Secret(token.trim()),
       ownerId,
       retentionMs,
       ...delegate !== void 0 && { delegate },
-      commands
+      commands,
+      ...transcribe !== void 0 && { transcribe }
     });
   }
   if (bots.size === 0) {
@@ -22590,6 +22605,83 @@ function rejectUnknownKeys(map, known, where) {
       throw new ConfigError(`${where}: unknown key "${key}" (expected: ${known.join(", ")})`);
     }
   }
+}
+var SHORT_UNITS = { s: 1e3, m: 60 * 1e3, h: 60 * 60 * 1e3 };
+function parseShortDuration(value, where) {
+  const match = typeof value === "string" ? /^\s*(\d+)\s*([smh])\s*$/i.exec(value) : null;
+  const amount = Number(match?.[1]);
+  const unit = SHORT_UNITS[match?.[2]?.toLowerCase() ?? ""];
+  if (unit === void 0 || !Number.isSafeInteger(amount) || amount <= 0) {
+    throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
+  }
+  return amount * unit;
+}
+var MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
+var BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];
+function parseTranscribe(value, where) {
+  const map = value === null ? {} : expectMap(value, where);
+  rejectUnknownKeys(map, ["command", ...MANAGED_KEYS, ...BEHAVIOUR_KEYS], where);
+  const behaviour = {
+    ...map.auto !== void 0 && map.auto !== false && { autoMaxMs: parseShortDuration(map.auto, `${where}.auto`) },
+    videoNotes: optionalBoolean(map["video-notes"], `${where}.video-notes`) ?? false,
+    maxDurationMs: map["max-duration"] === void 0 ? DEFAULT_TRANSCRIBE_MAX_DURATION_MS : parseShortDuration(map["max-duration"], `${where}.max-duration`),
+    timeoutMs: map.timeout === void 0 ? DEFAULT_TRANSCRIBE_TIMEOUT_MS : parseShortDuration(map.timeout, `${where}.timeout`)
+  };
+  if (map.command !== void 0) {
+    const managed = MANAGED_KEYS.filter((key) => map[key] !== void 0);
+    if (managed.length > 0) {
+      throw new ConfigError(
+        `${where}: command replaces the managed environment; drop ${managed.join(", ")}`
+      );
+    }
+    const command = map.command;
+    if (!Array.isArray(command) || command.length === 0 || !command.every((arg) => typeof arg === "string" && arg !== "")) {
+      throw new ConfigError(`${where}.command must be a list: the program, then its arguments`);
+    }
+    if (!command.some((arg) => arg.includes("{input}"))) {
+      throw new ConfigError(`${where}.command must pass the audio file as {input}`);
+    }
+    const [program, ...args] = command;
+    return { kind: "command", command: [expandHome(program), ...args], ...behaviour };
+  }
+  const venv = map.venv ?? DEFAULT_TRANSCRIBE_VENV;
+  if (typeof venv !== "string" || venv.trim() === "") {
+    throw new ConfigError(`${where}.venv must be a folder`);
+  }
+  const model = map.model ?? DEFAULT_TRANSCRIBE_MODEL;
+  if (typeof model !== "string" || !/^[\w./-]{1,200}$/.test(model)) {
+    throw new ConfigError(`${where}.model must be a model name such as large-v3-turbo or small`);
+  }
+  const device = map.device ?? "auto";
+  if (device !== "auto" && device !== "cuda" && device !== "cpu") {
+    throw new ConfigError(`${where}.device must be auto, cuda or cpu`);
+  }
+  const gpu = map["gpu-libraries"] ?? "auto";
+  if (gpu !== "auto" && typeof gpu !== "boolean") {
+    throw new ConfigError(`${where}.gpu-libraries must be auto, true or false`);
+  }
+  const language = map.language;
+  if (language !== void 0 && (typeof language !== "string" || !/^[a-z]{2,3}$/.test(language))) {
+    throw new ConfigError(`${where}.language must be a language code such as ru or en`);
+  }
+  return {
+    kind: "managed",
+    venv: normaliseDir(venv, `${where}.venv`),
+    model,
+    device,
+    gpuLibraries: gpu,
+    ...typeof language === "string" && { language },
+    ...behaviour
+  };
+}
+function optionalBoolean(value, where) {
+  if (value !== void 0 && typeof value !== "boolean") {
+    throw new ConfigError(`${where} must be true or false`);
+  }
+  return value;
+}
+function expandHome(file) {
+  return file === "~" || file.startsWith("~/") ? path.join(homedir(), file.slice(1)) : file;
 }
 function expectBot(value, bots, where) {
   if (typeof value !== "string" || !bots.has(value)) {
@@ -23201,8 +23293,8 @@ var EXTENSION_KINDS = {
   ogg: "voice",
   oga: "voice"
 };
-function kindForPath(path5) {
-  const extension = /\.([a-z0-9]+)$/i.exec(path5)?.[1]?.toLowerCase() ?? "";
+function kindForPath(path6) {
+  const extension = /\.([a-z0-9]+)$/i.exec(path6)?.[1]?.toLowerCase() ?? "";
   return EXTENSION_KINDS[extension] ?? "document";
 }
 function albumProblem(kinds) {
@@ -23362,12 +23454,14 @@ async function answerCommand(command, args, message, context) {
   }
   switch (command) {
     case "status": {
+      const voice = context.transcription === void 0 || context.transcription === "not-configured" ? "" : `
+Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : context.transcription}`;
       if (context.attachedLabel === void 0) {
-        return "No Claude session is connected.";
+        return `No Claude session is connected.${voice}`;
       }
       const delegation = context.delegation;
       const delegated = delegation === void 0 ? "" : ` (delegating: ${delegation.mode}${delegation.model ? `, ${delegation.model}` : ""})`;
-      return `Connected to Claude session: ${context.attachedLabel}${delegated}`;
+      return `Connected to Claude session: ${context.attachedLabel}${delegated}${voice}`;
     }
     case "users":
       return listUsers(context.store);
@@ -23408,7 +23502,8 @@ function formatBotInfo(info2) {
     `\u2022 Polling: ${info2.polling ? "on" : "stopped"}; session: ${info2.attachedLabel ?? "none connected"}${info2.delegation ? ` (delegating: ${info2.delegation.mode}${info2.delegation.model ? `, ${info2.delegation.model}` : ""})` : ""}`,
     `\u2022 Privacy mode: ${privacy}`,
     `\u2022 Can be added to groups: ${yes(info2.bot.canJoinGroups)}; threads in private chats: ${yes(info2.bot.topicsEnabled)}; manages bots: ${yes(info2.bot.canManageBots)}`,
-    `\u2022 Messages kept for ${formatDuration(info2.retentionMs)}; access granted: ${info2.grants.dm} DM, ${info2.grants.group} group`
+    `\u2022 Messages kept for ${formatDuration(info2.retentionMs)}; access granted: ${info2.grants.dm} DM, ${info2.grants.group} group`,
+    ...info2.transcription !== void 0 && info2.transcription !== "not-configured" ? [`\u2022 Voice transcription: ${info2.transcription}`] : []
   ];
 }
 function formatGroupLine(group) {
@@ -24158,6 +24253,7 @@ var SidecarServer = class {
       }
       case "status": {
         const polling = this.#options.polling;
+        const transcription = await this.#options.transcription?.();
         this.#write(connection, {
           type: "response",
           id,
@@ -24165,7 +24261,8 @@ var SidecarServer = class {
           status: {
             ...this.#attachments.status(sessionId),
             ...polling !== void 0 && { polling: polling.active },
-            ...this.attachedDelegation !== void 0 && { delegation: this.attachedDelegation }
+            ...this.attachedDelegation !== void 0 && { delegation: this.attachedDelegation },
+            ...transcription !== void 0 && { transcription }
           }
         });
         return;
@@ -24440,314 +24537,15 @@ var SidecarServer = class {
   }
 };
 
-// src/sidecar/typing.ts
-var TYPING_INTERVAL_MS = 4e3;
-var TYPING_TIMEOUT_MS = 5 * 60 * 1e3;
-var TypingIndicator = class {
-  #send;
-  #timeoutMs;
-  #log;
-  #active = /* @__PURE__ */ new Map();
-  constructor(send, options = {}) {
-    this.#send = send;
-    this.#timeoutMs = options.timeoutMs ?? TYPING_TIMEOUT_MS;
-    this.#log = options.log ?? (() => {
-    });
-  }
-  /** Starts (or extends) the status in a chat and thread. */
-  start(chatId, threadId) {
-    const key = keyOf(chatId, threadId);
-    this.#clear(key);
-    const send = () => {
-      this.#send(chatId, threadId).catch((error) => {
-        this.#log(`showing "typing" in chat ${chatId} failed: ${error.message}`);
-      });
-    };
-    send();
-    const interval = setInterval(send, TYPING_INTERVAL_MS);
-    const timeout = setTimeout(() => this.#clear(key), this.#timeoutMs);
-    interval.unref();
-    timeout.unref();
-    this.#active.set(key, { interval, timeout });
-  }
-  /** Stops the status for a chat: in one thread, or in all its threads. */
-  stop(chatId, threadId) {
-    if (threadId !== void 0) {
-      this.#clear(keyOf(chatId, threadId));
-      return;
-    }
-    for (const key of [...this.#active.keys()]) {
-      if (key === `${chatId}` || key.startsWith(`${chatId}:`)) {
-        this.#clear(key);
-      }
-    }
-  }
-  /** Stops everything (on shutdown). */
-  stopAll() {
-    for (const key of [...this.#active.keys()]) {
-      this.#clear(key);
-    }
-  }
-  get activeChats() {
-    return this.#active.size;
-  }
-  #clear(key) {
-    const active = this.#active.get(key);
-    if (active !== void 0) {
-      clearInterval(active.interval);
-      clearTimeout(active.timeout);
-      this.#active.delete(key);
-    }
-  }
-};
-function keyOf(chatId, threadId) {
-  return threadId === void 0 ? `${chatId}` : `${chatId}:${threadId}`;
-}
+// src/sidecar/transcription.ts
+import { stat as stat5 } from "node:fs/promises";
 
-// src/sidecar/app.ts
-function threadOf(message) {
-  return message.is_topic_message ? message.message_thread_id : void 0;
-}
-async function publishMenus(telegram, bot, commands, log2) {
-  const configured = [...commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0).map(([command, { description }]) => ({ command, description }));
-  const entries = Object.entries(BOT_COMMANDS);
-  const toMenu = (list) => list.map(([command, { description }]) => ({ command, description }));
-  const shared = [...configured, ...toMenu(entries.filter(([, spec]) => !spec.ownerOnly))];
-  const owners = [...configured, ...toMenu(entries)];
-  const menus = [
-    { commands: shared, scope: { type: "all_private_chats" } },
-    { commands: shared, scope: { type: "all_group_chats" } },
-    { commands: owners, scope: { type: "chat", chat_id: bot.ownerId } }
-  ];
-  for (const { commands: commands2, scope } of menus) {
-    try {
-      await telegram.setCommands(commands2, scope);
-    } catch (error) {
-      log2(`publishing the ${scope.type} command menu failed: ${error.message}`);
-    }
-  }
-}
-function mergeCommands(configured, project) {
-  return new Map([...configured, ...Object.entries(project)]);
-}
-var COLLECTED_REACTION = "\u{1F440}";
-var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
-async function startSidecar(deps) {
-  const { bot, telegram, store, log: log2 } = deps;
-  const identity = await telegram.identify();
-  log2(`telegram bot @${identity.username} (${identity.id})`);
-  const commands = () => mergeCommands(bot.commands, server.attachedCommands);
-  let menus = Promise.resolve();
-  const updateMenus = () => {
-    menus = menus.then(() => publishMenus(telegram, bot, commands(), log2));
-  };
-  let recentForward;
-  const typing = new TypingIndicator((chatId, threadId) => telegram.sendTyping(chatId, threadId), {
-    ...deps.typingTimeoutMs !== void 0 && { timeoutMs: deps.typingTimeoutMs },
-    log: log2
-  });
-  const handle = async (message) => {
-    if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
-      recentForward = { message, at: Date.now() };
-    }
-    const decision = route(message, identity, store.access(bot.ownerId), commands());
-    const row = store.record(message, decision);
-    if (decision.action === "ignore" && message.chat.type !== "private") {
-      const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
-      log2(
-        `ignored a ${message.chat.type} message (${decision.reason}); entities: [${entities.join(", ")}]`
-      );
-    }
-    if (decision.action === "command") {
-      const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
-      const reply = await answerCommand(decision.command, decision.args, message, {
-        ownerId: bot.ownerId,
-        store,
-        attachedLabel: server.attachedLabel,
-        delegation: server.attachedDelegation,
-        recentForward: recent,
-        describe: describe2
-      });
-      await telegram.send(message.chat.id, reply, threadOf(message));
-      return;
-    }
-    if (decision.action === "respond") {
-      await telegram.send(message.chat.id, decision.text, threadOf(message));
-      return;
-    }
-    if (decision.action === "collect") {
-      try {
-        await telegram.react(message.chat.id, message.message_id, COLLECTED_REACTION);
-      } catch (error) {
-        log2(`reacting to a forwarded message failed: ${error.message}`);
-      }
-      return;
-    }
-    if (decision.action === "refuse") {
-      log2(`refused a private message from user ${message.from?.id}`);
-      await telegram.send(message.chat.id, REFUSAL, threadOf(message));
-      return;
-    }
-    const { chat, from } = message;
-    if (decision.action !== "forward" || chat.type === "channel") {
-      return;
-    }
-    const name = senderName(from);
-    const threadId = threadOf(message);
-    const forwarded = store.collectedBefore(chat.id, row);
-    const media = mediaOf(message);
-    const delivered = await server.deliverMessage({
-      text: decision.text,
-      chat: {
-        id: chat.id,
-        type: chat.type,
-        ...chat.title !== void 0 && { title: chat.title },
-        ...threadId !== void 0 && { threadId }
-      },
-      from: {
-        id: from?.id ?? 0,
-        ...name !== void 0 && { name },
-        ...from?.username !== void 0 && { username: from.username }
-      },
-      ...decision.command !== void 0 && { command: decision.command },
-      ...forwarded > 0 && { forwarded },
-      messageId: message.message_id,
-      ...media !== void 0 && { media: toDescription(media) }
-    });
-    if (delivered) {
-      typing.start(chat.id, threadId);
-    }
-  };
-  const onEnd = (end) => {
-    if (end.kind === "stopped") {
-      return;
-    }
-    const reason = end.kind;
-    log2(`polling stopped: ${end.kind === "error" ? end.message : end.kind}`);
-    server.notifyAttached({
-      type: "polling-stopped",
-      reason,
-      ...end.kind === "error" && { message: end.message }
-    });
-  };
-  const describe2 = async (chatId) => {
-    if (chatId !== void 0) {
-      const known = store.knownGroups().find((group) => group.id === chatId);
-      try {
-        return { kind: "group", group: await telegram.describeGroup(chatId, identity.id) };
-      } catch (error) {
-        return {
-          kind: "group",
-          group: known ?? { id: chatId, type: "unknown" },
-          error: error.message
-        };
-      }
-    }
-    const grants = store.grants();
-    const label = server.attachedLabel;
-    return {
-      kind: "bot",
-      info: {
-        bot: await telegram.describeBot(),
-        polling: telegram.polling,
-        ...label !== void 0 && { attachedLabel: label },
-        ...server.attachedDelegation !== void 0 && { delegation: server.attachedDelegation },
-        retentionMs: bot.retentionMs,
-        grants: {
-          dm: grants.filter((grant) => grant.dm).length,
-          group: grants.filter((grant) => grant.group).length
-        },
-        groups: store.knownGroups()
-      }
-    };
-  };
-  const polls = new PollManager({
-    telegram,
-    store: store.polls,
-    isAllowed: (userId) => {
-      const access = store.access(bot.ownerId);
-      return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
-    },
-    notify: (event) => server.notifyAttached(event),
-    log: log2
-  });
-  const startPolling = () => telegram.startPolling(handle, onEnd, async (update) => {
-    try {
-      await polls.onUpdate(update);
-    } catch (error) {
-      log2(`handling a poll update failed: ${error.message}`);
-    }
-  });
-  const prune = () => {
-    const removed = store.pruneBefore(Date.now() - bot.retentionMs);
-    if (removed > 0) {
-      log2(`deleted ${removed} message(s) past the retention period`);
-    }
-  };
-  prune();
-  const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
-  pruneTimer.unref();
-  const server = new SidecarServer({
-    messenger: {
-      // Any answer to a chat ends its "typing…", in every thread.
-      send: async (chatId, text2, threadId) => {
-        typing.stop(chatId);
-        await telegram.send(chatId, text2, threadId);
-      }
-    },
-    ownerChatId: bot.ownerId,
-    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
-    polling: {
-      get active() {
-        return telegram.polling;
-      },
-      async resume() {
-        startPolling();
-        log2("polling resumed on request");
-        server.notifyAttached({ type: "polling-resumed" });
-      }
-    },
-    describe: describe2,
-    polls: {
-      create: (spec, chatId) => polls.create(spec, chatId),
-      close: (id) => polls.close(id, "session"),
-      results: (id) => polls.results(id),
-      list: (openOnly) => polls.list(openOnly)
-    },
-    contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
-    history: (query) => store.history({ ...query, limit: MAX_HISTORY_MESSAGES }),
-    media: {
-      download: (request) => downloadMedia(store, telegram, request),
-      send: async (request) => {
-        typing.stop(request.chatId);
-        return sendMedia(telegram, request);
-      }
-    },
-    onCommandsChange: (project) => {
-      log2(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
-      updateMenus();
-    },
-    idleTimeoutMs: deps.idleTimeoutMs,
-    onIdle: deps.onIdle,
-    log: log2
-  });
-  await server.listen(deps.socketPath);
-  updateMenus();
-  await menus;
-  polls.restore();
-  startPolling();
-  return {
-    server,
-    async stop() {
-      clearInterval(pruneTimer);
-      typing.stopAll();
-      polls.stopAll();
-      await menus;
-      await telegram.stopPolling();
-      await server.close();
-    }
-  };
-}
+// src/shared/transcription-env.ts
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir as mkdir2, readdir, readFile as readFile3, rm, stat as stat4, writeFile } from "node:fs/promises";
+import path4 from "node:path";
+import { fileURLToPath } from "node:url";
 
 // src/sidecar/lock.ts
 import { open, readFile as readFile2, stat as stat3, unlink } from "node:fs/promises";
@@ -24758,8 +24556,8 @@ var MAX_ATTEMPTS = 20;
 var Lock = class {
   #path;
   #pid;
-  constructor(path5, pid) {
-    this.#path = path5;
+  constructor(path6, pid) {
+    this.#path = path6;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -24870,10 +24668,574 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// src/shared/transcription-env.ts
+var MARKER = ".teleclaude-whisper";
+var PACKAGES = ["faster-whisper==1.2.1", "av<16"];
+var GPU_PACKAGES = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"];
+var runProgram = (program, args) => new Promise((resolve) => {
+  execFile(
+    program,
+    [...args],
+    { maxBuffer: 16 * 1024 * 1024, timeout: 60 * 60 * 1e3 },
+    (error, stdout, stderr) => {
+      const code = error === null ? 0 : typeof error.code === "number" ? error.code : error.code ? 127 : 1;
+      resolve({
+        code,
+        stdout: String(stdout),
+        stderr: String(stderr) || (error !== null && code === 127 ? error.message : "")
+      });
+    }
+  );
+});
+var TranscriptionEnvError = class extends Error {
+  name = "TranscriptionEnvError";
+};
+async function envState(dir) {
+  let entries;
+  try {
+    entries = await readdir(dir);
+  } catch (error) {
+    const code = error.code;
+    if (code === "ENOENT") {
+      return { state: "missing" };
+    }
+    if (code === "ENOTDIR") {
+      return { state: "foreign" };
+    }
+    throw error;
+  }
+  if (entries.length === 0) {
+    return { state: "empty" };
+  }
+  if (!entries.includes(MARKER)) {
+    return { state: "foreign" };
+  }
+  try {
+    const marker = JSON.parse(await readFile3(path4.join(dir, MARKER), "utf8"));
+    return { state: "managed", marker };
+  } catch {
+    return {
+      state: "managed",
+      marker: {
+        status: "failed",
+        model: "",
+        gpuLibraries: false,
+        installedAt: "",
+        error: "marker unreadable"
+      }
+    };
+  }
+}
+async function installEnv(config, deps = {}) {
+  const run = deps.run ?? runProgram;
+  const progress = deps.progress ?? (() => {
+  });
+  const python = deps.python ?? "python3";
+  const script = deps.script ?? transcriberScript();
+  const dir = config.venv;
+  const before = await envState(dir);
+  if (before.state === "foreign") {
+    throw new TranscriptionEnvError(
+      `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
+    );
+  }
+  await mkdir2(path4.dirname(dir), { recursive: true });
+  const lock = await acquireLock(`${dir}.lock`, { isServing: async () => true });
+  if (lock === void 0) {
+    throw new TranscriptionEnvError(`another process is installing into ${dir}`);
+  }
+  const gpu = config.gpuLibraries === "auto" ? config.device !== "cpu" && await (deps.hasNvidiaGpu ?? hasNvidiaGpu)() : config.gpuLibraries;
+  const marker = {
+    status: "installing",
+    model: config.model,
+    gpuLibraries: gpu,
+    installedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  const step = async (label, program, args) => {
+    progress(label);
+    const result = await run(program, args);
+    if (result.code !== 0) {
+      throw new TranscriptionEnvError(
+        `${label} failed: ${lastLines(result.stderr || result.stdout)}`
+      );
+    }
+    return result;
+  };
+  try {
+    if (before.state !== "managed") {
+      const check = await run(python, ["-c", "import venv, ensurepip"]);
+      if (check.code !== 0) {
+        throw new TranscriptionEnvError(
+          `${python} cannot create virtual environments; install python3-venv (Debian/Ubuntu: sudo apt install python3-venv)`
+        );
+      }
+      await step(`creating the environment in ${dir}`, python, ["-m", "venv", dir]);
+      await writeMarker(dir, marker);
+    }
+    const bin = path4.join(dir, "bin");
+    await step("installing faster-whisper", path4.join(bin, "pip"), [
+      "install",
+      "--disable-pip-version-check",
+      ...PACKAGES
+    ]);
+    if (gpu) {
+      await step("installing the CUDA libraries (about 2.5 GB)", path4.join(bin, "pip"), [
+        "install",
+        "--disable-pip-version-check",
+        ...GPU_PACKAGES
+      ]);
+    }
+    await step(`downloading the ${config.model} model`, path4.join(bin, "python"), [
+      script,
+      "--download-only",
+      "--model",
+      config.model,
+      "--model-dir",
+      path4.join(dir, "models")
+    ]);
+    const version = await run(path4.join(bin, "python"), [
+      "-c",
+      "import faster_whisper; print(faster_whisper.__version__)"
+    ]);
+    const ready = {
+      ...marker,
+      status: "ready",
+      ...version.code === 0 && { fasterWhisper: version.stdout.trim() }
+    };
+    await writeMarker(dir, ready);
+    progress("transcription is ready");
+    return ready;
+  } catch (error) {
+    if ((await envState(dir)).state === "managed") {
+      await writeMarker(dir, { ...marker, status: "failed", error: error.message });
+    }
+    throw error;
+  } finally {
+    await lock.release();
+  }
+}
+function transcriberScript(from = import.meta.url) {
+  const here = path4.dirname(fileURLToPath(from));
+  const candidates = [
+    path4.resolve(here, "..", "scripts", "transcribe.py"),
+    path4.resolve(here, "..", "..", "scripts", "transcribe.py")
+  ];
+  return candidates.find((file) => existsSync(file)) ?? candidates[0];
+}
+async function hasNvidiaGpu(run = runProgram) {
+  const result = await run("nvidia-smi", ["-L"]);
+  return result.code === 0 && /GPU/.test(result.stdout);
+}
+async function writeMarker(dir, marker) {
+  await writeFile(path4.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+`, { mode: 384 });
+}
+function lastLines(text2) {
+  return text2.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
+}
+
+// src/sidecar/transcription.ts
+var Transcription = class {
+  #config;
+  #log;
+  #deps;
+  #installing;
+  #state = "not-configured";
+  constructor(config, log2, deps = {}) {
+    this.#config = config;
+    this.#log = log2;
+    this.#deps = deps;
+  }
+  /** Works out the state, and installs in the background when the folder is missing or empty. */
+  async start() {
+    const config = this.#config;
+    if (config === void 0) {
+      this.#state = "not-configured";
+      return;
+    }
+    if (config.kind === "command") {
+      this.#state = "ready";
+      return;
+    }
+    const current = await envState(config.venv);
+    if (current.state === "missing" || current.state === "empty") {
+      this.#state = "installing";
+      this.#log(`transcription: installing into ${config.venv}`);
+      this.#installing = installEnv(config, {
+        ...this.#deps,
+        progress: (line) => this.#log(`transcription: ${line}`)
+      }).then(
+        () => {
+          this.#state = "ready";
+        },
+        (error) => {
+          this.#state = `failed: ${error.message}`;
+          this.#log(`transcription: install failed: ${error.message}`);
+        }
+      );
+      return;
+    }
+    this.#state = await this.#stateOf(config.venv);
+  }
+  /** The current state; re-read from disk unless an install runs here. */
+  async state() {
+    const config = this.#config;
+    if (config === void 0 || config.kind === "command" || this.#installing === void 0) {
+      if (config?.kind === "managed") {
+        this.#state = await this.#stateOf(config.venv);
+      }
+      return this.#state;
+    }
+    return this.#state;
+  }
+  /** Resolves when a background install (if any) has ended; for tests and shutdown. */
+  async settled() {
+    await this.#installing;
+  }
+  async #stateOf(dir) {
+    const current = await envState(dir);
+    switch (current.state) {
+      case "missing":
+      case "empty":
+        return "not-installed";
+      case "foreign":
+        return `failed: ${dir} was not created by teleclaude`;
+      case "managed": {
+        const { marker } = current;
+        if (marker.status === "ready") {
+          return "ready";
+        }
+        if (marker.status === "failed") {
+          return `failed: ${marker.error ?? "unknown error"}`;
+        }
+        const locked = await stat5(`${dir}.lock`).catch(() => void 0);
+        return locked !== void 0 ? "installing" : "failed: an install was interrupted";
+      }
+    }
+  }
+};
+
+// src/sidecar/typing.ts
+var TYPING_INTERVAL_MS = 4e3;
+var TYPING_TIMEOUT_MS = 5 * 60 * 1e3;
+var TypingIndicator = class {
+  #send;
+  #timeoutMs;
+  #log;
+  #active = /* @__PURE__ */ new Map();
+  constructor(send, options = {}) {
+    this.#send = send;
+    this.#timeoutMs = options.timeoutMs ?? TYPING_TIMEOUT_MS;
+    this.#log = options.log ?? (() => {
+    });
+  }
+  /** Starts (or extends) the status in a chat and thread. */
+  start(chatId, threadId) {
+    const key = keyOf(chatId, threadId);
+    this.#clear(key);
+    const send = () => {
+      this.#send(chatId, threadId).catch((error) => {
+        this.#log(`showing "typing" in chat ${chatId} failed: ${error.message}`);
+      });
+    };
+    send();
+    const interval = setInterval(send, TYPING_INTERVAL_MS);
+    const timeout = setTimeout(() => this.#clear(key), this.#timeoutMs);
+    interval.unref();
+    timeout.unref();
+    this.#active.set(key, { interval, timeout });
+  }
+  /** Stops the status for a chat: in one thread, or in all its threads. */
+  stop(chatId, threadId) {
+    if (threadId !== void 0) {
+      this.#clear(keyOf(chatId, threadId));
+      return;
+    }
+    for (const key of [...this.#active.keys()]) {
+      if (key === `${chatId}` || key.startsWith(`${chatId}:`)) {
+        this.#clear(key);
+      }
+    }
+  }
+  /** Stops everything (on shutdown). */
+  stopAll() {
+    for (const key of [...this.#active.keys()]) {
+      this.#clear(key);
+    }
+  }
+  get activeChats() {
+    return this.#active.size;
+  }
+  #clear(key) {
+    const active = this.#active.get(key);
+    if (active !== void 0) {
+      clearInterval(active.interval);
+      clearTimeout(active.timeout);
+      this.#active.delete(key);
+    }
+  }
+};
+function keyOf(chatId, threadId) {
+  return threadId === void 0 ? `${chatId}` : `${chatId}:${threadId}`;
+}
+
+// src/sidecar/app.ts
+function threadOf(message) {
+  return message.is_topic_message ? message.message_thread_id : void 0;
+}
+async function publishMenus(telegram, bot, commands, log2) {
+  const configured = [...commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0).map(([command, { description }]) => ({ command, description }));
+  const entries = Object.entries(BOT_COMMANDS);
+  const toMenu = (list) => list.map(([command, { description }]) => ({ command, description }));
+  const shared = [...configured, ...toMenu(entries.filter(([, spec]) => !spec.ownerOnly))];
+  const owners = [...configured, ...toMenu(entries)];
+  const menus = [
+    { commands: shared, scope: { type: "all_private_chats" } },
+    { commands: shared, scope: { type: "all_group_chats" } },
+    { commands: owners, scope: { type: "chat", chat_id: bot.ownerId } }
+  ];
+  for (const { commands: commands2, scope } of menus) {
+    try {
+      await telegram.setCommands(commands2, scope);
+    } catch (error) {
+      log2(`publishing the ${scope.type} command menu failed: ${error.message}`);
+    }
+  }
+}
+function mergeCommands(configured, project) {
+  return new Map([...configured, ...Object.entries(project)]);
+}
+var COLLECTED_REACTION = "\u{1F440}";
+var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
+async function startSidecar(deps) {
+  const { bot, telegram, store, log: log2 } = deps;
+  const identity = await telegram.identify();
+  log2(`telegram bot @${identity.username} (${identity.id})`);
+  const commands = () => mergeCommands(bot.commands, server.attachedCommands);
+  let menus = Promise.resolve();
+  const updateMenus = () => {
+    menus = menus.then(() => publishMenus(telegram, bot, commands(), log2));
+  };
+  let recentForward;
+  const transcription = new Transcription(bot.transcribe, log2, deps.transcriptionInstall);
+  const typing = new TypingIndicator((chatId, threadId) => telegram.sendTyping(chatId, threadId), {
+    ...deps.typingTimeoutMs !== void 0 && { timeoutMs: deps.typingTimeoutMs },
+    log: log2
+  });
+  const handle = async (message) => {
+    if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
+      recentForward = { message, at: Date.now() };
+    }
+    const decision = route(message, identity, store.access(bot.ownerId), commands());
+    const row = store.record(message, decision);
+    if (decision.action === "ignore" && message.chat.type !== "private") {
+      const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
+      log2(
+        `ignored a ${message.chat.type} message (${decision.reason}); entities: [${entities.join(", ")}]`
+      );
+    }
+    if (decision.action === "command") {
+      const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
+      const reply = await answerCommand(decision.command, decision.args, message, {
+        ownerId: bot.ownerId,
+        store,
+        attachedLabel: server.attachedLabel,
+        delegation: server.attachedDelegation,
+        recentForward: recent,
+        describe: describe2,
+        transcription: await transcription.state()
+      });
+      await telegram.send(message.chat.id, reply, threadOf(message));
+      return;
+    }
+    if (decision.action === "respond") {
+      await telegram.send(message.chat.id, decision.text, threadOf(message));
+      return;
+    }
+    if (decision.action === "collect") {
+      try {
+        await telegram.react(message.chat.id, message.message_id, COLLECTED_REACTION);
+      } catch (error) {
+        log2(`reacting to a forwarded message failed: ${error.message}`);
+      }
+      return;
+    }
+    if (decision.action === "refuse") {
+      log2(`refused a private message from user ${message.from?.id}`);
+      await telegram.send(message.chat.id, REFUSAL, threadOf(message));
+      return;
+    }
+    const { chat, from } = message;
+    if (decision.action !== "forward" || chat.type === "channel") {
+      return;
+    }
+    const name = senderName(from);
+    const threadId = threadOf(message);
+    const forwarded = store.collectedBefore(chat.id, row);
+    const media = mediaOf(message);
+    const delivered = await server.deliverMessage({
+      text: decision.text,
+      chat: {
+        id: chat.id,
+        type: chat.type,
+        ...chat.title !== void 0 && { title: chat.title },
+        ...threadId !== void 0 && { threadId }
+      },
+      from: {
+        id: from?.id ?? 0,
+        ...name !== void 0 && { name },
+        ...from?.username !== void 0 && { username: from.username }
+      },
+      ...decision.command !== void 0 && { command: decision.command },
+      ...forwarded > 0 && { forwarded },
+      messageId: message.message_id,
+      ...media !== void 0 && { media: toDescription(media) }
+    });
+    if (delivered) {
+      typing.start(chat.id, threadId);
+    }
+  };
+  const onEnd = (end) => {
+    if (end.kind === "stopped") {
+      return;
+    }
+    const reason = end.kind;
+    log2(`polling stopped: ${end.kind === "error" ? end.message : end.kind}`);
+    server.notifyAttached({
+      type: "polling-stopped",
+      reason,
+      ...end.kind === "error" && { message: end.message }
+    });
+  };
+  const describe2 = async (chatId) => {
+    if (chatId !== void 0) {
+      const known = store.knownGroups().find((group) => group.id === chatId);
+      try {
+        return { kind: "group", group: await telegram.describeGroup(chatId, identity.id) };
+      } catch (error) {
+        return {
+          kind: "group",
+          group: known ?? { id: chatId, type: "unknown" },
+          error: error.message
+        };
+      }
+    }
+    const grants = store.grants();
+    const label = server.attachedLabel;
+    return {
+      kind: "bot",
+      info: {
+        bot: await telegram.describeBot(),
+        polling: telegram.polling,
+        ...label !== void 0 && { attachedLabel: label },
+        ...server.attachedDelegation !== void 0 && { delegation: server.attachedDelegation },
+        transcription: await transcription.state(),
+        retentionMs: bot.retentionMs,
+        grants: {
+          dm: grants.filter((grant) => grant.dm).length,
+          group: grants.filter((grant) => grant.group).length
+        },
+        groups: store.knownGroups()
+      }
+    };
+  };
+  const polls = new PollManager({
+    telegram,
+    store: store.polls,
+    isAllowed: (userId) => {
+      const access = store.access(bot.ownerId);
+      return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
+    },
+    notify: (event) => server.notifyAttached(event),
+    log: log2
+  });
+  const startPolling = () => telegram.startPolling(handle, onEnd, async (update) => {
+    try {
+      await polls.onUpdate(update);
+    } catch (error) {
+      log2(`handling a poll update failed: ${error.message}`);
+    }
+  });
+  const prune = () => {
+    const removed = store.pruneBefore(Date.now() - bot.retentionMs);
+    if (removed > 0) {
+      log2(`deleted ${removed} message(s) past the retention period`);
+    }
+  };
+  prune();
+  const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
+  pruneTimer.unref();
+  const server = new SidecarServer({
+    messenger: {
+      // Any answer to a chat ends its "typing…", in every thread.
+      send: async (chatId, text2, threadId) => {
+        typing.stop(chatId);
+        await telegram.send(chatId, text2, threadId);
+      }
+    },
+    ownerChatId: bot.ownerId,
+    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    polling: {
+      get active() {
+        return telegram.polling;
+      },
+      async resume() {
+        startPolling();
+        log2("polling resumed on request");
+        server.notifyAttached({ type: "polling-resumed" });
+      }
+    },
+    describe: describe2,
+    polls: {
+      create: (spec, chatId) => polls.create(spec, chatId),
+      close: (id) => polls.close(id, "session"),
+      results: (id) => polls.results(id),
+      list: (openOnly) => polls.list(openOnly)
+    },
+    contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
+    history: (query) => store.history({ ...query, limit: MAX_HISTORY_MESSAGES }),
+    media: {
+      download: (request) => downloadMedia(store, telegram, request),
+      send: async (request) => {
+        typing.stop(request.chatId);
+        return sendMedia(telegram, request);
+      }
+    },
+    onCommandsChange: (project) => {
+      log2(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
+      updateMenus();
+    },
+    transcription: () => transcription.state(),
+    idleTimeoutMs: deps.idleTimeoutMs,
+    onIdle: deps.onIdle,
+    log: log2
+  });
+  await server.listen(deps.socketPath);
+  updateMenus();
+  await menus;
+  polls.restore();
+  startPolling();
+  transcription.start().catch((error) => {
+    log2(`transcription: ${error.message}`);
+  });
+  return {
+    server,
+    transcription,
+    async stop() {
+      clearInterval(pruneTimer);
+      typing.stopAll();
+      polls.stopAll();
+      await menus;
+      await telegram.stopPolling();
+      await server.close();
+    }
+  };
+}
+
 // src/sidecar/store.ts
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 // src/sidecar/poll-store.ts
@@ -25043,11 +25405,11 @@ function toSummary(row) {
 
 // src/sidecar/store.ts
 function dataDir(env = process.env) {
-  const base = env.XDG_DATA_HOME || path4.join(homedir2(), ".local", "share");
-  return path4.join(base, "teleclaude");
+  const base = env.XDG_DATA_HOME || path5.join(homedir2(), ".local", "share");
+  return path5.join(base, "teleclaude");
 }
 function storePath(bot, dir = dataDir()) {
-  return path4.join(dir, `${bot}.sqlite`);
+  return path5.join(dir, `${bot}.sqlite`);
 }
 var SCHEMA_VERSION = 4;
 var MEDIA_SCHEMA = `
@@ -25161,7 +25523,7 @@ var MessageStore = class _MessageStore {
   }
   /** Opens (creating if needed) a store file in a directory only this user can enter. */
   static open(file) {
-    const dir = path4.dirname(file);
+    const dir = path5.dirname(file);
     mkdirSync(dir, { recursive: true, mode: 448 });
     const info2 = lstatSync(dir);
     if (!info2.isDirectory()) {
@@ -25473,7 +25835,7 @@ var MessageStore = class _MessageStore {
 // src/sidecar/telegram.ts
 var import_grammy = __toESM(require_mod2(), 1);
 import { createWriteStream } from "node:fs";
-import { rename, rm } from "node:fs/promises";
+import { rename, rm as rm2 } from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 var MAX_MESSAGE_LENGTH = 4096;
@@ -25528,7 +25890,7 @@ var Telegram = class {
       );
       await rename(partial, destination);
     } catch (error) {
-      await rm(partial, { force: true });
+      await rm2(partial, { force: true });
       throw error;
     }
     return size;
@@ -25789,7 +26151,7 @@ async function main() {
     return 0;
   }
   try {
-    await rm2(paths.socket, { force: true });
+    await rm3(paths.socket, { force: true });
     const store = MessageStore.open(storePath(bot.name));
     let shutdown = () => {
     };
@@ -25814,7 +26176,7 @@ async function main() {
     await stopped;
     await sidecar.stop();
     store.close();
-    await rm2(paths.socket, { force: true });
+    await rm3(paths.socket, { force: true });
     return 0;
   } finally {
     await lock.release();
