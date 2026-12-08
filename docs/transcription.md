@@ -1,17 +1,21 @@
 # Transcribing voice notes
 
 teleclaude can turn Telegram voice notes (and, if you want, round video notes) into text, so
-Claude can read them. Transcription is **opt-in**: nothing is transcribed until you install a
-speech-to-text tool and tell the bot which command to run. The sidecar runs that command on your
-machine; with the setup below the audio never leaves it.
+Claude can read them. Transcription is **opt-in**: nothing is installed or transcribed until you add
+a `transcribe` section to the config. The speech-to-text runs on your machine, so the audio never
+leaves it.
 
-You need three things: a transcription tool, a model, and a section in the bot's config. This guide
-uses [faster-whisper](https://github.com/SYSTRAN/faster-whisper) through the small script that
-ships with teleclaude, `scripts/transcribe.py`. Any other command works too, as long as it takes a
-file and prints the text (see [Using another tool](#using-another-tool)).
+There are two ways to set it up:
 
-> **Status:** sections 1 and 2 work today. Section 3 describes the planned `transcribe` setting;
-> it takes effect once transcription lands in teleclaude.
+- **Managed, per user** (recommended): teleclaude installs
+  [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and a model into a folder of yours,
+  keeps track of it, and can remove it again. You only need Python's `venv` module.
+- **Your own command**: you install a speech-to-text tool yourself (for example system-wide) and
+  tell teleclaude how to run it.
+
+> **Status:** installing, checking and removing the environment works today. Transcribing messages
+> (the transcribe tool, automatic transcription, the behaviour described under
+> [How transcription behaves](#how-transcription-behaves)) is coming next.
 
 ## Choosing a model
 
@@ -26,65 +30,97 @@ speech:
 | `tiny`           | 75 MB    | ~5 s                  | ~2 s                 | quick English notes                  |
 | `base`           | 150 MB   | ~7 s                  | ~2 s                 | English                              |
 | `small`          | 500 MB   | ~17 s                 | ~4 s                 | most languages on a CPU-only machine |
-| `large-v3-turbo` | 1.6 GB   | ~30 s                 | ~4 s                 | best quality; the default with a GPU |
+| `large-v3-turbo` | 1.6 GB   | ~30 s                 | ~4 s                 | best quality; the default            |
 
-Loading a model adds about a second per voice note once it is downloaded. With an NVIDIA GPU, use
+Loading a model adds about a second per voice note once it is downloaded. With an NVIDIA GPU, keep
 `large-v3-turbo`; on a CPU only, `small` is the usual compromise.
 
-## 1. System-wide install
+## Managed install (per user)
 
-For a machine where the bot runs as a service, or for several users. These steps are for Debian
-and Ubuntu; other systems need the same pieces under their own package names.
+You need Python 3 with the `venv` module. On Debian and Ubuntu:
+
+```sh
+sudo apt install python3-venv
+```
+
+Add a `transcribe` section to `~/.config/teleclaude/config.yaml`, at the top level for every bot or
+under a bot for that bot only (a bot's own section replaces the top-level one; `transcribe: false`
+turns it off for that bot). Every setting is optional; `transcribe: {}` uses the defaults:
+
+```yaml
+transcribe:
+  # The environment's folder: teleclaude creates it, or uses it while it is empty.
+  venv: ~/.local/share/teleclaude/whisper
+  model: large-v3-turbo # see the table above
+  device: auto # auto (GPU when usable), cuda or cpu
+  gpu-libraries: auto # NVIDIA's CUDA libraries (about 2.5 GB): auto (when a GPU is found), true, false
+  language: ru # skip language detection; leave out to detect it
+```
+
+Then install it from a Claude Code session:
+
+```text
+/teleclaude transcription install
+```
+
+or just let the bot's sidecar do it: when it starts and the folder is missing or empty, it installs
+in the background (polling Telegram meanwhile) and logs each step. A failed install is not retried
+until the sidecar starts again or you run the install command.
+
+The install creates a Python virtual environment in the folder, installs faster-whisper (with
+`av<16`, as PyAV 16 breaks its audio decoding), the CUDA libraries if wanted, and downloads the
+model into `models/` inside the folder. Expect a few hundred MB with a small model on a CPU, and
+about 4.5 GB for `large-v3-turbo` with the GPU libraries.
+
+```text
+/teleclaude transcription status      # installed? which model, versions, size
+/teleclaude transcription uninstall   # removes the folder
+```
+
+`/status` in Telegram and `/teleclaude status` show whether transcription is ready.
+
+**Safety:** teleclaude only installs into a missing or empty folder, and marks the folders it
+creates with a `.teleclaude-whisper` file. It refuses to install into or remove a folder without
+that marker, so pointing `venv` at an existing folder by mistake cannot delete anything. Programs
+run with argument lists, never through a shell, and only one install runs at a time.
+
+## Your own command (system-wide install)
+
+For a machine where the bot runs as a service, or for several users, install the tools once and
+point teleclaude at them with `command`. For example, faster-whisper in a shared environment:
 
 ```sh
 sudo apt install python3-venv
 sudo python3 -m venv /opt/teleclaude-whisper
 sudo /opt/teleclaude-whisper/bin/pip install faster-whisper "av<16"
-```
-
-`av<16` keeps faster-whisper's audio decoder working (it breaks with PyAV 16). No ffmpeg is
-needed: the decoder reads Telegram's OGG/Opus voice notes and MP4 video notes itself.
-
-**NVIDIA GPU (optional).** Either install the CUDA 12 cuBLAS and cuDNN 9 libraries from your
-distribution or NVIDIA's repository, or let pip fetch them into the same environment (about
-2.5 GB):
-
-```sh
+# NVIDIA GPU (optional): CUDA 12 cuBLAS and cuDNN 9, from your distribution or as pip wheels
 sudo /opt/teleclaude-whisper/bin/pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
-```
-
-The script finds libraries installed this way by itself. Without a usable GPU it uses the CPU.
-
-**Download the model once** into a shared folder, so the bot does not download it on first use:
-
-```sh
-sudo mkdir -p /opt/teleclaude-whisper/models
+# Download the model once, into a shared folder
 sudo /opt/teleclaude-whisper/bin/python /path/to/teleclaude/scripts/transcribe.py \
-  --model large-v3-turbo --model-dir /opt/teleclaude-whisper/models some-voice-note.ogg
+  --download-only --model large-v3-turbo --model-dir /opt/teleclaude-whisper/models
 ```
 
-Any short audio file will do; the first run downloads the model. Pass the same `--model-dir` in the
-bot's command (section 3).
+`/path/to/teleclaude` is your checkout or the installed plugin's folder (the release includes
+`scripts/transcribe.py`). Then, in the config:
 
-## 2. Install for your user only
-
-No root needed (except for `python3-venv`, if your system lacks it).
-
-```sh
-python3 -m venv ~/.local/share/teleclaude/whisper
-~/.local/share/teleclaude/whisper/bin/pip install faster-whisper "av<16"
-# NVIDIA GPU (optional):
-~/.local/share/teleclaude/whisper/bin/pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+```yaml
+transcribe:
+  # The program and its arguments, as a list: no shell is involved. {input} is replaced by the
+  # path of the audio file; the command prints the text.
+  command:
+    - /opt/teleclaude-whisper/bin/python
+    - /path/to/teleclaude/scripts/transcribe.py
+    - --model-dir=/opt/teleclaude-whisper/models
+    - "{input}"
 ```
 
-Models are downloaded on first use to `~/.cache/huggingface` (or pass `--model-dir`).
+`command` replaces the managed settings (`venv`, `model`, `device`, `gpu-libraries`, `language`);
+teleclaude never installs or removes anything for it.
 
-### Check that it works
-
-Save a voice note from Telegram (_Save As_ gives an `.ogg` file) and run:
+Check it by hand with a voice note saved from Telegram (_Save As_ gives an `.ogg` file):
 
 ```sh
-~/.local/share/teleclaude/whisper/bin/python /path/to/teleclaude/scripts/transcribe.py note.ogg
+/opt/teleclaude-whisper/bin/python /path/to/teleclaude/scripts/transcribe.py note.ogg
 ```
 
 It prints the text, and on standard error the language, the audio length, how long loading and
@@ -94,37 +130,29 @@ transcribing took, and whether it ran on the GPU or the CPU:
 transcribe: ru (0.98), 23.4s audio, load 0.9s, transcribe 1.1s on cuda
 ```
 
-Options: `--model` (default `large-v3-turbo`), `--language ru` to skip detection,
-`--device cpu|cuda`, `--threads N`, `--model-dir DIR`.
+The script's options: `--model` (default `large-v3-turbo`), `--language ru`, `--device cpu|cuda`,
+`--threads N`, `--model-dir DIR`, `--download-only`.
 
-`/path/to/teleclaude` is your checkout, or the installed plugin's folder (the release includes
-`scripts/transcribe.py`).
+Any other program that takes an audio file and prints its text works as the command too
+(whisper.cpp, a script calling a cloud service, and so on): it gets the file path for `{input}` (an
+`.ogg` voice note, or an `.mp4` video note), its standard output is the text, and a non-zero exit is
+a failure. Keep in mind that a cloud service receives the audio, and that any API key belongs in
+that program's own configuration, not in teleclaude's.
 
-## 3. Set up the bot (planned)
+## How transcription behaves
 
-Add a `transcribe` section to `~/.config/teleclaude/config.yaml`, at the top level for every bot,
-or under a bot to override it:
+Coming with the transcription feature. These settings are accepted in the `transcribe` section
+already:
 
 ```yaml
 transcribe:
-  # The program and its arguments, as a list: no shell is involved. {input} is replaced by the
-  # path of the downloaded audio; the command prints the text.
-  command:
-    - /opt/teleclaude-whisper/bin/python
-    - /path/to/teleclaude/scripts/transcribe.py
-    - --model-dir=/opt/teleclaude-whisper/models
-    - "{input}"
-  # Optional. Transcribe voice notes that reach the session, up to this long, as they arrive, so
-  # the session gets the text right away. Default: off; everything is transcribed on request only.
+  # Transcribe voice notes that reach the session, up to this long, as they arrive, so the session
+  # gets the text right away. Default: off; everything is transcribed on request only.
   auto: 2m
-  # Optional. Also transcribe round video notes (their sound track). Default: false.
-  video-notes: true
-  # Optional. Longer notes are never transcribed; the command is stopped after the timeout.
-  max-duration: 10m
-  timeout: 5m
+  video-notes: true # also transcribe round video notes (their sound track); default false
+  max-duration: 10m # longer notes are never transcribed
+  timeout: 5m # the command is stopped after this long
 ```
-
-How it behaves:
 
 - **On request** by default: the session asks for a voice note's text with the transcribe tool.
   The text is stored with the message, so a note is never transcribed twice, and history shows it.
@@ -132,21 +160,13 @@ How it behaves:
   allowed users, replies to the bot in groups) arrive already transcribed. Forwarded and
   history-only notes still wait for a request.
 - While it transcribes, the chat shows the bot _recording a voice message_ (or _recording a video
-  message_ for video notes) instead of _typing_.
+  message_ for video notes).
 - Transcripts are marked as such (`[voice 0:12, transcribed] …`). Machine transcription makes
   mistakes, so Claude should check with you before acting on a transcript in ways that are hard to
   undo.
 - A voice note from you is an instruction like a typed one; from anyone else, the usual access
   rules apply.
-- One transcription runs at a time. If the command fails, the note is marked
+- One transcription runs at a time. If it fails, the note is marked
   `[voice 0:12, transcription failed]`; the audio can still be downloaded.
 
 The audio is written to a private temporary file for the command and deleted afterwards.
-
-## Using another tool
-
-Any program that takes an audio file and prints its text can be the command: whisper.cpp, a script
-calling a cloud service, and so on. The sidecar runs it with `{input}` replaced by the file path (an
-`.ogg` voice note, or an `.mp4` video note), reads standard output as the text, and treats a
-non-zero exit as a failure. Keep in mind that a cloud service receives the audio, and that any API
-key belongs in that program's own configuration, not in teleclaude's.

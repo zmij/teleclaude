@@ -349,3 +349,77 @@ describe("loadConfig", () => {
     await expect(loadConfig(path.join(dir, "absent.yaml"))).rejects.toThrow(/cannot read/);
   });
 });
+
+describe("transcribe", () => {
+  const config = (top: string, bots = "") =>
+    parseConfig(
+      `${top}\ntelegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n${bots}  b:\n    api-key: "${TOKEN_B}"\n    owner-id: 2\n`,
+    );
+
+  it("is off unless configured, and an empty section means the managed defaults", () => {
+    expect(config("").bots.get("a")?.transcribe).toBeUndefined();
+    expect(config("transcribe: {}").bots.get("a")?.transcribe).toEqual({
+      kind: "managed",
+      venv: path.join(homedir(), ".local/share/teleclaude/whisper"),
+      model: "large-v3-turbo",
+      device: "auto",
+      gpuLibraries: "auto",
+      videoNotes: false,
+      maxDurationMs: 10 * 60 * 1000,
+      timeoutMs: 5 * 60 * 1000,
+    });
+  });
+
+  it("reads the managed settings and the planned behaviour keys, durations in minutes", () => {
+    const transcribe = config(
+      "transcribe:\n  venv: /opt/w\n  model: small\n  device: cpu\n  gpu-libraries: false\n  language: ru\n  auto: 2m\n  video-notes: true\n  max-duration: 90s\n  timeout: 1h",
+    ).bots.get("a")?.transcribe;
+    expect(transcribe).toEqual({
+      kind: "managed",
+      venv: "/opt/w",
+      model: "small",
+      device: "cpu",
+      gpuLibraries: false,
+      language: "ru",
+      autoMaxMs: 2 * 60 * 1000,
+      videoNotes: true,
+      maxDurationMs: 90 * 1000,
+      timeoutMs: 60 * 60 * 1000,
+    });
+  });
+
+  it("takes a command instead, which must pass {input} and excludes managed settings", () => {
+    expect(
+      config('transcribe:\n  command: ["~/bin/stt", "--fast", "{input}"]').bots.get("a")
+        ?.transcribe,
+    ).toMatchObject({
+      kind: "command",
+      command: [path.join(homedir(), "bin/stt"), "--fast", "{input}"],
+    });
+    expect(() => config('transcribe:\n  command: ["stt"]')).toThrow(
+      /pass the audio file as \{input\}/,
+    );
+    expect(() => config('transcribe:\n  command: ["stt", "{input}"]\n  model: small')).toThrow(
+      /command replaces the managed environment; drop model/,
+    );
+    expect(() => config("transcribe:\n  command: stt {input}")).toThrow(/must be a list/);
+  });
+
+  it("lets a bot override the top-level section or turn it off", () => {
+    const parsed = config("transcribe:\n  model: small", "    transcribe:\n      model: tiny\n");
+    expect(parsed.bots.get("a")?.transcribe).toMatchObject({ model: "tiny" });
+    expect(parsed.bots.get("b")?.transcribe).toMatchObject({ model: "small" });
+    expect(
+      config("transcribe: {}", "    transcribe: false\n").bots.get("a")?.transcribe,
+    ).toBeUndefined();
+  });
+
+  it("refuses unknown keys and bad values", () => {
+    expect(() => config("transcribe:\n  engine: whisper")).toThrow(/engine/);
+    expect(() => config("transcribe:\n  device: tpu")).toThrow(/auto, cuda or cpu/);
+    expect(() => config("transcribe:\n  auto: soon")).toThrow(/90s, 2m \(minutes\) or 1h/);
+    expect(() => config("transcribe:\n  venv: relative/dir")).toThrow(/absolute or start with ~/);
+    expect(() => config("transcribe:\n  language: Russian")).toThrow(/language code/);
+    expect(() => config("transcribe:\n  model: 'a b; rm -rf'")).toThrow(/model name/);
+  });
+});
