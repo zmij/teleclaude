@@ -8,6 +8,9 @@ describe("parseRequest", () => {
     { id: 3, type: "detach", sessionId: "s" },
     { id: 4, type: "status", sessionId: "s" },
     { id: 5, type: "send", sessionId: "s", text: "hello\nthere" },
+    { id: 6, type: "send", sessionId: "s", text: "to a group", chatId: -100123 },
+    { id: 7, type: "resume-polling", sessionId: "s" },
+    { id: 8, type: "send", sessionId: "s", text: "in a thread", chatId: 5, threadId: 42 },
   ])("accepts $type", (request) => {
     expect(parseRequest(request)).toEqual(request);
   });
@@ -30,6 +33,16 @@ describe("parseRequest", () => {
     ["an empty session id", { id: 1, type: "attach", sessionId: "" }, /sessionId must be/],
     ["a register without label", { id: 1, type: "register", sessionId: "s" }, /label must be/],
     ["a send without text", { id: 1, type: "send", sessionId: "s" }, /text must be/],
+    [
+      "a non-integer chatId",
+      { id: 1, type: "send", sessionId: "s", text: "x", chatId: "-100" },
+      /chatId must be an integer/,
+    ],
+    [
+      "a non-integer threadId",
+      { id: 1, type: "send", sessionId: "s", text: "x", threadId: 1.5 },
+      /threadId must be an integer/,
+    ],
     [
       "an oversized text",
       { id: 1, type: "send", sessionId: "s", text: "x".repeat(LIMITS.text + 1) },

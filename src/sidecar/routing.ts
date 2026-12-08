@@ -14,34 +14,38 @@
 
 export interface TgUser {
   id: number;
-  is_bot?: boolean;
-  first_name?: string;
-  last_name?: string;
-  username?: string;
+  is_bot?: boolean | undefined;
+  first_name?: string | undefined;
+  last_name?: string | undefined;
+  username?: string | undefined;
 }
 
 export interface TgChat {
   id: number;
   type: "private" | "group" | "supergroup" | "channel";
-  title?: string;
+  title?: string | undefined;
 }
 
 export interface TgEntity {
   type: string;
   offset: number;
   length: number;
-  user?: TgUser;
+  user?: TgUser | undefined;
 }
 
 export interface TgMessage {
   message_id: number;
+  /** The thread or forum topic, in supergroups and private chats with threads. */
+  message_thread_id?: number | undefined;
+  /** Whether the message belongs to a topic (forum topic or private-chat thread). */
+  is_topic_message?: boolean | undefined;
   date: number;
   chat: TgChat;
-  from?: TgUser;
-  text?: string;
-  caption?: string;
-  entities?: TgEntity[];
-  caption_entities?: TgEntity[];
+  from?: TgUser | undefined;
+  text?: string | undefined;
+  caption?: string | undefined;
+  entities?: TgEntity[] | undefined;
+  caption_entities?: TgEntity[] | undefined;
 }
 
 export interface BotIdentity {
