@@ -246,7 +246,25 @@ const DEFAULT_PROJECT_FILE = ".claude/teleclaude.md";
 const MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
 const USAGE =
-  "Usage: /teleclaude connect|disconnect|status|resume|info [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall [bot], or /teleclaude bots";
+  "Usage: /teleclaude connect|disconnect|status|resume|info [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall [bot], /teleclaude bots, or /teleclaude help";
+
+const HELP = [
+  "teleclaude: talk to this Claude Code session from Telegram.",
+  "",
+  "  /teleclaude connect [bot]       attach this session to a bot (taking over from another one)",
+  "  /teleclaude disconnect [bot]    detach it",
+  "  /teleclaude status [bot]        the bot, its polling, the attached session, transcription",
+  "  /teleclaude resume [bot]        resume polling after another program took the bot",
+  "  /teleclaude delegate [bot] [off|triage|agent|agent+triage]   let helpers answer routine messages",
+  "  /teleclaude undelegate [bot]    take the messages back",
+  "  /teleclaude info [bot]          the bot's settings, retention and the groups it knows",
+  "  /teleclaude group <id|title> [bot]   the bot's role and rights in a group",
+  "  /teleclaude transcription status|install|uninstall [bot]   the voice transcription setup",
+  "  /teleclaude bots                the configured bots and the default",
+  "",
+  "Without a bot name the project's default bot is used. Messages from Telegram arrive between",
+  "turns; Claude answers with the send tool. Docs: https://github.com/zmij/teleclaude#readme",
+].join("\n");
 
 // Module state: a reload starts it over, and bridges (killed with the old
 // module) come back unattached, as after any reconnect. Bridges start on the
@@ -384,8 +402,8 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: COMMAND,
       description:
-        "Telegram bridge: connect, disconnect, status, resume, info [bot]; group <id|title>; transcription status|install|uninstall; bots",
-      argumentHint: "[connect|disconnect|status|resume|info|group|transcription|bots] [bot]",
+        "Telegram bridge: connect, disconnect, status, resume, info [bot]; group <id|title>; transcription status|install|uninstall; bots; help",
+      argumentHint: "[connect|disconnect|status|resume|info|group|transcription|bots|help] [bot]",
     });
     await $.tool.register({
       name: TOOL,
@@ -886,6 +904,9 @@ export const register: Register = (on, options) => {
 
   on("command.run", { command: COMMAND }, async ($, e) => {
     const [verb = "status", named] = e.args.trim().split(/\s+/).filter(Boolean);
+    if (verb === "help") {
+      return { text: HELP };
+    }
     if (verb === "bots") {
       return { text: await describeBots($) };
     }

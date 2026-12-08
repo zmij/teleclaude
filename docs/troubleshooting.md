@@ -1,0 +1,45 @@
+# Troubleshooting
+
+## Where to look
+
+- **The sidecar log:** one per bot, `$XDG_RUNTIME_DIR/teleclaude/<bot>.log` on Linux (usually
+  `/run/user/<uid>/teleclaude/`), `$TMPDIR/teleclaude-<uid>/<bot>.log` elsewhere, macOS included.
+  It never contains the token or message text.
+- **Status:** `/teleclaude status` in Claude Code, or `/status` to the bot in Telegram.
+- **The bot's settings:** `/teleclaude info`, or `/info` in your private chat.
+
+## Common problems
+
+- **"No sidecar is running" or messages stop arriving.** The session is not attached: a sidecar
+  restart or a plugin reload detaches sessions. Run `/teleclaude connect`. A sidecar with no
+  sessions exits after 15 minutes and starts again on the next connect.
+- **"Polling stopped" (conflict).** Another program polls the same bot token (another machine, a
+  webhook, a second tool). The sidecar stops instead of fighting over the bot and tells the attached
+  session. Stop the other program, then `/teleclaude resume`.
+- **"Polling stopped" (unauthorized).** Telegram rejected the token: it was revoked or mistyped.
+  Update `api-key` and reconnect.
+- **The bot ignores group messages.** It only takes mentions and replies to its own messages, from
+  you or users with group access. To see other group messages at all, disable its privacy mode in
+  BotFather (`/setprivacy`).
+- **No reactions from a group.** Telegram reports reactions in groups only to administrators.
+- **A stale lock.** Each bot has a lock file next to its log. A lock left by a process that no
+  longer runs is detected and replaced on the next start; there is nothing to delete by hand.
+- **"written by a newer teleclaude (schema N)".** The bot's database was upgraded by a newer
+  version and an older one is running now. Update the plugin (`claude plugin update
+  teleclaude@teleclaude`), or restore a backup of `~/.local/share/teleclaude/<bot>.sqlite` made
+  before the upgrade.
+- **The config is refused.** The error names the key. The file must be readable by you alone
+  (`chmod 600`), and unknown keys are refused, so a typo shows up as an error.
+
+## Transcription
+
+- `/teleclaude transcription status` shows the state of the managed environment: missing,
+  installing, ready, or failed with the reason.
+- **"python3-venv" missing:** the install needs Python's `venv` module; on Debian and Ubuntu,
+  `sudo apt install python3-venv`, then `/teleclaude transcription install`.
+- **A failed install** is not retried in a loop; fix the cause and run
+  `/teleclaude transcription install`, or restart the sidecar.
+- **The folder is refused:** teleclaude installs only into a missing or empty folder, and uninstalls
+  only a folder it created (it carries a marker file). Point `venv` elsewhere or empty the folder.
+- **Slow or failing transcriptions:** check the sidecar log for the command's error. On a machine
+  without a GPU, choose a smaller model (`model: small`); see [Transcription](transcription.md).

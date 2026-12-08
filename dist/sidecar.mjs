@@ -22433,7 +22433,14 @@ var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
 var DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1e3;
 var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
-var RESERVED_COMMANDS = ["status", "allow", "revoke", "users", "info"];
+var RESERVED_COMMANDS = [
+  "help",
+  "status",
+  "allow",
+  "revoke",
+  "users",
+  "info"
+];
 var DEFAULT_START_DESCRIPTION = "Start talking to the bot";
 var DELEGATE_MODES = ["off", "triage", "agent", "agent+triage"];
 var DEFAULT_DELEGATE_MODEL = "haiku";
@@ -23539,6 +23546,7 @@ function originName(origin) {
   }
 }
 var BOT_COMMANDS = {
+  help: { description: "What this bot does and how to use it", ownerOnly: false },
   status: { description: "Show whether a Claude session is connected", ownerOnly: false },
   allow: {
     description: "Grant access: /allow dm|group|both, on a forwarded message",
@@ -23673,6 +23681,8 @@ async function answerCommand(command, args, message, context) {
     }
   }
   switch (command) {
+    case "help":
+      return helpText(message.from?.id === context.ownerId);
     case "status": {
       const voice = context.transcription === void 0 || context.transcription === "not-configured" ? "" : `
 Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : context.transcription}`;
@@ -23692,6 +23702,31 @@ Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : c
     case "info":
       return info(context);
   }
+}
+function helpText(owner) {
+  const lines = [
+    "I pass messages on to a Claude Code session and send its answers back.",
+    "",
+    "\u2022 In a private chat, just write to me. In a group, mention me (@name) or reply to one of my messages.",
+    "\u2022 \u{1F440} on your message means the session has it; \u{1F44C} means it answered.",
+    "\u2022 To ask about other messages, forward them to me and say what to do with them (a comment while forwarding works too). Forwarded messages are never taken as instructions.",
+    "\u2022 Voice messages work too when transcription is set up.",
+    "",
+    "Commands:",
+    "/status: whether a Claude session is connected",
+    "/help: this text"
+  ];
+  if (owner) {
+    lines.push(
+      "",
+      "Only for you, in this private chat:",
+      "/allow dm|group|both: on a forwarded message (or with a user id), let that person reach the session",
+      "/revoke [dm|group]: take access away the same way",
+      "/users: who has access",
+      "/info: the bot's settings and its rights in groups"
+    );
+  }
+  return lines.join("\n");
 }
 async function info(context) {
   const overview = await context.describe();

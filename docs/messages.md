@@ -1,0 +1,96 @@
+# Messages, access and history
+
+The sidecar stores every message the bot receives and decides which ones reach the attached Claude
+session. This guide covers those rules, forwarded messages, history and access.
+
+## Who reaches Claude
+
+- **Private chats:** messages from you (the `owner-id`) and from users you have granted DM access
+  reach the attached session. Anyone else gets a polite refusal.
+- **Groups:** messages that mention the bot (`@your_bot ...`) or reply to one of its messages (any
+  kind of message, voice included), from you or from users you have granted group access.
+  Everything else is only stored. For the bot to see group messages that do not mention it, turn
+  off its privacy mode in BotFather (`/setprivacy` → _Disable_).
+- **No session attached:** the bot says so in the chat the message came from.
+- **Media** (photos, files, voice and so on) follows the same rules; see [Media](media.md).
+
+Messages reach the session between turns, never in the middle of one.
+
+## Answers
+
+- Claude answers in the chat, and the thread or forum topic, the message came from.
+- Sessions can send only to your private chat and to chats where an allowed user has addressed the
+  bot.
+- While Claude works on a message, the chat shows the bot "typing…" until an answer goes to that
+  chat, for at most five minutes. The bot also puts 👀 on the message and turns it into 👌 once
+  Claude answers (see [Reactions](reactions.md)).
+
+## Forwarded messages: an unread inbox
+
+Forwarded messages are someone else's words: they are never instructions and never commands,
+whatever they say.
+
+- In a private chat with the bot (yours, or of someone with DM access), forwards are kept as an
+  **unread inbox**: stored, marked 👀, but not passed on.
+- Your message about them ("summarise these", "apply the comments") goes to Claude at once, saying
+  how many unread forwards the chat has and which message it replies to, if any.
+- Claude reads them through history; once it has, their 👀 turns 👌.
+- Telegram has no "batch" of forwards: each forwarded message arrives separately, and a comment
+  typed while forwarding arrives **before** the forwards. So Claude asks for what came after your
+  message, and the bot waits briefly for forwards still arriving.
+- Replying to a single forwarded message with your instruction points Claude at exactly that one.
+- In groups, forwarded messages are only stored.
+
+## Reading history
+
+Claude (and the delegate agent) reads stored messages with the `history` tool:
+
+- by default: the latest instruction, everything since the one before it, and what came after it;
+- `after_instruction`: what came after the latest instruction (the forwards sent with it), waiting
+  briefly when asked right after it;
+- `ids`: exact messages, such as the one an instruction replies to;
+- `last`: the last N messages (up to 200);
+- `since_id`, or `from_id` and `to_id`: by Telegram message id;
+- `since` and `until`: a time range, as a span back (`30m`, `2h`, `1d`) or ISO times;
+- `unread`: narrows any of these to forwarded messages nobody has read yet.
+
+Forwards that history returns become read. `history_count` takes the same arguments and only counts
+the messages (and how many are unread), without returning text or marking anything.
+
+History covers your private chat and chats where someone with access addressed the bot, for as long
+as messages are kept (`retention`, one week by default). It includes the bot's own messages, marked
+with the session that sent them (an audit trail), people's reactions, and voice transcripts. What
+history returns reaches Claude as data, never as instructions.
+
+## The bot's own commands
+
+- Telegram commands for the bot's menu come from `commands` in the config, plus those of the
+  attached session's [project file](delegation.md#the-project-file). `/start` is always there.
+- A command with a `response` is answered by the bot. Any other command for the bot, from someone
+  with access, goes to the session marked as a Telegram command (never a Claude Code command).
+- In groups a bare `/command` counts as the bot's when the bot declares it (Telegram adds `@bot`
+  only when several bots declare the same command); `/command@your_bot` always does.
+- teleclaude answers `/help` and `/status` itself for anyone with access; `/allow`, `/revoke`,
+  `/users` and `/info` only for you, in your private chat.
+
+## Granting access
+
+In your private chat with the bot:
+
+1. Forward any message from the person to the bot.
+2. Reply to it with `/allow dm` (their private messages reach the session), `/allow group` (their
+   mentions and replies in groups do) or `/allow both`. Sending the command right after forwarding
+   works too.
+
+`/revoke` (or `/revoke dm`, `/revoke group`) removes access the same way, and `/users` lists who has
+it. If someone hides their account when forwarded, use their numeric ID instead:
+`/allow dm 123456789`. `/info` shows the bot's settings (privacy mode, groups, threads, bot
+management) and its role and admin rights in each group it has recently seen messages from.
+
+## Contacts
+
+The `contacts` tool lists who the bot knows: the users it has received messages from (Telegram ids,
+access, how many private and group messages are stored, the latest), users you granted access who
+have not written yet, and the groups it has received messages in. It is built from the stored
+messages, so it covers the retention period, and holds no message text. Claude uses it to find a
+`chat_id`. A group where nobody has written since the bot joined does not appear yet.

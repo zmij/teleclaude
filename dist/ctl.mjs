@@ -7478,7 +7478,14 @@ var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
 var DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1e3;
 var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
-var RESERVED_COMMANDS = ["status", "allow", "revoke", "users", "info"];
+var RESERVED_COMMANDS = [
+  "help",
+  "status",
+  "allow",
+  "revoke",
+  "users",
+  "info"
+];
 var DEFAULT_START_DESCRIPTION = "Start talking to the bot";
 var DELEGATE_MODES = ["off", "triage", "agent", "agent+triage"];
 var DEFAULT_DELEGATE_MODEL = "haiku";
