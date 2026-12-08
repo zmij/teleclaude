@@ -334,6 +334,28 @@ describe("sidecar with Telegram, store and sessions", () => {
     });
   });
 
+  it("lists contacts for the attached session only", async () => {
+    await attachedSession("a");
+    await telegram.receive(inGroup(FRIEND, "@test_bot hi"));
+    await expect(
+      request({ type: "contacts", sessionId: "b", kind: "all", limit: 5 }),
+    ).rejects.toThrow(/only the attached session/);
+    const reply = await request({ type: "contacts", sessionId: "a", kind: "all", limit: 5 });
+    expect(reply.contacts?.groups).toEqual([
+      expect.objectContaining({ id: GROUP, title: "Team", messages: 1 }),
+    ]);
+    expect(reply.contacts?.users).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: FRIEND,
+          access: { dm: false, group: true },
+          groupMessages: 1,
+        }),
+        expect.objectContaining({ id: PEN_PAL, access: { dm: true, group: false } }),
+      ]),
+    );
+  });
+
   it("serves history only to the attached session and for chats it may send to", async () => {
     await attachedSession("a");
     await telegram.receive(inGroup(OWNER, "chatter", false));

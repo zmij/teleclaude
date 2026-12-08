@@ -12,6 +12,7 @@
 //   node ctl.mjs poll --session <id> [--bot <name>]  < poll tool input (JSON)
 //   node ctl.mjs poll-close|poll-results --session <id> [--bot <name>] --poll <id>
 //   node ctl.mjs polls --session <id> [--bot <name>] [--open]
+//   node ctl.mjs contacts --session <id> [--bot <name>] [--kind users|groups|all] [--limit N]
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 import { parseArgs } from "node:util";
@@ -42,6 +43,8 @@ const { values, positionals } = parseArgs({
     until: { type: "string" },
     poll: { type: "string" },
     open: { type: "boolean" },
+    kind: { type: "string" },
+    limit: { type: "string" },
   },
 });
 
@@ -141,6 +144,14 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     case "polls":
       return { type: "polls", sessionId, ...(values.open === true && { open: true }) };
+    case "contacts": {
+      const kind = values.kind ?? "all";
+      if (kind !== "users" && kind !== "groups" && kind !== "all") {
+        throw new Error("--kind must be users, groups or all");
+      }
+      const limit = integer("limit", values.limit);
+      return { type: "contacts", sessionId, kind, limit: limit ?? 50 };
+    }
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...(chatId !== undefined && { chatId }) };
@@ -159,7 +170,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, contacts, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
       );
   }
 }

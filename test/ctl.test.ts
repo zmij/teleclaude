@@ -128,4 +128,15 @@ describe("ctl command line", () => {
       error: "not-running",
     });
   });
+
+  it("builds contacts requests and refuses an unknown kind", () => {
+    expect(run(["contacts", "--session=s", "--kind=groups", "--limit=10"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["contacts", "--session=s", "--kind=everyone"]).out).toMatchObject({
+      ok: false,
+      message: "--kind must be users, groups or all",
+    });
+  });
 });

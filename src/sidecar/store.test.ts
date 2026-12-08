@@ -204,6 +204,79 @@ describe("MessageStore", () => {
     expect(store.polls.voters("p1")).toEqual([]);
   });
 
+  it("lists contacts from stored messages and grants, latest names, no text", () => {
+    const from = (id: number, first: string, username?: string) => ({
+      id,
+      first_name: first,
+      ...(username !== undefined && { username }),
+    });
+    const at = (
+      chatId: number,
+      sender: TgMessage["from"],
+      date: number,
+      title?: string,
+    ): TgMessage => ({
+      message_id: date,
+      date,
+      chat:
+        chatId > 0
+          ? { id: chatId, type: "private" }
+          : { id: chatId, type: "supergroup", ...(title !== undefined && { title }) },
+      from: sender,
+      text: "secret",
+    });
+    const ignore = { action: "ignore", reason: "not-addressed" } as const;
+    store.record(at(OWNER, from(OWNER, "Ada", "ada"), 10), { action: "forward", text: "secret" });
+    store.record(at(GROUP, from(5, "Bo"), 20, "Old"), ignore);
+    store.record(at(GROUP, from(5, "Bob", "bob"), 30, "Team"), ignore);
+    store.record(at(5, from(5, "Bob", "bob"), 40), { action: "refuse" });
+    store.grant({ id: 9, name: "Quiet", username: "quiet" }, "dm");
+    store.grant({ id: 5 }, "group");
+
+    const contacts = store.contacts(OWNER, "all", 10);
+    expect(contacts).toEqual({
+      users: [
+        {
+          id: 5,
+          name: "Bob",
+          username: "bob",
+          access: { dm: false, group: true },
+          privateMessages: 1,
+          privateLastAt: 40_000,
+          groupMessages: 2,
+          groupLastAt: 30_000,
+        },
+        {
+          id: OWNER,
+          name: "Ada",
+          username: "ada",
+          owner: true,
+          access: { dm: false, group: false },
+          privateMessages: 1,
+          privateLastAt: 10_000,
+          groupMessages: 0,
+        },
+        {
+          id: 9,
+          name: "Quiet",
+          username: "quiet",
+          access: { dm: true, group: false },
+          privateMessages: 0,
+          groupMessages: 0,
+        },
+      ],
+      groups: [{ id: GROUP, type: "supergroup", title: "Team", messages: 2, lastAt: 30_000 }],
+      truncated: false,
+    });
+    expect(JSON.stringify(contacts)).not.toContain("secret");
+    expect(store.contacts(OWNER, "users", 1)).toMatchObject({
+      users: [{ id: 5 }],
+      groups: [],
+      truncated: true,
+    });
+    expect(store.contacts(OWNER, "groups", 5).users).toEqual([]);
+  });
+
   it("upgrades a schema 1 store in place", async () => {
     store.close();
     const old = path.join(dir, "old.sqlite");
