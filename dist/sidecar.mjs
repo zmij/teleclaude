@@ -22901,6 +22901,95 @@ function text(value, name, min, max) {
   return trimmed;
 }
 
+// src/shared/reactions.ts
+var REACTION_EMOJI = [
+  "\u{1F44D}",
+  "\u{1F44E}",
+  "\u2764",
+  "\u{1F525}",
+  "\u{1F970}",
+  "\u{1F44F}",
+  "\u{1F601}",
+  "\u{1F914}",
+  "\u{1F92F}",
+  "\u{1F631}",
+  "\u{1F92C}",
+  "\u{1F622}",
+  "\u{1F389}",
+  "\u{1F929}",
+  "\u{1F92E}",
+  "\u{1F4A9}",
+  "\u{1F64F}",
+  "\u{1F44C}",
+  "\u{1F54A}",
+  "\u{1F921}",
+  "\u{1F971}",
+  "\u{1F974}",
+  "\u{1F60D}",
+  "\u{1F433}",
+  "\u2764\u200D\u{1F525}",
+  "\u{1F31A}",
+  "\u{1F32D}",
+  "\u{1F4AF}",
+  "\u{1F923}",
+  "\u26A1",
+  "\u{1F34C}",
+  "\u{1F3C6}",
+  "\u{1F494}",
+  "\u{1F928}",
+  "\u{1F610}",
+  "\u{1F353}",
+  "\u{1F37E}",
+  "\u{1F48B}",
+  "\u{1F595}",
+  "\u{1F608}",
+  "\u{1F634}",
+  "\u{1F62D}",
+  "\u{1F913}",
+  "\u{1F47B}",
+  "\u{1F468}\u200D\u{1F4BB}",
+  "\u{1F440}",
+  "\u{1F383}",
+  "\u{1F648}",
+  "\u{1F607}",
+  "\u{1F628}",
+  "\u{1F91D}",
+  "\u270D",
+  "\u{1F917}",
+  "\u{1FAE1}",
+  "\u{1F385}",
+  "\u{1F384}",
+  "\u2603",
+  "\u{1F485}",
+  "\u{1F92A}",
+  "\u{1F5FF}",
+  "\u{1F192}",
+  "\u{1F498}",
+  "\u{1F649}",
+  "\u{1F984}",
+  "\u{1F618}",
+  "\u{1F48A}",
+  "\u{1F64A}",
+  "\u{1F60E}",
+  "\u{1F47E}",
+  "\u{1F937}\u200D\u2642",
+  "\u{1F937}",
+  "\u{1F937}\u200D\u2640",
+  "\u{1F621}"
+];
+function isReactionEmoji(emoji) {
+  return REACTION_EMOJI.includes(emoji);
+}
+function reactionText(reaction) {
+  if (reaction.type === "emoji" && reaction.emoji !== void 0) {
+    return reaction.emoji;
+  }
+  if (reaction.type === "custom_emoji" && reaction.custom_emoji_id !== void 0) {
+    return `custom:${reaction.custom_emoji_id}`;
+  }
+  return reaction.type;
+}
+
 // src/shared/protocol.ts
 var LIMITS = {
   sessionId: 256,
@@ -23020,15 +23109,55 @@ function parseRequest(value) {
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId },
         ...record.silent === true && { silent: true },
-        ...record.spoiler === true && { spoiler: true }
+        ...record.spoiler === true && { spoiler: true },
+        ...notifyReactions(record) && { notifyReactions: true }
       };
     }
     case "poll-create":
       try {
-        return { id, type, sessionId, poll: parsePollSpec(record.poll) };
+        return {
+          id,
+          type,
+          sessionId,
+          poll: parsePollSpec(record.poll),
+          ...notifyReactions(record) && { notifyReactions: true }
+        };
       } catch (error) {
         throw error instanceof PollSpecError ? new ProtocolError(error.message) : error;
       }
+    case "react": {
+      const chatId = optionalInteger(record, "chatId");
+      const messageId = optionalInteger(record, "messageId");
+      if (messageId === void 0) {
+        throw new ProtocolError("messageId is required");
+      }
+      const emoji = record.emoji;
+      if (emoji !== void 0 && (typeof emoji !== "string" || !isReactionEmoji(emoji))) {
+        throw new ProtocolError(
+          `emoji must be one of Telegram's reactions: ${REACTION_EMOJI.join(" ")}`
+        );
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        messageId,
+        ...typeof emoji === "string" && { emoji }
+      };
+    }
+    case "reactions-subscribe":
+    case "reactions-unsubscribe": {
+      const chatId = optionalInteger(record, "chatId");
+      const messageId = optionalInteger(record, "messageId");
+      return {
+        id,
+        type,
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        ...messageId !== void 0 && { messageId }
+      };
+    }
     case "poll-close":
     case "poll-results":
       return { id, type, sessionId, pollId: field(record, "pollId", 64) };
@@ -23072,7 +23201,8 @@ function parseRequest(value) {
         sessionId,
         text: text2,
         ...chatId !== void 0 && { chatId },
-        ...threadId !== void 0 && { threadId }
+        ...threadId !== void 0 && { threadId },
+        ...notifyReactions(record) && { notifyReactions: true }
       };
     }
     default:
@@ -23132,6 +23262,13 @@ function parseHistoryRange(value) {
         "range.kind must be since-instruction, after-instruction, last, list, ids or time"
       );
   }
+}
+function notifyReactions(record) {
+  const value = record.notifyReactions;
+  if (value !== void 0 && typeof value !== "boolean") {
+    throw new ProtocolError("notifyReactions must be true or false");
+  }
+  return value === true;
 }
 function optionalInteger(record, name) {
   const value = record[name];
@@ -24365,6 +24502,9 @@ var SidecarServer = class {
               return;
             }
             const poll = await polls.create(request.poll, chatId);
+            if (request.notifyReactions === true) {
+              this.#options.reactions?.subscribe(chatId, poll.messageId);
+            }
             this.#write(connection, { type: "response", id, ok: true, poll });
           } else if (request.type === "poll-close") {
             const poll = await polls.close(request.pollId);
@@ -24495,6 +24635,11 @@ var SidecarServer = class {
         }
         try {
           const messageIds = await media.send({ ...request, chatId });
+          if (request.notifyReactions === true) {
+            for (const messageId of messageIds) {
+              this.#options.reactions?.subscribe(chatId, messageId);
+            }
+          }
           this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
         } catch (error) {
           this.#respond(connection, id, "send-failed", error);
@@ -24516,11 +24661,59 @@ var SidecarServer = class {
           );
           return;
         }
+        let messageIds;
         try {
-          await this.#options.messenger.send(chatId, request.text, request.threadId);
+          messageIds = await this.#options.messenger.send(
+            chatId,
+            request.text,
+            request.threadId,
+            "session"
+          );
         } catch (error) {
           this.#respond(connection, id, "send-failed", error);
           return;
+        }
+        if (request.notifyReactions === true) {
+          for (const messageId of messageIds) {
+            this.#options.reactions?.subscribe(chatId, messageId);
+          }
+        }
+        this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
+        return;
+      }
+      case "react":
+      case "reactions-subscribe":
+      case "reactions-unsubscribe": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot"
+          );
+          return;
+        }
+        const reactions = this.#options.reactions;
+        if (reactions === void 0) {
+          this.#respond(connection, id, "react-failed", "this sidecar does not handle reactions");
+          return;
+        }
+        if (request.type === "react") {
+          try {
+            await reactions.react(chatId, request.messageId, request.emoji);
+          } catch (error) {
+            this.#respond(connection, id, "react-failed", error);
+            return;
+          }
+        } else if (request.type === "reactions-subscribe") {
+          reactions.subscribe(chatId, request.messageId);
+        } else {
+          reactions.unsubscribe(chatId, request.messageId);
         }
         this.#write(connection, { type: "response", id, ok: true });
         return;
@@ -24538,7 +24731,7 @@ var SidecarServer = class {
   }
   async #sendTo(chatId, text2, threadId) {
     try {
-      await this.#options.messenger.send(chatId, text2, threadId);
+      await this.#options.messenger.send(chatId, text2, threadId, "sidecar");
     } catch (error) {
       this.#log(`sending a notice to chat ${chatId} failed: ${error.message}`);
     }
@@ -25041,6 +25234,8 @@ function mergeCommands(configured, project) {
 }
 var COLLECTED_REACTION = "\u{1F440}";
 var READ_REACTION = "\u{1F44C}";
+var DELIVERED_REACTION = "\u{1F440}";
+var ANSWERED_REACTION = "\u{1F44C}";
 var FORWARD_BURST = { quietMs: 700, maxMs: 5e3 };
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
@@ -25058,6 +25253,29 @@ async function startSidecar(deps) {
     ...deps.typingTimeoutMs !== void 0 && { timeoutMs: deps.typingTimeoutMs },
     log: log2
   });
+  const sessionBy = () => `session ${server.attachedLabel ?? "(unknown)"}`;
+  const sendText = async (chatId, text2, threadId, by) => {
+    const messageIds = await telegram.send(chatId, text2, threadId);
+    store.recordSent({ chatId, threadId, messageIds, text: text2, by });
+    return messageIds;
+  };
+  const setReaction = async (chatId, messageId, emoji, auto) => {
+    try {
+      await telegram.react(chatId, messageId, emoji);
+      store.setBotReaction(chatId, messageId, emoji, auto);
+    } catch (error) {
+      if (!auto) {
+        throw error;
+      }
+      log2(`setting a reaction in chat ${chatId} failed: ${error.message}`);
+    }
+  };
+  const answered = async (chatId) => {
+    typing.stop(chatId);
+    for (const messageId of store.autoReacted(chatId, DELIVERED_REACTION)) {
+      await setReaction(chatId, messageId, ANSWERED_REACTION, true);
+    }
+  };
   const handle = async (message) => {
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
@@ -25081,24 +25299,20 @@ async function startSidecar(deps) {
         describe: describe2,
         transcription: await transcription.state()
       });
-      await telegram.send(message.chat.id, reply, threadOf(message));
+      await sendText(message.chat.id, reply, threadOf(message), "sidecar");
       return;
     }
     if (decision.action === "respond") {
-      await telegram.send(message.chat.id, decision.text, threadOf(message));
+      await sendText(message.chat.id, decision.text, threadOf(message), "sidecar");
       return;
     }
     if (decision.action === "collect") {
-      try {
-        await telegram.react(message.chat.id, message.message_id, COLLECTED_REACTION);
-      } catch (error) {
-        log2(`reacting to a forwarded message failed: ${error.message}`);
-      }
+      await setReaction(message.chat.id, message.message_id, COLLECTED_REACTION, true);
       return;
     }
     if (decision.action === "refuse") {
       log2(`refused a private message from user ${message.from?.id}`);
-      await telegram.send(message.chat.id, REFUSAL, threadOf(message));
+      await sendText(message.chat.id, REFUSAL, threadOf(message), "sidecar");
       return;
     }
     const { chat, from } = message;
@@ -25131,6 +25345,53 @@ async function startSidecar(deps) {
     });
     if (delivered) {
       typing.start(chat.id, threadId);
+      await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
+    }
+  };
+  const isAllowed = (userId) => {
+    const access = store.access(bot.ownerId);
+    return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
+  };
+  const onReaction = async (update) => {
+    const at = update.date * 1e3;
+    if (update.kind === "count") {
+      store.recordReactionCounts(
+        update.chatId,
+        update.messageId,
+        update.counts.map((count) => ({ reaction: reactionText(count.type), count: count.total })),
+        at
+      );
+      return;
+    }
+    const old = update.old.map(reactionText);
+    const now = update.new.map(reactionText);
+    store.recordReaction({
+      chatId: update.chatId,
+      messageId: update.messageId,
+      user: update.user,
+      actor: update.actor,
+      old,
+      new: now,
+      at
+    });
+    if (store.reactionsSubscribed(update.chatId, update.messageId)) {
+      server.notifyAttached({
+        type: "reaction",
+        chatId: update.chatId,
+        messageId: update.messageId,
+        onBotMessage: store.sentByBot(update.chatId, update.messageId),
+        ...update.user !== void 0 && {
+          user: {
+            id: update.user.id,
+            ...update.user.name !== void 0 && { name: update.user.name },
+            ...update.user.username !== void 0 && { username: update.user.username }
+          }
+        },
+        ...update.actor !== void 0 && { actor: update.actor },
+        allowed: update.user !== void 0 && isAllowed(update.user.id),
+        old,
+        new: now
+      });
     }
   };
   const onEnd = (end) => {
@@ -25178,22 +25439,45 @@ async function startSidecar(deps) {
     };
   };
   const polls = new PollManager({
-    telegram,
-    store: store.polls,
-    isAllowed: (userId) => {
-      const access = store.access(bot.ownerId);
-      return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
+    telegram: {
+      // A poll is the session asking in the chat: recorded, and an answer there.
+      sendPoll: async (args) => {
+        const sent = await telegram.sendPoll(args);
+        store.recordSent({
+          chatId: args.chat_id,
+          threadId: args.message_thread_id,
+          messageIds: [sent.messageId],
+          text: `[poll] ${args.question}`,
+          by: sessionBy()
+        });
+        await answered(args.chat_id);
+        return sent;
+      },
+      stopPoll: (chatId, messageId) => telegram.stopPoll(chatId, messageId)
     },
+    store: store.polls,
+    isAllowed,
     notify: (event) => server.notifyAttached(event),
     log: log2
   });
-  const startPolling = () => telegram.startPolling(handle, onEnd, async (update) => {
-    try {
-      await polls.onUpdate(update);
-    } catch (error) {
-      log2(`handling a poll update failed: ${error.message}`);
+  const startPolling = () => telegram.startPolling(
+    handle,
+    onEnd,
+    async (update) => {
+      try {
+        await polls.onUpdate(update);
+      } catch (error) {
+        log2(`handling a poll update failed: ${error.message}`);
+      }
+    },
+    async (update) => {
+      try {
+        await onReaction(update);
+      } catch (error) {
+        log2(`handling a reaction update failed: ${error.message}`);
+      }
     }
-  });
+  );
   const prune = () => {
     const removed = store.pruneBefore(Date.now() - bot.retentionMs);
     if (removed > 0) {
@@ -25227,21 +25511,25 @@ async function startSidecar(deps) {
     const page = store.history({ ...query, limit: MAX_HISTORY_MESSAGES });
     const unread = page.messages.filter((message) => message.unread === true).map((m) => m.id);
     for (const messageId of store.markRead(query.chatId, unread)) {
-      try {
-        await telegram.react(query.chatId, messageId, READ_REACTION);
-      } catch (error) {
-        log2(`marking a forwarded message read failed: ${error.message}`);
-      }
+      await setReaction(query.chatId, messageId, READ_REACTION, true);
     }
     return page;
   };
   const server = new SidecarServer({
     messenger: {
-      // Any answer to a chat ends its "typing…", in every thread.
-      send: async (chatId, text2, threadId) => {
-        typing.stop(chatId);
-        await telegram.send(chatId, text2, threadId);
+      send: async (chatId, text2, threadId, from) => {
+        if (from === "sidecar") {
+          return sendText(chatId, text2, threadId, "sidecar");
+        }
+        const messageIds = await sendText(chatId, text2, threadId, sessionBy());
+        await answered(chatId);
+        return messageIds;
       }
+    },
+    reactions: {
+      react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
+      subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),
+      unsubscribe: (chatId, messageId) => store.unsubscribeReactions(chatId, messageId)
     },
     ownerChatId: bot.ownerId,
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
@@ -25268,8 +25556,17 @@ async function startSidecar(deps) {
     media: {
       download: (request) => downloadMedia(store, telegram, request),
       send: async (request) => {
-        typing.stop(request.chatId);
-        return sendMedia(telegram, request);
+        const messageIds = await sendMedia(telegram, request);
+        const count = request.files.length;
+        store.recordSent({
+          chatId: request.chatId,
+          threadId: request.threadId,
+          messageIds,
+          text: `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`,
+          by: sessionBy()
+        });
+        await answered(request.chatId);
+        return messageIds;
       }
     },
     onCommandsChange: (project) => {
@@ -25482,7 +25779,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path5.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 5;
+var SCHEMA_VERSION = 6;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
   -- arrive as one message each). Never downloaded unless a session asks.
@@ -25500,6 +25797,34 @@ var MEDIA_SCHEMA = `
     emoji          TEXT
   );
 `;
+var REACTIONS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS reactions (
+    id          INTEGER PRIMARY KEY,
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    user_id     INTEGER,            -- absent for anonymous reactions
+    user_name   TEXT,
+    username    TEXT,
+    actor       TEXT,               -- the chat an anonymous reaction was made on behalf of
+    old         TEXT    NOT NULL,   -- JSON list of reactions before the change
+    new         TEXT    NOT NULL,   -- and after
+    at          INTEGER NOT NULL    -- ms since epoch
+  );
+  CREATE INDEX IF NOT EXISTS reactions_by_message ON reactions (chat_id, message_id);
+  CREATE TABLE IF NOT EXISTS reaction_counts (
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    counts      TEXT    NOT NULL,   -- JSON [{reaction, count}]
+    at          INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+  );
+  CREATE TABLE IF NOT EXISTS reaction_subscriptions (
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,   -- 0: every message in the chat
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+  );
+`;
 var SCHEMA = `
   CREATE TABLE IF NOT EXISTS messages (
     id              INTEGER PRIMARY KEY,
@@ -25513,7 +25838,7 @@ var SCHEMA = `
     sender_username TEXT,
     sender_name     TEXT,
     text            TEXT,
-    action          TEXT    NOT NULL,  -- forward | collect | respond | command | refuse | ignore
+    action          TEXT    NOT NULL,  -- forward | collect | respond | command | refuse | ignore | sent
     reason          TEXT,              -- why it was ignored
     thread_id       INTEGER,           -- schema 2: topic or thread, when in one
     forward_from    TEXT,              -- schema 2: who a forwarded message came from
@@ -25564,7 +25889,9 @@ function toHistoryMessage(row) {
     ...row.reply_to !== null && { replyTo: row.reply_to },
     ...row.action === "forward" && { delivered: true },
     ...row.action === "collect" && row.read_at === null && { unread: true },
-    ...row.kind !== null && { media: toDescription(toMediaInfo(row)) }
+    ...row.kind !== null && { media: toDescription(toMediaInfo(row)) },
+    ...row.sent_by !== null && { fromBot: row.sent_by },
+    ...row.bot_reaction !== null && { botReaction: row.bot_reaction }
   };
 }
 var SCOPE_COLUMN = { dm: "dm", group: "grp" };
@@ -25634,6 +25961,14 @@ var MessageStore = class _MessageStore {
         UPDATE messages SET read_at = received_at WHERE action = 'collect';
       `);
     }
+    if (!columns.some((column) => column.name === "sent_by")) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN sent_by TEXT;
+        ALTER TABLE messages ADD COLUMN bot_reaction TEXT;
+        ALTER TABLE messages ADD COLUMN bot_reaction_auto INTEGER;
+      `);
+    }
+    db.exec(REACTIONS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -25684,6 +26019,154 @@ var MessageStore = class _MessageStore {
     ).get(chatId, messageId);
     return row === void 0 || row.kind === null ? void 0 : toMediaInfo(row);
   }
+  /**
+   * Records messages the bot sent (one row per Telegram message), for the
+   * audit trail and history. They are never unread and never instructions.
+   */
+  recordSent(sent, at = Date.now()) {
+    for (const messageId of sent.messageIds) {
+      this.#insert.run(
+        at,
+        at,
+        sent.chatId,
+        "sent",
+        null,
+        messageId,
+        null,
+        null,
+        "Bot",
+        sent.text,
+        "sent",
+        null,
+        sent.threadId ?? null,
+        null,
+        null
+      );
+      this.#db.prepare("UPDATE messages SET sent_by = ? WHERE id = last_insert_rowid()").run(sent.by);
+    }
+  }
+  /**
+   * Records the bot's own reaction on a message (`undefined` when cleared);
+   * `auto` marks one teleclaude set by itself, as opposed to a session's.
+   */
+  setBotReaction(chatId, messageId, emoji, auto) {
+    this.#db.prepare(
+      `UPDATE messages SET bot_reaction = ?, bot_reaction_auto = ?
+         WHERE id = (SELECT max(id) FROM messages WHERE chat_id = ? AND message_id = ?)`
+    ).run(emoji ?? null, auto ? 1 : 0, chatId, messageId);
+  }
+  /** Instructions in a chat still carrying the reaction teleclaude set by itself (not a session's). */
+  autoReacted(chatId, emoji) {
+    const rows = this.#db.prepare(
+      `SELECT message_id FROM messages WHERE chat_id = ? AND action = 'forward'
+         AND bot_reaction = ? AND bot_reaction_auto = 1`
+    ).all(chatId, emoji);
+    return rows.map((row) => row.message_id);
+  }
+  /** Whether the bot sent this message (it is in the store as sent). */
+  sentByBot(chatId, messageId) {
+    return this.#db.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ? AND action = 'sent'").get(chatId, messageId) !== void 0;
+  }
+  /** Records a change of someone's reaction. */
+  recordReaction(change) {
+    this.#db.prepare(
+      `INSERT INTO reactions (chat_id, message_id, user_id, user_name, username, actor, old, new, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      change.chatId,
+      change.messageId,
+      change.user?.id ?? null,
+      change.user?.name ?? null,
+      change.user?.username ?? null,
+      change.actor ?? null,
+      JSON.stringify(change.old),
+      JSON.stringify(change.new),
+      change.at
+    );
+  }
+  /** Records the anonymous reaction totals Telegram reports for a message. */
+  recordReactionCounts(chatId, messageId, counts, at = Date.now()) {
+    this.#db.prepare(
+      `INSERT INTO reaction_counts (chat_id, message_id, counts, at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (chat_id, message_id) DO UPDATE SET counts = excluded.counts, at = excluded.at`
+    ).run(chatId, messageId, JSON.stringify(counts), at);
+  }
+  /**
+   * Current reactions on messages of a chat: each person's latest change,
+   * merged with anonymous totals (the larger count wins).
+   */
+  reactionsOn(chatId, messageIds) {
+    const result = /* @__PURE__ */ new Map();
+    if (messageIds.length === 0) {
+      return result;
+    }
+    const marks = messageIds.map(() => "?").join(", ");
+    const latest = this.#db.prepare(
+      `SELECT r.message_id, r.user_id, r.user_name, r.username, r.actor, r.new FROM reactions r
+         WHERE r.chat_id = ? AND r.message_id IN (${marks})
+           AND r.id = (SELECT max(id) FROM reactions q
+                       WHERE q.chat_id = r.chat_id AND q.message_id = r.message_id
+                         AND coalesce(q.user_id, -1) = coalesce(r.user_id, -1)
+                         AND coalesce(q.actor, '') = coalesce(r.actor, ''))`
+    ).all(chatId, ...messageIds);
+    const tallies = /* @__PURE__ */ new Map();
+    const tally = (messageId) => {
+      let map = tallies.get(messageId);
+      if (map === void 0) {
+        map = /* @__PURE__ */ new Map();
+        tallies.set(messageId, map);
+      }
+      return map;
+    };
+    for (const row of latest) {
+      const who = row.user_name ?? (row.username !== null ? `@${row.username}` : row.actor ?? "someone");
+      for (const reaction of JSON.parse(row.new)) {
+        const entry = tally(row.message_id).get(reaction) ?? { count: 0, by: [] };
+        entry.count++;
+        entry.by.push(who);
+        tally(row.message_id).set(reaction, entry);
+      }
+    }
+    const counts = this.#db.prepare(
+      `SELECT message_id, counts FROM reaction_counts WHERE chat_id = ? AND message_id IN (${marks})`
+    ).all(chatId, ...messageIds);
+    for (const row of counts) {
+      for (const { reaction, count } of JSON.parse(row.counts)) {
+        const entry = tally(row.message_id).get(reaction) ?? { count: 0, by: [] };
+        entry.count = Math.max(entry.count, count);
+        tally(row.message_id).set(reaction, entry);
+      }
+    }
+    for (const [messageId, map] of tallies) {
+      result.set(
+        messageId,
+        [...map].filter(([, entry]) => entry.count > 0).map(([reaction, entry]) => ({
+          reaction,
+          count: entry.count,
+          ...entry.by.length > 0 && { by: entry.by }
+        }))
+      );
+    }
+    return result;
+  }
+  /** Subscribes to reactions on a message, or (no message id) on every message of a chat. */
+  subscribeReactions(chatId, messageId, at = Date.now()) {
+    this.#db.prepare(
+      `INSERT INTO reaction_subscriptions (chat_id, message_id, created_at) VALUES (?, ?, ?)
+         ON CONFLICT DO NOTHING`
+    ).run(chatId, messageId ?? 0, at);
+  }
+  /** Ends a subscription; without a message id, every subscription in the chat. Returns how many. */
+  unsubscribeReactions(chatId, messageId) {
+    const result = messageId === void 0 ? this.#db.prepare("DELETE FROM reaction_subscriptions WHERE chat_id = ?").run(chatId) : this.#db.prepare("DELETE FROM reaction_subscriptions WHERE chat_id = ? AND message_id = ?").run(chatId, messageId);
+    return Number(result.changes);
+  }
+  /** Whether reactions on a message are subscribed to (the message itself, or its whole chat). */
+  reactionsSubscribed(chatId, messageId) {
+    return this.#db.prepare(
+      "SELECT 1 FROM reaction_subscriptions WHERE chat_id = ? AND message_id IN (?, 0) LIMIT 1"
+    ).get(chatId, messageId) !== void 0;
+  }
   /** Unread forwarded messages in a chat (and thread, if given). */
   unreadCount(chatId, threadId) {
     const { scope, params } = scopeOf(chatId, threadId);
@@ -25711,7 +26194,7 @@ var MessageStore = class _MessageStore {
     const row = this.#db.prepare(
       `SELECT max(received_at) AS last,
                 max(CASE WHEN action = 'forward' THEN received_at END) AS instruction
-         FROM messages WHERE ${scope}`
+         FROM messages WHERE ${scope} AND action <> 'sent'`
     ).get(...params);
     return {
       ...row.last !== null && { lastAt: row.last },
@@ -25742,15 +26225,24 @@ var MessageStore = class _MessageStore {
     const limit = Math.min(range.kind === "last" ? range.count : query.limit, query.limit);
     const rows = this.#db.prepare(
       `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
-                action, forward_from, reply_to, read_at, ${MEDIA_COLUMNS}
+                action, forward_from, reply_to, read_at, sent_by, bot_reaction, chat_id,
+                ${MEDIA_COLUMNS}
          FROM messages LEFT JOIN media ON media.message_row = messages.id
          WHERE ${where} ORDER BY id DESC LIMIT ?`
     ).all(...params, limit + 1);
     const truncated = rows.length > limit;
-    return {
-      messages: rows.slice(0, limit).reverse().map(toHistoryMessage),
-      truncated
-    };
+    const messages = rows.slice(0, limit).reverse().map(toHistoryMessage);
+    const reactions = this.reactionsOn(
+      query.chatId,
+      messages.map((message) => message.id)
+    );
+    for (const message of messages) {
+      const summary = reactions.get(message.id);
+      if (summary !== void 0 && summary.length > 0) {
+        message.reactions = summary;
+      }
+    }
+    return { messages, truncated };
   }
   #historyWhere(query) {
     const { scope, params } = scopeOf(query.chatId, query.threadId);
@@ -25901,6 +26393,8 @@ var MessageStore = class _MessageStore {
   pruneBefore(before) {
     const result = this.#db.prepare("DELETE FROM messages WHERE received_at < ?").run(before);
     this.#db.exec("DELETE FROM media WHERE message_row NOT IN (SELECT id FROM messages)");
+    this.#db.prepare("DELETE FROM reactions WHERE at < ?").run(before);
+    this.#db.prepare("DELETE FROM reaction_counts WHERE at < ?").run(before);
     this.polls.pruneClosedBefore(before);
     return Number(result.changes);
   }
@@ -26077,9 +26571,11 @@ var Telegram = class {
     return sent.map((message) => message.message_id);
   }
   async react(chatId, messageId, emoji) {
-    await this.#api.setMessageReaction(chatId, messageId, [
-      { type: "emoji", emoji }
-    ]);
+    await this.#api.setMessageReaction(
+      chatId,
+      messageId,
+      emoji === void 0 ? [] : [{ type: "emoji", emoji }]
+    );
   }
   async sendTyping(chatId, threadId) {
     try {
@@ -26097,22 +26593,25 @@ var Telegram = class {
   }
   async send(chatId, text2, threadId) {
     let thread = threadId;
+    const ids = [];
     for (const part of splitMessage(text2)) {
       try {
-        await this.#api.sendMessage(
+        const sent = await this.#api.sendMessage(
           chatId,
           part,
           thread === void 0 ? {} : { message_thread_id: thread }
         );
+        ids.push(sent.message_id);
       } catch (error) {
         if (thread === void 0 || !isMissingThread(error)) {
           throw error;
         }
         this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
         thread = void 0;
-        await this.#api.sendMessage(chatId, part);
+        ids.push((await this.#api.sendMessage(chatId, part)).message_id);
       }
     }
+    return ids;
   }
   async sendPoll(args) {
     let message;
@@ -26168,7 +26667,7 @@ var Telegram = class {
   get polling() {
     return this.#bot?.isRunning() ?? false;
   }
-  startPolling(onMessage, onEnd, onPoll) {
+  startPolling(onMessage, onEnd, onPoll, onReaction) {
     if (this.#bot !== void 0) {
       throw new Error("already polling");
     }
@@ -26178,9 +26677,55 @@ var Telegram = class {
       bot.on("poll_answer", (ctx) => onPoll({ kind: "answer", answer: ctx.pollAnswer }));
       bot.on("poll", (ctx) => onPoll({ kind: "poll", poll: ctx.poll }));
     }
+    if (onReaction !== void 0) {
+      bot.on("message_reaction", (ctx) => {
+        const update = ctx.messageReaction;
+        const user = update.user;
+        const name = user === void 0 ? void 0 : [user.first_name, user.last_name].filter(Boolean).join(" ");
+        return onReaction({
+          kind: "change",
+          chatId: update.chat.id,
+          messageId: update.message_id,
+          ...user !== void 0 && {
+            user: {
+              id: user.id,
+              ...name && { name },
+              ...user.username !== void 0 && { username: user.username }
+            }
+          },
+          ...update.actor_chat !== void 0 && {
+            actor: update.actor_chat.title ?? `chat ${update.actor_chat.id}`
+          },
+          old: update.old_reaction,
+          new: update.new_reaction,
+          date: update.date
+        });
+      });
+      bot.on("message_reaction_count", (ctx) => {
+        const update = ctx.messageReactionCount;
+        return onReaction({
+          kind: "count",
+          chatId: update.chat.id,
+          messageId: update.message_id,
+          counts: update.reactions.map((count) => ({
+            type: count.type,
+            total: count.total_count
+          })),
+          date: update.date
+        });
+      });
+    }
     bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
     this.#bot = bot;
-    bot.start({ allowed_updates: ["message", "poll", "poll_answer"] }).then(
+    bot.start({
+      allowed_updates: [
+        "message",
+        "poll",
+        "poll_answer",
+        "message_reaction",
+        "message_reaction_count"
+      ]
+    }).then(
       () => ({ kind: "stopped" }),
       (error) => classifyPollingError(error)
     ).then((end) => {

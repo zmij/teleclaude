@@ -8736,7 +8736,9 @@ var { values, positionals } = parseArgs({
     kind: { type: "string" },
     limit: { type: "string" },
     message: { type: "string" },
-    dir: { type: "string" }
+    dir: { type: "string" },
+    emoji: { type: "string" },
+    "notify-reactions": { type: "boolean" }
   }
 });
 var print = (result) => {
@@ -8854,10 +8856,12 @@ async function request(verb, sessionId) {
       if (input === null || typeof input !== "object" || Array.isArray(input)) {
         throw new Error("the poll settings must be a JSON object");
       }
+      const { notify_reactions: notify, ...settings } = input;
       return {
         type: "poll-create",
         sessionId,
-        poll: pollSpecFromTool(input)
+        poll: pollSpecFromTool(settings),
+        ...notify === true && { notifyReactions: true }
       };
     }
     case "poll-close":
@@ -8881,6 +8885,31 @@ async function request(verb, sessionId) {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...chatId !== void 0 && { chatId } };
     }
+    case "react": {
+      const messageId = integer("message", values.message);
+      if (messageId === void 0) {
+        throw new Error("--message is required");
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "react",
+        sessionId,
+        messageId,
+        ...chatId !== void 0 && { chatId },
+        ...values.emoji !== void 0 && values.emoji !== "" && { emoji: values.emoji }
+      };
+    }
+    case "reactions-subscribe":
+    case "reactions-unsubscribe": {
+      const chatId = integer("chat", values.chat);
+      const messageId = integer("message", values.message);
+      return {
+        type: verb,
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        ...messageId !== void 0 && { messageId }
+      };
+    }
     case "send": {
       const text2 = await readStdin();
       const chatId = integer("chat", values.chat);
@@ -8890,12 +8919,13 @@ async function request(verb, sessionId) {
         sessionId,
         text: text2,
         ...chatId !== void 0 && { chatId },
-        ...threadId !== void 0 && { threadId }
+        ...threadId !== void 0 && { threadId },
+        ...values["notify-reactions"] === true && { notifyReactions: true }
       };
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, history-count, contacts, download, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, download, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
       );
   }
 }
