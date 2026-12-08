@@ -2,7 +2,14 @@ import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { HistoryMessage, HistoryRange } from "../shared/protocol.js";
+import type {
+  ContactsKind,
+  ContactsResult,
+  GroupContact,
+  HistoryMessage,
+  HistoryRange,
+  UserContact,
+} from "../shared/protocol.js";
 import { type Access, originName, type Route, senderName, type TgMessage } from "./routing.js";
 
 /**
@@ -296,6 +303,108 @@ export class MessageStore {
       type: row.chat_type,
       ...(row.chat_title !== null && { title: row.chat_title }),
     }));
+  }
+
+  /**
+   * Who the bot knows, from its stored messages and grants: users it received
+   * messages from (or granted access), and groups it received messages in,
+   * most recently active first; at most `limit` of each. No message text.
+   */
+  contacts(ownerId: number, kind: ContactsKind, limit: number): ContactsResult {
+    let truncated = false;
+    let users: UserContact[] = [];
+    let groups: GroupContact[] = [];
+    if (kind !== "groups") {
+      const rows = this.#db
+        .prepare(
+          `SELECT m.sender_id AS id,
+                  (SELECT sender_name FROM messages n
+                   WHERE n.sender_id = m.sender_id AND sender_name IS NOT NULL
+                   ORDER BY n.id DESC LIMIT 1) AS name,
+                  (SELECT sender_username FROM messages n
+                   WHERE n.sender_id = m.sender_id AND sender_username IS NOT NULL
+                   ORDER BY n.id DESC LIMIT 1) AS username,
+                  sum(m.chat_type = 'private') AS private_messages,
+                  max(CASE WHEN m.chat_type = 'private' THEN m.sent_at END) AS private_last,
+                  sum(m.chat_type IN ('group', 'supergroup')) AS group_messages,
+                  max(CASE WHEN m.chat_type IN ('group', 'supergroup') THEN m.sent_at END) AS group_last,
+                  max(m.sent_at) AS last
+           FROM messages m WHERE m.sender_id IS NOT NULL
+           GROUP BY m.sender_id ORDER BY last DESC`,
+        )
+        .all() as {
+        id: number;
+        name: string | null;
+        username: string | null;
+        private_messages: number;
+        private_last: number | null;
+        group_messages: number;
+        group_last: number | null;
+      }[];
+      const grants = new Map(this.grants().map((grant) => [grant.userId, grant]));
+      const seen = new Set<number>();
+      users = rows.map((row) => {
+        seen.add(row.id);
+        const grant = grants.get(row.id);
+        const name = row.name ?? grant?.name;
+        const username = row.username ?? grant?.username;
+        return {
+          id: row.id,
+          ...(name !== undefined && { name }),
+          ...(username !== undefined && { username }),
+          ...(row.id === ownerId && { owner: true as const }),
+          access: { dm: grant?.dm ?? false, group: grant?.group ?? false },
+          privateMessages: row.private_messages,
+          ...(row.private_last !== null && { privateLastAt: row.private_last }),
+          groupMessages: row.group_messages,
+          ...(row.group_last !== null && { groupLastAt: row.group_last }),
+        };
+      });
+      // Users granted access who have not written (yet, or within retention).
+      for (const grant of grants.values()) {
+        if (!seen.has(grant.userId)) {
+          users.push({
+            id: grant.userId,
+            ...(grant.name !== undefined && { name: grant.name }),
+            ...(grant.username !== undefined && { username: grant.username }),
+            ...(grant.userId === ownerId && { owner: true as const }),
+            access: { dm: grant.dm, group: grant.group },
+            privateMessages: 0,
+            groupMessages: 0,
+          });
+        }
+      }
+      truncated ||= users.length > limit;
+      users = users.slice(0, limit);
+    }
+    if (kind !== "users") {
+      const rows = this.#db
+        .prepare(
+          `SELECT m.chat_id AS id, max(m.chat_type) AS type,
+                  (SELECT chat_title FROM messages n
+                   WHERE n.chat_id = m.chat_id AND chat_title IS NOT NULL
+                   ORDER BY n.id DESC LIMIT 1) AS title,
+                  count(*) AS messages, max(m.sent_at) AS last
+           FROM messages m WHERE m.chat_type IN ('group', 'supergroup')
+           GROUP BY m.chat_id ORDER BY last DESC LIMIT ?`,
+        )
+        .all(limit + 1) as {
+        id: number;
+        type: string;
+        title: string | null;
+        messages: number;
+        last: number;
+      }[];
+      truncated ||= rows.length > limit;
+      groups = rows.slice(0, limit).map((row) => ({
+        id: row.id,
+        type: row.type,
+        ...(row.title !== null && { title: row.title }),
+        messages: row.messages,
+        lastAt: row.last,
+      }));
+    }
+    return { users, groups, truncated };
   }
 
   /** Deletes messages received before `before` (ms since epoch); returns how many. */

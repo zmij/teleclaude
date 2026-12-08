@@ -101,7 +101,52 @@ export type Request =
       chatId?: number;
       threadId?: number;
       range: HistoryRange;
-    };
+    }
+  /**
+   * The users the bot has talked to and the groups it has seen, from its
+   * message store and access grants; for the attached session.
+   */
+  | { id: number; type: "contacts"; sessionId: string; kind: ContactsKind; limit: number };
+
+/** Which contacts a request wants. */
+export type ContactsKind = "users" | "groups" | "all";
+
+/** The most users and groups one contacts request returns, each. */
+export const MAX_CONTACTS = 200;
+const DEFAULT_CONTACTS = 50;
+
+/** A user the bot has received messages from, or granted access. */
+export interface UserContact {
+  id: number;
+  name?: string;
+  username?: string;
+  /** The bot's owner. */
+  owner?: true;
+  /** Access granted: private messages, group mentions. */
+  access: { dm: boolean; group: boolean };
+  /** Messages in private chats with the bot, and when the latest was sent (ms since epoch). */
+  privateMessages: number;
+  privateLastAt?: number;
+  /** Messages seen in groups, and the latest. */
+  groupMessages: number;
+  groupLastAt?: number;
+}
+
+/** A group the bot has received messages from. */
+export interface GroupContact {
+  id: number;
+  type: string;
+  title?: string;
+  messages: number;
+  lastAt: number;
+}
+
+export interface ContactsResult {
+  users: UserContact[];
+  groups: GroupContact[];
+  /** More users or groups exist than were returned (the least recently active were left out). */
+  truncated: boolean;
+}
 
 /** Which stored messages a history request wants. Telegram message ids; times in ms since epoch. */
 export type HistoryRange =
@@ -177,7 +222,9 @@ export type ErrorCode =
   /** Telegram could not be asked for the information. */
   | "info-failed"
   /** This sidecar keeps no history. */
-  | "history-failed";
+  | "history-failed"
+  /** This sidecar cannot list contacts. */
+  | "contacts-failed";
 
 export interface StatusResult {
   registered: boolean;
@@ -246,6 +293,7 @@ export type Response =
       status?: StatusResult;
       info?: InfoResult;
       history?: HistoryResult;
+      contacts?: ContactsResult;
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
@@ -324,6 +372,17 @@ export function parseRequest(value: unknown): Request {
         ...(threadId !== undefined && { threadId }),
         range: parseHistoryRange(record.range),
       };
+    }
+    case "contacts": {
+      const kind = record.kind ?? "all";
+      if (kind !== "users" && kind !== "groups" && kind !== "all") {
+        throw new ProtocolError("kind must be users, groups or all");
+      }
+      const limit = optionalInteger(record, "limit") ?? DEFAULT_CONTACTS;
+      if (limit < 1) {
+        throw new ProtocolError("limit must be a positive integer");
+      }
+      return { id, type, sessionId, kind, limit: Math.min(limit, MAX_CONTACTS) };
     }
     case "send": {
       const text = field(record, "text", LIMITS.text);

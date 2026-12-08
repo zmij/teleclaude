@@ -272,6 +272,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
     },
     describe,
+    contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
     history: (query) => store.history({ ...query, limit: MAX_HISTORY_MESSAGES }),
     onCommandsChange: (project) => {
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
