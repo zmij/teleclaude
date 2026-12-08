@@ -1,4 +1,12 @@
 import { type CommandConfig, parseCommandEntries } from "./config.js";
+import {
+  type PollCloseReason,
+  type PollSpec,
+  PollSpecError,
+  type PollState,
+  type PollSummary,
+  parsePollSpec,
+} from "./polls.js";
 /**
  * Messages exchanged between the sidecar and its clients over the IPC socket,
  * one JSON value per line (see `ndjson.ts`).
@@ -63,7 +71,20 @@ export type SessionEvent =
     }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
-  | { type: "polling-resumed" };
+  | { type: "polling-resumed" }
+  /** A vote or a change of vote in a poll that asked for each vote (`notifyVotes`). */
+  | {
+      type: "poll-vote";
+      poll: { id: string; question: string; chatId: number; threadId?: number };
+      voter: SenderRef;
+      /** Whether the voter has access to the bot. */
+      allowed: boolean;
+      /** The options they chose now (texts); empty when they retracted their vote. */
+      options: string[];
+      totalVoters: number;
+    }
+  /** A poll closed, with its final result. */
+  | { type: "poll-closed"; poll: PollState; reason: PollCloseReason };
 
 export type Request =
   | { id: number; type: "register"; sessionId: string; label: string }
@@ -102,6 +123,12 @@ export type Request =
       threadId?: number;
       range: HistoryRange;
     }
+  /** Sends a poll (to the owner's private chat by default); the attached session only. */
+  | { id: number; type: "poll-create"; sessionId: string; poll: PollSpec }
+  | { id: number; type: "poll-close"; sessionId: string; pollId: string }
+  | { id: number; type: "poll-results"; sessionId: string; pollId: string }
+  /** Polls, latest first; only open ones with `open`. */
+  | { id: number; type: "polls"; sessionId: string; open?: boolean }
   /**
    * The users the bot has talked to and the groups it has seen, from its
    * message store and access grants; for the attached session.
@@ -223,6 +250,8 @@ export type ErrorCode =
   | "info-failed"
   /** This sidecar keeps no history. */
   | "history-failed"
+  /** Telegram refused the poll, or there is no such poll. */
+  | "poll-failed"
   /** This sidecar cannot list contacts. */
   | "contacts-failed";
 
@@ -293,6 +322,8 @@ export type Response =
       status?: StatusResult;
       info?: InfoResult;
       history?: HistoryResult;
+      poll?: PollState;
+      polls?: PollSummary[];
       contacts?: ContactsResult;
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
@@ -361,6 +392,17 @@ export function parseRequest(value: unknown): Request {
       const chatId = optionalInteger(record, "chatId");
       return { id, type, sessionId, ...(chatId !== undefined && { chatId }) };
     }
+    case "poll-create":
+      try {
+        return { id, type, sessionId, poll: parsePollSpec(record.poll) };
+      } catch (error) {
+        throw error instanceof PollSpecError ? new ProtocolError(error.message) : error;
+      }
+    case "poll-close":
+    case "poll-results":
+      return { id, type, sessionId, pollId: field(record, "pollId", 64) };
+    case "polls":
+      return { id, type, sessionId, ...(record.open === true && { open: true }) };
     case "history": {
       const chatId = optionalInteger(record, "chatId");
       const threadId = optionalInteger(record, "threadId");

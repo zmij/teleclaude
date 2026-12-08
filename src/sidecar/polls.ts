@@ -1,0 +1,296 @@
+import type {
+  PollCloseReason,
+  PollOptionState,
+  PollSpec,
+  PollState,
+  PollSummary,
+} from "../shared/polls.js";
+import type { SenderRef, SessionEvent } from "../shared/protocol.js";
+import type { PollStore } from "./poll-store.js";
+import { senderName, type TgUser } from "./routing.js";
+import type { TelegramPort } from "./telegram.js";
+import type { PollUpdate, SendPollArgs, TgPoll, TgPollAnswer, TgPollOption } from "./tg-poll.js";
+
+/** setTimeout's longest delay; longer waits are chained. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+export interface PollManagerDeps {
+  telegram: Pick<TelegramPort, "sendPoll" | "stopPoll">;
+  store: PollStore;
+  /** Whether a user has access to the bot (owner or granted). */
+  isAllowed: (userId: number) => boolean;
+  /** Tells the attached session about a vote or a closed poll. */
+  notify: (event: SessionEvent) => void;
+  log: (line: string) => void;
+  now?: () => number;
+}
+
+/**
+ * The sidecar's polls: sends them, records every vote, and closes them when
+ * a close condition is met (time, number of voters) or on request. Timers are
+ * rebuilt from the store when the sidecar starts.
+ */
+export class PollManager {
+  readonly #deps: PollManagerDeps;
+  readonly #timers = new Map<string, NodeJS.Timeout>();
+  /** Polls being closed by the sidecar, so Telegram's own close update is not taken for another. */
+  readonly #closing = new Set<string>();
+
+  constructor(deps: PollManagerDeps) {
+    this.#deps = deps;
+  }
+
+  #now(): number {
+    return this.#deps.now?.() ?? Date.now();
+  }
+
+  async create(spec: PollSpec, chatId: number): Promise<PollState> {
+    const now = this.#now();
+    const closesAt = spec.closeAfterMs === undefined ? undefined : now + spec.closeAfterMs;
+    const args: SendPollArgs = {
+      chat_id: chatId,
+      question: spec.question,
+      options: spec.options.map((text) => ({ text })),
+      is_anonymous: spec.anonymous ?? false,
+      type: spec.type ?? "regular",
+      ...(spec.threadId !== undefined && { message_thread_id: spec.threadId }),
+      ...(spec.multipleAnswers !== undefined && { allows_multiple_answers: spec.multipleAnswers }),
+      ...(spec.revoting !== undefined && { allows_revoting: spec.revoting }),
+      ...(spec.shuffleOptions !== undefined && { shuffle_options: spec.shuffleOptions }),
+      ...(spec.allowAddingOptions !== undefined && {
+        allow_adding_options: spec.allowAddingOptions,
+      }),
+      ...(spec.hideResultsUntilClosed !== undefined && {
+        hide_results_until_closes: spec.hideResultsUntilClosed,
+      }),
+      ...(spec.correctOptions !== undefined && { correct_option_ids: spec.correctOptions }),
+      ...(spec.explanation !== undefined && { explanation: spec.explanation }),
+      ...(spec.description !== undefined &&
+        spec.description !== "" && { description: spec.description }),
+      // Telegram closes it on time too, even while the sidecar is not running.
+      ...(closesAt !== undefined && { close_date: Math.ceil(closesAt / 1000) }),
+      ...(spec.silent !== undefined && { disable_notification: spec.silent }),
+      ...(spec.protectContent !== undefined && { protect_content: spec.protectContent }),
+    };
+    const { messageId, poll } = await this.#deps.telegram.sendPoll(args);
+    this.#deps.store.insert({
+      id: poll.id,
+      chatId,
+      threadId: spec.threadId,
+      messageId,
+      question: poll.question,
+      type: poll.type === "quiz" ? "quiz" : "regular",
+      anonymous: poll.is_anonymous,
+      multipleAnswers: poll.allows_multiple_answers,
+      correctOptions: spec.correctOptions,
+      options: toOptions(poll.options),
+      createdAt: now,
+      closesAt,
+      minAnswers: spec.minAnswers,
+      notifyVotes: spec.notifyVotes ?? false,
+    });
+    if (closesAt !== undefined) {
+      this.#schedule(poll.id, closesAt);
+    }
+    return this.results(poll.id);
+  }
+
+  /** A poll with who voted for what; throws for a poll the bot does not know. */
+  results(id: string): PollState {
+    const poll = this.#deps.store.get(id);
+    if (poll === undefined) {
+      throw new Error(`no poll ${id}`);
+    }
+    return poll;
+  }
+
+  list(openOnly: boolean): PollSummary[] {
+    return this.#deps.store.list(openOnly);
+  }
+
+  /**
+   * Closes a poll (an already closed one is returned as it is) and tells the
+   * session its result.
+   */
+  async close(id: string, reason: PollCloseReason): Promise<PollState> {
+    const poll = this.results(id);
+    if (poll.closedAt !== undefined) {
+      return poll;
+    }
+    this.#closing.add(id);
+    try {
+      try {
+        const final = await this.#deps.telegram.stopPoll(poll.chatId, poll.messageId);
+        this.#deps.store.updateOptions(id, toOptions(final.options), final.total_voter_count);
+      } catch (error) {
+        // Closed on Telegram's side already (its own close_date, or while the
+        // sidecar was away): the stored counts are the result.
+        if (!/already (been )?closed/i.test((error as Error).message)) {
+          throw error;
+        }
+      }
+      this.#finish(id, reason);
+    } finally {
+      this.#closing.delete(id);
+    }
+    return this.results(id);
+  }
+
+  /** Votes and poll state changes from Telegram. */
+  async onUpdate(update: PollUpdate): Promise<void> {
+    if (update.kind === "answer") {
+      await this.#onAnswer(update.answer);
+    } else {
+      await this.#onPoll(update.poll);
+    }
+  }
+
+  /** Rebuilds the timers of open polls; overdue ones close now. */
+  restore(): void {
+    for (const poll of this.#deps.store.list(true, 1000)) {
+      if (poll.closesAt !== undefined) {
+        this.#schedule(poll.id, poll.closesAt);
+      }
+    }
+  }
+
+  stopAll(): void {
+    for (const timer of this.#timers.values()) {
+      clearTimeout(timer);
+    }
+    this.#timers.clear();
+  }
+
+  async #onAnswer(answer: TgPollAnswer): Promise<void> {
+    const poll = this.#deps.store.get(answer.poll_id);
+    if (poll === undefined || poll.closedAt !== undefined) {
+      return;
+    }
+    const voter: SenderRef =
+      answer.user !== undefined
+        ? toSender(answer.user)
+        : {
+            id: answer.voter_chat?.id ?? 0,
+            ...(answer.voter_chat?.title !== undefined && { name: answer.voter_chat.title }),
+          };
+    const allowed = answer.user !== undefined && this.#deps.isAllowed(answer.user.id);
+    this.#deps.store.recordVote(poll.id, voter, allowed, answer.option_ids, this.#now());
+    const voters = this.#deps.store.currentVoters(poll.id);
+    if (poll.notifyVotes) {
+      this.#deps.notify({
+        type: "poll-vote",
+        poll: {
+          id: poll.id,
+          question: poll.question,
+          chatId: poll.chatId,
+          ...(poll.threadId !== undefined && { threadId: poll.threadId }),
+        },
+        voter,
+        allowed,
+        options: answer.option_ids.map(
+          (index) => poll.options[index]?.text ?? `option ${index + 1}`,
+        ),
+        totalVoters: voters,
+      });
+    }
+    if (poll.minAnswers !== undefined && voters >= poll.minAnswers) {
+      await this.#closeQuietly(poll.id, "min-answers");
+    }
+  }
+
+  async #onPoll(update: TgPoll): Promise<void> {
+    const poll = this.#deps.store.get(update.id);
+    if (poll === undefined) {
+      return;
+    }
+    this.#deps.store.updateOptions(poll.id, toOptions(update.options), update.total_voter_count);
+    if (poll.closedAt !== undefined || this.#closing.has(poll.id)) {
+      return;
+    }
+    if (update.is_closed) {
+      const onTime = poll.closesAt !== undefined && this.#now() >= poll.closesAt - 5000;
+      this.#finish(poll.id, onTime ? "timer" : "telegram");
+      return;
+    }
+    // Anonymous polls report no votes, only totals.
+    if (
+      poll.anonymous &&
+      poll.minAnswers !== undefined &&
+      update.total_voter_count >= poll.minAnswers
+    ) {
+      await this.#closeQuietly(poll.id, "min-answers");
+    }
+  }
+
+  /** Marks a poll closed and tells the session, once. */
+  #finish(id: string, reason: PollCloseReason): void {
+    const timer = this.#timers.get(id);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.#timers.delete(id);
+    }
+    if (this.#deps.store.close(id, this.#now(), reason)) {
+      this.#deps.notify({ type: "poll-closed", poll: this.results(id), reason });
+    }
+  }
+
+  async #closeQuietly(id: string, reason: PollCloseReason): Promise<void> {
+    try {
+      await this.close(id, reason);
+    } catch (error) {
+      this.#deps.log(`closing poll ${id} (${reason}) failed: ${(error as Error).message}`);
+    }
+  }
+
+  #schedule(id: string, closesAt: number): void {
+    const previous = this.#timers.get(id);
+    if (previous !== undefined) {
+      clearTimeout(previous);
+    }
+    const delay = Math.max(0, closesAt - this.#now());
+    const timer = setTimeout(
+      () => {
+        this.#timers.delete(id);
+        if (this.#now() < closesAt) {
+          this.#schedule(id, closesAt);
+        } else {
+          void this.#closeQuietly(id, "timer");
+        }
+      },
+      Math.min(delay, MAX_TIMER_MS),
+    );
+    timer.unref();
+    this.#timers.set(id, timer);
+  }
+}
+
+function toOptions(options: TgPollOption[]): PollOptionState[] {
+  return options.map((option, index) => {
+    const user = option.added_by_user;
+    const addedBy: SenderRef | undefined =
+      user !== undefined
+        ? toSender(user)
+        : option.added_by_chat !== undefined
+          ? {
+              id: option.added_by_chat.id,
+              ...(option.added_by_chat.title !== undefined && { name: option.added_by_chat.title }),
+            }
+          : undefined;
+    return {
+      index,
+      text: option.text,
+      ...(option.persistent_id !== undefined && { persistentId: option.persistent_id }),
+      votes: option.voter_count,
+      ...(addedBy !== undefined && { addedBy }),
+    };
+  });
+}
+
+function toSender(user: TgUser): SenderRef {
+  const name = senderName(user);
+  return {
+    id: user.id,
+    ...(name !== undefined && { name }),
+    ...(user.username !== undefined && { username: user.username }),
+  };
+}

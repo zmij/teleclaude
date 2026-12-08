@@ -10,6 +10,7 @@ import type {
   HistoryRange,
   UserContact,
 } from "../shared/protocol.js";
+import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import { type Access, originName, type Route, senderName, type TgMessage } from "./routing.js";
 
 /**
@@ -30,7 +31,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS messages (
@@ -130,12 +131,15 @@ const SCOPE_COLUMN: Record<AccessScope, "dm" | "grp"> = { dm: "dm", group: "grp"
 
 export class MessageStore {
   readonly #db: DatabaseSync;
+  /** Polls the bot sent and their votes. */
+  readonly polls: PollStore;
   readonly #insert;
   readonly #forwardedInChat;
   readonly #grants;
 
   private constructor(db: DatabaseSync) {
     this.#db = db;
+    this.polls = new PollStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -174,6 +178,8 @@ export class MessageStore {
       throw new Error(`${file} was written by a newer teleclaude (schema ${version})`);
     }
     db.exec(SCHEMA);
+    // Schema 3 added the poll tables, which CREATE IF NOT EXISTS sets up.
+    db.exec(POLL_SCHEMA);
     if (version === 1) {
       // Schema 1 lacked the columns history needs; earlier rows keep them empty.
       db.exec(`
@@ -410,6 +416,7 @@ export class MessageStore {
   /** Deletes messages received before `before` (ms since epoch); returns how many. */
   pruneBefore(before: number): number {
     const result = this.#db.prepare("DELETE FROM messages WHERE received_at < ?").run(before);
+    this.polls.pruneClosedBefore(before);
     return Number(result.changes);
   }
 

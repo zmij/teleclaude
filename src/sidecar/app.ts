@@ -5,6 +5,7 @@ import {
   type PollingStopReason,
 } from "../shared/protocol.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
+import { PollManager } from "./polls.js";
 import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./routing.js";
 import { SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
@@ -239,7 +240,25 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     };
   };
 
-  const startPolling = (): void => telegram.startPolling(handle, onEnd);
+  const polls = new PollManager({
+    telegram,
+    store: store.polls,
+    isAllowed: (userId) => {
+      const access = store.access(bot.ownerId);
+      return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
+    },
+    notify: (event) => server.notifyAttached(event),
+    log,
+  });
+
+  const startPolling = (): void =>
+    telegram.startPolling(handle, onEnd, async (update) => {
+      try {
+        await polls.onUpdate(update);
+      } catch (error) {
+        log(`handling a poll update failed: ${(error as Error).message}`);
+      }
+    });
 
   const prune = (): void => {
     const removed = store.pruneBefore(Date.now() - bot.retentionMs);
@@ -272,6 +291,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
     },
     describe,
+    polls: {
+      create: (spec, chatId) => polls.create(spec, chatId),
+      close: (id) => polls.close(id, "session"),
+      results: (id) => polls.results(id),
+      list: (openOnly) => polls.list(openOnly),
+    },
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
     history: (query) => store.history({ ...query, limit: MAX_HISTORY_MESSAGES }),
     onCommandsChange: (project) => {
@@ -286,6 +311,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   await server.listen(deps.socketPath);
   updateMenus();
   await menus;
+  polls.restore();
   startPolling();
 
   return {
@@ -293,6 +319,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     async stop() {
       clearInterval(pruneTimer);
       typing.stopAll();
+      polls.stopAll();
       await menus;
       await telegram.stopPolling();
       await server.close();

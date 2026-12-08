@@ -2,6 +2,7 @@ import { chmod } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import type { CommandConfig } from "../shared/config.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
+import type { PollSpec, PollState, PollSummary } from "../shared/polls.js";
 import {
   type ChatRef,
   type ContactsKind,
@@ -57,6 +58,13 @@ export interface SidecarServerOptions {
   onIdle: () => void;
   /** Diagnostic log; never receives message contents or secrets. */
   log?: (line: string) => void;
+  /** Sends, closes and reports polls. */
+  polls?: {
+    create(spec: PollSpec, chatId: number): Promise<PollState>;
+    close(id: string): Promise<PollState>;
+    results(id: string): PollState;
+    list(openOnly: boolean): PollSummary[];
+  };
   /** Answers history requests from the message store. */
   history?: (query: { chatId: number; threadId?: number; range: HistoryRange }) => {
     messages: HistoryMessage[];
@@ -319,6 +327,48 @@ export class SidecarServer {
           return;
         }
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "poll-create":
+      case "poll-close":
+      case "poll-results":
+      case "polls": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can use polls");
+          return;
+        }
+        const polls = this.#options.polls;
+        if (polls === undefined) {
+          this.#respond(connection, id, "poll-failed", "this sidecar does not run polls");
+          return;
+        }
+        try {
+          if (request.type === "poll-create") {
+            const chatId = request.poll.chatId ?? this.#options.ownerChatId;
+            if (!this.#options.canSendTo(chatId)) {
+              this.#respond(
+                connection,
+                id,
+                "chat-not-allowed",
+                "polls go only to the owner and to chats where an allowed user addressed the bot",
+              );
+              return;
+            }
+            const poll = await polls.create(request.poll, chatId);
+            this.#write(connection, { type: "response", id, ok: true, poll });
+          } else if (request.type === "poll-close") {
+            const poll = await polls.close(request.pollId);
+            this.#write(connection, { type: "response", id, ok: true, poll });
+          } else if (request.type === "poll-results") {
+            const poll = polls.results(request.pollId);
+            this.#write(connection, { type: "response", id, ok: true, poll });
+          } else {
+            const list = polls.list(request.open === true);
+            this.#write(connection, { type: "response", id, ok: true, polls: list });
+          }
+        } catch (error) {
+          this.#respond(connection, id, "poll-failed", error as Error);
+        }
         return;
       }
       case "history": {
