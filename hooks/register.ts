@@ -3,12 +3,13 @@ import type { EngineInterface, Register } from "claude-code";
 /**
  * The teleclaude mod: the Claude Code side of the Telegram bridge.
  *
- * At session start it spawns the bundled bridge (dist/bridge.mjs), which keeps
- * the session registered with its bot's sidecar and streams events as JSON
+ * A session can talk to any bot in the configuration, several at once. For
+ * each bot it connects to, the mod spawns a bridge (dist/bridge.mjs) that keeps
+ * the session registered with that bot's sidecar and streams events as JSON
  * lines. Telegram messages become a toast plus a prompt submitted once the
  * current turn ends. `/teleclaude …` and the `send` tool run the bundled ctl
  * (dist/ctl.mjs) for one request each. Mods have no sockets of their own,
- * hence the two helper processes.
+ * hence the helper processes.
  */
 
 interface Chat {
@@ -44,27 +45,35 @@ interface CtlResult {
   bot?: string;
   running?: boolean;
   status?: { registered: boolean; attached: boolean; attachedLabel?: string; polling?: boolean };
+  bots?: string[];
+  default?: string | null;
+}
+
+/** Per-bot state within this session. */
+interface BotState {
+  bridgeStarted: boolean;
+  ready: boolean;
+  readyWaiters: (() => void)[];
+  attached: boolean;
+  polling: boolean;
 }
 
 const COMMAND = "teleclaude";
 const TOOL = "send";
 const TOOL_NAME = "mcp__teleclaude__send";
 const MAX_BRIDGE_RESTARTS = 5;
+const READY_TIMEOUT_MS = 20_000;
+const USAGE =
+  "Usage: /teleclaude connect|disconnect|status|resume [bot] — or /teleclaude bots to list the bots";
 
-// Module state: a reload starts it over, and the bridge (killed with the old
-// module) comes back unattached, as after any reconnect.
+// Module state: a reload starts it over, and bridges (killed with the old
+// module) come back unattached, as after any reconnect. Bridges start on the
+// first connect to a bot, so a session that never connects starts nothing.
 let root = "";
 let sessionId = "";
 let projectDir = "";
-let bot = "";
-let attached = false;
-let lastChat: { chatId: number; threadId?: number } | undefined;
-// The bridge starts on the first /teleclaude connect, so sessions that never
-// connect never start a sidecar (and never poll Telegram).
-let bridgeStarted = false;
-let ready = false;
-const readyWaiters: (() => void)[] = [];
-const READY_TIMEOUT_MS = 20_000;
+const bots = new Map<string, BotState>();
+let lastChat: { bot: string; chatId: number; threadId?: number } | undefined;
 
 export const register: Register = (on) => {
   on("session.start", async ($, e, next) => {
@@ -79,21 +88,21 @@ export const register: Register = (on) => {
 
     await $.command.register({
       name: COMMAND,
-      description:
-        "Telegram bridge: connect this session, disconnect, show status, or resume polling",
-      argumentHint: "[connect|disconnect|status|resume]",
+      description: "Telegram bridge: connect, disconnect, status, resume [bot], or list the bots",
+      argumentHint: "[connect|disconnect|status|resume|bots] [bot]",
     });
     await $.tool.register({
       name: TOOL,
       description:
-        "Send a text message to Telegram through this session's teleclaude bot. Only works while " +
-        "the session is connected (/teleclaude connect). Without chat_id it replies to the chat " +
-        "(and thread) of the latest Telegram message, or to the bot owner if there is none. Use it " +
-        "to answer messages that arrived from Telegram.",
+        "Send a text message to Telegram through a teleclaude bot this session is connected to " +
+        "(/teleclaude connect). Without chat_id it replies to the chat (and thread) of the latest " +
+        "Telegram message, through the bot it came from; without any message yet, to the owner of " +
+        "the default bot. Use it to answer messages that arrived from Telegram.",
       inputSchema: {
         type: "object",
         properties: {
           text: { type: "string", description: "The message text (plain text)." },
+          bot: { type: "string", description: "Bot to send through; defaults to the latest one." },
           chat_id: {
             type: "integer",
             description: "Telegram chat to send to; defaults to the latest one.",
@@ -107,68 +116,104 @@ export const register: Register = (on) => {
       },
       isDeferred: false,
     });
-
     return started;
   });
 
   on("command.run", { command: COMMAND }, async ($, e) => {
-    const verb = e.args.trim().split(/\s+/)[0] || "status";
+    const [verb = "status", named] = e.args.trim().split(/\s+/).filter(Boolean);
+    if (verb === "bots") {
+      return { text: await describeBots($) };
+    }
+    if (!["connect", "disconnect", "status", "resume"].includes(verb)) {
+      return { text: USAGE };
+    }
+    const bot = named ?? (await defaultBot($));
+    if (bot === undefined) {
+      return {
+        text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
+      };
+    }
     switch (verb) {
       case "connect": {
-        if (!bridgeStarted) {
-          bridgeStarted = true;
-          void superviseBridge($);
+        const state = stateOf(bot);
+        if (!state.bridgeStarted) {
+          state.bridgeStarted = true;
+          void superviseBridge($, bot);
         }
-        if (!(await waitForBridge($))) {
+        if (!(await waitForBridge($, state))) {
           return {
-            text: "teleclaude: the bridge did not come up; check the toast or the sidecar log",
+            text: `teleclaude: the bridge for ${bot} did not come up; check the toast or the sidecar log`,
           };
         }
-        const result = await ctl($, ["attach"]);
+        const result = await ctl($, ["attach"], bot);
         return { text: result.ok ? `Connected to Telegram bot ${result.bot}.` : failure(result) };
       }
       case "disconnect": {
-        const result = await ctl($, ["detach"]);
-        return { text: result.ok ? "Disconnected from Telegram." : failure(result) };
+        const result = await ctl($, ["detach"], bot);
+        return { text: result.ok ? `Disconnected from Telegram bot ${bot}.` : failure(result) };
       }
       case "resume": {
-        const result = await ctl($, ["resume"]);
-        return { text: result.ok ? "Telegram polling resumed." : failure(result) };
+        const result = await ctl($, ["resume"], bot);
+        return { text: result.ok ? `Telegram polling resumed for ${bot}.` : failure(result) };
       }
-      case "status": {
-        const result = await ctl($, ["status"]);
+      default: {
+        const result = await ctl($, ["status"], bot);
         return { text: result.ok ? describeStatus(result) : failure(result) };
       }
-      default:
-        return { text: "Usage: /teleclaude connect | disconnect | status | resume" };
     }
   }).catch((_$, e, next) => (next.called ? next(e) : { text: "teleclaude: the command failed" }));
 
   on("tool.run", { tool: TOOL_NAME }, async ($, e) => {
-    const input = e as unknown as { text?: unknown; chat_id?: unknown; thread_id?: unknown };
+    const input = e as unknown as {
+      text?: unknown;
+      bot?: unknown;
+      chat_id?: unknown;
+      thread_id?: unknown;
+    };
     const text = typeof input.text === "string" ? input.text : "";
     if (text.trim() === "") {
       return { deny: "text must not be empty" };
     }
     const args = ["send"];
+    let bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
     if (typeof input.chat_id === "number") {
       args.push("--chat", String(input.chat_id));
       if (typeof input.thread_id === "number") {
         args.push("--thread", String(input.thread_id));
       }
-    } else if (lastChat !== undefined) {
+    } else if (lastChat !== undefined && (bot === undefined || bot === lastChat.bot)) {
+      bot = lastChat.bot;
       args.push("--chat", String(lastChat.chatId));
       if (lastChat.threadId !== undefined) {
         args.push("--thread", String(lastChat.threadId));
       }
     }
-    const result = await ctl($, args, text);
-    return result.ok ? { result: "Sent to Telegram." } : { deny: failure(result) };
+    bot ??= lastChat?.bot ?? (await defaultBot($));
+    const result = await ctl($, args, bot, text);
+    return result.ok
+      ? { result: `Sent to Telegram via ${result.bot}.` }
+      : { deny: failure(result) };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sending failed" }));
 };
 
-/** Keeps the bridge running for the session's life, restarting it if it crashes. */
-async function superviseBridge($: EngineInterface): Promise<void> {
+function stateOf(bot: string): BotState {
+  let state = bots.get(bot);
+  if (state === undefined) {
+    state = {
+      bridgeStarted: false,
+      ready: false,
+      readyWaiters: [],
+      attached: false,
+      polling: true,
+    };
+    bots.set(bot, state);
+  }
+  return state;
+}
+
+/** Keeps a bot's bridge running for the session's life, restarting it if it crashes. */
+async function superviseBridge($: EngineInterface, bot: string): Promise<void> {
+  const state = stateOf(bot);
   const label = `${projectDir.split("/").filter(Boolean).pop() ?? "session"} (${sessionId.slice(0, 8)})`;
   for (let restarts = 0; restarts <= MAX_BRIDGE_RESTARTS; restarts++) {
     try {
@@ -182,6 +227,8 @@ async function superviseBridge($: EngineInterface): Promise<void> {
           label,
           "--project",
           projectDir,
+          "--bot",
+          bot,
         ],
       });
       let buffer = "";
@@ -194,121 +241,178 @@ async function superviseBridge($: EngineInterface): Promise<void> {
         while (newline !== -1) {
           const line = buffer.slice(0, newline);
           buffer = buffer.slice(newline + 1);
-          handleLine($, line);
+          handleLine($, bot, line);
           newline = buffer.indexOf("\n");
         }
       }
     } catch (error) {
       $.ui.toast(
-        `teleclaude: cannot start the bridge (is Node.js 24 on PATH?): ${(error as Error).message}`,
+        `teleclaude: cannot start the bridge for ${bot} (is Node.js 24 on PATH?): ${(error as Error).message}`,
       );
-      $.ui.status("teleclaude: bridge failed");
+      state.bridgeStarted = false;
+      updateStatus($);
       return;
     }
-    attached = false;
-    ready = false;
-    $.ui.status("teleclaude: bridge stopped");
+    state.attached = false;
+    state.ready = false;
+    updateStatus($);
     await $.clock.sleep(2000 * (restarts + 1));
   }
-  $.ui.toast("teleclaude: the bridge keeps stopping; see the sidecar log");
+  state.bridgeStarted = false;
+  $.ui.toast(`teleclaude: the bridge for ${bot} keeps stopping; see the sidecar log`);
 }
 
-/** Waits until the bridge has registered with the sidecar; false on timeout. */
-async function waitForBridge($: EngineInterface): Promise<boolean> {
-  if (ready) {
+/** Waits until a bot's bridge has registered with its sidecar; false on timeout. */
+async function waitForBridge($: EngineInterface, state: BotState): Promise<boolean> {
+  if (state.ready) {
     return true;
   }
-  const registered = new Promise<boolean>((resolve) => readyWaiters.push(() => resolve(true)));
+  const registered = new Promise<boolean>((resolve) =>
+    state.readyWaiters.push(() => resolve(true)),
+  );
   const timeout = $.clock.sleep(READY_TIMEOUT_MS).then(() => false);
   return Promise.race([registered, timeout]);
 }
 
-function handleLine($: EngineInterface, line: string): void {
+function handleLine($: EngineInterface, bot: string, line: string): void {
   let output: BridgeOutput;
   try {
     output = JSON.parse(line) as BridgeOutput;
   } catch {
     return;
   }
+  const state = stateOf(bot);
   switch (output.type) {
     case "ready":
-      bot = output.bot;
-      ready = true;
-      for (const resolve of readyWaiters.splice(0)) {
+      state.ready = true;
+      for (const resolve of state.readyWaiters.splice(0)) {
         resolve();
       }
-      if (output.reconnect && attached) {
-        $.ui.toast("teleclaude: the sidecar restarted; run /teleclaude connect to attach again");
+      if (output.reconnect && state.attached) {
+        $.ui.toast(
+          `teleclaude: the ${bot} sidecar restarted; run /teleclaude connect ${bot} to attach again`,
+        );
       }
-      attached = false;
-      $.ui.status(`teleclaude: @${bot} (not connected)`);
+      state.attached = false;
+      updateStatus($);
       return;
     case "sidecar-lost":
-      ready = false;
-      $.ui.status("teleclaude: reconnecting to the sidecar…");
+      state.ready = false;
+      updateStatus($);
       return;
     case "error":
-      $.ui.toast(`teleclaude: ${output.message}`);
+      $.ui.toast(`teleclaude (${bot}): ${output.message}`);
       return;
     case "event":
-      handleEvent($, output.event);
+      handleEvent($, bot, output.event);
   }
 }
 
-function handleEvent($: EngineInterface, event: SessionEvent): void {
+function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void {
+  const state = stateOf(bot);
   switch (event.type) {
     case "attached":
-      attached = true;
-      $.ui.status(`teleclaude: @${bot} connected`);
+      state.attached = true;
+      updateStatus($);
       return;
     case "detached":
-      attached = false;
-      $.ui.status(`teleclaude: @${bot} (not connected)`);
+      state.attached = false;
+      updateStatus($);
       $.ui.toast(
         event.reason === "taken-over"
-          ? `teleclaude: ${event.by ?? "another session"} took over the Telegram bot`
-          : "teleclaude: disconnected from Telegram",
+          ? `teleclaude: ${event.by ?? "another session"} took over ${bot}`
+          : `teleclaude: disconnected from ${bot}`,
       );
       return;
     case "polling-stopped":
-      $.ui.status(`teleclaude: @${bot} polling stopped (${event.reason})`);
+      state.polling = false;
+      updateStatus($);
       $.ui.toast(
         event.reason === "conflict"
-          ? "teleclaude: another program is polling this bot; Telegram messages are paused. Run /teleclaude resume to take it back."
-          : `teleclaude: Telegram polling stopped (${event.message ?? event.reason}). Run /teleclaude resume to retry.`,
+          ? `teleclaude: another program is polling ${bot}; its messages are paused. Run /teleclaude resume ${bot} to take it back.`
+          : `teleclaude: polling stopped for ${bot} (${event.message ?? event.reason}). Run /teleclaude resume ${bot} to retry.`,
       );
       return;
     case "polling-resumed":
-      $.ui.status(`teleclaude: @${bot} connected`);
-      $.ui.toast("teleclaude: Telegram polling resumed");
+      state.polling = true;
+      updateStatus($);
+      $.ui.toast(`teleclaude: polling resumed for ${bot}`);
       return;
     case "message": {
       lastChat = {
+        bot,
         chatId: event.chat.id,
         ...(event.chat.threadId !== undefined && { threadId: event.chat.threadId }),
       };
       const who =
         event.from.name ??
         (event.from.username ? `@${event.from.username}` : `user ${event.from.id}`);
-      $.ui.toast(`Telegram · ${who}: ${event.text.slice(0, 80)}`);
-      void $.prompt.submit({ text: formatMessage(event, who) });
+      $.ui.toast(`Telegram · ${bot} · ${who}: ${event.text.slice(0, 80)}`);
+      void $.prompt.submit({ text: formatMessage(bot, event, who) });
     }
   }
 }
 
-function formatMessage(event: Extract<SessionEvent, { type: "message" }>, who: string): string {
+/** One status line entry per bot this session uses. */
+function updateStatus($: EngineInterface): void {
+  const parts = [...bots.entries()]
+    .filter(([, state]) => state.bridgeStarted)
+    .map(([bot, state]) => {
+      if (!state.ready) {
+        return `@${bot} (reconnecting)`;
+      }
+      if (!state.polling) {
+        return `@${bot} (polling stopped)`;
+      }
+      return state.attached ? `@${bot} ✓` : `@${bot} (not connected)`;
+    });
+  $.ui.status(parts.length === 0 ? undefined : `teleclaude: ${parts.join(", ")}`);
+}
+
+function formatMessage(
+  bot: string,
+  event: Extract<SessionEvent, { type: "message" }>,
+  who: string,
+): string {
   const where =
     event.chat.type === "private"
       ? "a private chat"
       : `the group "${event.chat.title ?? event.chat.id}"${event.chat.threadId !== undefined ? " (in a topic)" : ""}`;
-  const ids = `chat_id ${event.chat.id}${event.chat.threadId !== undefined ? `, thread_id ${event.chat.threadId}` : ""}`;
+  const ids = `bot ${bot}, chat_id ${event.chat.id}${event.chat.threadId !== undefined ? `, thread_id ${event.chat.threadId}` : ""}`;
   return (
-    `Telegram message from ${who} in ${where}:\n\n${event.text}\n\n` +
-    `(Reply with the ${TOOL_NAME} tool; it answers this chat by default. ${ids}.)`
+    `Telegram message to @${bot} from ${who} in ${where}:\n\n${event.text}\n\n` +
+    `(Reply with the ${TOOL_NAME} tool; it answers this chat through this bot by default. ${ids}.)`
   );
 }
 
-async function ctl($: EngineInterface, args: string[], stdin?: string): Promise<CtlResult> {
+async function defaultBot($: EngineInterface): Promise<string | undefined> {
+  const result = await ctl($, ["bots"]);
+  return result.ok && result.default ? result.default : undefined;
+}
+
+async function describeBots($: EngineInterface): Promise<string> {
+  const result = await ctl($, ["bots"]);
+  if (!result.ok) {
+    return failure(result);
+  }
+  const lines = (result.bots ?? []).map((bot) => {
+    const marks = [
+      bot === result.default ? "default" : "",
+      stateOf(bot).attached ? "connected" : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    return `• ${bot}${marks ? ` (${marks})` : ""}`;
+  });
+  return ["Configured Telegram bots:", ...lines].join("\n");
+}
+
+async function ctl(
+  $: EngineInterface,
+  args: string[],
+  bot?: string,
+  stdin?: string,
+): Promise<CtlResult> {
   const argv = [
     "node",
     `${root}/dist/ctl.mjs`,
@@ -318,6 +422,9 @@ async function ctl($: EngineInterface, args: string[], stdin?: string): Promise<
     "--project",
     projectDir,
   ];
+  if (bot !== undefined) {
+    argv.push("--bot", bot);
+  }
   try {
     const run = await $.process.run(argv, stdin === undefined ? {} : { stdin });
     const line = String(run.stdout).trim().split("\n").pop() ?? "";
@@ -347,7 +454,7 @@ function describeStatus(result: CtlResult): string {
         ? `Connected session: ${status.attachedLabel}.`
         : "No session is connected.",
     );
-    lines.push("Run /teleclaude connect to connect this session.");
+    lines.push(`Run /teleclaude connect ${result.bot} to connect this session.`);
   }
   return lines.join("\n");
 }

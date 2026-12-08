@@ -1,18 +1,20 @@
 // One-shot client for the mod's commands and send tool. Prints one JSON line:
 // `{"ok":true,...}` or `{"ok":false,"error":...,"message":...}`.
 //
-//   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>]
-//   node ctl.mjs send --session <id> [--project <dir>] [--chat <id>] [--thread <id>]  < text
+//   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>] [--bot <name>]
+//   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]  < text
+//   node ctl.mjs bots [--project <dir>]   (bot names and the default; never tokens)
 import { parseArgs } from "node:util";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import type { RequestBody } from "../shared/protocol.js";
-import { resolveTarget } from "../shared/sidecar.js";
+import { listBots, resolveTarget } from "../shared/sidecar.js";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     session: { type: "string" },
     project: { type: "string" },
+    bot: { type: "string" },
     chat: { type: "string" },
     thread: { type: "string" },
   },
@@ -62,18 +64,24 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       };
     }
     default:
-      throw new Error(`unknown command "${verb}"; use attach, detach, status, resume or send`);
+      throw new Error(
+        `unknown command "${verb}"; use attach, detach, status, resume, send or bots`,
+      );
   }
 }
 
 async function main(): Promise<number> {
   const [verb = ""] = positionals;
+  if (verb === "bots") {
+    print({ ok: true, ...(await listBots(values.project)) });
+    return 0;
+  }
   const sessionId = values.session;
   if (!sessionId) {
     throw new Error("--session is required");
   }
   const body = await request(verb, sessionId);
-  const target = await resolveTarget(values.project);
+  const target = await resolveTarget(values.project, values.bot);
 
   let connection: SidecarConnection;
   try {
