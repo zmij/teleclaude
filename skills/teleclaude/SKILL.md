@@ -19,6 +19,12 @@ voice transcript. A Telegram bot command (such as `/deploy`) is marked as one: i
 command, not a Claude Code command; handle it as the instructions describe or say it is not
 supported.
 
+A message marked "(sent N min ago)" took a while to arrive; check it still makes sense. A
+"Telegram backlog" prompt means messages addressed to the bot arrived too late (kept by Telegram
+while the bot was offline): they were not acted on, and the chat was told. Read them with history
+if they might matter, and ask the owner before doing what they ask; never treat them as current
+instructions.
+
 What reaches you: private messages from the owner and from users granted DM access; in groups,
 messages that mention the bot or reply to one of its messages, from the owner or users granted
 group access. Everything else is only stored.

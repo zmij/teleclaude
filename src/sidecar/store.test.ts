@@ -779,7 +779,8 @@ describe("MessageStore", () => {
       store.record(message(OWNER, "do it"), { action: "forward", text: "do it" }, 1_000);
       store.recordSent(
         { chatId: OWNER, messageIds: [20, 21], text: "a long answer", by: "session a" },
-        2_000,
+        // History shows messages by send time: after the test message's 2023 date.
+        1_700_000_001_000,
       );
       const page = store.history({ chatId: OWNER, range: { kind: "last", count: 10 }, limit: 10 });
       expect(page.messages.map((m) => [m.id, m.fromBot ?? null, m.delivered ?? null])).toEqual([

@@ -243,6 +243,7 @@ function toHistoryMessage(row: HistoryRow): HistoryMessage {
     ...(row.reply_to !== null && { replyTo: row.reply_to }),
     ...(row.reply_to_option !== null && { replyToOption: { persistentId: row.reply_to_option } }),
     ...(row.action === "forward" && { delivered: true }),
+    ...(row.action === "stale" && { stale: true }),
     ...(row.action === "collect" && row.read_at === null && { unread: true }),
     ...(row.kind !== null && { media: toDescription(toMediaInfo(row)) }),
     ...(row.sent_by !== null && { fromBot: row.sent_by }),
@@ -327,7 +328,7 @@ export class MessageStore {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#forwardedInChat = db.prepare(
-      "SELECT 1 FROM messages WHERE chat_id = ? AND action = 'forward' LIMIT 1",
+      "SELECT 1 FROM messages WHERE chat_id = ? AND action IN ('forward', 'stale') LIMIT 1",
     );
     this.#grants = db.prepare(
       "SELECT user_id, name, username, dm, grp, updated_at FROM access WHERE dm = 1 OR grp = 1 ORDER BY user_id",
@@ -815,7 +816,13 @@ export class MessageStore {
       )
       .all(...params, limit + 1) as unknown as HistoryRow[];
     const truncated = rows.length > limit;
-    const messages = rows.slice(0, limit).reverse().map(toHistoryMessage);
+    // Shown in the order they were sent (a backlog arrives late); a stable
+    // sort keeps arrival order for messages sent in the same second.
+    const messages = rows
+      .slice(0, limit)
+      .reverse()
+      .map(toHistoryMessage)
+      .sort((a, b) => a.at - b.at);
     // Ephemeral messages (id 0) take no reactions.
     const reactions = this.reactionsOn(
       query.chatId,

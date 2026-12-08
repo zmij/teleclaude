@@ -89,6 +89,8 @@ export interface IncomingMessage {
   ephemeral?: { id: number };
   /** The bot's ephemeral message it replies to. */
   replyToEphemeral?: number;
+  /** Seconds since it was sent, when it took over a minute to arrive. */
+  age?: number;
 }
 
 export interface SidecarServerOptions {

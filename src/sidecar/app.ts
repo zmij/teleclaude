@@ -20,11 +20,12 @@ import {
   BOT_COMMANDS,
   isEphemeral,
   REFUSAL,
+  type Route,
   route,
   senderName,
   type TgMessage,
 } from "./routing.js";
-import { type HistoryLookup, SidecarServer } from "./server.js";
+import { type HistoryLookup, NO_SESSION_REPLY, SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
 import {
   EPHEMERAL_REPLY_WINDOW_MS,
@@ -147,6 +148,17 @@ export const ADMIN_STATUS_TTL_MS = 60_000;
 /** Margin under Telegram's 15 s window for replying to an ephemeral message. */
 const EPHEMERAL_REPLY_MARGIN_MS = 2_000;
 
+/** How long a backlog of late messages in a chat must be quiet before it is summarised. */
+export const STALE_SETTLE_MS = 2_000;
+
+/** Messages arriving later than this are delivered with their age. */
+export const LATE_DELIVERY_MS = 60_000;
+
+/** What a chat is told when messages arrived too late to act on. */
+export function staleNotice(count: number): string {
+  return `I was offline; ${count} earlier message${count === 1 ? " is" : "s are"} kept for the session, but not acted on automatically.`;
+}
+
 /** How often the sidecar deletes messages past their retention. */
 export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -167,6 +179,8 @@ export interface SidecarDeps {
   transcriptionInstall?: InstallDeps;
   /** How long after-instruction history waits for forwards (tests shorten it). */
   forwardBurst?: Partial<ForwardBurst>;
+  /** How long a backlog must be quiet before it is summarised (tests shorten it). */
+  staleSettleMs?: number;
   /** Runs the transcriber, and the command it runs (tests fake both). */
   transcribeRun?: CommandRunner;
   transcribeCommand?: readonly string[];
@@ -501,6 +515,116 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
   };
 
+  /** Answers what the sidecar handles itself: its commands, configured responses, refusals. */
+  const answerBySidecar = async (
+    message: TgMessage,
+    decision: Extract<Route, { action: "command" | "respond" | "refuse" }>,
+  ): Promise<void> => {
+    if (decision.action === "refuse") {
+      log(`refused a private message from user ${message.from?.id}`);
+      await sendText(message.chat.id, REFUSAL, threadOf(message), "sidecar");
+      return;
+    }
+    if (decision.action === "respond") {
+      await answerIn(message, decision.text);
+      return;
+    }
+    const recent =
+      recentForward !== undefined && Date.now() - recentForward.at <= RECENT_FORWARD_MS
+        ? recentForward.message
+        : undefined;
+    const reply = await answerCommand(decision.command, decision.args, message, {
+      ownerId: bot.ownerId,
+      store,
+      attachedLabel: server.attachedLabel,
+      delegation: server.attachedDelegation,
+      recentForward: recent,
+      describe,
+      transcription: await transcription.state(),
+    });
+    await answerIn(message, reply);
+  };
+
+  /**
+   * Late messages held per chat until the backlog is quiet: the ones that
+   * would have reached the session, and the newest of each thing the
+   * sidecar answers itself (so a backlog of /status does not flood the chat).
+   */
+  interface Backlog {
+    forwards: TgMessage[];
+    answers: Map<string, { message: TgMessage; decision: Parameters<typeof answerBySidecar>[1] }>;
+    timer?: NodeJS.Timeout;
+  }
+  const backlogs = new Map<number, Backlog>();
+  const settleMs = deps.staleSettleMs ?? STALE_SETTLE_MS;
+
+  const holdStale = (message: TgMessage, decision: Route): void => {
+    const chatId = message.chat.id;
+    let backlog = backlogs.get(chatId);
+    if (backlog === undefined) {
+      backlog = { forwards: [], answers: new Map() };
+      backlogs.set(chatId, backlog);
+    }
+    if (decision.action === "forward") {
+      backlog.forwards.push(message);
+    } else if (
+      decision.action === "command" ||
+      decision.action === "respond" ||
+      decision.action === "refuse"
+    ) {
+      const key =
+        decision.action === "command"
+          ? `command:${decision.command}`
+          : decision.action === "respond"
+            ? `respond:${decision.text}`
+            : "refuse";
+      backlog.answers.set(key, { message, decision });
+    }
+    clearTimeout(backlog.timer);
+    backlog.timer = setTimeout(() => {
+      backlogs.delete(chatId);
+      flushStale(backlog).catch((error: unknown) =>
+        log(`summarising a backlog in chat ${chatId} failed: ${(error as Error).message}`),
+      );
+    }, settleMs);
+    backlog.timer.unref();
+  };
+
+  /** One summary to the session and one notice to the chat, instead of acting on each message. */
+  const flushStale = async (backlog: Backlog): Promise<void> => {
+    for (const { message, decision } of backlog.answers.values()) {
+      await answerBySidecar(message, decision);
+    }
+    const { forwards } = backlog;
+    const last = forwards.at(-1);
+    if (last === undefined) {
+      return;
+    }
+    const chatId = last.chat.id;
+    const threadId = threadOf(last);
+    log(`${forwards.length} late message(s) in chat ${chatId} kept, not delivered`);
+    if (server.attachedLabel === undefined) {
+      await sendText(chatId, NO_SESSION_REPLY, threadId, "sidecar");
+      return;
+    }
+    const times = forwards.map((message) => message.date * 1000);
+    const { chat } = last;
+    server.notifyAttached({
+      type: "backlog",
+      chat: {
+        id: chat.id,
+        type: chat.type === "channel" ? "supergroup" : chat.type,
+        ...(chat.title !== undefined && { title: chat.title }),
+        ...(threadId !== undefined && { threadId }),
+      },
+      count: forwards.length,
+      oldest: Math.min(...times),
+      newest: Math.max(...times),
+      ids: forwards.filter((message) => !isEphemeral(message)).map((m) => m.message_id),
+    });
+    await sendText(chatId, staleNotice(forwards.length), threadId, "sidecar");
+  };
+
   const handle = async (message: TgMessage): Promise<void> => {
     if (
       message.forward_origin !== undefined &&
@@ -510,7 +634,22 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       recentForward = { message, at: Date.now() };
     }
     const decision = route(message, identity, store.access(bot.ownerId), commands());
-    store.record(message, decision);
+    // A message older than stale-after is a backlog Telegram kept while the
+    // bot was offline: stored, but not acted on as if it were new.
+    const lateBy = Date.now() - message.date * 1000;
+    const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
+    const recorded: Route = stale && decision.action === "forward" ? { action: "stale" } : decision;
+    store.record(message, recorded);
+    if (
+      stale &&
+      (decision.action === "forward" ||
+        decision.action === "command" ||
+        decision.action === "respond" ||
+        decision.action === "refuse")
+    ) {
+      holdStale(message, decision);
+      return;
+    }
     if (decision.action === "ignore" && message.chat.type !== "private") {
       // Entity types only, never text: enough to see why a mention was not recognised.
       const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
@@ -518,25 +657,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         `ignored a ${message.chat.type} message (${decision.reason}); entities: [${entities.join(", ")}]`,
       );
     }
-    if (decision.action === "command") {
-      const recent =
-        recentForward !== undefined && Date.now() - recentForward.at <= RECENT_FORWARD_MS
-          ? recentForward.message
-          : undefined;
-      const reply = await answerCommand(decision.command, decision.args, message, {
-        ownerId: bot.ownerId,
-        store,
-        attachedLabel: server.attachedLabel,
-        delegation: server.attachedDelegation,
-        recentForward: recent,
-        describe,
-        transcription: await transcription.state(),
-      });
-      await answerIn(message, reply);
-      return;
-    }
-    if (decision.action === "respond") {
-      await answerIn(message, decision.text);
+    if (decision.action === "command" || decision.action === "respond") {
+      await answerBySidecar(message, decision);
       return;
     }
     if (decision.action === "collect") {
@@ -545,8 +667,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return;
     }
     if (decision.action === "refuse") {
-      log(`refused a private message from user ${message.from?.id}`);
-      await sendText(message.chat.id, REFUSAL, threadOf(message), "sidecar");
+      await answerBySidecar(message, decision);
       return;
     }
     const { chat, from } = message;
@@ -600,6 +721,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       ...(media !== undefined && {
         media: ephemeral === undefined ? describeDelivered(media) : toDescription(media),
       }),
+      ...(lateBy > LATE_DELIVERY_MS && { age: Math.round(lateBy / 1000) }),
     });
     if (delivered && ephemeral === undefined) {
       typing.start(chat.id, threadId);
@@ -936,6 +1058,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     transcription,
     async stop() {
       clearInterval(pruneTimer);
+      for (const backlog of backlogs.values()) {
+        clearTimeout(backlog.timer);
+      }
+      backlogs.clear();
       typing.stopAll();
       recording.stopAll();
       polls.stopAll();

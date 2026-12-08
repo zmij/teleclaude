@@ -14,6 +14,7 @@ import { parse } from "yaml";
  *     owner-id: 123456789   # numeric Telegram user ID of the only accepted sender
  * default-bot: my_bot       # optional; needed only with several bots
  * retention: 1w             # optional; how long messages are kept (also per bot)
+ * stale-after: 10m          # optional; older messages are kept, not acted on (also per bot)
  *
  * A bot may also set defaults for delegating its messages (see `DelegateConfig`):
  *     delegate:
@@ -33,6 +34,9 @@ export const BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** How old an arriving message may be before it counts as backlog, when the config sets none. */
+export const DEFAULT_STALE_AFTER_MS = 10 * 60 * 1000;
 
 /** Message retention when the config sets none. */
 export const DEFAULT_RETENTION_MS = 7 * DAY_MS;
@@ -103,6 +107,11 @@ export interface BotConfig {
   ownerId: number;
   /** How long received messages are kept, in milliseconds. */
   retentionMs: number;
+  /**
+   * Messages older than this when they arrive (a backlog Telegram kept while
+   * the bot was offline) are stored but not acted on; 0 turns that off.
+   */
+  staleAfterMs: number;
   /** Defaults for delegating the bot's messages, if configured. */
   delegate?: DelegateConfig;
   /** Telegram commands for the bot's menu, by name (without the slash). */
@@ -244,9 +253,13 @@ export function parseConfig(text: string, source = "config"): Config {
   const root = expectMap(raw, source);
   rejectUnknownKeys(
     root,
-    ["telegram", "default-bot", "projects", "retention", "transcribe"],
+    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe"],
     source,
   );
+  const defaultStaleAfterMs =
+    root["stale-after"] === undefined
+      ? DEFAULT_STALE_AFTER_MS
+      : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
   const defaultTranscribe =
     root.transcribe === undefined
       ? undefined
@@ -266,7 +279,7 @@ export function parseConfig(text: string, source = "config"): Config {
     const bot = expectMap(value, where);
     rejectUnknownKeys(
       bot,
-      ["api-key", "owner-id", "retention", "delegate", "commands", "transcribe"],
+      ["api-key", "owner-id", "retention", "stale-after", "delegate", "commands", "transcribe"],
       where,
     );
     const token = bot["api-key"];
@@ -296,6 +309,10 @@ export function parseConfig(text: string, source = "config"): Config {
       token: new Secret(token.trim()),
       ownerId,
       retentionMs,
+      staleAfterMs:
+        bot["stale-after"] === undefined
+          ? defaultStaleAfterMs
+          : parseStaleAfter(bot["stale-after"], `${where}: stale-after`),
       ...(delegate !== undefined && { delegate }),
       commands,
       ...(transcribe !== undefined && { transcribe }),
@@ -474,6 +491,14 @@ export function parseShortDuration(value: unknown, where: string): number {
     throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
   }
   return amount * unit;
+}
+
+/** `stale-after`: a short duration, or `0` / `off` to act on every message however old. */
+function parseStaleAfter(value: unknown, where: string): number {
+  if (value === 0 || value === "0" || value === false || value === "off") {
+    return 0;
+  }
+  return parseShortDuration(value, where);
 }
 
 const MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
