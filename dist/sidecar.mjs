@@ -22907,6 +22907,7 @@ function text(value, name, min, max) {
   }
   return trimmed;
 }
+var POLL_COMMENT_CHARS = 300;
 
 // src/shared/reactions.ts
 var REACTION_EMOJI = [
@@ -24005,6 +24006,14 @@ var PollManager = class {
     if (poll === void 0) {
       throw new Error(`no poll ${id}`);
     }
+    return this.#withComments(this.#tallied(poll));
+  }
+  /**
+   * Telegram sends no counts while a poll is open: a non-anonymous open poll
+   * is tallied from the stored votes. Anonymous polls report totals only, and
+   * a closed poll has Telegram's final counts.
+   */
+  #tallied(poll) {
     if (poll.anonymous || poll.closedAt !== void 0) {
       return poll;
     }
@@ -24022,6 +24031,32 @@ var PollManager = class {
       ...poll,
       totalVoters: voters,
       options: poll.options.map((option) => ({ ...option, votes: counts.get(option.index) ?? 0 }))
+    };
+  }
+  /** Adds the messages replying to each option, cut to a readable length. */
+  #withComments(poll) {
+    const replies = this.#deps.optionReplies?.(poll.chatId, poll.messageId) ?? [];
+    if (replies.length === 0) {
+      return poll;
+    }
+    return {
+      ...poll,
+      options: poll.options.map((option) => {
+        const comments = replies.filter(
+          (reply) => option.persistentId !== void 0 && reply.persistentId === option.persistentId
+        ).map((reply) => {
+          const cut = reply.text.length > POLL_COMMENT_CHARS;
+          return {
+            messageId: reply.messageId,
+            from: reply.from,
+            at: reply.at,
+            text: cut ? `${reply.text.slice(0, POLL_COMMENT_CHARS)}\u2026` : reply.text,
+            ...cut && { truncated: true },
+            allowed: this.#deps.isAllowed(reply.from.id)
+          };
+        });
+        return comments.length === 0 ? option : { ...option, comments };
+      })
     };
   }
   list(openOnly) {
@@ -25726,6 +25761,7 @@ async function startSidecar(deps) {
     const threadId = threadOf(message);
     const unread = store.unreadCount(chat.id, threadId);
     const replyTo = message.reply_to_message?.message_id;
+    const replyToOption = replyTo !== void 0 && message.reply_to_poll_option_id !== void 0 ? store.optionReply(chat.id, replyTo, message.reply_to_poll_option_id) : void 0;
     const received = mediaOf(message);
     const media = received === void 0 ? void 0 : await autoTranscribe(chat.id, message.message_id, threadId, received);
     const delivered = await server.deliverMessage({
@@ -25744,6 +25780,7 @@ async function startSidecar(deps) {
       ...decision.command !== void 0 && { command: decision.command },
       ...unread > 0 && { unread },
       ...replyTo !== void 0 && { replyTo },
+      ...replyToOption !== void 0 && { replyToOption },
       messageId: message.message_id,
       ...media !== void 0 && { media: describeDelivered(media) }
     });
@@ -25845,6 +25882,7 @@ async function startSidecar(deps) {
     };
   };
   const polls = new PollManager({
+    optionReplies: (chatId, messageId) => store.optionReplies(chatId, messageId),
     telegram: {
       // A poll is the session asking in the chat: recorded, and an answer there.
       sendPoll: async (args) => {
@@ -26082,6 +26120,11 @@ var PollStore = class {
     }
     return { ...toSummary(row), voters: this.voters(id) };
   }
+  /** The poll the bot sent as message `messageId` in a chat, without voters. */
+  byMessage(chatId, messageId) {
+    const row = this.#db.prepare("SELECT * FROM polls WHERE chat_id = ? AND message_id = ?").get(chatId, messageId);
+    return row === void 0 ? void 0 : toSummary(row);
+  }
   /** Polls, latest first (at most `limit`); only open ones with `openOnly`. */
   list(openOnly = false, limit = 50) {
     const rows = this.#db.prepare(
@@ -26187,7 +26230,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path6.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 8;
+var SCHEMA_VERSION = 9;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
   -- arrive as one message each). Never downloaded unless a session asks.
@@ -26308,6 +26351,7 @@ function toHistoryMessage(row) {
     ...row.text !== null && { text: row.text },
     ...row.forward_from !== null && { forwardedFrom: row.forward_from },
     ...row.reply_to !== null && { replyTo: row.reply_to },
+    ...row.reply_to_option !== null && { replyToOption: { persistentId: row.reply_to_option } },
     ...row.action === "forward" && { delivered: true },
     ...row.action === "collect" && row.read_at === null && { unread: true },
     ...row.kind !== null && { media: toDescription(toMediaInfo(row)) },
@@ -26330,8 +26374,8 @@ var MessageStore = class _MessageStore {
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
-                            thread_id, forward_from, reply_to)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            thread_id, forward_from, reply_to, reply_to_option)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.#insertMedia = db.prepare(
       `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
@@ -26399,6 +26443,10 @@ var MessageStore = class _MessageStore {
         ALTER TABLE media ADD COLUMN transcribed_at INTEGER;
       `);
     }
+    const messageColumns = db.prepare("PRAGMA table_info(messages)").all();
+    if (!messageColumns.some((column) => column.name === "reply_to_option")) {
+      db.exec("ALTER TABLE messages ADD COLUMN reply_to_option TEXT");
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -26420,7 +26468,8 @@ var MessageStore = class _MessageStore {
       route2.action === "ignore" ? route2.reason : null,
       message.is_topic_message ? message.message_thread_id ?? null : null,
       message.forward_origin !== void 0 ? originName(message.forward_origin) : null,
-      message.reply_to_message?.message_id ?? null
+      message.reply_to_message?.message_id ?? null,
+      message.reply_to_message !== void 0 ? message.reply_to_poll_option_id ?? null : null
     );
     const row = Number(result.lastInsertRowid);
     const media = mediaOf(message);
@@ -26679,7 +26728,8 @@ var MessageStore = class _MessageStore {
     const limit = Math.min(range.kind === "last" ? range.count : query.limit, query.limit);
     const rows = this.#db.prepare(
       `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
-                action, forward_from, reply_to, read_at, sent_by, bot_reaction, chat_id,
+                action, forward_from, reply_to, reply_to_option, read_at, sent_by, bot_reaction,
+                chat_id,
                 ${MEDIA_COLUMNS}
          FROM messages LEFT JOIN media ON media.message_row = messages.id
          WHERE ${where} ORDER BY id DESC LIMIT ?`
@@ -26702,8 +26752,54 @@ var MessageStore = class _MessageStore {
       if (message.botReaction !== void 0) {
         message.botReaction = describe2(message.botReaction);
       }
+      if (message.replyToOption !== void 0 && message.replyTo !== void 0) {
+        message.replyToOption = this.optionReply(
+          query.chatId,
+          message.replyTo,
+          message.replyToOption.persistentId
+        );
+      }
     }
     return { messages, truncated };
+  }
+  /**
+   * What a reply to a poll option refers to: the poll sent as message
+   * `pollMessageId` in the chat, and its option with that persistent id.
+   * Only the persistent id when the bot does not know the poll or option.
+   */
+  optionReply(chatId, pollMessageId, persistentId) {
+    const poll = this.polls.byMessage(chatId, pollMessageId);
+    const option = poll?.options.find((candidate) => candidate.persistentId === persistentId);
+    if (poll === void 0 || option === void 0) {
+      return { persistentId };
+    }
+    return {
+      persistentId,
+      pollId: poll.id,
+      index: option.index,
+      text: option.text,
+      question: poll.question
+    };
+  }
+  /** Messages replying to options of the poll sent as `pollMessageId`, oldest first. */
+  optionReplies(chatId, pollMessageId) {
+    const rows = this.#db.prepare(
+      `SELECT reply_to_option, message_id, sender_id, sender_name, sender_username, sent_at, text
+         FROM messages
+         WHERE chat_id = ? AND reply_to = ? AND reply_to_option IS NOT NULL AND action != 'sent'
+         ORDER BY id`
+    ).all(chatId, pollMessageId);
+    return rows.map((row) => ({
+      persistentId: row.reply_to_option,
+      messageId: row.message_id,
+      from: {
+        id: row.sender_id ?? 0,
+        ...row.sender_name !== null && { name: row.sender_name },
+        ...row.sender_username !== null && { username: row.sender_username }
+      },
+      at: row.sent_at,
+      text: row.text ?? ""
+    }));
   }
   /** What Telegram said these custom emoji are, for the ids looked up before. */
   customEmoji(ids) {
