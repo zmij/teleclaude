@@ -1,0 +1,58 @@
+name: Release plugin
+
+# Publishes the installable plugin (manifest, mod, bundled helpers, docs) to the
+# `release` branch on every push to master. The marketplace entry in
+# .claude-plugin/marketplace.json installs from that branch, so users get a
+# built plugin without needing Node tooling to build it.
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      # SHA-256 repository: actions/checkout cannot fetch it (see ci.yml).
+      - name: Checkout
+        env:
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$REPO"
+          git fetch --quiet --depth=1 origin "$SHA"
+          git checkout --quiet --detach FETCH_HEAD
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm build
+      - name: Assemble the plugin
+        run: node scripts/assemble-release.mjs "$RUNNER_TEMP/plugin" "0.1.${{ github.run_number }}" "${{ github.sha }}"
+      - name: Publish to the release branch
+        env:
+          TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          VERSION: 0.1.${{ github.run_number }}
+        working-directory: ${{ runner.temp }}/plugin
+        run: |
+          git init --quiet --object-format=sha256 --initial-branch=release .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          git commit --quiet --message "teleclaude plugin ${VERSION} (from ${SHA})"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" push --force --quiet "https://github.com/${REPO}.git" HEAD:release
