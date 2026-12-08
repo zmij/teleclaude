@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import { type Access, mentionsBot, route, senderName, type TgMessage } from "./routing.js";
+
+const bot = { id: 900, username: "Test_Bot" };
+const OWNER = 1;
+const FRIEND = 2;
+const STRANGER = 3;
+const access: Access = { ownerId: OWNER, groupUsers: [FRIEND] };
+
+function dm(from: number, text?: string): TgMessage {
+  return {
+    message_id: 1,
+    date: 1_700_000_000,
+    chat: { id: from, type: "private" },
+    from: { id: from, first_name: "U" },
+    ...(text !== undefined && { text }),
+  };
+}
+
+function group(from: number, text: string, entities: TgMessage["entities"] = []): TgMessage {
+  return {
+    message_id: 2,
+    date: 1_700_000_000,
+    chat: { id: -100123, type: "supergroup", title: "Team" },
+    from: { id: from, first_name: "U" },
+    text,
+    entities,
+  };
+}
+
+/** A group message mentioning @Test_Bot at the start. */
+function mention(from: number, rest = " please look"): TgMessage {
+  return group(from, `@test_bot${rest}`, [{ type: "mention", offset: 0, length: 9 }]);
+}
+
+describe("route: private chats", () => {
+  it("forwards the owner's text", () => {
+    expect(route(dm(OWNER, "hi"), bot, access)).toEqual({ action: "forward", text: "hi" });
+  });
+
+  it("refuses anyone else, group users included", () => {
+    expect(route(dm(STRANGER, "hi"), bot, access)).toEqual({ action: "refuse" });
+    expect(route(dm(FRIEND, "hi"), bot, access)).toEqual({ action: "refuse" });
+    expect(route(dm(STRANGER), bot, access)).toEqual({ action: "refuse" });
+  });
+
+  it("does not forward the owner's messages without text", () => {
+    expect(route(dm(OWNER), bot, access)).toEqual({ action: "ignore", reason: "no-text" });
+  });
+
+  it("forwards a captioned media message's caption", () => {
+    const message = { ...dm(OWNER), caption: "look at this" };
+    expect(route(message, bot, access)).toEqual({ action: "forward", text: "look at this" });
+  });
+});
+
+describe("route: groups", () => {
+  it("forwards mentions from the owner and from group users", () => {
+    expect(route(mention(OWNER), bot, access)).toEqual({
+      action: "forward",
+      text: "@test_bot please look",
+    });
+    expect(route(mention(FRIEND), bot, access).action).toBe("forward");
+  });
+
+  it("ignores mentions from users not allowed in groups", () => {
+    expect(route(mention(STRANGER), bot, access)).toEqual({
+      action: "ignore",
+      reason: "not-allowed",
+    });
+  });
+
+  it("ignores messages that do not address the bot, even from the owner", () => {
+    expect(route(group(OWNER, "just chatting"), bot, access)).toEqual({
+      action: "ignore",
+      reason: "not-addressed",
+    });
+  });
+
+  it("ignores mentions of other bots and users", () => {
+    const other = group(OWNER, "@test_bot2 hi", [{ type: "mention", offset: 0, length: 10 }]);
+    expect(route(other, bot, access).action).toBe("ignore");
+  });
+
+  it("ignores channel posts, bots and messages without a sender", () => {
+    const channel: TgMessage = { ...mention(OWNER), chat: { id: -1, type: "channel" } };
+    const fromBot: TgMessage = { ...mention(OWNER), from: { id: 77, is_bot: true } };
+    const { from: _, ...anonymous } = mention(OWNER);
+    expect(route(channel, bot, access)).toEqual({ action: "ignore", reason: "unsupported-chat" });
+    expect(route(fromBot, bot, access)).toEqual({ action: "ignore", reason: "from-bot" });
+    expect(route(anonymous, bot, access)).toEqual({ action: "ignore", reason: "unsupported-chat" });
+  });
+});
+
+describe("mentionsBot", () => {
+  it("matches @username case-insensitively anywhere in the text", () => {
+    const message = group(OWNER, "hey @TEST_BOT, ping", [
+      { type: "mention", offset: 4, length: 9 },
+    ]);
+    expect(mentionsBot(message, bot)).toBe(true);
+  });
+
+  it("uses UTF-16 offsets, as Telegram does", () => {
+    // The emoji is two UTF-16 code units, so the mention starts at offset 3.
+    const message = group(OWNER, "🙂 @test_bot", [{ type: "mention", offset: 3, length: 9 }]);
+    expect(mentionsBot(message, bot)).toBe(true);
+  });
+
+  it("matches a text mention by user id", () => {
+    const message = group(OWNER, "Bot, ping", [
+      { type: "text_mention", offset: 0, length: 3, user: { id: bot.id } },
+    ]);
+    expect(mentionsBot(message, bot)).toBe(true);
+  });
+
+  it("reads caption entities for captioned media", () => {
+    const message: TgMessage = {
+      ...group(OWNER, ""),
+      caption: "@test_bot see",
+      caption_entities: [{ type: "mention", offset: 0, length: 9 }],
+    };
+    const { text: _, entities: __, ...captioned } = message;
+    expect(mentionsBot(captioned, bot)).toBe(true);
+  });
+
+  it("does not treat plain text containing the handle as a mention", () => {
+    expect(mentionsBot(group(OWNER, "@test_bot without entity"), bot)).toBe(false);
+  });
+});
+
+describe("senderName", () => {
+  it("prefers the full name, then the username", () => {
+    expect(senderName({ id: 1, first_name: "Ada", last_name: "L" })).toBe("Ada L");
+    expect(senderName({ id: 1, username: "ada" })).toBe("ada");
+    expect(senderName(undefined)).toBeUndefined();
+  });
+});

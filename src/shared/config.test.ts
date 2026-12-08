@@ -94,6 +94,23 @@ projects:
     expect(() => parseConfig(text)).toThrow(message);
   });
 
+  it("reads optional group-users", () => {
+    const config = parseConfig(
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    group-users: [2, 3]`,
+    );
+    expect(config.bots.get("a")?.groupUsers).toEqual([2, 3]);
+    expect(parseConfig(twoBots).bots.get("alpha_bot")?.groupUsers).toEqual([]);
+  });
+
+  it.each([
+    ["a scalar", "5"],
+    ["a non-numeric entry", "[1, x]"],
+    ["a negative ID", "[-1]"],
+  ])("rejects group-users given as %s", (_name, value) => {
+    const text = `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    group-users: ${value}`;
+    expect(() => parseConfig(text)).toThrow(/group-users must be a list/);
+  });
+
   it("never puts a token in an error message", () => {
     const text = `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: -5`;
     expect(() => parseConfig(text)).toThrow(ConfigError);
