@@ -7887,7 +7887,7 @@ async function readInstructions(file, required) {
   if (Buffer.byteLength(text) > MAX_INSTRUCTIONS_BYTES) {
     throw new ConfigError(`${file} is larger than 64 KiB`);
   }
-  return text;
+  return text.replace(/<!--[\s\S]*?-->/g, "");
 }
 function namedBot(config, name) {
   const bot = config.bots.get(name);
