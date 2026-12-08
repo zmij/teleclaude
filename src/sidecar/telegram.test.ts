@@ -1,6 +1,11 @@
 import { GrammyError, HttpError } from "grammy";
 import { describe, expect, it } from "vitest";
-import { classifyPollingError, MAX_MESSAGE_LENGTH, splitMessage } from "./telegram.js";
+import {
+  classifyPollingError,
+  isMissingThread,
+  MAX_MESSAGE_LENGTH,
+  splitMessage,
+} from "./telegram.js";
 
 describe("splitMessage", () => {
   it("keeps short messages whole", () => {
@@ -29,6 +34,26 @@ describe("splitMessage", () => {
     const parts = splitMessage(text);
     expect(parts.length).toBeGreaterThan(1);
     expect(parts.every((part) => part.length <= MAX_MESSAGE_LENGTH)).toBe(true);
+  });
+});
+
+describe("isMissingThread", () => {
+  const badRequest = (description: string) =>
+    new GrammyError(
+      "Call to 'sendMessage' failed!",
+      { ok: false, error_code: 400, description },
+      "sendMessage",
+      {},
+    );
+
+  it("recognises a reply to a thread that no longer exists", () => {
+    expect(isMissingThread(badRequest("Bad Request: message thread not found"))).toBe(true);
+    expect(isMissingThread(badRequest("Bad Request: TOPIC_DELETED topic deleted"))).toBe(true);
+  });
+
+  it("does not treat other failures as a missing thread", () => {
+    expect(isMissingThread(badRequest("Bad Request: chat not found"))).toBe(false);
+    expect(isMissingThread(new Error("message thread not found"))).toBe(false);
   });
 });
 

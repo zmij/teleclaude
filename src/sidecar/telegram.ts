@@ -69,9 +69,24 @@ export class Telegram implements TelegramPort {
   }
 
   async send(chatId: number, text: string, threadId?: number): Promise<void> {
-    const options = threadId === undefined ? {} : { message_thread_id: threadId };
+    let thread = threadId;
     for (const part of splitMessage(text)) {
-      await this.#api.sendMessage(chatId, part, options);
+      try {
+        await this.#api.sendMessage(
+          chatId,
+          part,
+          thread === undefined ? {} : { message_thread_id: thread },
+        );
+      } catch (error) {
+        // Threads can disappear (deleted, or threaded mode turned off): deliver
+        // to the chat itself rather than not at all.
+        if (thread === undefined || !isMissingThread(error)) {
+          throw error;
+        }
+        this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
+        thread = undefined;
+        await this.#api.sendMessage(chatId, part);
+      }
     }
   }
 
@@ -147,6 +162,15 @@ export class Telegram implements TelegramPort {
     this.#bot = undefined;
     await bot?.stop();
   }
+}
+
+/** Whether Telegram refused a message because its thread no longer exists. */
+export function isMissingThread(error: unknown): boolean {
+  return (
+    error instanceof GrammyError &&
+    error.error_code === 400 &&
+    /thread not found|topic.*(closed|deleted|not found)/i.test(error.description)
+  );
 }
 
 export function classifyPollingError(error: unknown): PollingEnd {
