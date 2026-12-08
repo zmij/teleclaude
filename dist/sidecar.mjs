@@ -23226,9 +23226,10 @@ var SidecarServer = class {
     const attached = this.#attachments.attached;
     if (attached === void 0) {
       await this.#sendTo(message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
-      return;
+      return false;
     }
     this.#write(attached.connection, { type: "event", event: { type: "message", ...message } });
+    return true;
   }
   /** Tells the attached session (only) about a polling change. */
   notifyAttached(event) {
@@ -23452,6 +23453,70 @@ var SidecarServer = class {
   }
 };
 
+// src/sidecar/typing.ts
+var TYPING_INTERVAL_MS = 4e3;
+var TYPING_TIMEOUT_MS = 5 * 60 * 1e3;
+var TypingIndicator = class {
+  #send;
+  #timeoutMs;
+  #log;
+  #active = /* @__PURE__ */ new Map();
+  constructor(send, options = {}) {
+    this.#send = send;
+    this.#timeoutMs = options.timeoutMs ?? TYPING_TIMEOUT_MS;
+    this.#log = options.log ?? (() => {
+    });
+  }
+  /** Starts (or extends) the status in a chat and thread. */
+  start(chatId, threadId) {
+    const key = keyOf(chatId, threadId);
+    this.#clear(key);
+    const send = () => {
+      this.#send(chatId, threadId).catch((error) => {
+        this.#log(`showing "typing" in chat ${chatId} failed: ${error.message}`);
+      });
+    };
+    send();
+    const interval = setInterval(send, TYPING_INTERVAL_MS);
+    const timeout = setTimeout(() => this.#clear(key), this.#timeoutMs);
+    interval.unref();
+    timeout.unref();
+    this.#active.set(key, { interval, timeout });
+  }
+  /** Stops the status for a chat: in one thread, or in all its threads. */
+  stop(chatId, threadId) {
+    if (threadId !== void 0) {
+      this.#clear(keyOf(chatId, threadId));
+      return;
+    }
+    for (const key of [...this.#active.keys()]) {
+      if (key === `${chatId}` || key.startsWith(`${chatId}:`)) {
+        this.#clear(key);
+      }
+    }
+  }
+  /** Stops everything (on shutdown). */
+  stopAll() {
+    for (const key of [...this.#active.keys()]) {
+      this.#clear(key);
+    }
+  }
+  get activeChats() {
+    return this.#active.size;
+  }
+  #clear(key) {
+    const active = this.#active.get(key);
+    if (active !== void 0) {
+      clearInterval(active.interval);
+      clearTimeout(active.timeout);
+      this.#active.delete(key);
+    }
+  }
+};
+function keyOf(chatId, threadId) {
+  return threadId === void 0 ? `${chatId}` : `${chatId}:${threadId}`;
+}
+
 // src/sidecar/app.ts
 function threadOf(message) {
   return message.is_topic_message ? message.message_thread_id : void 0;
@@ -23481,6 +23546,10 @@ async function startSidecar(deps) {
   const identity = await telegram.identify();
   log2(`telegram bot @${identity.username} (${identity.id})`);
   let recentForward;
+  const typing = new TypingIndicator((chatId, threadId) => telegram.sendTyping(chatId, threadId), {
+    ...deps.typingTimeoutMs !== void 0 && { timeoutMs: deps.typingTimeoutMs },
+    log: log2
+  });
   const handle = async (message) => {
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
@@ -23521,7 +23590,7 @@ async function startSidecar(deps) {
     }
     const name = senderName(from);
     const threadId = threadOf(message);
-    await server.deliverMessage({
+    const delivered = await server.deliverMessage({
       text: decision.text,
       chat: {
         id: chat.id,
@@ -23536,6 +23605,9 @@ async function startSidecar(deps) {
       },
       ...decision.command !== void 0 && { command: decision.command }
     });
+    if (delivered) {
+      typing.start(chat.id, threadId);
+    }
   };
   const onEnd = (end) => {
     if (end.kind === "stopped") {
@@ -23591,7 +23663,13 @@ async function startSidecar(deps) {
   const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
   pruneTimer.unref();
   const server = new SidecarServer({
-    messenger: telegram,
+    messenger: {
+      // Any answer to a chat ends its "typing…", in every thread.
+      send: async (chatId, text, threadId) => {
+        typing.stop(chatId);
+        await telegram.send(chatId, text, threadId);
+      }
+    },
     ownerChatId: bot.ownerId,
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
     polling: {
@@ -23616,6 +23694,7 @@ async function startSidecar(deps) {
     server,
     async stop() {
       clearInterval(pruneTimer);
+      typing.stopAll();
       await telegram.stopPolling();
       await server.close();
     }
@@ -23937,6 +24016,20 @@ var Telegram = class {
       throw new Error("Telegram returned no username for the bot");
     }
     return { id: me.id, username: me.username };
+  }
+  async sendTyping(chatId, threadId) {
+    try {
+      await this.#api.sendChatAction(
+        chatId,
+        "typing",
+        threadId === void 0 ? {} : { message_thread_id: threadId }
+      );
+    } catch (error) {
+      if (threadId === void 0 || !isMissingThread(error)) {
+        throw error;
+      }
+      await this.#api.sendChatAction(chatId, "typing");
+    }
   }
   async send(chatId, text, threadId) {
     let thread = threadId;
