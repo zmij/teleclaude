@@ -48,6 +48,10 @@ and report the real results.
 - `.claude-plugin/`, `hooks/` — the Claude Code plugin: manifest, local marketplace entry, and the
   mod (`hooks/register.ts`), which runs inside Claude Code without Node and drives `dist/bridge.mjs`
   and `dist/ctl.mjs`. Check it with `claude plugin validate .`; it is not covered by `pnpm typecheck`.
+  The marketplace entry installs from the `release` branch, which `.github/workflows/release.yml`
+  publishes from `master` (via `scripts/assemble-release.mjs`); never edit that branch by hand.
+  To try a checkout, `pnpm build` and run Claude Code with `--plugin-dir .` (or
+  `CLAUDE_CODE_PLUGIN_DIRS`).
 - `docs/` — human-facing guides.
 
 The design decisions are recorded on issue #2.

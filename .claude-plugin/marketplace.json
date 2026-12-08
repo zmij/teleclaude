@@ -6,7 +6,11 @@
   "plugins": [
     {
       "name": "teleclaude",
-      "source": "./",
+      "source": {
+        "source": "github",
+        "repo": "zmij/teleclaude",
+        "ref": "release"
+      },
       "description": "Talk to a running Claude Code session from Telegram through a per-bot sidecar.",
       "author": {
         "name": "zmij"

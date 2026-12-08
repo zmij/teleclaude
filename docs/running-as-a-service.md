@@ -26,18 +26,18 @@ The pieces:
 
 ## 2. Install the plugin
 
-Until teleclaude is published, install it from a checkout:
-
 ```sh
-git clone https://github.com/zmij/teleclaude.git ~/src/teleclaude
-cd ~/src/teleclaude
-corepack enable && pnpm install && pnpm build
-claude plugin marketplace add ~/src/teleclaude
+claude plugin marketplace add zmij/teleclaude
 claude plugin install teleclaude@teleclaude
 ```
 
-Because the marketplace is a local folder, Claude Code runs the plugin straight from the checkout:
-after `git pull && pnpm build`, restart the service (or run `/reload-plugins` in a session).
+This installs a ready-built plugin for your user, so every service picks it up; a session starts
+nothing until you run `/teleclaude connect` in it. To update later, run
+`claude plugin update teleclaude@teleclaude` and restart the services.
+
+To run a development checkout instead, build it (`pnpm install && pnpm build`) and point the
+service at it with `Environment=CLAUDE_CODE_PLUGIN_DIRS=/path/to/teleclaude` (Linux) or the
+same key under `EnvironmentVariables` (macOS), rather than installing from the marketplace.
 
 ## 3. Linux: a systemd user service
 
