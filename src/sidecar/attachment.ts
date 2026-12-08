@@ -135,6 +135,17 @@ export class Attachments {
     return this.#byConnection.get(connection);
   }
 
+  /** Every registered connection. */
+  registrations(): Registration[] {
+    return [...this.#byConnection.values()];
+  }
+
+  /** The registration of a session, if its bridge is connected. */
+  bySession(sessionId: string): Registration | undefined {
+    const connection = this.#bySession.get(sessionId);
+    return connection === undefined ? undefined : this.#byConnection.get(connection);
+  }
+
   /** Number of registered connections (for idle shutdown). */
   get size(): number {
     return this.#byConnection.size;

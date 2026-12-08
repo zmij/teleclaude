@@ -65,6 +65,7 @@ In Claude Code:
 | `/teleclaude disconnect [bot]`                               | Detach this session                                            |
 | `/teleclaude status [bot]`                                   | The bot, its polling, the attached session, transcription      |
 | `/teleclaude resume [bot]`                                   | Resume polling after another program took the bot              |
+| `/teleclaude restart [bot]`                                  | Restart the bot's sidecar (a new build) and attach again       |
 | `/teleclaude delegate [bot] [mode]`                          | Let triage or an agent handle routine messages                 |
 | `/teleclaude undelegate [bot]`                               | Take the bot's messages back                                   |
 | `/teleclaude info [bot]`                                     | The bot's settings, polling, retention and the groups it knows |

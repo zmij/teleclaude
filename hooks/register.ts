@@ -77,6 +77,7 @@ type SessionEvent =
     }
   | { type: "polling-stopped"; reason: string; message?: string }
   | { type: "polling-resumed" }
+  | { type: "restarting"; by: string }
   | {
       type: "poll-vote";
       poll: { id: string; question: string; chatId: number; threadId?: number };
@@ -157,9 +158,14 @@ interface CtlResult {
     registered: boolean;
     attached: boolean;
     attachedLabel?: string;
+    /** The sidecar's process id. */
+    pid?: number;
     polling?: boolean;
     transcription?: string;
   };
+  // restart
+  stopped?: "requested" | "signalled" | "not-running";
+  pid?: number;
   // transcription status|install|uninstall
   transcription?: {
     kind: "managed" | "command" | "not-configured";
@@ -264,6 +270,8 @@ interface BotState {
   readyWaiters: (() => void)[];
   attached: boolean;
   polling: boolean;
+  /** Set while /teleclaude restart runs: it attaches by itself, so no automatic re-attach. */
+  restarting?: boolean;
 }
 
 const COMMAND = "teleclaude";
@@ -279,7 +287,7 @@ const DEFAULT_PROJECT_FILE = ".claude/teleclaude.md";
 const MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
 const USAGE =
-  "Usage: /teleclaude connect|disconnect|status|resume|info [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall [bot], /teleclaude bots, or /teleclaude help";
+  "Usage: /teleclaude connect|disconnect|status|resume|restart|info [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall [bot], /teleclaude bots, or /teleclaude help";
 
 const HELP = [
   "teleclaude: talk to this Claude Code session from Telegram.",
@@ -288,6 +296,7 @@ const HELP = [
   "  /teleclaude disconnect [bot]    detach it",
   "  /teleclaude status [bot]        the bot, its polling, the attached session, transcription",
   "  /teleclaude resume [bot]        resume polling after another program took the bot",
+  "  /teleclaude restart [bot]       restart the bot's sidecar (after updating teleclaude, or when it misbehaves) and attach again",
   "  /teleclaude delegate [bot] [off|triage|agent|agent+triage]   let helpers answer routine messages",
   "  /teleclaude undelegate [bot]    take the messages back",
   "  /teleclaude info [bot]          the bot's settings, retention and the groups it knows",
@@ -447,8 +456,9 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: COMMAND,
       description:
-        "Telegram bridge: connect, disconnect, status, resume, info [bot]; group <id|title>; transcription status|install|uninstall; bots; help",
-      argumentHint: "[connect|disconnect|status|resume|info|group|transcription|bots|help] [bot]",
+        "Telegram bridge: connect, disconnect, status, resume, restart, info [bot]; group <id|title>; transcription status|install|uninstall; bots; help",
+      argumentHint:
+        "[connect|disconnect|status|resume|restart|info|group|transcription|bots|help] [bot]",
     });
     await $.tool.register({
       name: TOOL,
@@ -1017,7 +1027,7 @@ export const register: Register = (on, options) => {
       const result = await ctl($, ["transcription", action], bot);
       return { text: result.ok ? describeTranscription(result) : failure(result) };
     }
-    if (!["connect", "disconnect", "status", "resume", "info"].includes(verb)) {
+    if (!["connect", "disconnect", "status", "resume", "restart", "info"].includes(verb)) {
       return { text: USAGE };
     }
     const bot = named ?? (await defaultBot($));
@@ -1047,6 +1057,8 @@ export const register: Register = (on, options) => {
           text: [`Connected to Telegram bot ${result.bot}.`, commands].filter(Boolean).join("\n"),
         };
       }
+      case "restart":
+        return { text: await restartBot($, bot) };
       case "disconnect": {
         const result = await ctl($, ["detach"], bot);
         return { text: result.ok ? `Disconnected from Telegram bot ${bot}.` : failure(result) };
@@ -1740,7 +1752,7 @@ function handleLine($: EngineInterface, bot: string, line: string): void {
       for (const resolve of state.readyWaiters.splice(0)) {
         resolve();
       }
-      if (output.reconnect && state.attached) {
+      if (output.reconnect && state.attached && state.restarting !== true) {
         // Attached when the connection dropped, and not detached on purpose
         // (that clears state.attached): attach again unless someone took over.
         void reattach($, bot);
@@ -1789,6 +1801,12 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       state.polling = true;
       updateStatus($);
       $.ui.toast(`teleclaude: polling resumed for ${bot}`);
+      return;
+    case "restarting":
+      // A requested restart, not a crash: the bridge reconnects to a fresh sidecar.
+      if (state.restarting !== true) {
+        $.ui.toast(`teleclaude: ${bot}'s sidecar is restarting (requested by ${event.by})`);
+      }
       return;
     case "poll-vote":
     case "poll-closed":
@@ -2261,6 +2279,77 @@ async function reattach($: EngineInterface, bot: string): Promise<void> {
     }
   }
   $.ui.toast(`teleclaude: reconnected to ${bot} after a sidecar restart`);
+}
+
+/**
+ * /teleclaude restart: stops the bot's sidecar (on request, or by signal when
+ * it does not answer), lets the bridge start a fresh one (starting the bridge
+ * first when a reload took it away) and attaches this session again, with its
+ * project commands and delegation. Attaching is refused while another session
+ * got there first.
+ */
+async function restartBot($: EngineInterface, bot: string): Promise<string> {
+  const state = stateOf(bot);
+  state.restarting = true;
+  try {
+    const stopped = await ctl($, ["restart"], bot);
+    if (!stopped.ok) {
+      return failure(stopped);
+    }
+    // The next ready is the fresh sidecar's: a stale `ready` from before the
+    // stop must not count, so wait for a new one rather than the flag.
+    const ready = new Promise<boolean>((resolve) => state.readyWaiters.push(() => resolve(true)));
+    if (!state.bridgeStarted) {
+      state.bridgeStarted = true;
+      void superviseBridge($, bot);
+    }
+    const timeout = $.clock.sleep(READY_TIMEOUT_MS).then(() => false);
+    if (!(await Promise.race([ready, timeout]))) {
+      return `teleclaude: ${bot}'s sidecar stopped, but no new one came up; check the sidecar log, then /teleclaude connect ${bot}`;
+    }
+    const commands = await sendProjectCommands($, bot);
+    const attached = await ctl($, ["attach", "--if-unattached"], bot);
+    if (!attached.ok) {
+      return attached.error === "taken"
+        ? `Restarted ${bot}, but another session attached first (${attached.message ?? "someone else is attached"}).`
+        : `Restarted ${bot}, but attaching failed: ${attached.message ?? attached.error ?? "unknown error"}`;
+    }
+    const lines = [`Restarted ${bot}${restartDetail(stopped)}, and attached this session.`];
+    const delegation = delegations.get(bot);
+    if (delegation !== undefined) {
+      const recorded = await ctl(
+        $,
+        ["delegation", `--mode=${delegation.mode}`, `--model=${delegation.model}`],
+        bot,
+      );
+      lines.push(
+        recorded.ok
+          ? `Delegation: ${delegation.mode} on ${delegation.model}.`
+          : `Recording the delegation failed (${recorded.message ?? recorded.error}); run /teleclaude delegate ${bot}.`,
+      );
+    }
+    const status = await ctl($, ["status"], bot);
+    if (status.ok && status.status?.pid !== undefined) {
+      lines.push(`New sidecar: pid ${status.status.pid}.`);
+    }
+    return [...lines, commands].filter(Boolean).join("\n");
+  } finally {
+    state.restarting = false;
+  }
+}
+
+/** How the old sidecar went, for the restart reply. */
+function restartDetail(result: CtlResult): string {
+  switch (result.stopped) {
+    case "requested":
+      return result.pid === undefined ? "" : ` (old sidecar pid ${result.pid} stopped)`;
+    case "signalled":
+      return ` (old sidecar pid ${result.pid} did not answer and was stopped by signal)`;
+    case "not-running":
+      return " (no sidecar was running)";
+    default:
+      return "";
+  }
 }
 
 async function sendProjectCommands($: EngineInterface, bot: string): Promise<string> {

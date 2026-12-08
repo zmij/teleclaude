@@ -106,6 +106,12 @@ export interface SidecarServerOptions {
   idleTimeoutMs: number;
   /** Called once the sidecar has been idle for {@link idleTimeoutMs}. */
   onIdle: () => void;
+  /**
+   * Called when a connection asks the sidecar to shut down (`/teleclaude
+   * restart`), after the reply and notices went out; without it the request
+   * is refused.
+   */
+  onShutdown?: (requestedBy: string) => void;
   /** Diagnostic log; never receives message contents or secrets. */
   log?: (line: string) => void;
   /** Downloads and sends media; requests are checked for attachment and chat first. */
@@ -358,6 +364,7 @@ export class SidecarServer {
           ok: true,
           status: {
             ...this.#attachments.status(sessionId),
+            pid: process.pid,
             ...(polling !== undefined && { polling: polling.active }),
             ...(this.attachedDelegation !== undefined && { delegation: this.attachedDelegation }),
             ...(transcription !== undefined && { transcription }),
@@ -402,6 +409,26 @@ export class SidecarServer {
         } catch (error) {
           this.#respond(connection, id, "info-failed", error as Error);
         }
+        return;
+      }
+      case "shutdown": {
+        const onShutdown = this.#options.onShutdown;
+        if (onShutdown === undefined) {
+          this.#respond(connection, id, "bad-request", "this sidecar cannot be shut down remotely");
+          return;
+        }
+        const by = this.#attachments.bySession(sessionId)?.label ?? "teleclaude ctl";
+        this.#log(`shutting down, requested by ${by}`);
+        this.#write(connection, { type: "response", id, ok: true });
+        // Sessions expect the drop and a fresh sidecar, rather than a crash.
+        for (const registration of this.#attachments.registrations()) {
+          this.#write(registration.connection, {
+            type: "event",
+            event: { type: "restarting", by },
+          });
+        }
+        await this.#sendTo(this.#options.ownerChatId, `Restarting (requested by ${by}).`);
+        onShutdown(by);
         return;
       }
       case "resume-polling": {

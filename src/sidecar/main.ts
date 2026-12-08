@@ -84,6 +84,10 @@ async function main(): Promise<number> {
         log("no sessions; exiting");
         shutdown();
       },
+      onShutdown: (by) => {
+        log(`restart requested by ${by}; exiting`);
+        shutdown();
+      },
       log,
     });
     log(`serving ${paths.socket}`);
