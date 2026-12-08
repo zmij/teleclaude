@@ -39,6 +39,7 @@ Setup, build and run instructions will be expanded once the project is scaffolde
 `master` is protected:
 
 - No direct pushes — changes land only through pull requests.
+- At least one approving review is required; pushing new commits dismisses stale approvals.
 - No force pushes or branch deletion.
 - Linear history; PRs are **squash-merged**, so the PR title becomes the commit
   subject — make it a valid Conventional Commit.
