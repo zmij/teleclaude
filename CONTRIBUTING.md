@@ -65,7 +65,7 @@ Merged branches are deleted automatically.
 - A change to the store's tables bumps the schema version and adds a migration, with a test that
   upgrades from the previous version.
 - Keep the user guides (`docs/`), the README's configuration reference and the plugin skill
-  (`skills/teleclaude/SKILL.md`) in step with behavior changes.
+  (`skills/telegram/SKILL.md`) in step with behavior changes.
 - Avoid adding dependencies without a clear reason stated in the PR.
 
 ## Secrets and security

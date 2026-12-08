@@ -3,7 +3,7 @@
 Guidance for AI coding agents (Claude Code, Codex, etc.) **developing** this repository.
 Human contributors: see [CONTRIBUTING.md](CONTRIBUTING.md) — the rules below apply to you too.
 Instructions for agents **using** the plugin (answering Telegram messages) are in the bundled
-skill, [`skills/teleclaude/SKILL.md`](skills/teleclaude/SKILL.md); keep it in step with the tools.
+skill, [`skills/telegram/SKILL.md`](skills/telegram/SKILL.md); keep it in step with the tools.
 
 ## Project
 
@@ -59,7 +59,7 @@ and report the real results.
   publishes from `master` (via `scripts/assemble-release.mjs`); never edit that branch by hand.
   To try a checkout, `pnpm build` and run Claude Code with `--plugin-dir .` (or
   `CLAUDE_CODE_PLUGIN_DIRS`).
-- `skills/teleclaude/` — the skill shipped with the plugin: how a session uses the tools.
+- `skills/telegram/` — the skill shipped with the plugin: how a session uses the tools.
 - `scripts/` — the build, the release assembly, and `transcribe.py` (shipped with releases).
 - `docs/` — human-facing guides, one per topic; the README is a short overview with the
   configuration reference.
