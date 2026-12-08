@@ -1,16 +1,10 @@
 import type { BotConfig } from "../shared/config.js";
 import type { PollingStopReason } from "../shared/protocol.js";
-import {
-  BOT_COMMANDS,
-  type BotCommand,
-  REFUSAL,
-  route,
-  senderName,
-  type TgMessage,
-} from "./routing.js";
+import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
+import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./routing.js";
 import { SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
-import type { PollingEnd, TelegramPort } from "./telegram.js";
+import type { MenuCommand, PollingEnd, TelegramPort } from "./telegram.js";
 
 /**
  * The thread to answer in: set only for topic messages (forum topics and
@@ -18,6 +12,34 @@ import type { PollingEnd, TelegramPort } from "./telegram.js";
  */
 export function threadOf(message: TgMessage): number | undefined {
   return message.is_topic_message ? message.message_thread_id : undefined;
+}
+
+/**
+ * Command menus by target: everyone's private chats and groups list the
+ * commands anyone with access may use; the owner's private chat lists all.
+ * Menus are only a display; every command is checked when it runs.
+ */
+async function publishMenus(
+  telegram: TelegramPort,
+  ownerId: number,
+  log: (line: string) => void,
+): Promise<void> {
+  const entries = Object.entries(BOT_COMMANDS);
+  const toMenu = (list: typeof entries): MenuCommand[] =>
+    list.map(([command, { description }]) => ({ command, description }));
+  const shared = toMenu(entries.filter(([, spec]) => !spec.ownerOnly));
+  const menus = [
+    { commands: shared, scope: { type: "all_private_chats" } as const },
+    { commands: shared, scope: { type: "all_group_chats" } as const },
+    { commands: toMenu(entries), scope: { type: "chat", chat_id: ownerId } as const },
+  ];
+  for (const { commands, scope } of menus) {
+    try {
+      await telegram.setCommands(commands, scope);
+    } catch (error) {
+      log(`publishing the ${scope.type} command menu failed: ${(error as Error).message}`);
+    }
+  }
 }
 
 export interface SidecarDeps {
@@ -46,7 +68,17 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const identity = await telegram.identify();
   log(`telegram bot @${identity.username} (${identity.id})`);
 
+  // The owner's latest forwarded message, so `/allow` can follow a forward.
+  let recentForward: { message: TgMessage; at: number } | undefined;
+
   const handle = async (message: TgMessage): Promise<void> => {
+    if (
+      message.forward_origin !== undefined &&
+      message.chat.type === "private" &&
+      message.from?.id === bot.ownerId
+    ) {
+      recentForward = { message, at: Date.now() };
+    }
     const decision = route(message, identity, store.access(bot.ownerId));
     store.record(message, decision);
     if (decision.action === "ignore" && message.chat.type !== "private") {
@@ -57,7 +89,17 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       );
     }
     if (decision.action === "command") {
-      await telegram.send(message.chat.id, answerCommand(decision.command), threadOf(message));
+      const recent =
+        recentForward !== undefined && Date.now() - recentForward.at <= RECENT_FORWARD_MS
+          ? recentForward.message
+          : undefined;
+      const reply = answerCommand(decision.command, decision.args, message, {
+        ownerId: bot.ownerId,
+        store,
+        attachedLabel: server.attachedLabel,
+        recentForward: recent,
+      });
+      await telegram.send(message.chat.id, reply, threadOf(message));
       return;
     }
     if (decision.action === "refuse") {
@@ -100,17 +142,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     });
   };
 
-  const answerCommand = (command: BotCommand): string => {
-    switch (command) {
-      case "status": {
-        const label = server.attachedLabel;
-        return label === undefined
-          ? "No Claude session is connected."
-          : `Connected to Claude session: ${label}`;
-      }
-    }
-  };
-
   const startPolling = (): void => telegram.startPolling(handle, onEnd);
 
   const server = new SidecarServer({
@@ -133,13 +164,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   });
 
   await server.listen(deps.socketPath);
-  try {
-    await telegram.setCommands(
-      Object.entries(BOT_COMMANDS).map(([command, description]) => ({ command, description })),
-    );
-  } catch (error) {
-    log(`publishing the bot's commands failed: ${(error as Error).message}`);
-  }
+  await publishMenus(telegram, bot.ownerId, log);
   startPolling();
 
   return {

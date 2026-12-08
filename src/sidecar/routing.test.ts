@@ -108,7 +108,7 @@ describe("route: bot commands", () => {
   });
 
   it("recognises /status from anyone with access, in private chats and groups", () => {
-    const status = { action: "command", command: "status" };
+    const status = { action: "command", command: "status", args: "" };
     expect(route(command(dm(OWNER), "/status"), bot, access)).toEqual(status);
     expect(route(command(dm(PEN_PAL), "/status"), bot, access)).toEqual(status);
     expect(route(command(dm(FRIEND), "/status"), bot, access)).toEqual(status);
