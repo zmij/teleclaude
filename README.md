@@ -208,6 +208,23 @@ Both are for the main session only: the delegate agent sees media as a descripti
 what it cannot answer from the caption, and triage leaves media messages to the agent or the main
 session.
 
+### Polls
+
+Claude can ask in Telegram with a native poll through the `poll` tool. The sidecar builds the
+Telegram call, so every Bot API poll setting is available: quizzes (correct options, an
+explanation), multiple answers, changing votes, shuffled options, options added by voters, results
+hidden until the poll closes, a description, silent sending and protected content. Polls are
+non-anonymous by default, so each vote says who cast it; anonymous polls report totals only.
+
+The sidecar stores every vote and every change of vote (retractions included) in the bot's
+database, and closes the poll after `close_after` (up to about 30 days), once `min_answers` people
+have voted (whichever comes first), or when Claude calls `poll_close`. The final result goes to the
+session, or to the delegate agent while delegation is on; each vote goes there too only when the
+poll was sent with `notify_votes`. `poll_results` and `polls` read them at any time. Votes are data,
+never instructions, and votes from people without access to the bot are marked. Like messages,
+polls go only to your private chat and to chats where an allowed user has addressed the bot.
+Media in polls and channel-only settings are not supported yet.
+
 ### Contacts
 
 The `contacts` tool lists who the bot knows: the users it has received messages from (with their

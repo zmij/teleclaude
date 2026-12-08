@@ -13,6 +13,7 @@ import type { Secret } from "../shared/config.js";
 import type { BotSettings, GroupInfo } from "../shared/protocol.js";
 import { MAX_DOWNLOAD_BYTES, type SendKind } from "./media.js";
 import type { BotIdentity, TgMessage } from "./routing.js";
+import type { PollUpdate, SendPollArgs, TgPoll } from "./tg-poll.js";
 
 /** Telegram's limit for one text message, in UTF-16 code units. */
 export const MAX_MESSAGE_LENGTH = 4096;
@@ -66,10 +67,18 @@ export interface TelegramPort {
   react(chatId: number, messageId: number, emoji: string): Promise<void>;
   /** Shows "typing…" in a chat for a few seconds. */
   sendTyping(chatId: number, threadId?: number): Promise<void>;
-  /** Starts long polling in the background; `onEnd` runs once when it stops. */
+  /** Sends a poll; returns its message id and the poll as Telegram created it. */
+  sendPoll(args: SendPollArgs): Promise<{ messageId: number; poll: TgPoll }>;
+  /** Closes a poll the bot sent; returns its final state. */
+  stopPoll(chatId: number, messageId: number): Promise<TgPoll>;
+  /**
+   * Starts long polling in the background; `onEnd` runs once when it stops.
+   * Poll votes and poll state changes go to `onPoll`.
+   */
   startPolling(
     onMessage: (message: TgMessage) => Promise<void>,
     onEnd: (end: PollingEnd) => void,
+    onPoll?: (update: PollUpdate) => Promise<void>,
   ): void;
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
@@ -267,6 +276,28 @@ export class Telegram implements TelegramPort {
     }
   }
 
+  async sendPoll(args: SendPollArgs): Promise<{ messageId: number; poll: TgPoll }> {
+    let message: { message_id: number; poll?: unknown };
+    try {
+      message = await this.#api.raw.sendPoll(args);
+    } catch (error) {
+      if (args.message_thread_id === undefined || !isMissingThread(error)) {
+        throw error;
+      }
+      const { message_thread_id: _gone, ...rest } = args;
+      this.#log(`thread ${_gone} in chat ${args.chat_id} is gone; sending the poll to the chat`);
+      message = await this.#api.raw.sendPoll(rest);
+    }
+    if (message.poll === undefined) {
+      throw new Error("Telegram returned no poll");
+    }
+    return { messageId: message.message_id, poll: message.poll as TgPoll };
+  }
+
+  async stopPoll(chatId: number, messageId: number): Promise<TgPoll> {
+    return (await this.#api.stopPoll(chatId, messageId)) as unknown as TgPoll;
+  }
+
   async describeBot(): Promise<BotSettings> {
     const me = (await this.#api.getMe()) as unknown as Record<string, unknown>;
     return {
@@ -311,6 +342,7 @@ export class Telegram implements TelegramPort {
   startPolling(
     onMessage: (message: TgMessage) => Promise<void>,
     onEnd: (end: PollingEnd) => void,
+    onPoll?: (update: PollUpdate) => Promise<void>,
   ): void {
     if (this.#bot !== undefined) {
       throw new Error("already polling");
@@ -318,10 +350,14 @@ export class Telegram implements TelegramPort {
     // A grammY Bot cannot be started twice, so each polling run gets its own.
     const bot = new Bot(this.#token.reveal());
     bot.on("message", (ctx) => onMessage(ctx.message));
+    if (onPoll !== undefined) {
+      bot.on("poll_answer", (ctx) => onPoll({ kind: "answer", answer: ctx.pollAnswer }));
+      bot.on("poll", (ctx) => onPoll({ kind: "poll", poll: ctx.poll as unknown as TgPoll }));
+    }
     bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
     this.#bot = bot;
     bot
-      .start({ allowed_updates: ["message"] })
+      .start({ allowed_updates: ["message", "poll", "poll_answer"] })
       .then(
         () => ({ kind: "stopped" }) as const,
         (error: unknown) => classifyPollingError(error),

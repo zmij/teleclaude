@@ -11,6 +11,7 @@ import type {
   UserContact,
 } from "../shared/protocol.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
+import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import { type Access, originName, type Route, senderName, type TgMessage } from "./routing.js";
 
 /**
@@ -31,7 +32,26 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
+
+/** Schema 4: the media table. */
+const MEDIA_SCHEMA = `
+  -- schema 4: the media a message carries (at most one per message; albums
+  -- arrive as one message each). Never downloaded unless a session asks.
+  CREATE TABLE IF NOT EXISTS media (
+    message_row    INTEGER PRIMARY KEY,  -- messages.id
+    kind           TEXT    NOT NULL,     -- photo | document | video | audio | voice | animation | sticker | video_note
+    file_id        TEXT    NOT NULL,
+    file_unique_id TEXT    NOT NULL,
+    mime           TEXT,
+    size           INTEGER,
+    file_name      TEXT,                 -- as reported by the sender: display only
+    width          INTEGER,
+    height         INTEGER,
+    duration       INTEGER,
+    emoji          TEXT
+  );
+`;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS messages (
@@ -53,22 +73,6 @@ const SCHEMA = `
     reply_to        INTEGER            -- schema 2: message_id it replies to
   );
   CREATE INDEX IF NOT EXISTS messages_by_chat ON messages (chat_id, action);
-
-  -- schema 3: the media a message carries (at most one per message; albums
-  -- arrive as one message each). Never downloaded unless a session asks.
-  CREATE TABLE IF NOT EXISTS media (
-    message_row    INTEGER PRIMARY KEY,  -- messages.id
-    kind           TEXT    NOT NULL,     -- photo | document | video | audio | voice | animation | sticker | video_note
-    file_id        TEXT    NOT NULL,
-    file_unique_id TEXT    NOT NULL,
-    mime           TEXT,
-    size           INTEGER,
-    file_name      TEXT,                 -- as reported by the sender: display only
-    width          INTEGER,
-    height         INTEGER,
-    duration       INTEGER,
-    emoji          TEXT
-  );
 
   CREATE TABLE IF NOT EXISTS access (
     user_id    INTEGER PRIMARY KEY,
@@ -179,6 +183,8 @@ const SCOPE_COLUMN: Record<AccessScope, "dm" | "grp"> = { dm: "dm", group: "grp"
 
 export class MessageStore {
   readonly #db: DatabaseSync;
+  /** Polls the bot sent and their votes. */
+  readonly polls: PollStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -186,6 +192,7 @@ export class MessageStore {
 
   private constructor(db: DatabaseSync) {
     this.#db = db;
+    this.polls = new PollStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -228,16 +235,20 @@ export class MessageStore {
       db.close();
       throw new Error(`${file} was written by a newer teleclaude (schema ${version})`);
     }
+    // Upgrades run in order, from any older version: SCHEMA creates a new
+    // store's tables as of schema 2 (and touches nothing that exists), then
+    // each later schema's step runs; all of them are safe to repeat.
     db.exec(SCHEMA);
-    // Schema 2 to 3 only added the media table, which SCHEMA creates.
     if (version === 1) {
-      // Schema 1 lacked the columns history needs; earlier rows keep them empty.
+      // 1 → 2: the columns history needs; earlier rows keep them empty.
       db.exec(`
         ALTER TABLE messages ADD COLUMN thread_id INTEGER;
         ALTER TABLE messages ADD COLUMN forward_from TEXT;
         ALTER TABLE messages ADD COLUMN reply_to INTEGER;
       `);
     }
+    db.exec(POLL_SCHEMA); // 2 → 3: polls and their votes
+    db.exec(MEDIA_SCHEMA); // 3 → 4: media of messages
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -496,6 +507,7 @@ export class MessageStore {
   pruneBefore(before: number): number {
     const result = this.#db.prepare("DELETE FROM messages WHERE received_at < ?").run(before);
     this.#db.exec("DELETE FROM media WHERE message_row NOT IN (SELECT id FROM messages)");
+    this.polls.pruneClosedBefore(before);
     return Number(result.changes);
   }
 

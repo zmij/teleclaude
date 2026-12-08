@@ -156,6 +156,54 @@ describe("MessageStore", () => {
     });
   });
 
+  it("keeps polls and every vote, and prunes closed polls with the messages", () => {
+    store.polls.insert({
+      id: "p1",
+      chatId: OWNER,
+      messageId: 5,
+      question: "Ship?",
+      type: "regular",
+      anonymous: false,
+      multipleAnswers: false,
+      options: [
+        { index: 0, text: "yes", votes: 0 },
+        { index: 1, text: "no", votes: 0 },
+      ],
+      createdAt: 1000,
+      closesAt: 9000,
+      notifyVotes: false,
+    });
+    store.polls.recordVote("p1", { id: 2, name: "Bo" }, true, [0], 1100);
+    store.polls.recordVote("p1", { id: 3 }, false, [1], 1200);
+    store.polls.recordVote("p1", { id: 2, name: "Bo" }, true, [], 1300);
+    expect(store.polls.currentVoters("p1")).toBe(1);
+    expect(store.polls.get("p1")?.voters[0]).toEqual({
+      voter: { id: 2, name: "Bo" },
+      allowed: true,
+      optionIds: [],
+      at: 1300,
+      history: [
+        { optionIds: [0], at: 1100 },
+        { optionIds: [], at: 1300 },
+      ],
+    });
+    expect(store.polls.list(true).map((poll) => poll.id)).toEqual(["p1"]);
+    expect(store.polls.close("p1", 2000, "session")).toBe(true);
+    expect(store.polls.close("p1", 2100, "timer")).toBe(false);
+    expect(store.polls.list(true)).toEqual([]);
+    expect(store.polls.get("p1")).toMatchObject({
+      closedAt: 2000,
+      closedBy: "session",
+      closesAt: 9000,
+    });
+
+    store.pruneBefore(1999);
+    expect(store.polls.get("p1")).toBeDefined();
+    store.pruneBefore(2001);
+    expect(store.polls.get("p1")).toBeUndefined();
+    expect(store.polls.voters("p1")).toEqual([]);
+  });
+
   it("lists contacts from stored messages and grants, latest names, no text", () => {
     const from = (id: number, first: string, username?: string) => ({
       id,
@@ -266,7 +314,48 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 50)).toBeUndefined();
   });
 
-  it("upgrades a schema 2 store by adding the media table", async () => {
+  it("upgrades a schema 3 store (with polls) by adding the media table", async () => {
+    store.polls.insert({
+      id: "p1",
+      chatId: OWNER,
+      messageId: 5,
+      question: "Ship?",
+      type: "regular",
+      anonymous: false,
+      multipleAnswers: false,
+      options: [
+        { index: 0, text: "yes", votes: 0 },
+        { index: 1, text: "no", votes: 0 },
+      ],
+      createdAt: 1000,
+      notifyVotes: false,
+    });
+    store.polls.recordVote("p1", { id: 2, name: "Bo" }, true, [0], 1100);
+    store.close();
+    // Make it a schema 3 store: no media table yet.
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE media; PRAGMA user_version = 3;");
+    db.close();
+
+    store = MessageStore.open(file);
+    expect(store.polls.currentVoters("p1")).toBe(1);
+    store.record(
+      {
+        ...message(OWNER),
+        message_id: 11,
+        document: { file_id: "D", file_unique_id: "E", file_name: "a.pdf" },
+      },
+      { action: "forward", text: "" },
+    );
+    expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
+    store.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 4 });
+    check.close();
+    store = MessageStore.open(file);
+  });
+
+  it("upgrades a schema 2 store through polls (3) to media (4)", async () => {
     store.close();
     const old = path.join(dir, "v2.sqlite");
     const db = new DatabaseSync(old);
@@ -293,6 +382,8 @@ describe("MessageStore", () => {
         .history({ chatId: OWNER, range: { kind: "last", count: 5 }, limit: 5 })
         .messages.map((m) => m.media?.description ?? m.text),
     ).toEqual(["kept", "[voice message 0:03]"]);
+    // The polls step ran on the way.
+    expect(store.polls.list()).toEqual([]);
   });
 
   it("upgrades a schema 1 store in place", async () => {

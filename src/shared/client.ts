@@ -1,5 +1,6 @@
 import { connect, type Socket } from "node:net";
 import { encode, NdjsonDecoder } from "./ndjson.js";
+import type { PollState, PollSummary } from "./polls.js";
 import {
   type ContactsResult,
   type DownloadResult,
@@ -30,6 +31,8 @@ export interface Reply {
   history?: HistoryResult;
   download?: DownloadResult;
   sent?: { messageIds: number[] };
+  poll?: PollState;
+  polls?: PollSummary[];
   contacts?: ContactsResult;
 }
 
@@ -123,6 +126,8 @@ export class SidecarConnection {
         ...(message.history !== undefined && { history: message.history }),
         ...(message.download !== undefined && { download: message.download }),
         ...(message.sent !== undefined && { sent: message.sent }),
+        ...(message.poll !== undefined && { poll: message.poll }),
+        ...(message.polls !== undefined && { polls: message.polls }),
         ...(message.contacts !== undefined && { contacts: message.contacts }),
       });
     } else {
