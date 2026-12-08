@@ -1,12 +1,18 @@
 // The teleclaude sidecar: one process per bot, started on demand by a client.
 //
-//   node sidecar.mjs --bot <name> [--config <path>] [--idle-timeout <seconds>]
+//   node sidecar.mjs --bot <name> [--config <path>] [--idle-timeout <seconds>] [--foreground]
 //
 // Exits 0 without doing anything if another sidecar already serves the bot,
 // and after the idle timeout once no session is connected.
+//
+// Unless --foreground is given, it first re-launches itself as an independent
+// process and exits, so it leaves the process tree of whichever session started
+// it: hosts kill a plugin's helper processes with all their descendants, and the
+// sidecar is shared by every session using the bot.
 import { rm } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { defaultConfigPath, loadConfig } from "../shared/config.js";
+import { detachFromParent } from "../shared/detach.js";
 import { botPaths, ensureRuntimeDir } from "../shared/paths.js";
 import { startSidecar } from "./app.js";
 import { acquireLock, socketIsServing } from "./lock.js";
@@ -20,8 +26,13 @@ const { values } = parseArgs({
     bot: { type: "string" },
     config: { type: "string" },
     "idle-timeout": { type: "string" },
+    foreground: { type: "boolean" },
   },
 });
+
+if (!values.foreground) {
+  detachFromParent();
+}
 
 const botName = values.bot ?? "";
 const log = (line: string): void => {

@@ -1,3 +1,4 @@
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -91,3 +92,80 @@ describe.skipIf(process.platform === "win32")("concurrent sidecar start-up", () 
     expect(processExists(won[1] as number)).toBe(true);
   }, 30_000);
 });
+
+/**
+ * Hosts kill a plugin's helper process together with its descendants. The
+ * sidecar is shared, so it must not be among them.
+ */
+describe.skipIf(process.platform === "win32")(
+  "sidecar outlives the process that started it",
+  () => {
+    let dir: string;
+    let holder: string;
+    let starter: string;
+    let winner: number | undefined;
+    let starterPid: number | undefined;
+
+    const descendants = (pid: number): number[] => {
+      const children = (spawnSync("pgrep", ["-P", String(pid)], { encoding: "utf8" }).stdout ?? "")
+        .split("\n")
+        .filter(Boolean)
+        .map(Number);
+      return children.flatMap((child) => [child, ...descendants(child)]);
+    };
+
+    beforeAll(async () => {
+      dir = await mkdtemp(path.join(tmpdir(), "teleclaude-detach-"));
+      holder = path.join(dir, "lock-holder.mjs");
+      starter = path.join(dir, "starter.mjs");
+      for (const [name, outfile] of [
+        ["lock-holder", holder],
+        ["starter", starter],
+      ] as const) {
+        await build({
+          entryPoints: [path.join(import.meta.dirname, `fixtures/${name}.ts`)],
+          outfile,
+          bundle: true,
+          platform: "node",
+          format: "esm",
+          logLevel: "silent",
+        });
+      }
+    });
+
+    afterAll(async () => {
+      for (const pid of [winner, starterPid]) {
+        if (pid !== undefined && processExists(pid)) {
+          process.kill(pid, "SIGKILL");
+        }
+      }
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    it("keeps running when the starter's whole process tree is killed", async () => {
+      const child = spawn(process.execPath, [starter, dir, holder], {
+        stdio: ["ignore", "pipe", "inherit"],
+      });
+      starterPid = child.pid;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("the starter never connected")), 15_000);
+        child.stdout.on("data", (chunk: Buffer) => {
+          if (chunk.toString().includes("connected")) {
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+      });
+      winner = Number((await readFile(path.join(dir, "winners"), "utf8")).trim());
+      const tree = descendants(child.pid as number);
+      expect(tree).not.toContain(winner);
+
+      for (const pid of [child.pid as number, ...tree]) {
+        process.kill(pid, "SIGKILL");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      expect(processExists(winner)).toBe(true);
+    }, 30_000);
+  },
+);

@@ -5,7 +5,10 @@ import { appendFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import path from "node:path";
+import { detachFromParent } from "../../src/shared/detach.js";
 import { acquireLock, socketIsServing } from "../../src/sidecar/lock.js";
+
+detachFromParent();
 
 const dir = process.argv[2] ?? ".";
 const socketPath = path.join(dir, "bot.sock");
