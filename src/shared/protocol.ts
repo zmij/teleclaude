@@ -118,6 +118,11 @@ export type SessionEvent =
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
   | { type: "polling-resumed" }
+  /**
+   * The sidecar is shutting down on request (`/teleclaude restart`), so a
+   * session expects the connection to drop and a fresh sidecar after it.
+   */
+  | { type: "restarting"; by: string }
   /** A vote or a change of vote in a poll that asked for each vote (`notifyVotes`). */
   | {
       type: "poll-vote";
@@ -167,6 +172,11 @@ export type Request =
     } & EphemeralTarget)
   /** Resumes polling after it stopped (for example after a conflict). */
   | { id: number; type: "resume-polling"; sessionId: string }
+  /**
+   * Stops the sidecar cleanly so a fresh one can start (`/teleclaude restart`).
+   * Any connection of this OS user may ask: the socket is private to the user.
+   */
+  | { id: number; type: "shutdown"; sessionId: string }
   /** The bot's settings and known groups, or its role in one group (`chatId`). */
   | { id: number; type: "info"; sessionId: string; chatId?: number }
   /** Records how the session handles this bot's messages (for status and /status). */
@@ -554,6 +564,8 @@ export type ErrorCode =
 export interface StatusResult {
   registered: boolean;
   attached: boolean;
+  /** The sidecar's process id (for /teleclaude restart's report). */
+  pid?: number;
   /** Label of the session attached to this bot, if any. */
   attachedLabel?: string;
   /** Whether the sidecar is receiving Telegram messages. */
@@ -662,6 +674,7 @@ export function parseRequest(value: unknown): Request {
     case "detach":
     case "status":
     case "resume-polling":
+    case "shutdown":
       return { id, type, sessionId };
     case "delegation": {
       const mode = record.mode;

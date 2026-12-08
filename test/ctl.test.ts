@@ -78,6 +78,14 @@ describe("ctl command line", () => {
     });
   });
 
+  it("restarts without a session, reporting when nothing was running", () => {
+    expect(run(["restart", "--bot=-dash_bot"]).out).toEqual({
+      ok: true,
+      bot: "-dash_bot",
+      stopped: "not-running",
+    });
+  });
+
   it("reports a malformed chat id instead of guessing", () => {
     expect(run(["info", "--session=s", "--chat=abc"]).out).toMatchObject({
       ok: false,

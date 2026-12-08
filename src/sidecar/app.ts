@@ -158,6 +158,8 @@ export interface SidecarDeps {
   idleTimeoutMs: number;
   /** Called when the sidecar has been idle long enough to exit. */
   onIdle: () => void;
+  /** Called when a session or ctl asks the sidecar to stop (`/teleclaude restart`). */
+  onShutdown?: (requestedBy: string) => void;
   log: (line: string) => void;
   /** How long "typing…" is shown without an answer; defaults to five minutes. */
   typingTimeoutMs?: number;
@@ -915,6 +917,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     transcription: () => transcription.state(),
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: deps.onIdle,
+    ...(deps.onShutdown !== undefined && { onShutdown: deps.onShutdown }),
     log,
   });
 

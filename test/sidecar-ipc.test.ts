@@ -64,6 +64,7 @@ describe("sidecar IPC with several sessions", () => {
   let owner: FakeOwner;
   let server: SidecarServer;
   let onIdle: () => void;
+  let shutdowns: string[];
   let allowedChats: Set<number>;
   let polling: PollingControl & { active: boolean; resumes: number; failResume: boolean };
   const open: SidecarConnection[] = [];
@@ -76,6 +77,7 @@ describe("sidecar IPC with several sessions", () => {
       polling,
       idleTimeoutMs,
       onIdle: () => onIdle(),
+      onShutdown: (by) => shutdowns.push(by),
     });
     await server.listen(socketPath);
   }
@@ -104,6 +106,7 @@ describe("sidecar IPC with several sessions", () => {
     socketPath = path.join(dir, "bot.sock");
     owner = new FakeOwner();
     onIdle = () => {};
+    shutdowns = [];
     allowedChats = new Set();
     polling = {
       active: true,
@@ -164,6 +167,7 @@ describe("sidecar IPC with several sessions", () => {
       registered: true,
       attached: false,
       attachedLabel: "project-b",
+      pid: process.pid,
       polling: true,
     });
   });
@@ -259,6 +263,25 @@ describe("sidecar IPC with several sessions", () => {
     expect(owner.sent).toEqual([NO_SESSION_REPLY]);
   });
 
+  it("shuts down on request, telling every session and the owner first", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await ctl({ type: "attach", sessionId: "a" });
+
+    expect(await ctl({ type: "shutdown", sessionId: "b" })).toEqual({});
+    await vi.waitFor(() => expect(shutdowns).toEqual(["project-b"]));
+    for (const each of [a, b]) {
+      await vi.waitFor(() =>
+        expect(each.events).toContainEqual({ type: "restarting", by: "project-b" }),
+      );
+    }
+    expect(owner.sent.at(-1)).toBe("Restarting (requested by project-b).");
+
+    // A ctl connection that never registered is named as such.
+    await ctl({ type: "shutdown", sessionId: "ctl" });
+    await vi.waitFor(() => expect(shutdowns).toEqual(["project-b", "teleclaude ctl"]));
+  });
+
   it("rejects malformed requests without dropping the connection", async () => {
     const connection = await SidecarConnection.connect(socketPath);
     open.push(connection);
@@ -268,6 +291,7 @@ describe("sidecar IPC with several sessions", () => {
     expect((await connection.request({ type: "status", sessionId: "a" })).status).toEqual({
       registered: false,
       attached: false,
+      pid: process.pid,
       polling: true,
     });
   });

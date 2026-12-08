@@ -16,6 +16,10 @@
   attached in the meantime. A plugin reload, a disconnect or a take-over still leaves the session
   detached: run `/teleclaude connect`. A sidecar with no sessions exits after 15 minutes and starts
   again on the next connect.
+- **After updating teleclaude, or when the sidecar misbehaves:** `/teleclaude restart [bot]`. It
+  asks the running sidecar to stop (the bot tells you "Restarting (requested by …)."), or stops it
+  by signal if it does not answer, starts a fresh one with the current build and attaches this
+  session again, with its project commands and delegation. It works after a plugin reload too.
 - **`/teleclaude resume` says the session isn't attached.** Polling is back, but messages go
   nowhere until you run `/teleclaude connect`.
 - **"Polling stopped" (conflict).** Another program polls the same bot token (another machine, a

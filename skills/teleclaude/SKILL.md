@@ -131,8 +131,10 @@ yours alone. Escalations arrive as messages from the agent, quoting the original
 
 ## When something is wrong
 
-- "No sidecar is running" or a send fails: the session may be detached; ask the person to run
-  `/teleclaude connect` (a sidecar restart detaches sessions).
+- "No sidecar is running" or a send fails: the session may be detached (after a plugin reload, a
+  disconnect or a take-over; a sidecar restart re-attaches by itself). Ask the person to run
+  `/teleclaude connect`, or `/teleclaude restart` when the sidecar itself misbehaves or teleclaude
+  was just updated.
 - "Polling stopped": another program polls the same bot. `/teleclaude resume` takes it back once
   the other program has stopped.
 - `/teleclaude status` shows the bot, polling, the attached session and transcription.

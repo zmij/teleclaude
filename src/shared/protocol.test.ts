@@ -54,7 +54,7 @@ describe("parseRequest", () => {
     ["an array", [], /must be an object/],
     ["a missing id", { type: "attach", sessionId: "s" }, /id must be an integer/],
     ["a fractional id", { id: 1.5, type: "attach", sessionId: "s" }, /id must be an integer/],
-    ["an unknown type", { id: 1, type: "shutdown", sessionId: "s" }, /unknown request type/],
+    ["an unknown type", { id: 1, type: "self-destruct", sessionId: "s" }, /unknown request type/],
     ["a missing session id", { id: 1, type: "attach" }, /sessionId must be/],
     ["an empty session id", { id: 1, type: "attach", sessionId: "" }, /sessionId must be/],
     ["a register without label", { id: 1, type: "register", sessionId: "s" }, /label must be/],

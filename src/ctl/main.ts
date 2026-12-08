@@ -26,6 +26,7 @@
 //       [--to-user <id> [--reply-to-ephemeral <id>]]
 //       < {"files":[{"path":"/abs/file.png","kind":"photo"}],"caption":"…","silent":false,"spoiler":false}
 //   node ctl.mjs transcription status|install|uninstall [--bot <name>]   (no sidecar needed)
+//   node ctl.mjs restart [--session <id>] [--bot <name>]   (stops the sidecar; the bridge starts a new one)
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 import { parseArgs } from "node:util";
@@ -36,6 +37,7 @@ import { pollSpecFromTool } from "../shared/polls.js";
 import { parseProjectFile } from "../shared/project.js";
 import type { RequestBody } from "../shared/protocol.js";
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
+import { RestartError, restartSidecar } from "../shared/restart.js";
 import { delegateSettings, listBots, resolveTarget } from "../shared/sidecar.js";
 import { envStatus, installEnv, uninstallEnv } from "../shared/transcription-env.js";
 
@@ -363,6 +365,20 @@ async function main(): Promise<number> {
   }
   if (verb === "transcription") {
     return transcription(positionals[1] ?? "status");
+  }
+  if (verb === "restart") {
+    const target = await resolveTarget(values.project, values.bot);
+    try {
+      const outcome = await restartSidecar(target.paths, { sessionId: values.session || "ctl" });
+      print({ ok: true, bot: target.bot.name, ...outcome });
+      return 0;
+    } catch (error) {
+      if (error instanceof RestartError) {
+        print({ ok: false, bot: target.bot.name, error: "restart-failed", message: error.message });
+        return 1;
+      }
+      throw error;
+    }
   }
   if (verb === "delegate-settings") {
     const projectFile =
