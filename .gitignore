@@ -1,0 +1,54 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# Test / coverage
+coverage/
+.nyc_output/
+junit.xml
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment & secrets (Telegram bot tokens, API keys, etc.)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Local runtime state (bot sessions, sqlite, sockets)
+*.sqlite
+*.sqlite3
+*.db
+*.sock
+.state/
+tmp/
+
+# Claude Code local (per-user) settings
+.claude/settings.local.json
+
+# Editors / OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Package archives
+*.tgz
