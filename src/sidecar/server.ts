@@ -1,5 +1,6 @@
 import { chmod } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
+import type { CommandConfig } from "../shared/config.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import {
   type ChatRef,
@@ -50,6 +51,8 @@ export interface SidecarServerOptions {
   onIdle: () => void;
   /** Diagnostic log; never receives message contents or secrets. */
   log?: (line: string) => void;
+  /** Called when the attached session's project commands change (on attach, detach, update). */
+  onCommandsChange?: (commands: Record<string, CommandConfig>) => void;
 }
 
 /** Reply when nobody can receive a forwarded message. */
@@ -66,6 +69,10 @@ export class SidecarServer {
   readonly #connections = new Map<ConnectionId, Socket>();
   /** How each registered session handles messages, when it delegates them. */
   readonly #delegations = new Map<string, Delegation>();
+  /** The Telegram commands each registered session's project adds. */
+  readonly #commands = new Map<string, Record<string, CommandConfig>>();
+  /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
+  #reportedCommands = "{}";
   readonly #options: SidecarServerOptions;
   readonly #server: Server;
   #nextConnection = 1;
@@ -129,6 +136,22 @@ export class SidecarServer {
     return attached === undefined ? undefined : this.#delegations.get(attached.sessionId);
   }
 
+  /** The Telegram commands the attached session's project adds. */
+  get attachedCommands(): Record<string, CommandConfig> {
+    const attached = this.#attachments.attached;
+    return (attached === undefined ? undefined : this.#commands.get(attached.sessionId)) ?? {};
+  }
+
+  /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
+  #checkCommands(): void {
+    const commands = this.attachedCommands;
+    const key = JSON.stringify(commands);
+    if (key !== this.#reportedCommands) {
+      this.#reportedCommands = key;
+      this.#options.onCommandsChange?.(commands);
+    }
+  }
+
   /** Number of registered sessions. */
   get sessions(): number {
     return this.#attachments.size;
@@ -162,12 +185,19 @@ export class SidecarServer {
       void this.#apply(this.#attachments.unregister(connection));
       if (sessionId !== undefined && !this.#attachments.status(sessionId).registered) {
         this.#delegations.delete(sessionId);
+        this.#commands.delete(sessionId);
       }
+      this.#checkCommands();
       this.#armIdleTimer();
     });
   }
 
   async #handle(connection: ConnectionId, value: unknown): Promise<void> {
+    await this.#handleRequest(connection, value);
+    this.#checkCommands();
+  }
+
+  async #handleRequest(connection: ConnectionId, value: unknown): Promise<void> {
     let request: Request;
     try {
       request = parseRequest(value);
@@ -235,6 +265,15 @@ export class SidecarServer {
             ...(request.model !== undefined && { model: request.model }),
           });
         }
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "commands": {
+        if (!this.#attachments.status(sessionId).registered) {
+          this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
+        }
+        this.#commands.set(sessionId, request.commands);
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }

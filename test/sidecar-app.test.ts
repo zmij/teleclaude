@@ -203,6 +203,49 @@ describe("sidecar with Telegram, store and sessions", () => {
     ]);
   });
 
+  it("adds the attached session's project commands to the menu and routing", async () => {
+    const events = await attachedSession("a");
+    telegram.menus.length = 0;
+    await request({
+      type: "commands",
+      sessionId: "a",
+      commands: {
+        deploy: { description: "Deploy staging" },
+        hours: { description: "Office hours", response: "10 to 18 CET." },
+      },
+    });
+    await vi.waitFor(() => expect(telegram.menus).toHaveLength(3));
+    expect(telegram.menus[0]).toEqual({
+      scope: "all_private_chats",
+      commands: ["start", "hello", "deploy", "hours", "status"],
+    });
+
+    // A bare /deploy in a group is ours now, and goes to the session.
+    const command = (text: string): TgMessage => ({
+      ...inGroup(FRIEND, text, false),
+      entities: [{ type: "bot_command", offset: 0, length: text.length }],
+    });
+    await telegram.receive(command("/deploy"));
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toMatchObject({ type: "message", command: { name: "deploy" } }),
+    );
+    await telegram.receive(command("/hours"));
+    expect(telegram.sent.at(-1)).toMatchObject({ chatId: GROUP, text: "10 to 18 CET." });
+
+    // Once the session detaches, the menu is the configured one again.
+    telegram.menus.length = 0;
+    await request({ type: "detach", sessionId: "a" });
+    await vi.waitFor(() => expect(telegram.menus).toHaveLength(3));
+    expect(telegram.menus[0]?.commands).toEqual(["start", "hello", "status"]);
+  });
+
+  it("refuses project commands that clash with teleclaude's own", async () => {
+    await attachedSession("a");
+    await expect(
+      request({ type: "commands", sessionId: "a", commands: { status: { description: "x" } } }),
+    ).rejects.toThrow(/one of teleclaude's own commands/);
+  });
+
   it("lets the owner grant access by forwarding a message and sending /allow", async () => {
     const stranger = { id: 2001, first_name: "New", username: "newbie" };
     await telegram.receive({

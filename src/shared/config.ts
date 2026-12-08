@@ -297,6 +297,19 @@ export function resolveBot(
 }
 
 function parseCommands(value: unknown, where: string): ReadonlyMap<string, CommandConfig> {
+  const commands = parseCommandEntries(value, where);
+  // /start is always in the menu; without a response it goes to the session.
+  if (!commands.has("start")) {
+    commands.set("start", { description: DEFAULT_START_DESCRIPTION });
+  }
+  return commands;
+}
+
+/**
+ * Telegram commands as the config and project files declare them: a map of
+ * name to `{description, response?}` (`null` allowed for `start`).
+ */
+export function parseCommandEntries(value: unknown, where: string): Map<string, CommandConfig> {
   const commands = new Map<string, CommandConfig>();
   const entries = value === undefined ? {} : expectMap(value, where);
   for (const [name, spec] of Object.entries(entries)) {
@@ -326,10 +339,6 @@ function parseCommands(value: unknown, where: string): ReadonlyMap<string, Comma
       description: description.trim(),
       ...(typeof map.response === "string" && { response: map.response }),
     });
-  }
-  // /start is always in the menu; without a response it goes to the session.
-  if (!commands.has("start")) {
-    commands.set("start", { description: DEFAULT_START_DESCRIPTION });
   }
   return commands;
 }

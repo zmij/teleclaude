@@ -1,4 +1,4 @@
-import type { BotConfig } from "../shared/config.js";
+import type { BotConfig, CommandConfig } from "../shared/config.js";
 import type { InfoResult, PollingStopReason } from "../shared/protocol.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./routing.js";
@@ -23,10 +23,11 @@ export function threadOf(message: TgMessage): number | undefined {
 async function publishMenus(
   telegram: TelegramPort,
   bot: BotConfig,
+  commands: ReadonlyMap<string, CommandConfig>,
   log: (line: string) => void,
 ): Promise<void> {
   // The bot's own commands (/start first), then teleclaude's.
-  const configured: MenuCommand[] = [...bot.commands]
+  const configured: MenuCommand[] = [...commands]
     .sort(([a], [b]) => (a === "start" ? -1 : b === "start" ? 1 : 0))
     .map(([command, { description }]) => ({ command, description }));
   const entries = Object.entries(BOT_COMMANDS);
@@ -46,6 +47,17 @@ async function publishMenus(
       log(`publishing the ${scope.type} command menu failed: ${(error as Error).message}`);
     }
   }
+}
+
+/**
+ * The bot's commands: the configured ones, then those the attached session's
+ * project adds (a project's command replaces a configured one of that name).
+ */
+export function mergeCommands(
+  configured: ReadonlyMap<string, CommandConfig>,
+  project: Record<string, CommandConfig>,
+): ReadonlyMap<string, CommandConfig> {
+  return new Map([...configured, ...Object.entries(project)]);
 }
 
 /** How often the sidecar deletes messages past their retention. */
@@ -79,6 +91,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const identity = await telegram.identify();
   log(`telegram bot @${identity.username} (${identity.id})`);
 
+  const commands = () => mergeCommands(bot.commands, server.attachedCommands);
+  // Menu updates run one at a time, so the last change wins.
+  let menus = Promise.resolve();
+  const updateMenus = (): void => {
+    menus = menus.then(() => publishMenus(telegram, bot, commands(), log));
+  };
+
   // The owner's latest forwarded message, so `/allow` can follow a forward.
   let recentForward: { message: TgMessage; at: number } | undefined;
 
@@ -97,7 +116,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     ) {
       recentForward = { message, at: Date.now() };
     }
-    const decision = route(message, identity, store.access(bot.ownerId), bot.commands);
+    const decision = route(message, identity, store.access(bot.ownerId), commands());
     store.record(message, decision);
     if (decision.action === "ignore" && message.chat.type !== "private") {
       // Entity types only, never text: enough to see why a mention was not recognised.
@@ -235,13 +254,18 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
     },
     describe,
+    onCommandsChange: (project) => {
+      log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
+      updateMenus();
+    },
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: deps.onIdle,
     log,
   });
 
   await server.listen(deps.socketPath);
-  await publishMenus(telegram, bot, log);
+  updateMenus();
+  await menus;
   startPolling();
 
   return {
@@ -249,6 +273,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     async stop() {
       clearInterval(pruneTimer);
       typing.stopAll();
+      await menus;
       await telegram.stopPolling();
       await server.close();
     },

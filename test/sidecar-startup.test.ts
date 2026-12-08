@@ -61,7 +61,8 @@ describe.skipIf(process.platform === "win32")("concurrent sidecar start-up", () 
         process.kill(pid, "SIGKILL");
       }
     }
-    await rm(dir, { recursive: true, force: true });
+    // Losing starters may still be writing their logs as they exit.
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   it("leaves exactly one sidecar when many clients start one at once", async () => {
@@ -139,7 +140,7 @@ describe.skipIf(process.platform === "win32")(
           process.kill(pid, "SIGKILL");
         }
       }
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
 
     it("keeps running when the starter's whole process tree is killed", async () => {

@@ -5,11 +5,14 @@
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]  < text
 //   node ctl.mjs info --session <id> [--project <dir>] [--bot <name>] [--chat <id>]
 //   node ctl.mjs bots [--project <dir>]   (bot names and the default; never tokens)
-//   node ctl.mjs delegate-settings [--project <dir>] [--bot <name>]   (model, mode, instructions)
+//   node ctl.mjs delegate-settings [--project <dir>] [--bot <name>] [--project-file <path> < text]
+//       (model, mode, instructions; the project file's text, as the plugin read it, on stdin)
+//   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 import { parseArgs } from "node:util";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import { DELEGATE_MODES, type DelegateMode } from "../shared/config.js";
+import { parseProjectFile } from "../shared/project.js";
 import type { RequestBody } from "../shared/protocol.js";
 import { delegateSettings, listBots, resolveTarget } from "../shared/sidecar.js";
 
@@ -23,6 +26,7 @@ const { values, positionals } = parseArgs({
     model: { type: "string" },
     chat: { type: "string" },
     thread: { type: "string" },
+    "project-file": { type: "string" },
   },
 });
 
@@ -49,6 +53,11 @@ function integer(name: string, value: string | undefined): number | undefined {
   return parsed;
 }
 
+/** The project file as messages name it. */
+function projectFileName(): string {
+  return values["project-file"] || "the project's teleclaude file";
+}
+
 async function request(verb: string, sessionId: string): Promise<RequestBody> {
   switch (verb) {
     case "attach":
@@ -69,6 +78,10 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.model !== undefined && values.model !== "" && { model: values.model }),
       };
     }
+    case "commands": {
+      const project = parseProjectFile(await readStdin(), projectFileName());
+      return { type: "commands", sessionId, commands: project.commands };
+    }
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...(chatId !== undefined && { chatId }) };
@@ -87,7 +100,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, delegation, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, delegation, commands, delegate-settings or bots`,
       );
   }
 }
@@ -99,7 +112,11 @@ async function main(): Promise<number> {
     return 0;
   }
   if (verb === "delegate-settings") {
-    print({ ok: true, ...(await delegateSettings(values.project, values.bot)) });
+    const projectFile =
+      values["project-file"] === undefined
+        ? undefined
+        : { text: await readStdin(), where: projectFileName() };
+    print({ ok: true, ...(await delegateSettings(values.project, values.bot, projectFile)) });
     return 0;
   }
   const sessionId = values.session;
@@ -126,7 +143,13 @@ async function main(): Promise<number> {
   }
   try {
     const reply = await connection.request(body);
-    print({ ok: true, bot: target.bot.name, running: true, ...reply });
+    print({
+      ok: true,
+      bot: target.bot.name,
+      running: true,
+      ...reply,
+      ...(body.type === "commands" && { commands: Object.keys(body.commands) }),
+    });
     return 0;
   } catch (error) {
     if (error instanceof SidecarError) {
