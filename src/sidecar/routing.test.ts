@@ -192,6 +192,34 @@ describe("route: bot commands", () => {
   });
 });
 
+describe("route: media", () => {
+  const photo = { photo: [{ file_id: "F", file_unique_id: "U", width: 10, height: 10 }] };
+
+  it("delivers media without a caption like text, and stores the rest", () => {
+    expect(route({ ...dm(OWNER), ...photo }, bot, access)).toEqual({ action: "forward", text: "" });
+    expect(route({ ...dm(STRANGER), ...photo }, bot, access)).toEqual({ action: "refuse" });
+    expect(route({ ...group(OWNER, ""), text: undefined, ...photo }, bot, access)).toEqual({
+      action: "ignore",
+      reason: "not-addressed",
+    });
+  });
+
+  it("delivers captioned media addressed to the bot in a group", () => {
+    const message: TgMessage = {
+      ...group(FRIEND, ""),
+      text: undefined,
+      entities: undefined,
+      caption: "@test_bot what is this",
+      caption_entities: [{ type: "mention", offset: 0, length: 9 }],
+      ...photo,
+    };
+    expect(route(message, bot, access)).toEqual({
+      action: "forward",
+      text: "@test_bot what is this",
+    });
+  });
+});
+
 describe("route: forwarded messages", () => {
   const forwarded = (message: TgMessage): TgMessage => ({
     ...message,

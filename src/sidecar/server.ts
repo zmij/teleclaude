@@ -8,14 +8,18 @@ import {
   type ContactsKind,
   type ContactsResult,
   type Delegation,
+  type DownloadRequest,
+  type DownloadResult,
   type ErrorCode,
   type HistoryMessage,
   type HistoryRange,
   type InfoResult,
+  type MediaSummary,
   parseRequest,
   type Request,
   type Response,
   type SenderRef,
+  type SendMediaRequest,
   type ServerMessage,
   type SessionEvent,
 } from "../shared/protocol.js";
@@ -41,6 +45,9 @@ export interface IncomingMessage {
   command?: { name: string; args: string };
   /** Forwarded messages collected in the chat since the last delivered one. */
   forwarded?: number;
+  /** Telegram's message id in the chat (for download). */
+  messageId?: number;
+  media?: MediaSummary;
 }
 
 export interface SidecarServerOptions {
@@ -58,6 +65,11 @@ export interface SidecarServerOptions {
   onIdle: () => void;
   /** Diagnostic log; never receives message contents or secrets. */
   log?: (line: string) => void;
+  /** Downloads and sends media; requests are checked for attachment and chat first. */
+  media?: {
+    download(request: DownloadRequest & { chatId: number }): Promise<DownloadResult>;
+    send(request: SendMediaRequest & { chatId: number }): Promise<number[]>;
+  };
   /** Sends, closes and reports polls. */
   polls?: {
     create(spec: PollSpec, chatId: number): Promise<PollState>;
@@ -432,6 +444,44 @@ export class SidecarServer {
           });
         } catch (error) {
           this.#respond(connection, id, "contacts-failed", error as Error);
+        }
+        return;
+      }
+      case "download":
+      case "send-media": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot",
+          );
+          return;
+        }
+        const media = this.#options.media;
+        if (media === undefined) {
+          this.#respond(connection, id, "bad-request", "this sidecar does not handle media");
+          return;
+        }
+        if (request.type === "download") {
+          try {
+            const download = await media.download({ ...request, chatId });
+            this.#write(connection, { type: "response", id, ok: true, download });
+          } catch (error) {
+            this.#respond(connection, id, "download-failed", error as Error);
+          }
+          return;
+        }
+        try {
+          const messageIds = await media.send({ ...request, chatId });
+          this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
+        } catch (error) {
+          this.#respond(connection, id, "send-failed", error as Error);
         }
         return;
       }
