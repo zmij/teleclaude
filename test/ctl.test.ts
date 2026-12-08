@@ -14,8 +14,12 @@ describe("ctl command line", () => {
   let ctl: string;
   let env: NodeJS.ProcessEnv;
 
-  const run = (args: string[], input = "") => {
-    const result = spawnSync(process.execPath, [ctl, ...args], { env, input, encoding: "utf8" });
+  const run = (args: string[], input = "", extraEnv: NodeJS.ProcessEnv = {}) => {
+    const result = spawnSync(process.execPath, [ctl, ...args], {
+      env: { ...env, ...extraEnv },
+      input,
+      encoding: "utf8",
+    });
     return { code: result.status, out: JSON.parse(result.stdout.trim().split("\n").pop() ?? "{}") };
   };
 
@@ -171,5 +175,29 @@ describe("ctl command line", () => {
         JSON.stringify({ files: [{ path: "/a.png" }] }),
       ).out,
     ).toMatchObject({ ok: false, error: "not-running" });
+  });
+
+  it("reports and refuses transcription environments without a sidecar or Telegram", async () => {
+    const config = path.join(dir, "transcribe.yaml");
+    const venv = path.join(dir, "whisper");
+    await writeFile(
+      config,
+      `transcribe:\n  venv: ${venv}\n  model: tiny\ntelegram:\n  t_bot:\n    api-key: "111:${"A".repeat(35)}"\n    owner-id: 1\n  own_bot:\n    api-key: "222:${"B".repeat(35)}"\n    owner-id: 1\n    transcribe:\n      command: [stt, "{input}"]\n`,
+    );
+    await chmod(config, 0o600);
+    const withConfig = { TELECLAUDE_CONFIG: config };
+    expect(run(["transcription", "status", "--bot=t_bot"], "", withConfig).out).toEqual({
+      ok: true,
+      bot: "t_bot",
+      transcription: { kind: "managed", venv, state: "missing", installing: false },
+    });
+    expect(run(["transcription", "uninstall", "--bot=own_bot"], "", withConfig).out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/uses its own transcribe command/),
+    });
+    expect(run(["transcription", "upgrade", "--bot=t_bot"], "", withConfig).out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/use status, install or uninstall/),
+    });
   });
 });

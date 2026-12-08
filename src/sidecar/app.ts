@@ -4,21 +4,16 @@ import {
   MAX_HISTORY_MESSAGES,
   type PollingStopReason,
 } from "../shared/protocol.js";
+import type { InstallDeps } from "../shared/transcription-env.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { PollManager } from "./polls.js";
-import {
-  BOT_COMMANDS,
-  REFUSAL,
-  route,
-  senderName,
-  type TgMessage,
-  type UserCommand,
-} from "./routing.js";
+import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./routing.js";
 import { SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
 import type { MenuCommand, PollingEnd, TelegramPort } from "./telegram.js";
+import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 
 /**
@@ -91,55 +86,13 @@ export interface SidecarDeps {
   log: (line: string) => void;
   /** How long "typing…" is shown without an answer; defaults to five minutes. */
   typingTimeoutMs?: number;
-  /** Forward grouping timings (tests shorten them); defaults to {@link FORWARD_GROUPING}. */
-  forwardGrouping?: Partial<ForwardGrouping>;
-  /** The clock, in ms since epoch (tests set it). */
-  now?: () => number;
-}
-
-/**
- * How forwarded messages are attached to the message they go with.
- *
- * Forwarded with a comment, Telegram sends the comment first and then each
- * forwarded message, as separate updates with consecutive message ids and
- * the same `date` (whole seconds), some 50-150 ms apart. So a message for the
- * session waits while such forwards keep coming, and they are attached to
- * it. Forwards sent first and the instruction typed after them are attached
- * when they are recent.
- */
-export interface ForwardGrouping {
-  /** Deliver once no forward of the group arrived for this long. */
-  idleMs: number;
-  /** Deliver after this long at most, however many forwards keep coming. */
-  maxMs: number;
-  /**
-   * Earlier forwards (sent before the instruction) are attached only if they
-   * arrived this recently; older ones stay collected and readable in history.
-   */
-  recentMs: number;
-}
-
-export const FORWARD_GROUPING: ForwardGrouping = {
-  idleMs: 700,
-  maxMs: 5000,
-  recentMs: 2 * 60 * 1000,
-};
-
-/** A message routed to the session, waiting for forwarded messages sent with it. */
-interface Pending {
-  message: TgMessage;
-  decision: { text: string; command?: UserCommand | undefined };
-  /** Forwarded messages attached to it (Telegram ids, oldest first). */
-  forwarded: number[];
-  /** The message id the next forward of the group must have. */
-  nextId: number;
-  /** When it started waiting. */
-  since: number;
-  timer: NodeJS.Timeout;
+  /** How the managed transcription environment is installed (tests fake the programs). */
+  transcriptionInstall?: InstallDeps;
 }
 
 export interface Sidecar {
   server: SidecarServer;
+  transcription: Transcription;
   stop(): Promise<void>;
 }
 
@@ -165,6 +118,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   // "typing…" in a chat from the moment a message goes to the session until
   // the session answers there, or the time limit passes.
+  const transcription = new Transcription(bot.transcribe, log, deps.transcriptionInstall);
   const typing = new TypingIndicator((chatId, threadId) => telegram.sendTyping(chatId, threadId), {
     ...(deps.typingTimeoutMs !== undefined && { timeoutMs: deps.typingTimeoutMs }),
     log,
@@ -179,11 +133,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       recentForward = { message, at: Date.now() };
     }
     const decision = route(message, identity, store.access(bot.ownerId), commands());
-    const row = store.record(message, decision, now());
-    // Anything but a forward ends a group waiting in this chat: deliver it first.
-    if (decision.action !== "collect") {
-      await flush(chatKey(message));
-    }
+    const row = store.record(message, decision);
     if (decision.action === "ignore" && message.chat.type !== "private") {
       // Entity types only, never text: enough to see why a mention was not recognised.
       const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
@@ -203,6 +153,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         delegation: server.attachedDelegation,
         recentForward: recent,
         describe,
+        transcription: await transcription.state(),
       });
       await telegram.send(message.chat.id, reply, threadOf(message));
       return;
@@ -218,23 +169,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       } catch (error) {
         log(`reacting to a forwarded message failed: ${(error as Error).message}`);
       }
-      // Sent with a message that is still waiting (same second, next id): attach
-      // it and wait a little longer. Any other forward ends that group.
-      const key = chatKey(message);
-      const pending = pendingByChat.get(key);
-      if (pending !== undefined) {
-        if (message.date === pending.message.date && message.message_id === pending.nextId) {
-          pending.forwarded.push(message.message_id);
-          pending.nextId++;
-          clearTimeout(pending.timer);
-          pending.timer = setTimeout(
-            () => void flush(key),
-            Math.max(0, Math.min(grouping.idleMs, pending.since + grouping.maxMs - now())),
-          );
-        } else {
-          await flush(key);
-        }
-      }
       return;
     }
     if (decision.action === "refuse") {
@@ -242,48 +176,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       await telegram.send(message.chat.id, REFUSAL, threadOf(message));
       return;
     }
-    const { chat } = message;
-    if (decision.action !== "forward" || chat.type === "channel") {
-      return;
-    }
-    // A message in this chat still waiting goes first; this one waits in its place.
-    await flush(chatKey(message));
-    const key = chatKey(message);
-    const at = now();
-    pendingByChat.set(key, {
-      message,
-      decision,
-      forwarded: store.collectedIds(chat.id, row, at - grouping.recentMs),
-      nextId: message.message_id + 1,
-      since: at,
-      timer: setTimeout(() => void flush(key), grouping.idleMs),
-    });
-  };
-
-  // Messages for the session wait briefly, per chat (and thread), so that
-  // forwarded messages sent with them are attached instead of left behind.
-  const grouping: ForwardGrouping = { ...FORWARD_GROUPING, ...deps.forwardGrouping };
-  const now = deps.now ?? Date.now;
-  const pendingByChat = new Map<string, Pending>();
-  const chatKey = (message: TgMessage): string => `${message.chat.id}:${threadOf(message) ?? ""}`;
-
-  const flush = async (key: string): Promise<void> => {
-    const pending = pendingByChat.get(key);
-    if (pending === undefined) {
-      return;
-    }
-    pendingByChat.delete(key);
-    clearTimeout(pending.timer);
-    await deliver(pending);
-  };
-
-  const deliver = async ({ message, decision, forwarded }: Pending): Promise<void> => {
     const { chat, from } = message;
-    if (chat.type === "channel") {
+    if (decision.action !== "forward" || chat.type === "channel") {
       return;
     }
     const name = senderName(from);
     const threadId = threadOf(message);
+    const forwarded = store.collectedBefore(chat.id, row);
     const media = mediaOf(message);
     const delivered = await server.deliverMessage({
       text: decision.text,
@@ -299,7 +198,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ...(from?.username !== undefined && { username: from.username }),
       },
       ...(decision.command !== undefined && { command: decision.command }),
-      ...(forwarded.length > 0 && { forwarded }),
+      ...(forwarded > 0 && { forwarded }),
       messageId: message.message_id,
       ...(media !== undefined && { media: toDescription(media) }),
     });
@@ -343,6 +242,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         polling: telegram.polling,
         ...(label !== undefined && { attachedLabel: label }),
         ...(server.attachedDelegation !== undefined && { delegation: server.attachedDelegation }),
+        transcription: await transcription.state(),
         retentionMs: bot.retentionMs,
         grants: {
           dm: grants.filter((grant) => grant.dm).length,
@@ -424,6 +324,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
       updateMenus();
     },
+    transcription: () => transcription.state(),
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: deps.onIdle,
     log,
@@ -434,14 +335,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   await menus;
   polls.restore();
   startPolling();
+  // Never blocks start-up: a missing environment installs in the background.
+  transcription.start().catch((error: unknown) => {
+    log(`transcription: ${(error as Error).message}`);
+  });
 
   return {
     server,
+    transcription,
     async stop() {
       clearInterval(pruneTimer);
-      for (const key of [...pendingByChat.keys()]) {
-        await flush(key);
-      }
       typing.stopAll();
       polls.stopAll();
       await menus;

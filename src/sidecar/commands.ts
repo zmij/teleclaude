@@ -30,6 +30,8 @@ export interface CommandContext {
   recentForward: TgMessage | undefined;
   /** The bot overview, or one group's details. */
   describe: (chatId?: number) => Promise<InfoResult>;
+  /** Voice transcription state, when known. */
+  transcription?: string | undefined;
 }
 
 /** At most this many groups are looked up for /info. */
@@ -54,15 +56,19 @@ export async function answerCommand(
   }
   switch (command) {
     case "status": {
+      const voice =
+        context.transcription === undefined || context.transcription === "not-configured"
+          ? ""
+          : `\nVoice transcription: ${context.transcription.startsWith("failed") ? "failed" : context.transcription}`;
       if (context.attachedLabel === undefined) {
-        return "No Claude session is connected.";
+        return `No Claude session is connected.${voice}`;
       }
       const delegation = context.delegation;
       const delegated =
         delegation === undefined
           ? ""
           : ` (delegating: ${delegation.mode}${delegation.model ? `, ${delegation.model}` : ""})`;
-      return `Connected to Claude session: ${context.attachedLabel}${delegated}`;
+      return `Connected to Claude session: ${context.attachedLabel}${delegated}${voice}`;
     }
     case "users":
       return listUsers(context.store);
@@ -113,6 +119,9 @@ export function formatBotInfo(info: BotInfo): string[] {
     `• Privacy mode: ${privacy}`,
     `• Can be added to groups: ${yes(info.bot.canJoinGroups)}; threads in private chats: ${yes(info.bot.topicsEnabled)}; manages bots: ${yes(info.bot.canManageBots)}`,
     `• Messages kept for ${formatDuration(info.retentionMs)}; access granted: ${info.grants.dm} DM, ${info.grants.group} group`,
+    ...(info.transcription !== undefined && info.transcription !== "not-configured"
+      ? [`• Voice transcription: ${info.transcription}`]
+      : []),
   ];
 }
 

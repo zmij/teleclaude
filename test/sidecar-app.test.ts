@@ -815,6 +815,7 @@ describe("sidecar with Telegram, store and sessions", () => {
         info: {
           bot: expect.objectContaining({ username: "test_bot", canReadAllGroupMessages: true }),
           polling: true,
+          transcription: "not-configured",
           retentionMs: 7 * 24 * 60 * 60 * 1000,
           grants: { dm: 1, group: 1 },
           groups: [{ id: GROUP, type: "supergroup", title: "Team" }],

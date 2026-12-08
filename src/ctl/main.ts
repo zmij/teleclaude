@@ -16,16 +16,18 @@
 //   node ctl.mjs download --session <id> [--bot <name>] [--chat <id>] --message <id> --dir <absolute dir>
 //   node ctl.mjs send-media --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
 //       < {"files":[{"path":"/abs/file.png","kind":"photo"}],"caption":"…","silent":false,"spoiler":false}
+//   node ctl.mjs transcription status|install|uninstall [--bot <name>]   (no sidecar needed)
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 import { parseArgs } from "node:util";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
-import { DELEGATE_MODES, type DelegateMode } from "../shared/config.js";
+import { DELEGATE_MODES, type DelegateMode, loadConfig, resolveBot } from "../shared/config.js";
 import { historyRange } from "../shared/history.js";
 import { pollSpecFromTool } from "../shared/polls.js";
 import { parseProjectFile } from "../shared/project.js";
 import type { RequestBody } from "../shared/protocol.js";
 import { delegateSettings, listBots, resolveTarget } from "../shared/sidecar.js";
+import { envStatus, installEnv, uninstallEnv } from "../shared/transcription-env.js";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -217,11 +219,55 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
   }
 }
 
+/**
+ * The managed transcription environment of the resolved bot: status, install
+ * (progress as `{"progress": ...}` lines before the result) or uninstall.
+ * Needs no running sidecar and no Telegram.
+ */
+async function transcription(action: string): Promise<number> {
+  const config = await loadConfig();
+  const bot = values.bot
+    ? config.bots.get(values.bot)
+    : resolveBot(config, { projectDir: values.project });
+  if (bot === undefined) {
+    throw new Error(`no bot "${values.bot}" is configured`);
+  }
+  const settings = bot.transcribe;
+  if (action === "status") {
+    print({ ok: true, bot: bot.name, transcription: await envStatus(settings) });
+    return 0;
+  }
+  if (action !== "install" && action !== "uninstall") {
+    throw new Error(`unknown transcription action "${action}"; use status, install or uninstall`);
+  }
+  if (settings === undefined) {
+    throw new Error(
+      `transcription is not set up for ${bot.name}: add a transcribe section to the config`,
+    );
+  }
+  if (settings.kind !== "managed") {
+    throw new Error(
+      `${bot.name} uses its own transcribe command; teleclaude only installs its managed environment`,
+    );
+  }
+  if (action === "install") {
+    await installEnv(settings, { progress: (line) => print({ progress: line }) });
+  } else {
+    const removed = await uninstallEnv(settings.venv);
+    print({ progress: removed ? `removed ${settings.venv}` : `${settings.venv} was not there` });
+  }
+  print({ ok: true, bot: bot.name, transcription: await envStatus(settings) });
+  return 0;
+}
+
 async function main(): Promise<number> {
   const [verb = ""] = positionals;
   if (verb === "bots") {
     print({ ok: true, ...(await listBots(values.project)) });
     return 0;
+  }
+  if (verb === "transcription") {
+    return transcription(positionals[1] ?? "status");
   }
   if (verb === "delegate-settings") {
     const projectFile =

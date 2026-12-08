@@ -105,7 +105,29 @@ interface CtlResult {
   message?: string;
   bot?: string;
   running?: boolean;
-  status?: { registered: boolean; attached: boolean; attachedLabel?: string; polling?: boolean };
+  status?: {
+    registered: boolean;
+    attached: boolean;
+    attachedLabel?: string;
+    polling?: boolean;
+    transcription?: string;
+  };
+  // transcription status|install|uninstall
+  transcription?: {
+    kind: "managed" | "command" | "not-configured";
+    venv?: string;
+    state?: string;
+    installing?: boolean;
+    modelsBytes?: number;
+    command?: string[];
+    marker?: {
+      status: string;
+      model: string;
+      gpuLibraries: boolean;
+      fasterWhisper?: string;
+      error?: string;
+    };
+  };
   bots?: string[];
   default?: string | null;
   info?: InfoResult;
@@ -199,7 +221,7 @@ const DEFAULT_PROJECT_FILE = ".claude/teleclaude.md";
 const MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
 const USAGE =
-  "Usage: /teleclaude connect|disconnect|status|resume|info [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], or /teleclaude bots";
+  "Usage: /teleclaude connect|disconnect|status|resume|info [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall [bot], or /teleclaude bots";
 
 // Module state: a reload starts it over, and bridges (killed with the old
 // module) come back unattached, as after any reconnect. Bridges start on the
@@ -253,8 +275,8 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: COMMAND,
       description:
-        "Telegram bridge: connect, disconnect, status, resume, info [bot]; group <id|title>; bots",
-      argumentHint: "[connect|disconnect|status|resume|info|group|bots] [bot]",
+        "Telegram bridge: connect, disconnect, status, resume, info [bot]; group <id|title>; transcription status|install|uninstall; bots",
+      argumentHint: "[connect|disconnect|status|resume|info|group|transcription|bots] [bot]",
     });
     await $.tool.register({
       name: TOOL,
@@ -633,6 +655,27 @@ export const register: Register = (on, options) => {
     }
     if (verb === "group") {
       return { text: await describeGroupCommand($, e.args.trim().split(/\s+/).slice(1)) };
+    }
+    if (verb === "transcription") {
+      const [action = "status", namedBot] = e.args.trim().split(/\s+/).slice(1);
+      if (!["status", "install", "uninstall"].includes(action)) {
+        return { text: "Usage: /teleclaude transcription status|install|uninstall [bot]" };
+      }
+      const bot = namedBot ?? lastChat?.bot ?? (await defaultBot($));
+      if (bot === undefined) {
+        return {
+          text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
+        };
+      }
+      if (action === "install") {
+        // Takes minutes (packages, a model download): runs on, reporting through toasts.
+        void installTranscription($, bot);
+        return {
+          text: `Installing transcription for ${bot} in the background; progress shows as notifications.`,
+        };
+      }
+      const result = await ctl($, ["transcription", action], bot);
+      return { text: result.ok ? describeTranscription(result) : failure(result) };
     }
     if (!["connect", "disconnect", "status", "resume", "info"].includes(verb)) {
       return { text: USAGE };
@@ -1597,6 +1640,83 @@ function failure(result: CtlResult): string {
   return `teleclaude: ${result.message ?? result.error ?? "request failed"}`;
 }
 
+/** Installs the managed transcription environment through ctl, reporting each step as a toast. */
+async function installTranscription($: EngineInterface, bot: string): Promise<void> {
+  $.ui.toast(`teleclaude: installing transcription for ${bot}…`);
+  let last: CtlResult | undefined;
+  try {
+    const child = $.process.spawn({
+      argv: [
+        "node",
+        `${root}/dist/ctl.mjs`,
+        "transcription",
+        "install",
+        `--project=${projectDir}`,
+        `--bot=${bot}`,
+      ],
+    });
+    let buffer = "";
+    for await (const chunk of child) {
+      if (chunk.stream !== "stdout") {
+        continue;
+      }
+      buffer += chunk.text;
+      let newline = buffer.indexOf("\n");
+      while (newline !== -1) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf("\n");
+        let parsed: (CtlResult & { progress?: string }) | undefined;
+        try {
+          parsed = JSON.parse(line) as CtlResult & { progress?: string };
+        } catch {
+          continue;
+        }
+        if (parsed.progress !== undefined) {
+          $.ui.toast(`teleclaude (${bot}): ${parsed.progress}`);
+        } else {
+          last = parsed;
+        }
+      }
+    }
+  } catch (error) {
+    $.ui.toast(`teleclaude: cannot run the installer: ${(error as Error).message}`);
+    return;
+  }
+  if (last === undefined || !last.ok) {
+    $.ui.toast(`teleclaude: transcription install failed: ${last?.message ?? "no result"}`);
+  }
+}
+
+function describeTranscription(result: CtlResult): string {
+  const status = result.transcription;
+  if (status === undefined || status.kind === "not-configured") {
+    return `Transcription is not set up for ${result.bot}: add a transcribe section to the config (see docs/transcription.md).`;
+  }
+  if (status.kind === "command") {
+    return `Transcription for ${result.bot} uses your own command: ${(status.command ?? []).join(" ")}`;
+  }
+  const marker = status.marker;
+  const where = `in ${status.venv}`;
+  if (status.installing) {
+    return `Transcription for ${result.bot}: installing ${where}.`;
+  }
+  switch (status.state) {
+    case "missing":
+    case "empty":
+      return `Transcription for ${result.bot}: not installed ${where}. Run /teleclaude transcription install ${result.bot}.`;
+    case "foreign":
+      return `Transcription for ${result.bot}: ${status.venv} has files teleclaude did not create; point transcribe.venv at an empty or missing folder.`;
+    default: {
+      const size = status.modelsBytes ? `, models ${Math.round(status.modelsBytes / 1e6)} MB` : "";
+      const details = marker
+        ? `${marker.status}; model ${marker.model}${marker.fasterWhisper ? `, faster-whisper ${marker.fasterWhisper}` : ""}${marker.gpuLibraries ? ", GPU libraries" : ""}${size}${marker.error ? `; ${marker.error}` : ""}`
+        : "unknown";
+      return `Transcription for ${result.bot} ${where}: ${details}.`;
+    }
+  }
+}
+
 function describeStatus(result: CtlResult): string {
   if (!result.running) {
     return `Telegram bot ${result.bot}: sidecar not running.`;
@@ -1614,6 +1734,9 @@ function describeStatus(result: CtlResult): string {
         : "No session is connected.",
     );
     lines.push(`Run /teleclaude connect ${result.bot} to connect this session.`);
+  }
+  if (status?.transcription !== undefined && status.transcription !== "not-configured") {
+    lines.push(`Voice transcription: ${status.transcription}.`);
   }
   return lines.join("\n");
 }
