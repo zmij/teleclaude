@@ -1009,6 +1009,89 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(events.filter((event) => event.type === "poll-closed")).toHaveLength(1);
     });
 
+    it("takes replies to a poll option as comments on it, delivering only allowed people's", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(inGroup(OWNER, "@test_bot hi")); // the group may be asked now
+      const reply = await request({
+        type: "poll-create",
+        sessionId: "a",
+        poll: { question: "Ship on Friday?", options: ["yes", "no"], chatId: GROUP },
+      });
+      const poll = reply.poll as { id: string; messageId: number };
+      const pollMessage: TgMessage = {
+        message_id: poll.messageId,
+        date: 1_700_000_000,
+        chat: { id: GROUP, type: "supergroup", title: "Team" },
+        from: { id: 900, is_bot: true, first_name: "Test", username: "test_bot" },
+      };
+      const optionReply = (from: number, text: string, option: string): TgMessage => ({
+        ...inGroup(from, text, false),
+        reply_to_message: pollMessage,
+        reply_to_poll_option_id: option,
+      });
+
+      // An allowed user's comment reaches the session, saying which option it is about.
+      await telegram.receive(optionReply(FRIEND, "only if CI is green", `${poll.id}-1`));
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          type: "message",
+          text: "only if CI is green",
+          replyTo: poll.messageId,
+          replyToOption: { pollId: poll.id, index: 1, text: "no", question: "Ship on Friday?" },
+        }),
+      );
+      // A stranger's comment is stored and listed, but not delivered.
+      const delivered = events.filter((event) => event.type === "message").length;
+      await telegram.receive(optionReply(2001, "yes please", `${poll.id}-0`));
+      // An option added later is known by its persistent id from the poll update.
+      await telegram.pollUpdate({
+        kind: "poll",
+        poll: {
+          id: poll.id,
+          question: "Ship on Friday?",
+          options: [
+            { text: "yes", voter_count: 0, persistent_id: `${poll.id}-0` },
+            { text: "no", voter_count: 0, persistent_id: `${poll.id}-1` },
+            { text: "Monday", voter_count: 0, persistent_id: "added-1" },
+          ],
+          total_voter_count: 0,
+          is_closed: false,
+          is_anonymous: false,
+          type: "regular",
+          allows_multiple_answers: false,
+        },
+      });
+      await telegram.receive(optionReply(OWNER, "x".repeat(400), "added-1"));
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({ replyToOption: { index: 2, text: "Monday" } }),
+      );
+      expect(events.filter((event) => event.type === "message")).toHaveLength(delivered + 1);
+
+      const results = await request({ type: "poll-results", sessionId: "a", pollId: poll.id });
+      const comments = results.poll?.options.map((option) => option.comments ?? []);
+      expect(comments?.[0]).toEqual([
+        expect.objectContaining({
+          text: "yes please",
+          allowed: false,
+          from: expect.objectContaining({ id: 2001 }),
+        }),
+      ]);
+      expect(comments?.[1]).toEqual([
+        expect.objectContaining({ text: "only if CI is green", allowed: true }),
+      ]);
+      expect(comments?.[2]?.[0]).toMatchObject({ allowed: true, truncated: true });
+      expect(comments?.[2]?.[0]?.text).toHaveLength(301);
+
+      // History names the option too.
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        chatId: GROUP,
+        range: { kind: "last", count: 3 },
+      });
+      expect(history.history?.messages[0]?.replyToOption).toMatchObject({ text: "no" });
+    });
+
     it("closes on its timer, passes the close date to Telegram, and closes on request", async () => {
       const events = await attachedSession("a");
       await request({

@@ -83,7 +83,9 @@ messages and tells you what to do with them ("summarise these", "apply the comme
 people, rather than free text. Polls are non-anonymous by default. Set `close_after` (such as
 `30m`) and/or `min_answers`; the sidecar closes the poll and the final result comes to you as a
 message. `notify_votes: true` also sends each vote. `poll_results` and `polls` read them any time,
-`poll_close` closes one early. Quizzes need `correct_options`.
+`poll_close` closes one early. Quizzes need `correct_options`. People can reply to one option:
+such a message says `It replies to option "…" of poll "…"` and is a comment on that option
+(an instruction from the owner or an allowed user); `poll_results` lists all comments per option.
 
 ## Reactions from people
 
