@@ -7533,7 +7533,10 @@ var SidecarConnection = class _SidecarConnection {
     }
     this.#pending.delete(message.id);
     if (message.ok) {
-      pending.resolve(message.status === void 0 ? {} : { status: message.status });
+      pending.resolve({
+        ...message.status !== void 0 && { status: message.status },
+        ...message.info !== void 0 && { info: message.info }
+      });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
     }
@@ -7852,6 +7855,10 @@ async function request(verb, sessionId) {
       return { type: verb, sessionId };
     case "resume":
       return { type: "resume-polling", sessionId };
+    case "info": {
+      const chatId = integer("chat", values.chat);
+      return { type: "info", sessionId, ...chatId !== void 0 && { chatId } };
+    }
     case "send": {
       const text = await readStdin();
       const chatId = integer("chat", values.chat);
@@ -7866,7 +7873,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info or bots`
       );
   }
 }

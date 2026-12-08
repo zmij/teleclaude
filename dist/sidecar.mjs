@@ -22397,6 +22397,15 @@ function parseDuration(value, where = "duration") {
   }
   return amount * unit;
 }
+function formatDuration(ms) {
+  for (const unit of ["y", "m", "w", "d", "h"]) {
+    const size = DURATION_UNITS[unit];
+    if (ms >= size && ms % size === 0) {
+      return `${ms / size}${unit}`;
+    }
+  }
+  return `${Math.round(ms / 1e3)}s`;
+}
 var ConfigError = class extends Error {
   name = "ConfigError";
 };
@@ -22429,8 +22438,8 @@ function defaultConfigPath(env = process.env) {
 async function loadConfig(file = defaultConfigPath()) {
   let text;
   try {
-    const info = await stat(file);
-    if (process.platform !== "win32" && (info.mode & 63) !== 0) {
+    const info2 = await stat(file);
+    if (process.platform !== "win32" && (info2.mode & 63) !== 0) {
       throw new ConfigError(
         `${file} is accessible by other users; restrict it with: chmod 600 ${file}`
       );
@@ -22564,15 +22573,15 @@ function botPaths(bot, dir = runtimeDir()) {
 }
 async function ensureRuntimeDir(dir = runtimeDir()) {
   await mkdir(dir, { recursive: true, mode: 448 });
-  const info = await lstat(dir);
-  if (!info.isDirectory() || info.isSymbolicLink()) {
+  const info2 = await lstat(dir);
+  if (!info2.isDirectory() || info2.isSymbolicLink()) {
     throw new Error(`${dir} is not a directory`);
   }
   const uid = process.getuid?.();
-  if (uid !== void 0 && info.uid !== uid) {
+  if (uid !== void 0 && info2.uid !== uid) {
     throw new Error(`${dir} belongs to another user`);
   }
-  if ((info.mode & 63) !== 0) {
+  if ((info2.mode & 63) !== 0) {
     await chmod(dir, 448);
   }
   return dir;
@@ -22589,7 +22598,8 @@ var BOT_COMMANDS = {
     description: "Revoke access: /revoke [dm|group], on a forwarded message",
     ownerOnly: true
   },
-  users: { description: "List who has access", ownerOnly: true }
+  users: { description: "List who has access", ownerOnly: true },
+  info: { description: "Show the bot's settings and its rights in groups", ownerOnly: true }
 };
 var REFUSAL = "Sorry, this is a private bot; you are not on its list of allowed users.";
 function route(message, bot, access) {
@@ -22661,8 +22671,9 @@ function senderName(user) {
 }
 
 // src/sidecar/commands.ts
+var INFO_MAX_GROUPS = 10;
 var RECENT_FORWARD_MS = 10 * 60 * 1e3;
-function answerCommand(command, args, message, context) {
+async function answerCommand(command, args, message, context) {
   if (BOT_COMMANDS[command].ownerOnly) {
     if (message.from?.id !== context.ownerId) {
       return `Only the bot's owner can use /${command}.`;
@@ -22680,7 +22691,46 @@ function answerCommand(command, args, message, context) {
       return allow(args, message, context);
     case "revoke":
       return revoke(args, message, context);
+    case "info":
+      return info(context);
   }
+}
+async function info(context) {
+  const overview = await context.describe();
+  if (overview.kind !== "bot") {
+    return "Could not describe the bot.";
+  }
+  const lines = formatBotInfo(overview.info);
+  const groups = overview.info.groups.slice(0, INFO_MAX_GROUPS);
+  if (groups.length > 0) {
+    lines.push("", "Groups (seen recently):");
+    for (const group of groups) {
+      const detail = await context.describe(group.id);
+      if (detail.kind === "group" && detail.error === void 0 && "status" in detail.group) {
+        lines.push(`\u2022 ${formatGroupLine(detail.group)}`);
+      } else {
+        const why = detail.kind === "group" ? detail.error : void 0;
+        lines.push(`\u2022 ${group.title ?? group.id}: unavailable${why ? ` (${why})` : ""}`);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+function formatBotInfo(info2) {
+  const yes = (on) => on ? "yes" : "no";
+  const privacy = info2.bot.canReadAllGroupMessages ? "off (sees all group messages)" : "on (sees mentions and commands only)";
+  return [
+    `@${info2.bot.username} (${info2.bot.id})`,
+    `\u2022 Polling: ${info2.polling ? "on" : "stopped"}; session: ${info2.attachedLabel ?? "none connected"}`,
+    `\u2022 Privacy mode: ${privacy}`,
+    `\u2022 Can be added to groups: ${yes(info2.bot.canJoinGroups)}; threads in private chats: ${yes(info2.bot.topicsEnabled)}; manages bots: ${yes(info2.bot.canManageBots)}`,
+    `\u2022 Messages kept for ${formatDuration(info2.retentionMs)}; access granted: ${info2.grants.dm} DM, ${info2.grants.group} group`
+  ];
+}
+function formatGroupLine(group) {
+  const name = group.title ?? String(group.id);
+  const rights = group.rights.map((right) => right.replace(/^can_/, "").replaceAll("_", " "));
+  return `${name}: ${group.status}${rights.length > 0 ? ` (${rights.join(", ")})` : ""}`;
 }
 var SCOPE_WORDS = {
   dm: ["dm"],
@@ -22862,6 +22912,10 @@ function parseRequest(value) {
     case "status":
     case "resume-polling":
       return { id, type, sessionId };
+    case "info": {
+      const chatId = optionalInteger(record, "chatId");
+      return { id, type, sessionId, ...chatId !== void 0 && { chatId } };
+    }
     case "send": {
       const text = field(record, "text", LIMITS.text);
       const chatId = optionalInteger(record, "chatId");
@@ -23150,6 +23204,20 @@ var SidecarServer = class {
         });
         return;
       }
+      case "info": {
+        const describe2 = this.#options.describe;
+        if (describe2 === void 0) {
+          this.#respond(connection, id, "info-failed", "this sidecar cannot describe its bot");
+          return;
+        }
+        try {
+          const info2 = await describe2(request.chatId);
+          this.#write(connection, { type: "response", id, ok: true, info: info2 });
+        } catch (error) {
+          this.#respond(connection, id, "info-failed", error);
+        }
+        return;
+      }
       case "resume-polling": {
         const polling = this.#options.polling;
         if (polling === void 0) {
@@ -23278,11 +23346,12 @@ async function startSidecar(deps) {
     }
     if (decision.action === "command") {
       const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
-      const reply = answerCommand(decision.command, decision.args, message, {
+      const reply = await answerCommand(decision.command, decision.args, message, {
         ownerId: bot.ownerId,
         store,
         attachedLabel: server.attachedLabel,
-        recentForward: recent
+        recentForward: recent,
+        describe: describe2
       });
       await telegram.send(message.chat.id, reply, threadOf(message));
       return;
@@ -23325,6 +23394,36 @@ async function startSidecar(deps) {
       ...end.kind === "error" && { message: end.message }
     });
   };
+  const describe2 = async (chatId) => {
+    if (chatId !== void 0) {
+      const known = store.knownGroups().find((group) => group.id === chatId);
+      try {
+        return { kind: "group", group: await telegram.describeGroup(chatId, identity.id) };
+      } catch (error) {
+        return {
+          kind: "group",
+          group: known ?? { id: chatId, type: "unknown" },
+          error: error.message
+        };
+      }
+    }
+    const grants = store.grants();
+    const label = server.attachedLabel;
+    return {
+      kind: "bot",
+      info: {
+        bot: await telegram.describeBot(),
+        polling: telegram.polling,
+        ...label !== void 0 && { attachedLabel: label },
+        retentionMs: bot.retentionMs,
+        grants: {
+          dm: grants.filter((grant) => grant.dm).length,
+          group: grants.filter((grant) => grant.group).length
+        },
+        groups: store.knownGroups()
+      }
+    };
+  };
   const startPolling = () => telegram.startPolling(handle, onEnd);
   const prune = () => {
     const removed = store.pruneBefore(Date.now() - bot.retentionMs);
@@ -23349,6 +23448,7 @@ async function startSidecar(deps) {
         server.notifyAttached({ type: "polling-resumed" });
       }
     },
+    describe: describe2,
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: deps.onIdle,
     log: log2
@@ -23393,11 +23493,11 @@ async function acquireLock(lockPath, options = {}) {
   const isServing = options.isServing ?? (async () => false);
   const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
   const holderIsLive = async () => {
-    const info = await stat2(lockPath).catch(() => void 0);
-    if (info === void 0) {
+    const info2 = await stat2(lockPath).catch(() => void 0);
+    if (info2 === void 0) {
       return false;
     }
-    const young = Date.now() - info.mtimeMs < graceMs;
+    const young = Date.now() - info2.mtimeMs < graceMs;
     const holder = await readPid(lockPath);
     if (holder === void 0) {
       return young;
@@ -23460,8 +23560,8 @@ async function tryCreate(lockPath, pid) {
 async function breakStaleLock(lockPath, pid, holderIsLive) {
   const breakPath = `${lockPath}.break`;
   if (!await tryCreate(breakPath, pid)) {
-    const info = await stat2(breakPath).catch(() => void 0);
-    if (info !== void 0 && Date.now() - info.mtimeMs > BREAK_STALE_MS) {
+    const info2 = await stat2(breakPath).catch(() => void 0);
+    if (info2 !== void 0 && Date.now() - info2.mtimeMs > BREAK_STALE_MS) {
       await unlink(breakPath).catch(() => {
       });
     }
@@ -23551,11 +23651,11 @@ var MessageStore = class _MessageStore {
   static open(file) {
     const dir = path3.dirname(file);
     mkdirSync(dir, { recursive: true, mode: 448 });
-    const info = lstatSync(dir);
-    if (!info.isDirectory()) {
+    const info2 = lstatSync(dir);
+    if (!info2.isDirectory()) {
       throw new Error(`${dir} is not a directory`);
     }
-    if ((info.mode & 63) !== 0) {
+    if ((info2.mode & 63) !== 0) {
       chmodSync(dir, 448);
     }
     closeSync(openSync(file, "a", 384));
@@ -23588,6 +23688,18 @@ var MessageStore = class _MessageStore {
       route2.action,
       route2.action === "ignore" ? route2.reason : null
     );
+  }
+  /** Groups the bot has stored messages from, most recently active first, with their latest title. */
+  knownGroups() {
+    const rows = this.#db.prepare(
+      `SELECT chat_id, chat_type, chat_title, MAX(received_at) AS last FROM messages
+         WHERE chat_type IN ('group', 'supergroup') GROUP BY chat_id ORDER BY last DESC`
+    ).all();
+    return rows.map((row) => ({
+      id: row.chat_id,
+      type: row.chat_type,
+      ...row.chat_title !== null && { title: row.chat_title }
+    }));
   }
   /** Deletes messages received before `before` (ms since epoch); returns how many. */
   pruneBefore(before) {
@@ -23671,10 +23783,51 @@ var Telegram = class {
     return { id: me.id, username: me.username };
   }
   async send(chatId, text, threadId) {
-    const options = threadId === void 0 ? {} : { message_thread_id: threadId };
+    let thread = threadId;
     for (const part of splitMessage(text)) {
-      await this.#api.sendMessage(chatId, part, options);
+      try {
+        await this.#api.sendMessage(
+          chatId,
+          part,
+          thread === void 0 ? {} : { message_thread_id: thread }
+        );
+      } catch (error) {
+        if (thread === void 0 || !isMissingThread(error)) {
+          throw error;
+        }
+        this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
+        thread = void 0;
+        await this.#api.sendMessage(chatId, part);
+      }
     }
+  }
+  async describeBot() {
+    const me = await this.#api.getMe();
+    return {
+      id: Number(me.id),
+      username: String(me.username ?? ""),
+      canJoinGroups: me.can_join_groups === true,
+      canReadAllGroupMessages: me.can_read_all_group_messages === true,
+      topicsEnabled: me.has_topics_enabled === true,
+      canManageBots: me.can_manage_bots === true
+    };
+  }
+  async describeGroup(chatId, botId) {
+    const [chat, member] = await Promise.all([
+      this.#api.getChat(chatId),
+      this.#api.getChatMember(chatId, botId)
+    ]);
+    const switchedOn = (value) => Object.entries(value ?? {}).filter(([key, on]) => key.startsWith("can_") && on === true).map(([key]) => key);
+    return {
+      id: Number(chat.id),
+      ...typeof chat.title === "string" && { title: chat.title },
+      type: String(chat.type),
+      status: String(member.status),
+      rights: switchedOn(member),
+      isForum: chat.is_forum === true,
+      joinToSend: chat.join_to_send_messages === true,
+      memberPermissions: switchedOn(chat.permissions)
+    };
   }
   async setCommands(commands, scope) {
     await this.#api.setMyCommands(commands, scope === void 0 ? {} : { scope });
@@ -23706,6 +23859,9 @@ var Telegram = class {
     await bot?.stop();
   }
 };
+function isMissingThread(error) {
+  return error instanceof import_grammy.GrammyError && error.error_code === 400 && /thread not found|topic.*(closed|deleted|not found)/i.test(error.description);
+}
 function classifyPollingError(error) {
   if (error instanceof import_grammy.GrammyError) {
     if (error.error_code === 409) {

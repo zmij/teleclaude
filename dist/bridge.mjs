@@ -7536,7 +7536,10 @@ var SidecarConnection = class _SidecarConnection {
     }
     this.#pending.delete(message.id);
     if (message.ok) {
-      pending.resolve(message.status === void 0 ? {} : { status: message.status });
+      pending.resolve({
+        ...message.status !== void 0 && { status: message.status },
+        ...message.info !== void 0 && { info: message.info }
+      });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
     }
