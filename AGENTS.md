@@ -16,21 +16,34 @@ talks to one of the running Claude sessions, so a user can drive that session fr
 
 - **Language:** TypeScript, `strict` mode, ES modules.
 - **Runtime:** Node.js (current LTS).
-- **Package manager:** pnpm. Commit the lockfile; do not mix package managers.
+- **Package manager:** pnpm (pinned in `package.json`, via corepack). Commit the lockfile; do not
+  mix package managers. Dependency build scripts are denied unless listed under `allowBuilds` in
+  `pnpm-workspace.yaml`.
+- **Tooling:** Biome (lint + format), Vitest (tests), esbuild (bundling).
 
 ## Commands
 
-_To be filled in once the project is scaffolded._ Expected shape:
-
 ```sh
-pnpm install       # install dependencies
-pnpm build         # compile
+pnpm install       # install dependencies (Node 24, pnpm via corepack)
 pnpm typecheck     # tsc --noEmit
-pnpm lint          # lint + format check
-pnpm test          # unit tests
+pnpm lint          # biome check (lint + format check)
+pnpm format        # biome check --write
+pnpm test          # vitest run
+pnpm check         # typecheck + lint + test
+pnpm build         # bundle src/{sidecar,bridge,ctl}/main.ts into dist/*.mjs
 ```
 
-Before declaring a task done, run typecheck, lint and tests, and report the real results.
+Before declaring a task done, run `pnpm check` (and `pnpm build` if entry points changed),
+and report the real results.
+
+## Layout
+
+- `src/sidecar/` — the shared, long-lived Telegram sidecar (one per bot per OS user).
+- `src/bridge/` — per-session child spawned by the mod; streams sidecar events to stdout.
+- `src/ctl/` — one-shot client for attach / detach / status / send requests.
+- `src/shared/` — code shared between them (IPC framing and protocol).
+
+The design decisions are recorded on issue #2.
 
 ## Workflow rules
 
@@ -40,7 +53,7 @@ Before declaring a task done, run typecheck, lint and tests, and report the real
   `feat/telegram-auth`, `fix/reconnect-loop`. Agent-created branches may use `claude/<topic>`.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/):
   `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, `ci:`, `build:`.
-  Imperative mood, subject ≤ 72 chars, body explains *why*.
+  Imperative mood, subject ≤ 72 chars, body explains _why_.
 - Keep PRs small and focused; one logical change per PR. Fill in the PR template.
 - Do not open PRs, push, or change repository settings unless asked.
 - Do not rewrite history on branches you did not create.

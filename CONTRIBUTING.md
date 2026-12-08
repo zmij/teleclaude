@@ -5,7 +5,8 @@ AI agents should also read [AGENTS.md](AGENTS.md).
 
 ## Getting started
 
-Requirements: Node.js (current LTS) and [pnpm](https://pnpm.io/).
+Requirements: Node.js 24 (see `.nvmrc`) and [pnpm](https://pnpm.io/), enabled with
+`corepack enable`.
 
 ```sh
 git clone git@github.com:zmij/teleclaude.git
@@ -13,7 +14,7 @@ cd teleclaude
 pnpm install
 ```
 
-Setup, build and run instructions will be expanded once the project is scaffolded.
+Run `pnpm check` (typecheck, lint, tests) and `pnpm build` before pushing.
 
 ## Workflow
 
@@ -44,15 +45,15 @@ Setup, build and run instructions will be expanded once the project is scaffolde
 - Linear history; PRs are **squash-merged**, so the PR title becomes the commit
   subject — make it a valid Conventional Commit.
 - All review conversations must be resolved.
-- Required status checks will be added once CI is in place.
+- CI (typecheck, lint, tests and build on Linux and macOS) must pass.
 
 Merged branches are deleted automatically.
 
 ## Code style
 
 - TypeScript in `strict` mode, ES modules.
-- Formatting and linting are enforced by tooling (to be configured); don't hand-format
-  against it.
+- Formatting and linting are enforced by Biome (`pnpm format` fixes most issues); don't
+  hand-format against it.
 - Write tests for behavior changes. Tests must not call the real Telegram API.
 - Avoid adding dependencies without a clear reason stated in the PR.
 
