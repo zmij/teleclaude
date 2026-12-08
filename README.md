@@ -27,13 +27,15 @@ from the `release` branch, which is published automatically from `master`.
 Configure your bot (below), start a Claude Code session, and run `/teleclaude connect`. To keep a
 session reachable around the clock, see [Running Claude Code as a service](docs/running-as-a-service.md).
 
-| Command                        | What it does                                                |
-| ------------------------------ | ----------------------------------------------------------- |
-| `/teleclaude connect [bot]`    | Attach this session to a bot (taking over from another one) |
-| `/teleclaude disconnect [bot]` | Detach this session                                         |
-| `/teleclaude status [bot]`     | Show the bot, its polling state and the attached session    |
-| `/teleclaude resume [bot]`     | Resume polling after another program took the bot           |
-| `/teleclaude bots`             | List the configured bots (names only) and the default       |
+| Command                                 | What it does                                                   |
+| --------------------------------------- | -------------------------------------------------------------- |
+| `/teleclaude connect [bot]`             | Attach this session to a bot (taking over from another one)    |
+| `/teleclaude disconnect [bot]`          | Detach this session                                            |
+| `/teleclaude status [bot]`              | Show the bot, its polling state and the attached session       |
+| `/teleclaude resume [bot]`              | Resume polling after another program took the bot              |
+| `/teleclaude info [bot]`                | The bot's settings, polling, retention and the groups it knows |
+| `/teleclaude group <id or title> [bot]` | The bot's role and admin rights in a group, and its settings   |
+| `/teleclaude bots`                      | List the configured bots (names only) and the default          |
 
 Without a bot name the commands use the project's default bot (see below). A session can be
 connected to several bots at once; messages say which bot they came through, and Claude replies
@@ -106,7 +108,8 @@ In your private chat with the bot:
    mentions in groups do) or `/allow both`. Sending the command right after forwarding works too.
 
 `/revoke` (or `/revoke dm`, `/revoke group`) removes access the same way, and `/users` lists who
-has it. If someone hides their account when forwarded, use their numeric ID instead:
+has it. `/info` shows the bot's settings (privacy mode, groups, threads, bot management) and its
+role and admin rights in each group it has recently seen messages from. If someone hides their account when forwarded, use their numeric ID instead:
 `/allow dm 123456789`. Only you can use these commands; the bot's menu shows them only in your
 private chat.
 
