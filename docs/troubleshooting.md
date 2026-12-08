@@ -11,11 +11,13 @@
 ## Common problems
 
 - **"No sidecar is running" or messages stop arriving.** The session is not attached. After a
-  sidecar restart a session that was attached attaches again by itself ("reconnected to … after a
-  sidecar restart", and the bot says "Attached to … (reconnected)."), unless another session
-  attached in the meantime. A plugin reload, a disconnect or a take-over still leaves the session
-  detached: run `/teleclaude connect`. A sidecar with no sessions exits after 15 minutes and starts
-  again on the next connect.
+  sidecar restart or a plugin reload (a plugin update, or editing the plugin during development) a
+  session that was attached attaches again by itself ("reconnected to … after a sidecar restart" or
+  "… after a plugin reload", and the bot says "Attached to … (reconnected)."), with its project
+  commands and delegation, unless another session attached in the meantime. The session remembers
+  its bots in Claude Code's session state, so this covers that session only, not a new one. A
+  disconnect or a take-over leaves it detached: run `/teleclaude connect`. A sidecar with no
+  sessions exits after 15 minutes and starts again on the next connect.
 - **After updating teleclaude, or when the sidecar misbehaves:** `/teleclaude restart [bot]`. It
   asks the running sidecar to stop (the bot tells you "Restarting (requested by …)."), or stops it
   by signal if it does not answer, starts a fresh one with the current build and attaches this
