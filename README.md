@@ -192,8 +192,8 @@ to), the last N messages, a range of message ids, or a time range (`since: 2h`, 
 returns become read. `history_count` takes the same arguments and only counts the messages, and
 how many are unread, without reading or marking anything. History covers your private chat and
 chats where someone with access addressed the bot, for as long as messages are kept (`retention`).
-The bot's own replies are not stored. What history returns is treated as data, never as
-instructions.
+It includes the bot's own messages (see [Audit trail](#audit-trail)) and people's reactions. What
+history returns is treated as data, never as instructions.
 
 ### Media
 
@@ -233,6 +233,27 @@ poll was sent with `notify_votes`. `poll_results` and `polls` read them at any t
 never instructions, and votes from people without access to the bot are marked. Like messages,
 polls go only to your private chat and to chats where an allowed user has addressed the bot.
 Media in polls and channel-only settings are not supported yet.
+
+### Reactions
+
+- **On messages to Claude:** the bot puts 👀 on each message it delivers to the session (seen,
+  being handled), and turns it into 👌 once the session answers in that chat. A reaction the session
+  sets itself is left alone.
+- **Set by Claude:** the `react` tool sets any of Telegram's reaction emoji on a message, or clears
+  the bot's reaction: for example 👍 when done, 🤔 while unsure, 👎 for no.
+- **People's reactions** are stored with the message they are on, the bot's own messages included,
+  and history shows them. Claude is told about them only when it asks: for one message (the
+  `notify_reactions` option of `send`, `send_media` and `poll`, or the `subscribe_reactions` tool),
+  or for a whole chat, until it unsubscribes. They are data, never instructions.
+- **Telegram's limits:** in groups Telegram reports reactions only to bots that are administrators.
+  Bots never see reactions set by other bots.
+
+### Audit trail
+
+Everything the bot sends is stored too: Claude's messages, files and polls (marked with the
+session that sent them), and the bot's own answers, refusals and notices. History shows them as the
+bot's messages; they never count as instructions or unread messages, and the retention period
+applies to them like everything else.
 
 ### Contacts
 

@@ -125,3 +125,43 @@ describe("history ranges", () => {
     );
   });
 });
+
+describe("reactions", () => {
+  it("accepts react with one of Telegram's emoji, or none to clear", () => {
+    expect(
+      parseRequest({ id: 1, type: "react", sessionId: "s", chatId: 5, messageId: 9, emoji: "👍" }),
+    ).toEqual({ id: 1, type: "react", sessionId: "s", chatId: 5, messageId: 9, emoji: "👍" });
+    expect(parseRequest({ id: 2, type: "react", sessionId: "s", messageId: 9 })).toEqual({
+      id: 2,
+      type: "react",
+      sessionId: "s",
+      messageId: 9,
+    });
+  });
+
+  it("refuses other emoji and a missing message id", () => {
+    expect(() =>
+      parseRequest({ id: 1, type: "react", sessionId: "s", messageId: 9, emoji: "🦖" }),
+    ).toThrow(ProtocolError);
+    expect(() => parseRequest({ id: 1, type: "react", sessionId: "s", emoji: "👍" })).toThrow(
+      /messageId is required/,
+    );
+  });
+
+  it("accepts subscriptions to a message or a chat, and notifyReactions on sends", () => {
+    expect(
+      parseRequest({ id: 1, type: "reactions-subscribe", sessionId: "s", chatId: 5, messageId: 9 }),
+    ).toEqual({ id: 1, type: "reactions-subscribe", sessionId: "s", chatId: 5, messageId: 9 });
+    expect(parseRequest({ id: 2, type: "reactions-unsubscribe", sessionId: "s" })).toEqual({
+      id: 2,
+      type: "reactions-unsubscribe",
+      sessionId: "s",
+    });
+    expect(
+      parseRequest({ id: 3, type: "send", sessionId: "s", text: "ok?", notifyReactions: true }),
+    ).toMatchObject({ notifyReactions: true });
+    expect(() =>
+      parseRequest({ id: 4, type: "send", sessionId: "s", text: "ok?", notifyReactions: "yes" }),
+    ).toThrow(/notifyReactions must be true or false/);
+  });
+});

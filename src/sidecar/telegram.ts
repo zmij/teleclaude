@@ -11,6 +11,7 @@ import type {
 } from "grammy/types";
 import type { Secret } from "../shared/config.js";
 import type { BotSettings, GroupInfo } from "../shared/protocol.js";
+import type { TgReactionType } from "../shared/reactions.js";
 import { MAX_DOWNLOAD_BYTES, type SendKind } from "./media.js";
 import type { BotIdentity, TgMessage } from "./routing.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "./tg-poll.js";
@@ -44,6 +45,32 @@ export interface SendMediaOptions {
   spoiler?: boolean | undefined;
 }
 
+/**
+ * A reaction update: one person's change (`message_reaction`), or the
+ * anonymous totals of a message (`message_reaction_count`). Telegram sends
+ * them only when asked for, in groups only to administrators, and never for
+ * reactions set by bots.
+ */
+export type ReactionUpdate =
+  | {
+      kind: "change";
+      chatId: number;
+      messageId: number;
+      user?: { id: number; name?: string | undefined; username?: string | undefined };
+      /** The chat an anonymous reaction was made on behalf of. */
+      actor?: string;
+      old: TgReactionType[];
+      new: TgReactionType[];
+      date: number;
+    }
+  | {
+      kind: "count";
+      chatId: number;
+      messageId: number;
+      counts: { type: TgReactionType; total: number }[];
+      date: number;
+    };
+
 /** Why polling ended. */
 export type PollingEnd =
   | { kind: "stopped" }
@@ -54,7 +81,8 @@ export type PollingEnd =
 /** What the sidecar needs from Telegram; faked in tests. */
 export interface TelegramPort {
   identify(): Promise<BotIdentity>;
-  send(chatId: number, text: string, threadId?: number): Promise<void>;
+  /** Sends a text (split when longer than Telegram allows); returns the sent message ids. */
+  send(chatId: number, text: string, threadId?: number): Promise<number[]>;
   /**
    * Downloads a file by its Telegram file id to `destination` (written
    * through a temporary name, so a partial download never stays); returns
@@ -63,8 +91,8 @@ export interface TelegramPort {
   downloadFile(fileId: string, destination: string): Promise<number>;
   /** Sends files: one as a single message, several as an album. Returns the sent message ids. */
   sendMedia(chatId: number, files: OutgoingMedia[], options: SendMediaOptions): Promise<number[]>;
-  /** Puts an emoji reaction on a message. */
-  react(chatId: number, messageId: number, emoji: string): Promise<void>;
+  /** Sets the bot's reaction on a message to one emoji, or clears it (`undefined`). */
+  react(chatId: number, messageId: number, emoji: string | undefined): Promise<void>;
   /** Shows "typing…" in a chat for a few seconds. */
   sendTyping(chatId: number, threadId?: number): Promise<void>;
   /** Sends a poll; returns its message id and the poll as Telegram created it. */
@@ -73,12 +101,14 @@ export interface TelegramPort {
   stopPoll(chatId: number, messageId: number): Promise<TgPoll>;
   /**
    * Starts long polling in the background; `onEnd` runs once when it stops.
-   * Poll votes and poll state changes go to `onPoll`.
+   * Poll votes and poll state changes go to `onPoll`, reaction changes to
+   * `onReaction`.
    */
   startPolling(
     onMessage: (message: TgMessage) => Promise<void>,
     onEnd: (end: PollingEnd) => void,
     onPoll?: (update: PollUpdate) => Promise<void>,
+    onReaction?: (update: ReactionUpdate) => Promise<void>,
   ): void;
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
@@ -232,11 +262,14 @@ export class Telegram implements TelegramPort {
     return sent.map((message) => message.message_id);
   }
 
-  async react(chatId: number, messageId: number, emoji: string): Promise<void> {
-    // grammY types the emoji as a union of the ones Telegram allows.
-    await this.#api.setMessageReaction(chatId, messageId, [
-      { type: "emoji", emoji: emoji as "👀" },
-    ]);
+  async react(chatId: number, messageId: number, emoji: string | undefined): Promise<void> {
+    // grammY types the emoji as a union of the ones Telegram allows; callers
+    // check it against that list (see shared/reactions.ts).
+    await this.#api.setMessageReaction(
+      chatId,
+      messageId,
+      emoji === undefined ? [] : [{ type: "emoji", emoji: emoji as "👀" }],
+    );
   }
 
   async sendTyping(chatId: number, threadId?: number): Promise<void> {
@@ -254,15 +287,17 @@ export class Telegram implements TelegramPort {
     }
   }
 
-  async send(chatId: number, text: string, threadId?: number): Promise<void> {
+  async send(chatId: number, text: string, threadId?: number): Promise<number[]> {
     let thread = threadId;
+    const ids: number[] = [];
     for (const part of splitMessage(text)) {
       try {
-        await this.#api.sendMessage(
+        const sent = await this.#api.sendMessage(
           chatId,
           part,
           thread === undefined ? {} : { message_thread_id: thread },
         );
+        ids.push(sent.message_id);
       } catch (error) {
         // Threads can disappear (deleted, or threaded mode turned off): deliver
         // to the chat itself rather than not at all.
@@ -271,9 +306,10 @@ export class Telegram implements TelegramPort {
         }
         this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
         thread = undefined;
-        await this.#api.sendMessage(chatId, part);
+        ids.push((await this.#api.sendMessage(chatId, part)).message_id);
       }
     }
+    return ids;
   }
 
   async sendPoll(args: SendPollArgs): Promise<{ messageId: number; poll: TgPoll }> {
@@ -343,6 +379,7 @@ export class Telegram implements TelegramPort {
     onMessage: (message: TgMessage) => Promise<void>,
     onEnd: (end: PollingEnd) => void,
     onPoll?: (update: PollUpdate) => Promise<void>,
+    onReaction?: (update: ReactionUpdate) => Promise<void>,
   ): void {
     if (this.#bot !== undefined) {
       throw new Error("already polling");
@@ -354,10 +391,60 @@ export class Telegram implements TelegramPort {
       bot.on("poll_answer", (ctx) => onPoll({ kind: "answer", answer: ctx.pollAnswer }));
       bot.on("poll", (ctx) => onPoll({ kind: "poll", poll: ctx.poll as unknown as TgPoll }));
     }
+    if (onReaction !== undefined) {
+      bot.on("message_reaction", (ctx) => {
+        const update = ctx.messageReaction;
+        const user = update.user;
+        const name =
+          user === undefined
+            ? undefined
+            : [user.first_name, user.last_name].filter(Boolean).join(" ");
+        return onReaction({
+          kind: "change",
+          chatId: update.chat.id,
+          messageId: update.message_id,
+          ...(user !== undefined && {
+            user: {
+              id: user.id,
+              ...(name && { name }),
+              ...(user.username !== undefined && { username: user.username }),
+            },
+          }),
+          ...(update.actor_chat !== undefined && {
+            actor: update.actor_chat.title ?? `chat ${update.actor_chat.id}`,
+          }),
+          old: update.old_reaction as TgReactionType[],
+          new: update.new_reaction as TgReactionType[],
+          date: update.date,
+        });
+      });
+      bot.on("message_reaction_count", (ctx) => {
+        const update = ctx.messageReactionCount;
+        return onReaction({
+          kind: "count",
+          chatId: update.chat.id,
+          messageId: update.message_id,
+          counts: update.reactions.map((count) => ({
+            type: count.type as TgReactionType,
+            total: count.total_count,
+          })),
+          date: update.date,
+        });
+      });
+    }
     bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
     this.#bot = bot;
     bot
-      .start({ allowed_updates: ["message", "poll", "poll_answer"] })
+      // Reaction updates are never sent unless asked for by name.
+      .start({
+        allowed_updates: [
+          "message",
+          "poll",
+          "poll_answer",
+          "message_reaction",
+          "message_reaction_count",
+        ],
+      })
       .then(
         () => ({ kind: "stopped" }) as const,
         (error: unknown) => classifyPollingError(error),

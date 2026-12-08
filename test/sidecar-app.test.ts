@@ -12,6 +12,7 @@ import { MessageStore } from "../src/sidecar/store.js";
 import type {
   OutgoingMedia,
   PollingEnd,
+  ReactionUpdate,
   SendMediaOptions,
   TelegramPort,
 } from "../src/sidecar/telegram.js";
@@ -27,7 +28,9 @@ const GROUP = -100777;
 class FakeTelegram implements TelegramPort {
   readonly sent: { chatId: number; text: string; threadId?: number }[] = [];
   readonly typing: { chatId: number; threadId?: number }[] = [];
-  readonly reactions: { chatId: number; messageId: number; emoji: string }[] = [];
+  readonly reactions: { chatId: number; messageId: number; emoji: string | undefined }[] = [];
+  #nextSent = 7000;
+  failReactions = false;
   polling = false;
   starts = 0;
   menus: { scope: string; commands: string[] }[] = [];
@@ -45,6 +48,7 @@ class FakeTelegram implements TelegramPort {
 
   async send(chatId: number, text: string, threadId?: number) {
     this.sent.push({ chatId, text, ...(threadId !== undefined && { threadId }) });
+    return [this.#nextSent++];
   }
 
   readonly downloads: { fileId: string; destination: string }[] = [];
@@ -61,7 +65,10 @@ class FakeTelegram implements TelegramPort {
     return files.map((_, index) => 500 + index);
   }
 
-  async react(chatId: number, messageId: number, emoji: string) {
+  async react(chatId: number, messageId: number, emoji: string | undefined) {
+    if (this.failReactions) {
+      throw new Error("Bad Request: REACTION_INVALID");
+    }
     this.reactions.push({ chatId, messageId, emoji });
   }
 
@@ -100,12 +107,20 @@ class FakeTelegram implements TelegramPort {
     return this.#onPoll?.(update);
   }
 
+  #onReaction: ((update: ReactionUpdate) => Promise<void>) | undefined;
+
+  reaction(update: ReactionUpdate) {
+    return this.#onReaction?.(update);
+  }
+
   startPolling(
     onMessage: (message: TgMessage) => Promise<void>,
     onEnd: (end: PollingEnd) => void,
     onPoll?: (update: PollUpdate) => Promise<void>,
+    onReaction?: (update: ReactionUpdate) => Promise<void>,
   ) {
     this.#onPoll = onPoll;
+    this.#onReaction = onReaction;
     this.#onMessage = onMessage;
     this.#onEnd = onEnd;
     this.polling = true;
@@ -227,7 +242,25 @@ describe("sidecar with Telegram, store and sessions", () => {
   const storedActions = () => {
     const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
     try {
-      return db.prepare("SELECT sender_id, action, reason FROM messages ORDER BY id").all();
+      return db
+        .prepare(
+          "SELECT sender_id, action, reason FROM messages WHERE action <> 'sent' ORDER BY id",
+        )
+        .all();
+    } finally {
+      db.close();
+    }
+  };
+
+  /** The bot's own messages in the audit trail: chat, who sent it, and the text. */
+  const sentRows = () => {
+    const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
+    try {
+      return db
+        .prepare(
+          "SELECT chat_id, message_id, sent_by, text FROM messages WHERE action = 'sent' ORDER BY id",
+        )
+        .all();
     } finally {
       db.close();
     }
@@ -346,15 +379,15 @@ describe("sidecar with Telegram, store and sessions", () => {
       sessionId: "a",
       range: { kind: "since-instruction" },
     });
-    expect(reply.history).toMatchObject({
-      chatId: OWNER,
-      truncated: false,
-      messages: [
-        { text: "we should ship on Friday", forwardedFrom: "Ann", unread: true },
-        { text: "no, Monday", forwardedFrom: "Ann", unread: true },
-        { text: "summarise this", delivered: true },
-      ],
-    });
+    expect(reply.history).toMatchObject({ chatId: OWNER, truncated: false });
+    // The bot's own messages (here, the "attached" notice) are in history too.
+    expect(
+      reply.history?.messages.filter((message) => message.fromBot === undefined),
+    ).toMatchObject([
+      { text: "we should ship on Friday", forwardedFrom: "Ann", unread: true },
+      { text: "no, Monday", forwardedFrom: "Ann", unread: true },
+      { text: "summarise this", delivered: true },
+    ]);
     // Read now: 👀 turns 👌, and a second read shows them read.
     expect(telegram.reactions.slice(-2)).toEqual([
       { chatId: OWNER, messageId: first.message_id, emoji: "👌" },
@@ -431,8 +464,10 @@ describe("sidecar with Telegram, store and sessions", () => {
         sessionId: "a",
         range: { kind: "since-instruction" },
       });
-      expect(count.count).toEqual({ chatId: OWNER, total: 3, unread: 2 });
-      expect(telegram.reactions.map((r) => r.emoji)).toEqual(["👀", "👀"]);
+      // The bot's "attached" notice counts too: it is in history.
+      expect(count.count).toEqual({ chatId: OWNER, total: 4, unread: 2 });
+      // Two forwards collected, then the delivered instruction: all 👀.
+      expect(telegram.reactions.map((r) => r.emoji)).toEqual(["👀", "👀", "👀"]);
 
       const unread = await request({
         type: "history",
@@ -1053,6 +1088,233 @@ describe("sidecar with Telegram, store and sessions", () => {
     await expect(
       request({ type: "send", sessionId: "a", text: "hi", chatId: GROUP }),
     ).rejects.toMatchObject({ code: "chat-not-allowed" });
+  });
+
+  describe("reactions and the audit trail", () => {
+    const delivered = (events: SessionEvent[]) => events.filter((e) => e.type === "message");
+
+    it("marks a delivered instruction 👀, and 👌 once the session answers in the chat", async () => {
+      const events = await attachedSession("a");
+      const instruction = dm(OWNER, "please do it");
+      await telegram.receive(instruction);
+      await vi.waitFor(() => expect(delivered(events)).toHaveLength(1));
+      expect(telegram.reactions).toEqual([
+        { chatId: OWNER, messageId: instruction.message_id, emoji: "👀" },
+      ]);
+
+      await request({ type: "send", sessionId: "a", text: "done", chatId: OWNER });
+      expect(telegram.reactions.at(-1)).toEqual({
+        chatId: OWNER,
+        messageId: instruction.message_id,
+        emoji: "👌",
+      });
+      // Only once: a second answer changes nothing.
+      const before = telegram.reactions.length;
+      await request({ type: "send", sessionId: "a", text: "and more", chatId: OWNER });
+      expect(telegram.reactions).toHaveLength(before);
+    });
+
+    it("leaves a reaction the session set alone when it answers", async () => {
+      const events = await attachedSession("a");
+      const instruction = dm(OWNER, "think about it");
+      await telegram.receive(instruction);
+      await vi.waitFor(() => expect(delivered(events)).toHaveLength(1));
+
+      await request({
+        type: "react",
+        sessionId: "a",
+        chatId: OWNER,
+        messageId: instruction.message_id,
+        emoji: "🤔",
+      });
+      await request({ type: "send", sessionId: "a", text: "thinking", chatId: OWNER });
+      expect(telegram.reactions.map((r) => r.emoji)).toEqual(["👀", "🤔"]);
+
+      // Clearing is a session reaction too.
+      await request({
+        type: "react",
+        sessionId: "a",
+        chatId: OWNER,
+        messageId: instruction.message_id,
+      });
+      expect(telegram.reactions.at(-1)).toEqual({
+        chatId: OWNER,
+        messageId: instruction.message_id,
+        emoji: undefined,
+      });
+    });
+
+    it("checks react requests: Telegram's emoji only, attached session, allowed chats", async () => {
+      await attachedSession("a");
+      await expect(
+        request({ type: "react", sessionId: "a", messageId: 1, emoji: "🦖" }),
+      ).rejects.toThrow(/emoji must be one of Telegram's reactions/);
+      await expect(
+        request({ type: "react", sessionId: "b", messageId: 1, emoji: "👍" }),
+      ).rejects.toThrow(/only the attached session/);
+      await expect(
+        request({ type: "react", sessionId: "a", chatId: GROUP, messageId: 1, emoji: "👍" }),
+      ).rejects.toThrow(/only the owner's chat/);
+      telegram.failReactions = true;
+      await expect(
+        request({ type: "react", sessionId: "a", messageId: 1, emoji: "👍" }),
+      ).rejects.toThrow(/REACTION_INVALID/);
+    });
+
+    it("records the bot's own messages, and shows them in history without making them instructions", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(dm(STRANGER, "let me in"));
+      await telegram.receive({
+        ...dm(OWNER, "/start"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      await telegram.receive(dm(OWNER, "hello"));
+      await vi.waitFor(() => expect(delivered(events)).toHaveLength(1));
+      await request({ type: "send", sessionId: "a", text: "hi there", chatId: OWNER });
+
+      expect(sentRows()).toEqual([
+        { chat_id: OWNER, message_id: 7000, sent_by: "sidecar", text: "Attached to a." },
+        { chat_id: STRANGER, message_id: 7001, sent_by: "sidecar", text: REFUSAL },
+        {
+          chat_id: OWNER,
+          message_id: 7002,
+          sent_by: "sidecar",
+          text: "Hi! I relay messages to a busy developer.",
+        },
+        { chat_id: OWNER, message_id: 7003, sent_by: "session a", text: "hi there" },
+      ]);
+
+      const reply = await request({
+        type: "history",
+        sessionId: "a",
+        range: { kind: "since-instruction" },
+      });
+      expect(reply.history?.messages.at(-1)).toMatchObject({
+        id: 7003,
+        text: "hi there",
+        fromBot: "session a",
+        from: { name: "Bot" },
+      });
+      expect(reply.history?.messages.at(-1)?.delivered).toBeUndefined();
+      // Answers do not count as instructions: the next instruction's range starts after "hello".
+      await telegram.receive(dm(OWNER, "next"));
+      await vi.waitFor(() => expect(delivered(events)).toHaveLength(2));
+      const next = await request({
+        type: "history",
+        sessionId: "a",
+        range: { kind: "after-instruction" },
+      });
+      expect(next.history?.messages).toEqual([]);
+    });
+
+    it("stores reaction updates, shows them in history, and tells only subscribers", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(dm(OWNER, "hello"));
+      await vi.waitFor(() => expect(delivered(events)).toHaveLength(1));
+      const sent = await request({ type: "send", sessionId: "a", text: "approve?", chatId: OWNER });
+      const approval = sent.sent?.messageIds[0] as number;
+      expect(approval).toBe(7001);
+
+      const react = (emoji: string[], old: string[] = []) =>
+        telegram.reaction({
+          kind: "change",
+          chatId: OWNER,
+          messageId: approval,
+          user: { id: OWNER, name: "Owner" },
+          old: old.map((e) => ({ type: "emoji", emoji: e })),
+          new: emoji.map((e) => ({ type: "emoji", emoji: e })),
+          date: 1_700_000_100,
+        });
+      await react(["👍"]);
+      expect(events.filter((e) => e.type === "reaction")).toEqual([]); // not subscribed
+
+      await request({
+        type: "reactions-subscribe",
+        sessionId: "a",
+        chatId: OWNER,
+        messageId: approval,
+      });
+      await react(["🔥"], ["👍"]);
+      await vi.waitFor(() =>
+        expect(events.filter((e) => e.type === "reaction")).toEqual([
+          {
+            type: "reaction",
+            chatId: OWNER,
+            messageId: approval,
+            onBotMessage: true,
+            user: { id: OWNER, name: "Owner" },
+            allowed: true,
+            old: ["👍"],
+            new: ["🔥"],
+          },
+        ]),
+      );
+
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        range: { kind: "list", ids: [approval] },
+      });
+      expect(history.history?.messages[0]?.reactions).toEqual([
+        { reaction: "🔥", count: 1, by: ["Owner"] },
+      ]);
+
+      await request({
+        type: "reactions-unsubscribe",
+        sessionId: "a",
+        chatId: OWNER,
+        messageId: approval,
+      });
+      await react([], ["🔥"]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(events.filter((e) => e.type === "reaction")).toHaveLength(1);
+    });
+
+    it("subscribes at send time with notifyReactions, and to a whole chat", async () => {
+      const events = await attachedSession("a");
+      const sent = await request({
+        type: "send",
+        sessionId: "a",
+        text: "vote with 👍",
+        chatId: OWNER,
+        notifyReactions: true,
+      });
+      const [messageId] = sent.sent?.messageIds ?? [];
+      await telegram.reaction({
+        kind: "change",
+        chatId: OWNER,
+        messageId: messageId as number,
+        user: { id: STRANGER, name: "Stranger" },
+        old: [],
+        new: [{ type: "emoji", emoji: "👍" }],
+        date: 1_700_000_100,
+      });
+      await vi.waitFor(() =>
+        expect(events.filter((e) => e.type === "reaction").at(-1)).toMatchObject({
+          messageId,
+          allowed: false,
+          new: ["👍"],
+        }),
+      );
+
+      await request({ type: "reactions-subscribe", sessionId: "a", chatId: OWNER });
+      await telegram.reaction({
+        kind: "change",
+        chatId: OWNER,
+        messageId: 12345,
+        user: { id: OWNER, name: "Owner" },
+        old: [],
+        new: [{ type: "custom_emoji", custom_emoji_id: "42" }],
+        date: 1_700_000_200,
+      });
+      await vi.waitFor(() =>
+        expect(events.filter((e) => e.type === "reaction").at(-1)).toMatchObject({
+          messageId: 12345,
+          onBotMessage: false,
+          new: ["custom:42"],
+        }),
+      );
+    });
   });
 
   it("stores every received message with its outcome", async () => {

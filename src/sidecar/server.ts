@@ -34,9 +34,17 @@ export interface HistoryLookup {
   unread?: boolean;
 }
 
-/** Sends Telegram messages. Implemented by the Telegram adapter. */
+/**
+ * Sends Telegram messages: on behalf of the attached session, or the
+ * sidecar's own notices. Returns the sent message ids.
+ */
 export interface Messenger {
-  send(chatId: number, text: string, threadId?: number): Promise<void>;
+  send(
+    chatId: number,
+    text: string,
+    threadId: number | undefined,
+    from: "session" | "sidecar",
+  ): Promise<number[]>;
 }
 
 /** Control over Telegram polling, for status and resume requests. */
@@ -96,6 +104,12 @@ export interface SidecarServerOptions {
   historyCount?: (query: HistoryLookup) => { total: number; unread: number };
   /** Answers contacts requests from the message store. */
   contacts?: (kind: ContactsKind, limit: number) => ContactsResult;
+  /** The bot's reactions, and which messages' reactions the session hears about. */
+  reactions?: {
+    react(chatId: number, messageId: number, emoji: string | undefined): Promise<void>;
+    subscribe(chatId: number, messageId?: number): void;
+    unsubscribe(chatId: number, messageId?: number): number;
+  };
   /** Called when the attached session's project commands change (on attach, detach, update). */
   onCommandsChange?: (commands: Record<string, CommandConfig>) => void;
 }
@@ -381,6 +395,9 @@ export class SidecarServer {
               return;
             }
             const poll = await polls.create(request.poll, chatId);
+            if (request.notifyReactions === true) {
+              this.#options.reactions?.subscribe(chatId, poll.messageId);
+            }
             this.#write(connection, { type: "response", id, ok: true, poll });
           } else if (request.type === "poll-close") {
             const poll = await polls.close(request.pollId);
@@ -511,6 +528,11 @@ export class SidecarServer {
         }
         try {
           const messageIds = await media.send({ ...request, chatId });
+          if (request.notifyReactions === true) {
+            for (const messageId of messageIds) {
+              this.#options.reactions?.subscribe(chatId, messageId);
+            }
+          }
           this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
         } catch (error) {
           this.#respond(connection, id, "send-failed", error as Error);
@@ -532,11 +554,59 @@ export class SidecarServer {
           );
           return;
         }
+        let messageIds: number[];
         try {
-          await this.#options.messenger.send(chatId, request.text, request.threadId);
+          messageIds = await this.#options.messenger.send(
+            chatId,
+            request.text,
+            request.threadId,
+            "session",
+          );
         } catch (error) {
           this.#respond(connection, id, "send-failed", error as Error);
           return;
+        }
+        if (request.notifyReactions === true) {
+          for (const messageId of messageIds) {
+            this.#options.reactions?.subscribe(chatId, messageId);
+          }
+        }
+        this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
+        return;
+      }
+      case "react":
+      case "reactions-subscribe":
+      case "reactions-unsubscribe": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot",
+          );
+          return;
+        }
+        const reactions = this.#options.reactions;
+        if (reactions === undefined) {
+          this.#respond(connection, id, "react-failed", "this sidecar does not handle reactions");
+          return;
+        }
+        if (request.type === "react") {
+          try {
+            await reactions.react(chatId, request.messageId, request.emoji);
+          } catch (error) {
+            this.#respond(connection, id, "react-failed", error as Error);
+            return;
+          }
+        } else if (request.type === "reactions-subscribe") {
+          reactions.subscribe(chatId, request.messageId);
+        } else {
+          reactions.unsubscribe(chatId, request.messageId);
         }
         this.#write(connection, { type: "response", id, ok: true });
         return;
@@ -556,7 +626,7 @@ export class SidecarServer {
 
   async #sendTo(chatId: number, text: string, threadId?: number): Promise<void> {
     try {
-      await this.#options.messenger.send(chatId, text, threadId);
+      await this.#options.messenger.send(chatId, text, threadId, "sidecar");
     } catch (error) {
       this.#log(`sending a notice to chat ${chatId} failed: ${(error as Error).message}`);
     }
