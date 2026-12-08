@@ -1,0 +1,88 @@
+/**
+ * Shows Telegram's "typing…" status in a chat while Claude works on a message
+ * from it. Telegram clears the status after about five seconds, so it is
+ * resent until a reply goes to that chat, or until the time limit passes
+ * without one (the session may be busy, or decide not to answer).
+ */
+
+/** How often the status is resent. */
+export const TYPING_INTERVAL_MS = 4000;
+/** How long the status is shown at most without a reply. */
+export const TYPING_TIMEOUT_MS = 5 * 60 * 1000;
+
+export type SendTyping = (chatId: number, threadId?: number) => Promise<void>;
+
+interface Active {
+  interval: NodeJS.Timeout;
+  timeout: NodeJS.Timeout;
+}
+
+export class TypingIndicator {
+  readonly #send: SendTyping;
+  readonly #timeoutMs: number;
+  readonly #log: (line: string) => void;
+  readonly #active = new Map<string, Active>();
+
+  constructor(
+    send: SendTyping,
+    options: { timeoutMs?: number; log?: (line: string) => void } = {},
+  ) {
+    this.#send = send;
+    this.#timeoutMs = options.timeoutMs ?? TYPING_TIMEOUT_MS;
+    this.#log = options.log ?? (() => {});
+  }
+
+  /** Starts (or extends) the status in a chat and thread. */
+  start(chatId: number, threadId?: number): void {
+    const key = keyOf(chatId, threadId);
+    this.#clear(key);
+    const send = () => {
+      this.#send(chatId, threadId).catch((error: unknown) => {
+        this.#log(`showing "typing" in chat ${chatId} failed: ${(error as Error).message}`);
+      });
+    };
+    send();
+    const interval = setInterval(send, TYPING_INTERVAL_MS);
+    const timeout = setTimeout(() => this.#clear(key), this.#timeoutMs);
+    interval.unref();
+    timeout.unref();
+    this.#active.set(key, { interval, timeout });
+  }
+
+  /** Stops the status for a chat: in one thread, or in all its threads. */
+  stop(chatId: number, threadId?: number): void {
+    if (threadId !== undefined) {
+      this.#clear(keyOf(chatId, threadId));
+      return;
+    }
+    for (const key of [...this.#active.keys()]) {
+      if (key === `${chatId}` || key.startsWith(`${chatId}:`)) {
+        this.#clear(key);
+      }
+    }
+  }
+
+  /** Stops everything (on shutdown). */
+  stopAll(): void {
+    for (const key of [...this.#active.keys()]) {
+      this.#clear(key);
+    }
+  }
+
+  get activeChats(): number {
+    return this.#active.size;
+  }
+
+  #clear(key: string): void {
+    const active = this.#active.get(key);
+    if (active !== undefined) {
+      clearInterval(active.interval);
+      clearTimeout(active.timeout);
+      this.#active.delete(key);
+    }
+  }
+}
+
+function keyOf(chatId: number, threadId?: number): string {
+  return threadId === undefined ? `${chatId}` : `${chatId}:${threadId}`;
+}
