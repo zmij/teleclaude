@@ -7991,6 +7991,7 @@ var LIMITS = {
   label: 256,
   text: 64 * 1024
 };
+var MAX_HISTORY_MESSAGES = 200;
 var ProtocolError = class extends Error {
   name = "ProtocolError";
 };
@@ -8098,6 +8099,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.status !== void 0 && { status: message.status },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
+        ...message.count !== void 0 && { count: message.count },
         ...message.download !== void 0 && { download: message.download },
         ...message.sent !== void 0 && { sent: message.sent },
         ...message.poll !== void 0 && { poll: message.poll },
@@ -8156,21 +8158,44 @@ function positive(value, name) {
   }
   return parsed;
 }
+function idList(value) {
+  if (value === void 0 || value === "" || Array.isArray(value) && value.length === 0) {
+    return void 0;
+  }
+  const items = typeof value === "string" ? value.split(",").map((part) => part.trim()) : value;
+  const ids = items.map((item) => positive(item, "ids"));
+  if (ids.length > MAX_HISTORY_MESSAGES) {
+    throw new Error(`ids may list at most ${MAX_HISTORY_MESSAGES} messages`);
+  }
+  return ids;
+}
 function historyRange(options, now = Date.now()) {
+  const ids = idList(options.ids);
   const last = positive(options.last, "last");
   const sinceId = positive(options.sinceId, "since_id");
   const fromId = positive(options.fromId, "from_id");
   const toId = positive(options.toId, "to_id");
   const since = options.since ? options.since : void 0;
   const until = options.until ? options.until : void 0;
+  const after = options.afterInstruction === true;
   const kinds = [
+    after,
+    ids !== void 0,
     last !== void 0,
     sinceId !== void 0,
     fromId !== void 0 || toId !== void 0,
     since !== void 0 || until !== void 0
   ].filter(Boolean).length;
   if (kinds > 1) {
-    throw new Error("give one range: last, since_id, from_id/to_id, or since/until");
+    throw new Error(
+      "give one range: after_instruction, ids, last, since_id, from_id/to_id, or since/until"
+    );
+  }
+  if (after) {
+    return { kind: "after-instruction" };
+  }
+  if (ids !== void 0) {
+    return { kind: "list", ids };
   }
   if (last !== void 0) {
     return { kind: "last", count: last };
@@ -8699,6 +8724,9 @@ var { values, positionals } = parseArgs({
     "project-file": { type: "string" },
     last: { type: "string" },
     "since-id": { type: "string" },
+    ids: { type: "string" },
+    "after-instruction": { type: "boolean" },
+    unread: { type: "boolean" },
     "from-id": { type: "string" },
     "to-id": { type: "string" },
     since: { type: "string" },
@@ -8759,10 +8787,13 @@ async function request(verb, sessionId) {
       const project = parseProjectFile(await readStdin(), projectFileName());
       return { type: "commands", sessionId, commands: project.commands };
     }
-    case "history": {
+    case "history":
+    case "history-count": {
       const chatId = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
       const range = historyRange({
+        afterInstruction: values["after-instruction"],
+        ids: values.ids,
         last: values.last,
         sinceId: values["since-id"],
         fromId: values["from-id"],
@@ -8771,11 +8802,12 @@ async function request(verb, sessionId) {
         until: values.until
       });
       return {
-        type: "history",
+        type: verb,
         sessionId,
         range,
         ...chatId !== void 0 && { chatId },
-        ...threadId !== void 0 && { threadId }
+        ...threadId !== void 0 && { threadId },
+        ...values.unread === true && { unread: true }
       };
     }
     case "download": {
@@ -8863,7 +8895,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, contacts, download, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, history, history-count, contacts, download, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
       );
   }
 }

@@ -23034,16 +23034,21 @@ function parseRequest(value) {
       return { id, type, sessionId, pollId: field(record, "pollId", 64) };
     case "polls":
       return { id, type, sessionId, ...record.open === true && { open: true } };
-    case "history": {
+    case "history":
+    case "history-count": {
       const chatId = optionalInteger(record, "chatId");
       const threadId = optionalInteger(record, "threadId");
+      if (record.unread !== void 0 && typeof record.unread !== "boolean") {
+        throw new ProtocolError("unread must be true or false");
+      }
       return {
         id,
         type,
         sessionId,
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId },
-        range: parseHistoryRange(record.range)
+        range: parseHistoryRange(record.range),
+        ...record.unread === true && { unread: true }
       };
     }
     case "contacts": {
@@ -23090,12 +23095,21 @@ function parseHistoryRange(value) {
   switch (range.kind) {
     case "since-instruction":
       return { kind: "since-instruction" };
+    case "after-instruction":
+      return { kind: "after-instruction" };
     case "last": {
       const count = optionalInteger(range, "count");
       if (count === void 0 || count < 1) {
         throw new ProtocolError("range.count must be a positive integer");
       }
       return { kind: "last", count: Math.min(count, MAX_HISTORY_MESSAGES) };
+    }
+    case "list": {
+      const ids = range.ids;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_HISTORY_MESSAGES || !ids.every((id) => Number.isSafeInteger(id))) {
+        throw new ProtocolError(`range.ids must list 1-${MAX_HISTORY_MESSAGES} message ids`);
+      }
+      return { kind: "list", ids: [...new Set(ids)] };
     }
     case "ids": {
       const from = optionalInteger(range, "from");
@@ -23114,7 +23128,9 @@ function parseHistoryRange(value) {
       return { kind: "time", from, ...to !== void 0 && { to } };
     }
     default:
-      throw new ProtocolError("range.kind must be since-instruction, last, ids or time");
+      throw new ProtocolError(
+        "range.kind must be since-instruction, after-instruction, last, list, ids or time"
+      );
   }
 }
 function optionalInteger(record, name) {
@@ -24365,7 +24381,8 @@ var SidecarServer = class {
         }
         return;
       }
-      case "history": {
+      case "history":
+      case "history-count": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(
             connection,
@@ -24385,18 +24402,35 @@ var SidecarServer = class {
           );
           return;
         }
-        const history = this.#options.history;
-        if (history === void 0) {
+        const { history, historyCount } = this.#options;
+        if (history === void 0 || historyCount === void 0) {
           this.#respond(connection, id, "history-failed", "this sidecar keeps no history");
           return;
         }
+        const lookup = {
+          chatId,
+          ...request.threadId !== void 0 && { threadId: request.threadId },
+          range: request.range,
+          ...request.unread === true && { unread: true }
+        };
         try {
-          const page = history({
-            chatId,
-            ...request.threadId !== void 0 && { threadId: request.threadId },
-            range: request.range
-          });
-          this.#write(connection, { type: "response", id, ok: true, history: { chatId, ...page } });
+          if (request.type === "history-count") {
+            const count = historyCount(lookup);
+            this.#write(connection, {
+              type: "response",
+              id,
+              ok: true,
+              count: { chatId, ...count }
+            });
+          } else {
+            const page = await history(lookup);
+            this.#write(connection, {
+              type: "response",
+              id,
+              ok: true,
+              history: { chatId, ...page }
+            });
+          }
         } catch (error) {
           this.#respond(connection, id, "history-failed", error);
         }
@@ -25006,6 +25040,8 @@ function mergeCommands(configured, project) {
   return new Map([...configured, ...Object.entries(project)]);
 }
 var COLLECTED_REACTION = "\u{1F440}";
+var READ_REACTION = "\u{1F44C}";
+var FORWARD_BURST = { quietMs: 700, maxMs: 5e3 };
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
   const { bot, telegram, store, log: log2 } = deps;
@@ -25027,7 +25063,7 @@ async function startSidecar(deps) {
       recentForward = { message, at: Date.now() };
     }
     const decision = route(message, identity, store.access(bot.ownerId), commands());
-    const row = store.record(message, decision);
+    store.record(message, decision);
     if (decision.action === "ignore" && message.chat.type !== "private") {
       const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
       log2(
@@ -25071,7 +25107,8 @@ async function startSidecar(deps) {
     }
     const name = senderName(from);
     const threadId = threadOf(message);
-    const forwarded = store.collectedBefore(chat.id, row);
+    const unread = store.unreadCount(chat.id, threadId);
+    const replyTo = message.reply_to_message?.message_id;
     const media = mediaOf(message);
     const delivered = await server.deliverMessage({
       text: decision.text,
@@ -25087,7 +25124,8 @@ async function startSidecar(deps) {
         ...from?.username !== void 0 && { username: from.username }
       },
       ...decision.command !== void 0 && { command: decision.command },
-      ...forwarded > 0 && { forwarded },
+      ...unread > 0 && { unread },
+      ...replyTo !== void 0 && { replyTo },
       messageId: message.message_id,
       ...media !== void 0 && { media: toDescription(media) }
     });
@@ -25165,6 +25203,38 @@ async function startSidecar(deps) {
   prune();
   const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
   pruneTimer.unref();
+  const burst = { ...FORWARD_BURST, ...deps.forwardBurst };
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const awaitBurst = async (chatId, threadId) => {
+    for (; ; ) {
+      const { lastAt, instructionAt } = store.activity(chatId, threadId);
+      const now = Date.now();
+      if (instructionAt === void 0 || lastAt === void 0) {
+        return;
+      }
+      const deadline = instructionAt + burst.maxMs;
+      const quietAt = lastAt + burst.quietMs;
+      if (now >= deadline || now >= quietAt) {
+        return;
+      }
+      await sleep(Math.min(quietAt, deadline) - now);
+    }
+  };
+  const readHistory = async (query) => {
+    if (query.range.kind === "after-instruction") {
+      await awaitBurst(query.chatId, query.threadId);
+    }
+    const page = store.history({ ...query, limit: MAX_HISTORY_MESSAGES });
+    const unread = page.messages.filter((message) => message.unread === true).map((m) => m.id);
+    for (const messageId of store.markRead(query.chatId, unread)) {
+      try {
+        await telegram.react(query.chatId, messageId, READ_REACTION);
+      } catch (error) {
+        log2(`marking a forwarded message read failed: ${error.message}`);
+      }
+    }
+    return page;
+  };
   const server = new SidecarServer({
     messenger: {
       // Any answer to a chat ends its "typing…", in every thread.
@@ -25193,7 +25263,8 @@ async function startSidecar(deps) {
       list: (openOnly) => polls.list(openOnly)
     },
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
-    history: (query) => store.history({ ...query, limit: MAX_HISTORY_MESSAGES }),
+    history: readHistory,
+    historyCount: (query) => store.historyCount(query),
     media: {
       download: (request) => downloadMedia(store, telegram, request),
       send: async (request) => {
@@ -25411,7 +25482,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path5.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 4;
+var SCHEMA_VERSION = 5;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
   -- arrive as one message each). Never downloaded unless a session asks.
@@ -25459,6 +25530,10 @@ var SCHEMA = `
     updated_at INTEGER NOT NULL             -- ms since epoch
   );
 `;
+var UNREAD = "action = 'collect' AND read_at IS NULL";
+function scopeOf(chatId, threadId) {
+  return threadId === void 0 ? { scope: "chat_id = ?", params: [chatId] } : { scope: "chat_id = ? AND thread_id = ?", params: [chatId, threadId] };
+}
 var MEDIA_COLUMNS = "kind, file_id, file_unique_id, mime, size, file_name, width, height, duration, emoji";
 function toMediaInfo(row) {
   return {
@@ -25488,6 +25563,7 @@ function toHistoryMessage(row) {
     ...row.forward_from !== null && { forwardedFrom: row.forward_from },
     ...row.reply_to !== null && { replyTo: row.reply_to },
     ...row.action === "forward" && { delivered: true },
+    ...row.action === "collect" && row.read_at === null && { unread: true },
     ...row.kind !== null && { media: toDescription(toMediaInfo(row)) }
   };
 }
@@ -25551,6 +25627,13 @@ var MessageStore = class _MessageStore {
     }
     db.exec(POLL_SCHEMA);
     db.exec(MEDIA_SCHEMA);
+    const columns = db.prepare("PRAGMA table_info(messages)").all();
+    if (!columns.some((column) => column.name === "read_at")) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN read_at INTEGER;
+        UPDATE messages SET read_at = received_at WHERE action = 'collect';
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -25601,46 +25684,99 @@ var MessageStore = class _MessageStore {
     ).get(chatId, messageId);
     return row === void 0 || row.kind === null ? void 0 : toMediaInfo(row);
   }
-  /**
-   * How many forwarded messages were collected in a chat since the last
-   * message delivered there before row `rowId`: the ones an instruction at
-   * `rowId` may refer to.
-   */
-  collectedBefore(chatId, rowId) {
-    const row = this.#db.prepare(
-      `SELECT count(*) AS n FROM messages
-         WHERE chat_id = ? AND action = 'collect' AND id < ?
-           AND id > coalesce((SELECT max(id) FROM messages
-                              WHERE chat_id = ? AND action = 'forward' AND id < ?), 0)`
-    ).get(chatId, rowId, chatId, rowId);
+  /** Unread forwarded messages in a chat (and thread, if given). */
+  unreadCount(chatId, threadId) {
+    const { scope, params } = scopeOf(chatId, threadId);
+    const row = this.#db.prepare(`SELECT count(*) AS n FROM messages WHERE ${scope} AND ${UNREAD}`).get(...params);
     return row.n;
+  }
+  /** Marks forwarded messages of a chat read; returns the ids that were unread. */
+  markRead(chatId, messageIds, at = Date.now()) {
+    if (messageIds.length === 0) {
+      return [];
+    }
+    const marks = messageIds.map(() => "?").join(", ");
+    const rows = this.#db.prepare(
+      `UPDATE messages SET read_at = ? WHERE chat_id = ? AND ${UNREAD}
+         AND message_id IN (${marks}) RETURNING message_id`
+    ).all(at, chatId, ...messageIds);
+    return rows.map((row) => row.message_id);
+  }
+  /**
+   * When a chat (and thread) last received a message, and when its latest
+   * delivered message (instruction) arrived; ms since epoch.
+   */
+  activity(chatId, threadId) {
+    const { scope, params } = scopeOf(chatId, threadId);
+    const row = this.#db.prepare(
+      `SELECT max(received_at) AS last,
+                max(CASE WHEN action = 'forward' THEN received_at END) AS instruction
+         FROM messages WHERE ${scope}`
+    ).get(...params);
+    return {
+      ...row.last !== null && { lastAt: row.last },
+      ...row.instruction !== null && { instructionAt: row.instruction }
+    };
+  }
+  /** How many stored messages a history query matches, and how many of them are unread. */
+  historyCount(query) {
+    const { where, params } = this.#historyWhere(query);
+    const row = this.#db.prepare(
+      `SELECT count(*) AS total, coalesce(sum(CASE WHEN ${UNREAD} THEN 1 ELSE 0 END), 0) AS unread
+         FROM messages WHERE ${where}`
+    ).get(...params);
+    return { total: row.total, unread: row.unread };
   }
   /**
    * Stored messages of one chat (and thread, if given), oldest first; at most
    * `limit`, the latest ones when more match. The default range is everything
-   * since the instruction before the latest one: the latest delivered message
-   * and whatever came between it and the one delivered before it.
+   * since the instruction before the latest one: the latest delivered message,
+   * whatever came between it and the one delivered before it, and whatever
+   * came after it (the forwards sent with it among them: Telegram sends a
+   * comment before the messages it forwards). With `unread`, only unread
+   * forwarded messages.
    */
   history(query) {
-    const where = ["chat_id = ?"];
-    const params = [query.chatId];
-    if (query.threadId !== void 0) {
-      where.push("thread_id = ?");
-      params.push(query.threadId);
-    }
-    const scope = where.join(" AND ");
+    const { where, params } = this.#historyWhere(query);
     const range = query.range;
+    const limit = Math.min(range.kind === "last" ? range.count : query.limit, query.limit);
+    const rows = this.#db.prepare(
+      `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
+                action, forward_from, reply_to, read_at, ${MEDIA_COLUMNS}
+         FROM messages LEFT JOIN media ON media.message_row = messages.id
+         WHERE ${where} ORDER BY id DESC LIMIT ?`
+    ).all(...params, limit + 1);
+    const truncated = rows.length > limit;
+    return {
+      messages: rows.slice(0, limit).reverse().map(toHistoryMessage),
+      truncated
+    };
+  }
+  #historyWhere(query) {
+    const { scope, params } = scopeOf(query.chatId, query.threadId);
+    const where = [scope];
+    const range = query.range;
+    const delivered = (count) => this.#db.prepare(
+      `SELECT id FROM messages WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT ?`
+    ).all(...params, count);
     switch (range.kind) {
       case "since-instruction": {
-        const delivered = this.#db.prepare(
-          `SELECT id FROM messages WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT 2`
-        ).all(...params);
-        if (delivered.length > 0) {
-          where.push("id > ?", "id <= ?");
-          params.push(delivered[1]?.id ?? 0, delivered[0]?.id ?? 0);
+        const latest = delivered(2);
+        if (latest.length > 0) {
+          where.push("id > ?");
+          params.push(latest[1]?.id ?? 0);
         }
         break;
       }
+      case "after-instruction": {
+        where.push("id > ?");
+        params.push(delivered(1)[0]?.id ?? 0);
+        break;
+      }
+      case "list":
+        where.push(`message_id IN (${range.ids.map(() => "?").join(", ")})`);
+        params.push(...range.ids);
+        break;
       case "last":
         break;
       case "ids":
@@ -25662,18 +25798,10 @@ var MessageStore = class _MessageStore {
         }
         break;
     }
-    const limit = Math.min(range.kind === "last" ? range.count : query.limit, query.limit);
-    const rows = this.#db.prepare(
-      `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
-                action, forward_from, reply_to, ${MEDIA_COLUMNS}
-         FROM messages LEFT JOIN media ON media.message_row = messages.id
-         WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`
-    ).all(...params, limit + 1);
-    const truncated = rows.length > limit;
-    return {
-      messages: rows.slice(0, limit).reverse().map(toHistoryMessage),
-      truncated
-    };
+    if (query.unread === true) {
+      where.push(UNREAD);
+    }
+    return { where: where.join(" AND "), params };
   }
   /** Groups the bot has stored messages from, most recently active first, with their latest title. */
   knownGroups() {
