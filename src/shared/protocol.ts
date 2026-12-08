@@ -58,6 +58,8 @@ export type SessionEvent =
       chat: ChatRef;
       from: SenderRef;
       command?: { name: string; args: string };
+      /** Forwarded messages collected in the chat since the last delivered one (read them with history). */
+      forwarded?: number;
     }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
@@ -87,7 +89,55 @@ export type Request =
    * The Telegram commands the session's project adds to the bot (its
    * teleclaude file), used in the menu and routing while it is attached.
    */
-  | { id: number; type: "commands"; sessionId: string; commands: Record<string, CommandConfig> };
+  | { id: number; type: "commands"; sessionId: string; commands: Record<string, CommandConfig> }
+  /**
+   * Stored messages of a chat (the owner's private chat by default), for the
+   * attached session: only chats it may send to.
+   */
+  | {
+      id: number;
+      type: "history";
+      sessionId: string;
+      chatId?: number;
+      threadId?: number;
+      range: HistoryRange;
+    };
+
+/** Which stored messages a history request wants. Telegram message ids; times in ms since epoch. */
+export type HistoryRange =
+  /** Since the instruction before the latest one: the latest instruction and what led up to it. */
+  | { kind: "since-instruction" }
+  | { kind: "last"; count: number }
+  /** By Telegram message id, either end optional (inclusive). */
+  | { kind: "ids"; from?: number; to?: number }
+  | { kind: "time"; from: number; to?: number };
+
+/** The most messages one history request returns. */
+export const MAX_HISTORY_MESSAGES = 200;
+
+/** A stored Telegram message, as history returns it. */
+export interface HistoryMessage {
+  /** Telegram's message id in the chat. */
+  id: number;
+  /** When it was sent, ms since epoch. */
+  at: number;
+  threadId?: number;
+  from: SenderRef;
+  text?: string;
+  /** Set on forwarded messages: who wrote it originally. */
+  forwardedFrom?: string;
+  /** The id of the message it replies to. */
+  replyTo?: number;
+  /** Whether it was delivered to a session (an instruction, as opposed to stored only). */
+  delivered?: true;
+}
+
+export interface HistoryResult {
+  chatId: number;
+  messages: HistoryMessage[];
+  /** More messages matched than were returned; the oldest were left out. */
+  truncated: boolean;
+}
 
 /** Telegram allows this many commands in a menu. */
 export const MAX_SESSION_COMMANDS = 50;
@@ -125,7 +175,9 @@ export type ErrorCode =
   /** Polling could not be resumed. */
   | "polling-failed"
   /** Telegram could not be asked for the information. */
-  | "info-failed";
+  | "info-failed"
+  /** This sidecar keeps no history. */
+  | "history-failed";
 
 export interface StatusResult {
   registered: boolean;
@@ -187,7 +239,14 @@ export type InfoResult =
   | { kind: "group"; group: GroupInfo | GroupRef; error?: string };
 
 export type Response =
-  | { type: "response"; id: number; ok: true; status?: StatusResult; info?: InfoResult }
+  | {
+      type: "response";
+      id: number;
+      ok: true;
+      status?: StatusResult;
+      info?: InfoResult;
+      history?: HistoryResult;
+    }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
 export type ServerMessage = Response | { type: "event"; event: SessionEvent };
@@ -254,6 +313,18 @@ export function parseRequest(value: unknown): Request {
       const chatId = optionalInteger(record, "chatId");
       return { id, type, sessionId, ...(chatId !== undefined && { chatId }) };
     }
+    case "history": {
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      return {
+        id,
+        type,
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+        range: parseHistoryRange(record.range),
+      };
+    }
     case "send": {
       const text = field(record, "text", LIMITS.text);
       const chatId = optionalInteger(record, "chatId");
@@ -288,6 +359,42 @@ export function parseServerMessage(value: unknown): ServerMessage {
     return value as ServerMessage;
   }
   throw new ProtocolError("unknown message from sidecar");
+}
+
+function parseHistoryRange(value: unknown): HistoryRange {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError("range must be an object");
+  }
+  const range = value as Record<string, unknown>;
+  switch (range.kind) {
+    case "since-instruction":
+      return { kind: "since-instruction" };
+    case "last": {
+      const count = optionalInteger(range, "count");
+      if (count === undefined || count < 1) {
+        throw new ProtocolError("range.count must be a positive integer");
+      }
+      return { kind: "last", count: Math.min(count, MAX_HISTORY_MESSAGES) };
+    }
+    case "ids": {
+      const from = optionalInteger(range, "from");
+      const to = optionalInteger(range, "to");
+      if (from === undefined && to === undefined) {
+        throw new ProtocolError("an id range needs from, to or both");
+      }
+      return { kind: "ids", ...(from !== undefined && { from }), ...(to !== undefined && { to }) };
+    }
+    case "time": {
+      const from = optionalInteger(range, "from");
+      const to = optionalInteger(range, "to");
+      if (from === undefined) {
+        throw new ProtocolError("a time range needs from");
+      }
+      return { kind: "time", from, ...(to !== undefined && { to }) };
+    }
+    default:
+      throw new ProtocolError("range.kind must be since-instruction, last, ids or time");
+  }
 }
 
 function optionalInteger(record: Record<string, unknown>, name: string): number | undefined {

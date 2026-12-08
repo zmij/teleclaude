@@ -6,6 +6,8 @@ import {
   type ChatRef,
   type Delegation,
   type ErrorCode,
+  type HistoryMessage,
+  type HistoryRange,
   type InfoResult,
   parseRequest,
   type Request,
@@ -34,6 +36,8 @@ export interface IncomingMessage {
   from: SenderRef;
   /** Set when the message is a Telegram bot command (not a Claude Code command). */
   command?: { name: string; args: string };
+  /** Forwarded messages collected in the chat since the last delivered one. */
+  forwarded?: number;
 }
 
 export interface SidecarServerOptions {
@@ -51,6 +55,11 @@ export interface SidecarServerOptions {
   onIdle: () => void;
   /** Diagnostic log; never receives message contents or secrets. */
   log?: (line: string) => void;
+  /** Answers history requests from the message store. */
+  history?: (query: { chatId: number; threadId?: number; range: HistoryRange }) => {
+    messages: HistoryMessage[];
+    truncated: boolean;
+  };
   /** Called when the attached session's project commands change (on attach, detach, update). */
   onCommandsChange?: (commands: Record<string, CommandConfig>) => void;
 }
@@ -306,6 +315,43 @@ export class SidecarServer {
           return;
         }
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "history": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the attached session can read history",
+          );
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "history covers only the owner's chat and chats where an allowed user addressed the bot",
+          );
+          return;
+        }
+        const history = this.#options.history;
+        if (history === undefined) {
+          this.#respond(connection, id, "history-failed", "this sidecar keeps no history");
+          return;
+        }
+        try {
+          const page = history({
+            chatId,
+            ...(request.threadId !== undefined && { threadId: request.threadId }),
+            range: request.range,
+          });
+          this.#write(connection, { type: "response", id, ok: true, history: { chatId, ...page } });
+        } catch (error) {
+          this.#respond(connection, id, "history-failed", error as Error);
+        }
         return;
       }
       case "send": {

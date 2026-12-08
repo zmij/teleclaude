@@ -85,4 +85,23 @@ describe("ctl command line", () => {
       instructionSources: ["/p/.claude/teleclaude.md"],
     });
   });
+
+  it("builds history requests from options and refuses mixed ranges", () => {
+    expect(run(["history", "--session=s", "--chat=-100123", "--last=5"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["history", "--session=s", "--since=2h", "--until=30m"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["history", "--session=s", "--last=5", "--since=1h"]).out).toMatchObject({
+      ok: false,
+      message: "give one range: last, since_id, from_id/to_id, or since/until",
+    });
+    expect(run(["history", "--session=s", "--since=yesterday"]).out).toMatchObject({
+      ok: false,
+      message: "since must be a span such as 30m, 2h or 1d, or an ISO time",
+    });
+  });
 });

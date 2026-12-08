@@ -28,6 +28,8 @@ export type PollingEnd =
 export interface TelegramPort {
   identify(): Promise<BotIdentity>;
   send(chatId: number, text: string, threadId?: number): Promise<void>;
+  /** Puts an emoji reaction on a message. */
+  react(chatId: number, messageId: number, emoji: string): Promise<void>;
   /** Shows "typing…" in a chat for a few seconds. */
   sendTyping(chatId: number, threadId?: number): Promise<void>;
   /** Starts long polling in the background; `onEnd` runs once when it stops. */
@@ -68,6 +70,13 @@ export class Telegram implements TelegramPort {
       throw new Error("Telegram returned no username for the bot");
     }
     return { id: me.id, username: me.username };
+  }
+
+  async react(chatId: number, messageId: number, emoji: string): Promise<void> {
+    // grammY types the emoji as a union of the ones Telegram allows.
+    await this.#api.setMessageReaction(chatId, messageId, [
+      { type: "emoji", emoji: emoji as "👀" },
+    ]);
   }
 
   async sendTyping(chatId: number, threadId?: number): Promise<void> {

@@ -192,6 +192,37 @@ describe("route: bot commands", () => {
   });
 });
 
+describe("route: forwarded messages", () => {
+  const forwarded = (message: TgMessage): TgMessage => ({
+    ...message,
+    forward_origin: { type: "user", sender_user: { id: 77, first_name: "Someone" } },
+  });
+  const command = (from: number, text: string): TgMessage => ({
+    ...dm(from, text),
+    entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]?.length ?? 0 }],
+  });
+
+  it("collects forwards from people with DM access, without delivering them", () => {
+    expect(route(forwarded(dm(OWNER, "look at this")), bot, access)).toEqual({ action: "collect" });
+    expect(route(forwarded(dm(PEN_PAL, "and this")), bot, access)).toEqual({ action: "collect" });
+    expect(route(forwarded(dm(OWNER)), bot, access)).toEqual({ action: "collect" });
+    expect(route(forwarded(dm(STRANGER, "hi")), bot, access)).toEqual({ action: "refuse" });
+  });
+
+  it("never runs a forwarded command or takes a forwarded mention as addressing the bot", () => {
+    expect(route(forwarded(command(OWNER, "/allow dm")), bot, access)).toEqual({
+      action: "collect",
+    });
+    expect(
+      route(forwarded(command(OWNER, "/deploy")), bot, access, new Map([["deploy", {}]])),
+    ).toEqual({ action: "collect" });
+    expect(route(forwarded(mention(OWNER)), bot, access)).toEqual({
+      action: "ignore",
+      reason: "forwarded",
+    });
+  });
+});
+
 describe("mentionsBot", () => {
   it("matches @username case-insensitively anywhere in the text", () => {
     const message = group(OWNER, "hey @TEST_BOT, ping", [
