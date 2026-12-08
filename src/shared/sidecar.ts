@@ -1,6 +1,15 @@
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { SidecarConnection } from "./client.js";
-import { type BotConfig, type Config, ConfigError, loadConfig, resolveBot } from "./config.js";
+import {
+  type BotConfig,
+  type Config,
+  ConfigError,
+  DEFAULT_DELEGATE_MODEL,
+  type DelegateMode,
+  loadConfig,
+  resolveBot,
+} from "./config.js";
 import { connectOrStart } from "./launcher.js";
 import { type BotPaths, botPaths, ensureRuntimeDir } from "./paths.js";
 
@@ -39,6 +48,53 @@ export async function listBots(
     }
   }
   return { bots: [...config.bots.keys()], default: defaultBot };
+}
+
+/** A bot's delegation defaults for the plugin: model, mode and instruction text, nothing secret. */
+export interface DelegateSettings {
+  bot: string;
+  model: string;
+  mode: DelegateMode;
+  /** Whether the config sets delegation defaults for this bot. */
+  configured: boolean;
+  /** The instruction file's text, if one is configured. */
+  instructions?: string;
+}
+
+/** Instruction files larger than this are refused (they go into prompts). */
+const MAX_INSTRUCTIONS_BYTES = 64 * 1024;
+
+export async function delegateSettings(
+  projectDir: string | undefined,
+  botName?: string | undefined,
+): Promise<DelegateSettings> {
+  const config = await loadConfig();
+  const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
+  const delegate = bot.delegate;
+  let instructions: string | undefined;
+  if (delegate?.instructionsFile !== undefined) {
+    try {
+      const text = await readFile(delegate.instructionsFile, "utf8");
+      if (Buffer.byteLength(text) > MAX_INSTRUCTIONS_BYTES) {
+        throw new ConfigError(`${delegate.instructionsFile} is larger than 64 KiB`);
+      }
+      instructions = text;
+    } catch (error) {
+      if (error instanceof ConfigError) {
+        throw error;
+      }
+      throw new ConfigError(
+        `cannot read the delegate instructions ${delegate.instructionsFile}: ${(error as Error).message}`,
+      );
+    }
+  }
+  return {
+    bot: bot.name,
+    model: delegate?.model ?? DEFAULT_DELEGATE_MODEL,
+    mode: delegate?.mode ?? "agent",
+    configured: delegate !== undefined,
+    ...(instructions !== undefined && { instructions }),
+  };
 }
 
 function namedBot(config: Config, name: string): BotConfig {

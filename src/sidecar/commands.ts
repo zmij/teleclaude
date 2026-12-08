@@ -1,5 +1,5 @@
 import { formatDuration } from "../shared/config.js";
-import type { BotInfo, GroupInfo, InfoResult } from "../shared/protocol.js";
+import type { BotInfo, Delegation, GroupInfo, InfoResult } from "../shared/protocol.js";
 import {
   BOT_COMMANDS,
   type BotCommand,
@@ -24,6 +24,8 @@ export interface CommandContext {
   store: MessageStore;
   /** Label of the attached session, if any. */
   attachedLabel: string | undefined;
+  /** How the attached session handles messages, when it delegates them. */
+  delegation?: Delegation | undefined;
   /** The owner's latest forwarded message, if recent enough to count. */
   recentForward: TgMessage | undefined;
   /** The bot overview, or one group's details. */
@@ -51,10 +53,17 @@ export async function answerCommand(
     }
   }
   switch (command) {
-    case "status":
-      return context.attachedLabel === undefined
-        ? "No Claude session is connected."
-        : `Connected to Claude session: ${context.attachedLabel}`;
+    case "status": {
+      if (context.attachedLabel === undefined) {
+        return "No Claude session is connected.";
+      }
+      const delegation = context.delegation;
+      const delegated =
+        delegation === undefined
+          ? ""
+          : ` (delegating: ${delegation.mode}${delegation.model ? `, ${delegation.model}` : ""})`;
+      return `Connected to Claude session: ${context.attachedLabel}${delegated}`;
+    }
     case "users":
       return listUsers(context.store);
     case "allow":
@@ -96,7 +105,11 @@ export function formatBotInfo(info: BotInfo): string[] {
     : "on (sees mentions and commands only)";
   return [
     `@${info.bot.username} (${info.bot.id})`,
-    `• Polling: ${info.polling ? "on" : "stopped"}; session: ${info.attachedLabel ?? "none connected"}`,
+    `• Polling: ${info.polling ? "on" : "stopped"}; session: ${info.attachedLabel ?? "none connected"}${
+      info.delegation
+        ? ` (delegating: ${info.delegation.mode}${info.delegation.model ? `, ${info.delegation.model}` : ""})`
+        : ""
+    }`,
     `• Privacy mode: ${privacy}`,
     `• Can be added to groups: ${yes(info.bot.canJoinGroups)}; threads in private chats: ${yes(info.bot.topicsEnabled)}; manages bots: ${yes(info.bot.canManageBots)}`,
     `• Messages kept for ${formatDuration(info.retentionMs)}; access granted: ${info.grants.dm} DM, ${info.grants.group} group`,

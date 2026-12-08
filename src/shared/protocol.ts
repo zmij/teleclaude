@@ -73,7 +73,19 @@ export type Request =
   /** Resumes polling after it stopped (for example after a conflict). */
   | { id: number; type: "resume-polling"; sessionId: string }
   /** The bot's settings and known groups, or its role in one group (`chatId`). */
-  | { id: number; type: "info"; sessionId: string; chatId?: number };
+  | { id: number; type: "info"; sessionId: string; chatId?: number }
+  /** Records how the session handles this bot's messages (for status and /status). */
+  | { id: number; type: "delegation"; sessionId: string; mode: DelegationMode; model?: string };
+
+/** How a session handles a bot's messages: itself, or through cheaper helpers. */
+export type DelegationMode = "off" | "triage" | "agent" | "agent+triage";
+
+const DELEGATION_MODES: readonly string[] = ["off", "triage", "agent", "agent+triage"];
+
+export interface Delegation {
+  mode: DelegationMode;
+  model?: string;
+}
 
 export type RequestType = Request["type"];
 
@@ -107,6 +119,8 @@ export interface StatusResult {
   attachedLabel?: string;
   /** Whether the sidecar is receiving Telegram messages. */
   polling?: boolean;
+  /** How the attached session handles messages, when it delegates them. */
+  delegation?: Delegation;
 }
 
 /** The bot's own settings, as Telegram reports them. */
@@ -145,6 +159,8 @@ export interface BotInfo {
   bot: BotSettings;
   polling: boolean;
   attachedLabel?: string;
+  /** How the attached session handles messages, when it delegates them. */
+  delegation?: Delegation;
   retentionMs: number;
   grants: { dm: number; group: number };
   /** Groups the bot has stored messages from, most recent first. */
@@ -184,6 +200,23 @@ export function parseRequest(value: unknown): Request {
     case "status":
     case "resume-polling":
       return { id, type, sessionId };
+    case "delegation": {
+      const mode = record.mode;
+      if (typeof mode !== "string" || !DELEGATION_MODES.includes(mode)) {
+        throw new ProtocolError(`mode must be one of ${DELEGATION_MODES.join(", ")}`);
+      }
+      const model = record.model;
+      if (model !== undefined && (typeof model !== "string" || model.length > 128)) {
+        throw new ProtocolError("model must be a short string");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        mode: mode as DelegationMode,
+        ...(typeof model === "string" && model !== "" && { model }),
+      };
+    }
     case "info": {
       const chatId = optionalInteger(record, "chatId");
       return { id, type, sessionId, ...(chatId !== undefined && { chatId }) };

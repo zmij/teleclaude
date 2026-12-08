@@ -100,6 +100,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ownerId: bot.ownerId,
         store,
         attachedLabel: server.attachedLabel,
+        delegation: server.attachedDelegation,
         recentForward: recent,
         describe,
       });
@@ -167,6 +168,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         bot: await telegram.describeBot(),
         polling: telegram.polling,
         ...(label !== undefined && { attachedLabel: label }),
+        ...(server.attachedDelegation !== undefined && { delegation: server.attachedDelegation }),
         retentionMs: bot.retentionMs,
         grants: {
           dm: grants.filter((grant) => grant.dm).length,

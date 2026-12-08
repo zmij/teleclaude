@@ -158,6 +158,42 @@ telegram:
   });
 });
 
+describe("delegate", () => {
+  const withDelegate = (body: string) =>
+    `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    delegate:\n${body}`;
+
+  it("reads model, mode and instructions, with defaults", () => {
+    const full = parseConfig(
+      withDelegate(
+        "      model: sonnet\n      mode: agent+triage\n      instructions: ~/agents/a.md\n",
+      ),
+    ).bots.get("a");
+    expect(full?.delegate).toEqual({
+      model: "sonnet",
+      mode: "agent+triage",
+      instructionsFile: path.join(homedir(), "agents/a.md"),
+    });
+    expect(parseConfig(withDelegate("      {}\n")).bots.get("a")?.delegate).toEqual({
+      model: "haiku",
+      mode: "agent",
+    });
+    expect(parseConfig(twoBots).bots.get("alpha_bot")?.delegate).toBeUndefined();
+  });
+
+  it.each([
+    [
+      "an unknown mode",
+      "      mode: always\n",
+      /mode must be one of off, triage, agent, agent\+triage/,
+    ],
+    ["an empty model", '      model: ""\n', /model must be a model name/],
+    ["a relative instructions path", "      instructions: a.md\n", /must be absolute/],
+    ["an unknown key", "      prompt: hi\n", /unknown key "prompt"/],
+  ])("rejects %s", (_name, body, message) => {
+    expect(() => parseConfig(withDelegate(body))).toThrow(message);
+  });
+});
+
 describe("resolveBot", () => {
   let config: Config;
 

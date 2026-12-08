@@ -2,7 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { listBots, resolveTarget } from "../src/shared/sidecar.js";
+import { delegateSettings, listBots, resolveTarget } from "../src/shared/sidecar.js";
 
 const TOKEN = (n: number) => `${n}${n}${n}:${"A".repeat(35)}`;
 
@@ -52,6 +52,52 @@ default-bot: alpha
     const listing = await listBots(undefined);
     expect(listing).toEqual({ bots: ["alpha", "beta"], default: "alpha" });
     expect(JSON.stringify(listing)).not.toContain(TOKEN(1));
+  });
+
+  it("returns delegation defaults with the instruction text, and nothing secret", async () => {
+    const instructions = path.join(dir, "beta.md");
+    await writeFile(instructions, "Answer status questions yourself.\n");
+    await writeConfig(`telegram:
+  alpha:
+    api-key: "${TOKEN(1)}"
+    owner-id: 1
+  beta:
+    api-key: "${TOKEN(2)}"
+    owner-id: 1
+    delegate:
+      model: sonnet
+      mode: triage
+      instructions: ${instructions}
+default-bot: alpha
+`);
+    const beta = await delegateSettings(undefined, "beta");
+    expect(beta).toEqual({
+      bot: "beta",
+      model: "sonnet",
+      mode: "triage",
+      configured: true,
+      instructions: "Answer status questions yourself.\n",
+    });
+    expect(JSON.stringify(beta)).not.toContain(TOKEN(2));
+    expect(await delegateSettings(undefined)).toEqual({
+      bot: "alpha",
+      model: "haiku",
+      mode: "agent",
+      configured: false,
+    });
+  });
+
+  it("reports an unreadable instructions file", async () => {
+    await writeConfig(`telegram:
+  alpha:
+    api-key: "${TOKEN(1)}"
+    owner-id: 1
+    delegate:
+      instructions: ${path.join(dir, "missing.md")}
+`);
+    await expect(delegateSettings(undefined)).rejects.toThrow(
+      /cannot read the delegate instructions/,
+    );
   });
 
   it("reports no default when the project has none", async () => {

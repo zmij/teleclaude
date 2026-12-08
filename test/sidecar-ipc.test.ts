@@ -313,6 +313,35 @@ describe("sidecar IPC with several sessions", () => {
     });
   });
 
+  it("records the attached session's delegation for status, until it closes", async () => {
+    const a = await session("a");
+    await ctl({ type: "attach", sessionId: "a" });
+    await ctl({ type: "delegation", sessionId: "a", mode: "agent+triage", model: "haiku" });
+
+    expect((await ctl({ type: "status", sessionId: "x" })).status?.delegation).toEqual({
+      mode: "agent+triage",
+      model: "haiku",
+    });
+    await ctl({ type: "delegation", sessionId: "a", mode: "off" });
+    expect((await ctl({ type: "status", sessionId: "x" })).status?.delegation).toBeUndefined();
+
+    await ctl({ type: "delegation", sessionId: "a", mode: "triage" });
+    a.bridge.close();
+    await vi.waitFor(() => expect(server.sessions).toBe(0));
+    const again = await session("a");
+    await ctl({ type: "attach", sessionId: "a" });
+    expect((await ctl({ type: "status", sessionId: "a" })).status?.delegation).toBeUndefined();
+    again.bridge.close();
+  });
+
+  it("refuses delegation for a session without a bridge", async () => {
+    await expect(
+      ctl({ type: "delegation", sessionId: "ghost", mode: "agent" }),
+    ).rejects.toMatchObject({
+      code: "not-registered",
+    });
+  });
+
   it("drops a connection that sends garbage", async () => {
     const raw = connect(socketPath);
     const closed = new Promise<void>((resolve) => raw.on("close", () => resolve()));
