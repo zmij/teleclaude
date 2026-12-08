@@ -29,6 +29,13 @@ describe("historyRange", () => {
     });
   });
 
+  it("reads exact id lists, as text or numbers", () => {
+    expect(historyRange({ ids: "3948, 3949" })).toEqual({ kind: "list", ids: [3948, 3949] });
+    expect(historyRange({ ids: [7] })).toEqual({ kind: "list", ids: [7] });
+    expect(() => historyRange({ ids: "1,x" })).toThrow(/ids must be a positive integer/);
+    expect(() => historyRange({ ids: "1", last: 2 })).toThrow(/give one range/);
+  });
+
   it("refuses mixed or malformed ranges", () => {
     expect(() => historyRange({ last: 5, since: "1h" }, NOW)).toThrow(/give one range/);
     expect(() => historyRange({ last: "0" }, NOW)).toThrow(/last must be a positive integer/);

@@ -8,7 +8,14 @@ import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { PollManager } from "./polls.js";
-import { BOT_COMMANDS, REFUSAL, route, senderName, type TgMessage } from "./routing.js";
+import {
+  BOT_COMMANDS,
+  REFUSAL,
+  route,
+  senderName,
+  type TgMessage,
+  type UserCommand,
+} from "./routing.js";
 import { SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
 import type { MenuCommand, PollingEnd, TelegramPort } from "./telegram.js";
@@ -84,6 +91,24 @@ export interface SidecarDeps {
   log: (line: string) => void;
   /** How long "typing…" is shown without an answer; defaults to five minutes. */
   typingTimeoutMs?: number;
+  /** How long an instruction waits for forwarded messages sent with it; defaults to {@link FORWARD_GROUP_MS}. */
+  forwardGroupMs?: number;
+}
+
+/**
+ * How long a message waits before it is delivered, for forwarded messages
+ * sent with it. Telegram sends a comment typed while forwarding first and the
+ * forwarded messages right after it, as separate messages.
+ */
+export const FORWARD_GROUP_MS = 1500;
+
+/** A message routed to the session, waiting for forwarded messages sent with it. */
+interface Pending {
+  message: TgMessage;
+  decision: { text: string; command?: UserCommand | undefined };
+  /** Forwarded messages attached to it (Telegram ids, oldest first). */
+  forwarded: number[];
+  timer: NodeJS.Timeout;
 }
 
 export interface Sidecar {
@@ -162,6 +187,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       } catch (error) {
         log(`reacting to a forwarded message failed: ${(error as Error).message}`);
       }
+      // Sent with a message that is still waiting: attach it.
+      pendingByChat.get(chatKey(message))?.forwarded.push(message.message_id);
       return;
     }
     if (decision.action === "refuse") {
@@ -169,13 +196,44 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       await telegram.send(message.chat.id, REFUSAL, threadOf(message));
       return;
     }
-    const { chat, from } = message;
+    const { chat } = message;
     if (decision.action !== "forward" || chat.type === "channel") {
+      return;
+    }
+    // A message in this chat still waiting goes first; this one waits in its place.
+    await flush(chatKey(message));
+    const key = chatKey(message);
+    pendingByChat.set(key, {
+      message,
+      decision,
+      forwarded: store.collectedIds(chat.id, row),
+      timer: setTimeout(() => void flush(key), forwardGroupMs),
+    });
+  };
+
+  // Messages for the session wait briefly, per chat (and thread), so that
+  // forwarded messages sent with them are attached instead of left behind.
+  const forwardGroupMs = deps.forwardGroupMs ?? FORWARD_GROUP_MS;
+  const pendingByChat = new Map<string, Pending>();
+  const chatKey = (message: TgMessage): string => `${message.chat.id}:${threadOf(message) ?? ""}`;
+
+  const flush = async (key: string): Promise<void> => {
+    const pending = pendingByChat.get(key);
+    if (pending === undefined) {
+      return;
+    }
+    pendingByChat.delete(key);
+    clearTimeout(pending.timer);
+    await deliver(pending);
+  };
+
+  const deliver = async ({ message, decision, forwarded }: Pending): Promise<void> => {
+    const { chat, from } = message;
+    if (chat.type === "channel") {
       return;
     }
     const name = senderName(from);
     const threadId = threadOf(message);
-    const forwarded = store.collectedBefore(chat.id, row);
     const media = mediaOf(message);
     const delivered = await server.deliverMessage({
       text: decision.text,
@@ -191,7 +249,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ...(from?.username !== undefined && { username: from.username }),
       },
       ...(decision.command !== undefined && { command: decision.command }),
-      ...(forwarded > 0 && { forwarded }),
+      ...(forwarded.length > 0 && { forwarded }),
       messageId: message.message_id,
       ...(media !== undefined && { media: toDescription(media) }),
     });
@@ -331,6 +389,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     server,
     async stop() {
       clearInterval(pruneTimer);
+      for (const key of [...pendingByChat.keys()]) {
+        await flush(key);
+      }
       typing.stopAll();
       polls.stopAll();
       await menus;

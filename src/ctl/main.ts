@@ -8,7 +8,7 @@
 //   node ctl.mjs delegate-settings [--project <dir>] [--bot <name>] [--project-file <path> < text]
 //       (model, mode, instructions; the project file's text, as the plugin read it, on stdin)
 //   node ctl.mjs history --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
-//       [--last N | --since-id ID | --from-id A --to-id B | --since 2h|ISO [--until …]]
+//       [--ids 1,2,3 | --last N | --since-id ID | --from-id A --to-id B | --since 2h|ISO [--until …]]
 //   node ctl.mjs poll --session <id> [--bot <name>]  < poll tool input (JSON)
 //   node ctl.mjs poll-close|poll-results --session <id> [--bot <name>] --poll <id>
 //   node ctl.mjs polls --session <id> [--bot <name>] [--open]
@@ -40,6 +40,7 @@ const { values, positionals } = parseArgs({
     "project-file": { type: "string" },
     last: { type: "string" },
     "since-id": { type: "string" },
+    ids: { type: "string" },
     "from-id": { type: "string" },
     "to-id": { type: "string" },
     since: { type: "string" },
@@ -109,6 +110,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       const chatId = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
       const range = historyRange({
+        ids: values.ids,
         last: values.last,
         sinceId: values["since-id"],
         fromId: values["from-id"],

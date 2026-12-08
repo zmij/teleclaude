@@ -66,8 +66,11 @@ export type SessionEvent =
       chat: ChatRef;
       from: SenderRef;
       command?: { name: string; args: string };
-      /** Forwarded messages collected in the chat since the last delivered one (read them with history). */
-      forwarded?: number;
+      /**
+       * Telegram ids of the forwarded messages attached to this one (collected
+       * since the last delivered message, or sent with it); read them with history.
+       */
+      forwarded?: number[];
       /** Telegram's message id in the chat (for download). */
       messageId?: number;
       media?: MediaSummary;
@@ -211,6 +214,8 @@ export type HistoryRange =
   /** Since the instruction before the latest one: the latest instruction and what led up to it. */
   | { kind: "since-instruction" }
   | { kind: "last"; count: number }
+  /** Exactly these Telegram message ids. */
+  | { kind: "list"; ids: number[] }
   /** By Telegram message id, either end optional (inclusive). */
   | { kind: "ids"; from?: number; to?: number }
   | { kind: "time"; from: number; to?: number };
@@ -613,6 +618,18 @@ function parseHistoryRange(value: unknown): HistoryRange {
       }
       return { kind: "last", count: Math.min(count, MAX_HISTORY_MESSAGES) };
     }
+    case "list": {
+      const ids = range.ids;
+      if (
+        !Array.isArray(ids) ||
+        ids.length === 0 ||
+        ids.length > MAX_HISTORY_MESSAGES ||
+        !ids.every((id) => Number.isSafeInteger(id))
+      ) {
+        throw new ProtocolError(`range.ids must list 1-${MAX_HISTORY_MESSAGES} message ids`);
+      }
+      return { kind: "list", ids: [...new Set(ids as number[])] };
+    }
     case "ids": {
       const from = optionalInteger(range, "from");
       const to = optionalInteger(range, "to");
@@ -630,7 +647,7 @@ function parseHistoryRange(value: unknown): HistoryRange {
       return { kind: "time", from, ...(to !== undefined && { to }) };
     }
     default:
-      throw new ProtocolError("range.kind must be since-instruction, last, ids or time");
+      throw new ProtocolError("range.kind must be since-instruction, last, list, ids or time");
   }
 }
 

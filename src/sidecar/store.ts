@@ -305,27 +305,30 @@ export class MessageStore {
   }
 
   /**
-   * How many forwarded messages were collected in a chat since the last
-   * message delivered there before row `rowId`: the ones an instruction at
-   * `rowId` may refer to.
+   * The Telegram ids of forwarded messages collected in a chat since the last
+   * message delivered there before row `rowId`, oldest first: the ones an
+   * instruction at `rowId` may refer to.
    */
-  collectedBefore(chatId: number, rowId: number): number {
-    const row = this.#db
+  collectedIds(chatId: number, rowId: number): number[] {
+    const rows = this.#db
       .prepare(
-        `SELECT count(*) AS n FROM messages
+        `SELECT message_id FROM messages
          WHERE chat_id = ? AND action = 'collect' AND id < ?
            AND id > coalesce((SELECT max(id) FROM messages
-                              WHERE chat_id = ? AND action = 'forward' AND id < ?), 0)`,
+                              WHERE chat_id = ? AND action = 'forward' AND id < ?), 0)
+         ORDER BY id`,
       )
-      .get(chatId, rowId, chatId, rowId) as { n: number };
-    return row.n;
+      .all(chatId, rowId, chatId, rowId) as { message_id: number }[];
+    return rows.map((row) => row.message_id);
   }
 
   /**
    * Stored messages of one chat (and thread, if given), oldest first; at most
    * `limit`, the latest ones when more match. The default range is everything
-   * since the instruction before the latest one: the latest delivered message
-   * and whatever came between it and the one delivered before it.
+   * since the instruction before the latest one: the latest delivered message,
+   * whatever came between it and the one delivered before it, and the
+   * forwarded messages collected right after it (sent with it: Telegram puts a
+   * comment before the messages it forwards).
    */
   history(query: HistoryQuery): HistoryPage {
     const where = ["chat_id = ?"];
@@ -343,12 +346,31 @@ export class MessageStore {
             `SELECT id FROM messages WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT 2`,
           )
           .all(...params) as { id: number }[];
-        if (delivered.length > 0) {
-          where.push("id > ?", "id <= ?");
-          params.push(delivered[1]?.id ?? 0, delivered[0]?.id ?? 0);
+        const latest = delivered[0]?.id;
+        if (latest !== undefined) {
+          // The first message after the latest instruction that is not a collected forward.
+          const next = this.#db
+            .prepare(
+              `SELECT min(id) AS id FROM messages WHERE ${scope} AND id > ? AND action <> 'collect'`,
+            )
+            .get(...params, latest) as { id: number | null };
+          where.push("id > ?", "(id <= ? OR action = 'collect')");
+          params.push(delivered[1]?.id ?? 0, latest);
+          if (next.id !== null) {
+            where.push("id < ?");
+            params.push(next.id);
+          }
         }
         break;
       }
+      case "list":
+        if (range.ids.length === 0) {
+          where.push("0");
+        } else {
+          where.push(`message_id IN (${range.ids.map(() => "?").join(", ")})`);
+          params.push(...range.ids);
+        }
+        break;
       case "last":
         break;
       case "ids":

@@ -76,3 +76,22 @@ describe("parseServerMessage", () => {
     },
   );
 });
+
+describe("history ranges", () => {
+  const history = (range: unknown) =>
+    parseRequest({ id: 1, type: "history", sessionId: "s", range });
+
+  it("accepts an exact id list, without duplicates", () => {
+    expect(history({ kind: "list", ids: [5, 3, 5] })).toMatchObject({
+      range: { kind: "list", ids: [5, 3] },
+    });
+  });
+
+  it("refuses empty, oversized or non-integer id lists", () => {
+    expect(() => history({ kind: "list", ids: [] })).toThrow(ProtocolError);
+    expect(() => history({ kind: "list", ids: [1.5] })).toThrow(ProtocolError);
+    expect(() => history({ kind: "list", ids: Array.from({ length: 201 }, (_, i) => i) })).toThrow(
+      ProtocolError,
+    );
+  });
+});

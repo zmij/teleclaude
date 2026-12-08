@@ -121,8 +121,34 @@ describe("MessageStore", () => {
         forwardedFrom: "Bob",
         from: { id: OWNER, name: "Ada" },
       });
-      expect(store.collectedBefore(OWNER, row + 1)).toBe(2);
-      expect(store.collectedBefore(OWNER, row + 2)).toBe(0);
+      expect(store.collectedIds(OWNER, row + 1)).toEqual([nextId - 3, nextId - 2]);
+      expect(store.collectedIds(OWNER, row + 2)).toEqual([]);
+    });
+
+    it("includes forwards sent right after the latest instruction, up to the next message", () => {
+      add("old instruction", "forward");
+      add("before", "collect", fwd);
+      add("comment", "forward");
+      add("after 1", "collect", fwd);
+      add("after 2", "collect", fwd);
+      add("chatter", "ignore");
+      add("late", "collect", fwd);
+      expect(texts(query({ kind: "since-instruction" }))).toEqual([
+        "before",
+        "comment",
+        "after 1",
+        "after 2",
+      ]);
+    });
+
+    it("selects an exact list of message ids", () => {
+      for (const text of ["m1", "m2", "m3"]) {
+        add(text, "ignore");
+      }
+      expect(texts(query({ kind: "list", ids: [nextId - 1, nextId - 3, 999_999] }))).toEqual([
+        "m1",
+        "m3",
+      ]);
     });
 
     it("selects the last N, id ranges and time ranges, keeping the latest when truncated", () => {

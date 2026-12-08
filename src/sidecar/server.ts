@@ -44,7 +44,7 @@ export interface IncomingMessage {
   /** Set when the message is a Telegram bot command (not a Claude Code command). */
   command?: { name: string; args: string };
   /** Forwarded messages collected in the chat since the last delivered one. */
-  forwarded?: number;
+  forwarded?: number[];
   /** Telegram's message id in the chat (for download). */
   messageId?: number;
   media?: MediaSummary;

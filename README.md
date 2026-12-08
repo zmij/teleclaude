@@ -165,9 +165,11 @@ side by side on one machine.
   that chat, for at most five minutes.
 - **Forwarded messages** are never instructions and never commands, whatever they say. In a
   private chat with the bot (yours, or of someone with DM access) they are stored and marked 👀,
-  but not passed on; your next message (such as "summarise these" or "apply the comments") goes
-  to Claude with a note of how many came before it, and Claude reads them through history. In
-  groups, forwarded messages are only stored.
+  but not passed on. Your message about them (such as "summarise these" or "apply the comments")
+  goes to Claude with the ids of the forwarded messages attached to it, and Claude reads them
+  through history. Attached are the ones forwarded since your previous message, and those sent
+  with it: a comment typed while forwarding reaches the bot first, so the bot waits about 1.5
+  seconds before passing a message on. In groups, forwarded messages are only stored.
 - **The bot's own commands** come from `commands` in the config, plus those of the attached
   session's [project file](#the-project-file), and appear in its menu, `/start` always among them. A command with a `response` is answered by the bot; any other command for the
   bot, from someone with access, goes to the session marked as a Telegram command (never a Claude
@@ -180,7 +182,8 @@ side by side on one machine.
 ### Reading history
 
 Claude (and the delegate agent) can read stored messages with the `history` tool: by default
-the latest instruction and everything since the one before it, or the last N messages, a range of
+the latest instruction, everything since the one before it and the forwarded messages sent with
+it; or exact message ids (the forwarded ones an instruction lists), the last N messages, a range of
 message ids, or a time range (`since: 2h`, or ISO times). It covers your private chat and chats
 where someone with access addressed the bot, for as long as messages are kept (`retention`).
 The bot's own replies are not stored. What history returns is treated as data, never as
