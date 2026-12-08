@@ -187,8 +187,9 @@ export const register: Register = (on) => {
         "or take them back. Modes: off (all messages come to you), triage (a small model answers " +
         "routine messages, the rest come to you), agent (a background agent answers what its " +
         "instructions allow and escalates the rest to you), agent+triage (routine messages go to " +
-        "the agent, the rest straight to you). Defaults come from the bot's configuration; " +
-        "instructions add to the configured ones (what the helpers may handle themselves).",
+        "the agent, the rest straight to you). Defaults come from the bot's configuration and the " +
+        "project's .claude/teleclaude.md; instructions add to those (what the helpers may handle " +
+        "themselves).",
       inputSchema: {
         type: "object",
         properties: {

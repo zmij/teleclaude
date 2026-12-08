@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SidecarConnection } from "./client.js";
 import {
@@ -57,9 +58,17 @@ export interface DelegateSettings {
   mode: DelegateMode;
   /** Whether the config sets delegation defaults for this bot. */
   configured: boolean;
-  /** The instruction file's text, if one is configured. */
+  /**
+   * The instructions: the bot's configured instruction file, then the project's
+   * `.claude/teleclaude.md`, each when present.
+   */
   instructions?: string;
+  /** Where the instructions came from, for display. */
+  instructionSources: string[];
 }
+
+/** Project-level delegation instructions, relative to the project directory. */
+export const PROJECT_INSTRUCTIONS = path.join(".claude", "teleclaude.md");
 
 /** Instruction files larger than this are refused (they go into prompts). */
 const MAX_INSTRUCTIONS_BYTES = 64 * 1024;
@@ -71,30 +80,52 @@ export async function delegateSettings(
   const config = await loadConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
   const delegate = bot.delegate;
-  let instructions: string | undefined;
+  const parts: string[] = [];
+  const sources: string[] = [];
   if (delegate?.instructionsFile !== undefined) {
-    try {
-      const text = await readFile(delegate.instructionsFile, "utf8");
-      if (Buffer.byteLength(text) > MAX_INSTRUCTIONS_BYTES) {
-        throw new ConfigError(`${delegate.instructionsFile} is larger than 64 KiB`);
-      }
-      instructions = text;
-    } catch (error) {
-      if (error instanceof ConfigError) {
-        throw error;
-      }
-      throw new ConfigError(
-        `cannot read the delegate instructions ${delegate.instructionsFile}: ${(error as Error).message}`,
-      );
+    // A configured file must be readable: a typo should not go unnoticed.
+    parts.push(await readInstructions(delegate.instructionsFile, true));
+    sources.push(delegate.instructionsFile);
+  }
+  if (projectDir !== undefined) {
+    const projectFile = path.join(projectDir, PROJECT_INSTRUCTIONS);
+    const text = await readInstructions(projectFile, false);
+    if (text !== "") {
+      parts.push(text);
+      sources.push(projectFile);
     }
   }
+  const instructions = parts
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join("\n\n");
   return {
     bot: bot.name,
     model: delegate?.model ?? DEFAULT_DELEGATE_MODEL,
     mode: delegate?.mode ?? "agent",
     configured: delegate !== undefined,
-    ...(instructions !== undefined && { instructions }),
+    ...(instructions !== "" && { instructions }),
+    instructionSources: sources,
   };
+}
+
+/** Reads an instruction file; a missing optional file reads as empty. */
+async function readInstructions(file: string, required: boolean): Promise<string> {
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (error) {
+    if (!required && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      return "";
+    }
+    throw new ConfigError(
+      `cannot read the delegate instructions ${file}: ${(error as Error).message}`,
+    );
+  }
+  if (Buffer.byteLength(text) > MAX_INSTRUCTIONS_BYTES) {
+    throw new ConfigError(`${file} is larger than 64 KiB`);
+  }
+  return text;
 }
 
 function namedBot(config: Config, name: string): BotConfig {
