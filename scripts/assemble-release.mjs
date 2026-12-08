@@ -20,6 +20,7 @@ const COPIES = [
   "README.md",
   "LICENSE",
   "docs",
+  "skills",
   "scripts/transcribe.py",
 ];
 
