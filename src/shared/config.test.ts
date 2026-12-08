@@ -198,6 +198,24 @@ describe("commands", () => {
   const withCommands = (body: string) =>
     `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    commands:\n${body}`;
 
+  it("marks commands ephemeral when asked, and only with true or false", () => {
+    const commands = parseConfig(
+      withCommands("      secret: { description: Whisper, response: psst, ephemeral: true }\n"),
+      "config.yaml",
+    ).bots.get("a")?.commands;
+    expect(commands?.get("secret")).toEqual({
+      description: "Whisper",
+      response: "psst",
+      ephemeral: true,
+    });
+    expect(() =>
+      parseConfig(
+        withCommands("      secret: { description: Whisper, ephemeral: maybe }\n"),
+        "c.yaml",
+      ),
+    ).toThrow(/ephemeral must be true or false/);
+  });
+
   it("reads commands and always includes /start", () => {
     const commands = parseConfig(
       withCommands(

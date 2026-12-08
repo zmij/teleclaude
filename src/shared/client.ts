@@ -10,6 +10,7 @@ import {
   type InfoResult,
   parseServerMessage,
   type RequestBody,
+  type SendOutcome,
   type SessionEvent,
   type StatusResult,
   type TranscribeResult,
@@ -34,7 +35,7 @@ export interface Reply {
   count?: HistoryCount;
   download?: DownloadResult;
   transcript?: TranscribeResult;
-  sent?: { messageIds: number[] };
+  sent?: SendOutcome;
   poll?: PollState;
   polls?: PollSummary[];
   contacts?: ContactsResult;

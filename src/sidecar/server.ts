@@ -21,6 +21,7 @@ import {
   type Response,
   type SenderRef,
   type SendMediaRequest,
+  type SendOutcome,
   type ServerMessage,
   type SessionEvent,
   type TranscribeRequest,
@@ -49,6 +50,17 @@ export interface Messenger {
     threadId: number | undefined,
     from: "session" | "sidecar",
   ): Promise<number[]>;
+  /**
+   * A session's ephemeral send in a group: ephemeral when Telegram allows it,
+   * else public with the reason in `fallback`.
+   */
+  sendEphemeral?(
+    chatId: number,
+    text: string,
+    threadId: number | undefined,
+    target: { toUserId: number; replyToEphemeral?: number | undefined },
+    from?: "session" | "sidecar",
+  ): Promise<SendOutcome>;
 }
 
 /** Control over Telegram polling, for status and resume requests. */
@@ -70,9 +82,13 @@ export interface IncomingMessage {
   replyTo?: number;
   /** Set when it replies to one option of a poll. */
   replyToOption?: ReplyToOption;
-  /** Telegram's message id in the chat (for download). */
+  /** Telegram's message id in the chat (for download); absent for ephemeral messages. */
   messageId?: number;
   media?: MediaSummary;
+  /** Set on ephemeral messages: only the sender and the bot see them. */
+  ephemeral?: { id: number };
+  /** The bot's ephemeral message it replies to. */
+  replyToEphemeral?: number;
 }
 
 export interface SidecarServerOptions {
@@ -95,7 +111,7 @@ export interface SidecarServerOptions {
   /** Downloads and sends media; requests are checked for attachment and chat first. */
   media?: {
     download(request: DownloadRequest & { chatId: number }): Promise<DownloadResult>;
-    send(request: SendMediaRequest & { chatId: number }): Promise<number[]>;
+    send(request: SendMediaRequest & { chatId: number }): Promise<SendOutcome>;
   };
   /** Transcribes a stored voice note (or video note), or returns its stored transcript. */
   transcribe?: (request: TranscribeRequest & { chatId: number }) => Promise<TranscribeResult>;
@@ -178,6 +194,22 @@ export class SidecarServer {
   async deliverMessage(message: IncomingMessage): Promise<boolean> {
     const attached = this.#attachments.attached;
     if (attached === undefined) {
+      const messenger = this.#options.messenger;
+      if (message.ephemeral !== undefined && messenger.sendEphemeral !== undefined) {
+        // An ephemeral message gets its answer the same way.
+        try {
+          await messenger.sendEphemeral(
+            message.chat.id,
+            NO_SESSION_REPLY,
+            message.chat.threadId,
+            { toUserId: message.from.id, replyToEphemeral: message.ephemeral.id },
+            "sidecar",
+          );
+        } catch (error) {
+          this.#log(`answering in chat ${message.chat.id} failed: ${(error as Error).message}`);
+        }
+        return false;
+      }
       await this.#sendTo(message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
       return false;
     }
@@ -575,13 +607,13 @@ export class SidecarServer {
           return;
         }
         try {
-          const messageIds = await media.send({ ...request, chatId });
+          const sent = await media.send({ ...request, chatId });
           if (request.notifyReactions === true) {
-            for (const messageId of messageIds) {
+            for (const messageId of sent.messageIds) {
               this.#options.reactions?.subscribe(chatId, messageId);
             }
           }
-          this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
+          this.#write(connection, { type: "response", id, ok: true, sent });
         } catch (error) {
           this.#respond(connection, id, "send-failed", error as Error);
         }
@@ -602,24 +634,30 @@ export class SidecarServer {
           );
           return;
         }
-        let messageIds: number[];
+        let sent: SendOutcome;
         try {
-          messageIds = await this.#options.messenger.send(
-            chatId,
-            request.text,
-            request.threadId,
-            "session",
-          );
+          const messenger = this.#options.messenger;
+          if (request.toUserId !== undefined && messenger.sendEphemeral !== undefined) {
+            sent = await messenger.sendEphemeral(chatId, request.text, request.threadId, {
+              toUserId: request.toUserId,
+              replyToEphemeral: request.replyToEphemeral,
+            });
+          } else {
+            sent = {
+              messageIds: await messenger.send(chatId, request.text, request.threadId, "session"),
+            };
+          }
         } catch (error) {
           this.#respond(connection, id, "send-failed", error as Error);
           return;
         }
+        // Reactions are only on public messages (ephemeral ones take none).
         if (request.notifyReactions === true) {
-          for (const messageId of messageIds) {
+          for (const messageId of sent.messageIds) {
             this.#options.reactions?.subscribe(chatId, messageId);
           }
         }
-        this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
+        this.#write(connection, { type: "response", id, ok: true, sent });
         return;
       }
       case "react":

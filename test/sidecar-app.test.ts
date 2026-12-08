@@ -11,6 +11,7 @@ import { type Sidecar, startSidecar } from "../src/sidecar/app.js";
 import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
 import { MessageStore } from "../src/sidecar/store.js";
 import type {
+  EphemeralSend,
   OutgoingMedia,
   PollingEnd,
   ReactionUpdate,
@@ -28,7 +29,16 @@ const GROUP = -100777;
 
 /** Stands in for Telegram: lets the test inject updates and polling failures. */
 class FakeTelegram implements TelegramPort {
-  readonly sent: { chatId: number; text: string; threadId?: number }[] = [];
+  readonly sent: { chatId: number; text: string; threadId?: number; ephemeral?: EphemeralSend }[] =
+    [];
+  /** The bot's member status in groups (ephemeral messages at any time need an administrator). */
+  botStatus = "member";
+  memberStatusCalls = 0;
+  /** Telegram refuses ephemeral sends. */
+  refuseEphemeral = false;
+  #nextEphemeral = 9000;
+  /** Commands published as ephemeral, per menu scope. */
+  ephemeralMenus = new Map<string, string[]>();
   readonly typing: { chatId: number; threadId?: number }[] = [];
   /** Chat actions other than "typing" (recording while transcribing). */
   readonly actions: { chatId: number; action: string }[] = [];
@@ -50,9 +60,22 @@ class FakeTelegram implements TelegramPort {
     return { id: 900, username: "test_bot" };
   }
 
-  async send(chatId: number, text: string, threadId?: number) {
-    this.sent.push({ chatId, text, ...(threadId !== undefined && { threadId }) });
-    return [this.#nextSent++];
+  async send(chatId: number, text: string, threadId?: number, ephemeral?: EphemeralSend) {
+    if (ephemeral !== undefined && this.refuseEphemeral) {
+      throw new Error("Bad Request: EPHEMERAL_MESSAGE_FORBIDDEN");
+    }
+    this.sent.push({
+      chatId,
+      text,
+      ...(threadId !== undefined && { threadId }),
+      ...(ephemeral !== undefined && { ephemeral }),
+    });
+    return [ephemeral === undefined ? this.#nextSent++ : this.#nextEphemeral++];
+  }
+
+  async memberStatus() {
+    this.memberStatusCalls++;
+    return this.botStatus;
   }
 
   readonly downloads: { fileId: string; destination: string }[] = [];
@@ -66,7 +89,7 @@ class FakeTelegram implements TelegramPort {
 
   async sendMedia(chatId: number, files: OutgoingMedia[], options: SendMediaOptions) {
     this.media.push({ chatId, files, options });
-    return files.map((_, index) => 500 + index);
+    return files.map((_, index) => (options.ephemeral !== undefined ? 9500 : 500) + index);
   }
 
   async react(chatId: number, messageId: number, emoji: string | undefined) {
@@ -183,11 +206,15 @@ class FakeTelegram implements TelegramPort {
   }
 
   async setCommands(
-    commands: { command: string; description: string }[],
+    commands: { command: string; description: string; ephemeral?: boolean }[],
     scope?: { type: string; chat_id?: number },
   ) {
     const name = scope?.type === "chat" ? `chat:${scope.chat_id}` : (scope?.type ?? "default");
     this.menus.push({ scope: name, commands: commands.map((c) => c.command) });
+    this.ephemeralMenus.set(
+      name,
+      commands.filter((c) => c.ephemeral === true).map((c) => c.command),
+    );
   }
 
   receive(message: TgMessage) {
@@ -551,6 +578,180 @@ describe("sidecar with Telegram, store and sessions", () => {
         commands: ["start", "hello", "help", "status", "allow", "revoke", "users", "info"],
       },
     ]);
+  });
+
+  it("marks teleclaude's commands ephemeral in group menus only", () => {
+    expect(telegram.ephemeralMenus.get("all_group_chats")).toEqual(["help", "status"]);
+    expect(telegram.ephemeralMenus.get("all_private_chats")).toEqual([]);
+    expect(telegram.ephemeralMenus.get(`chat:${OWNER}`)).toEqual([]);
+  });
+
+  it("marks a project command ephemeral in group menus when it asks to be", async () => {
+    await attachedSession("a");
+    await request({
+      type: "commands",
+      sessionId: "a",
+      commands: { secret: { description: "Whisper", response: "psst", ephemeral: true } },
+    });
+    await vi.waitFor(() =>
+      expect(telegram.ephemeralMenus.get("all_group_chats")).toEqual(["secret", "help", "status"]),
+    );
+    expect(telegram.ephemeralMenus.get("all_private_chats")).toEqual([]);
+  });
+
+  describe("ephemeral messages", () => {
+    const BOT_USER = { id: 900, is_bot: true, first_name: "Bot" };
+    let nextEphemeral = 4000;
+    /** An ephemeral message to the bot in the group: message id 0, its own ephemeral id. */
+    const ephemeral = (from: number, text: string, command = false): TgMessage => ({
+      ...inGroup(from, text, false),
+      message_id: 0,
+      ephemeral_message_id: nextEphemeral++,
+      receiver_user: BOT_USER,
+      ...(command && {
+        entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]?.length ?? 0 }],
+      }),
+    });
+
+    it("answers an ephemeral /status ephemerally, as a reply to it", async () => {
+      const status = ephemeral(FRIEND, "/status", true);
+      await telegram.receive(status);
+      expect(telegram.sent.at(-1)).toMatchObject({
+        chatId: GROUP,
+        ephemeral: { receiverId: FRIEND, replyTo: status.ephemeral_message_id },
+      });
+      // Only Telegram's own refusal sends it publicly; nothing else went out.
+      expect(telegram.sent.filter((sent) => sent.ephemeral === undefined)).toEqual([]);
+    });
+
+    it("delivers an ephemeral instruction marked so, without typing or reactions", async () => {
+      const events = await attachedSession("a");
+      const message = ephemeral(FRIEND, "just between us");
+      await telegram.receive(message);
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          type: "message",
+          text: "just between us",
+          ephemeral: { id: message.ephemeral_message_id },
+        }),
+      );
+      expect(events.at(-1)).not.toHaveProperty("messageId");
+      expect(telegram.typing).toEqual([]);
+      expect(telegram.reactions).toEqual([]);
+    });
+
+    it("sends the session's answer back ephemerally while Telegram allows a reply", async () => {
+      await attachedSession("a");
+      const message = ephemeral(FRIEND, "what is the status?");
+      await telegram.receive(message);
+      const reply = await request({
+        type: "send",
+        sessionId: "a",
+        chatId: GROUP,
+        text: "all green",
+        toUserId: FRIEND,
+        replyToEphemeral: message.ephemeral_message_id as number,
+      });
+      expect(reply.sent).toEqual({ messageIds: [], ephemeralIds: [expect.any(Number)] });
+      expect(telegram.sent.at(-1)).toMatchObject({
+        text: "all green",
+        ephemeral: { receiverId: FRIEND, replyTo: message.ephemeral_message_id },
+      });
+      // A non-admin bot answering in time needs no status check.
+      expect(telegram.memberStatusCalls).toBe(0);
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        chatId: GROUP,
+        range: { kind: "last", count: 2 },
+      });
+      expect(history.history?.messages.at(-1)).toMatchObject({
+        text: "all green",
+        ephemeral: { receiverId: FRIEND },
+      });
+    });
+
+    it("falls back to a public answer, saying why, when Telegram would not allow it", async () => {
+      await attachedSession("a");
+      await telegram.receive(inGroup(FRIEND, "@test_bot hi"));
+      // No ephemeral message to answer in time, and the bot is not an administrator.
+      const reply = await request({
+        type: "send",
+        sessionId: "a",
+        chatId: GROUP,
+        text: "late answer",
+        toUserId: FRIEND,
+        replyToEphemeral: 12345,
+      });
+      expect(reply.sent?.messageIds).toHaveLength(1);
+      expect(reply.sent?.fallback).toMatch(/not an administrator/);
+      expect(telegram.sent.at(-1)).toEqual({ chatId: GROUP, text: "late answer" });
+    });
+
+    it("sends ephemerally at any time as an administrator, and falls back if Telegram refuses", async () => {
+      await attachedSession("a");
+      await telegram.receive(inGroup(FRIEND, "@test_bot hi"));
+      telegram.botStatus = "administrator";
+      const sent = await request({
+        type: "send",
+        sessionId: "a",
+        chatId: GROUP,
+        text: "a private note",
+        toUserId: FRIEND,
+      });
+      expect(sent.sent?.ephemeralIds).toHaveLength(1);
+      expect(telegram.sent.at(-1)).toMatchObject({ ephemeral: { receiverId: FRIEND } });
+      expect(telegram.sent.at(-1)?.ephemeral).not.toHaveProperty("replyTo");
+
+      telegram.refuseEphemeral = true;
+      const refused = await request({
+        type: "send",
+        sessionId: "a",
+        chatId: GROUP,
+        text: "another note",
+        toUserId: FRIEND,
+      });
+      expect(refused.sent?.fallback).toMatch(/Telegram refused the ephemeral message/);
+      expect(telegram.sent.at(-1)).toEqual({ chatId: GROUP, text: "another note" });
+      // The status is remembered rather than asked again.
+      expect(telegram.memberStatusCalls).toBe(1);
+    });
+
+    it("sends one file ephemerally, and refuses an ephemeral album", async () => {
+      await attachedSession("a");
+      await telegram.receive(inGroup(FRIEND, "@test_bot hi"));
+      telegram.botStatus = "administrator";
+      const file = path.join(dir, "note.txt");
+      await writeFile(file, "hello");
+      const one = await request({
+        type: "send-media",
+        sessionId: "a",
+        chatId: GROUP,
+        files: [{ path: file }],
+        toUserId: FRIEND,
+      });
+      expect(one.sent?.ephemeralIds).toEqual([9500]);
+      expect(telegram.media.at(-1)?.options.ephemeral).toEqual({ receiverId: FRIEND });
+      await expect(
+        request({
+          type: "send-media",
+          sessionId: "a",
+          chatId: GROUP,
+          files: [{ path: file }, { path: file }],
+          toUserId: FRIEND,
+        }),
+      ).rejects.toThrow(/cannot send an album ephemerally/);
+    });
+
+    it("answers an ephemeral message ephemerally when no session is attached", async () => {
+      const message = ephemeral(FRIEND, "anyone?");
+      await telegram.receive(message);
+      expect(telegram.sent.at(-1)).toMatchObject({
+        chatId: GROUP,
+        text: "No Claude session is attached to this bot.",
+        ephemeral: { receiverId: FRIEND, replyTo: message.ephemeral_message_id },
+      });
+    });
   });
 
   it("adds the attached session's project commands to the menu and routing", async () => {

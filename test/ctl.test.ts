@@ -66,6 +66,18 @@ describe("ctl command line", () => {
     expect(send.out).toMatchObject({ ok: false, error: "not-running" });
   });
 
+  it("takes ephemeral options for send and refuses malformed ones", () => {
+    const send = run(
+      ["send", "--session=s", "--chat=-1001894224892", "--to-user=7", "--reply-to-ephemeral=42"],
+      "psst",
+    );
+    expect(send.out).toMatchObject({ ok: false, error: "not-running" });
+    expect(run(["send", "--session=s", "--to-user=abc"], "psst").out).toMatchObject({
+      ok: false,
+      message: "--to-user must be an integer",
+    });
+  });
+
   it("reports a malformed chat id instead of guessing", () => {
     expect(run(["info", "--session=s", "--chat=abc"]).out).toMatchObject({
       ok: false,
