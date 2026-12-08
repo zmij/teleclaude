@@ -7641,7 +7641,7 @@ function parseCommandEntries(value, where) {
       throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
     }
     const map = spec === null ? {} : expectMap(spec, at);
-    rejectUnknownKeys(map, ["description", "response"], at);
+    rejectUnknownKeys(map, ["description", "response", "ephemeral"], at);
     const description = map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : void 0);
     if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
       throw new ConfigError(`${at}.description must be a text of up to 256 characters`);
@@ -7649,9 +7649,13 @@ function parseCommandEntries(value, where) {
     if (map.response !== void 0 && (typeof map.response !== "string" || map.response.trim() === "")) {
       throw new ConfigError(`${at}.response must be a non-empty text`);
     }
+    if (map.ephemeral !== void 0 && typeof map.ephemeral !== "boolean") {
+      throw new ConfigError(`${at}.ephemeral must be true or false`);
+    }
     commands.set(name, {
       description: description.trim(),
-      ...typeof map.response === "string" && { response: map.response }
+      ...typeof map.response === "string" && { response: map.response },
+      ...map.ephemeral === true && { ephemeral: true }
     });
   }
   return commands;
@@ -8751,6 +8755,8 @@ var { values, positionals } = parseArgs({
     dir: { type: "string" },
     emoji: { type: "string" },
     "custom-emoji": { type: "string" },
+    "to-user": { type: "string" },
+    "reply-to-ephemeral": { type: "string" },
     "notify-reactions": { type: "boolean" }
   }
 });
@@ -8764,6 +8770,14 @@ async function readStdin() {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+function ephemeralOptions() {
+  const toUserId = integer("to-user", values["to-user"]);
+  const replyToEphemeral = integer("reply-to-ephemeral", values["reply-to-ephemeral"]);
+  return {
+    ...toUserId !== void 0 && { toUserId },
+    ...replyToEphemeral !== void 0 && { replyToEphemeral }
+  };
 }
 function integer(name, value) {
   if (value === void 0 || value === "") {
@@ -8870,7 +8884,8 @@ async function request(verb, sessionId) {
         type: "send-media",
         sessionId,
         ...chatId !== void 0 && { chatId },
-        ...threadId !== void 0 && { threadId }
+        ...threadId !== void 0 && { threadId },
+        ...ephemeralOptions()
       };
     }
     case "poll": {
@@ -8955,7 +8970,8 @@ async function request(verb, sessionId) {
         text: text2,
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId },
-        ...values["notify-reactions"] === true && { notifyReactions: true }
+        ...values["notify-reactions"] === true && { notifyReactions: true },
+        ...ephemeralOptions()
       };
     }
     default:

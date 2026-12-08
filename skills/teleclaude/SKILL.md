@@ -57,6 +57,13 @@ who has no access status.
   in that chat. Use `react` for other states (🤔 unsure, 👎 can't do, 👍 done); a reaction you set
   is left alone. A custom emoji (`custom_emoji_id`) works only where it is already on the message.
 - While you work, the chat shows "typing…" until you answer (for at most five minutes).
+- **Ephemeral messages** (marked so, with an ephemeral id instead of a message id) are seen only by
+  their sender and the bot. Your answer goes back ephemerally to the sender by default; pass
+  `public: true` to answer the whole chat instead (only when that is clearly what the sender
+  wants). `to_user_id` sends ephemerally to one group member. If Telegram does not allow it (the
+  bot is not an administrator and the message is over 15 seconds old), the answer goes out
+  publicly and the tool result says so: keep that in mind before answering with anything private.
+  Their media can be described but not downloaded or transcribed; albums cannot be ephemeral.
 
 ## Forwarded messages and history
 

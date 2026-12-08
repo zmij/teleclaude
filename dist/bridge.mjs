@@ -7644,7 +7644,7 @@ function parseCommandEntries(value, where) {
       throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
     }
     const map = spec === null ? {} : expectMap(spec, at);
-    rejectUnknownKeys(map, ["description", "response"], at);
+    rejectUnknownKeys(map, ["description", "response", "ephemeral"], at);
     const description = map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : void 0);
     if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
       throw new ConfigError(`${at}.description must be a text of up to 256 characters`);
@@ -7652,9 +7652,13 @@ function parseCommandEntries(value, where) {
     if (map.response !== void 0 && (typeof map.response !== "string" || map.response.trim() === "")) {
       throw new ConfigError(`${at}.response must be a non-empty text`);
     }
+    if (map.ephemeral !== void 0 && typeof map.ephemeral !== "boolean") {
+      throw new ConfigError(`${at}.ephemeral must be true or false`);
+    }
     commands.set(name, {
       description: description.trim(),
-      ...typeof map.response === "string" && { response: map.response }
+      ...typeof map.response === "string" && { response: map.response },
+      ...map.ephemeral === true && { ephemeral: true }
     });
   }
   return commands;

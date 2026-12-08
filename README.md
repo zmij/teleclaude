@@ -116,6 +116,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     commands: # optional: Telegram commands for the bot's menu (not Claude Code commands)
       start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
       hello: { description: "Get a greeting" } # no response: goes to the session
+      secret: { description: "Ask privately", ephemeral: true } # in groups: only sender and bot see it
     delegate: # optional: defaults for /teleclaude delegate
       model: haiku # default haiku
       mode: agent+triage # off | triage | agent | agent+triage; default agent
@@ -146,6 +147,9 @@ transcribe: # optional: voice transcription (opt-in), see docs/transcription.md
   entry under `projects`, then `default-bot`, then the only bot when just one is configured.
 - `/start` is always in the bot's menu; without a `response` it goes to the session. teleclaude's
   own commands (`help`, `status`, `allow`, `revoke`, `users`, `info`) cannot be redefined.
+- `ephemeral: true` marks a command ephemeral in group menus: Telegram then sends it so only its
+  sender and the bot see it, and the answer goes back the same way (see
+  [ephemeral messages](docs/messages.md#ephemeral-messages)).
 - The plugin's `projectFile` option (`/config`, or `pluginConfigs.teleclaude.options` in Claude
   Code's settings) moves the [project file](docs/delegation.md#the-project-file) from its default
   `.claude/teleclaude.md`.

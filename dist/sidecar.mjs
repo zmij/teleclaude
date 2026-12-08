@@ -22561,7 +22561,7 @@ function parseCommandEntries(value, where) {
       throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
     }
     const map = spec === null ? {} : expectMap(spec, at);
-    rejectUnknownKeys(map, ["description", "response"], at);
+    rejectUnknownKeys(map, ["description", "response", "ephemeral"], at);
     const description = map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : void 0);
     if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
       throw new ConfigError(`${at}.description must be a text of up to 256 characters`);
@@ -22569,9 +22569,13 @@ function parseCommandEntries(value, where) {
     if (map.response !== void 0 && (typeof map.response !== "string" || map.response.trim() === "")) {
       throw new ConfigError(`${at}.response must be a non-empty text`);
     }
+    if (map.ephemeral !== void 0 && typeof map.ephemeral !== "boolean") {
+      throw new ConfigError(`${at}.ephemeral must be true or false`);
+    }
     commands.set(name, {
       description: description.trim(),
-      ...typeof map.response === "string" && { response: map.response }
+      ...typeof map.response === "string" && { response: map.response },
+      ...map.ephemeral === true && { ephemeral: true }
     });
   }
   return commands;
@@ -23156,7 +23160,8 @@ function parseRequest(value) {
         ...threadId !== void 0 && { threadId },
         ...record.silent === true && { silent: true },
         ...record.spoiler === true && { spoiler: true },
-        ...notifyReactions(record) && { notifyReactions: true }
+        ...notifyReactions(record) && { notifyReactions: true },
+        ...ephemeralTarget(record)
       };
     }
     case "poll-create":
@@ -23256,7 +23261,8 @@ function parseRequest(value) {
         text: text2,
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId },
-        ...notifyReactions(record) && { notifyReactions: true }
+        ...notifyReactions(record) && { notifyReactions: true },
+        ...ephemeralTarget(record)
       };
     }
     default:
@@ -23316,6 +23322,20 @@ function parseHistoryRange(value) {
         "range.kind must be since-instruction, after-instruction, last, list, ids or time"
       );
   }
+}
+function ephemeralTarget(record) {
+  const toUserId = optionalInteger(record, "toUserId");
+  const replyToEphemeral = optionalInteger(record, "replyToEphemeral");
+  if (toUserId !== void 0 && toUserId <= 0) {
+    throw new ProtocolError("toUserId must be a user id");
+  }
+  if (replyToEphemeral !== void 0 && toUserId === void 0) {
+    throw new ProtocolError("replyToEphemeral needs toUserId: the user the reply is for");
+  }
+  return {
+    ...toUserId !== void 0 && { toUserId },
+    ...replyToEphemeral !== void 0 && { replyToEphemeral }
+  };
 }
 function notifyReactions(record) {
   const value = record.notifyReactions;
@@ -23577,7 +23597,8 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
     return from.id === access.ownerId || access.dmUsers.has(from.id) ? { action: "collect" } : { action: "refuse" };
   }
   const candidate = addressedCommand(message, bot);
-  const addressed = candidate !== void 0 && (chat.type === "private" || candidate.explicit || Object.hasOwn(BOT_COMMANDS, candidate.name) || responses.has(candidate.name)) ? candidate : void 0;
+  const toBot = isEphemeralToBot(message, bot);
+  const addressed = candidate !== void 0 && (chat.type === "private" || candidate.explicit || toBot || Object.hasOwn(BOT_COMMANDS, candidate.name) || responses.has(candidate.name)) ? candidate : void 0;
   if (addressed !== void 0 && !Object.hasOwn(BOT_COMMANDS, addressed.name)) {
     const allowedHere = from.id === access.ownerId || (chat.type === "private" ? access.dmUsers.has(from.id) : access.groupUsers.has(from.id));
     if (!allowedHere) {
@@ -23607,7 +23628,7 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
     }
     return deliverable(message, text2);
   }
-  if (!mentionsBot(message, bot) && !repliesToBot(message, bot)) {
+  if (!toBot && !mentionsBot(message, bot) && !repliesToBot(message, bot)) {
     return { action: "ignore", reason: "not-addressed" };
   }
   if (from.id !== access.ownerId && !access.groupUsers.has(from.id)) {
@@ -23639,6 +23660,12 @@ function addressedCommand(message, bot) {
     return void 0;
   }
   return { name, args: text2.slice(first.length).trim(), explicit: target !== void 0 };
+}
+function isEphemeral(message) {
+  return message.ephemeral_message_id !== void 0 && message.message_id === 0;
+}
+function isEphemeralToBot(message, bot) {
+  return isEphemeral(message) && message.receiver_user?.id === bot.id;
 }
 function repliesToBot(message, bot) {
   const target = message.reply_to_message;
@@ -23867,6 +23894,9 @@ function describeScope(scope) {
 import { lstat as lstat2, stat as stat2 } from "node:fs/promises";
 import path3 from "node:path";
 async function downloadMedia(store, telegram, request) {
+  if (request.messageId === 0) {
+    throw new Error("the media of an ephemeral message cannot be downloaded");
+  }
   const media = store.mediaFor(request.chatId, request.messageId);
   if (media === void 0) {
     throw new Error(`message ${request.messageId} in chat ${request.chatId} has no stored media`);
@@ -23901,7 +23931,7 @@ async function downloadMedia(store, telegram, request) {
     ...media.mime !== void 0 && { mime: media.mime }
   };
 }
-async function sendMedia(telegram, request) {
+async function sendMedia(telegram, request, ephemeral) {
   const files = [];
   for (const file of request.files) {
     if (!path3.isAbsolute(file.path)) {
@@ -23934,7 +23964,8 @@ async function sendMedia(telegram, request) {
     caption: request.caption,
     threadId: request.threadId,
     silent: request.silent,
-    spoiler: request.spoiler
+    spoiler: request.spoiler,
+    ...ephemeral !== void 0 && { ephemeral }
   });
 }
 
@@ -24457,6 +24488,21 @@ var SidecarServer = class {
   async deliverMessage(message) {
     const attached = this.#attachments.attached;
     if (attached === void 0) {
+      const messenger = this.#options.messenger;
+      if (message.ephemeral !== void 0 && messenger.sendEphemeral !== void 0) {
+        try {
+          await messenger.sendEphemeral(
+            message.chat.id,
+            NO_SESSION_REPLY,
+            message.chat.threadId,
+            { toUserId: message.from.id, replyToEphemeral: message.ephemeral.id },
+            "sidecar"
+          );
+        } catch (error) {
+          this.#log(`answering in chat ${message.chat.id} failed: ${error.message}`);
+        }
+        return false;
+      }
       await this.#sendTo(message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
       return false;
     }
@@ -24832,13 +24878,13 @@ var SidecarServer = class {
           return;
         }
         try {
-          const messageIds = await media.send({ ...request, chatId });
+          const sent = await media.send({ ...request, chatId });
           if (request.notifyReactions === true) {
-            for (const messageId of messageIds) {
+            for (const messageId of sent.messageIds) {
               this.#options.reactions?.subscribe(chatId, messageId);
             }
           }
-          this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
+          this.#write(connection, { type: "response", id, ok: true, sent });
         } catch (error) {
           this.#respond(connection, id, "send-failed", error);
         }
@@ -24859,24 +24905,29 @@ var SidecarServer = class {
           );
           return;
         }
-        let messageIds;
+        let sent;
         try {
-          messageIds = await this.#options.messenger.send(
-            chatId,
-            request.text,
-            request.threadId,
-            "session"
-          );
+          const messenger = this.#options.messenger;
+          if (request.toUserId !== void 0 && messenger.sendEphemeral !== void 0) {
+            sent = await messenger.sendEphemeral(chatId, request.text, request.threadId, {
+              toUserId: request.toUserId,
+              replyToEphemeral: request.replyToEphemeral
+            });
+          } else {
+            sent = {
+              messageIds: await messenger.send(chatId, request.text, request.threadId, "session")
+            };
+          }
         } catch (error) {
           this.#respond(connection, id, "send-failed", error);
           return;
         }
         if (request.notifyReactions === true) {
-          for (const messageId of messageIds) {
+          for (const messageId of sent.messageIds) {
             this.#options.reactions?.subscribe(chatId, messageId);
           }
         }
-        this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
+        this.#write(connection, { type: "response", id, ok: true, sent });
         return;
       }
       case "react":
@@ -24966,16 +25017,419 @@ var SidecarServer = class {
   }
 };
 
+// src/sidecar/telegram.ts
+var import_grammy = __toESM(require_mod2(), 1);
+import { createWriteStream } from "node:fs";
+import { rename, rm } from "node:fs/promises";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+var MAX_MESSAGE_LENGTH = 4096;
+var EPHEMERAL_REPLY_WINDOW_MS = 15e3;
+var Telegram = class {
+  #token;
+  #api;
+  #log;
+  #bot;
+  constructor(token, log2) {
+    this.#token = token;
+    this.#api = new import_grammy.Api(token.reveal());
+    this.#log = log2;
+  }
+  async identify() {
+    const me = await this.#api.getMe();
+    if (!me.username) {
+      throw new Error("Telegram returned no username for the bot");
+    }
+    return { id: me.id, username: me.username };
+  }
+  async downloadFile(fileId, destination) {
+    const file = await this.#api.getFile(fileId);
+    if (file.file_path === void 0) {
+      throw new Error(
+        "Telegram gave no download path (files over 20 MB cannot be downloaded by bots)"
+      );
+    }
+    if (file.file_size !== void 0 && file.file_size > MAX_DOWNLOAD_BYTES) {
+      throw new Error("the file is larger than the 20 MB bots may download");
+    }
+    const response = await fetch(
+      `https://api.telegram.org/file/bot${this.#token.reveal()}/${file.file_path}`
+    ).catch(() => {
+      throw new Error("could not reach Telegram to download the file");
+    });
+    if (!response.ok || response.body === null) {
+      throw new Error(`Telegram refused the download (HTTP ${response.status})`);
+    }
+    const partial = `${destination}.partial`;
+    let size = 0;
+    const limit = new Transform({
+      transform(chunk, _encoding, done) {
+        size += chunk.length;
+        done(size > MAX_DOWNLOAD_BYTES ? new Error("the file is larger than 20 MB") : null, chunk);
+      }
+    });
+    try {
+      await pipeline(
+        Readable.fromWeb(response.body),
+        limit,
+        createWriteStream(partial, { flags: "wx", mode: 384 })
+      );
+      await rename(partial, destination);
+    } catch (error) {
+      await rm(partial, { force: true });
+      throw error;
+    }
+    return size;
+  }
+  async sendMedia(chatId, files, options) {
+    if (options.ephemeral !== void 0 && files.length > 1) {
+      throw new Error(
+        "Telegram cannot send an album ephemerally: send the files one at a time, or publicly"
+      );
+    }
+    const send = (threadId) => files.length === 1 ? this.#sendOne(chatId, files[0], options, threadId).then((id) => [id]) : this.#sendAlbum(chatId, files, options, threadId);
+    try {
+      return await send(options.threadId);
+    } catch (error) {
+      if (options.threadId === void 0 || !isMissingThread(error)) {
+        throw error;
+      }
+      this.#log(
+        `thread ${options.threadId} in chat ${chatId} is gone; sending to the chat instead`
+      );
+      return send(void 0);
+    }
+  }
+  async #sendOne(chatId, file, options, threadId) {
+    const input = new import_grammy.InputFile(file.path);
+    const common = {
+      ...options.caption !== void 0 && { caption: options.caption },
+      ...threadId !== void 0 && { message_thread_id: threadId },
+      ...options.silent === true && { disable_notification: true },
+      ...ephemeralParams(options.ephemeral)
+    };
+    const spoiler = options.spoiler === true ? { has_spoiler: true } : {};
+    const sent = await (async () => {
+      switch (file.kind) {
+        case "photo":
+          return this.#api.sendPhoto(chatId, input, { ...common, ...spoiler });
+        case "video":
+          return this.#api.sendVideo(chatId, input, { ...common, ...spoiler });
+        case "animation":
+          return this.#api.sendAnimation(chatId, input, { ...common, ...spoiler });
+        case "audio":
+          return this.#api.sendAudio(chatId, input, common);
+        case "voice":
+          return this.#api.sendVoice(chatId, input, common);
+        case "document":
+          return this.#api.sendDocument(chatId, input, common);
+      }
+    })();
+    return sentId(sent, options.ephemeral);
+  }
+  async #sendAlbum(chatId, files, options, threadId) {
+    const media = files.map((file, index) => {
+      const item = {
+        type: file.kind,
+        media: new import_grammy.InputFile(file.path),
+        ...index === 0 && options.caption !== void 0 && { caption: options.caption },
+        ...options.spoiler === true && (file.kind === "photo" || file.kind === "video") && { has_spoiler: true }
+      };
+      return item;
+    });
+    const sent = await this.#api.sendMediaGroup(chatId, media, {
+      ...threadId !== void 0 && { message_thread_id: threadId },
+      ...options.silent === true && { disable_notification: true }
+    });
+    return sent.map((message) => message.message_id);
+  }
+  async react(chatId, messageId, reaction) {
+    await this.#api.setMessageReaction(
+      chatId,
+      messageId,
+      // Emoji are checked against Telegram's list by callers; grammY types them
+      // as a union of those.
+      reactionTypes(reaction)
+    );
+  }
+  async describeCustomEmoji(ids) {
+    const result = [];
+    for (let start = 0; start < ids.length; start += 200) {
+      const stickers = await this.#api.getCustomEmojiStickers(ids.slice(start, start + 200));
+      for (const sticker of stickers) {
+        const info2 = customEmojiInfo(sticker);
+        if (info2 !== void 0) {
+          result.push(info2);
+        }
+      }
+    }
+    return result;
+  }
+  async sendTyping(chatId, threadId, action = "typing") {
+    try {
+      await this.#api.sendChatAction(
+        chatId,
+        action,
+        threadId === void 0 ? {} : { message_thread_id: threadId }
+      );
+    } catch (error) {
+      if (threadId === void 0 || !isMissingThread(error)) {
+        throw error;
+      }
+      await this.#api.sendChatAction(chatId, action);
+    }
+  }
+  async send(chatId, text2, threadId, ephemeral) {
+    let thread = threadId;
+    const ids = [];
+    let first = true;
+    for (const part of splitMessage(text2)) {
+      const target = ephemeral === void 0 || first ? ephemeral : { receiverId: ephemeral.receiverId };
+      first = false;
+      const extra = ephemeralParams(target);
+      try {
+        const sent = await this.#api.sendMessage(chatId, part, {
+          ...thread !== void 0 && { message_thread_id: thread },
+          ...extra
+        });
+        ids.push(sentId(sent, target));
+      } catch (error) {
+        if (thread === void 0 || !isMissingThread(error)) {
+          throw error;
+        }
+        this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
+        thread = void 0;
+        ids.push(sentId(await this.#api.sendMessage(chatId, part, extra), target));
+      }
+    }
+    return ids;
+  }
+  async sendPoll(args) {
+    let message;
+    try {
+      message = await this.#api.raw.sendPoll(args);
+    } catch (error) {
+      if (args.message_thread_id === void 0 || !isMissingThread(error)) {
+        throw error;
+      }
+      const { message_thread_id: _gone, ...rest } = args;
+      this.#log(`thread ${_gone} in chat ${args.chat_id} is gone; sending the poll to the chat`);
+      message = await this.#api.raw.sendPoll(rest);
+    }
+    if (message.poll === void 0) {
+      throw new Error("Telegram returned no poll");
+    }
+    return { messageId: message.message_id, poll: message.poll };
+  }
+  async stopPoll(chatId, messageId) {
+    return await this.#api.stopPoll(chatId, messageId);
+  }
+  async describeBot() {
+    const me = await this.#api.getMe();
+    return {
+      id: Number(me.id),
+      username: String(me.username ?? ""),
+      canJoinGroups: me.can_join_groups === true,
+      canReadAllGroupMessages: me.can_read_all_group_messages === true,
+      topicsEnabled: me.has_topics_enabled === true,
+      canManageBots: me.can_manage_bots === true
+    };
+  }
+  async describeGroup(chatId, botId) {
+    const [chat, member] = await Promise.all([
+      this.#api.getChat(chatId),
+      this.#api.getChatMember(chatId, botId)
+    ]);
+    const switchedOn = (value) => Object.entries(value ?? {}).filter(([key, on]) => key.startsWith("can_") && on === true).map(([key]) => key);
+    return {
+      id: Number(chat.id),
+      ...typeof chat.title === "string" && { title: chat.title },
+      type: String(chat.type),
+      status: String(member.status),
+      rights: switchedOn(member),
+      isForum: chat.is_forum === true,
+      joinToSend: chat.join_to_send_messages === true,
+      memberPermissions: switchedOn(chat.permissions)
+    };
+  }
+  async memberStatus(chatId, userId) {
+    return (await this.#api.getChatMember(chatId, userId)).status;
+  }
+  async setCommands(commands, scope) {
+    const list = commands.map(({ command, description, ephemeral }) => ({
+      command,
+      description,
+      ...ephemeral === true && { is_ephemeral: true }
+    }));
+    await this.#api.setMyCommands(list, scope === void 0 ? {} : { scope });
+  }
+  get polling() {
+    return this.#bot?.isRunning() ?? false;
+  }
+  startPolling(onMessage, onEnd, onPoll, onReaction) {
+    if (this.#bot !== void 0) {
+      throw new Error("already polling");
+    }
+    const bot = new import_grammy.Bot(this.#token.reveal());
+    bot.on("message", (ctx) => onMessage(ctx.message));
+    if (onPoll !== void 0) {
+      bot.on("poll_answer", (ctx) => onPoll({ kind: "answer", answer: ctx.pollAnswer }));
+      bot.on("poll", (ctx) => onPoll({ kind: "poll", poll: ctx.poll }));
+    }
+    if (onReaction !== void 0) {
+      bot.on("message_reaction", (ctx) => {
+        const update = ctx.messageReaction;
+        const user = update.user;
+        const name = user === void 0 ? void 0 : [user.first_name, user.last_name].filter(Boolean).join(" ");
+        return onReaction({
+          kind: "change",
+          chatId: update.chat.id,
+          messageId: update.message_id,
+          ...user !== void 0 && {
+            user: {
+              id: user.id,
+              ...name && { name },
+              ...user.username !== void 0 && { username: user.username }
+            }
+          },
+          ...update.actor_chat !== void 0 && {
+            actor: update.actor_chat.title ?? `chat ${update.actor_chat.id}`
+          },
+          old: update.old_reaction,
+          new: update.new_reaction,
+          date: update.date
+        });
+      });
+      bot.on("message_reaction_count", (ctx) => {
+        const update = ctx.messageReactionCount;
+        return onReaction({
+          kind: "count",
+          chatId: update.chat.id,
+          messageId: update.message_id,
+          counts: update.reactions.map((count) => ({
+            type: count.type,
+            total: count.total_count
+          })),
+          date: update.date
+        });
+      });
+    }
+    bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
+    this.#bot = bot;
+    bot.start({
+      allowed_updates: [
+        "message",
+        "poll",
+        "poll_answer",
+        "message_reaction",
+        "message_reaction_count"
+      ]
+    }).then(
+      () => ({ kind: "stopped" }),
+      (error) => classifyPollingError(error)
+    ).then((end) => {
+      if (this.#bot === bot) {
+        this.#bot = void 0;
+      }
+      onEnd(end);
+    });
+  }
+  async stopPolling() {
+    const bot = this.#bot;
+    this.#bot = void 0;
+    await bot?.stop();
+  }
+};
+function isMissingThread(error) {
+  return error instanceof import_grammy.GrammyError && error.error_code === 400 && /thread not found|topic.*(closed|deleted|not found)/i.test(error.description);
+}
+function classifyPollingError(error) {
+  if (error instanceof import_grammy.GrammyError) {
+    if (error.error_code === 409) {
+      return { kind: "conflict" };
+    }
+    if (error.error_code === 401) {
+      return { kind: "unauthorized" };
+    }
+  }
+  return { kind: "error", message: describeError(error) };
+}
+function describeError(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function splitMessage(text2, max = MAX_MESSAGE_LENGTH) {
+  const parts = [];
+  let rest = text2;
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf("\n", max);
+    if (cut < max / 2) {
+      cut = rest.lastIndexOf(" ", max);
+    }
+    if (cut < max / 2) {
+      cut = max;
+      const code = rest.charCodeAt(cut - 1);
+      if (code >= 55296 && code <= 56319) {
+        cut--;
+      }
+    }
+    parts.push(rest.slice(0, cut));
+    rest = rest.slice(cut).replace(/^[\n ]/, "");
+  }
+  if (rest !== "" || parts.length === 0) {
+    parts.push(rest);
+  }
+  return parts;
+}
+function reactionTypes(reaction) {
+  if (reaction === void 0) {
+    return [];
+  }
+  const customId = customEmojiIdOf(reaction);
+  return customId !== void 0 ? [{ type: "custom_emoji", custom_emoji_id: customId }] : [{ type: "emoji", emoji: reaction }];
+}
+function customEmojiInfo(sticker) {
+  if (sticker.custom_emoji_id === void 0) {
+    return void 0;
+  }
+  return {
+    id: sticker.custom_emoji_id,
+    ...sticker.emoji !== void 0 && { emoji: sticker.emoji },
+    ...sticker.set_name !== void 0 && { setName: sticker.set_name },
+    format: sticker.is_video ? "video" : sticker.is_animated ? "animated" : "static"
+  };
+}
+function ephemeralParams(ephemeral) {
+  if (ephemeral === void 0) {
+    return {};
+  }
+  return {
+    ephemeral_message_parameters: { receiver_user_id: ephemeral.receiverId },
+    ...ephemeral.replyTo !== void 0 && {
+      reply_parameters: { ephemeral_message_id: ephemeral.replyTo }
+    }
+  };
+}
+function sentId(sent, ephemeral) {
+  if (ephemeral === void 0) {
+    return sent.message_id;
+  }
+  const id = sent.ephemeral_message_id;
+  if (typeof id !== "number") {
+    throw new Error("Telegram returned no ephemeral message id");
+  }
+  return id;
+}
+
 // src/sidecar/transcriber.ts
 import { execFile as execFile2 } from "node:child_process";
-import { mkdtemp, rm as rm2 } from "node:fs/promises";
+import { mkdtemp, rm as rm3 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
 import path5 from "node:path";
 
 // src/shared/transcription-env.ts
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir as mkdir2, readdir, readFile as readFile3, rm, stat as stat4, writeFile } from "node:fs/promises";
+import { mkdir as mkdir2, readdir, readFile as readFile3, rm as rm2, stat as stat4, writeFile } from "node:fs/promises";
 import path4 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25406,7 +25860,7 @@ var Transcriber = class {
       );
       return result.stdout.trim();
     } finally {
-      await rm2(dir, { recursive: true, force: true });
+      await rm3(dir, { recursive: true, force: true });
     }
   }
 };
@@ -25562,15 +26016,32 @@ function threadOf(message) {
   return message.is_topic_message ? message.message_thread_id : void 0;
 }
 async function publishMenus(telegram, bot, commands, log2) {
-  const configured = [...commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0).map(([command, { description }]) => ({ command, description }));
+  const sorted = [...commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0);
+  const configured = (inGroups) => sorted.map(([command, { description, ephemeral }]) => ({
+    command,
+    description,
+    ...inGroups && ephemeral === true && { ephemeral: true }
+  }));
   const entries = Object.entries(BOT_COMMANDS);
-  const toMenu = (list) => list.map(([command, { description }]) => ({ command, description }));
-  const shared = [...configured, ...toMenu(entries.filter(([, spec]) => !spec.ownerOnly))];
-  const owners = [...configured, ...toMenu(entries)];
+  const toMenu = (list, inGroups) => list.map(([command, { description }]) => ({
+    command,
+    description,
+    ...inGroups && { ephemeral: true }
+  }));
+  const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
   const menus = [
-    { commands: shared, scope: { type: "all_private_chats" } },
-    { commands: shared, scope: { type: "all_group_chats" } },
-    { commands: owners, scope: { type: "chat", chat_id: bot.ownerId } }
+    {
+      commands: [...configured(false), ...toMenu(forEveryone, false)],
+      scope: { type: "all_private_chats" }
+    },
+    {
+      commands: [...configured(true), ...toMenu(forEveryone, true)],
+      scope: { type: "all_group_chats" }
+    },
+    {
+      commands: [...configured(false), ...toMenu(entries, false)],
+      scope: { type: "chat", chat_id: bot.ownerId }
+    }
   ];
   for (const { commands: commands2, scope } of menus) {
     try {
@@ -25590,6 +26061,8 @@ var ANSWERED_REACTION = "\u{1F44C}";
 var FORWARD_BURST = { quietMs: 700, maxMs: 5e3 };
 var CUSTOM_EMOJI_WAIT_MS = 3e3;
 var CUSTOM_REACTION_REFUSED = "Telegram refused this custom emoji here: it must already be on the message or be allowed in the chat";
+var ADMIN_STATUS_TTL_MS = 6e4;
+var EPHEMERAL_REPLY_MARGIN_MS = 2e3;
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
   const { bot, telegram, store, log: log2 } = deps;
@@ -25619,6 +26092,9 @@ async function startSidecar(deps) {
     log: log2
   });
   const transcribeNote = async (chatId, messageId, retry, threadId = store.threadOf(chatId, messageId)) => {
+    if (messageId === 0) {
+      throw new TranscribeError("an ephemeral message's voice note cannot be transcribed");
+    }
     const media = store.mediaFor(chatId, messageId);
     if (media === void 0) {
       throw new TranscribeError(`message ${messageId} in chat ${chatId} has no stored media`);
@@ -25678,6 +26154,72 @@ async function startSidecar(deps) {
     const messageIds = await telegram.send(chatId, text2, threadId);
     store.recordSent({ chatId, threadId, messageIds, text: text2, by });
     return messageIds;
+  };
+  const adminStatus = /* @__PURE__ */ new Map();
+  const isAdmin = async (chatId) => {
+    const known = adminStatus.get(chatId);
+    if (known !== void 0 && Date.now() - known.at < ADMIN_STATUS_TTL_MS) {
+      return known.admin;
+    }
+    let admin = false;
+    try {
+      const status = await telegram.memberStatus(chatId, identity.id);
+      admin = status === "administrator" || status === "creator";
+    } catch (error) {
+      log2(`checking the bot's status in chat ${chatId} failed: ${error.message}`);
+    }
+    adminStatus.set(chatId, { admin, at: Date.now() });
+    return admin;
+  };
+  const planEphemeral = async (chatId, target) => {
+    if (chatId > 0) {
+      return { fallback: "a private chat is private already: sent there as an ordinary message" };
+    }
+    const receivedAt = target.replyToEphemeral === void 0 ? void 0 : store.ephemeralReceivedAt(chatId, target.replyToEphemeral);
+    if (receivedAt !== void 0 && Date.now() - receivedAt < EPHEMERAL_REPLY_WINDOW_MS - EPHEMERAL_REPLY_MARGIN_MS) {
+      return { ephemeral: { receiverId: target.toUserId, replyTo: target.replyToEphemeral } };
+    }
+    if (await isAdmin(chatId)) {
+      return { ephemeral: { receiverId: target.toUserId } };
+    }
+    return {
+      fallback: "the bot is not an administrator in this chat, and Telegram allows an ephemeral answer only within 15 seconds of the message it answers: sent publicly instead"
+    };
+  };
+  const sendEphemeralText = async (chatId, text2, threadId, target, by) => {
+    const plan = await planEphemeral(chatId, target);
+    let fallback = "fallback" in plan ? plan.fallback : void 0;
+    if ("ephemeral" in plan) {
+      try {
+        const ephemeralIds = await telegram.send(chatId, text2, threadId, plan.ephemeral);
+        store.recordSent({
+          chatId,
+          threadId,
+          messageIds: ephemeralIds,
+          text: text2,
+          by,
+          ephemeralTo: target.toUserId
+        });
+        return { messageIds: [], ephemeralIds };
+      } catch (error) {
+        fallback = `Telegram refused the ephemeral message (${error.message}): sent publicly instead`;
+      }
+    }
+    const messageIds = await sendText(chatId, text2, threadId, by);
+    return { messageIds, ...fallback !== void 0 && chatId < 0 && { fallback } };
+  };
+  const answerIn = async (message, text2) => {
+    if (isEphemeral(message) && message.from !== void 0) {
+      await sendEphemeralText(
+        message.chat.id,
+        text2,
+        threadOf(message),
+        { toUserId: message.from.id, replyToEphemeral: message.ephemeral_message_id },
+        "sidecar"
+      );
+      return;
+    }
+    await sendText(message.chat.id, text2, threadOf(message), "sidecar");
   };
   const setReaction = async (chatId, messageId, reaction, auto) => {
     try {
@@ -25753,11 +26295,11 @@ async function startSidecar(deps) {
         describe: describe2,
         transcription: await transcription.state()
       });
-      await sendText(message.chat.id, reply, threadOf(message), "sidecar");
+      await answerIn(message, reply);
       return;
     }
     if (decision.action === "respond") {
-      await sendText(message.chat.id, decision.text, threadOf(message), "sidecar");
+      await answerIn(message, decision.text);
       return;
     }
     if (decision.action === "collect") {
@@ -25776,10 +26318,13 @@ async function startSidecar(deps) {
     const name = senderName(from);
     const threadId = threadOf(message);
     const unread = store.unreadCount(chat.id, threadId);
-    const replyTo = message.reply_to_message?.message_id;
+    const ephemeral = isEphemeral(message) ? message.ephemeral_message_id : void 0;
+    const target = message.reply_to_message;
+    const replyToEphemeral = target !== void 0 && isEphemeral(target) ? target.ephemeral_message_id : void 0;
+    const replyTo = target !== void 0 && replyToEphemeral === void 0 ? target.message_id : void 0;
     const replyToOption = replyTo !== void 0 && message.reply_to_poll_option_id !== void 0 ? store.optionReply(chat.id, replyTo, message.reply_to_poll_option_id) : void 0;
     const received = mediaOf(message);
-    const media = received === void 0 ? void 0 : await autoTranscribe(chat.id, message.message_id, threadId, received);
+    const media = received === void 0 || ephemeral !== void 0 ? received : await autoTranscribe(chat.id, message.message_id, threadId, received);
     const delivered = await server.deliverMessage({
       text: decision.text,
       chat: {
@@ -25798,10 +26343,13 @@ async function startSidecar(deps) {
       ...unread > 0 && { unread },
       ...replyTo !== void 0 && { replyTo },
       ...replyToOption !== void 0 && { replyToOption },
-      messageId: message.message_id,
-      ...media !== void 0 && { media: describeDelivered(media) }
+      ...replyToEphemeral !== void 0 && { replyToEphemeral },
+      ...ephemeral === void 0 ? { messageId: message.message_id } : { ephemeral: { id: ephemeral } },
+      ...media !== void 0 && {
+        media: ephemeral === void 0 ? describeDelivered(media) : toDescription(media)
+      }
     });
-    if (delivered) {
+    if (delivered && ephemeral === void 0) {
       typing.start(chat.id, threadId);
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
     }
@@ -25994,6 +26542,19 @@ async function startSidecar(deps) {
         const messageIds = await sendText(chatId, text2, threadId, sessionBy());
         await answered(chatId);
         return messageIds;
+      },
+      sendEphemeral: async (chatId, text2, threadId, target, from = "session") => {
+        const sent = await sendEphemeralText(
+          chatId,
+          text2,
+          threadId,
+          target,
+          from === "sidecar" ? "sidecar" : sessionBy()
+        );
+        if (from === "session") {
+          await answered(chatId);
+        }
+        return sent;
       }
     },
     reactions: {
@@ -26027,17 +26588,50 @@ async function startSidecar(deps) {
     media: {
       download: (request) => downloadMedia(store, telegram, request),
       send: async (request) => {
-        const messageIds = await sendMedia(telegram, request);
         const count = request.files.length;
+        const text2 = `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`;
+        let fallback;
+        if (request.toUserId !== void 0) {
+          if (count > 1) {
+            throw new Error(
+              "Telegram cannot send an album ephemerally: send the files one at a time, or publicly"
+            );
+          }
+          const target = { toUserId: request.toUserId, replyToEphemeral: request.replyToEphemeral };
+          const plan = await planEphemeral(request.chatId, target);
+          if ("ephemeral" in plan) {
+            try {
+              const ephemeralIds = await sendMedia(telegram, request, plan.ephemeral);
+              store.recordSent({
+                chatId: request.chatId,
+                threadId: request.threadId,
+                messageIds: ephemeralIds,
+                text: text2,
+                by: sessionBy(),
+                ephemeralTo: request.toUserId
+              });
+              await answered(request.chatId);
+              return { messageIds: [], ephemeralIds };
+            } catch (error) {
+              fallback = `Telegram refused the ephemeral message (${error.message}): sent publicly instead`;
+            }
+          } else {
+            fallback = plan.fallback;
+          }
+        }
+        const messageIds = await sendMedia(telegram, request);
         store.recordSent({
           chatId: request.chatId,
           threadId: request.threadId,
           messageIds,
-          text: `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`,
+          text: text2,
           by: sessionBy()
         });
         await answered(request.chatId);
-        return messageIds;
+        return {
+          messageIds,
+          ...fallback !== void 0 && request.chatId < 0 && { fallback }
+        };
       }
     },
     onCommandsChange: (project) => {
@@ -26256,7 +26850,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path6.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 9;
+var SCHEMA_VERSION = 10;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
   -- arrive as one message each). Never downloaded unless a session asks.
@@ -26382,7 +26976,13 @@ function toHistoryMessage(row) {
     ...row.action === "collect" && row.read_at === null && { unread: true },
     ...row.kind !== null && { media: toDescription(toMediaInfo(row)) },
     ...row.sent_by !== null && { fromBot: row.sent_by },
-    ...row.bot_reaction !== null && { botReaction: row.bot_reaction }
+    ...row.bot_reaction !== null && { botReaction: row.bot_reaction },
+    ...row.ephemeral_id !== null && {
+      ephemeral: {
+        id: row.ephemeral_id,
+        ...row.receiver_id !== null && { receiverId: row.receiver_id }
+      }
+    }
   };
 }
 var SCOPE_COLUMN = { dm: "dm", group: "grp" };
@@ -26400,8 +27000,9 @@ var MessageStore = class _MessageStore {
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
-                            thread_id, forward_from, reply_to, reply_to_option)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            thread_id, forward_from, reply_to, reply_to_option,
+                            ephemeral_id, receiver_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.#insertMedia = db.prepare(
       `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
@@ -26473,6 +27074,12 @@ var MessageStore = class _MessageStore {
     if (!messageColumns.some((column) => column.name === "reply_to_option")) {
       db.exec("ALTER TABLE messages ADD COLUMN reply_to_option TEXT");
     }
+    if (!messageColumns.some((column) => column.name === "ephemeral_id")) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN ephemeral_id INTEGER;
+        ALTER TABLE messages ADD COLUMN receiver_id INTEGER;
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -26494,8 +27101,11 @@ var MessageStore = class _MessageStore {
       route2.action === "ignore" ? route2.reason : null,
       message.is_topic_message ? message.message_thread_id ?? null : null,
       message.forward_origin !== void 0 ? originName(message.forward_origin) : null,
-      message.reply_to_message?.message_id ?? null,
-      message.reply_to_message !== void 0 ? message.reply_to_poll_option_id ?? null : null
+      // A reply to an ephemeral message has no message id to point at (it is 0).
+      message.reply_to_message !== void 0 && !isEphemeral(message.reply_to_message) ? message.reply_to_message.message_id : null,
+      message.reply_to_message !== void 0 ? message.reply_to_poll_option_id ?? null : null,
+      isEphemeral(message) ? message.ephemeral_message_id ?? null : null,
+      isEphemeral(message) ? message.receiver_user?.id ?? null : null
     );
     const row = Number(result.lastInsertRowid);
     const media = mediaOf(message);
@@ -26523,6 +27133,14 @@ var MessageStore = class _MessageStore {
          WHERE chat_id = ? AND message_id = ? ORDER BY messages.id DESC LIMIT 1`
     ).get(chatId, messageId);
     return row === void 0 || row.kind === null ? void 0 : toMediaInfo(row);
+  }
+  /** When the sidecar received an ephemeral message in a chat (ms since epoch), if it did. */
+  ephemeralReceivedAt(chatId, ephemeralId) {
+    const row = this.#db.prepare(
+      `SELECT received_at FROM messages WHERE chat_id = ? AND ephemeral_id = ?
+         AND action != 'sent' ORDER BY id DESC LIMIT 1`
+    ).get(chatId, ephemeralId);
+    return row?.received_at;
   }
   /** The thread a stored message was in, if any. */
   threadOf(chatId, messageId) {
@@ -26553,6 +27171,7 @@ var MessageStore = class _MessageStore {
    * audit trail and history. They are never unread and never instructions.
    */
   recordSent(sent, at = Date.now()) {
+    const ephemeral = sent.ephemeralTo !== void 0;
     for (const messageId of sent.messageIds) {
       this.#insert.run(
         at,
@@ -26560,7 +27179,7 @@ var MessageStore = class _MessageStore {
         sent.chatId,
         "sent",
         null,
-        messageId,
+        ephemeral ? 0 : messageId,
         null,
         null,
         "Bot",
@@ -26569,7 +27188,10 @@ var MessageStore = class _MessageStore {
         null,
         sent.threadId ?? null,
         null,
-        null
+        null,
+        null,
+        ephemeral ? messageId : null,
+        sent.ephemeralTo ?? null
       );
       this.#db.prepare("UPDATE messages SET sent_by = ? WHERE id = last_insert_rowid()").run(sent.by);
     }
@@ -26755,7 +27377,7 @@ var MessageStore = class _MessageStore {
     const rows = this.#db.prepare(
       `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
                 action, forward_from, reply_to, reply_to_option, read_at, sent_by, bot_reaction,
-                chat_id,
+                chat_id, ephemeral_id, receiver_id,
                 ${MEDIA_COLUMNS}
          FROM messages LEFT JOIN media ON media.message_row = messages.id
          WHERE ${where} ORDER BY id DESC LIMIT ?`
@@ -26764,11 +27386,11 @@ var MessageStore = class _MessageStore {
     const messages = rows.slice(0, limit).reverse().map(toHistoryMessage);
     const reactions = this.reactionsOn(
       query.chatId,
-      messages.map((message) => message.id)
+      messages.filter((message) => message.ephemeral === void 0).map((message) => message.id)
     );
     const describe2 = (text2) => describeReaction(text2, (id) => this.customEmoji([id]).get(id));
     for (const message of messages) {
-      const summary = reactions.get(message.id);
+      const summary = message.ephemeral === void 0 ? reactions.get(message.id) : void 0;
       if (summary !== void 0 && summary.length > 0) {
         message.reactions = summary.map((entry) => ({
           ...entry,
@@ -27079,367 +27701,6 @@ var MessageStore = class _MessageStore {
     this.#db.close();
   }
 };
-
-// src/sidecar/telegram.ts
-var import_grammy = __toESM(require_mod2(), 1);
-import { createWriteStream } from "node:fs";
-import { rename, rm as rm3 } from "node:fs/promises";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
-var MAX_MESSAGE_LENGTH = 4096;
-var Telegram = class {
-  #token;
-  #api;
-  #log;
-  #bot;
-  constructor(token, log2) {
-    this.#token = token;
-    this.#api = new import_grammy.Api(token.reveal());
-    this.#log = log2;
-  }
-  async identify() {
-    const me = await this.#api.getMe();
-    if (!me.username) {
-      throw new Error("Telegram returned no username for the bot");
-    }
-    return { id: me.id, username: me.username };
-  }
-  async downloadFile(fileId, destination) {
-    const file = await this.#api.getFile(fileId);
-    if (file.file_path === void 0) {
-      throw new Error(
-        "Telegram gave no download path (files over 20 MB cannot be downloaded by bots)"
-      );
-    }
-    if (file.file_size !== void 0 && file.file_size > MAX_DOWNLOAD_BYTES) {
-      throw new Error("the file is larger than the 20 MB bots may download");
-    }
-    const response = await fetch(
-      `https://api.telegram.org/file/bot${this.#token.reveal()}/${file.file_path}`
-    ).catch(() => {
-      throw new Error("could not reach Telegram to download the file");
-    });
-    if (!response.ok || response.body === null) {
-      throw new Error(`Telegram refused the download (HTTP ${response.status})`);
-    }
-    const partial = `${destination}.partial`;
-    let size = 0;
-    const limit = new Transform({
-      transform(chunk, _encoding, done) {
-        size += chunk.length;
-        done(size > MAX_DOWNLOAD_BYTES ? new Error("the file is larger than 20 MB") : null, chunk);
-      }
-    });
-    try {
-      await pipeline(
-        Readable.fromWeb(response.body),
-        limit,
-        createWriteStream(partial, { flags: "wx", mode: 384 })
-      );
-      await rename(partial, destination);
-    } catch (error) {
-      await rm3(partial, { force: true });
-      throw error;
-    }
-    return size;
-  }
-  async sendMedia(chatId, files, options) {
-    const send = (threadId) => files.length === 1 ? this.#sendOne(chatId, files[0], options, threadId).then((id) => [id]) : this.#sendAlbum(chatId, files, options, threadId);
-    try {
-      return await send(options.threadId);
-    } catch (error) {
-      if (options.threadId === void 0 || !isMissingThread(error)) {
-        throw error;
-      }
-      this.#log(
-        `thread ${options.threadId} in chat ${chatId} is gone; sending to the chat instead`
-      );
-      return send(void 0);
-    }
-  }
-  async #sendOne(chatId, file, options, threadId) {
-    const input = new import_grammy.InputFile(file.path);
-    const common = {
-      ...options.caption !== void 0 && { caption: options.caption },
-      ...threadId !== void 0 && { message_thread_id: threadId },
-      ...options.silent === true && { disable_notification: true }
-    };
-    const spoiler = options.spoiler === true ? { has_spoiler: true } : {};
-    switch (file.kind) {
-      case "photo":
-        return (await this.#api.sendPhoto(chatId, input, { ...common, ...spoiler })).message_id;
-      case "video":
-        return (await this.#api.sendVideo(chatId, input, { ...common, ...spoiler })).message_id;
-      case "animation":
-        return (await this.#api.sendAnimation(chatId, input, { ...common, ...spoiler })).message_id;
-      case "audio":
-        return (await this.#api.sendAudio(chatId, input, common)).message_id;
-      case "voice":
-        return (await this.#api.sendVoice(chatId, input, common)).message_id;
-      case "document":
-        return (await this.#api.sendDocument(chatId, input, common)).message_id;
-    }
-  }
-  async #sendAlbum(chatId, files, options, threadId) {
-    const media = files.map((file, index) => {
-      const item = {
-        type: file.kind,
-        media: new import_grammy.InputFile(file.path),
-        ...index === 0 && options.caption !== void 0 && { caption: options.caption },
-        ...options.spoiler === true && (file.kind === "photo" || file.kind === "video") && { has_spoiler: true }
-      };
-      return item;
-    });
-    const sent = await this.#api.sendMediaGroup(chatId, media, {
-      ...threadId !== void 0 && { message_thread_id: threadId },
-      ...options.silent === true && { disable_notification: true }
-    });
-    return sent.map((message) => message.message_id);
-  }
-  async react(chatId, messageId, reaction) {
-    await this.#api.setMessageReaction(
-      chatId,
-      messageId,
-      // Emoji are checked against Telegram's list by callers; grammY types them
-      // as a union of those.
-      reactionTypes(reaction)
-    );
-  }
-  async describeCustomEmoji(ids) {
-    const result = [];
-    for (let start = 0; start < ids.length; start += 200) {
-      const stickers = await this.#api.getCustomEmojiStickers(ids.slice(start, start + 200));
-      for (const sticker of stickers) {
-        const info2 = customEmojiInfo(sticker);
-        if (info2 !== void 0) {
-          result.push(info2);
-        }
-      }
-    }
-    return result;
-  }
-  async sendTyping(chatId, threadId, action = "typing") {
-    try {
-      await this.#api.sendChatAction(
-        chatId,
-        action,
-        threadId === void 0 ? {} : { message_thread_id: threadId }
-      );
-    } catch (error) {
-      if (threadId === void 0 || !isMissingThread(error)) {
-        throw error;
-      }
-      await this.#api.sendChatAction(chatId, action);
-    }
-  }
-  async send(chatId, text2, threadId) {
-    let thread = threadId;
-    const ids = [];
-    for (const part of splitMessage(text2)) {
-      try {
-        const sent = await this.#api.sendMessage(
-          chatId,
-          part,
-          thread === void 0 ? {} : { message_thread_id: thread }
-        );
-        ids.push(sent.message_id);
-      } catch (error) {
-        if (thread === void 0 || !isMissingThread(error)) {
-          throw error;
-        }
-        this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
-        thread = void 0;
-        ids.push((await this.#api.sendMessage(chatId, part)).message_id);
-      }
-    }
-    return ids;
-  }
-  async sendPoll(args) {
-    let message;
-    try {
-      message = await this.#api.raw.sendPoll(args);
-    } catch (error) {
-      if (args.message_thread_id === void 0 || !isMissingThread(error)) {
-        throw error;
-      }
-      const { message_thread_id: _gone, ...rest } = args;
-      this.#log(`thread ${_gone} in chat ${args.chat_id} is gone; sending the poll to the chat`);
-      message = await this.#api.raw.sendPoll(rest);
-    }
-    if (message.poll === void 0) {
-      throw new Error("Telegram returned no poll");
-    }
-    return { messageId: message.message_id, poll: message.poll };
-  }
-  async stopPoll(chatId, messageId) {
-    return await this.#api.stopPoll(chatId, messageId);
-  }
-  async describeBot() {
-    const me = await this.#api.getMe();
-    return {
-      id: Number(me.id),
-      username: String(me.username ?? ""),
-      canJoinGroups: me.can_join_groups === true,
-      canReadAllGroupMessages: me.can_read_all_group_messages === true,
-      topicsEnabled: me.has_topics_enabled === true,
-      canManageBots: me.can_manage_bots === true
-    };
-  }
-  async describeGroup(chatId, botId) {
-    const [chat, member] = await Promise.all([
-      this.#api.getChat(chatId),
-      this.#api.getChatMember(chatId, botId)
-    ]);
-    const switchedOn = (value) => Object.entries(value ?? {}).filter(([key, on]) => key.startsWith("can_") && on === true).map(([key]) => key);
-    return {
-      id: Number(chat.id),
-      ...typeof chat.title === "string" && { title: chat.title },
-      type: String(chat.type),
-      status: String(member.status),
-      rights: switchedOn(member),
-      isForum: chat.is_forum === true,
-      joinToSend: chat.join_to_send_messages === true,
-      memberPermissions: switchedOn(chat.permissions)
-    };
-  }
-  async setCommands(commands, scope) {
-    await this.#api.setMyCommands(commands, scope === void 0 ? {} : { scope });
-  }
-  get polling() {
-    return this.#bot?.isRunning() ?? false;
-  }
-  startPolling(onMessage, onEnd, onPoll, onReaction) {
-    if (this.#bot !== void 0) {
-      throw new Error("already polling");
-    }
-    const bot = new import_grammy.Bot(this.#token.reveal());
-    bot.on("message", (ctx) => onMessage(ctx.message));
-    if (onPoll !== void 0) {
-      bot.on("poll_answer", (ctx) => onPoll({ kind: "answer", answer: ctx.pollAnswer }));
-      bot.on("poll", (ctx) => onPoll({ kind: "poll", poll: ctx.poll }));
-    }
-    if (onReaction !== void 0) {
-      bot.on("message_reaction", (ctx) => {
-        const update = ctx.messageReaction;
-        const user = update.user;
-        const name = user === void 0 ? void 0 : [user.first_name, user.last_name].filter(Boolean).join(" ");
-        return onReaction({
-          kind: "change",
-          chatId: update.chat.id,
-          messageId: update.message_id,
-          ...user !== void 0 && {
-            user: {
-              id: user.id,
-              ...name && { name },
-              ...user.username !== void 0 && { username: user.username }
-            }
-          },
-          ...update.actor_chat !== void 0 && {
-            actor: update.actor_chat.title ?? `chat ${update.actor_chat.id}`
-          },
-          old: update.old_reaction,
-          new: update.new_reaction,
-          date: update.date
-        });
-      });
-      bot.on("message_reaction_count", (ctx) => {
-        const update = ctx.messageReactionCount;
-        return onReaction({
-          kind: "count",
-          chatId: update.chat.id,
-          messageId: update.message_id,
-          counts: update.reactions.map((count) => ({
-            type: count.type,
-            total: count.total_count
-          })),
-          date: update.date
-        });
-      });
-    }
-    bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
-    this.#bot = bot;
-    bot.start({
-      allowed_updates: [
-        "message",
-        "poll",
-        "poll_answer",
-        "message_reaction",
-        "message_reaction_count"
-      ]
-    }).then(
-      () => ({ kind: "stopped" }),
-      (error) => classifyPollingError(error)
-    ).then((end) => {
-      if (this.#bot === bot) {
-        this.#bot = void 0;
-      }
-      onEnd(end);
-    });
-  }
-  async stopPolling() {
-    const bot = this.#bot;
-    this.#bot = void 0;
-    await bot?.stop();
-  }
-};
-function isMissingThread(error) {
-  return error instanceof import_grammy.GrammyError && error.error_code === 400 && /thread not found|topic.*(closed|deleted|not found)/i.test(error.description);
-}
-function classifyPollingError(error) {
-  if (error instanceof import_grammy.GrammyError) {
-    if (error.error_code === 409) {
-      return { kind: "conflict" };
-    }
-    if (error.error_code === 401) {
-      return { kind: "unauthorized" };
-    }
-  }
-  return { kind: "error", message: describeError(error) };
-}
-function describeError(error) {
-  return error instanceof Error ? error.message : String(error);
-}
-function splitMessage(text2, max = MAX_MESSAGE_LENGTH) {
-  const parts = [];
-  let rest = text2;
-  while (rest.length > max) {
-    let cut = rest.lastIndexOf("\n", max);
-    if (cut < max / 2) {
-      cut = rest.lastIndexOf(" ", max);
-    }
-    if (cut < max / 2) {
-      cut = max;
-      const code = rest.charCodeAt(cut - 1);
-      if (code >= 55296 && code <= 56319) {
-        cut--;
-      }
-    }
-    parts.push(rest.slice(0, cut));
-    rest = rest.slice(cut).replace(/^[\n ]/, "");
-  }
-  if (rest !== "" || parts.length === 0) {
-    parts.push(rest);
-  }
-  return parts;
-}
-function reactionTypes(reaction) {
-  if (reaction === void 0) {
-    return [];
-  }
-  const customId = customEmojiIdOf(reaction);
-  return customId !== void 0 ? [{ type: "custom_emoji", custom_emoji_id: customId }] : [{ type: "emoji", emoji: reaction }];
-}
-function customEmojiInfo(sticker) {
-  if (sticker.custom_emoji_id === void 0) {
-    return void 0;
-  }
-  return {
-    id: sticker.custom_emoji_id,
-    ...sticker.emoji !== void 0 && { emoji: sticker.emoji },
-    ...sticker.set_name !== void 0 && { setName: sticker.set_name },
-    format: sticker.is_video ? "video" : sticker.is_animated ? "animated" : "static"
-  };
-}
 
 // src/sidecar/main.ts
 var DEFAULT_IDLE_TIMEOUT_S = 15 * 60;
