@@ -81,6 +81,13 @@ telegram:
   work_bot:
     api-key: "987654321:BB..."
     owner-id: 123456789
+    # Optional. Telegram commands for the bot's menu (not Claude Code commands). /start is
+    # always there. With a response the bot answers itself; without one the command goes to
+    # the session (or the delegate agent), which handles it as the instructions describe.
+    commands:
+      start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
+      hello: { description: "Get a greeting" }
+      fix_the_bug: { description: "Report a bug" }
     # Optional. Defaults for letting a cheaper model handle routine messages while a session
     # is busy (a session switches it on with /teleclaude delegate; modes: off, triage, agent,
     # agent+triage).
@@ -122,6 +129,11 @@ side by side on one machine.
   Sessions can send only to your private chat and to chats where an allowed user has
   addressed the bot.
 - **No session attached:** the bot says so in the chat the message came from.
+- **The bot's own commands** come from `commands` in the config and appear in its menu, `/start`
+  always among them. A command with a `response` is answered by the bot; any other command for the
+  bot, from someone with access, goes to the session marked as a Telegram command (never a Claude
+  Code command). In groups a bare `/command` counts as the bot's when the bot declares it (Telegram
+  adds `@bot` only when several bots declare the same command); `/command@your_bot` always does.
 - **Bot commands:** `/status` (in groups also `/status@your_bot`) tells whether a Claude session
   is connected, and which one. You and anyone you have granted DM or group access can use it,
   in a private chat or in a group; the bot answers it itself, without involving Claude.

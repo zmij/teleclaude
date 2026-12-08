@@ -132,6 +132,54 @@ describe("route: bot commands", () => {
     expect(route(command(dm(OWNER), "/deploy now"), bot, access)).toEqual({
       action: "forward",
       text: "/deploy now",
+      command: { name: "deploy", args: "now" },
+    });
+  });
+
+  it("forwards the bot's own Telegram commands, or answers configured ones", () => {
+    const commands = new Map<string, { response?: string }>([
+      ["start", { response: "Hi!" }],
+      ["hello", {}],
+    ]);
+    expect(route(command(dm(OWNER), "/start"), bot, access, commands)).toEqual({
+      action: "respond",
+      text: "Hi!",
+    });
+    expect(route(command(dm(PEN_PAL), "/hello there"), bot, access, commands)).toEqual({
+      action: "forward",
+      text: "/hello there",
+      command: { name: "hello", args: "there" },
+    });
+    expect(route(command(dm(STRANGER), "/hello"), bot, access, commands)).toEqual({
+      action: "refuse",
+    });
+  });
+
+  it("takes bare group commands only when it declares them, explicit ones always", () => {
+    const commands = new Map<string, { response?: string }>([["hello", {}]]);
+    const inGroup = (from: number, text: string) => command(group(from, ""), text);
+
+    expect(route(inGroup(FRIEND, "/hello"), bot, access, commands)).toMatchObject({
+      action: "forward",
+      command: { name: "hello" },
+    });
+    // A bare command it does not declare is most likely another bot's.
+    expect(route(inGroup(FRIEND, "/weather"), bot, access, commands)).toEqual({
+      action: "ignore",
+      reason: "not-addressed",
+    });
+    expect(route(inGroup(FRIEND, "/weather@test_bot"), bot, access, commands)).toMatchObject({
+      action: "forward",
+      command: { name: "weather" },
+    });
+    expect(route(inGroup(FRIEND, "/hello@other_bot"), bot, access, commands)).toEqual({
+      action: "ignore",
+      reason: "not-addressed",
+    });
+    // Group commands need group access, like mentions.
+    expect(route(inGroup(PEN_PAL, "/hello"), bot, access, commands)).toEqual({
+      action: "ignore",
+      reason: "not-allowed",
     });
   });
 

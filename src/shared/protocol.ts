@@ -50,8 +50,14 @@ export type PollingStopReason =
 export type SessionEvent =
   | { type: "attached" }
   | { type: "detached"; reason: DetachReason; by?: string }
-  /** A Telegram message for the attached session. */
-  | { type: "message"; text: string; chat: ChatRef; from: SenderRef }
+  /** A Telegram message for the attached session; `command` marks a Telegram bot command. */
+  | {
+      type: "message";
+      text: string;
+      chat: ChatRef;
+      from: SenderRef;
+      command?: { name: string; args: string };
+    }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
   | { type: "polling-resumed" };

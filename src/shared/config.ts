@@ -105,7 +105,25 @@ export interface BotConfig {
   retentionMs: number;
   /** Defaults for delegating the bot's messages, if configured. */
   delegate?: DelegateConfig;
+  /** Telegram commands for the bot's menu, by name (without the slash). */
+  commands: ReadonlyMap<string, CommandConfig>;
 }
+
+/** A Telegram command of the bot (not a Claude Code command). */
+export interface CommandConfig {
+  /** Shown in Telegram's command menu. */
+  description: string;
+  /** If set, the sidecar answers with this text; otherwise the command goes to the session. */
+  response?: string;
+}
+
+/** Telegram allows lowercase letters, digits and underscores, up to 32 characters. */
+export const COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
+
+/** Names teleclaude's own commands use; the config cannot redefine them. */
+export const RESERVED_COMMANDS: readonly string[] = ["status", "allow", "revoke", "users", "info"];
+
+const DEFAULT_START_DESCRIPTION = "Start talking to the bot";
 
 /** How a session may hand a bot's routine messages to cheaper helpers. */
 export type DelegateMode = "off" | "triage" | "agent" | "agent+triage";
@@ -182,7 +200,7 @@ export function parseConfig(text: string, source = "config"): Config {
       throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
     }
     const bot = expectMap(value, where);
-    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate"], where);
+    rejectUnknownKeys(bot, ["api-key", "owner-id", "retention", "delegate", "commands"], where);
     const token = bot["api-key"];
     if (typeof token !== "string" || !TOKEN.test(token.trim())) {
       throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -197,12 +215,14 @@ export function parseConfig(text: string, source = "config"): Config {
         : parseDuration(bot.retention, `${where}: retention`);
     const delegate =
       bot.delegate === undefined ? undefined : parseDelegate(bot.delegate, `${where}.delegate`);
+    const commands = parseCommands(bot.commands, `${where}.commands`);
     bots.set(name, {
       name,
       token: new Secret(token.trim()),
       ownerId,
       retentionMs,
       ...(delegate !== undefined && { delegate }),
+      commands,
     });
   }
   if (bots.size === 0) {
@@ -274,6 +294,44 @@ export function resolveBot(
     `several bots are configured (${botList(config)}); set default-bot, ` +
       "map this project under projects, or set TELECLAUDE_BOT",
   );
+}
+
+function parseCommands(value: unknown, where: string): ReadonlyMap<string, CommandConfig> {
+  const commands = new Map<string, CommandConfig>();
+  const entries = value === undefined ? {} : expectMap(value, where);
+  for (const [name, spec] of Object.entries(entries)) {
+    const at = `${where}.${name}`;
+    if (!COMMAND_NAME.test(name)) {
+      throw new ConfigError(
+        `${at}: command names may contain only lowercase letters, digits and _ (up to 32)`,
+      );
+    }
+    if (RESERVED_COMMANDS.includes(name)) {
+      throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
+    }
+    const map = spec === null ? {} : expectMap(spec, at);
+    rejectUnknownKeys(map, ["description", "response"], at);
+    const description =
+      map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : undefined);
+    if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
+      throw new ConfigError(`${at}.description must be a text of up to 256 characters`);
+    }
+    if (
+      map.response !== undefined &&
+      (typeof map.response !== "string" || map.response.trim() === "")
+    ) {
+      throw new ConfigError(`${at}.response must be a non-empty text`);
+    }
+    commands.set(name, {
+      description: description.trim(),
+      ...(typeof map.response === "string" && { response: map.response }),
+    });
+  }
+  // /start is always in the menu; without a response it goes to the session.
+  if (!commands.has("start")) {
+    commands.set("start", { description: DEFAULT_START_DESCRIPTION });
+  }
+  return commands;
 }
 
 function parseDelegate(value: unknown, where: string): DelegateConfig {

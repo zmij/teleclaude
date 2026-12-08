@@ -31,6 +31,8 @@ export interface IncomingMessage {
   text: string;
   chat: ChatRef;
   from: SenderRef;
+  /** Set when the message is a Telegram bot command (not a Claude Code command). */
+  command?: { name: string; args: string };
 }
 
 export interface SidecarServerOptions {

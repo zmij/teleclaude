@@ -194,6 +194,58 @@ describe("delegate", () => {
   });
 });
 
+describe("commands", () => {
+  const withCommands = (body: string) =>
+    `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    commands:\n${body}`;
+
+  it("reads commands and always includes /start", () => {
+    const commands = parseConfig(
+      withCommands(
+        '      hello: { description: "Get a greeting" }\n      faq:\n        description: FAQ\n        response: See the wiki.\n',
+      ),
+    ).bots.get("a")?.commands;
+    expect(commands).toEqual(
+      new Map([
+        ["hello", { description: "Get a greeting" }],
+        ["faq", { description: "FAQ", response: "See the wiki." }],
+        ["start", { description: "Start talking to the bot" }],
+      ]),
+    );
+    expect([...(parseConfig(twoBots).bots.get("alpha_bot")?.commands.keys() ?? [])]).toEqual([
+      "start",
+    ]);
+  });
+
+  it("lets /start have its own description and response", () => {
+    const start = parseConfig(withCommands("      start: { response: Hello! }\n"))
+      .bots.get("a")
+      ?.commands.get("start");
+    expect(start).toEqual({ description: "Start talking to the bot", response: "Hello!" });
+  });
+
+  it.each([
+    [
+      "a name Telegram does not allow",
+      "      fix-the-bug: { description: x }\n",
+      /lowercase letters, digits and _/,
+    ],
+    [
+      "one of teleclaude's own commands",
+      "      status: { description: x }\n",
+      /teleclaude's own commands/,
+    ],
+    ["a missing description", "      hello: {}\n", /description must be a text/],
+    [
+      "an empty response",
+      '      hello: { description: x, response: "" }\n',
+      /response must be a non-empty text/,
+    ],
+    ["an unknown key", "      hello: { description: x, action: y }\n", /unknown key "action"/],
+  ])("rejects %s", (_name, body, message) => {
+    expect(() => parseConfig(withCommands(body))).toThrow(message);
+  });
+});
+
 describe("resolveBot", () => {
   let config: Config;
 
