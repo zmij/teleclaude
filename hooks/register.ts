@@ -48,6 +48,10 @@ interface CtlResult {
   bots?: string[];
   default?: string | null;
   info?: InfoResult;
+  // delegate-settings
+  model?: string;
+  mode?: string;
+  instructions?: string;
 }
 
 interface GroupRef {
@@ -102,7 +106,7 @@ const INFO_TOOL_NAME = "mcp__teleclaude__info";
 const MAX_BRIDGE_RESTARTS = 5;
 const READY_TIMEOUT_MS = 20_000;
 const USAGE =
-  "Usage: /teleclaude connect|disconnect|status|resume|info [bot], /teleclaude group <chat id or title> [bot], or /teleclaude bots";
+  "Usage: /teleclaude connect|disconnect|status|resume|info [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], or /teleclaude bots";
 
 // Module state: a reload starts it over, and bridges (killed with the old
 // module) come back unattached, as after any reconnect. Bridges start on the
@@ -112,6 +116,9 @@ let sessionId = "";
 let projectDir = "";
 const bots = new Map<string, BotState>();
 let lastChat: { bot: string; chatId: number; threadId?: number } | undefined;
+const DELEGATE_TOOL_NAME = "mcp__teleclaude__delegate";
+const REPLY_TOOL_NAME = "mcp__teleclaude__reply";
+const ESCALATE_TOOL_NAME = "mcp__teleclaude__escalate";
 
 export const register: Register = (on) => {
   on("session.start", async ($, e, next) => {
@@ -173,6 +180,59 @@ export const register: Register = (on) => {
       },
       isDeferred: false,
     });
+    await $.tool.register({
+      name: "delegate",
+      description:
+        "Let cheaper helpers handle a teleclaude bot's routine Telegram messages while you work, " +
+        "or take them back. Modes: off (all messages come to you), triage (a small model answers " +
+        "routine messages, the rest come to you), agent (a background agent answers what its " +
+        "instructions allow and escalates the rest to you), agent+triage (routine messages go to " +
+        "the agent, the rest straight to you). Defaults come from the bot's configuration; " +
+        "instructions add to the configured ones (what the helpers may handle themselves).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          mode: { type: "string", enum: [...MODES] },
+          bot: {
+            type: "string",
+            description: "The bot; defaults to the latest one, else the default bot.",
+          },
+          model: { type: "string", description: "Model for the helpers, e.g. haiku." },
+          instructions: { type: "string", description: "Extra instructions for this session." },
+        },
+        required: ["mode"],
+      },
+      isDeferred: false,
+    });
+    // Tools for the delegate agent only (refused to anyone else).
+    await $.tool.register({
+      name: "reply",
+      description:
+        "Delegate agent only: answer the Telegram message you are handling (plain text). " +
+        "Without chat_id it answers the latest message's chat and thread.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          text: { type: "string" },
+          chat_id: { type: "integer" },
+          thread_id: { type: "integer" },
+        },
+        required: ["text"],
+      },
+      isDeferred: true,
+    });
+    await $.tool.register({
+      name: "escalate",
+      description:
+        "Delegate agent only: pass the Telegram message you are handling to the developer's main " +
+        "session, with a one-line summary of what is needed.",
+      inputSchema: {
+        type: "object",
+        properties: { summary: { type: "string" } },
+        required: ["summary"],
+      },
+      isDeferred: true,
+    });
     return started;
   });
 
@@ -180,6 +240,23 @@ export const register: Register = (on) => {
     const [verb = "status", named] = e.args.trim().split(/\s+/).filter(Boolean);
     if (verb === "bots") {
       return { text: await describeBots($) };
+    }
+    if (verb === "delegate" || verb === "undelegate") {
+      const rest = e.args.trim().split(/\s+/).slice(1);
+      const mode = rest.find((word): word is Mode => (MODES as readonly string[]).includes(word));
+      const named = rest.find((word) => word !== mode);
+      const bot = named ?? lastChat?.bot ?? (await defaultBot($));
+      if (bot === undefined) {
+        return {
+          text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
+        };
+      }
+      const text =
+        verb === "undelegate" || mode === "off"
+          ? await disableDelegation($, bot)
+          : await enableDelegation($, bot, { mode });
+      updateStatus($);
+      return { text };
     }
     if (verb === "group") {
       return { text: await describeGroupCommand($, e.args.trim().split(/\s+/).slice(1)) };
@@ -274,6 +351,105 @@ export const register: Register = (on) => {
       ? { result: formatInfo(result.info) }
       : { deny: failure(result) };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: info failed" }));
+
+  on("tool.run", { tool: DELEGATE_TOOL_NAME }, async ($, e) => {
+    const input = e as unknown as {
+      mode?: unknown;
+      bot?: unknown;
+      model?: unknown;
+      instructions?: unknown;
+    };
+    const mode = (MODES as readonly unknown[]).includes(input.mode)
+      ? (input.mode as Mode)
+      : undefined;
+    if (mode === undefined) {
+      return { deny: `mode must be one of ${MODES.join(", ")}` };
+    }
+    const bot =
+      typeof input.bot === "string" && input.bot !== ""
+        ? input.bot
+        : (lastChat?.bot ?? (await defaultBot($)));
+    if (bot === undefined) {
+      return { deny: "no default bot for this project; name one" };
+    }
+    const text =
+      mode === "off"
+        ? await disableDelegation($, bot)
+        : await enableDelegation($, bot, {
+            mode,
+            model: typeof input.model === "string" && input.model !== "" ? input.model : undefined,
+            instructions: typeof input.instructions === "string" ? input.instructions : undefined,
+          });
+    updateStatus($);
+    return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: delegating failed" }));
+
+  on("tool.run", { tool: REPLY_TOOL_NAME }, async ($, e) => {
+    const bot = botOfAgent(e.agentId);
+    const last = lastMessageOf(e.agentId);
+    if (bot === undefined) {
+      return {
+        deny: "only teleclaude's delegate agent may use this tool; use mcp__teleclaude__send",
+      };
+    }
+    const input = e as unknown as { text?: unknown; chat_id?: unknown; thread_id?: unknown };
+    const text = typeof input.text === "string" ? input.text : "";
+    if (text.trim() === "") {
+      return { deny: "text must not be empty" };
+    }
+    const chatId = typeof input.chat_id === "number" ? input.chat_id : last?.chat.id;
+    const threadId =
+      typeof input.chat_id === "number"
+        ? typeof input.thread_id === "number"
+          ? input.thread_id
+          : undefined
+        : last?.chat.threadId;
+    const args = ["send"];
+    if (chatId !== undefined) {
+      args.push(`--chat=${chatId}`);
+    }
+    if (threadId !== undefined) {
+      args.push(`--thread=${threadId}`);
+    }
+    const result = await ctl($, args, bot, text);
+    return result.ok ? { result: "Sent." } : { deny: failure(result) };
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sending failed" }));
+
+  on("tool.run", { tool: ESCALATE_TOOL_NAME }, async ($, e) => {
+    const bot = botOfAgent(e.agentId);
+    const last = lastMessageOf(e.agentId);
+    if (bot === undefined || last === undefined) {
+      return { deny: "only teleclaude's delegate agent may use this tool" };
+    }
+    const summary = String((e as unknown as { summary?: unknown }).summary ?? "").trim();
+    toMainSession($, last, `escalated by the ${bot} delegate agent: ${summary || "no summary"}`);
+    return { result: "Passed to the developer's main session." };
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: escalating failed" }));
+
+  // The delegate agent's reports are for teleclaude, not the main session; an
+  // agent that failed or was stopped ends its bot's delegation.
+  on("agent.report", async ($, e, next) => {
+    if (!isOurAgentType(e.subagentType)) {
+      return next(e);
+    }
+    const outcome = onAgentReport(e.agentId, e.status);
+    if (outcome?.ended) {
+      const text = await disableDelegation($, outcome.bot, `the agent ${e.status}`);
+      $.ui.toast(`teleclaude: ${text}`);
+      updateStatus($);
+    }
+    return { consumed: "handled by teleclaude" };
+  }).catch((_$, e, next) => next(e));
+
+  // Only teleclaude starts its delegate agents (their types must stay offered,
+  // or a stopped agent could not be resumed).
+  on("agent.spawn", async (_$, e, next) =>
+    isOurAgentType(e.subagentType) && next.origin.plugin !== "teleclaude"
+      ? { deny: "teleclaude's delegate agents are started by teleclaude only" }
+      : next(e),
+  ).catch((_$, e, next) =>
+    next.called ? next(e) : { deny: "teleclaude: the delegate agent guard failed" },
+  );
 };
 
 /** `/teleclaude group <chat id or title words…> [bot]`: the last word names a bot if it is one. */
@@ -486,16 +662,10 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       $.ui.toast(`teleclaude: polling resumed for ${bot}`);
       return;
     case "message": {
-      lastChat = {
-        bot,
-        chatId: event.chat.id,
-        ...(event.chat.threadId !== undefined && { threadId: event.chat.threadId }),
-      };
       const who =
         event.from.name ??
         (event.from.username ? `@${event.from.username}` : `user ${event.from.id}`);
-      $.ui.toast(`Telegram · ${bot} · ${who}: ${event.text.slice(0, 80)}`);
-      void $.prompt.submit({ text: formatMessage(bot, event, who) });
+      void routeMessage($, { bot, text: event.text, chat: event.chat, from: event.from, who });
     }
   }
 }
@@ -511,9 +681,31 @@ function updateStatus($: EngineInterface): void {
       if (!state.polling) {
         return `@${bot} (polling stopped)`;
       }
-      return state.attached ? `@${bot} ✓` : `@${bot} (not connected)`;
+      const delegation = describeDelegation(bot);
+      if (!state.attached) {
+        return `@${bot} (not connected)`;
+      }
+      return delegation === undefined ? `@${bot} ✓` : `@${bot} ✓ (delegating: ${delegation})`;
     });
   $.ui.status(parts.length === 0 ? undefined : `teleclaude: ${parts.join(", ")}`);
+}
+
+/** Hands a Telegram message to the main session as a prompt. */
+function toMainSession($: EngineInterface, message: IncomingMessage, note?: string): void {
+  lastChat = {
+    bot: message.bot,
+    chatId: message.chat.id,
+    ...(message.chat.threadId !== undefined && { threadId: message.chat.threadId }),
+  };
+  $.ui.toast(`Telegram · ${message.bot} · ${message.who}: ${message.text.slice(0, 80)}`);
+  const event = {
+    type: "message" as const,
+    text: message.text,
+    chat: message.chat,
+    from: message.from,
+  };
+  const text = formatMessage(message.bot, event, message.who);
+  void $.prompt.submit({ text: note === undefined ? text : `${text}\n(teleclaude: ${note}.)` });
 }
 
 function formatMessage(
@@ -605,4 +797,301 @@ function describeStatus(result: CtlResult): string {
     lines.push(`Run /teleclaude connect ${result.bot} to connect this session.`);
   }
   return lines.join("\n");
+}
+
+// --- Delegation ---------------------------------------------------------
+
+/**
+ * Delegation: a session may hand a bot's routine Telegram messages to cheaper
+ * helpers while it works. Modes, per bot:
+ *
+ * - `off`: every message goes to the main session (the default).
+ * - `triage`: a small model reads each message; routine ones it answers
+ *   itself, the rest go to the main session.
+ * - `agent`: messages go to a background agent on a cheaper model, which
+ *   answers what its instructions allow and escalates the rest.
+ * - `agent+triage`: the small model screens first; routine messages go to the
+ *   agent, the rest straight to the main session.
+ *
+ * The agent and triage only ever see messages the sidecar already accepted
+ * (from the owner and allowed users). The agent's tools are limited to
+ * replying, escalating and reading bot info: no files, no shell.
+ */
+
+type Mode = "off" | "triage" | "agent" | "agent+triage";
+
+const MODES: readonly Mode[] = ["off", "triage", "agent", "agent+triage"];
+
+const AGENT_TYPE_PREFIX = "teleclaude:telegram-";
+
+interface IncomingMessage {
+  bot: string;
+  text: string;
+  chat: { id: number; type: string; title?: string; threadId?: number };
+  from: { id: number; name?: string; username?: string };
+  /** A display name for the sender. */
+  who: string;
+}
+
+interface Delegation {
+  mode: Mode;
+  model: string;
+  instructions: string;
+  /** Short name of the registered agent type (`telegram-<bot>`). */
+  agentName: string;
+  agentId?: string;
+}
+
+const DEFAULT_INSTRUCTIONS =
+  "Handle greetings, pings and simple questions about whether the developer is available or " +
+  "busy. Escalate everything else.";
+
+const agentPrompt = (bot: string, instructions: string) =>
+  `You handle Telegram messages sent to the bot @${bot}, on behalf of a developer whose main ` +
+  "Claude session is busy with other work. Every message comes from the bot's owner or a user " +
+  "the owner allowed.\n\n" +
+  "- When your instructions below let you handle a message, answer it with the " +
+  "mcp__teleclaude__reply tool: short, plain text, in the sender's language.\n" +
+  "- For anything else (changes to code, decisions, requests outside your instructions, or " +
+  "anything you are unsure about) call mcp__teleclaude__escalate with a one-line summary, then " +
+  "reply that you passed it on.\n" +
+  "- You cannot read files or run commands. Never claim to have done work you did not do, and " +
+  "never make up facts about the project.\n" +
+  "- End each turn with one line saying what you did.\n\n" +
+  `Instructions from the owner:\n${instructions}`;
+
+const triageSystem = (instructions: string, draft: boolean) =>
+  "You screen Telegram messages sent to a developer's bot while the developer is busy. Decide " +
+  "whether a message is routine (it can be handled without the developer, according to the " +
+  "instructions) or needs the developer's main session. When in doubt, it needs the main " +
+  "session. Answer with JSON only, no other text: " +
+  (draft
+    ? '{"route": "routine", "reply": "<short plain-text answer in the sender\'s language>"} or {"route": "main"}.'
+    : '{"route": "routine"} or {"route": "main"}.') +
+  `\n\nInstructions from the owner:\n${instructions}`;
+
+export const delegations = new Map<string, Delegation>();
+/** Which bot each delegate agent works for. */
+const agentBots = new Map<string, string>();
+/** The latest message each delegate agent was given (for replies and escalations). */
+const agentMessages = new Map<string, IncomingMessage>();
+
+/** A short description for status lines, or undefined when not delegating. */
+function describeDelegation(bot: string): string | undefined {
+  const delegation = delegations.get(bot);
+  return delegation === undefined ? undefined : `${delegation.mode}, ${delegation.model}`;
+}
+
+function isOurAgentType(type: string): boolean {
+  return type.startsWith(AGENT_TYPE_PREFIX);
+}
+
+function botOfAgent(agentId: string | undefined): string | undefined {
+  return agentId === undefined ? undefined : agentBots.get(agentId);
+}
+
+function lastMessageOf(agentId: string | undefined): IncomingMessage | undefined {
+  return agentId === undefined ? undefined : agentMessages.get(agentId);
+}
+
+/** Switches delegation on (or changes it); config defaults fill what is not given. */
+async function enableDelegation(
+  $: EngineInterface,
+  bot: string,
+  options: {
+    mode?: Mode | undefined;
+    model?: string | undefined;
+    instructions?: string | undefined;
+  },
+): Promise<string> {
+  const settings = await ctl($, ["delegate-settings"], bot);
+  if (!settings.ok) {
+    return `teleclaude: ${settings.message ?? settings.error ?? "cannot read the delegation settings"}`;
+  }
+  const mode = options.mode ?? (settings.mode as Mode | undefined) ?? "agent";
+  if (mode === "off") {
+    return disableDelegation($, bot);
+  }
+  const model = options.model ?? settings.model ?? "haiku";
+  const instructions =
+    [settings.instructions?.trim(), options.instructions?.trim()].filter(Boolean).join("\n\n") ||
+    DEFAULT_INSTRUCTIONS;
+
+  const recorded = await ctl($, ["delegation", `--mode=${mode}`, `--model=${model}`], bot);
+  if (!recorded.ok) {
+    return `teleclaude: ${recorded.message ?? recorded.error ?? "cannot delegate"} (connect ${bot} first)`;
+  }
+
+  const agentName = `telegram-${bot}`;
+  if (mode === "agent" || mode === "agent+triage") {
+    await $.agent.register({
+      name: agentName,
+      description: `Handles routine Telegram messages for @${bot} while the main session is busy (started by teleclaude only)`,
+      prompt: agentPrompt(bot, instructions),
+      tools: ["mcp__teleclaude__reply", "mcp__teleclaude__escalate", "mcp__teleclaude__info"],
+      model,
+      omitClaudeMd: true,
+      maxTurns: 8,
+    });
+  }
+  // New settings start a fresh agent on its next message.
+  delegations.set(bot, { mode, model, instructions, agentName });
+  return `Delegating ${bot}: ${mode} on ${model}.${
+    mode === "triage"
+      ? " Routine messages are answered by the model, the rest come here."
+      : mode === "agent"
+        ? " The agent answers what its instructions allow and escalates the rest here."
+        : " Routine messages go to the agent, the rest come here."
+  }`;
+}
+
+async function disableDelegation(
+  $: EngineInterface,
+  bot: string,
+  reason?: string,
+): Promise<string> {
+  const had = delegations.delete(bot);
+  await ctl($, ["delegation", "--mode=off"], bot);
+  if (!had) {
+    return `${bot} was not delegating; its messages come to this session.`;
+  }
+  return `Stopped delegating ${bot}${reason ? ` (${reason})` : ""}; its messages come to this session again.`;
+}
+
+/** Routes one incoming message according to the bot's delegation. */
+async function routeMessage($: EngineInterface, message: IncomingMessage): Promise<void> {
+  const delegation = delegations.get(message.bot);
+  if (delegation === undefined || delegation.mode === "off") {
+    toMainSession($, message);
+    return;
+  }
+  if (delegation.mode === "agent") {
+    await toAgent($, delegation, message);
+    return;
+  }
+  const decision = await triage($, delegation, message);
+  if (decision === undefined) {
+    toMainSession($, message, "triage was not available");
+    return;
+  }
+  if (decision.route !== "routine") {
+    toMainSession($, message, "triage passed it on");
+    return;
+  }
+  if (delegation.mode === "agent+triage") {
+    await toAgent($, delegation, message);
+    return;
+  }
+  // Triage only: send the drafted answer.
+  if (!decision.reply) {
+    toMainSession($, message, "triage found it routine but drafted no answer");
+    return;
+  }
+  const args = ["send", `--chat=${message.chat.id}`];
+  if (message.chat.threadId !== undefined) {
+    args.push(`--thread=${message.chat.threadId}`);
+  }
+  const sent = await ctl($, args, message.bot, decision.reply);
+  if (!sent.ok) {
+    toMainSession($, message, `triage drafted an answer but sending it failed: ${sent.message}`);
+    return;
+  }
+  $.ui.toast(
+    `teleclaude: ${message.bot} answered ${message.who} (triage): ${decision.reply.slice(0, 60)}`,
+  );
+}
+
+/** What to do with a delegate agent's report; returns true when it was ours. */
+function onAgentReport(
+  agentId: string,
+  status: string,
+): { bot: string; ended: boolean } | undefined {
+  const bot = agentBots.get(agentId);
+  if (bot === undefined) {
+    return undefined;
+  }
+  const ended = status !== "completed";
+  if (ended) {
+    const delegation = delegations.get(bot);
+    if (delegation?.agentId === agentId) {
+      delete delegation.agentId;
+    }
+  }
+  return { bot, ended };
+}
+
+async function toAgent(
+  $: EngineInterface,
+  delegation: Delegation,
+  message: IncomingMessage,
+): Promise<void> {
+  const text = forAgent(message);
+  if (delegation.agentId !== undefined) {
+    const sent = await $.session.send({ to: { agentId: delegation.agentId }, text });
+    if (sent.isDelivered) {
+      agentMessages.set(delegation.agentId, message);
+      return;
+    }
+    delete delegation.agentId;
+  }
+  const spawned = await $.agent.spawn({
+    prompt: text,
+    description: `Telegram: ${message.bot}`,
+    subagentType: `teleclaude:${delegation.agentName}`,
+    model: delegation.model,
+  });
+  if (spawned.agentId === undefined) {
+    const why =
+      "deny" in spawned && typeof spawned.deny === "string" ? spawned.deny : "unknown reason";
+    delegations.delete(message.bot);
+    await ctl($, ["delegation", "--mode=off"], message.bot);
+    toMainSession($, message, `the delegate agent could not start (${why}); delegation is off`);
+    return;
+  }
+  delegation.agentId = spawned.agentId;
+  agentBots.set(spawned.agentId, message.bot);
+  agentMessages.set(spawned.agentId, message);
+}
+
+async function triage(
+  $: EngineInterface,
+  delegation: Delegation,
+  message: IncomingMessage,
+): Promise<{ route: string; reply?: string } | undefined> {
+  const result = await $.model.complete({
+    model: delegation.model,
+    system: triageSystem(delegation.instructions, delegation.mode === "triage"),
+    prompt: `Message from ${message.who}:\n${message.text}`,
+    maxTokens: 400,
+  });
+  if (!result.isAnswered) {
+    return undefined;
+  }
+  const match = /\{[\s\S]*\}/.exec(result.text);
+  if (match === null) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(match[0]) as { route?: unknown; reply?: unknown };
+    if (parsed.route !== "routine" && parsed.route !== "main") {
+      return undefined;
+    }
+    return {
+      route: parsed.route,
+      ...(typeof parsed.reply === "string" &&
+        parsed.reply.trim() !== "" && { reply: parsed.reply.trim() }),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The message as the delegate agent reads it, with where it came from. */
+function forAgent(message: IncomingMessage): string {
+  const where =
+    message.chat.type === "private"
+      ? "a private chat"
+      : `the group "${message.chat.title ?? message.chat.id}"`;
+  const ids = `chat_id ${message.chat.id}${message.chat.threadId !== undefined ? `, thread_id ${message.chat.threadId}` : ""}`;
+  return `Telegram message from ${message.who} in ${where} (${ids}):\n\n${message.text}`;
 }
