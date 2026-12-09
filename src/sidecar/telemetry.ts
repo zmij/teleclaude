@@ -103,6 +103,8 @@ export class SidecarTelemetry {
   readonly #transcriptions: Counter;
   readonly #transcriptionDuration: Histogram;
   readonly #pruned: Counter;
+  readonly #kept: Counter;
+  readonly #pins: Counter;
 
   constructor(options: SidecarTelemetryOptions = {}) {
     this.#now = options.now ?? Date.now;
@@ -208,6 +210,16 @@ export class SidecarTelemetry {
       name: "teleclaude.store.pruned",
       description: "Messages deleted past the retention period",
       unit: "{message}",
+    });
+    this.#kept = r.counter({
+      name: "teleclaude.store.kept",
+      description: "Messages given their own retention, by reason (keep, reaction)",
+      unit: "{message}",
+    });
+    this.#pins = r.counter({
+      name: "teleclaude.store.pins",
+      description: "Pins recorded, by how the bot learned of them",
+      unit: "{pin}",
     });
 
     // Gauges, read at snapshot time.
@@ -376,6 +388,16 @@ export class SidecarTelemetry {
   transcription(outcome: "ok" | "failed", seconds: number): void {
     this.#transcriptions.add(1, { outcome });
     this.#transcriptionDuration.record(seconds);
+  }
+
+  kept(count: number, reason: "keep" | "reaction" = "keep"): void {
+    if (count > 0) {
+      this.#kept.add(count, { reason });
+    }
+  }
+
+  pinRecorded(source: "service" | "chat" | "bot"): void {
+    this.#pins.add(1, { source });
   }
 
   pruned(count: number): void {

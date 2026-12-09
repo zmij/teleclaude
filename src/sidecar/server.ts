@@ -20,8 +20,12 @@ import {
   type HistoryMessage,
   type HistoryRange,
   type InfoResult,
+  type KeepResult,
+  type KeepUntil,
   type MediaSummary,
   type OwnMessageOutcome,
+  type PinInfo,
+  type PinsAction,
   parseRequest,
   type ReplyToOption,
   type Request,
@@ -50,6 +54,34 @@ export interface HistoryLookup {
   range: HistoryRange;
   /** Only unread forwarded messages. */
   unread?: boolean;
+  /** Only messages kept past the default retention. */
+  kept?: boolean;
+  /** Only pinned messages. */
+  pinned?: boolean;
+}
+
+/** Per-message retention and the pins the bot knows of. */
+export interface RetentionHandlers {
+  keep(query: {
+    chatId: number;
+    threadId?: number;
+    range: HistoryRange;
+    ephemeralId?: number;
+    until: KeepUntil;
+  }): Omit<KeepResult, "chatId">;
+  /** Known pins, latest first, in the chats `allowed` lets through. */
+  pins(chatId: number | undefined, limit: number, allowed: (chatId: number) => boolean): PinInfo[];
+  /** Reads a group's top pin again (getChat); returns the chat's known pins. */
+  refreshPins(chatId: number): Promise<PinInfo[]>;
+  /** Releases or deletes pins in the store; never in Telegram. */
+  prunePins(select: {
+    chatIds: number[] | undefined;
+    messageIds?: number[];
+    before?: number;
+    action: Extract<PinsAction, "release" | "delete">;
+  }): number;
+  /** Chats with known pins, for pruning across every chat the session may send to. */
+  pinnedChats(): number[];
 }
 
 /**
@@ -202,6 +234,8 @@ export interface SidecarServerOptions {
   history?: (query: HistoryLookup) => Promise<{ messages: HistoryMessage[]; truncated: boolean }>;
   /** Counts what a history request would return, unread forwards apart; marks nothing read. */
   historyCount?: (query: HistoryLookup) => { total: number; unread: number };
+  /** Keeps messages and manages known pins. */
+  retention?: RetentionHandlers;
   /** Answers contacts requests from the message store. */
   contacts?: (kind: ContactsKind, limit: number) => ContactsResult;
   /** Reads the sidecar's own logs for the attached session. */
@@ -674,6 +708,8 @@ export class SidecarServer {
           ...(request.threadId !== undefined && { threadId: request.threadId }),
           range: request.range,
           ...(request.unread === true && { unread: true }),
+          ...(request.kept === true && { kept: true }),
+          ...(request.pinned === true && { pinned: true }),
         };
         try {
           if (request.type === "history-count") {
@@ -695,6 +731,97 @@ export class SidecarServer {
           }
         } catch (error) {
           this.#respond(connection, id, "history-failed", error as Error);
+        }
+        return;
+      }
+      case "keep": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the attached session can keep messages",
+          );
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "keep covers only the owner's chat and chats where an allowed user addressed the bot",
+          );
+          return;
+        }
+        const retention = this.#options.retention;
+        if (retention === undefined) {
+          this.#respond(connection, id, "retention-failed", "this sidecar keeps no messages");
+          return;
+        }
+        try {
+          const result = retention.keep({
+            chatId,
+            ...(request.threadId !== undefined && { threadId: request.threadId }),
+            range: request.range,
+            ...(request.ephemeralId !== undefined && { ephemeralId: request.ephemeralId }),
+            until: request.until,
+          });
+          this.#write(connection, { type: "response", id, ok: true, kept: { chatId, ...result } });
+        } catch (error) {
+          this.#respond(connection, id, "retention-failed", error as Error);
+        }
+        return;
+      }
+      case "pins": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the attached session can manage pins",
+          );
+          return;
+        }
+        const allowed = (chatId: number) => this.#options.canSendTo(chatId);
+        if (request.chatId !== undefined && !allowed(request.chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "pins cover only the owner's chat and chats where an allowed user addressed the bot",
+          );
+          return;
+        }
+        const retention = this.#options.retention;
+        if (retention === undefined) {
+          this.#respond(connection, id, "retention-failed", "this sidecar keeps no pins");
+          return;
+        }
+        try {
+          const action = request.action;
+          if (action === "list") {
+            const pins = retention.pins(request.chatId, request.limit ?? 50, allowed);
+            this.#write(connection, { type: "response", id, ok: true, pins: { action, pins } });
+          } else if (action === "refresh") {
+            // parseRequest makes sure refresh has a chat.
+            const pins = await retention.refreshPins(request.chatId ?? this.#options.ownerChatId);
+            this.#write(connection, { type: "response", id, ok: true, pins: { action, pins } });
+          } else {
+            const chatIds =
+              request.chatId !== undefined
+                ? [request.chatId]
+                : retention.pinnedChats().filter(allowed);
+            const changed = retention.prunePins({
+              chatIds,
+              ...(request.messageIds !== undefined && { messageIds: request.messageIds }),
+              ...(request.before !== undefined && { before: request.before }),
+              action,
+            });
+            this.#write(connection, { type: "response", id, ok: true, pins: { action, changed } });
+          }
+        } catch (error) {
+          this.#respond(connection, id, "retention-failed", error as Error);
         }
         return;
       }

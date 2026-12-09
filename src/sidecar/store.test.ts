@@ -605,7 +605,7 @@ describe("MessageStore", () => {
         { threadId: 33, closed: false, lastActivity: 1_700_000_000_000 },
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
       check.close();
     });
   });
@@ -684,7 +684,7 @@ describe("MessageStore", () => {
       const { ids } = store.createButtons(OWNER, [[{ text: "A" }]], false);
       expect(ids).toHaveLength(1);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
       check.close();
     });
   });
@@ -754,7 +754,7 @@ describe("MessageStore", () => {
       store.admin.watchMembers(GROUP);
       expect(store.admin.watchesMembers(GROUP)).toBe(true);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
       check.close();
     });
   });
@@ -807,7 +807,7 @@ describe("MessageStore", () => {
       const data = `b:${ids[0]}`;
       expect(store.pressedButton(data, OWNER, 71, false)?.privateReply).toBe("hi");
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
       check.close();
     });
   });
@@ -853,7 +853,7 @@ describe("MessageStore", () => {
       store = MessageStore.open(file);
       expect(store.widgets.add(base)).toBe(1);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
       check.close();
     });
   });
@@ -881,7 +881,7 @@ describe("MessageStore", () => {
       ["psst", { id: 12, receiverId: OWNER }],
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
     check.close();
   });
 
@@ -906,7 +906,7 @@ describe("MessageStore", () => {
       expect.objectContaining({ persistentId: "opt-b", messageId: 20, text: "about this option" }),
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
     check.close();
   });
 
@@ -929,7 +929,7 @@ describe("MessageStore", () => {
     store.saveTranscript(OWNER, 60, { ok: true, text: "kept" });
     expect(store.mediaFor(OWNER, 60)?.transcript).toEqual({ ok: true, text: "kept" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
     check.close();
   });
 
@@ -942,7 +942,7 @@ describe("MessageStore", () => {
     store.saveCustomEmoji([{ id: "9", emoji: "🔥", format: "video" }]);
     expect(store.customEmoji(["9"]).get("9")?.emoji).toBe("🔥");
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
     check.close();
   });
 
@@ -972,7 +972,7 @@ describe("MessageStore", () => {
     );
     expect(store.unreadCount(OWNER)).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
     check.close();
   });
 
@@ -1012,7 +1012,7 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
     check.close();
     store = MessageStore.open(file);
   });
@@ -1239,7 +1239,7 @@ describe("MessageStore", () => {
         ["answer", null, "sidecar"],
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
       check.close();
     });
   });

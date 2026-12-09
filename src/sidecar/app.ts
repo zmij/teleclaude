@@ -50,9 +50,10 @@ import {
   route,
   senderName,
   type TgMessage,
+  type TgUser,
 } from "./routing.js";
 import { type HistoryLookup, NO_SESSION_REPLY, SidecarServer } from "./server.js";
-import type { MessageStore } from "./store.js";
+import { KEEP_FOREVER, type MessageStore } from "./store.js";
 import {
   type CallbackPress,
   EPHEMERAL_REPLY_WINDOW_MS,
@@ -686,6 +687,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             disable_notification: true,
           });
           outcome.pinned = true;
+          ownPin(chatId, first);
         } catch (error) {
           outcome.pinFailed = (error as Error).message;
         }
@@ -1178,6 +1180,90 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     await sendText(chatId, staleNotice(forwards.length), threadId, "sidecar");
   };
 
+  /** Whether a pin by this user counts (`pins-from`). */
+  const pinCounts = (userId: number | undefined): boolean => {
+    if (bot.pinsFrom === "anyone") {
+      return true;
+    }
+    if (userId === undefined) {
+      return false;
+    }
+    return bot.pinsFrom === "owner" ? userId === bot.ownerId : isAllowed(userId);
+  };
+
+  /**
+   * Records a pinned message: stored first if the bot hadn't seen it (from the
+   * copy Telegram includes), then marked pinned. An inaccessible message
+   * (date 0) can only be marked when already stored.
+   */
+  const storePin = (
+    pinned: TgMessage,
+    pin: { at: number; by?: TgUser | undefined; source: "service" | "chat" | "bot" },
+  ): void => {
+    const chatId = pinned.chat.id;
+    if (!store.hasMessage(chatId, pinned.message_id) && pinned.date > 0) {
+      store.record(pinned, { action: "ignore", reason: "pinned" });
+    }
+    const marked = store.markPinned({
+      chatId,
+      messageId: pinned.message_id,
+      at: pin.at,
+      ...(pin.by !== undefined && { by: pin.by.id }),
+      ...(pin.by?.username !== undefined && { byUsername: pin.by.username }),
+      source: pin.source,
+    });
+    if (marked) {
+      telemetry.pinRecorded(pin.source);
+      events.info("store.pinned", "a pinned message is kept by the pin retention", {
+        chat_id: chatId,
+        message_id: pinned.message_id,
+        source: pin.source,
+      });
+    }
+  };
+
+  /** A pin service message: the pin counts if `pins-from` allows its author. */
+  const onPinned = (service: TgMessage): void => {
+    const pinned = service.pinned_message;
+    if (pinned === undefined || !pinCounts(service.from?.id)) {
+      return;
+    }
+    storePin(pinned, { at: service.date * 1000, by: service.from, source: "service" });
+  };
+
+  /** The bot pinned a message itself (send's pin option, or the admin pin action). */
+  const ownPin = (chatId: number, messageId: number): void => {
+    const marked = store.markPinned({
+      chatId,
+      messageId,
+      at: Date.now(),
+      by: identity.id,
+      byUsername: identity.username,
+      source: "bot",
+    });
+    if (marked) {
+      telemetry.pinRecorded("bot");
+    }
+  };
+
+  /**
+   * The chat's current top pin (getChat returns only the latest one, even from
+   * before the bot joined): stored and marked if new. Returns its message id.
+   */
+  const readTopPin = async (chatId: number): Promise<number | undefined> => {
+    const chat = (await telegram.callApi("getChat", { chat_id: chatId })) as
+      | { pinned_message?: TgMessage }
+      | undefined;
+    const pinned = chat?.pinned_message;
+    if (pinned === undefined || pinned.message_id === 0) {
+      return undefined;
+    }
+    // getChat doesn't say who pinned it: a group's top pin is a deliberate,
+    // visible choice by its admins, so it is recorded whatever `pins-from` says.
+    storePin(pinned, { at: Date.now(), source: "chat" });
+    return pinned.message_id;
+  };
+
   // Setup mode: when each person last got their id, so a chatty user gets it once a minute.
   const setupAnswered = new Map<number, number>();
   const handleSetup = async (message: TgMessage): Promise<void> => {
@@ -1213,6 +1299,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const recorded: Route = stale && decision.action === "forward" ? { action: "stale" } : decision;
     store.record(message, recorded);
     telemetry.routed(recorded.action);
+    if (message.pinned_message !== undefined) {
+      onPinned(message);
+    }
     if (
       stale &&
       (decision.action === "forward" ||
@@ -1340,6 +1429,20 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       new: now,
       at,
     });
+    // The keep reaction (opt-in) from the owner or someone with access keeps the
+    // message for ever; taking it back releases what that reaction set.
+    const keepEmoji = bot.keepReaction;
+    if (keepEmoji !== undefined && update.user !== undefined && isAllowed(update.user.id)) {
+      const target = {
+        chatId: update.chatId,
+        range: { kind: "list" as const, ids: [update.messageId] },
+      };
+      if (now.includes(keepEmoji) && !old.includes(keepEmoji)) {
+        telemetry.kept(store.setKeep(target, KEEP_FOREVER, "reaction"), "reaction");
+      } else if (old.includes(keepEmoji) && !now.includes(keepEmoji)) {
+        store.setKeep(target, null, "reaction");
+      }
+    }
     if (store.reactionsSubscribed(update.chatId, update.messageId)) {
       // Describe custom emoji if the lookup answers soon; else they show as ids.
       await Promise.race([lookup, sleep(CUSTOM_EMOJI_WAIT_MS)]);
@@ -1515,6 +1618,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ...(server.attachedDelegation !== undefined && { delegation: server.attachedDelegation }),
         transcription: await transcription.state(),
         retentionMs: bot.retentionMs,
+        ...(bot.pinnedRetentionMs !== undefined && { pinnedRetentionMs: bot.pinnedRetentionMs }),
+        pinsFrom: bot.pinsFrom,
+        ...(bot.keepReaction !== undefined && { keepReaction: bot.keepReaction }),
+        ...store.retentionCounts(),
         grants: {
           dm: grants.filter((grant) => grant.dm).length,
           group: grants.filter((grant) => grant.group).length,
@@ -1637,13 +1744,26 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       forget: (chatId, threadId) => store.forgetTopic(chatId, threadId),
     },
     accessOf,
+    pinned: (chatId, messageId) => ownPin(chatId, messageId),
+    joined: (chatId) => {
+      readTopPin(chatId).catch((error: unknown) => {
+        events.warn("store.top_pin_failed", "reading a group's pinned message failed", {
+          chat_id: chatId,
+          error: (error as Error).message,
+        });
+      });
+    },
     notify: (event) => server.notifyAttached(event),
     log,
     ...(deps.confirmTimeoutMs !== undefined && { confirmTimeoutMs: deps.confirmTimeoutMs }),
   });
 
   const prune = (): void => {
-    const removed = store.pruneBefore(Date.now() - bot.retentionMs);
+    const now = Date.now();
+    const removed = store.pruneBefore(now - bot.retentionMs, {
+      now,
+      pinnedBefore: bot.pinnedRetentionMs === undefined ? undefined : now - bot.pinnedRetentionMs,
+    });
     telemetry.pruned(removed);
     if (removed > 0) {
       events.info("store.pruned", "deleted messages past the retention period", { count: removed });
@@ -1833,6 +1953,33 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
     history: readHistory,
     historyCount: (query) => store.historyCount(query),
+    retention: {
+      keep: ({ until, ...query }) => {
+        const keepUntil =
+          until === "default" ? null : until === "forever" ? KEEP_FOREVER : Date.now() + until.ms;
+        const changed = store.setKeep(query, keepUntil, "keep");
+        telemetry.kept(changed);
+        return {
+          changed,
+          until: keepUntil === null ? "default" : until === "forever" ? "forever" : keepUntil,
+        };
+      },
+      pins: (chatId, limit, allowed) =>
+        store.pins(chatId !== undefined ? [chatId] : store.pinnedChats().filter(allowed), limit),
+      refreshPins: async (chatId) => {
+        await readTopPin(chatId);
+        return store.pins([chatId]);
+      },
+      prunePins: ({ chatIds, messageIds, before, action }) => {
+        const changed = store.prunePins({ chatIds, messageIds, pinnedBefore: before, action });
+        events.info("store.pins_pruned", `${action}d ${changed} pins in the store`, {
+          action,
+          count: changed,
+        });
+        return changed;
+      },
+      pinnedChats: () => store.pinnedChats(),
+    },
     transcribe: (request: TranscribeRequest & { chatId: number }) =>
       transcribeNote(request.chatId, request.messageId, request.retry === true),
     media: {

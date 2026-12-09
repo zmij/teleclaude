@@ -11,7 +11,9 @@ import {
   type HistoryCount,
   type HistoryResult,
   type InfoResult,
+  type KeepResult,
   type OwnMessageOutcome,
+  type PinsResult,
   parseServerMessage,
   type RequestBody,
   type SendOutcome,
@@ -43,6 +45,8 @@ export interface Reply {
   info?: InfoResult;
   history?: HistoryResult;
   count?: HistoryCount;
+  kept?: KeepResult;
+  pins?: PinsResult;
   download?: DownloadResult;
   transcript?: TranscribeResult;
   sent?: SendOutcome;
@@ -148,6 +152,8 @@ export class SidecarConnection {
         ...(message.info !== undefined && { info: message.info }),
         ...(message.history !== undefined && { history: message.history }),
         ...(message.count !== undefined && { count: message.count }),
+        ...(message.kept !== undefined && { kept: message.kept }),
+        ...(message.pins !== undefined && { pins: message.pins }),
         ...(message.download !== undefined && { download: message.download }),
         ...(message.transcript !== undefined && { transcript: message.transcript }),
         ...(message.sent !== undefined && { sent: message.sent }),

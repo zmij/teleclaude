@@ -596,3 +596,70 @@ describe("logs requests", () => {
     expect(() => parseRequest({ id: 1, type: "logs", sessionId: "s", query })).toThrow(message);
   });
 });
+
+describe("keep and pins requests", () => {
+  const keep = (extra: Record<string, unknown>) =>
+    parseRequest({
+      id: 1,
+      type: "keep",
+      sessionId: "s",
+      range: { kind: "list", ids: [4] },
+      ...extra,
+    });
+  const pins = (extra: Record<string, unknown>) =>
+    parseRequest({ id: 1, type: "pins", sessionId: "s", ...extra });
+
+  it("accepts a duration, forever or default", () => {
+    expect(keep({ until: { ms: 1000 }, chatId: -5 })).toEqual({
+      id: 1,
+      type: "keep",
+      sessionId: "s",
+      chatId: -5,
+      range: { kind: "list", ids: [4] },
+      until: { ms: 1000 },
+    });
+    expect(keep({ until: "forever" })).toMatchObject({ until: "forever" });
+    expect(keep({ until: "default", ephemeralId: 3 })).toMatchObject({ ephemeralId: 3 });
+    for (const until of [undefined, "always", { ms: 0 }, { ms: -1 }, { ms: 1e15 }]) {
+      expect(() => keep({ until })).toThrow(ProtocolError);
+    }
+  });
+
+  it("accepts the history filters", () => {
+    expect(
+      parseRequest({
+        id: 1,
+        type: "history",
+        sessionId: "s",
+        range: { kind: "last", count: 5 },
+        kept: true,
+        pinned: true,
+      }),
+    ).toMatchObject({ kept: true, pinned: true });
+    expect(() =>
+      parseRequest({
+        id: 1,
+        type: "history",
+        sessionId: "s",
+        range: { kind: "last", count: 5 },
+        kept: 1,
+      }),
+    ).toThrow(ProtocolError);
+  });
+
+  it("checks the pins actions and what they need", () => {
+    expect(pins({})).toEqual({ id: 1, type: "pins", sessionId: "s", action: "list" });
+    expect(pins({ action: "release", chatId: -5, messageIds: [3] })).toMatchObject({
+      action: "release",
+      chatId: -5,
+      messageIds: [3],
+    });
+    expect(pins({ action: "delete", before: 1000 })).toMatchObject({ before: 1000 });
+    expect(() => pins({ action: "unpin" })).toThrow(ProtocolError);
+    expect(() => pins({ action: "refresh" })).toThrow(ProtocolError);
+    expect(() => pins({ action: "delete" })).toThrow(ProtocolError);
+    expect(() => pins({ action: "release", messageIds: [3] })).toThrow(ProtocolError);
+    expect(() => pins({ action: "release", chatId: 1, messageIds: [] })).toThrow(ProtocolError);
+    expect(() => pins({ limit: 0 })).toThrow(ProtocolError);
+  });
+});

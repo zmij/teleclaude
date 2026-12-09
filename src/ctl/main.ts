@@ -25,6 +25,12 @@
 //   node ctl.mjs history|history-count --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--after-instruction | --ids 1,2,3 | --last N | --since-id ID | --from-id A --to-id B |
 //        --since 2h|ISO [--until …]] [--unread]
+//       [--kept] [--pinned]
+//   node ctl.mjs keep --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
+//       (--ids 1,2,3 | --last N | --since-id ID | --from-id A --to-id B | --since 2h|ISO [--until …] |
+//        --ephemeral <id>) --for=30d|forever|default
+//   node ctl.mjs pins --session <id> [--bot <name>] [--action list|refresh|release|delete]
+//       [--chat <id>] [--ids 1,2,3] [--before 30d|ISO] [--limit N]   (release/delete: the store only)
 //   node ctl.mjs poll --session <id> [--bot <name>]  < poll tool input (JSON)
 //   node ctl.mjs admin --session <id> [--bot <name>] [--chat <id>]  < admin action (JSON, such as
 //       {"kind":"pin","messageId":42}; see src/shared/admin.ts)
@@ -51,7 +57,13 @@ import { parseArgs } from "node:util";
 import { parseAdminAction } from "../shared/admin.js";
 import { type ButtonRows, parseButtons } from "../shared/buttons.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
-import { DELEGATE_MODES, type DelegateMode, loadConfig, resolveBot } from "../shared/config.js";
+import {
+  DELEGATE_MODES,
+  type DelegateMode,
+  loadConfig,
+  parseDuration,
+  resolveBot,
+} from "../shared/config.js";
 import {
   type LinkPreview,
   parseLinkPreview,
@@ -61,7 +73,13 @@ import {
 import { historyRange, parseTimePoint } from "../shared/history.js";
 import { pollSpecFromTool } from "../shared/polls.js";
 import { parseProjectFile } from "../shared/project.js";
-import { parseLogsQuery, type RequestBody } from "../shared/protocol.js";
+import {
+  type KeepUntil,
+  PINS_ACTIONS,
+  type PinsAction,
+  parseLogsQuery,
+  type RequestBody,
+} from "../shared/protocol.js";
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { RestartError, restartSidecar } from "../shared/restart.js";
 import { delegateSettings, listBots, resolveTarget, widgetSettings } from "../shared/sidecar.js";
@@ -87,6 +105,11 @@ const { values, positionals } = parseArgs({
     ids: { type: "string" },
     "after-instruction": { type: "boolean" },
     unread: { type: "boolean" },
+    kept: { type: "boolean" },
+    pinned: { type: "boolean" },
+    for: { type: "string" },
+    action: { type: "string" },
+    before: { type: "string" },
     "from-id": { type: "string" },
     "to-id": { type: "string" },
     since: { type: "string" },
@@ -111,6 +134,17 @@ const { values, positionals } = parseArgs({
     ephemeral: { type: "string" },
   },
 });
+
+/** `--for`: a duration such as 30d, 2w, 6m (months) or 1y; forever; or default. */
+function keepUntil(value: string | undefined): KeepUntil {
+  if (value === undefined) {
+    throw new Error("--for is required: a duration such as 30d, forever, or default");
+  }
+  if (value === "forever" || value === "default") {
+    return value;
+  }
+  return { ms: parseDuration(value, "--for") };
+}
 
 const print = (result: Record<string, unknown>): void => {
   process.stdout.write(`${JSON.stringify(result)}\n`);
@@ -247,6 +281,72 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(chatId !== undefined && { chatId }),
         ...(threadId !== undefined && { threadId }),
         ...(values.unread === true && { unread: true }),
+        ...(values.kept === true && { kept: true }),
+        ...(values.pinned === true && { pinned: true }),
+      };
+    }
+    case "keep": {
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      const ephemeralId = integer("ephemeral", values.ephemeral);
+      const rangeOptions = {
+        ids: values.ids,
+        last: values.last,
+        sinceId: values["since-id"],
+        fromId: values["from-id"],
+        toId: values["to-id"],
+        since: values.since,
+        until: values.until,
+      };
+      const given = Object.values(rangeOptions).some((value) => value !== undefined);
+      if (ephemeralId !== undefined && given) {
+        throw new Error("give --ephemeral or a range, not both");
+      }
+      if (ephemeralId === undefined && !given) {
+        throw new Error(
+          "say which messages: --ids, --last, --since-id, --from-id/--to-id, --since or --ephemeral",
+        );
+      }
+      return {
+        type: "keep",
+        sessionId,
+        // An ephemeral message is found by its id alone, anywhere in the chat.
+        range: ephemeralId !== undefined ? { kind: "ids" } : historyRange(rangeOptions),
+        ...(ephemeralId !== undefined && { ephemeralId }),
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+        until: keepUntil(values.for),
+      };
+    }
+    case "pins": {
+      const action = values.action ?? "list";
+      if (!(PINS_ACTIONS as readonly string[]).includes(action)) {
+        throw new Error(`--action must be one of ${PINS_ACTIONS.join(", ")}`);
+      }
+      const chatId = integer("chat", values.chat);
+      const limit = integer("limit", values.limit);
+      const messageIds =
+        values.ids === undefined || values.ids === ""
+          ? undefined
+          : values.ids.split(",").map((part) => {
+              const id = integer("ids", part.trim());
+              if (id === undefined || id <= 0) {
+                throw new Error("--ids must be message ids separated by commas");
+              }
+              return id;
+            });
+      const before =
+        values.before === undefined
+          ? undefined
+          : parseTimePoint(values.before, Date.now(), "before");
+      return {
+        type: "pins",
+        sessionId,
+        action: action as PinsAction,
+        ...(chatId !== undefined && { chatId }),
+        ...(messageIds !== undefined && { messageIds }),
+        ...(before !== undefined && { before }),
+        ...(limit !== undefined && { limit }),
       };
     }
     case "download": {
@@ -499,7 +599,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, health, metrics, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, health, metrics, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`,
       );
   }
 }

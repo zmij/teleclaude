@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
 import { parse } from "yaml";
+import { isReactionEmoji } from "./reactions.js";
 import { parseWidgetsConfig, WidgetError, type WidgetsConfig } from "./widgets.js";
 
 /**
@@ -174,6 +175,59 @@ export interface BotConfig {
   telemetry: TelemetryConfig;
   /** Defaults for handling widget requests (who answers them). */
   widgets?: WidgetsConfig;
+  /** How long pinned messages are kept in the store (ms); undefined = forever. */
+  pinnedRetentionMs?: number;
+  /** Whose pins mark messages as pinned: the owner, people with access, or anyone. */
+  pinsFrom: PinsFrom;
+  /** A reaction emoji that marks a message to keep forever (opt-in; owner and allowed users only). */
+  keepReaction?: string;
+}
+
+/** Whose pins count (`pins-from`). */
+export type PinsFrom = "owner" | "allowed" | "anyone";
+export const PINS_FROM: readonly PinsFrom[] = ["owner", "allowed", "anyone"];
+
+/** `pinned-retention`: a duration, or `forever` (the default). */
+function parsePinnedRetention(value: unknown, where: string): number | undefined {
+  if (value === undefined || value === "forever") {
+    return undefined;
+  }
+  return parseDuration(value, where);
+}
+
+function parsePinsFrom(value: unknown, where: string): PinsFrom {
+  if (value === undefined) {
+    return "allowed";
+  }
+  if (typeof value !== "string" || !(PINS_FROM as readonly string[]).includes(value)) {
+    throw new ConfigError(`${where} must be one of ${PINS_FROM.join(", ")}`);
+  }
+  return value as PinsFrom;
+}
+
+/** The keep reaction when `keep-reaction: true`: Telegram has no 📌 among its reactions. */
+export const DEFAULT_KEEP_REACTION = "✍";
+
+/**
+ * `keep-reaction`: one of Telegram's reaction emoji or `custom:<id>`; true for
+ * the default (✍); false/off (the default) for none.
+ */
+function parseKeepReaction(value: unknown, where: string): string | undefined {
+  if (value === undefined || value === false || value === "off") {
+    return undefined;
+  }
+  if (value === true) {
+    return DEFAULT_KEEP_REACTION;
+  }
+  // Telegram sends its emoji without the emoji variation selector.
+  const emoji = typeof value === "string" ? value.trim().replaceAll("\uFE0F", "") : "";
+  if (!isReactionEmoji(emoji) && !/^custom:\d+$/.test(emoji)) {
+    throw new ConfigError(
+      `${where} must be one of Telegram's reaction emoji (such as "${DEFAULT_KEEP_REACTION}"; ` +
+        "📌 is not one), custom:<id> for a custom emoji, true or off",
+    );
+  }
+  return emoji;
 }
 
 /** The `widgets:` section, with config errors reported as such. */
@@ -535,6 +589,9 @@ export function parseConfig(text: string, source = "config"): Config {
           "confirm",
           "widgets",
           "telemetry",
+          "pinned-retention",
+          "pins-from",
+          "keep-reaction",
         ],
         where,
       );
@@ -556,6 +613,11 @@ export function parseConfig(text: string, source = "config"): Config {
           : parseDuration(bot.retention, `${where}: retention`);
       const delegate =
         bot.delegate === undefined ? undefined : parseDelegate(bot.delegate, `${where}.delegate`);
+      const pinnedRetentionMs = parsePinnedRetention(
+        bot["pinned-retention"],
+        `${where}: pinned-retention`,
+      );
+      const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
       const commands = parseCommands(bot.commands, `${where}.commands`);
       // A bot's own transcribe section replaces the top-level one; `false` turns it off.
       const transcribe =
@@ -593,6 +655,9 @@ export function parseConfig(text: string, source = "config"): Config {
           bot.telemetry === undefined
             ? defaultTelemetry
             : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
+        ...(pinnedRetentionMs !== undefined && { pinnedRetentionMs }),
+        pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
+        ...(keepReaction !== undefined && { keepReaction }),
       });
     }
   }
