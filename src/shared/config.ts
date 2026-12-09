@@ -123,6 +123,8 @@ export interface BotConfig {
   transcribe?: TranscribeConfig;
   /** Which admin actions a session asks for wait for the owner's confirmation in Telegram. */
   confirm: ConfirmPolicy;
+  /** Where and how much the sidecar logs (OpenTelemetry files; never delivered anywhere). */
+  telemetry: TelemetryConfig;
   /** Defaults for handling widget requests (who answers them). */
   widgets?: WidgetsConfig;
 }
@@ -147,6 +149,89 @@ function parseWidgets(value: unknown, where: string): WidgetsConfig {
 export type ConfirmPolicy = "destructive" | "always" | "never";
 
 export const CONFIRM_POLICIES: readonly ConfirmPolicy[] = ["destructive", "always", "never"];
+
+/** The `telemetry:` section: where the sidecar writes its OpenTelemetry logs. */
+export interface TelemetryConfig {
+  /** The folder for the OTLP/JSON files; unset: the platform's state folder. */
+  dir?: string;
+  /** How much detail: debug logs more events, never more content. */
+  logLevel: "debug" | "info" | "warn" | "error";
+  /** Log people's display names (first and last name); usernames and group names are always logged. */
+  includeNames: boolean;
+  /** Rotate the log file past this many bytes. */
+  logMaxBytes: number;
+  /** How many rotated files to keep besides the current one. */
+  logFiles: number;
+}
+
+export const DEFAULT_TELEMETRY: TelemetryConfig = {
+  logLevel: "info",
+  includeNames: false,
+  logMaxBytes: 5 * 1024 * 1024,
+  logFiles: 3,
+};
+
+const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
+
+/** Sizes such as 5MiB, 512KiB, 1048576 (bytes). */
+function parseSize(value: unknown, where: string): number {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 64 * 1024) {
+    return value;
+  }
+  const match =
+    typeof value === "string" ? /^\s*(\d+)\s*(KiB|MiB|GiB|K|M|G)?\s*$/i.exec(value) : null;
+  if (match !== null) {
+    const unit = (match[2] ?? "").toLowerCase().charAt(0);
+    const factor = unit === "k" ? 1024 : unit === "m" ? 1024 ** 2 : unit === "g" ? 1024 ** 3 : 1;
+    const bytes = Number(match[1]) * factor;
+    if (bytes >= 64 * 1024) {
+      return bytes;
+    }
+  }
+  throw new ConfigError(`${where} must be a size of at least 64KiB, such as 5MiB`);
+}
+
+function parseTelemetry(value: unknown, base: TelemetryConfig, where: string): TelemetryConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["dir", "log-level", "include-names", "log-max-size", "log-files"], where);
+  const out: TelemetryConfig = { ...base };
+  if (map.dir !== undefined) {
+    if (typeof map.dir !== "string" || map.dir.trim() === "") {
+      throw new ConfigError(`${where}.dir must be a folder path`);
+    }
+    const dir = expandHome(map.dir.trim());
+    if (!path.isAbsolute(dir)) {
+      throw new ConfigError(`${where}.dir must be absolute (or start with ~/)`);
+    }
+    out.dir = dir;
+  }
+  if (map["log-level"] !== undefined) {
+    if (
+      typeof map["log-level"] !== "string" ||
+      !(LOG_LEVELS as readonly string[]).includes(map["log-level"])
+    ) {
+      throw new ConfigError(`${where}.log-level must be one of ${LOG_LEVELS.join(", ")}`);
+    }
+    out.logLevel = map["log-level"] as TelemetryConfig["logLevel"];
+  }
+  if (map["include-names"] !== undefined) {
+    if (typeof map["include-names"] !== "boolean") {
+      throw new ConfigError(`${where}.include-names must be true or false`);
+    }
+    out.includeNames = map["include-names"];
+  }
+  if (map["log-max-size"] !== undefined) {
+    out.logMaxBytes = parseSize(map["log-max-size"], `${where}.log-max-size`);
+  }
+  if (map["log-files"] !== undefined) {
+    const files = map["log-files"];
+    if (typeof files !== "number" || !Number.isSafeInteger(files) || files < 0 || files > 20) {
+      throw new ConfigError(`${where}.log-files must be a whole number from 0 to 20`);
+    }
+    out.logFiles = files;
+  }
+  return out;
+}
 
 function parseConfirm(value: unknown, where: string): ConfirmPolicy {
   if (typeof value !== "string" || !(CONFIRM_POLICIES as readonly string[]).includes(value)) {
@@ -293,9 +378,22 @@ export function parseConfig(text: string, source = "config"): Config {
   const root = expectMap(raw, source);
   rejectUnknownKeys(
     root,
-    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe", "confirm"],
+    [
+      "telegram",
+      "default-bot",
+      "projects",
+      "retention",
+      "stale-after",
+      "transcribe",
+      "confirm",
+      "telemetry",
+    ],
     source,
   );
+  const defaultTelemetry =
+    root.telemetry === undefined
+      ? DEFAULT_TELEMETRY
+      : parseTelemetry(root.telemetry, DEFAULT_TELEMETRY, `${source}: telemetry`);
   const defaultConfirm =
     root.confirm === undefined ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs =
@@ -331,6 +429,7 @@ export function parseConfig(text: string, source = "config"): Config {
         "transcribe",
         "confirm",
         "widgets",
+        "telemetry",
       ],
       where,
     );
@@ -371,6 +470,11 @@ export function parseConfig(text: string, source = "config"): Config {
       confirm:
         bot.confirm === undefined ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
       ...(bot.widgets !== undefined && { widgets: parseWidgets(bot.widgets, `${where}.widgets`) }),
+      // A bot's own telemetry keys override the top-level ones, key by key.
+      telemetry:
+        bot.telemetry === undefined
+          ? defaultTelemetry
+          : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
     });
   }
   if (bots.size === 0) {

@@ -372,4 +372,26 @@ describe("ctl command line", () => {
       message: expect.stringMatching(/--ids/),
     });
   });
+
+  it("reads a logs query from stdin, with spans for since and until", () => {
+    expect(
+      run(["logs", "--session=s"], '{"since":"2h","level":"warn","mode":"summary"}').out,
+    ).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["logs", "--session=s"], "").out).toMatchObject({ ok: false, error: "not-running" });
+    expect(run(["logs", "--session=s"], "not json").out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/must be JSON/),
+    });
+    expect(run(["logs", "--session=s"], '{"since":"yesterday"}').out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/since must be a span/),
+    });
+    expect(run(["logs", "--session=s"], '{"level":"loud"}').out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/level must be one of/),
+    });
+  });
 });

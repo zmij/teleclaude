@@ -547,3 +547,51 @@ describe("formatting and own-message requests", () => {
     ).toThrow(/reply are for callback buttons/);
   });
 });
+
+describe("logs requests", () => {
+  it("accepts a bounded query", () => {
+    expect(
+      parseRequest({
+        id: 1,
+        type: "logs",
+        sessionId: "s",
+        query: {
+          since: 1000,
+          level: "warn",
+          events: ["polling."],
+          ids: { chatId: -100 },
+          fields: ["event"],
+          mode: "summary",
+        },
+      }),
+    ).toEqual({
+      id: 1,
+      type: "logs",
+      sessionId: "s",
+      query: {
+        since: 1000,
+        level: "warn",
+        events: ["polling."],
+        ids: { chatId: -100 },
+        fields: ["event"],
+        mode: "summary",
+      },
+    });
+    expect(parseRequest({ id: 2, type: "logs", sessionId: "s" })).toEqual({
+      id: 2,
+      type: "logs",
+      sessionId: "s",
+      query: {},
+    });
+  });
+
+  it.each([
+    [{ level: "verbose" }, /level/],
+    [{ mode: "everything" }, /mode/],
+    [{ events: "polling" }, /events/],
+    [{ limit: 0 }, /limit/],
+    [{ order: "random" }, /order/],
+  ])("refuses %j", (query, message) => {
+    expect(() => parseRequest({ id: 1, type: "logs", sessionId: "s", query })).toThrow(message);
+  });
+});

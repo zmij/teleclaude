@@ -4,9 +4,16 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SidecarConnection } from "../src/shared/client.js";
-import { type BotConfig, Secret, type TranscribeConfig } from "../src/shared/config.js";
+import {
+  type BotConfig,
+  DEFAULT_TELEMETRY,
+  Secret,
+  type TranscribeConfig,
+} from "../src/shared/config.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import type { CustomEmojiInfo } from "../src/shared/reactions.js";
+import { logFilePath, otlpFileSink, RotatingFile } from "../src/shared/telemetry/files.js";
+import { Logger } from "../src/shared/telemetry/logger.js";
 import { type Sidecar, STALE_SETTLE_MS, staleNotice, startSidecar } from "../src/sidecar/app.js";
 import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
 import { NO_SESSION_REPLY } from "../src/sidecar/server.js";
@@ -391,6 +398,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     retentionMs: 7 * 24 * 60 * 60 * 1000,
     // Test messages carry a fixed 2023 date: off, except in the backlog tests.
     staleAfterMs: 0,
+    telemetry: DEFAULT_TELEMETRY,
     confirm: "destructive",
     commands: new Map([
       [
@@ -702,6 +710,63 @@ describe("sidecar with Telegram, store and sessions", () => {
       await expect(
         request({ type: "transcribe", sessionId: "a", messageId: note.message_id }),
       ).rejects.toThrow(/not set up/);
+    });
+  });
+
+  describe("the sidecar's own logs", () => {
+    let otelDir: string;
+
+    beforeEach(async () => {
+      otelDir = path.join(dir, "otel");
+      const logger = new Logger({
+        level: "debug",
+        sinks: [
+          otlpFileSink(
+            new RotatingFile({ file: logFilePath(otelDir, bot.name), maxBytes: 1 << 20, keep: 3 }),
+            { "service.name": "teleclaude-sidecar" },
+            { name: "teleclaude.sidecar" },
+          ),
+        ],
+      }).child("app");
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, telemetry: { ...DEFAULT_TELEMETRY, dir: otelDir } },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        logger,
+      });
+    });
+
+    it("lets the attached session read structured events, never message text", async () => {
+      await attachedSession("a");
+      await telegram.receive(dm(STRANGER, "secret stranger text"));
+      const summary = await request({ type: "logs", sessionId: "a", query: { mode: "summary" } });
+      expect(summary.logs).toMatchObject({ kind: "summary" });
+      const refused = await request({
+        type: "logs",
+        sessionId: "a",
+        query: { events: ["message.refused"], fields: ["event", "user_id", "body"] },
+      });
+      expect(refused.logs).toMatchObject({
+        kind: "records",
+        total: 1,
+        records: [
+          { event: "message.refused", user_id: STRANGER, body: "refused a private message" },
+        ],
+      });
+      const raw = await readFile(logFilePath(otelDir, bot.name), "utf8");
+      expect(raw).not.toContain("secret stranger text");
+    });
+
+    it("serves the logs only to the attached session", async () => {
+      await attachedSession("a");
+      await expect(request({ type: "logs", sessionId: "b", query: {} })).rejects.toThrow(
+        /only the attached session/,
+      );
     });
   });
 

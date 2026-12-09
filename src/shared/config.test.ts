@@ -553,3 +553,42 @@ ${bot}`);
     );
   });
 });
+
+describe("telemetry", () => {
+  const bot = (extra = "", top = "") =>
+    `${top}telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n${extra}`;
+
+  it("defaults to info, no personal names, 5 MiB × 3, the platform folder", () => {
+    expect(parseConfig(bot()).bots.get("a")?.telemetry).toEqual({
+      logLevel: "info",
+      includeNames: false,
+      logMaxBytes: 5 * 1024 * 1024,
+      logFiles: 3,
+    });
+  });
+
+  it("takes top-level settings and per-bot overrides key by key", () => {
+    const config = parseConfig(
+      bot(
+        "    telemetry:\n      log-level: debug\n",
+        "telemetry:\n  dir: ~/otel\n  include-names: true\n  log-max-size: 1MiB\n  log-files: 5\n",
+      ),
+    );
+    expect(config.bots.get("a")?.telemetry).toEqual({
+      dir: path.join(homedir(), "otel"),
+      logLevel: "debug",
+      includeNames: true,
+      logMaxBytes: 1024 * 1024,
+      logFiles: 5,
+    });
+  });
+
+  it("refuses bad values and unknown keys", () => {
+    expect(() => parseConfig(bot("", "telemetry:\n  log-level: verbose\n"))).toThrow(/log-level/);
+    expect(() => parseConfig(bot("", "telemetry:\n  log-max-size: 10\n"))).toThrow(
+      /at least 64KiB/,
+    );
+    expect(() => parseConfig(bot("", "telemetry:\n  dir: relative/path\n"))).toThrow(/absolute/);
+    expect(() => parseConfig(bot("", "telemetry:\n  metrics: true\n"))).toThrow(ConfigError);
+  });
+});

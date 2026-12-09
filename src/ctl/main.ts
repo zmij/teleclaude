@@ -32,6 +32,7 @@
 //   node ctl.mjs poll-close|poll-results --session <id> [--bot <name>] --poll <id>
 //   node ctl.mjs polls --session <id> [--bot <name>] [--open]
 //   node ctl.mjs contacts --session <id> [--bot <name>] [--kind users|groups|all] [--limit N]
+//   node ctl.mjs logs --session <id> [--bot <name>]  < query JSON ({"since":"1h","level":"warn","mode":"summary"}; see src/shared/telemetry/query.ts)
 //   node ctl.mjs topics --session <id> [--bot <name>] [--chat <id>]   (topics the bot has seen, with links)
 //   node ctl.mjs download --session <id> [--bot <name>] [--chat <id>] --message <id> --dir <absolute dir>
 //   node ctl.mjs transcribe --session <id> [--bot <name>] [--chat <id>] --message <id> [--retry]
@@ -55,10 +56,10 @@ import {
   TEXT_FORMATS,
   type TextFormat,
 } from "../shared/format.js";
-import { historyRange } from "../shared/history.js";
+import { historyRange, parseTimePoint } from "../shared/history.js";
 import { pollSpecFromTool } from "../shared/polls.js";
 import { parseProjectFile } from "../shared/project.js";
-import type { RequestBody } from "../shared/protocol.js";
+import { parseLogsQuery, type RequestBody } from "../shared/protocol.js";
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { RestartError, restartSidecar } from "../shared/restart.js";
 import { delegateSettings, listBots, resolveTarget, widgetSettings } from "../shared/sidecar.js";
@@ -323,6 +324,25 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       const limit = integer("limit", values.limit);
       return { type: "contacts", sessionId, kind, limit: limit ?? 50 };
     }
+    case "logs": {
+      // The query as JSON on stdin; since/until may be spans back (30m, 2h, 1d) or ISO times.
+      const text = (await readStdin()).trim();
+      let raw: Record<string, unknown> = {};
+      if (text !== "") {
+        try {
+          raw = JSON.parse(text) as Record<string, unknown>;
+        } catch {
+          throw new Error("the logs query on stdin must be JSON");
+        }
+      }
+      const now = Date.now();
+      for (const key of ["since", "until"] as const) {
+        if (typeof raw[key] === "string") {
+          raw[key] = parseTimePoint(raw[key] as string, now, key);
+        }
+      }
+      return { type: "logs", sessionId, query: parseLogsQuery(raw) };
+    }
     case "topics": {
       const chatId = integer("chat", values.chat);
       return { type: "topics", sessionId, ...(chatId !== undefined && { chatId }) };
@@ -469,7 +489,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, logs, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`,
       );
   }
 }

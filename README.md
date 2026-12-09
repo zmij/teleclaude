@@ -71,6 +71,7 @@ In Claude Code:
 | `/teleclaude delegate [bot] [mode]`                          | Let triage or an agent handle routine messages                 |
 | `/teleclaude undelegate [bot]`                               | Take the bot's messages back                                   |
 | `/teleclaude info [bot]`                                     | The bot's settings, polling, retention and the groups it knows |
+| `/teleclaude logs [bot]`                                     | The sidecar log of the last hour, and its latest warnings      |
 | `/teleclaude group <id or title> [bot]`                      | The bot's role and admin rights in a group, and its settings   |
 | `/teleclaude transcription status\|install\|uninstall [bot]` | The voice transcription setup                                  |
 | `/teleclaude bots`                                           | List the configured bots (names only) and the default          |
@@ -108,6 +109,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
   answers; a status dashboard example.
 - [Transcribing voice notes](docs/transcription.md) (opt-in).
 - [Running Claude Code as a service](docs/running-as-a-service.md).
+- [Observability](docs/observability.md): the sidecar's OpenTelemetry log files, what they may
+  contain, collecting them, and the `logs` tool for sessions.
 - [Troubleshooting](docs/troubleshooting.md).
 
 ## Configuration reference
@@ -158,6 +161,13 @@ transcribe: # optional: voice transcription (opt-in), see docs/transcription.md
   video-notes: false # default false
   max-duration: 10m # default 10m
   timeout: 5m # default 5m
+
+telemetry: # optional: the sidecar's OpenTelemetry log files (never sent anywhere), see docs/observability.md
+  dir: ~/.local/state/teleclaude/otel # default (macOS: ~/Library/Logs/teleclaude/otel)
+  log-level: info # debug | info | warn | error (or TELECLAUDE_LOG_LEVEL); detail, not content
+  include-names: false # log people's display names (usernames and group names are always logged)
+  log-max-size: 5MiB # rotate past this size
+  log-files: 3 # rotated files kept besides the current one
 ```
 
 - **Which bot a session uses:** the `TELECLAUDE_BOT` environment variable, then the most specific

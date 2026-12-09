@@ -34,6 +34,7 @@ import {
   type TranscribeResult,
 } from "../shared/protocol.js";
 import { customReaction } from "../shared/reactions.js";
+import type { LogsQuery, LogsResult } from "../shared/telemetry/query.js";
 import type { WidgetAction, WidgetOutcome } from "../shared/widgets.js";
 import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
 
@@ -173,6 +174,8 @@ export interface SidecarServerOptions {
   historyCount?: (query: HistoryLookup) => { total: number; unread: number };
   /** Answers contacts requests from the message store. */
   contacts?: (kind: ContactsKind, limit: number) => ContactsResult;
+  /** Reads the sidecar's own logs for the attached session. */
+  logs?: (query: LogsQuery) => Promise<LogsResult>;
   /** The topics the bot has seen in a chat, with links. */
   topics?: (chatId: number) => TopicsResult;
   /** The bot's reactions, and which messages' reactions the session hears about. */
@@ -654,6 +657,33 @@ export class SidecarServer {
           });
         } catch (error) {
           this.#respond(connection, id, "contacts-failed", error as Error);
+        }
+        return;
+      }
+      case "logs": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the attached session can read the logs",
+          );
+          return;
+        }
+        const logs = this.#options.logs;
+        if (logs === undefined) {
+          this.#respond(connection, id, "logs-failed", "this sidecar keeps no log file");
+          return;
+        }
+        try {
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            logs: await logs(request.query),
+          });
+        } catch (error) {
+          this.#respond(connection, id, "logs-failed", error as Error);
         }
         return;
       }
