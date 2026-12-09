@@ -7956,7 +7956,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.sent !== void 0 && { sent: message.sent },
         ...message.poll !== void 0 && { poll: message.poll },
         ...message.polls !== void 0 && { polls: message.polls },
-        ...message.contacts !== void 0 && { contacts: message.contacts }
+        ...message.contacts !== void 0 && { contacts: message.contacts },
+        ...message.topics !== void 0 && { topics: message.topics }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

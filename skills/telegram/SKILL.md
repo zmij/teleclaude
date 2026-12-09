@@ -125,6 +125,9 @@ Telegram reports reactions only when the bot is an administrator.
 
 - `contacts`: users the bot knows (ids, access, activity) and its groups; use it to find a
   `chat_id`.
+- `topics`: the forum topics the bot has seen in a group (or private-chat topics), with names,
+  thread ids, open or closed, and links; use a thread id as `thread_id` to send, read history or
+  run a poll in that topic. Messages say which topic they are in (`in "Name" (topic 42)`).
 - `info`: the bot's settings, or with `chat_id` its role and rights in a group.
 
 ## Delegating routine messages

@@ -23294,6 +23294,10 @@ function parseRequest(value) {
         ...record.unread === true && { unread: true }
       };
     }
+    case "topics": {
+      const chatId = optionalInteger(record, "chatId");
+      return { id, type, sessionId, ...chatId !== void 0 && { chatId } };
+    }
     case "contacts": {
       const kind = record.kind ?? "all";
       if (kind !== "users" && kind !== "groups" && kind !== "all") {
@@ -23843,7 +23847,7 @@ function formatBotInfo(info2) {
     `@${info2.bot.username} (${info2.bot.id})`,
     `\u2022 Polling: ${info2.polling ? "on" : "stopped"}; session: ${info2.attachedLabel ?? "none connected"}${info2.delegation ? ` (delegating: ${info2.delegation.mode}${info2.delegation.model ? `, ${info2.delegation.model}` : ""})` : ""}`,
     `\u2022 Privacy mode: ${privacy}`,
-    `\u2022 Can be added to groups: ${yes(info2.bot.canJoinGroups)}; threads in private chats: ${yes(info2.bot.topicsEnabled)}; manages bots: ${yes(info2.bot.canManageBots)}`,
+    `\u2022 Can be added to groups: ${yes(info2.bot.canJoinGroups)}; topics in private chats: ${yes(info2.bot.topicsEnabled)}${info2.bot.topicsEnabled ? ` (users may create them: ${yes(info2.bot.usersCreateTopics === true)}; sidebar: ${yes(info2.bot.topicSidebar === true)})` : ""}; manages bots: ${yes(info2.bot.canManageBots)}`,
     `\u2022 Messages kept for ${formatDuration(info2.retentionMs)}; access granted: ${info2.grants.dm} DM, ${info2.grants.group} group`,
     ...info2.transcription !== void 0 && info2.transcription !== "not-configured" ? [`\u2022 Voice transcription: ${info2.transcription}`] : []
   ];
@@ -24228,13 +24232,15 @@ var PollManager = class {
     this.#deps.store.recordVote(poll.id, voter, allowed, answer.option_ids, this.#now());
     const voters = this.#deps.store.currentVoters(poll.id);
     if (poll.notifyVotes) {
+      const topic = poll.threadId === void 0 ? void 0 : this.#deps.topicName?.(poll.chatId, poll.threadId);
       this.#deps.notify({
         type: "poll-vote",
         poll: {
           id: poll.id,
           question: poll.question,
           chatId: poll.chatId,
-          ...poll.threadId !== void 0 && { threadId: poll.threadId }
+          ...poll.threadId !== void 0 && { threadId: poll.threadId },
+          ...topic !== void 0 && { topic }
         },
         voter: access === void 0 ? voter : { ...voter, access },
         allowed,
@@ -24902,6 +24908,38 @@ var SidecarServer = class {
         }
         return;
       }
+      case "topics": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the attached session can list topics"
+          );
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "topics cover only the owner's chat and chats where an allowed user addressed the bot"
+          );
+          return;
+        }
+        const topics = this.#options.topics;
+        if (topics === void 0) {
+          this.#respond(connection, id, "history-failed", "this sidecar keeps no topics");
+          return;
+        }
+        try {
+          this.#write(connection, { type: "response", id, ok: true, topics: topics(chatId) });
+        } catch (error) {
+          this.#respond(connection, id, "history-failed", error);
+        }
+        return;
+      }
       case "contacts": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(
@@ -25352,6 +25390,8 @@ var Telegram = class {
       canJoinGroups: me.can_join_groups === true,
       canReadAllGroupMessages: me.can_read_all_group_messages === true,
       topicsEnabled: me.has_topics_enabled === true,
+      usersCreateTopics: me.allows_users_to_create_topics === true,
+      topicSidebar: me.has_topic_sidebar === true,
       canManageBots: me.can_manage_bots === true
     };
   }
@@ -26189,6 +26229,13 @@ function staleNotice(count) {
   return `I was offline; ${count} earlier message${count === 1 ? " is" : "s are"} kept for the session, but not acted on automatically.`;
 }
 var PHOTO_CAPTION_CHARS = 1024;
+function topicLink(chatId, threadId, botUsername) {
+  if (chatId > 0) {
+    return `https://t.me/${botUsername}/${threadId}`;
+  }
+  const id = String(-chatId);
+  return id.startsWith("100") && id.length > 3 ? `https://t.me/c/${id.slice(3)}/${threadId}` : void 0;
+}
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
   const { bot, telegram, store, log: log2 } = deps;
@@ -26551,13 +26598,15 @@ async function startSidecar(deps) {
     }
     const times = forwards.map((message) => message.date * 1e3);
     const { chat } = last;
+    const backlogTopic = store.topicName(chat.id, threadId);
     server.notifyAttached({
       type: "backlog",
       chat: {
         id: chat.id,
         type: chat.type === "channel" ? "supergroup" : chat.type,
         ...chat.title !== void 0 && { title: chat.title },
-        ...threadId !== void 0 && { threadId }
+        ...threadId !== void 0 && { threadId },
+        ...backlogTopic !== void 0 && { topic: backlogTopic }
       },
       count: forwards.length,
       oldest: Math.min(...times),
@@ -26611,13 +26660,15 @@ async function startSidecar(deps) {
     const replyToOption = replyTo !== void 0 && message.reply_to_poll_option_id !== void 0 ? store.optionReply(chat.id, replyTo, message.reply_to_poll_option_id) : void 0;
     const received = mediaOf(message);
     const media = received === void 0 || ephemeral !== void 0 ? received : await autoTranscribe(chat.id, message.message_id, threadId, received);
+    const topic = store.topicName(chat.id, threadId);
     const delivered = await server.deliverMessage({
       text: decision.text,
       chat: {
         id: chat.id,
         type: chat.type,
         ...chat.title !== void 0 && { title: chat.title },
-        ...threadId !== void 0 && { threadId }
+        ...threadId !== void 0 && { threadId },
+        ...topic !== void 0 && { topic }
       },
       from: {
         id: from?.id ?? 0,
@@ -26671,9 +26722,13 @@ async function startSidecar(deps) {
     });
     if (store.reactionsSubscribed(update.chatId, update.messageId)) {
       await Promise.race([lookup, sleep(CUSTOM_EMOJI_WAIT_MS)]);
+      const reactedThread = store.threadOf(update.chatId, update.messageId);
+      const reactedTopic = store.topicName(update.chatId, reactedThread);
       server.notifyAttached({
         type: "reaction",
         chatId: update.chatId,
+        ...reactedThread !== void 0 && { threadId: reactedThread },
+        ...reactedTopic !== void 0 && { topic: reactedTopic },
         messageId: update.messageId,
         onBotMessage: store.sentByBot(update.chatId, update.messageId),
         ...update.user !== void 0 && {
@@ -26737,6 +26792,7 @@ async function startSidecar(deps) {
   };
   const polls = new PollManager({
     optionReplies: (chatId, messageId) => store.optionReplies(chatId, messageId),
+    topicName: (chatId, threadId) => store.topicName(chatId, threadId),
     telegram: {
       // A poll is the session asking in the chat: recorded, and an answer there.
       sendPoll: async (args) => {
@@ -26868,6 +26924,13 @@ async function startSidecar(deps) {
       results: (id) => polls.results(id),
       list: (openOnly) => polls.list(openOnly)
     },
+    topics: (chatId) => ({
+      chatId,
+      topics: store.topics(chatId).map((topic) => {
+        const link = topicLink(chatId, topic.threadId, identity.username);
+        return link === void 0 ? topic : { ...topic, link };
+      })
+    }),
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
     history: readHistory,
     historyCount: (query) => store.historyCount(query),
@@ -27142,7 +27205,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path7.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 10;
+var SCHEMA_VERSION = 11;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
   -- arrive as one message each). Never downloaded unless a session asks.
@@ -27160,6 +27223,22 @@ var MEDIA_SCHEMA = `
     emoji          TEXT
   );
 `;
+var TOPICS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS topics (
+    chat_id              INTEGER NOT NULL,
+    thread_id            INTEGER NOT NULL,
+    name                 TEXT,
+    icon_color           INTEGER,
+    icon_custom_emoji_id TEXT,
+    closed               INTEGER NOT NULL DEFAULT 0,
+    hidden               INTEGER NOT NULL DEFAULT 0,
+    created_at           INTEGER,
+    updated_at           INTEGER NOT NULL,
+    last_activity        INTEGER,
+    PRIMARY KEY (chat_id, thread_id)
+  );
+`;
+var GENERAL_TOPIC = 1;
 var CUSTOM_EMOJI_SCHEMA = `
   CREATE TABLE IF NOT EXISTS custom_emoji (
     id           TEXT    PRIMARY KEY,
@@ -27373,6 +27452,14 @@ var MessageStore = class _MessageStore {
         ALTER TABLE messages ADD COLUMN receiver_id INTEGER;
       `);
     }
+    db.exec(TOPICS_SCHEMA);
+    if (version > 0 && version < 11) {
+      db.exec(`
+        INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at, last_activity)
+        SELECT chat_id, thread_id, max(received_at), max(sent_at) FROM messages
+        WHERE thread_id IS NOT NULL GROUP BY chat_id, thread_id;
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -27401,6 +27488,7 @@ var MessageStore = class _MessageStore {
       isEphemeral(message) ? message.receiver_user?.id ?? null : null
     );
     const row = Number(result.lastInsertRowid);
+    this.#noteTopic(message, receivedAt);
     const media = mediaOf(message);
     if (media !== void 0) {
       this.#insertMedia.run(
@@ -27418,6 +27506,85 @@ var MessageStore = class _MessageStore {
       );
     }
     return row;
+  }
+  /**
+   * Keeps the topics table up to date from a received message: its thread's
+   * activity, and names, icons and open/closed state from topic service
+   * messages (whose thread id is the topic's).
+   */
+  #noteTopic(message, at) {
+    const chatId = message.chat.id;
+    const general = message.general_forum_topic_hidden !== void 0 ? 1 : message.general_forum_topic_unhidden !== void 0 ? 0 : void 0;
+    if (general !== void 0) {
+      this.#upsertTopic(chatId, GENERAL_TOPIC, at, { name: "General", hidden: general });
+    }
+    const thread = message.is_topic_message ? message.message_thread_id : void 0;
+    if (thread === void 0) {
+      return;
+    }
+    const created = message.forum_topic_created;
+    const edited = message.forum_topic_edited;
+    const icon = (service) => service?.icon_custom_emoji_id === void 0 ? void 0 : service.icon_custom_emoji_id === "" ? null : service.icon_custom_emoji_id;
+    this.#upsertTopic(chatId, thread, at, {
+      activity: message.date * 1e3,
+      ...created !== void 0 && {
+        name: created.name,
+        createdAt: message.date * 1e3,
+        ...created.icon_color !== void 0 && { iconColor: created.icon_color },
+        ...icon(created) !== void 0 && { iconEmoji: icon(created) }
+      },
+      ...edited?.name !== void 0 && edited.name !== "" && { name: edited.name },
+      ...icon(edited) !== void 0 && { iconEmoji: icon(edited) },
+      ...message.forum_topic_closed !== void 0 && { closed: 1 },
+      ...message.forum_topic_reopened !== void 0 && { closed: 0 }
+    });
+  }
+  #upsertTopic(chatId, threadId, at, change) {
+    this.#db.prepare("INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at) VALUES (?, ?, ?)").run(chatId, threadId, at);
+    const sets = ["updated_at = ?"];
+    const values2 = [at];
+    const set = (column, value) => {
+      if (value !== void 0) {
+        sets.push(`${column} = ?`);
+        values2.push(value);
+      }
+    };
+    set("name", change.name);
+    set("icon_color", change.iconColor);
+    set("icon_custom_emoji_id", change.iconEmoji);
+    set("closed", change.closed);
+    set("hidden", change.hidden);
+    set("created_at", change.createdAt);
+    if (change.activity !== void 0) {
+      sets.push("last_activity = max(coalesce(last_activity, 0), ?)");
+      values2.push(change.activity);
+    }
+    this.#db.prepare(`UPDATE topics SET ${sets.join(", ")} WHERE chat_id = ? AND thread_id = ?`).run(...values2, chatId, threadId);
+  }
+  /** A topic's name, when the bot has seen it named. */
+  topicName(chatId, threadId) {
+    if (threadId === void 0) {
+      return void 0;
+    }
+    const row = this.#db.prepare("SELECT name FROM topics WHERE chat_id = ? AND thread_id = ?").get(chatId, threadId);
+    return row?.name ?? void 0;
+  }
+  /** The topics the bot has seen in a chat, most recently active first. */
+  topics(chatId) {
+    const rows = this.#db.prepare(
+      `SELECT thread_id, name, icon_color, icon_custom_emoji_id, closed, hidden, last_activity
+         FROM topics WHERE chat_id = ?
+         ORDER BY coalesce(last_activity, updated_at) DESC, thread_id`
+    ).all(chatId);
+    return rows.map((row) => ({
+      threadId: row.thread_id,
+      ...row.name !== null && { name: row.name },
+      closed: row.closed === 1,
+      ...row.thread_id === GENERAL_TOPIC && row.hidden === 1 && { hidden: true },
+      ...row.icon_color !== null && { iconColor: row.icon_color },
+      ...row.icon_custom_emoji_id !== null && { iconCustomEmojiId: row.icon_custom_emoji_id },
+      ...row.last_activity !== null && { lastActivity: row.last_activity }
+    }));
   }
   /** The media of a stored message (latest copy, by Telegram message id in a chat). */
   mediaFor(chatId, messageId) {
@@ -27676,7 +27843,10 @@ var MessageStore = class _MessageStore {
          WHERE ${where} ORDER BY id DESC LIMIT ?`
     ).all(...params, limit + 1);
     const truncated = rows.length > limit;
-    const messages = rows.slice(0, limit).reverse().map(toHistoryMessage).sort((a, b) => a.at - b.at);
+    const messages = rows.slice(0, limit).reverse().map(toHistoryMessage).sort((a, b) => a.at - b.at).map((message) => {
+      const topic = this.topicName(query.chatId, message.threadId);
+      return topic === void 0 ? message : { ...message, topic };
+    });
     const reactions = this.reactionsOn(
       query.chatId,
       messages.filter((message) => message.ephemeral === void 0).map((message) => message.id)

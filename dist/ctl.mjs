@@ -8163,7 +8163,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.sent !== void 0 && { sent: message.sent },
         ...message.poll !== void 0 && { poll: message.poll },
         ...message.polls !== void 0 && { polls: message.polls },
-        ...message.contacts !== void 0 && { contacts: message.contacts }
+        ...message.contacts !== void 0 && { contacts: message.contacts },
+        ...message.topics !== void 0 && { topics: message.topics }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
@@ -9042,6 +9043,10 @@ async function request(verb, sessionId) {
       const limit = integer("limit", values.limit);
       return { type: "contacts", sessionId, kind, limit: limit ?? 50 };
     }
+    case "topics": {
+      const chatId = integer("chat", values.chat);
+      return { type: "topics", sessionId, ...chatId !== void 0 && { chatId } };
+    }
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...chatId !== void 0 && { chatId } };
@@ -9095,7 +9100,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
       );
   }
 }

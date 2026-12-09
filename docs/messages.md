@@ -131,6 +131,24 @@ it. If someone hides their account when forwarded, use their numeric ID instead:
 `/allow dm 123456789`. `/info` shows the bot's settings (privacy mode, groups, threads, bot
 management) and its role and admin rights in each group it has recently seen messages from.
 
+## Topics
+
+In groups with topics (forum supergroups) and in the bot's own private chats with topics (BotFather's
+"Threaded Mode"), every message carries its topic, and answers go back to the same topic.
+
+- The bot learns topic names from Telegram's topic messages: created, renamed, closed, reopened, and
+  the General topic hidden or shown. Messages then say where they are, such as
+  `in "Release planning" (topic 42)`; a topic the bot has only seen through its messages shows as
+  `(topic 42)` until it is renamed or recreated.
+- The `topics` tool lists the topics the bot has seen in a group (or in your private chat with it):
+  name, thread id, open or closed, the latest message, and a `t.me` link that opens it. Claude uses
+  the thread id to send, read history or run a poll in that topic.
+- `info` shows whether the bot has topics in private chats, whether users may create them, and the
+  topic sidebar (set in BotFather).
+
+Creating, renaming or closing topics, which needs the bot to be an administrator, is
+[planned](https://github.com/zmij/teleclaude/issues/54).
+
 ## Contacts
 
 The `contacts` tool lists who the bot knows: the users it has received messages from (Telegram ids,
