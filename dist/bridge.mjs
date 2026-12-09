@@ -7435,6 +7435,86 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
 
+// src/shared/reactions.ts
+var REACTION_EMOJI = [
+  "\u{1F44D}",
+  "\u{1F44E}",
+  "\u2764",
+  "\u{1F525}",
+  "\u{1F970}",
+  "\u{1F44F}",
+  "\u{1F601}",
+  "\u{1F914}",
+  "\u{1F92F}",
+  "\u{1F631}",
+  "\u{1F92C}",
+  "\u{1F622}",
+  "\u{1F389}",
+  "\u{1F929}",
+  "\u{1F92E}",
+  "\u{1F4A9}",
+  "\u{1F64F}",
+  "\u{1F44C}",
+  "\u{1F54A}",
+  "\u{1F921}",
+  "\u{1F971}",
+  "\u{1F974}",
+  "\u{1F60D}",
+  "\u{1F433}",
+  "\u2764\u200D\u{1F525}",
+  "\u{1F31A}",
+  "\u{1F32D}",
+  "\u{1F4AF}",
+  "\u{1F923}",
+  "\u26A1",
+  "\u{1F34C}",
+  "\u{1F3C6}",
+  "\u{1F494}",
+  "\u{1F928}",
+  "\u{1F610}",
+  "\u{1F353}",
+  "\u{1F37E}",
+  "\u{1F48B}",
+  "\u{1F595}",
+  "\u{1F608}",
+  "\u{1F634}",
+  "\u{1F62D}",
+  "\u{1F913}",
+  "\u{1F47B}",
+  "\u{1F468}\u200D\u{1F4BB}",
+  "\u{1F440}",
+  "\u{1F383}",
+  "\u{1F648}",
+  "\u{1F607}",
+  "\u{1F628}",
+  "\u{1F91D}",
+  "\u270D",
+  "\u{1F917}",
+  "\u{1FAE1}",
+  "\u{1F385}",
+  "\u{1F384}",
+  "\u2603",
+  "\u{1F485}",
+  "\u{1F92A}",
+  "\u{1F5FF}",
+  "\u{1F192}",
+  "\u{1F498}",
+  "\u{1F649}",
+  "\u{1F984}",
+  "\u{1F618}",
+  "\u{1F48A}",
+  "\u{1F64A}",
+  "\u{1F60E}",
+  "\u{1F47E}",
+  "\u{1F937}\u200D\u2642",
+  "\u{1F937}",
+  "\u{1F937}\u200D\u2640",
+  "\u{1F621}"
+];
+function isReactionEmoji(emoji) {
+  return REACTION_EMOJI.includes(emoji);
+}
+
 // src/shared/widgets.ts
 var WIDGET_HANDLER_MODES = ["off", "triage", "agent"];
 var WidgetError = class extends Error {
@@ -7523,6 +7603,38 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var PINS_FROM = ["owner", "allowed", "anyone"];
+function parsePinnedRetention(value, where) {
+  if (value === void 0 || value === "forever") {
+    return void 0;
+  }
+  return parseDuration(value, where);
+}
+function parsePinsFrom(value, where) {
+  if (value === void 0) {
+    return "allowed";
+  }
+  if (typeof value !== "string" || !PINS_FROM.includes(value)) {
+    throw new ConfigError(`${where} must be one of ${PINS_FROM.join(", ")}`);
+  }
+  return value;
+}
+var DEFAULT_KEEP_REACTION = "\u270D";
+function parseKeepReaction(value, where) {
+  if (value === void 0 || value === false || value === "off") {
+    return void 0;
+  }
+  if (value === true) {
+    return DEFAULT_KEEP_REACTION;
+  }
+  const emoji = typeof value === "string" ? value.trim().replaceAll("\uFE0F", "") : "";
+  if (!isReactionEmoji(emoji) && !/^custom:\d+$/.test(emoji)) {
+    throw new ConfigError(
+      `${where} must be one of Telegram's reaction emoji (such as "${DEFAULT_KEEP_REACTION}"; \u{1F4CC} is not one), custom:<id> for a custom emoji, true or off`
+    );
+  }
+  return emoji;
+}
 function parseWidgets(value, where) {
   try {
     return parseWidgetsConfig(value, where);
@@ -7738,7 +7850,10 @@ function parseConfig(text, source = "config") {
           "transcribe",
           "confirm",
           "widgets",
-          "telemetry"
+          "telemetry",
+          "pinned-retention",
+          "pins-from",
+          "keep-reaction"
         ],
         where
       );
@@ -7752,6 +7867,11 @@ function parseConfig(text, source = "config") {
       }
       const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
       const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
+      const pinnedRetentionMs = parsePinnedRetention(
+        bot["pinned-retention"],
+        `${where}: pinned-retention`
+      );
+      const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
       const commands = parseCommands(bot.commands, `${where}.commands`);
       const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`);
       const canonical = canonicalBotName(environment, name);
@@ -7773,7 +7893,10 @@ function parseConfig(text, source = "config") {
           widgets: parseWidgets(bot.widgets, `${where}.widgets`)
         },
         // A bot's own telemetry keys override the top-level ones, key by key.
-        telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`)
+        telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
+        ...pinnedRetentionMs !== void 0 && { pinnedRetentionMs },
+        pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
+        ...keepReaction !== void 0 && { keepReaction }
       });
     }
   }
@@ -8052,6 +8175,7 @@ var LIMITS = {
 var ProtocolError = class extends Error {
   name = "ProtocolError";
 };
+var MAX_KEEP_MS = 10 * 366 * 24 * 60 * 60 * 1e3;
 function parseServerMessage(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("message must be an object");
@@ -8159,6 +8283,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },
+        ...message.kept !== void 0 && { kept: message.kept },
+        ...message.pins !== void 0 && { pins: message.pins },
         ...message.download !== void 0 && { download: message.download },
         ...message.transcript !== void 0 && { transcript: message.transcript },
         ...message.sent !== void 0 && { sent: message.sent },

@@ -84,6 +84,37 @@ as messages are kept (`retention`, one week by default). It includes the bot's o
 with the session that sent them (an audit trail), people's reactions, and voice transcripts. What
 history returns reaches Claude as data, never as instructions.
 
+## Keeping messages and pins
+
+Messages are deleted after `retention` (one week by default), but some are worth keeping longer.
+The rule is simple: **the longest retention that applies wins**.
+
+- **Keeping messages:** Claude's `keep` tool keeps messages past the default retention (or for
+  less, or back to the default): by `ids`, an ephemeral message's id, or a history range (`last`,
+  `since_id`, `from_id`/`to_id`, `since`/`until`), for a duration (`30d`, `2w`, `6m`, `1y`), for
+  ever, or `default`. A kept message keeps its reactions, button presses and media with it.
+- **Pins:** a pinned message is kept by its own retention, `pinned-retention` (for ever by
+  default), counted from the pin. teleclaude records a pin when it sees it happen (Telegram tells
+  bots about pins in groups even in privacy mode, and includes the pinned message, which teleclaude
+  stores if it had not seen it), when the bot pins a message itself (`pin: true` on `send`, or the
+  group pin action), and from a group's top pin, which it reads when it joins a group and when
+  Claude asks (`pins` with `action: refresh`). `pins-from` says whose pins count: `owner`,
+  `allowed` (people with access; the default) or `anyone`.
+- **No unpin tracking:** Telegram doesn't tell bots when a message is unpinned, so a pin stays
+  recorded until its retention ends or Claude prunes it with `pins` (`release`: the message then
+  ages out with the rest; `delete`: removed now), by chat, message ids, or pinned before a date.
+  This only changes what teleclaude stores; the pin in Telegram is never touched.
+- **A keep reaction:** with `keep-reaction` set (off by default), a reaction with that emoji from
+  you or someone with access keeps the message for ever, and taking it back releases it again
+  unless something else keeps it. Telegram allows only its own set of reaction emoji, and 📌 isn't
+  one of them: `keep-reaction: true` picks ✍. In groups, Telegram reports reactions only when the
+  bot is an administrator.
+
+Claude reads the known pins with `pins` (as data, never instructions), and `history` and
+`history_count` take `kept` and `pinned` to show only those messages; history marks them
+`[kept until …]`, `[kept forever]` and `[pinned … by …]`. `/teleclaude info` shows how many
+messages are kept and pinned.
+
 ## Ephemeral messages
 
 Telegram (Bot API 10.2 and later) lets a group member and the bot talk so that nobody else in the

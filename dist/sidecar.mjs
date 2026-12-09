@@ -22381,6 +22381,115 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
 
+// src/shared/reactions.ts
+var REACTION_EMOJI = [
+  "\u{1F44D}",
+  "\u{1F44E}",
+  "\u2764",
+  "\u{1F525}",
+  "\u{1F970}",
+  "\u{1F44F}",
+  "\u{1F601}",
+  "\u{1F914}",
+  "\u{1F92F}",
+  "\u{1F631}",
+  "\u{1F92C}",
+  "\u{1F622}",
+  "\u{1F389}",
+  "\u{1F929}",
+  "\u{1F92E}",
+  "\u{1F4A9}",
+  "\u{1F64F}",
+  "\u{1F44C}",
+  "\u{1F54A}",
+  "\u{1F921}",
+  "\u{1F971}",
+  "\u{1F974}",
+  "\u{1F60D}",
+  "\u{1F433}",
+  "\u2764\u200D\u{1F525}",
+  "\u{1F31A}",
+  "\u{1F32D}",
+  "\u{1F4AF}",
+  "\u{1F923}",
+  "\u26A1",
+  "\u{1F34C}",
+  "\u{1F3C6}",
+  "\u{1F494}",
+  "\u{1F928}",
+  "\u{1F610}",
+  "\u{1F353}",
+  "\u{1F37E}",
+  "\u{1F48B}",
+  "\u{1F595}",
+  "\u{1F608}",
+  "\u{1F634}",
+  "\u{1F62D}",
+  "\u{1F913}",
+  "\u{1F47B}",
+  "\u{1F468}\u200D\u{1F4BB}",
+  "\u{1F440}",
+  "\u{1F383}",
+  "\u{1F648}",
+  "\u{1F607}",
+  "\u{1F628}",
+  "\u{1F91D}",
+  "\u270D",
+  "\u{1F917}",
+  "\u{1FAE1}",
+  "\u{1F385}",
+  "\u{1F384}",
+  "\u2603",
+  "\u{1F485}",
+  "\u{1F92A}",
+  "\u{1F5FF}",
+  "\u{1F192}",
+  "\u{1F498}",
+  "\u{1F649}",
+  "\u{1F984}",
+  "\u{1F618}",
+  "\u{1F48A}",
+  "\u{1F64A}",
+  "\u{1F60E}",
+  "\u{1F47E}",
+  "\u{1F937}\u200D\u2642",
+  "\u{1F937}",
+  "\u{1F937}\u200D\u2640",
+  "\u{1F621}"
+];
+function isReactionEmoji(emoji) {
+  return REACTION_EMOJI.includes(emoji);
+}
+function reactionText(reaction) {
+  if (reaction.type === "emoji" && reaction.emoji !== void 0) {
+    return reaction.emoji;
+  }
+  if (reaction.type === "custom_emoji" && reaction.custom_emoji_id !== void 0) {
+    return `custom:${reaction.custom_emoji_id}`;
+  }
+  return reaction.type;
+}
+var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
+var CUSTOM_PREFIX = "custom:";
+function customReaction(id) {
+  return `${CUSTOM_PREFIX}${id}`;
+}
+function customEmojiIdOf(text2) {
+  if (!text2.startsWith(CUSTOM_PREFIX)) {
+    return void 0;
+  }
+  const id = text2.slice(CUSTOM_PREFIX.length);
+  return CUSTOM_EMOJI_ID.test(id) ? id : void 0;
+}
+function describeReaction(text2, lookup) {
+  const id = customEmojiIdOf(text2);
+  const info2 = id === void 0 ? void 0 : lookup(id);
+  if (info2 === void 0) {
+    return text2;
+  }
+  return `${info2.emoji ?? "?"} (custom${info2.setName !== void 0 ? `, ${info2.setName}` : ""})`;
+}
+
 // src/shared/widgets.ts
 import { deflateSync } from "node:zlib";
 var WIDGET_LIMITS = {
@@ -22632,6 +22741,38 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var PINS_FROM = ["owner", "allowed", "anyone"];
+function parsePinnedRetention(value, where) {
+  if (value === void 0 || value === "forever") {
+    return void 0;
+  }
+  return parseDuration(value, where);
+}
+function parsePinsFrom(value, where) {
+  if (value === void 0) {
+    return "allowed";
+  }
+  if (typeof value !== "string" || !PINS_FROM.includes(value)) {
+    throw new ConfigError(`${where} must be one of ${PINS_FROM.join(", ")}`);
+  }
+  return value;
+}
+var DEFAULT_KEEP_REACTION = "\u270D";
+function parseKeepReaction(value, where) {
+  if (value === void 0 || value === false || value === "off") {
+    return void 0;
+  }
+  if (value === true) {
+    return DEFAULT_KEEP_REACTION;
+  }
+  const emoji = typeof value === "string" ? value.trim().replaceAll("\uFE0F", "") : "";
+  if (!isReactionEmoji(emoji) && !/^custom:\d+$/.test(emoji)) {
+    throw new ConfigError(
+      `${where} must be one of Telegram's reaction emoji (such as "${DEFAULT_KEEP_REACTION}"; \u{1F4CC} is not one), custom:<id> for a custom emoji, true or off`
+    );
+  }
+  return emoji;
+}
 function parseWidgets(value, where) {
   try {
     return parseWidgetsConfig(value, where);
@@ -22847,7 +22988,10 @@ function parseConfig(text2, source = "config") {
           "transcribe",
           "confirm",
           "widgets",
-          "telemetry"
+          "telemetry",
+          "pinned-retention",
+          "pins-from",
+          "keep-reaction"
         ],
         where
       );
@@ -22861,6 +23005,11 @@ function parseConfig(text2, source = "config") {
       }
       const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
       const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
+      const pinnedRetentionMs = parsePinnedRetention(
+        bot["pinned-retention"],
+        `${where}: pinned-retention`
+      );
+      const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
       const commands = parseCommands(bot.commands, `${where}.commands`);
       const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`);
       const canonical = canonicalBotName(environment, name);
@@ -22882,7 +23031,10 @@ function parseConfig(text2, source = "config") {
           widgets: parseWidgets(bot.widgets, `${where}.widgets`)
         },
         // A bot's own telemetry keys override the top-level ones, key by key.
-        telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`)
+        telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
+        ...pinnedRetentionMs !== void 0 && { pinnedRetentionMs },
+        pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
+        ...keepReaction !== void 0 && { keepReaction }
       });
     }
   }
@@ -23662,7 +23814,7 @@ function encodeSpanLine(span, resource, scope) {
 
 // src/sidecar/app.ts
 import { stat as stat9 } from "node:fs/promises";
-import path9 from "node:path";
+import path10 from "node:path";
 import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
 
 // src/shared/format.ts
@@ -24835,115 +24987,6 @@ function text(value, name, min, max) {
 }
 var POLL_COMMENT_CHARS = 300;
 
-// src/shared/reactions.ts
-var REACTION_EMOJI = [
-  "\u{1F44D}",
-  "\u{1F44E}",
-  "\u2764",
-  "\u{1F525}",
-  "\u{1F970}",
-  "\u{1F44F}",
-  "\u{1F601}",
-  "\u{1F914}",
-  "\u{1F92F}",
-  "\u{1F631}",
-  "\u{1F92C}",
-  "\u{1F622}",
-  "\u{1F389}",
-  "\u{1F929}",
-  "\u{1F92E}",
-  "\u{1F4A9}",
-  "\u{1F64F}",
-  "\u{1F44C}",
-  "\u{1F54A}",
-  "\u{1F921}",
-  "\u{1F971}",
-  "\u{1F974}",
-  "\u{1F60D}",
-  "\u{1F433}",
-  "\u2764\u200D\u{1F525}",
-  "\u{1F31A}",
-  "\u{1F32D}",
-  "\u{1F4AF}",
-  "\u{1F923}",
-  "\u26A1",
-  "\u{1F34C}",
-  "\u{1F3C6}",
-  "\u{1F494}",
-  "\u{1F928}",
-  "\u{1F610}",
-  "\u{1F353}",
-  "\u{1F37E}",
-  "\u{1F48B}",
-  "\u{1F595}",
-  "\u{1F608}",
-  "\u{1F634}",
-  "\u{1F62D}",
-  "\u{1F913}",
-  "\u{1F47B}",
-  "\u{1F468}\u200D\u{1F4BB}",
-  "\u{1F440}",
-  "\u{1F383}",
-  "\u{1F648}",
-  "\u{1F607}",
-  "\u{1F628}",
-  "\u{1F91D}",
-  "\u270D",
-  "\u{1F917}",
-  "\u{1FAE1}",
-  "\u{1F385}",
-  "\u{1F384}",
-  "\u2603",
-  "\u{1F485}",
-  "\u{1F92A}",
-  "\u{1F5FF}",
-  "\u{1F192}",
-  "\u{1F498}",
-  "\u{1F649}",
-  "\u{1F984}",
-  "\u{1F618}",
-  "\u{1F48A}",
-  "\u{1F64A}",
-  "\u{1F60E}",
-  "\u{1F47E}",
-  "\u{1F937}\u200D\u2642",
-  "\u{1F937}",
-  "\u{1F937}\u200D\u2640",
-  "\u{1F621}"
-];
-function isReactionEmoji(emoji) {
-  return REACTION_EMOJI.includes(emoji);
-}
-function reactionText(reaction) {
-  if (reaction.type === "emoji" && reaction.emoji !== void 0) {
-    return reaction.emoji;
-  }
-  if (reaction.type === "custom_emoji" && reaction.custom_emoji_id !== void 0) {
-    return `custom:${reaction.custom_emoji_id}`;
-  }
-  return reaction.type;
-}
-var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
-var CUSTOM_PREFIX = "custom:";
-function customReaction(id) {
-  return `${CUSTOM_PREFIX}${id}`;
-}
-function customEmojiIdOf(text2) {
-  if (!text2.startsWith(CUSTOM_PREFIX)) {
-    return void 0;
-  }
-  const id = text2.slice(CUSTOM_PREFIX.length);
-  return CUSTOM_EMOJI_ID.test(id) ? id : void 0;
-}
-function describeReaction(text2, lookup) {
-  const id = customEmojiIdOf(text2);
-  const info2 = id === void 0 ? void 0 : lookup(id);
-  if (info2 === void 0) {
-    return text2;
-  }
-  return `${info2.emoji ?? "?"} (custom${info2.setName !== void 0 ? `, ${info2.setName}` : ""})`;
-}
-
 // src/shared/protocol.ts
 var LIMITS = {
   sessionId: 256,
@@ -24952,6 +24995,7 @@ var LIMITS = {
 };
 var MAX_CONTACTS = 200;
 var DEFAULT_CONTACTS = 50;
+var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
 var MAX_HISTORY_MESSAGES = 200;
 var SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 };
 var MAX_SESSION_COMMANDS = 50;
@@ -24959,6 +25003,19 @@ var DELEGATION_MODES = ["off", "triage", "agent", "agent+triage"];
 var ProtocolError = class extends Error {
   name = "ProtocolError";
 };
+var MAX_KEEP_MS = 10 * 366 * 24 * 60 * 60 * 1e3;
+function parseKeepUntil(value) {
+  if (value === "forever" || value === "default") {
+    return value;
+  }
+  if (typeof value === "object" && value !== null) {
+    const ms = value.ms;
+    if (Number.isSafeInteger(ms) && ms > 0 && ms <= MAX_KEEP_MS) {
+      return { ms };
+    }
+  }
+  throw new ProtocolError('until must be "forever", "default" or {ms} (a positive duration)');
+}
 function parseRequest(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("request must be an object");
@@ -25161,8 +25218,10 @@ function parseRequest(value) {
     case "history-count": {
       const chatId = optionalInteger(record, "chatId");
       const threadId = optionalInteger(record, "threadId");
-      if (record.unread !== void 0 && typeof record.unread !== "boolean") {
-        throw new ProtocolError("unread must be true or false");
+      for (const flag of ["unread", "kept", "pinned"]) {
+        if (record[flag] !== void 0 && typeof record[flag] !== "boolean") {
+          throw new ProtocolError(`${flag} must be true or false`);
+        }
       }
       return {
         id,
@@ -25171,7 +25230,62 @@ function parseRequest(value) {
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId },
         range: parseHistoryRange(record.range),
-        ...record.unread === true && { unread: true }
+        ...record.unread === true && { unread: true },
+        ...record.kept === true && { kept: true },
+        ...record.pinned === true && { pinned: true }
+      };
+    }
+    case "keep": {
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      const ephemeralId = optionalInteger(record, "ephemeralId");
+      return {
+        id,
+        type,
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        ...threadId !== void 0 && { threadId },
+        range: parseHistoryRange(record.range),
+        ...ephemeralId !== void 0 && { ephemeralId },
+        until: parseKeepUntil(record.until)
+      };
+    }
+    case "pins": {
+      const action = record.action ?? "list";
+      if (typeof action !== "string" || !PINS_ACTIONS.includes(action)) {
+        throw new ProtocolError(`action must be one of ${PINS_ACTIONS.join(", ")}`);
+      }
+      const chatId = optionalInteger(record, "chatId");
+      const before = optionalInteger(record, "before");
+      const limit = optionalInteger(record, "limit");
+      let messageIds;
+      if (record.messageIds !== void 0) {
+        if (!Array.isArray(record.messageIds) || record.messageIds.length === 0 || record.messageIds.length > 200 || !record.messageIds.every((v) => Number.isSafeInteger(v) && v > 0)) {
+          throw new ProtocolError("messageIds must be 1-200 positive message ids");
+        }
+        messageIds = record.messageIds;
+      }
+      if (limit !== void 0 && (limit < 1 || limit > 200)) {
+        throw new ProtocolError("limit must be 1-200");
+      }
+      if (action === "refresh" && chatId === void 0) {
+        throw new ProtocolError("refresh needs a chatId");
+      }
+      if ((action === "release" || action === "delete") && chatId === void 0 && messageIds === void 0 && before === void 0) {
+        throw new ProtocolError(`${action} needs a chatId, messageIds or before`);
+      }
+      if (messageIds !== void 0 && chatId === void 0) {
+        throw new ProtocolError("messageIds need a chatId");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        action,
+        ...chatId !== void 0 && { chatId },
+        ...messageIds !== void 0 && { messageIds },
+        ...before !== void 0 && { before },
+        ...limit !== void 0 && { limit }
       };
     }
     case "topics": {
@@ -26419,6 +26533,9 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     }
     const result = await telegram.callApi(call.method, call.params);
     const id = chatId ?? 0;
+    if (action.kind === "pin") {
+      this.#deps.pinned?.(id, action.messageId);
+    }
     switch (action.kind) {
       case "topic-create": {
         const topic = result;
@@ -26571,6 +26688,9 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
         by
       });
       const joined = (oldStatus === "left" || oldStatus === "kicked") && status !== "left" && status !== "kicked";
+      if (joined) {
+        this.#deps.joined?.(chat.id);
+      }
       if (joined && update.from.id !== this.#deps.ownerId) {
         const name = by.name ?? (by.username !== void 0 ? `@${by.username}` : `user ${by.id}`);
         try {
@@ -27923,7 +28043,9 @@ var SidecarServer = class {
           chatId,
           ...request.threadId !== void 0 && { threadId: request.threadId },
           range: request.range,
-          ...request.unread === true && { unread: true }
+          ...request.unread === true && { unread: true },
+          ...request.kept === true && { kept: true },
+          ...request.pinned === true && { pinned: true }
         };
         try {
           if (request.type === "history-count") {
@@ -27945,6 +28067,93 @@ var SidecarServer = class {
           }
         } catch (error) {
           this.#respond(connection, id, "history-failed", error);
+        }
+        return;
+      }
+      case "keep": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the attached session can keep messages"
+          );
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "keep covers only the owner's chat and chats where an allowed user addressed the bot"
+          );
+          return;
+        }
+        const retention = this.#options.retention;
+        if (retention === void 0) {
+          this.#respond(connection, id, "retention-failed", "this sidecar keeps no messages");
+          return;
+        }
+        try {
+          const result = retention.keep({
+            chatId,
+            ...request.threadId !== void 0 && { threadId: request.threadId },
+            range: request.range,
+            ...request.ephemeralId !== void 0 && { ephemeralId: request.ephemeralId },
+            until: request.until
+          });
+          this.#write(connection, { type: "response", id, ok: true, kept: { chatId, ...result } });
+        } catch (error) {
+          this.#respond(connection, id, "retention-failed", error);
+        }
+        return;
+      }
+      case "pins": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the attached session can manage pins"
+          );
+          return;
+        }
+        const allowed = (chatId) => this.#options.canSendTo(chatId);
+        if (request.chatId !== void 0 && !allowed(request.chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "pins cover only the owner's chat and chats where an allowed user addressed the bot"
+          );
+          return;
+        }
+        const retention = this.#options.retention;
+        if (retention === void 0) {
+          this.#respond(connection, id, "retention-failed", "this sidecar keeps no pins");
+          return;
+        }
+        try {
+          const action = request.action;
+          if (action === "list") {
+            const pins = retention.pins(request.chatId, request.limit ?? 50, allowed);
+            this.#write(connection, { type: "response", id, ok: true, pins: { action, pins } });
+          } else if (action === "refresh") {
+            const pins = await retention.refreshPins(request.chatId ?? this.#options.ownerChatId);
+            this.#write(connection, { type: "response", id, ok: true, pins: { action, pins } });
+          } else {
+            const chatIds = request.chatId !== void 0 ? [request.chatId] : retention.pinnedChats().filter(allowed);
+            const changed = retention.prunePins({
+              chatIds,
+              ...request.messageIds !== void 0 && { messageIds: request.messageIds },
+              ...request.before !== void 0 && { before: request.before },
+              action
+            });
+            this.#write(connection, { type: "response", id, ok: true, pins: { action, changed } });
+          }
+        } catch (error) {
+          this.#respond(connection, id, "retention-failed", error);
         }
         return;
       }
@@ -28349,6 +28558,1989 @@ function buttonsOf(request) {
   return request.buttons === void 0 ? void 0 : { buttons: request.buttons, ...request.once === true && { once: true } };
 }
 
+// src/sidecar/store.ts
+import { chmodSync as chmodSync2, closeSync, lstatSync as lstatSync2, mkdirSync as mkdirSync2, openSync } from "node:fs";
+import { homedir as homedir3 } from "node:os";
+import path7 from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+// src/sidecar/admin-store.ts
+var ADMIN_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS bot_membership (
+    chat_id     INTEGER PRIMARY KEY,
+    chat_type   TEXT    NOT NULL,
+    title       TEXT,
+    status      TEXT    NOT NULL,      -- creator | administrator | member | restricted | left | kicked
+    rights      TEXT,                  -- JSON: the can_* rights it holds, when an administrator
+    by_id       INTEGER,               -- who changed it
+    updated_at  INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS member_events (
+    id          INTEGER PRIMARY KEY,
+    chat_id     INTEGER NOT NULL,
+    kind        TEXT    NOT NULL,      -- change | join-request
+    user_id     INTEGER NOT NULL,
+    user_name   TEXT,
+    username    TEXT,
+    old_status  TEXT,
+    status      TEXT,
+    by_id       INTEGER,
+    detail      TEXT,                  -- join requests: the invite link used
+    at          INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS member_events_by_chat ON member_events (chat_id, at);
+  CREATE TABLE IF NOT EXISTS member_watches (
+    chat_id     INTEGER PRIMARY KEY,
+    created_at  INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS admin_actions (
+    id            INTEGER PRIMARY KEY,
+    chat_id       INTEGER,
+    kind          TEXT    NOT NULL,
+    action        TEXT    NOT NULL,    -- JSON: the validated action
+    summary       TEXT    NOT NULL,
+    requested_by  TEXT    NOT NULL,    -- the session's label
+    status        TEXT    NOT NULL,    -- pending | done | cancelled | expired | failed | refused
+    detail        TEXT,
+    confirm_chat  INTEGER,             -- the owner's message asking for confirmation
+    confirm_msg   INTEGER,
+    created_at    INTEGER NOT NULL,
+    finished_at   INTEGER
+  );
+`;
+var AdminStore = class {
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  setMembership(m) {
+    this.#db.prepare(
+      `INSERT INTO bot_membership (chat_id, chat_type, title, status, rights, by_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (chat_id) DO UPDATE SET chat_type = excluded.chat_type,
+           title = coalesce(excluded.title, title), status = excluded.status,
+           rights = excluded.rights, by_id = excluded.by_id, updated_at = excluded.updated_at`
+    ).run(
+      m.chatId,
+      m.chatType,
+      m.title ?? null,
+      m.status,
+      JSON.stringify(m.rights),
+      m.byId ?? null,
+      m.updatedAt
+    );
+  }
+  membership(chatId) {
+    const row = this.#db.prepare(
+      "SELECT chat_id, chat_type, title, status, rights, by_id, updated_at FROM bot_membership WHERE chat_id = ?"
+    ).get(chatId);
+    return row === void 0 ? void 0 : toMembership(row);
+  }
+  /** Chats the bot belongs to (not left or kicked), most recently changed first. */
+  memberships() {
+    const rows = this.#db.prepare(
+      `SELECT chat_id, chat_type, title, status, rights, by_id, updated_at FROM bot_membership
+         WHERE status NOT IN ('left', 'kicked') ORDER BY updated_at DESC`
+    ).all();
+    return rows.map(toMembership);
+  }
+  recordMemberEvent(chatId, event) {
+    this.#db.prepare(
+      `INSERT INTO member_events (chat_id, kind, user_id, user_name, username, old_status, status, by_id, detail, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      chatId,
+      event.kind,
+      event.user.id,
+      event.user.name ?? null,
+      event.user.username ?? null,
+      event.oldStatus ?? null,
+      event.status ?? null,
+      event.byId ?? null,
+      event.detail ?? null,
+      event.at
+    );
+  }
+  /** The latest member events of a chat, newest first. */
+  memberEvents(chatId, limit) {
+    const rows = this.#db.prepare(
+      `SELECT kind, user_id, user_name, username, old_status, status, by_id, detail, at
+         FROM member_events WHERE chat_id = ? ORDER BY at DESC, id DESC LIMIT ?`
+    ).all(chatId, limit);
+    return rows.map((r) => ({
+      kind: r.kind === "join-request" ? "join-request" : "change",
+      user: {
+        id: r.user_id,
+        ...r.user_name !== null && { name: r.user_name },
+        ...r.username !== null && { username: r.username }
+      },
+      ...r.old_status !== null && { oldStatus: r.old_status },
+      ...r.status !== null && { status: r.status },
+      ...r.by_id !== null && { byId: r.by_id },
+      ...r.detail !== null && { detail: r.detail },
+      at: r.at
+    }));
+  }
+  watchMembers(chatId, at = Date.now()) {
+    this.#db.prepare("INSERT OR IGNORE INTO member_watches (chat_id, created_at) VALUES (?, ?)").run(chatId, at);
+  }
+  unwatchMembers(chatId) {
+    return Number(this.#db.prepare("DELETE FROM member_watches WHERE chat_id = ?").run(chatId).changes) > 0;
+  }
+  watchesMembers(chatId) {
+    return this.#db.prepare("SELECT 1 FROM member_watches WHERE chat_id = ?").get(chatId) !== void 0;
+  }
+  /** Records an admin action a session asked for; returns its id. */
+  recordAction(chatId, action, summary, requestedBy, status, at = Date.now()) {
+    const result = this.#db.prepare(
+      `INSERT INTO admin_actions (chat_id, kind, action, summary, requested_by, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(chatId ?? null, action.kind, JSON.stringify(action), summary, requestedBy, status, at);
+    return Number(result.lastInsertRowid);
+  }
+  setConfirmMessage(id, chatId, messageId) {
+    this.#db.prepare("UPDATE admin_actions SET confirm_chat = ?, confirm_msg = ? WHERE id = ?").run(chatId, messageId, id);
+  }
+  /**
+   * Finishes an action that is pending or running; false when it was already
+   * finished (a second press, a timeout racing a confirmation).
+   */
+  finishAction(id, status, detail, at = Date.now()) {
+    const result = this.#db.prepare(
+      `UPDATE admin_actions SET status = ?, detail = ?, finished_at = ?
+         WHERE id = ? AND status IN ('pending', 'running')`
+    ).run(status, detail ?? null, at, id);
+    return Number(result.changes) > 0;
+  }
+  /** Moves a pending action to running; false when it is not pending (already decided). */
+  claimPending(id) {
+    const result = this.#db.prepare("UPDATE admin_actions SET status = 'running' WHERE id = ? AND status = 'pending'").run(id);
+    return Number(result.changes) > 0;
+  }
+  action(id) {
+    const row = this.#db.prepare(
+      `SELECT id, chat_id, action, summary, requested_by, status, confirm_chat, confirm_msg, created_at
+         FROM admin_actions WHERE id = ?`
+    ).get(id);
+    if (row === void 0) {
+      return void 0;
+    }
+    return {
+      id: row.id,
+      ...row.chat_id !== null && { chatId: row.chat_id },
+      action: JSON.parse(row.action),
+      summary: row.summary,
+      requestedBy: row.requested_by,
+      status: row.status,
+      ...row.confirm_chat !== null && { confirmChat: row.confirm_chat },
+      ...row.confirm_msg !== null && { confirmMessage: row.confirm_msg },
+      createdAt: row.created_at
+    };
+  }
+  /** Actions still waiting for the owner, for expiring them after a restart. */
+  pendingActions() {
+    const ids = this.#db.prepare("SELECT id FROM admin_actions WHERE status = 'pending' ORDER BY id").all();
+    return ids.flatMap(({ id }) => {
+      const record = this.action(id);
+      return record === void 0 ? [] : [record];
+    });
+  }
+  pruneBefore(before) {
+    this.#db.prepare("DELETE FROM member_events WHERE at < ?").run(before);
+    this.#db.prepare("DELETE FROM admin_actions WHERE created_at < ? AND status != 'pending'").run(before);
+  }
+};
+function toMembership(row) {
+  return {
+    chatId: row.chat_id,
+    chatType: row.chat_type,
+    ...row.title !== null && { title: row.title },
+    status: row.status,
+    rights: row.rights === null ? [] : JSON.parse(row.rights),
+    ...row.by_id !== null && { byId: row.by_id },
+    updatedAt: row.updated_at
+  };
+}
+
+// src/sidecar/poll-store.ts
+var POLL_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS polls (
+    id            TEXT    PRIMARY KEY,   -- Telegram's poll id
+    chat_id       INTEGER NOT NULL,
+    thread_id     INTEGER,
+    message_id    INTEGER NOT NULL,
+    question      TEXT    NOT NULL,
+    type          TEXT    NOT NULL,      -- regular | quiz
+    anonymous     INTEGER NOT NULL,
+    multiple      INTEGER NOT NULL,
+    correct       TEXT,                  -- JSON: quiz's correct option indexes
+    options       TEXT    NOT NULL,      -- JSON: PollOptionState[]
+    total_voters  INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL,      -- ms since epoch
+    closes_at     INTEGER,
+    min_answers   INTEGER,
+    notify_votes  INTEGER NOT NULL,
+    closed_at     INTEGER,
+    closed_by     TEXT                   -- timer | min-answers | session | telegram
+  );
+  CREATE TABLE IF NOT EXISTS poll_votes (
+    id             INTEGER PRIMARY KEY,
+    poll_id        TEXT    NOT NULL,
+    voter_id       INTEGER NOT NULL,     -- user id, or the chat id of a voter voting as a chat
+    voter_name     TEXT,
+    voter_username TEXT,
+    allowed        INTEGER NOT NULL,     -- whether the voter had access when voting
+    option_ids     TEXT    NOT NULL,     -- JSON: chosen option indexes; [] is a retraction
+    at             INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS poll_votes_by_poll ON poll_votes (poll_id, id);
+`;
+var PollStore = class {
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  insert(poll) {
+    this.#db.prepare(
+      `INSERT INTO polls (id, chat_id, thread_id, message_id, question, type, anonymous, multiple,
+                            correct, options, created_at, closes_at, min_answers, notify_votes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      poll.id,
+      poll.chatId,
+      poll.threadId ?? null,
+      poll.messageId,
+      poll.question,
+      poll.type,
+      poll.anonymous ? 1 : 0,
+      poll.multipleAnswers ? 1 : 0,
+      poll.correctOptions === void 0 ? null : JSON.stringify(poll.correctOptions),
+      JSON.stringify(poll.options),
+      poll.createdAt,
+      poll.closesAt ?? null,
+      poll.minAnswers ?? null,
+      poll.notifyVotes ? 1 : 0
+    );
+  }
+  /** A poll with its voters, or undefined when the bot has no such poll. */
+  get(id) {
+    const row = this.#db.prepare("SELECT * FROM polls WHERE id = ?").get(id);
+    if (row === void 0) {
+      return void 0;
+    }
+    return { ...toSummary(row), voters: this.voters(id) };
+  }
+  /** The poll the bot sent as message `messageId` in a chat, without voters. */
+  byMessage(chatId, messageId) {
+    const row = this.#db.prepare("SELECT * FROM polls WHERE chat_id = ? AND message_id = ?").get(chatId, messageId);
+    return row === void 0 ? void 0 : toSummary(row);
+  }
+  /** Polls, latest first (at most `limit`); only open ones with `openOnly`. */
+  list(openOnly = false, limit = 50) {
+    const rows = this.#db.prepare(
+      `SELECT * FROM polls ${openOnly ? "WHERE closed_at IS NULL" : ""}
+         ORDER BY created_at DESC LIMIT ?`
+    ).all(limit);
+    return rows.map(toSummary);
+  }
+  /** Records a vote (or a change, or a retraction with no options). */
+  recordVote(pollId, voter, allowed, optionIds, at) {
+    this.#db.prepare(
+      `INSERT INTO poll_votes (poll_id, voter_id, voter_name, voter_username, allowed, option_ids, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      pollId,
+      voter.id,
+      voter.name ?? null,
+      voter.username ?? null,
+      allowed ? 1 : 0,
+      JSON.stringify(optionIds),
+      at
+    );
+  }
+  /** Each voter's current vote and history, in the order they first voted. */
+  voters(pollId) {
+    const rows = this.#db.prepare(
+      `SELECT voter_id, voter_name, voter_username, allowed, option_ids, at
+         FROM poll_votes WHERE poll_id = ? ORDER BY id`
+    ).all(pollId);
+    const voters = /* @__PURE__ */ new Map();
+    for (const row of rows) {
+      const optionIds = JSON.parse(row.option_ids);
+      const voter = {
+        id: row.voter_id,
+        ...row.voter_name !== null && { name: row.voter_name },
+        ...row.voter_username !== null && { username: row.voter_username }
+      };
+      const known = voters.get(row.voter_id);
+      if (known === void 0) {
+        voters.set(row.voter_id, {
+          voter,
+          allowed: row.allowed === 1,
+          optionIds,
+          at: row.at,
+          history: [{ optionIds, at: row.at }]
+        });
+      } else {
+        known.voter = voter;
+        known.allowed = row.allowed === 1;
+        known.optionIds = optionIds;
+        known.at = row.at;
+        known.history.push({ optionIds, at: row.at });
+      }
+    }
+    return [...voters.values()];
+  }
+  /** How many people currently have a vote in (retractions excluded). */
+  currentVoters(pollId) {
+    return this.voters(pollId).filter((voter) => voter.optionIds.length > 0).length;
+  }
+  /** Telegram's view of the options (added ones included) and the voter count. */
+  updateOptions(pollId, options, totalVoters) {
+    this.#db.prepare("UPDATE polls SET options = ?, total_voters = ? WHERE id = ?").run(JSON.stringify(options), totalVoters, pollId);
+  }
+  /** Marks a poll closed; false when it already was (or does not exist). */
+  close(pollId, at, by) {
+    const result = this.#db.prepare("UPDATE polls SET closed_at = ?, closed_by = ? WHERE id = ? AND closed_at IS NULL").run(at, by, pollId);
+    return Number(result.changes) > 0;
+  }
+  /** Deletes polls closed before `before`, with their votes; returns how many polls. */
+  pruneClosedBefore(before) {
+    this.#db.prepare("DELETE FROM poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE closed_at < ?)").run(before);
+    return Number(this.#db.prepare("DELETE FROM polls WHERE closed_at < ?").run(before).changes);
+  }
+};
+function toSummary(row) {
+  return {
+    id: row.id,
+    chatId: row.chat_id,
+    ...row.thread_id !== null && { threadId: row.thread_id },
+    messageId: row.message_id,
+    question: row.question,
+    type: row.type === "quiz" ? "quiz" : "regular",
+    anonymous: row.anonymous === 1,
+    multipleAnswers: row.multiple === 1,
+    options: JSON.parse(row.options),
+    ...row.correct !== null && { correctOptions: JSON.parse(row.correct) },
+    totalVoters: row.total_voters,
+    createdAt: row.created_at,
+    ...row.closes_at !== null && { closesAt: row.closes_at },
+    ...row.min_answers !== null && { minAnswers: row.min_answers },
+    notifyVotes: row.notify_votes === 1,
+    ...row.closed_at !== null && { closedAt: row.closed_at },
+    ...row.closed_by !== null && { closedBy: row.closed_by }
+  };
+}
+
+// src/sidecar/widget-store.ts
+var WIDGETS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS widgets (
+    id           INTEGER PRIMARY KEY,
+    chat_id      INTEGER NOT NULL,
+    thread_id    INTEGER,
+    message_id   INTEGER NOT NULL,
+    layout_path  TEXT    NOT NULL,
+    html         TEXT    NOT NULL,
+    width        INTEGER,
+    height       INTEGER,
+    caption      TEXT,
+    public_data  TEXT    NOT NULL DEFAULT '',
+    chat_data    TEXT    NOT NULL DEFAULT '',
+    inert_data   TEXT,                 -- what the widget shows with nobody driving it (public_data)
+    inert        INTEGER NOT NULL DEFAULT 0,
+    sent_at      INTEGER NOT NULL,     -- when its current message was sent (deleting: 48 h)
+    subscribed   INTEGER NOT NULL DEFAULT 1,
+    created_by   TEXT    NOT NULL,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    last_query_at INTEGER,
+    removed_at   INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS widgets_by_message ON widgets (chat_id, message_id);
+`;
+function toWidget(row) {
+  return {
+    id: row.id,
+    chatId: row.chat_id,
+    ...row.thread_id !== null && { threadId: row.thread_id },
+    messageId: row.message_id,
+    layoutPath: row.layout_path,
+    html: row.html,
+    ...row.width !== null && { width: row.width },
+    ...row.height !== null && { height: row.height },
+    ...row.caption !== null && { caption: row.caption },
+    publicData: row.public_data,
+    chatData: row.chat_data,
+    ...row.inert_data !== null && { inertData: row.inert_data },
+    inert: row.inert === 1,
+    sentAt: row.sent_at,
+    publicBytes: Buffer.byteLength(row.public_data, "utf8"),
+    chatBytes: Buffer.byteLength(row.chat_data, "utf8"),
+    subscribed: row.subscribed === 1,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...row.last_query_at !== null && { lastQueryAt: row.last_query_at }
+  };
+}
+function widgetInfo(widget) {
+  const { html: _html, publicData: _public, chatData: _chat, inertData: _inert, ...info2 } = widget;
+  return info2;
+}
+var WidgetStore = class {
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  add(widget) {
+    const result = this.#db.prepare(
+      `INSERT INTO widgets (chat_id, thread_id, message_id, layout_path, html, width, height, caption,
+                              public_data, chat_data, inert_data, sent_at, subscribed, created_by,
+                              created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      widget.chatId,
+      widget.threadId ?? null,
+      widget.messageId,
+      widget.layoutPath,
+      widget.html,
+      widget.width ?? null,
+      widget.height ?? null,
+      widget.caption ?? null,
+      widget.publicData,
+      widget.chatData,
+      widget.inertData ?? null,
+      widget.sentAt,
+      widget.subscribed ? 1 : 0,
+      widget.createdBy,
+      widget.createdAt,
+      widget.updatedAt
+    );
+    return Number(result.lastInsertRowid);
+  }
+  /** A widget that has not been removed. */
+  get(id) {
+    const row = this.#db.prepare("SELECT * FROM widgets WHERE id = ? AND removed_at IS NULL").get(id);
+    return row === void 0 ? void 0 : toWidget(row);
+  }
+  /** The widget in a message, if the bot sent one there. */
+  byMessage(chatId, messageId) {
+    const row = this.#db.prepare(
+      "SELECT * FROM widgets WHERE chat_id = ? AND message_id = ? AND removed_at IS NULL ORDER BY id DESC LIMIT 1"
+    ).get(chatId, messageId);
+    return row === void 0 ? void 0 : toWidget(row);
+  }
+  /** Widgets not removed, newest first; optionally in one chat. */
+  list(chatId) {
+    const rows = chatId === void 0 ? this.#db.prepare("SELECT * FROM widgets WHERE removed_at IS NULL ORDER BY id DESC").all() : this.#db.prepare(
+      "SELECT * FROM widgets WHERE chat_id = ? AND removed_at IS NULL ORDER BY id DESC"
+    ).all(chatId);
+    return rows.map(toWidget);
+  }
+  setData(id, data, at) {
+    if (data.publicData !== void 0) {
+      this.#db.prepare("UPDATE widgets SET public_data = ?, updated_at = ? WHERE id = ?").run(data.publicData, at, id);
+    }
+    if (data.chatData !== void 0) {
+      this.#db.prepare("UPDATE widgets SET chat_data = ?, updated_at = ? WHERE id = ?").run(data.chatData, at, id);
+    }
+  }
+  setSubscribed(id, subscribed) {
+    this.#db.prepare("UPDATE widgets SET subscribed = ? WHERE id = ?").run(subscribed ? 1 : 0, id);
+  }
+  /** After a resend: the widget lives in a new message. */
+  moveTo(id, messageId, at) {
+    this.#db.prepare("UPDATE widgets SET message_id = ?, sent_at = ?, updated_at = ? WHERE id = ?").run(messageId, at, at, id);
+  }
+  setInert(id, inert) {
+    this.#db.prepare("UPDATE widgets SET inert = ? WHERE id = ?").run(inert ? 1 : 0, id);
+  }
+  touchQuery(id, at) {
+    this.#db.prepare("UPDATE widgets SET last_query_at = ? WHERE id = ?").run(at, id);
+  }
+  remove(id, at) {
+    this.#db.prepare("UPDATE widgets SET removed_at = ? WHERE id = ?").run(at, id);
+  }
+};
+
+// src/sidecar/store.ts
+function dataDir(env = process.env) {
+  const base = env.XDG_DATA_HOME || path7.join(homedir3(), ".local", "share");
+  return path7.join(base, "teleclaude");
+}
+function storePath(bot, dir = dataDir()) {
+  return path7.join(dir, `${bot}.sqlite`);
+}
+var SCHEMA_VERSION = 16;
+var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
+var MEDIA_SCHEMA = `
+  -- schema 4: the media a message carries (at most one per message; albums
+  -- arrive as one message each). Never downloaded unless a session asks.
+  CREATE TABLE IF NOT EXISTS media (
+    message_row    INTEGER PRIMARY KEY,  -- messages.id
+    kind           TEXT    NOT NULL,     -- photo | document | video | audio | voice | animation | sticker | video_note
+    file_id        TEXT    NOT NULL,
+    file_unique_id TEXT    NOT NULL,
+    mime           TEXT,
+    size           INTEGER,
+    file_name      TEXT,                 -- as reported by the sender: display only
+    width          INTEGER,
+    height         INTEGER,
+    duration       INTEGER,
+    emoji          TEXT
+  );
+`;
+var TOPICS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS topics (
+    chat_id              INTEGER NOT NULL,
+    thread_id            INTEGER NOT NULL,
+    name                 TEXT,
+    icon_color           INTEGER,
+    icon_custom_emoji_id TEXT,
+    closed               INTEGER NOT NULL DEFAULT 0,
+    hidden               INTEGER NOT NULL DEFAULT 0,
+    created_at           INTEGER,
+    updated_at           INTEGER NOT NULL,
+    last_activity        INTEGER,
+    PRIMARY KEY (chat_id, thread_id)
+  );
+`;
+var GENERAL_TOPIC = 1;
+var BUTTONS_SCHEMA = `
+  -- Every button the bot put under a message. Callback buttons carry the
+  -- session's label; Telegram only ever sees "b:<id>" as their data.
+  CREATE TABLE IF NOT EXISTS buttons (
+    id          INTEGER PRIMARY KEY,
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER,            -- set once sent: the Telegram id, or the ephemeral id
+    ephemeral   INTEGER NOT NULL DEFAULT 0,
+    position    INTEGER NOT NULL,   -- row * 100 + column
+    kind        TEXT    NOT NULL,   -- callback | url | copy
+    text        TEXT    NOT NULL,
+    label       TEXT,               -- callback buttons: what the session gets back
+    toast       TEXT,
+    once        INTEGER NOT NULL DEFAULT 0,
+    removed_at  INTEGER,            -- the buttons were taken off the message
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS buttons_by_message ON buttons (chat_id, message_id);
+  CREATE TABLE IF NOT EXISTS button_presses (
+    id          INTEGER PRIMARY KEY,
+    button_id   INTEGER NOT NULL,
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    user_id     INTEGER NOT NULL,
+    user_name   TEXT,
+    username    TEXT,
+    allowed     INTEGER NOT NULL,
+    at          INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS presses_by_message ON button_presses (chat_id, message_id);
+`;
+var EDITS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS message_edits (
+    id          INTEGER PRIMARY KEY,
+    message_row INTEGER NOT NULL,   -- the bot's message (messages.id)
+    at          INTEGER NOT NULL,
+    by          TEXT    NOT NULL,
+    old_text    TEXT,
+    new_text    TEXT
+  );
+  CREATE INDEX IF NOT EXISTS edits_by_message ON message_edits (message_row);
+`;
+var CUSTOM_EMOJI_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS custom_emoji (
+    id           TEXT    PRIMARY KEY,
+    emoji        TEXT,
+    set_name     TEXT,
+    format       TEXT    NOT NULL,  -- static | animated | video
+    looked_up_at INTEGER NOT NULL
+  );
+`;
+var REACTIONS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS reactions (
+    id          INTEGER PRIMARY KEY,
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    user_id     INTEGER,            -- absent for anonymous reactions
+    user_name   TEXT,
+    username    TEXT,
+    actor       TEXT,               -- the chat an anonymous reaction was made on behalf of
+    old         TEXT    NOT NULL,   -- JSON list of reactions before the change
+    new         TEXT    NOT NULL,   -- and after
+    at          INTEGER NOT NULL    -- ms since epoch
+  );
+  CREATE INDEX IF NOT EXISTS reactions_by_message ON reactions (chat_id, message_id);
+  CREATE TABLE IF NOT EXISTS reaction_counts (
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    counts      TEXT    NOT NULL,   -- JSON [{reaction, count}]
+    at          INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+  );
+  CREATE TABLE IF NOT EXISTS reaction_subscriptions (
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,   -- 0: every message in the chat
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+  );
+`;
+var SCHEMA = `
+  CREATE TABLE IF NOT EXISTS messages (
+    id              INTEGER PRIMARY KEY,
+    received_at     INTEGER NOT NULL,  -- when the sidecar got it, ms since epoch
+    sent_at         INTEGER NOT NULL,  -- Telegram's message date, ms since epoch
+    chat_id         INTEGER NOT NULL,
+    chat_type       TEXT    NOT NULL,
+    chat_title      TEXT,
+    message_id      INTEGER NOT NULL,
+    sender_id       INTEGER,
+    sender_username TEXT,
+    sender_name     TEXT,
+    text            TEXT,
+    action          TEXT    NOT NULL,  -- forward | collect | respond | command | refuse | ignore | sent
+    reason          TEXT,              -- why it was ignored
+    thread_id       INTEGER,           -- schema 2: topic or thread, when in one
+    forward_from    TEXT,              -- schema 2: who a forwarded message came from
+    reply_to        INTEGER            -- schema 2: message_id it replies to
+  );
+  CREATE INDEX IF NOT EXISTS messages_by_chat ON messages (chat_id, action);
+
+  CREATE TABLE IF NOT EXISTS access (
+    user_id    INTEGER PRIMARY KEY,
+    name       TEXT,
+    username   TEXT,
+    dm         INTEGER NOT NULL DEFAULT 0,  -- private messages reach the session
+    grp        INTEGER NOT NULL DEFAULT 0,  -- group mentions reach the session
+    updated_at INTEGER NOT NULL             -- ms since epoch
+  );
+`;
+var UNREAD = "action = 'collect' AND read_at IS NULL";
+function scopeOf(chatId, threadId) {
+  return threadId === void 0 ? { scope: "chat_id = ?", params: [chatId] } : { scope: "chat_id = ? AND thread_id = ?", params: [chatId, threadId] };
+}
+var MEDIA_COLUMNS = "kind, file_id, file_unique_id, mime, size, file_name, width, height, duration, emoji, transcript, transcript_status";
+function toMediaInfo(row) {
+  return {
+    kind: row.kind,
+    fileId: row.file_id ?? "",
+    fileUniqueId: row.file_unique_id ?? "",
+    ...row.mime !== null && { mime: row.mime },
+    ...row.size !== null && { size: row.size },
+    ...row.file_name !== null && { fileName: row.file_name },
+    ...row.width !== null && { width: row.width },
+    ...row.height !== null && { height: row.height },
+    ...row.duration !== null && { duration: row.duration },
+    ...row.emoji !== null && { emoji: row.emoji },
+    ...row.transcript_status === "ok" && { transcript: { ok: true, text: row.transcript ?? "" } },
+    ...row.transcript_status === "failed" && {
+      transcript: { ok: false, error: row.transcript ?? "unknown error" }
+    }
+  };
+}
+function toHistoryMessage(row) {
+  return {
+    id: row.message_id,
+    at: row.sent_at,
+    ...row.thread_id !== null && { threadId: row.thread_id },
+    from: {
+      id: row.sender_id ?? 0,
+      ...row.sender_name !== null && { name: row.sender_name },
+      ...row.sender_username !== null && { username: row.sender_username }
+    },
+    ...row.text !== null && { text: row.text },
+    ...row.forward_from !== null && { forwardedFrom: row.forward_from },
+    ...row.reply_to !== null && { replyTo: row.reply_to },
+    ...row.reply_to_option !== null && { replyToOption: { persistentId: row.reply_to_option } },
+    ...row.action === "forward" && { delivered: true },
+    ...row.action === "stale" && { stale: true },
+    ...row.action === "collect" && row.read_at === null && { unread: true },
+    ...row.kind !== null && { media: toDescription(toMediaInfo(row)) },
+    ...row.sent_by !== null && { fromBot: row.sent_by },
+    ...row.bot_reaction !== null && { botReaction: row.bot_reaction },
+    ...row.edited_at !== null && { edited: true },
+    ...row.deleted_at !== null && { deleted: true },
+    ...row.ephemeral_id !== null && {
+      ephemeral: {
+        id: row.ephemeral_id,
+        ...row.receiver_id !== null && { receiverId: row.receiver_id }
+      }
+    },
+    ...row.keep_until !== null && {
+      keptUntil: row.keep_until >= KEEP_FOREVER ? "forever" : row.keep_until
+    },
+    ...row.pinned_at !== null && {
+      pinned: {
+        at: row.pinned_at,
+        ...row.pinned_by !== null && { by: row.pinned_by },
+        ...row.pinned_by_username !== null && { byUsername: row.pinned_by_username }
+      }
+    }
+  };
+}
+var SCOPE_COLUMN = { dm: "dm", group: "grp" };
+var MessageStore = class _MessageStore {
+  #db;
+  /** Polls the bot sent and their votes. */
+  polls;
+  admin;
+  /** Widgets the bot sent (session-driven). */
+  widgets;
+  #insert;
+  #insertMedia;
+  #forwardedInChat;
+  #grants;
+  constructor(db) {
+    this.#db = db;
+    this.polls = new PollStore(db);
+    this.admin = new AdminStore(db);
+    this.widgets = new WidgetStore(db);
+    this.#insert = db.prepare(`
+      INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
+                            sender_id, sender_username, sender_name, text, action, reason,
+                            thread_id, forward_from, reply_to, reply_to_option,
+                            ephemeral_id, receiver_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    this.#insertMedia = db.prepare(
+      `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
+                                     file_name, width, height, duration, emoji)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    this.#forwardedInChat = db.prepare(
+      "SELECT 1 FROM messages WHERE chat_id = ? AND action IN ('forward', 'stale') LIMIT 1"
+    );
+    this.#grants = db.prepare(
+      "SELECT user_id, name, username, dm, grp, updated_at FROM access WHERE dm = 1 OR grp = 1 ORDER BY user_id"
+    );
+  }
+  /** Opens (creating if needed) a store file in a directory only this user can enter. */
+  static open(file) {
+    const dir = path7.dirname(file);
+    mkdirSync2(dir, { recursive: true, mode: 448 });
+    const info2 = lstatSync2(dir);
+    if (!info2.isDirectory()) {
+      throw new Error(`${dir} is not a directory`);
+    }
+    if ((info2.mode & 63) !== 0) {
+      chmodSync2(dir, 448);
+    }
+    closeSync(openSync(file, "a", 384));
+    chmodSync2(file, 384);
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA busy_timeout = 5000");
+    const { user_version: version } = db.prepare("PRAGMA user_version").get();
+    if (version > SCHEMA_VERSION) {
+      db.close();
+      throw new Error(`${file} was written by a newer teleclaude (schema ${version})`);
+    }
+    db.exec(SCHEMA);
+    if (version === 1) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN thread_id INTEGER;
+        ALTER TABLE messages ADD COLUMN forward_from TEXT;
+        ALTER TABLE messages ADD COLUMN reply_to INTEGER;
+      `);
+    }
+    db.exec(POLL_SCHEMA);
+    db.exec(MEDIA_SCHEMA);
+    const columns = db.prepare("PRAGMA table_info(messages)").all();
+    if (!columns.some((column) => column.name === "read_at")) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN read_at INTEGER;
+        UPDATE messages SET read_at = received_at WHERE action = 'collect';
+      `);
+    }
+    if (!columns.some((column) => column.name === "sent_by")) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN sent_by TEXT;
+        ALTER TABLE messages ADD COLUMN bot_reaction TEXT;
+        ALTER TABLE messages ADD COLUMN bot_reaction_auto INTEGER;
+      `);
+    }
+    db.exec(REACTIONS_SCHEMA);
+    db.exec(CUSTOM_EMOJI_SCHEMA);
+    const mediaColumns = db.prepare("PRAGMA table_info(media)").all();
+    if (!mediaColumns.some((column) => column.name === "transcript_status")) {
+      db.exec(`
+        ALTER TABLE media ADD COLUMN transcript TEXT;
+        ALTER TABLE media ADD COLUMN transcript_status TEXT;
+        ALTER TABLE media ADD COLUMN transcribed_at INTEGER;
+      `);
+    }
+    const messageColumns = db.prepare("PRAGMA table_info(messages)").all();
+    if (!messageColumns.some((column) => column.name === "reply_to_option")) {
+      db.exec("ALTER TABLE messages ADD COLUMN reply_to_option TEXT");
+    }
+    if (!messageColumns.some((column) => column.name === "ephemeral_id")) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN ephemeral_id INTEGER;
+        ALTER TABLE messages ADD COLUMN receiver_id INTEGER;
+      `);
+    }
+    db.exec(TOPICS_SCHEMA);
+    if (version > 0 && version < 11) {
+      db.exec(`
+        INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at, last_activity)
+        SELECT chat_id, thread_id, max(received_at), max(sent_at) FROM messages
+        WHERE thread_id IS NOT NULL GROUP BY chat_id, thread_id;
+      `);
+    }
+    db.exec(BUTTONS_SCHEMA);
+    db.exec(ADMIN_SCHEMA);
+    const sentColumns = db.prepare("PRAGMA table_info(messages)").all();
+    if (!sentColumns.some((column) => column.name === "edited_at")) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN edited_at INTEGER;
+        ALTER TABLE messages ADD COLUMN deleted_at INTEGER;
+      `);
+    }
+    const buttonColumns = db.prepare("PRAGMA table_info(buttons)").all();
+    if (!buttonColumns.some((column) => column.name === "private_reply")) {
+      db.exec("ALTER TABLE buttons ADD COLUMN private_reply TEXT");
+    }
+    db.exec(EDITS_SCHEMA);
+    db.exec(WIDGETS_SCHEMA);
+    const keepColumns = db.prepare("PRAGMA table_info(messages)").all();
+    if (!keepColumns.some((column) => column.name === "keep_until")) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN keep_until INTEGER;
+        ALTER TABLE messages ADD COLUMN keep_reason TEXT;
+        ALTER TABLE messages ADD COLUMN pinned_at INTEGER;
+        ALTER TABLE messages ADD COLUMN pinned_by INTEGER;
+        ALTER TABLE messages ADD COLUMN pinned_by_username TEXT;
+        ALTER TABLE messages ADD COLUMN pin_source TEXT;
+      `);
+    }
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    return new _MessageStore(db);
+  }
+  /** Records a received message and what was done with it; returns its row id. */
+  record(message, route2, receivedAt = Date.now()) {
+    const { chat, from } = message;
+    const result = this.#insert.run(
+      receivedAt,
+      message.date * 1e3,
+      chat.id,
+      chat.type,
+      chat.title ?? null,
+      message.message_id,
+      from?.id ?? null,
+      from?.username ?? null,
+      senderName(from) ?? null,
+      message.text ?? message.caption ?? null,
+      route2.action,
+      route2.action === "ignore" ? route2.reason : null,
+      message.is_topic_message ? message.message_thread_id ?? null : null,
+      message.forward_origin !== void 0 ? originName(message.forward_origin) : null,
+      // A reply to an ephemeral message has no message id to point at (it is 0).
+      message.reply_to_message !== void 0 && !isEphemeral(message.reply_to_message) ? message.reply_to_message.message_id : null,
+      message.reply_to_message !== void 0 ? message.reply_to_poll_option_id ?? null : null,
+      isEphemeral(message) ? message.ephemeral_message_id ?? null : null,
+      isEphemeral(message) ? message.receiver_user?.id ?? null : null
+    );
+    const row = Number(result.lastInsertRowid);
+    this.#noteTopic(message, receivedAt);
+    const media = mediaOf(message);
+    if (media !== void 0) {
+      this.#insertMedia.run(
+        row,
+        media.kind,
+        media.fileId,
+        media.fileUniqueId,
+        media.mime ?? null,
+        media.size ?? null,
+        media.fileName ?? null,
+        media.width ?? null,
+        media.height ?? null,
+        media.duration ?? null,
+        media.emoji ?? null
+      );
+    }
+    return row;
+  }
+  /**
+   * Keeps the topics table up to date from a received message: its thread's
+   * activity, and names, icons and open/closed state from topic service
+   * messages (whose thread id is the topic's).
+   */
+  #noteTopic(message, at) {
+    const chatId = message.chat.id;
+    const general = message.general_forum_topic_hidden !== void 0 ? 1 : message.general_forum_topic_unhidden !== void 0 ? 0 : void 0;
+    if (general !== void 0) {
+      this.#upsertTopic(chatId, GENERAL_TOPIC, at, { name: "General", hidden: general });
+    }
+    const thread = message.is_topic_message ? message.message_thread_id : void 0;
+    if (thread === void 0) {
+      return;
+    }
+    const created = message.forum_topic_created;
+    const edited = message.forum_topic_edited;
+    const icon = (service) => service?.icon_custom_emoji_id === void 0 ? void 0 : service.icon_custom_emoji_id === "" ? null : service.icon_custom_emoji_id;
+    this.#upsertTopic(chatId, thread, at, {
+      activity: message.date * 1e3,
+      ...created !== void 0 && {
+        name: created.name,
+        createdAt: message.date * 1e3,
+        ...created.icon_color !== void 0 && { iconColor: created.icon_color },
+        ...icon(created) !== void 0 && { iconEmoji: icon(created) }
+      },
+      ...edited?.name !== void 0 && edited.name !== "" && { name: edited.name },
+      ...icon(edited) !== void 0 && { iconEmoji: icon(edited) },
+      ...message.forum_topic_closed !== void 0 && { closed: 1 },
+      ...message.forum_topic_reopened !== void 0 && { closed: 0 }
+    });
+  }
+  #upsertTopic(chatId, threadId, at, change) {
+    this.#db.prepare("INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at) VALUES (?, ?, ?)").run(chatId, threadId, at);
+    const sets = ["updated_at = ?"];
+    const values2 = [at];
+    const set = (column, value) => {
+      if (value !== void 0) {
+        sets.push(`${column} = ?`);
+        values2.push(value);
+      }
+    };
+    set("name", change.name);
+    set("icon_color", change.iconColor);
+    set("icon_custom_emoji_id", change.iconEmoji);
+    set("closed", change.closed);
+    set("hidden", change.hidden);
+    set("created_at", change.createdAt);
+    if (change.activity !== void 0) {
+      sets.push("last_activity = max(coalesce(last_activity, 0), ?)");
+      values2.push(change.activity);
+    }
+    this.#db.prepare(`UPDATE topics SET ${sets.join(", ")} WHERE chat_id = ? AND thread_id = ?`).run(...values2, chatId, threadId);
+  }
+  /** Records a topic change the bot made itself (an admin action), as a service message would. */
+  updateTopic(chatId, threadId, change, at = Date.now()) {
+    this.#upsertTopic(chatId, threadId, at, change);
+  }
+  /** Forgets a topic the bot deleted. */
+  forgetTopic(chatId, threadId) {
+    this.#db.prepare("DELETE FROM topics WHERE chat_id = ? AND thread_id = ?").run(chatId, threadId);
+  }
+  /** A topic's name, when the bot has seen it named. */
+  topicName(chatId, threadId) {
+    if (threadId === void 0) {
+      return void 0;
+    }
+    const row = this.#db.prepare("SELECT name FROM topics WHERE chat_id = ? AND thread_id = ?").get(chatId, threadId);
+    return row?.name ?? void 0;
+  }
+  /** The topics the bot has seen in a chat, most recently active first. */
+  topics(chatId) {
+    const rows = this.#db.prepare(
+      `SELECT thread_id, name, icon_color, icon_custom_emoji_id, closed, hidden, last_activity
+         FROM topics WHERE chat_id = ?
+         ORDER BY coalesce(last_activity, updated_at) DESC, thread_id`
+    ).all(chatId);
+    return rows.map((row) => ({
+      threadId: row.thread_id,
+      ...row.name !== null && { name: row.name },
+      closed: row.closed === 1,
+      ...row.thread_id === GENERAL_TOPIC && row.hidden === 1 && { hidden: true },
+      ...row.icon_color !== null && { iconColor: row.icon_color },
+      ...row.icon_custom_emoji_id !== null && { iconCustomEmojiId: row.icon_custom_emoji_id },
+      ...row.last_activity !== null && { lastActivity: row.last_activity }
+    }));
+  }
+  /** The media of a stored message (latest copy, by Telegram message id in a chat). */
+  mediaFor(chatId, messageId) {
+    const row = this.#db.prepare(
+      `SELECT ${MEDIA_COLUMNS} FROM messages JOIN media ON media.message_row = messages.id
+         WHERE chat_id = ? AND message_id = ? ORDER BY messages.id DESC LIMIT 1`
+    ).get(chatId, messageId);
+    return row === void 0 || row.kind === null ? void 0 : toMediaInfo(row);
+  }
+  /** When the sidecar received an ephemeral message in a chat (ms since epoch), if it did. */
+  ephemeralReceivedAt(chatId, ephemeralId) {
+    const row = this.#db.prepare(
+      `SELECT received_at FROM messages WHERE chat_id = ? AND ephemeral_id = ?
+         AND action != 'sent' ORDER BY id DESC LIMIT 1`
+    ).get(chatId, ephemeralId);
+    return row?.received_at;
+  }
+  /** The thread a stored message was in, if any. */
+  threadOf(chatId, messageId) {
+    const row = this.#db.prepare(
+      "SELECT thread_id FROM messages WHERE chat_id = ? AND message_id = ? ORDER BY id DESC LIMIT 1"
+    ).get(chatId, messageId);
+    return row?.thread_id ?? void 0;
+  }
+  /**
+   * Stores a transcript (or the error of a failed attempt) on a stored
+   * message's media; returns whether there was such media to store it on.
+   */
+  saveTranscript(chatId, messageId, result, at = Date.now()) {
+    const changed = this.#db.prepare(
+      `UPDATE media SET transcript = ?, transcript_status = ?, transcribed_at = ?
+         WHERE message_row IN (SELECT id FROM messages WHERE chat_id = ? AND message_id = ?)`
+    ).run(
+      result.ok ? result.text : result.error,
+      result.ok ? "ok" : "failed",
+      at,
+      chatId,
+      messageId
+    );
+    return Number(changed.changes) > 0;
+  }
+  /**
+   * Records messages the bot sent (one row per Telegram message), for the
+   * audit trail and history. They are never unread and never instructions.
+   */
+  recordSent(sent, at = Date.now()) {
+    const ephemeral = sent.ephemeralTo !== void 0;
+    for (const messageId of sent.messageIds) {
+      this.#insert.run(
+        at,
+        at,
+        sent.chatId,
+        "sent",
+        null,
+        ephemeral ? 0 : messageId,
+        null,
+        null,
+        "Bot",
+        sent.text,
+        "sent",
+        null,
+        sent.threadId ?? null,
+        null,
+        null,
+        null,
+        ephemeral ? messageId : null,
+        sent.ephemeralTo ?? null
+      );
+      this.#db.prepare("UPDATE messages SET sent_by = ? WHERE id = last_insert_rowid()").run(sent.by);
+    }
+  }
+  /**
+   * Stores the buttons for a message about to be sent and returns Telegram's
+   * keyboard for them: callback buttons carry `b:<id>`, never the label.
+   * The ids are attached to the message once it is sent ({@link attachButtons}).
+   */
+  createButtons(chatId, rows, once, at = Date.now()) {
+    const insert = this.#db.prepare(
+      `INSERT INTO buttons (chat_id, position, kind, text, label, toast, private_reply, once,
+                            created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const ids = [];
+    const keyboard = rows.map(
+      (row, r) => row.map((button, c) => {
+        const kind = "url" in button ? "url" : "copy" in button ? "copy" : "callback";
+        const label = isCallbackButton(button) ? button.label ?? button.text : null;
+        const toast = isCallbackButton(button) ? button.toast ?? null : null;
+        const reply = isCallbackButton(button) ? button.reply ?? null : null;
+        const result = insert.run(
+          chatId,
+          r * 100 + c,
+          kind,
+          button.text,
+          label,
+          toast,
+          reply,
+          once ? 1 : 0,
+          at
+        );
+        const id = Number(result.lastInsertRowid);
+        ids.push(id);
+        if ("url" in button) {
+          return { text: button.text, url: button.url };
+        }
+        if ("copy" in button) {
+          return { text: button.text, copy_text: { text: button.copy } };
+        }
+        return { text: button.text, callback_data: `b:${id}` };
+      })
+    );
+    return { keyboard: { inline_keyboard: keyboard }, ids };
+  }
+  /** Ties stored buttons to the message they went out under. */
+  attachButtons(ids, messageId, ephemeral) {
+    const update = this.#db.prepare(
+      "UPDATE buttons SET message_id = ?, ephemeral = ? WHERE id = ?"
+    );
+    for (const id of ids) {
+      update.run(messageId, ephemeral ? 1 : 0, id);
+    }
+  }
+  /** Forgets buttons whose message was never sent. */
+  discardButtons(ids) {
+    const remove = this.#db.prepare("DELETE FROM buttons WHERE id = ? AND message_id IS NULL");
+    for (const id of ids) {
+      remove.run(id);
+    }
+  }
+  /**
+   * The callback button a press's data names, if it is one of the bot's and
+   * under the message the press came from (data from Telegram is checked,
+   * never trusted).
+   */
+  pressedButton(data, chatId, messageId, ephemeral) {
+    const match = /^b:(\d{1,15})$/.exec(data ?? "");
+    if (match === null) {
+      return void 0;
+    }
+    const row = this.#db.prepare(
+      `SELECT id, chat_id, message_id, ephemeral, text, label, toast, private_reply, once,
+                removed_at
+         FROM buttons WHERE id = ? AND kind = 'callback'`
+    ).get(Number(match[1]));
+    if (row === void 0 || row.chat_id !== chatId || row.message_id !== messageId || row.ephemeral === 1 !== ephemeral) {
+      return void 0;
+    }
+    return {
+      id: row.id,
+      chatId: row.chat_id,
+      messageId: row.message_id,
+      ephemeral: row.ephemeral === 1,
+      text: row.text,
+      label: row.label ?? row.text,
+      ...row.toast !== null && { toast: row.toast },
+      ...row.private_reply !== null && { privateReply: row.private_reply },
+      once: row.once === 1,
+      removed: row.removed_at !== null
+    };
+  }
+  /**
+   * One of the bot's own messages in a chat, by its message id or (for an
+   * ephemeral one) its ephemeral id; undefined when the bot did not send it.
+   */
+  ownMessage(chatId, ref) {
+    const row = "messageId" in ref ? this.#db.prepare(
+      `SELECT id, chat_id, message_id, ephemeral_id, receiver_id, thread_id, text, sent_at,
+                      deleted_at
+               FROM messages WHERE chat_id = ? AND action = 'sent' AND message_id = ?
+               ORDER BY id DESC LIMIT 1`
+    ).get(chatId, ref.messageId) : this.#db.prepare(
+      `SELECT id, chat_id, message_id, ephemeral_id, receiver_id, thread_id, text, sent_at,
+                      deleted_at
+               FROM messages WHERE chat_id = ? AND action = 'sent' AND ephemeral_id = ?
+               ORDER BY id DESC LIMIT 1`
+    ).get(chatId, ref.ephemeralId);
+    if (row === void 0 || "messageId" in ref && ref.messageId === 0) {
+      return void 0;
+    }
+    return {
+      row: row.id,
+      chatId: row.chat_id,
+      messageId: row.message_id,
+      ...row.ephemeral_id !== null && { ephemeralId: row.ephemeral_id },
+      ...row.receiver_id !== null && { receiverId: row.receiver_id },
+      ...row.thread_id !== null && { threadId: row.thread_id },
+      text: row.text ?? "",
+      at: row.sent_at,
+      deleted: row.deleted_at !== null
+    };
+  }
+  /** Records an edit of one of the bot's messages, keeping the earlier text. */
+  recordEdit(message, newText, by, at = Date.now()) {
+    this.#db.prepare(
+      "INSERT INTO message_edits (message_row, at, by, old_text, new_text) VALUES (?, ?, ?, ?, ?)"
+    ).run(message.row, at, by, message.text, newText ?? null);
+    if (newText !== void 0) {
+      this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(newText, at, message.row);
+    } else {
+      this.#db.prepare("UPDATE messages SET edited_at = ? WHERE id = ?").run(at, message.row);
+    }
+  }
+  /** The earlier texts of one of the bot's messages, oldest first. */
+  editsOf(row) {
+    const rows = this.#db.prepare(
+      "SELECT at, by, old_text, new_text FROM message_edits WHERE message_row = ? ORDER BY id"
+    ).all(row);
+    return rows.map((r) => ({
+      at: r.at,
+      by: r.by,
+      ...r.old_text !== null && { oldText: r.old_text },
+      ...r.new_text !== null && { newText: r.new_text }
+    }));
+  }
+  /** Marks some of the bot's messages deleted; the store keeps their text. */
+  markDeleted(rows, at = Date.now()) {
+    const update = this.#db.prepare(
+      "UPDATE messages SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL"
+    );
+    for (const row of rows) {
+      update.run(at, row);
+    }
+  }
+  /** Records a press of a callback button. */
+  recordPress(button, user, allowed, at = Date.now()) {
+    this.#db.prepare(
+      `INSERT INTO button_presses (button_id, chat_id, message_id, user_id, user_name, username, allowed, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      button.id,
+      button.chatId,
+      button.messageId ?? 0,
+      user.id,
+      user.name ?? null,
+      user.username ?? null,
+      allowed ? 1 : 0,
+      at
+    );
+  }
+  /** Marks the buttons under a message as taken off it. */
+  markButtonsRemoved(chatId, messageId, ephemeral, at = Date.now()) {
+    this.#db.prepare(
+      "UPDATE buttons SET removed_at = ? WHERE chat_id = ? AND message_id = ? AND ephemeral = ? AND removed_at IS NULL"
+    ).run(at, chatId, messageId, ephemeral ? 1 : 0);
+  }
+  /** The buttons under a message, in order (texts), and whether they were removed. */
+  buttonsOn(chatId, messageId, ephemeral) {
+    const rows = this.#db.prepare(
+      `SELECT text, removed_at FROM buttons
+         WHERE chat_id = ? AND message_id = ? AND ephemeral = ? ORDER BY position`
+    ).all(chatId, messageId, ephemeral ? 1 : 0);
+    if (rows.length === 0) {
+      return void 0;
+    }
+    return {
+      texts: rows.map((row) => row.text),
+      removed: rows.some((row) => row.removed_at !== null)
+    };
+  }
+  /** Presses of the buttons under a message, oldest first. */
+  buttonPresses(chatId, messageId) {
+    const rows = this.#db.prepare(
+      `SELECT b.text, b.label, p.user_id, p.user_name, p.username, p.allowed, p.at
+         FROM button_presses p JOIN buttons b ON b.id = p.button_id
+         WHERE p.chat_id = ? AND p.message_id = ? ORDER BY p.id`
+    ).all(chatId, messageId);
+    return rows.map((row) => ({
+      text: row.text,
+      label: row.label ?? row.text,
+      user: {
+        id: row.user_id,
+        ...row.user_name !== null && { name: row.user_name },
+        ...row.username !== null && { username: row.username }
+      },
+      allowed: row.allowed === 1,
+      at: row.at
+    }));
+  }
+  /**
+   * Records the bot's own reaction on a message (`undefined` when cleared);
+   * `auto` marks one teleclaude set by itself, as opposed to a session's.
+   */
+  setBotReaction(chatId, messageId, emoji, auto) {
+    this.#db.prepare(
+      `UPDATE messages SET bot_reaction = ?, bot_reaction_auto = ?
+         WHERE id = (SELECT max(id) FROM messages WHERE chat_id = ? AND message_id = ?)`
+    ).run(emoji ?? null, auto ? 1 : 0, chatId, messageId);
+  }
+  /** Instructions in a chat still carrying the reaction teleclaude set by itself (not a session's). */
+  autoReacted(chatId, emoji) {
+    const rows = this.#db.prepare(
+      `SELECT message_id FROM messages WHERE chat_id = ? AND action = 'forward'
+         AND bot_reaction = ? AND bot_reaction_auto = 1`
+    ).all(chatId, emoji);
+    return rows.map((row) => row.message_id);
+  }
+  /** Whether the bot sent this message (it is in the store as sent). */
+  sentByBot(chatId, messageId) {
+    return this.#db.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ? AND action = 'sent'").get(chatId, messageId) !== void 0;
+  }
+  /** Records a change of someone's reaction. */
+  recordReaction(change) {
+    this.#db.prepare(
+      `INSERT INTO reactions (chat_id, message_id, user_id, user_name, username, actor, old, new, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      change.chatId,
+      change.messageId,
+      change.user?.id ?? null,
+      change.user?.name ?? null,
+      change.user?.username ?? null,
+      change.actor ?? null,
+      JSON.stringify(change.old),
+      JSON.stringify(change.new),
+      change.at
+    );
+  }
+  /** Records the anonymous reaction totals Telegram reports for a message. */
+  recordReactionCounts(chatId, messageId, counts, at = Date.now()) {
+    this.#db.prepare(
+      `INSERT INTO reaction_counts (chat_id, message_id, counts, at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (chat_id, message_id) DO UPDATE SET counts = excluded.counts, at = excluded.at`
+    ).run(chatId, messageId, JSON.stringify(counts), at);
+  }
+  /**
+   * Current reactions on messages of a chat: each person's latest change,
+   * merged with anonymous totals (the larger count wins).
+   */
+  reactionsOn(chatId, messageIds) {
+    const result = /* @__PURE__ */ new Map();
+    if (messageIds.length === 0) {
+      return result;
+    }
+    const marks = messageIds.map(() => "?").join(", ");
+    const latest = this.#db.prepare(
+      `SELECT r.message_id, r.user_id, r.user_name, r.username, r.actor, r.new FROM reactions r
+         WHERE r.chat_id = ? AND r.message_id IN (${marks})
+           AND r.id = (SELECT max(id) FROM reactions q
+                       WHERE q.chat_id = r.chat_id AND q.message_id = r.message_id
+                         AND coalesce(q.user_id, -1) = coalesce(r.user_id, -1)
+                         AND coalesce(q.actor, '') = coalesce(r.actor, ''))`
+    ).all(chatId, ...messageIds);
+    const tallies = /* @__PURE__ */ new Map();
+    const tally = (messageId) => {
+      let map = tallies.get(messageId);
+      if (map === void 0) {
+        map = /* @__PURE__ */ new Map();
+        tallies.set(messageId, map);
+      }
+      return map;
+    };
+    for (const row of latest) {
+      const who = row.user_name ?? (row.username !== null ? `@${row.username}` : row.actor ?? "someone");
+      for (const reaction of JSON.parse(row.new)) {
+        const entry = tally(row.message_id).get(reaction) ?? { count: 0, by: [] };
+        entry.count++;
+        entry.by.push(who);
+        tally(row.message_id).set(reaction, entry);
+      }
+    }
+    const counts = this.#db.prepare(
+      `SELECT message_id, counts FROM reaction_counts WHERE chat_id = ? AND message_id IN (${marks})`
+    ).all(chatId, ...messageIds);
+    for (const row of counts) {
+      for (const { reaction, count } of JSON.parse(row.counts)) {
+        const entry = tally(row.message_id).get(reaction) ?? { count: 0, by: [] };
+        entry.count = Math.max(entry.count, count);
+        tally(row.message_id).set(reaction, entry);
+      }
+    }
+    for (const [messageId, map] of tallies) {
+      result.set(
+        messageId,
+        [...map].filter(([, entry]) => entry.count > 0).map(([reaction, entry]) => ({
+          reaction,
+          count: entry.count,
+          ...entry.by.length > 0 && { by: entry.by }
+        }))
+      );
+    }
+    return result;
+  }
+  /** Subscribes to reactions on a message, or (no message id) on every message of a chat. */
+  subscribeReactions(chatId, messageId, at = Date.now()) {
+    this.#db.prepare(
+      `INSERT INTO reaction_subscriptions (chat_id, message_id, created_at) VALUES (?, ?, ?)
+         ON CONFLICT DO NOTHING`
+    ).run(chatId, messageId ?? 0, at);
+  }
+  /** Ends a subscription; without a message id, every subscription in the chat. Returns how many. */
+  unsubscribeReactions(chatId, messageId) {
+    const result = messageId === void 0 ? this.#db.prepare("DELETE FROM reaction_subscriptions WHERE chat_id = ?").run(chatId) : this.#db.prepare("DELETE FROM reaction_subscriptions WHERE chat_id = ? AND message_id = ?").run(chatId, messageId);
+    return Number(result.changes);
+  }
+  /** Whether reactions on a message are subscribed to (the message itself, or its whole chat). */
+  reactionsSubscribed(chatId, messageId) {
+    return this.#db.prepare(
+      "SELECT 1 FROM reaction_subscriptions WHERE chat_id = ? AND message_id IN (?, 0) LIMIT 1"
+    ).get(chatId, messageId) !== void 0;
+  }
+  /** Unread forwarded messages in a chat (and thread, if given). */
+  unreadCount(chatId, threadId) {
+    const { scope, params } = scopeOf(chatId, threadId);
+    const row = this.#db.prepare(`SELECT count(*) AS n FROM messages WHERE ${scope} AND ${UNREAD}`).get(...params);
+    return row.n;
+  }
+  /** Marks forwarded messages of a chat read; returns the ids that were unread. */
+  markRead(chatId, messageIds, at = Date.now()) {
+    if (messageIds.length === 0) {
+      return [];
+    }
+    const marks = messageIds.map(() => "?").join(", ");
+    const rows = this.#db.prepare(
+      `UPDATE messages SET read_at = ? WHERE chat_id = ? AND ${UNREAD}
+         AND message_id IN (${marks}) RETURNING message_id`
+    ).all(at, chatId, ...messageIds);
+    return rows.map((row) => row.message_id);
+  }
+  /**
+   * When a chat (and thread) last received a message, and when its latest
+   * delivered message (instruction) arrived; ms since epoch.
+   */
+  activity(chatId, threadId) {
+    const { scope, params } = scopeOf(chatId, threadId);
+    const row = this.#db.prepare(
+      `SELECT max(received_at) AS last,
+                max(CASE WHEN action = 'forward' THEN received_at END) AS instruction
+         FROM messages WHERE ${scope} AND action <> 'sent'`
+    ).get(...params);
+    return {
+      ...row.last !== null && { lastAt: row.last },
+      ...row.instruction !== null && { instructionAt: row.instruction }
+    };
+  }
+  /** How many stored messages a history query matches, and how many of them are unread. */
+  historyCount(query) {
+    const { where, params } = this.#historyWhere(query);
+    const row = this.#db.prepare(
+      `SELECT count(*) AS total, coalesce(sum(CASE WHEN ${UNREAD} THEN 1 ELSE 0 END), 0) AS unread
+         FROM messages WHERE ${where}`
+    ).get(...params);
+    return { total: row.total, unread: row.unread };
+  }
+  /**
+   * Stored messages of one chat (and thread, if given), oldest first; at most
+   * `limit`, the latest ones when more match. The default range is everything
+   * since the instruction before the latest one: the latest delivered message,
+   * whatever came between it and the one delivered before it, and whatever
+   * came after it (the forwards sent with it among them: Telegram sends a
+   * comment before the messages it forwards). With `unread`, only unread
+   * forwarded messages.
+   */
+  history(query) {
+    const { where, params } = this.#historyWhere(query);
+    const range = query.range;
+    const limit = Math.min(range.kind === "last" ? range.count : query.limit, query.limit);
+    const rows = this.#db.prepare(
+      `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
+                action, forward_from, reply_to, reply_to_option, read_at, sent_by, bot_reaction,
+                chat_id, ephemeral_id, receiver_id, edited_at, deleted_at,
+                keep_until, pinned_at, pinned_by, pinned_by_username,
+                ${MEDIA_COLUMNS}
+         FROM messages LEFT JOIN media ON media.message_row = messages.id
+         WHERE ${where} ORDER BY id DESC LIMIT ?`
+    ).all(...params, limit + 1);
+    const truncated = rows.length > limit;
+    const messages = rows.slice(0, limit).reverse().map(toHistoryMessage).sort((a, b) => a.at - b.at).map((message) => {
+      const topic = this.topicName(query.chatId, message.threadId);
+      return topic === void 0 ? message : { ...message, topic };
+    });
+    const reactions = this.reactionsOn(
+      query.chatId,
+      messages.filter((message) => message.ephemeral === void 0).map((message) => message.id)
+    );
+    const describe2 = (text2) => describeReaction(text2, (id) => this.customEmoji([id]).get(id));
+    for (const message of messages) {
+      const summary = message.ephemeral === void 0 ? reactions.get(message.id) : void 0;
+      if (summary !== void 0 && summary.length > 0) {
+        message.reactions = summary.map((entry) => ({
+          ...entry,
+          reaction: describe2(entry.reaction)
+        }));
+      }
+      if (message.botReaction !== void 0) {
+        message.botReaction = describe2(message.botReaction);
+      }
+      if (message.fromBot !== void 0) {
+        const ephemeral = message.ephemeral !== void 0;
+        const id = message.ephemeral?.id ?? message.id;
+        const buttons = this.buttonsOn(query.chatId, id, ephemeral);
+        if (buttons !== void 0) {
+          message.buttons = buttons.texts;
+          if (buttons.removed) {
+            message.buttonsRemoved = true;
+          }
+          const presses = this.buttonPresses(query.chatId, id);
+          if (presses.length > 0) {
+            message.presses = presses;
+          }
+        }
+      }
+      if (message.replyToOption !== void 0 && message.replyTo !== void 0) {
+        message.replyToOption = this.optionReply(
+          query.chatId,
+          message.replyTo,
+          message.replyToOption.persistentId
+        );
+      }
+    }
+    return { messages, truncated };
+  }
+  /**
+   * What a reply to a poll option refers to: the poll sent as message
+   * `pollMessageId` in the chat, and its option with that persistent id.
+   * Only the persistent id when the bot does not know the poll or option.
+   */
+  optionReply(chatId, pollMessageId, persistentId) {
+    const poll = this.polls.byMessage(chatId, pollMessageId);
+    const option = poll?.options.find((candidate) => candidate.persistentId === persistentId);
+    if (poll === void 0 || option === void 0) {
+      return { persistentId };
+    }
+    return {
+      persistentId,
+      pollId: poll.id,
+      index: option.index,
+      text: option.text,
+      question: poll.question
+    };
+  }
+  /** Messages replying to options of the poll sent as `pollMessageId`, oldest first. */
+  optionReplies(chatId, pollMessageId) {
+    const rows = this.#db.prepare(
+      `SELECT reply_to_option, message_id, sender_id, sender_name, sender_username, sent_at, text
+         FROM messages
+         WHERE chat_id = ? AND reply_to = ? AND reply_to_option IS NOT NULL AND action != 'sent'
+         ORDER BY id`
+    ).all(chatId, pollMessageId);
+    return rows.map((row) => ({
+      persistentId: row.reply_to_option,
+      messageId: row.message_id,
+      from: {
+        id: row.sender_id ?? 0,
+        ...row.sender_name !== null && { name: row.sender_name },
+        ...row.sender_username !== null && { username: row.sender_username }
+      },
+      at: row.sent_at,
+      text: row.text ?? ""
+    }));
+  }
+  /** What Telegram said these custom emoji are, for the ids looked up before. */
+  customEmoji(ids) {
+    const result = /* @__PURE__ */ new Map();
+    if (ids.length === 0) {
+      return result;
+    }
+    const marks = ids.map(() => "?").join(", ");
+    const rows = this.#db.prepare(`SELECT id, emoji, set_name, format FROM custom_emoji WHERE id IN (${marks})`).all(...ids);
+    for (const row of rows) {
+      result.set(row.id, {
+        id: row.id,
+        ...row.emoji !== null && { emoji: row.emoji },
+        ...row.set_name !== null && { setName: row.set_name },
+        format: row.format
+      });
+    }
+    return result;
+  }
+  /** Keeps Telegram's description of custom emoji (replacing an older one). */
+  saveCustomEmoji(entries, at = Date.now()) {
+    const insert = this.#db.prepare(
+      `INSERT INTO custom_emoji (id, emoji, set_name, format, looked_up_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET emoji = excluded.emoji, set_name = excluded.set_name,
+         format = excluded.format, looked_up_at = excluded.looked_up_at`
+    );
+    for (const entry of entries) {
+      insert.run(entry.id, entry.emoji ?? null, entry.setName ?? null, entry.format, at);
+    }
+  }
+  /** A stored reaction text for display, custom emoji described where known. */
+  describeReaction(text2) {
+    return describeReaction(text2, (id) => this.customEmoji([id]).get(id));
+  }
+  #historyWhere(query) {
+    const { scope, params } = scopeOf(query.chatId, query.threadId);
+    const where = [scope];
+    const range = query.range;
+    const delivered = (count) => this.#db.prepare(
+      `SELECT id FROM messages WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT ?`
+    ).all(...params, count);
+    switch (range.kind) {
+      case "since-instruction": {
+        const latest = delivered(2);
+        if (latest.length > 0) {
+          where.push("id > ?");
+          params.push(latest[1]?.id ?? 0);
+        }
+        break;
+      }
+      case "after-instruction": {
+        where.push("id > ?");
+        params.push(delivered(1)[0]?.id ?? 0);
+        break;
+      }
+      case "list":
+        where.push(`message_id IN (${range.ids.map(() => "?").join(", ")})`);
+        params.push(...range.ids);
+        break;
+      case "last":
+        break;
+      case "ids":
+        if (range.from !== void 0) {
+          where.push("message_id >= ?");
+          params.push(range.from);
+        }
+        if (range.to !== void 0) {
+          where.push("message_id <= ?");
+          params.push(range.to);
+        }
+        break;
+      case "time":
+        where.push("sent_at >= ?");
+        params.push(range.from);
+        if (range.to !== void 0) {
+          where.push("sent_at <= ?");
+          params.push(range.to);
+        }
+        break;
+    }
+    if (query.unread === true) {
+      where.push(UNREAD);
+    }
+    if (query.kept === true) {
+      where.push("keep_until IS NOT NULL");
+    }
+    if (query.pinned === true) {
+      where.push("pinned_at IS NOT NULL");
+    }
+    return { where: where.join(" AND "), params };
+  }
+  /** Groups the bot has stored messages from, most recently active first, with their latest title. */
+  knownGroups() {
+    const rows = this.#db.prepare(
+      `SELECT chat_id, chat_type, chat_title, MAX(received_at) AS last FROM messages
+         WHERE chat_type IN ('group', 'supergroup') GROUP BY chat_id ORDER BY last DESC`
+    ).all();
+    return rows.map((row) => ({
+      id: row.chat_id,
+      type: row.chat_type,
+      ...row.chat_title !== null && { title: row.chat_title }
+    }));
+  }
+  /**
+   * Who the bot knows, from its stored messages and grants: users it received
+   * messages from (or granted access), and groups it received messages in,
+   * most recently active first; at most `limit` of each. No message text.
+   */
+  contacts(ownerId, kind, limit) {
+    let truncated = false;
+    let users = [];
+    let groups = [];
+    if (kind !== "groups") {
+      const rows = this.#db.prepare(
+        `SELECT m.sender_id AS id,
+                  (SELECT sender_name FROM messages n
+                   WHERE n.sender_id = m.sender_id AND sender_name IS NOT NULL
+                   ORDER BY n.id DESC LIMIT 1) AS name,
+                  (SELECT sender_username FROM messages n
+                   WHERE n.sender_id = m.sender_id AND sender_username IS NOT NULL
+                   ORDER BY n.id DESC LIMIT 1) AS username,
+                  sum(m.chat_type = 'private') AS private_messages,
+                  max(CASE WHEN m.chat_type = 'private' THEN m.sent_at END) AS private_last,
+                  sum(m.chat_type IN ('group', 'supergroup')) AS group_messages,
+                  max(CASE WHEN m.chat_type IN ('group', 'supergroup') THEN m.sent_at END) AS group_last,
+                  max(m.sent_at) AS last
+           FROM messages m WHERE m.sender_id IS NOT NULL
+           GROUP BY m.sender_id ORDER BY last DESC`
+      ).all();
+      const grants = new Map(this.grants().map((grant) => [grant.userId, grant]));
+      const seen = /* @__PURE__ */ new Set();
+      users = rows.map((row) => {
+        seen.add(row.id);
+        const grant = grants.get(row.id);
+        const name = row.name ?? grant?.name;
+        const username = row.username ?? grant?.username;
+        return {
+          id: row.id,
+          ...name !== void 0 && { name },
+          ...username !== void 0 && { username },
+          ...row.id === ownerId && { owner: true },
+          access: { dm: grant?.dm ?? false, group: grant?.group ?? false },
+          privateMessages: row.private_messages,
+          ...row.private_last !== null && { privateLastAt: row.private_last },
+          groupMessages: row.group_messages,
+          ...row.group_last !== null && { groupLastAt: row.group_last }
+        };
+      });
+      for (const grant of grants.values()) {
+        if (!seen.has(grant.userId)) {
+          users.push({
+            id: grant.userId,
+            ...grant.name !== void 0 && { name: grant.name },
+            ...grant.username !== void 0 && { username: grant.username },
+            ...grant.userId === ownerId && { owner: true },
+            access: { dm: grant.dm, group: grant.group },
+            privateMessages: 0,
+            groupMessages: 0
+          });
+        }
+      }
+      truncated ||= users.length > limit;
+      users = users.slice(0, limit);
+    }
+    if (kind !== "users") {
+      const rows = this.#db.prepare(
+        `SELECT m.chat_id AS id, max(m.chat_type) AS type,
+                  (SELECT chat_title FROM messages n
+                   WHERE n.chat_id = m.chat_id AND chat_title IS NOT NULL
+                   ORDER BY n.id DESC LIMIT 1) AS title,
+                  count(*) AS messages, max(m.sent_at) AS last
+           FROM messages m WHERE m.chat_type IN ('group', 'supergroup')
+           GROUP BY m.chat_id ORDER BY last DESC LIMIT ?`
+      ).all(limit + 1);
+      truncated ||= rows.length > limit;
+      const memberships = new Map(this.admin.memberships().map((m) => [m.chatId, m]));
+      groups = rows.slice(0, limit).map((row) => {
+        const status = memberships.get(row.id)?.status;
+        memberships.delete(row.id);
+        return {
+          id: row.id,
+          type: row.type,
+          ...row.title !== null && { title: row.title },
+          messages: row.messages,
+          lastAt: row.last,
+          ...status !== void 0 && { botStatus: status }
+        };
+      });
+      for (const m of memberships.values()) {
+        if (groups.length >= limit) {
+          truncated = true;
+          break;
+        }
+        groups.push({
+          id: m.chatId,
+          type: m.chatType,
+          ...m.title !== void 0 && { title: m.title },
+          messages: 0,
+          lastAt: m.updatedAt,
+          botStatus: m.status
+        });
+      }
+    }
+    return { users, groups, truncated };
+  }
+  /**
+   * Deletes messages received before `before` (ms since epoch), except those
+   * kept longer: a `keep_until` still in the future, or a pin younger than the
+   * pin retention (`pinnedBefore`: pins from before it go too; undefined keeps
+   * pins for ever). The longest applicable retention wins. A kept message's
+   * related rows (media, edits, reactions, buttons and presses) stay with it.
+   * Returns how many messages were deleted.
+   */
+  pruneBefore(before, options = {}) {
+    const now = options.now ?? Date.now();
+    const pinned = options.pinnedBefore === void 0 ? "pinned_at IS NULL" : "(pinned_at IS NULL OR pinned_at < ?)";
+    const params = [before, now];
+    if (options.pinnedBefore !== void 0) {
+      params.push(options.pinnedBefore);
+    }
+    const result = this.#db.prepare(
+      `DELETE FROM messages WHERE received_at < ?
+           AND (keep_until IS NULL OR keep_until <= ?) AND ${pinned}`
+    ).run(...params);
+    this.#dropOrphans(before);
+    this.polls.pruneClosedBefore(before);
+    this.admin.pruneBefore(before);
+    return Number(result.changes);
+  }
+  /** Related rows older than `before` whose message is gone (kept messages keep theirs). */
+  #dropOrphans(before) {
+    const gone = (table) => `NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ${table}.chat_id
+         AND (m.message_id = ${table}.message_id OR m.ephemeral_id = ${table}.message_id))`;
+    this.#db.exec("DELETE FROM media WHERE message_row NOT IN (SELECT id FROM messages)");
+    this.#db.exec("DELETE FROM message_edits WHERE message_row NOT IN (SELECT id FROM messages)");
+    this.#db.prepare(`DELETE FROM reactions WHERE at < ? AND ${gone("reactions")}`).run(before);
+    this.#db.prepare(`DELETE FROM reaction_counts WHERE at < ? AND ${gone("reaction_counts")}`).run(before);
+    this.#db.prepare(`DELETE FROM button_presses WHERE at < ? AND ${gone("button_presses")}`).run(before);
+    this.#db.prepare(
+      `DELETE FROM buttons WHERE created_at < ? AND (message_id IS NULL OR ${gone("buttons")})`
+    ).run(before);
+  }
+  /**
+   * Sets how long the messages a query selects are kept: until `keepUntil`
+   * (ms; KEEP_FOREVER for ever), or back to the bot's default (null). `reason`
+   * says what set it (keep, reaction, tag:<name>). A reaction or tag only ever
+   * extends a message's retention and never shortens one set by `keep`; an
+   * explicit keep sets it as asked. Returns how many messages changed.
+   */
+  setKeep(query, keepUntil, reason) {
+    const { where, params } = this.#historyWhere(query);
+    const conditions = [where];
+    if (query.ephemeralId !== void 0) {
+      conditions.push("ephemeral_id = ?");
+      params.push(query.ephemeralId);
+    }
+    const limit = query.range.kind === "last" ? query.range.count : -1;
+    const target = `id IN (SELECT id FROM messages WHERE ${conditions.join(" AND ")}
+                           ORDER BY id DESC LIMIT ?)`;
+    if (reason === "keep") {
+      return Number(
+        this.#db.prepare(`UPDATE messages SET keep_until = ?, keep_reason = ? WHERE ${target}`).run(keepUntil, keepUntil === null ? null : reason, ...params, limit).changes
+      );
+    }
+    if (keepUntil === null) {
+      return Number(
+        this.#db.prepare(
+          `UPDATE messages SET keep_until = NULL, keep_reason = NULL
+             WHERE ${target} AND keep_reason = ?`
+        ).run(...params, limit, reason).changes
+      );
+    }
+    return Number(
+      this.#db.prepare(
+        `UPDATE messages SET keep_until = ?, keep_reason = ?
+           WHERE ${target} AND (keep_until IS NULL OR keep_until < ?)`
+      ).run(keepUntil, reason, ...params, limit, keepUntil).changes
+    );
+  }
+  /** Whether a message is stored (by its Telegram id in a chat). */
+  hasMessage(chatId, messageId) {
+    return this.#db.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ? LIMIT 1").get(chatId, messageId) !== void 0;
+  }
+  /**
+   * Marks a stored message pinned (who pinned it, when, how the bot learned
+   * of it: a pin service message, getChat's top pin, or the bot's own pin).
+   * Returns whether it was newly marked: a message already pinned keeps its first pin.
+   */
+  markPinned(pin) {
+    const result = this.#db.prepare(
+      `UPDATE messages SET pinned_at = ?, pinned_by = ?, pinned_by_username = ?, pin_source = ?
+         WHERE chat_id = ? AND message_id = ? AND pinned_at IS NULL`
+    ).run(pin.at, pin.by ?? null, pin.byUsername ?? null, pin.source, pin.chatId, pin.messageId);
+    return Number(result.changes) > 0;
+  }
+  /** Pinned messages the store knows, latest pin first (one chat, or all). */
+  pins(chatIds, limit = 50) {
+    if (chatIds !== void 0 && chatIds.length === 0) {
+      return [];
+    }
+    const inChats = chatIds === void 0 ? "" : `AND chat_id IN (${chatIds.map(() => "?").join(", ")})`;
+    const rows = this.#db.prepare(
+      `SELECT chat_id, chat_title, message_id, sent_at, sender_id, sender_username, text,
+                pinned_at, pinned_by, pinned_by_username, pin_source
+         FROM messages WHERE pinned_at IS NOT NULL ${inChats}
+         ORDER BY pinned_at DESC LIMIT ?`
+    ).all(...chatIds ?? [], limit);
+    return rows.map((row) => ({
+      chatId: row.chat_id,
+      ...row.chat_title !== null && { chatTitle: row.chat_title },
+      messageId: row.message_id,
+      sentAt: row.sent_at,
+      ...row.sender_id !== null && { senderId: row.sender_id },
+      ...row.sender_username !== null && { senderUsername: row.sender_username },
+      ...row.text !== null && { text: row.text },
+      pinnedAt: row.pinned_at,
+      ...row.pinned_by !== null && { pinnedBy: row.pinned_by },
+      ...row.pinned_by_username !== null && { pinnedByUsername: row.pinned_by_username },
+      source: row.pin_source ?? "service"
+    }));
+  }
+  /**
+   * Releases pins in the store (the messages fall back to the other
+   * retention rules) or deletes the pinned messages outright, selected by
+   * chat, message ids and/or a pin time cut-off. The pin in Telegram is never
+   * touched. Returns how many messages were affected.
+   */
+  prunePins(select) {
+    const where = ["pinned_at IS NOT NULL"];
+    const params = [];
+    if (select.chatIds !== void 0) {
+      if (select.chatIds.length === 0) {
+        return 0;
+      }
+      where.push(`chat_id IN (${select.chatIds.map(() => "?").join(", ")})`);
+      params.push(...select.chatIds);
+    }
+    if (select.messageIds !== void 0 && select.messageIds.length > 0) {
+      where.push(`message_id IN (${select.messageIds.map(() => "?").join(", ")})`);
+      params.push(...select.messageIds);
+    }
+    if (select.pinnedBefore !== void 0) {
+      where.push("pinned_at < ?");
+      params.push(select.pinnedBefore);
+    }
+    const clause = where.join(" AND ");
+    if (select.action === "release") {
+      return Number(
+        this.#db.prepare(
+          `UPDATE messages SET pinned_at = NULL, pinned_by = NULL, pinned_by_username = NULL,
+               pin_source = NULL WHERE ${clause}`
+        ).run(...params).changes
+      );
+    }
+    const changes = Number(
+      this.#db.prepare(`DELETE FROM messages WHERE ${clause}`).run(...params).changes
+    );
+    this.#dropOrphans(Number.MAX_SAFE_INTEGER);
+    return changes;
+  }
+  /** The chats with pinned messages in the store. */
+  pinnedChats() {
+    return this.#db.prepare("SELECT DISTINCT chat_id FROM messages WHERE pinned_at IS NOT NULL").all().map((row) => row.chat_id);
+  }
+  /** How many stored messages are kept past the default retention, and how many are pinned. */
+  retentionCounts() {
+    const row = this.#db.prepare(
+      `SELECT coalesce(sum(CASE WHEN keep_until IS NOT NULL THEN 1 ELSE 0 END), 0) AS kept,
+                coalesce(sum(CASE WHEN pinned_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS pinned
+         FROM messages`
+    ).get();
+    return { kept: row.kept, pinned: row.pinned };
+  }
+  /**
+   * Whether the session may send to a chat: the owner's private chat, or a chat
+   * where an allowed user has addressed the bot (a message was forwarded), which
+   * includes the private chats of users granted DM access once they write.
+   */
+  canReplyTo(chatId, ownerId) {
+    return chatId === ownerId || this.#forwardedInChat.get(chatId) !== void 0;
+  }
+  /** Grants a user access in a scope, keeping any other scope they have. */
+  grant(user, scope, at = Date.now()) {
+    const column = SCOPE_COLUMN[scope];
+    this.#db.prepare(
+      `INSERT INTO access (user_id, name, username, ${column}, updated_at) VALUES (?, ?, ?, 1, ?)
+         ON CONFLICT (user_id) DO UPDATE SET
+           ${column} = 1,
+           name = coalesce(excluded.name, name),
+           username = coalesce(excluded.username, username),
+           updated_at = excluded.updated_at`
+    ).run(user.id, user.name ?? null, user.username ?? null, at);
+  }
+  /** Revokes a user's access in one scope, or in all when none is given. Returns whether anything changed. */
+  revoke(userId, scope, at = Date.now()) {
+    const columns = scope === void 0 ? ["dm", "grp"] : [SCOPE_COLUMN[scope]];
+    const set = columns.map((column) => `${column} = 0`).join(", ");
+    const held = columns.map((column) => `${column} = 1`).join(" OR ");
+    const result = this.#db.prepare(`UPDATE access SET ${set}, updated_at = ? WHERE user_id = ? AND (${held})`).run(at, userId);
+    return Number(result.changes) > 0;
+  }
+  /** Current grants, for listing to the owner. */
+  grants() {
+    return this.#grants.all().map((row) => {
+      const r = row;
+      return {
+        userId: r.user_id,
+        ...r.name !== null && { name: r.name },
+        ...r.username !== null && { username: r.username },
+        dm: r.dm === 1,
+        group: r.grp === 1,
+        updatedAt: r.updated_at
+      };
+    });
+  }
+  /** One user's access to the bot, as of now. */
+  accessOf(userId, ownerId) {
+    if (userId === ownerId) {
+      return "owner";
+    }
+    const row = this.#db.prepare("SELECT dm, grp FROM access WHERE user_id = ?").get(userId);
+    const dm = row?.dm === 1;
+    const group = row?.grp === 1;
+    return dm && group ? "both" : dm ? "dm" : group ? "group" : "none";
+  }
+  /** The access rules for routing, the owner always included. */
+  access(ownerId) {
+    const grants = this.grants();
+    return {
+      ownerId,
+      dmUsers: new Set(grants.filter((g) => g.dm).map((g) => g.userId)),
+      groupUsers: new Set(grants.filter((g) => g.group).map((g) => g.userId))
+    };
+  }
+  /** Whether the database answers a trivial query (for health checks). */
+  ping() {
+    try {
+      return this.#db.prepare("SELECT 1 AS one").get() !== void 0;
+    } catch {
+      return false;
+    }
+  }
+  close() {
+    this.#db.close();
+  }
+};
+
 // src/sidecar/telegram.ts
 var import_grammy = __toESM(require_mod2(), 1);
 import { createWriteStream } from "node:fs";
@@ -28629,6 +30821,8 @@ var SidecarTelemetry = class {
   #transcriptions;
   #transcriptionDuration;
   #pruned;
+  #kept;
+  #pins;
   constructor(options = {}) {
     this.#now = options.now ?? Date.now;
     this.startedAt = this.#now();
@@ -28723,6 +30917,16 @@ var SidecarTelemetry = class {
       name: "teleclaude.store.pruned",
       description: "Messages deleted past the retention period",
       unit: "{message}"
+    });
+    this.#kept = r.counter({
+      name: "teleclaude.store.kept",
+      description: "Messages given their own retention, by reason (keep, reaction)",
+      unit: "{message}"
+    });
+    this.#pins = r.counter({
+      name: "teleclaude.store.pins",
+      description: "Pins recorded, by how the bot learned of them",
+      unit: "{pin}"
     });
     const o = () => this.#observations;
     const seconds = (ms) => ms === void 0 ? void 0 : ms / 1e3;
@@ -28880,6 +31084,14 @@ var SidecarTelemetry = class {
   transcription(outcome, seconds) {
     this.#transcriptions.add(1, { outcome });
     this.#transcriptionDuration.record(seconds);
+  }
+  kept(count, reason = "keep") {
+    if (count > 0) {
+      this.#kept.add(count, { reason });
+    }
+  }
+  pinRecorded(source) {
+    this.#pins.add(1, { source });
   }
   pruned(count) {
     if (count > 0) {
@@ -29477,13 +31689,13 @@ function fileDownloadUrl(token, filePath, environment) {
 import { execFile as execFile2 } from "node:child_process";
 import { mkdtemp, rm as rm3 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/shared/transcription-env.ts
 import { execFile } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
 import { mkdir as mkdir2, readdir, readFile as readFile3, rm as rm2, stat as stat6, writeFile } from "node:fs/promises";
-import path7 from "node:path";
+import path8 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/sidecar/lock.ts
@@ -29650,7 +31862,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile3(path7.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile3(path8.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -29678,7 +31890,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir2(path7.dirname(dir), { recursive: true });
+  await mkdir2(path8.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: async () => true });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -29711,28 +31923,28 @@ async function installEnv(config, deps = {}) {
       await step(`creating the environment in ${dir}`, python, ["-m", "venv", dir]);
       await writeMarker(dir, marker);
     }
-    const bin = path7.join(dir, "bin");
-    await step("installing faster-whisper", path7.join(bin, "pip"), [
+    const bin = path8.join(dir, "bin");
+    await step("installing faster-whisper", path8.join(bin, "pip"), [
       "install",
       "--disable-pip-version-check",
       ...PACKAGES
     ]);
     if (gpu) {
-      await step("installing the CUDA libraries (about 2.5 GB)", path7.join(bin, "pip"), [
+      await step("installing the CUDA libraries (about 2.5 GB)", path8.join(bin, "pip"), [
         "install",
         "--disable-pip-version-check",
         ...GPU_PACKAGES
       ]);
     }
-    await step(`downloading the ${config.model} model`, path7.join(bin, "python"), [
+    await step(`downloading the ${config.model} model`, path8.join(bin, "python"), [
       script,
       "--download-only",
       "--model",
       config.model,
       "--model-dir",
-      path7.join(dir, "models")
+      path8.join(dir, "models")
     ]);
-    const version = await run(path7.join(bin, "python"), [
+    const version = await run(path8.join(bin, "python"), [
       "-c",
       "import faster_whisper; print(faster_whisper.__version__)"
     ]);
@@ -29758,22 +31970,22 @@ function transcribeCommand(config, script = transcriberScript()) {
     return [...config.command];
   }
   return [
-    path7.join(config.venv, "bin", "python"),
+    path8.join(config.venv, "bin", "python"),
     script,
     "--model",
     config.model,
     "--model-dir",
-    path7.join(config.venv, "models"),
+    path8.join(config.venv, "models"),
     ...config.device !== "auto" ? ["--device", config.device] : [],
     ...config.language !== void 0 ? ["--language", config.language] : [],
     "{input}"
   ];
 }
 function transcriberScript(from = import.meta.url) {
-  const here = path7.dirname(fileURLToPath2(from));
+  const here = path8.dirname(fileURLToPath2(from));
   const candidates = [
-    path7.resolve(here, "..", "scripts", "transcribe.py"),
-    path7.resolve(here, "..", "..", "scripts", "transcribe.py")
+    path8.resolve(here, "..", "scripts", "transcribe.py"),
+    path8.resolve(here, "..", "..", "scripts", "transcribe.py")
   ];
   return candidates.find((file) => existsSync3(file)) ?? candidates[0];
 }
@@ -29782,7 +31994,7 @@ async function hasNvidiaGpu(run = runProgram) {
   return result.code === 0 && /GPU/.test(result.stdout);
 }
 async function writeMarker(dir, marker) {
-  await writeFile(path7.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+  await writeFile(path8.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
 function lastLines(text2) {
@@ -29883,9 +32095,9 @@ var Transcriber = class {
         `the note is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
       );
     }
-    const dir = await mkdtemp(path8.join(tmpdir2(), "teleclaude-transcribe-"));
+    const dir = await mkdtemp(path9.join(tmpdir2(), "teleclaude-transcribe-"));
     try {
-      const input = path8.join(dir, `note.${extensionFor(media)}`);
+      const input = path9.join(dir, `note.${extensionFor(media)}`);
       await this.#options.download(media.fileId, input);
       const [program, ...args] = (this.#options.command ?? transcribeCommand(config)).map(
         (arg) => arg.replaceAll("{input}", input)
@@ -30066,139 +32278,6 @@ function keyOf(chatId, threadId) {
 
 // src/sidecar/widgets.ts
 import { readFile as readFile4, stat as stat8 } from "node:fs/promises";
-
-// src/sidecar/widget-store.ts
-var WIDGETS_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS widgets (
-    id           INTEGER PRIMARY KEY,
-    chat_id      INTEGER NOT NULL,
-    thread_id    INTEGER,
-    message_id   INTEGER NOT NULL,
-    layout_path  TEXT    NOT NULL,
-    html         TEXT    NOT NULL,
-    width        INTEGER,
-    height       INTEGER,
-    caption      TEXT,
-    public_data  TEXT    NOT NULL DEFAULT '',
-    chat_data    TEXT    NOT NULL DEFAULT '',
-    inert_data   TEXT,                 -- what the widget shows with nobody driving it (public_data)
-    inert        INTEGER NOT NULL DEFAULT 0,
-    sent_at      INTEGER NOT NULL,     -- when its current message was sent (deleting: 48 h)
-    subscribed   INTEGER NOT NULL DEFAULT 1,
-    created_by   TEXT    NOT NULL,
-    created_at   INTEGER NOT NULL,
-    updated_at   INTEGER NOT NULL,
-    last_query_at INTEGER,
-    removed_at   INTEGER
-  );
-  CREATE INDEX IF NOT EXISTS widgets_by_message ON widgets (chat_id, message_id);
-`;
-function toWidget(row) {
-  return {
-    id: row.id,
-    chatId: row.chat_id,
-    ...row.thread_id !== null && { threadId: row.thread_id },
-    messageId: row.message_id,
-    layoutPath: row.layout_path,
-    html: row.html,
-    ...row.width !== null && { width: row.width },
-    ...row.height !== null && { height: row.height },
-    ...row.caption !== null && { caption: row.caption },
-    publicData: row.public_data,
-    chatData: row.chat_data,
-    ...row.inert_data !== null && { inertData: row.inert_data },
-    inert: row.inert === 1,
-    sentAt: row.sent_at,
-    publicBytes: Buffer.byteLength(row.public_data, "utf8"),
-    chatBytes: Buffer.byteLength(row.chat_data, "utf8"),
-    subscribed: row.subscribed === 1,
-    createdBy: row.created_by,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    ...row.last_query_at !== null && { lastQueryAt: row.last_query_at }
-  };
-}
-function widgetInfo(widget) {
-  const { html: _html, publicData: _public, chatData: _chat, inertData: _inert, ...info2 } = widget;
-  return info2;
-}
-var WidgetStore = class {
-  #db;
-  constructor(db) {
-    this.#db = db;
-  }
-  add(widget) {
-    const result = this.#db.prepare(
-      `INSERT INTO widgets (chat_id, thread_id, message_id, layout_path, html, width, height, caption,
-                              public_data, chat_data, inert_data, sent_at, subscribed, created_by,
-                              created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      widget.chatId,
-      widget.threadId ?? null,
-      widget.messageId,
-      widget.layoutPath,
-      widget.html,
-      widget.width ?? null,
-      widget.height ?? null,
-      widget.caption ?? null,
-      widget.publicData,
-      widget.chatData,
-      widget.inertData ?? null,
-      widget.sentAt,
-      widget.subscribed ? 1 : 0,
-      widget.createdBy,
-      widget.createdAt,
-      widget.updatedAt
-    );
-    return Number(result.lastInsertRowid);
-  }
-  /** A widget that has not been removed. */
-  get(id) {
-    const row = this.#db.prepare("SELECT * FROM widgets WHERE id = ? AND removed_at IS NULL").get(id);
-    return row === void 0 ? void 0 : toWidget(row);
-  }
-  /** The widget in a message, if the bot sent one there. */
-  byMessage(chatId, messageId) {
-    const row = this.#db.prepare(
-      "SELECT * FROM widgets WHERE chat_id = ? AND message_id = ? AND removed_at IS NULL ORDER BY id DESC LIMIT 1"
-    ).get(chatId, messageId);
-    return row === void 0 ? void 0 : toWidget(row);
-  }
-  /** Widgets not removed, newest first; optionally in one chat. */
-  list(chatId) {
-    const rows = chatId === void 0 ? this.#db.prepare("SELECT * FROM widgets WHERE removed_at IS NULL ORDER BY id DESC").all() : this.#db.prepare(
-      "SELECT * FROM widgets WHERE chat_id = ? AND removed_at IS NULL ORDER BY id DESC"
-    ).all(chatId);
-    return rows.map(toWidget);
-  }
-  setData(id, data, at) {
-    if (data.publicData !== void 0) {
-      this.#db.prepare("UPDATE widgets SET public_data = ?, updated_at = ? WHERE id = ?").run(data.publicData, at, id);
-    }
-    if (data.chatData !== void 0) {
-      this.#db.prepare("UPDATE widgets SET chat_data = ?, updated_at = ? WHERE id = ?").run(data.chatData, at, id);
-    }
-  }
-  setSubscribed(id, subscribed) {
-    this.#db.prepare("UPDATE widgets SET subscribed = ? WHERE id = ?").run(subscribed ? 1 : 0, id);
-  }
-  /** After a resend: the widget lives in a new message. */
-  moveTo(id, messageId, at) {
-    this.#db.prepare("UPDATE widgets SET message_id = ?, sent_at = ?, updated_at = ? WHERE id = ?").run(messageId, at, at, id);
-  }
-  setInert(id, inert) {
-    this.#db.prepare("UPDATE widgets SET inert = ? WHERE id = ?").run(inert ? 1 : 0, id);
-  }
-  touchQuery(id, at) {
-    this.#db.prepare("UPDATE widgets SET last_query_at = ? WHERE id = ?").run(at, id);
-  }
-  remove(id, at) {
-    this.#db.prepare("UPDATE widgets SET removed_at = ? WHERE id = ?").run(at, id);
-  }
-};
-
-// src/sidecar/widgets.ts
 var WIDGET_AUTO_ANSWER_MS = 12e3;
 var WIDGET_UPDATE_INTERVAL_MS = 1e3;
 var WIDGET_INERT_AFTER_MS = 3e4;
@@ -30998,6 +33077,7 @@ async function startSidecar(deps) {
             disable_notification: true
           });
           outcome.pinned = true;
+          ownPin(chatId, first);
         } catch (error) {
           outcome.pinFailed = error.message;
         }
@@ -31197,7 +33277,7 @@ async function startSidecar(deps) {
         log2(`answering an ephemeral command publicly: ${plan.fallback}`);
       }
     }
-    const describe3 = `[photo ${path9.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
+    const describe3 = `[photo ${path10.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
     let sent;
     try {
       sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId, ephemeral });
@@ -31368,6 +33448,66 @@ async function startSidecar(deps) {
     });
     await sendText(chatId, staleNotice(forwards.length), threadId, "sidecar");
   };
+  const pinCounts = (userId) => {
+    if (bot.pinsFrom === "anyone") {
+      return true;
+    }
+    if (userId === void 0) {
+      return false;
+    }
+    return bot.pinsFrom === "owner" ? userId === bot.ownerId : isAllowed(userId);
+  };
+  const storePin = (pinned, pin) => {
+    const chatId = pinned.chat.id;
+    if (!store.hasMessage(chatId, pinned.message_id) && pinned.date > 0) {
+      store.record(pinned, { action: "ignore", reason: "pinned" });
+    }
+    const marked = store.markPinned({
+      chatId,
+      messageId: pinned.message_id,
+      at: pin.at,
+      ...pin.by !== void 0 && { by: pin.by.id },
+      ...pin.by?.username !== void 0 && { byUsername: pin.by.username },
+      source: pin.source
+    });
+    if (marked) {
+      telemetry.pinRecorded(pin.source);
+      events.info("store.pinned", "a pinned message is kept by the pin retention", {
+        chat_id: chatId,
+        message_id: pinned.message_id,
+        source: pin.source
+      });
+    }
+  };
+  const onPinned = (service) => {
+    const pinned = service.pinned_message;
+    if (pinned === void 0 || !pinCounts(service.from?.id)) {
+      return;
+    }
+    storePin(pinned, { at: service.date * 1e3, by: service.from, source: "service" });
+  };
+  const ownPin = (chatId, messageId) => {
+    const marked = store.markPinned({
+      chatId,
+      messageId,
+      at: Date.now(),
+      by: identity.id,
+      byUsername: identity.username,
+      source: "bot"
+    });
+    if (marked) {
+      telemetry.pinRecorded("bot");
+    }
+  };
+  const readTopPin = async (chatId) => {
+    const chat = await telegram.callApi("getChat", { chat_id: chatId });
+    const pinned = chat?.pinned_message;
+    if (pinned === void 0 || pinned.message_id === 0) {
+      return void 0;
+    }
+    storePin(pinned, { at: Date.now(), source: "chat" });
+    return pinned.message_id;
+  };
   const setupAnswered = /* @__PURE__ */ new Map();
   const handleSetup = async (message) => {
     const from = message.from;
@@ -31395,6 +33535,9 @@ async function startSidecar(deps) {
     const recorded = stale && decision.action === "forward" ? { action: "stale" } : decision;
     store.record(message, recorded);
     telemetry.routed(recorded.action);
+    if (message.pinned_message !== void 0) {
+      onPinned(message);
+    }
     if (stale && (decision.action === "forward" || decision.action === "command" || decision.action === "respond" || decision.action === "refuse")) {
       holdStale(message, decision);
       telemetry.backlogHeld(1);
@@ -31495,6 +33638,18 @@ async function startSidecar(deps) {
       new: now2,
       at
     });
+    const keepEmoji = bot.keepReaction;
+    if (keepEmoji !== void 0 && update.user !== void 0 && isAllowed(update.user.id)) {
+      const target = {
+        chatId: update.chatId,
+        range: { kind: "list", ids: [update.messageId] }
+      };
+      if (now2.includes(keepEmoji) && !old.includes(keepEmoji)) {
+        telemetry.kept(store.setKeep(target, KEEP_FOREVER, "reaction"), "reaction");
+      } else if (old.includes(keepEmoji) && !now2.includes(keepEmoji)) {
+        store.setKeep(target, null, "reaction");
+      }
+    }
     if (store.reactionsSubscribed(update.chatId, update.messageId)) {
       await Promise.race([lookup, sleep(CUSTOM_EMOJI_WAIT_MS)]);
       const reactedThread = store.threadOf(update.chatId, update.messageId);
@@ -31649,6 +33804,10 @@ async function startSidecar(deps) {
         ...server.attachedDelegation !== void 0 && { delegation: server.attachedDelegation },
         transcription: await transcription.state(),
         retentionMs: bot.retentionMs,
+        ...bot.pinnedRetentionMs !== void 0 && { pinnedRetentionMs: bot.pinnedRetentionMs },
+        pinsFrom: bot.pinsFrom,
+        ...bot.keepReaction !== void 0 && { keepReaction: bot.keepReaction },
+        ...store.retentionCounts(),
         grants: {
           dm: grants.filter((grant) => grant.dm).length,
           group: grants.filter((grant) => grant.group).length
@@ -31764,12 +33923,25 @@ async function startSidecar(deps) {
       forget: (chatId, threadId) => store.forgetTopic(chatId, threadId)
     },
     accessOf,
+    pinned: (chatId, messageId) => ownPin(chatId, messageId),
+    joined: (chatId) => {
+      readTopPin(chatId).catch((error) => {
+        events.warn("store.top_pin_failed", "reading a group's pinned message failed", {
+          chat_id: chatId,
+          error: error.message
+        });
+      });
+    },
     notify: (event) => server.notifyAttached(event),
     log: log2,
     ...deps.confirmTimeoutMs !== void 0 && { confirmTimeoutMs: deps.confirmTimeoutMs }
   });
   const prune = () => {
-    const removed = store.pruneBefore(Date.now() - bot.retentionMs);
+    const now2 = Date.now();
+    const removed = store.pruneBefore(now2 - bot.retentionMs, {
+      now: now2,
+      pinnedBefore: bot.pinnedRetentionMs === void 0 ? void 0 : now2 - bot.pinnedRetentionMs
+    });
     telemetry.pruned(removed);
     if (removed > 0) {
       events.info("store.pruned", "deleted messages past the retention period", { count: removed });
@@ -31945,6 +34117,31 @@ async function startSidecar(deps) {
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
     history: readHistory,
     historyCount: (query) => store.historyCount(query),
+    retention: {
+      keep: ({ until, ...query }) => {
+        const keepUntil = until === "default" ? null : until === "forever" ? KEEP_FOREVER : Date.now() + until.ms;
+        const changed = store.setKeep(query, keepUntil, "keep");
+        telemetry.kept(changed);
+        return {
+          changed,
+          until: keepUntil === null ? "default" : until === "forever" ? "forever" : keepUntil
+        };
+      },
+      pins: (chatId, limit, allowed) => store.pins(chatId !== void 0 ? [chatId] : store.pinnedChats().filter(allowed), limit),
+      refreshPins: async (chatId) => {
+        await readTopPin(chatId);
+        return store.pins([chatId]);
+      },
+      prunePins: ({ chatIds, messageIds, before, action }) => {
+        const changed = store.prunePins({ chatIds, messageIds, pinnedBefore: before, action });
+        events.info("store.pins_pruned", `${action}d ${changed} pins in the store`, {
+          action,
+          count: changed
+        });
+        return changed;
+      },
+      pinnedChats: () => store.pinnedChats()
+    },
     transcribe: (request) => transcribeNote(request.chatId, request.messageId, request.retry === true),
     media: {
       download: (request) => downloadMedia(store, telegram, request),
@@ -32087,1673 +34284,6 @@ Set it as owner-id for the bot ${botName2} in ~/.config/teleclaude/config.yaml (
 function setupModeReason(botName2) {
   return `${botName2} is in setup mode: it has no owner-id yet, so it only tells people their id. Message the bot privately to learn yours, set it as owner-id in the config, then restart the sidecar.`;
 }
-
-// src/sidecar/store.ts
-import { chmodSync as chmodSync2, closeSync, lstatSync as lstatSync2, mkdirSync as mkdirSync2, openSync } from "node:fs";
-import { homedir as homedir3 } from "node:os";
-import path10 from "node:path";
-import { DatabaseSync } from "node:sqlite";
-
-// src/sidecar/admin-store.ts
-var ADMIN_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS bot_membership (
-    chat_id     INTEGER PRIMARY KEY,
-    chat_type   TEXT    NOT NULL,
-    title       TEXT,
-    status      TEXT    NOT NULL,      -- creator | administrator | member | restricted | left | kicked
-    rights      TEXT,                  -- JSON: the can_* rights it holds, when an administrator
-    by_id       INTEGER,               -- who changed it
-    updated_at  INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS member_events (
-    id          INTEGER PRIMARY KEY,
-    chat_id     INTEGER NOT NULL,
-    kind        TEXT    NOT NULL,      -- change | join-request
-    user_id     INTEGER NOT NULL,
-    user_name   TEXT,
-    username    TEXT,
-    old_status  TEXT,
-    status      TEXT,
-    by_id       INTEGER,
-    detail      TEXT,                  -- join requests: the invite link used
-    at          INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS member_events_by_chat ON member_events (chat_id, at);
-  CREATE TABLE IF NOT EXISTS member_watches (
-    chat_id     INTEGER PRIMARY KEY,
-    created_at  INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS admin_actions (
-    id            INTEGER PRIMARY KEY,
-    chat_id       INTEGER,
-    kind          TEXT    NOT NULL,
-    action        TEXT    NOT NULL,    -- JSON: the validated action
-    summary       TEXT    NOT NULL,
-    requested_by  TEXT    NOT NULL,    -- the session's label
-    status        TEXT    NOT NULL,    -- pending | done | cancelled | expired | failed | refused
-    detail        TEXT,
-    confirm_chat  INTEGER,             -- the owner's message asking for confirmation
-    confirm_msg   INTEGER,
-    created_at    INTEGER NOT NULL,
-    finished_at   INTEGER
-  );
-`;
-var AdminStore = class {
-  #db;
-  constructor(db) {
-    this.#db = db;
-  }
-  setMembership(m) {
-    this.#db.prepare(
-      `INSERT INTO bot_membership (chat_id, chat_type, title, status, rights, by_id, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (chat_id) DO UPDATE SET chat_type = excluded.chat_type,
-           title = coalesce(excluded.title, title), status = excluded.status,
-           rights = excluded.rights, by_id = excluded.by_id, updated_at = excluded.updated_at`
-    ).run(
-      m.chatId,
-      m.chatType,
-      m.title ?? null,
-      m.status,
-      JSON.stringify(m.rights),
-      m.byId ?? null,
-      m.updatedAt
-    );
-  }
-  membership(chatId) {
-    const row = this.#db.prepare(
-      "SELECT chat_id, chat_type, title, status, rights, by_id, updated_at FROM bot_membership WHERE chat_id = ?"
-    ).get(chatId);
-    return row === void 0 ? void 0 : toMembership(row);
-  }
-  /** Chats the bot belongs to (not left or kicked), most recently changed first. */
-  memberships() {
-    const rows = this.#db.prepare(
-      `SELECT chat_id, chat_type, title, status, rights, by_id, updated_at FROM bot_membership
-         WHERE status NOT IN ('left', 'kicked') ORDER BY updated_at DESC`
-    ).all();
-    return rows.map(toMembership);
-  }
-  recordMemberEvent(chatId, event) {
-    this.#db.prepare(
-      `INSERT INTO member_events (chat_id, kind, user_id, user_name, username, old_status, status, by_id, detail, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      chatId,
-      event.kind,
-      event.user.id,
-      event.user.name ?? null,
-      event.user.username ?? null,
-      event.oldStatus ?? null,
-      event.status ?? null,
-      event.byId ?? null,
-      event.detail ?? null,
-      event.at
-    );
-  }
-  /** The latest member events of a chat, newest first. */
-  memberEvents(chatId, limit) {
-    const rows = this.#db.prepare(
-      `SELECT kind, user_id, user_name, username, old_status, status, by_id, detail, at
-         FROM member_events WHERE chat_id = ? ORDER BY at DESC, id DESC LIMIT ?`
-    ).all(chatId, limit);
-    return rows.map((r) => ({
-      kind: r.kind === "join-request" ? "join-request" : "change",
-      user: {
-        id: r.user_id,
-        ...r.user_name !== null && { name: r.user_name },
-        ...r.username !== null && { username: r.username }
-      },
-      ...r.old_status !== null && { oldStatus: r.old_status },
-      ...r.status !== null && { status: r.status },
-      ...r.by_id !== null && { byId: r.by_id },
-      ...r.detail !== null && { detail: r.detail },
-      at: r.at
-    }));
-  }
-  watchMembers(chatId, at = Date.now()) {
-    this.#db.prepare("INSERT OR IGNORE INTO member_watches (chat_id, created_at) VALUES (?, ?)").run(chatId, at);
-  }
-  unwatchMembers(chatId) {
-    return Number(this.#db.prepare("DELETE FROM member_watches WHERE chat_id = ?").run(chatId).changes) > 0;
-  }
-  watchesMembers(chatId) {
-    return this.#db.prepare("SELECT 1 FROM member_watches WHERE chat_id = ?").get(chatId) !== void 0;
-  }
-  /** Records an admin action a session asked for; returns its id. */
-  recordAction(chatId, action, summary, requestedBy, status, at = Date.now()) {
-    const result = this.#db.prepare(
-      `INSERT INTO admin_actions (chat_id, kind, action, summary, requested_by, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(chatId ?? null, action.kind, JSON.stringify(action), summary, requestedBy, status, at);
-    return Number(result.lastInsertRowid);
-  }
-  setConfirmMessage(id, chatId, messageId) {
-    this.#db.prepare("UPDATE admin_actions SET confirm_chat = ?, confirm_msg = ? WHERE id = ?").run(chatId, messageId, id);
-  }
-  /**
-   * Finishes an action that is pending or running; false when it was already
-   * finished (a second press, a timeout racing a confirmation).
-   */
-  finishAction(id, status, detail, at = Date.now()) {
-    const result = this.#db.prepare(
-      `UPDATE admin_actions SET status = ?, detail = ?, finished_at = ?
-         WHERE id = ? AND status IN ('pending', 'running')`
-    ).run(status, detail ?? null, at, id);
-    return Number(result.changes) > 0;
-  }
-  /** Moves a pending action to running; false when it is not pending (already decided). */
-  claimPending(id) {
-    const result = this.#db.prepare("UPDATE admin_actions SET status = 'running' WHERE id = ? AND status = 'pending'").run(id);
-    return Number(result.changes) > 0;
-  }
-  action(id) {
-    const row = this.#db.prepare(
-      `SELECT id, chat_id, action, summary, requested_by, status, confirm_chat, confirm_msg, created_at
-         FROM admin_actions WHERE id = ?`
-    ).get(id);
-    if (row === void 0) {
-      return void 0;
-    }
-    return {
-      id: row.id,
-      ...row.chat_id !== null && { chatId: row.chat_id },
-      action: JSON.parse(row.action),
-      summary: row.summary,
-      requestedBy: row.requested_by,
-      status: row.status,
-      ...row.confirm_chat !== null && { confirmChat: row.confirm_chat },
-      ...row.confirm_msg !== null && { confirmMessage: row.confirm_msg },
-      createdAt: row.created_at
-    };
-  }
-  /** Actions still waiting for the owner, for expiring them after a restart. */
-  pendingActions() {
-    const ids = this.#db.prepare("SELECT id FROM admin_actions WHERE status = 'pending' ORDER BY id").all();
-    return ids.flatMap(({ id }) => {
-      const record = this.action(id);
-      return record === void 0 ? [] : [record];
-    });
-  }
-  pruneBefore(before) {
-    this.#db.prepare("DELETE FROM member_events WHERE at < ?").run(before);
-    this.#db.prepare("DELETE FROM admin_actions WHERE created_at < ? AND status != 'pending'").run(before);
-  }
-};
-function toMembership(row) {
-  return {
-    chatId: row.chat_id,
-    chatType: row.chat_type,
-    ...row.title !== null && { title: row.title },
-    status: row.status,
-    rights: row.rights === null ? [] : JSON.parse(row.rights),
-    ...row.by_id !== null && { byId: row.by_id },
-    updatedAt: row.updated_at
-  };
-}
-
-// src/sidecar/poll-store.ts
-var POLL_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS polls (
-    id            TEXT    PRIMARY KEY,   -- Telegram's poll id
-    chat_id       INTEGER NOT NULL,
-    thread_id     INTEGER,
-    message_id    INTEGER NOT NULL,
-    question      TEXT    NOT NULL,
-    type          TEXT    NOT NULL,      -- regular | quiz
-    anonymous     INTEGER NOT NULL,
-    multiple      INTEGER NOT NULL,
-    correct       TEXT,                  -- JSON: quiz's correct option indexes
-    options       TEXT    NOT NULL,      -- JSON: PollOptionState[]
-    total_voters  INTEGER NOT NULL DEFAULT 0,
-    created_at    INTEGER NOT NULL,      -- ms since epoch
-    closes_at     INTEGER,
-    min_answers   INTEGER,
-    notify_votes  INTEGER NOT NULL,
-    closed_at     INTEGER,
-    closed_by     TEXT                   -- timer | min-answers | session | telegram
-  );
-  CREATE TABLE IF NOT EXISTS poll_votes (
-    id             INTEGER PRIMARY KEY,
-    poll_id        TEXT    NOT NULL,
-    voter_id       INTEGER NOT NULL,     -- user id, or the chat id of a voter voting as a chat
-    voter_name     TEXT,
-    voter_username TEXT,
-    allowed        INTEGER NOT NULL,     -- whether the voter had access when voting
-    option_ids     TEXT    NOT NULL,     -- JSON: chosen option indexes; [] is a retraction
-    at             INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS poll_votes_by_poll ON poll_votes (poll_id, id);
-`;
-var PollStore = class {
-  #db;
-  constructor(db) {
-    this.#db = db;
-  }
-  insert(poll) {
-    this.#db.prepare(
-      `INSERT INTO polls (id, chat_id, thread_id, message_id, question, type, anonymous, multiple,
-                            correct, options, created_at, closes_at, min_answers, notify_votes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      poll.id,
-      poll.chatId,
-      poll.threadId ?? null,
-      poll.messageId,
-      poll.question,
-      poll.type,
-      poll.anonymous ? 1 : 0,
-      poll.multipleAnswers ? 1 : 0,
-      poll.correctOptions === void 0 ? null : JSON.stringify(poll.correctOptions),
-      JSON.stringify(poll.options),
-      poll.createdAt,
-      poll.closesAt ?? null,
-      poll.minAnswers ?? null,
-      poll.notifyVotes ? 1 : 0
-    );
-  }
-  /** A poll with its voters, or undefined when the bot has no such poll. */
-  get(id) {
-    const row = this.#db.prepare("SELECT * FROM polls WHERE id = ?").get(id);
-    if (row === void 0) {
-      return void 0;
-    }
-    return { ...toSummary(row), voters: this.voters(id) };
-  }
-  /** The poll the bot sent as message `messageId` in a chat, without voters. */
-  byMessage(chatId, messageId) {
-    const row = this.#db.prepare("SELECT * FROM polls WHERE chat_id = ? AND message_id = ?").get(chatId, messageId);
-    return row === void 0 ? void 0 : toSummary(row);
-  }
-  /** Polls, latest first (at most `limit`); only open ones with `openOnly`. */
-  list(openOnly = false, limit = 50) {
-    const rows = this.#db.prepare(
-      `SELECT * FROM polls ${openOnly ? "WHERE closed_at IS NULL" : ""}
-         ORDER BY created_at DESC LIMIT ?`
-    ).all(limit);
-    return rows.map(toSummary);
-  }
-  /** Records a vote (or a change, or a retraction with no options). */
-  recordVote(pollId, voter, allowed, optionIds, at) {
-    this.#db.prepare(
-      `INSERT INTO poll_votes (poll_id, voter_id, voter_name, voter_username, allowed, option_ids, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      pollId,
-      voter.id,
-      voter.name ?? null,
-      voter.username ?? null,
-      allowed ? 1 : 0,
-      JSON.stringify(optionIds),
-      at
-    );
-  }
-  /** Each voter's current vote and history, in the order they first voted. */
-  voters(pollId) {
-    const rows = this.#db.prepare(
-      `SELECT voter_id, voter_name, voter_username, allowed, option_ids, at
-         FROM poll_votes WHERE poll_id = ? ORDER BY id`
-    ).all(pollId);
-    const voters = /* @__PURE__ */ new Map();
-    for (const row of rows) {
-      const optionIds = JSON.parse(row.option_ids);
-      const voter = {
-        id: row.voter_id,
-        ...row.voter_name !== null && { name: row.voter_name },
-        ...row.voter_username !== null && { username: row.voter_username }
-      };
-      const known = voters.get(row.voter_id);
-      if (known === void 0) {
-        voters.set(row.voter_id, {
-          voter,
-          allowed: row.allowed === 1,
-          optionIds,
-          at: row.at,
-          history: [{ optionIds, at: row.at }]
-        });
-      } else {
-        known.voter = voter;
-        known.allowed = row.allowed === 1;
-        known.optionIds = optionIds;
-        known.at = row.at;
-        known.history.push({ optionIds, at: row.at });
-      }
-    }
-    return [...voters.values()];
-  }
-  /** How many people currently have a vote in (retractions excluded). */
-  currentVoters(pollId) {
-    return this.voters(pollId).filter((voter) => voter.optionIds.length > 0).length;
-  }
-  /** Telegram's view of the options (added ones included) and the voter count. */
-  updateOptions(pollId, options, totalVoters) {
-    this.#db.prepare("UPDATE polls SET options = ?, total_voters = ? WHERE id = ?").run(JSON.stringify(options), totalVoters, pollId);
-  }
-  /** Marks a poll closed; false when it already was (or does not exist). */
-  close(pollId, at, by) {
-    const result = this.#db.prepare("UPDATE polls SET closed_at = ?, closed_by = ? WHERE id = ? AND closed_at IS NULL").run(at, by, pollId);
-    return Number(result.changes) > 0;
-  }
-  /** Deletes polls closed before `before`, with their votes; returns how many polls. */
-  pruneClosedBefore(before) {
-    this.#db.prepare("DELETE FROM poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE closed_at < ?)").run(before);
-    return Number(this.#db.prepare("DELETE FROM polls WHERE closed_at < ?").run(before).changes);
-  }
-};
-function toSummary(row) {
-  return {
-    id: row.id,
-    chatId: row.chat_id,
-    ...row.thread_id !== null && { threadId: row.thread_id },
-    messageId: row.message_id,
-    question: row.question,
-    type: row.type === "quiz" ? "quiz" : "regular",
-    anonymous: row.anonymous === 1,
-    multipleAnswers: row.multiple === 1,
-    options: JSON.parse(row.options),
-    ...row.correct !== null && { correctOptions: JSON.parse(row.correct) },
-    totalVoters: row.total_voters,
-    createdAt: row.created_at,
-    ...row.closes_at !== null && { closesAt: row.closes_at },
-    ...row.min_answers !== null && { minAnswers: row.min_answers },
-    notifyVotes: row.notify_votes === 1,
-    ...row.closed_at !== null && { closedAt: row.closed_at },
-    ...row.closed_by !== null && { closedBy: row.closed_by }
-  };
-}
-
-// src/sidecar/store.ts
-function dataDir(env = process.env) {
-  const base = env.XDG_DATA_HOME || path10.join(homedir3(), ".local", "share");
-  return path10.join(base, "teleclaude");
-}
-function storePath(bot, dir = dataDir()) {
-  return path10.join(dir, `${bot}.sqlite`);
-}
-var SCHEMA_VERSION = 15;
-var MEDIA_SCHEMA = `
-  -- schema 4: the media a message carries (at most one per message; albums
-  -- arrive as one message each). Never downloaded unless a session asks.
-  CREATE TABLE IF NOT EXISTS media (
-    message_row    INTEGER PRIMARY KEY,  -- messages.id
-    kind           TEXT    NOT NULL,     -- photo | document | video | audio | voice | animation | sticker | video_note
-    file_id        TEXT    NOT NULL,
-    file_unique_id TEXT    NOT NULL,
-    mime           TEXT,
-    size           INTEGER,
-    file_name      TEXT,                 -- as reported by the sender: display only
-    width          INTEGER,
-    height         INTEGER,
-    duration       INTEGER,
-    emoji          TEXT
-  );
-`;
-var TOPICS_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS topics (
-    chat_id              INTEGER NOT NULL,
-    thread_id            INTEGER NOT NULL,
-    name                 TEXT,
-    icon_color           INTEGER,
-    icon_custom_emoji_id TEXT,
-    closed               INTEGER NOT NULL DEFAULT 0,
-    hidden               INTEGER NOT NULL DEFAULT 0,
-    created_at           INTEGER,
-    updated_at           INTEGER NOT NULL,
-    last_activity        INTEGER,
-    PRIMARY KEY (chat_id, thread_id)
-  );
-`;
-var GENERAL_TOPIC = 1;
-var BUTTONS_SCHEMA = `
-  -- Every button the bot put under a message. Callback buttons carry the
-  -- session's label; Telegram only ever sees "b:<id>" as their data.
-  CREATE TABLE IF NOT EXISTS buttons (
-    id          INTEGER PRIMARY KEY,
-    chat_id     INTEGER NOT NULL,
-    message_id  INTEGER,            -- set once sent: the Telegram id, or the ephemeral id
-    ephemeral   INTEGER NOT NULL DEFAULT 0,
-    position    INTEGER NOT NULL,   -- row * 100 + column
-    kind        TEXT    NOT NULL,   -- callback | url | copy
-    text        TEXT    NOT NULL,
-    label       TEXT,               -- callback buttons: what the session gets back
-    toast       TEXT,
-    once        INTEGER NOT NULL DEFAULT 0,
-    removed_at  INTEGER,            -- the buttons were taken off the message
-    created_at  INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS buttons_by_message ON buttons (chat_id, message_id);
-  CREATE TABLE IF NOT EXISTS button_presses (
-    id          INTEGER PRIMARY KEY,
-    button_id   INTEGER NOT NULL,
-    chat_id     INTEGER NOT NULL,
-    message_id  INTEGER NOT NULL,
-    user_id     INTEGER NOT NULL,
-    user_name   TEXT,
-    username    TEXT,
-    allowed     INTEGER NOT NULL,
-    at          INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS presses_by_message ON button_presses (chat_id, message_id);
-`;
-var EDITS_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS message_edits (
-    id          INTEGER PRIMARY KEY,
-    message_row INTEGER NOT NULL,   -- the bot's message (messages.id)
-    at          INTEGER NOT NULL,
-    by          TEXT    NOT NULL,
-    old_text    TEXT,
-    new_text    TEXT
-  );
-  CREATE INDEX IF NOT EXISTS edits_by_message ON message_edits (message_row);
-`;
-var CUSTOM_EMOJI_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS custom_emoji (
-    id           TEXT    PRIMARY KEY,
-    emoji        TEXT,
-    set_name     TEXT,
-    format       TEXT    NOT NULL,  -- static | animated | video
-    looked_up_at INTEGER NOT NULL
-  );
-`;
-var REACTIONS_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS reactions (
-    id          INTEGER PRIMARY KEY,
-    chat_id     INTEGER NOT NULL,
-    message_id  INTEGER NOT NULL,
-    user_id     INTEGER,            -- absent for anonymous reactions
-    user_name   TEXT,
-    username    TEXT,
-    actor       TEXT,               -- the chat an anonymous reaction was made on behalf of
-    old         TEXT    NOT NULL,   -- JSON list of reactions before the change
-    new         TEXT    NOT NULL,   -- and after
-    at          INTEGER NOT NULL    -- ms since epoch
-  );
-  CREATE INDEX IF NOT EXISTS reactions_by_message ON reactions (chat_id, message_id);
-  CREATE TABLE IF NOT EXISTS reaction_counts (
-    chat_id     INTEGER NOT NULL,
-    message_id  INTEGER NOT NULL,
-    counts      TEXT    NOT NULL,   -- JSON [{reaction, count}]
-    at          INTEGER NOT NULL,
-    PRIMARY KEY (chat_id, message_id)
-  );
-  CREATE TABLE IF NOT EXISTS reaction_subscriptions (
-    chat_id     INTEGER NOT NULL,
-    message_id  INTEGER NOT NULL,   -- 0: every message in the chat
-    created_at  INTEGER NOT NULL,
-    PRIMARY KEY (chat_id, message_id)
-  );
-`;
-var SCHEMA = `
-  CREATE TABLE IF NOT EXISTS messages (
-    id              INTEGER PRIMARY KEY,
-    received_at     INTEGER NOT NULL,  -- when the sidecar got it, ms since epoch
-    sent_at         INTEGER NOT NULL,  -- Telegram's message date, ms since epoch
-    chat_id         INTEGER NOT NULL,
-    chat_type       TEXT    NOT NULL,
-    chat_title      TEXT,
-    message_id      INTEGER NOT NULL,
-    sender_id       INTEGER,
-    sender_username TEXT,
-    sender_name     TEXT,
-    text            TEXT,
-    action          TEXT    NOT NULL,  -- forward | collect | respond | command | refuse | ignore | sent
-    reason          TEXT,              -- why it was ignored
-    thread_id       INTEGER,           -- schema 2: topic or thread, when in one
-    forward_from    TEXT,              -- schema 2: who a forwarded message came from
-    reply_to        INTEGER            -- schema 2: message_id it replies to
-  );
-  CREATE INDEX IF NOT EXISTS messages_by_chat ON messages (chat_id, action);
-
-  CREATE TABLE IF NOT EXISTS access (
-    user_id    INTEGER PRIMARY KEY,
-    name       TEXT,
-    username   TEXT,
-    dm         INTEGER NOT NULL DEFAULT 0,  -- private messages reach the session
-    grp        INTEGER NOT NULL DEFAULT 0,  -- group mentions reach the session
-    updated_at INTEGER NOT NULL             -- ms since epoch
-  );
-`;
-var UNREAD = "action = 'collect' AND read_at IS NULL";
-function scopeOf(chatId, threadId) {
-  return threadId === void 0 ? { scope: "chat_id = ?", params: [chatId] } : { scope: "chat_id = ? AND thread_id = ?", params: [chatId, threadId] };
-}
-var MEDIA_COLUMNS = "kind, file_id, file_unique_id, mime, size, file_name, width, height, duration, emoji, transcript, transcript_status";
-function toMediaInfo(row) {
-  return {
-    kind: row.kind,
-    fileId: row.file_id ?? "",
-    fileUniqueId: row.file_unique_id ?? "",
-    ...row.mime !== null && { mime: row.mime },
-    ...row.size !== null && { size: row.size },
-    ...row.file_name !== null && { fileName: row.file_name },
-    ...row.width !== null && { width: row.width },
-    ...row.height !== null && { height: row.height },
-    ...row.duration !== null && { duration: row.duration },
-    ...row.emoji !== null && { emoji: row.emoji },
-    ...row.transcript_status === "ok" && { transcript: { ok: true, text: row.transcript ?? "" } },
-    ...row.transcript_status === "failed" && {
-      transcript: { ok: false, error: row.transcript ?? "unknown error" }
-    }
-  };
-}
-function toHistoryMessage(row) {
-  return {
-    id: row.message_id,
-    at: row.sent_at,
-    ...row.thread_id !== null && { threadId: row.thread_id },
-    from: {
-      id: row.sender_id ?? 0,
-      ...row.sender_name !== null && { name: row.sender_name },
-      ...row.sender_username !== null && { username: row.sender_username }
-    },
-    ...row.text !== null && { text: row.text },
-    ...row.forward_from !== null && { forwardedFrom: row.forward_from },
-    ...row.reply_to !== null && { replyTo: row.reply_to },
-    ...row.reply_to_option !== null && { replyToOption: { persistentId: row.reply_to_option } },
-    ...row.action === "forward" && { delivered: true },
-    ...row.action === "stale" && { stale: true },
-    ...row.action === "collect" && row.read_at === null && { unread: true },
-    ...row.kind !== null && { media: toDescription(toMediaInfo(row)) },
-    ...row.sent_by !== null && { fromBot: row.sent_by },
-    ...row.bot_reaction !== null && { botReaction: row.bot_reaction },
-    ...row.edited_at !== null && { edited: true },
-    ...row.deleted_at !== null && { deleted: true },
-    ...row.ephemeral_id !== null && {
-      ephemeral: {
-        id: row.ephemeral_id,
-        ...row.receiver_id !== null && { receiverId: row.receiver_id }
-      }
-    }
-  };
-}
-var SCOPE_COLUMN = { dm: "dm", group: "grp" };
-var MessageStore = class _MessageStore {
-  #db;
-  /** Polls the bot sent and their votes. */
-  polls;
-  admin;
-  /** Widgets the bot sent (session-driven). */
-  widgets;
-  #insert;
-  #insertMedia;
-  #forwardedInChat;
-  #grants;
-  constructor(db) {
-    this.#db = db;
-    this.polls = new PollStore(db);
-    this.admin = new AdminStore(db);
-    this.widgets = new WidgetStore(db);
-    this.#insert = db.prepare(`
-      INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
-                            sender_id, sender_username, sender_name, text, action, reason,
-                            thread_id, forward_from, reply_to, reply_to_option,
-                            ephemeral_id, receiver_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    this.#insertMedia = db.prepare(
-      `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
-                                     file_name, width, height, duration, emoji)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    this.#forwardedInChat = db.prepare(
-      "SELECT 1 FROM messages WHERE chat_id = ? AND action IN ('forward', 'stale') LIMIT 1"
-    );
-    this.#grants = db.prepare(
-      "SELECT user_id, name, username, dm, grp, updated_at FROM access WHERE dm = 1 OR grp = 1 ORDER BY user_id"
-    );
-  }
-  /** Opens (creating if needed) a store file in a directory only this user can enter. */
-  static open(file) {
-    const dir = path10.dirname(file);
-    mkdirSync2(dir, { recursive: true, mode: 448 });
-    const info2 = lstatSync2(dir);
-    if (!info2.isDirectory()) {
-      throw new Error(`${dir} is not a directory`);
-    }
-    if ((info2.mode & 63) !== 0) {
-      chmodSync2(dir, 448);
-    }
-    closeSync(openSync(file, "a", 384));
-    chmodSync2(file, 384);
-    const db = new DatabaseSync(file);
-    db.exec("PRAGMA busy_timeout = 5000");
-    const { user_version: version } = db.prepare("PRAGMA user_version").get();
-    if (version > SCHEMA_VERSION) {
-      db.close();
-      throw new Error(`${file} was written by a newer teleclaude (schema ${version})`);
-    }
-    db.exec(SCHEMA);
-    if (version === 1) {
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN thread_id INTEGER;
-        ALTER TABLE messages ADD COLUMN forward_from TEXT;
-        ALTER TABLE messages ADD COLUMN reply_to INTEGER;
-      `);
-    }
-    db.exec(POLL_SCHEMA);
-    db.exec(MEDIA_SCHEMA);
-    const columns = db.prepare("PRAGMA table_info(messages)").all();
-    if (!columns.some((column) => column.name === "read_at")) {
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN read_at INTEGER;
-        UPDATE messages SET read_at = received_at WHERE action = 'collect';
-      `);
-    }
-    if (!columns.some((column) => column.name === "sent_by")) {
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN sent_by TEXT;
-        ALTER TABLE messages ADD COLUMN bot_reaction TEXT;
-        ALTER TABLE messages ADD COLUMN bot_reaction_auto INTEGER;
-      `);
-    }
-    db.exec(REACTIONS_SCHEMA);
-    db.exec(CUSTOM_EMOJI_SCHEMA);
-    const mediaColumns = db.prepare("PRAGMA table_info(media)").all();
-    if (!mediaColumns.some((column) => column.name === "transcript_status")) {
-      db.exec(`
-        ALTER TABLE media ADD COLUMN transcript TEXT;
-        ALTER TABLE media ADD COLUMN transcript_status TEXT;
-        ALTER TABLE media ADD COLUMN transcribed_at INTEGER;
-      `);
-    }
-    const messageColumns = db.prepare("PRAGMA table_info(messages)").all();
-    if (!messageColumns.some((column) => column.name === "reply_to_option")) {
-      db.exec("ALTER TABLE messages ADD COLUMN reply_to_option TEXT");
-    }
-    if (!messageColumns.some((column) => column.name === "ephemeral_id")) {
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN ephemeral_id INTEGER;
-        ALTER TABLE messages ADD COLUMN receiver_id INTEGER;
-      `);
-    }
-    db.exec(TOPICS_SCHEMA);
-    if (version > 0 && version < 11) {
-      db.exec(`
-        INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at, last_activity)
-        SELECT chat_id, thread_id, max(received_at), max(sent_at) FROM messages
-        WHERE thread_id IS NOT NULL GROUP BY chat_id, thread_id;
-      `);
-    }
-    db.exec(BUTTONS_SCHEMA);
-    db.exec(ADMIN_SCHEMA);
-    const sentColumns = db.prepare("PRAGMA table_info(messages)").all();
-    if (!sentColumns.some((column) => column.name === "edited_at")) {
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN edited_at INTEGER;
-        ALTER TABLE messages ADD COLUMN deleted_at INTEGER;
-      `);
-    }
-    const buttonColumns = db.prepare("PRAGMA table_info(buttons)").all();
-    if (!buttonColumns.some((column) => column.name === "private_reply")) {
-      db.exec("ALTER TABLE buttons ADD COLUMN private_reply TEXT");
-    }
-    db.exec(EDITS_SCHEMA);
-    db.exec(WIDGETS_SCHEMA);
-    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-    return new _MessageStore(db);
-  }
-  /** Records a received message and what was done with it; returns its row id. */
-  record(message, route2, receivedAt = Date.now()) {
-    const { chat, from } = message;
-    const result = this.#insert.run(
-      receivedAt,
-      message.date * 1e3,
-      chat.id,
-      chat.type,
-      chat.title ?? null,
-      message.message_id,
-      from?.id ?? null,
-      from?.username ?? null,
-      senderName(from) ?? null,
-      message.text ?? message.caption ?? null,
-      route2.action,
-      route2.action === "ignore" ? route2.reason : null,
-      message.is_topic_message ? message.message_thread_id ?? null : null,
-      message.forward_origin !== void 0 ? originName(message.forward_origin) : null,
-      // A reply to an ephemeral message has no message id to point at (it is 0).
-      message.reply_to_message !== void 0 && !isEphemeral(message.reply_to_message) ? message.reply_to_message.message_id : null,
-      message.reply_to_message !== void 0 ? message.reply_to_poll_option_id ?? null : null,
-      isEphemeral(message) ? message.ephemeral_message_id ?? null : null,
-      isEphemeral(message) ? message.receiver_user?.id ?? null : null
-    );
-    const row = Number(result.lastInsertRowid);
-    this.#noteTopic(message, receivedAt);
-    const media = mediaOf(message);
-    if (media !== void 0) {
-      this.#insertMedia.run(
-        row,
-        media.kind,
-        media.fileId,
-        media.fileUniqueId,
-        media.mime ?? null,
-        media.size ?? null,
-        media.fileName ?? null,
-        media.width ?? null,
-        media.height ?? null,
-        media.duration ?? null,
-        media.emoji ?? null
-      );
-    }
-    return row;
-  }
-  /**
-   * Keeps the topics table up to date from a received message: its thread's
-   * activity, and names, icons and open/closed state from topic service
-   * messages (whose thread id is the topic's).
-   */
-  #noteTopic(message, at) {
-    const chatId = message.chat.id;
-    const general = message.general_forum_topic_hidden !== void 0 ? 1 : message.general_forum_topic_unhidden !== void 0 ? 0 : void 0;
-    if (general !== void 0) {
-      this.#upsertTopic(chatId, GENERAL_TOPIC, at, { name: "General", hidden: general });
-    }
-    const thread = message.is_topic_message ? message.message_thread_id : void 0;
-    if (thread === void 0) {
-      return;
-    }
-    const created = message.forum_topic_created;
-    const edited = message.forum_topic_edited;
-    const icon = (service) => service?.icon_custom_emoji_id === void 0 ? void 0 : service.icon_custom_emoji_id === "" ? null : service.icon_custom_emoji_id;
-    this.#upsertTopic(chatId, thread, at, {
-      activity: message.date * 1e3,
-      ...created !== void 0 && {
-        name: created.name,
-        createdAt: message.date * 1e3,
-        ...created.icon_color !== void 0 && { iconColor: created.icon_color },
-        ...icon(created) !== void 0 && { iconEmoji: icon(created) }
-      },
-      ...edited?.name !== void 0 && edited.name !== "" && { name: edited.name },
-      ...icon(edited) !== void 0 && { iconEmoji: icon(edited) },
-      ...message.forum_topic_closed !== void 0 && { closed: 1 },
-      ...message.forum_topic_reopened !== void 0 && { closed: 0 }
-    });
-  }
-  #upsertTopic(chatId, threadId, at, change) {
-    this.#db.prepare("INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at) VALUES (?, ?, ?)").run(chatId, threadId, at);
-    const sets = ["updated_at = ?"];
-    const values2 = [at];
-    const set = (column, value) => {
-      if (value !== void 0) {
-        sets.push(`${column} = ?`);
-        values2.push(value);
-      }
-    };
-    set("name", change.name);
-    set("icon_color", change.iconColor);
-    set("icon_custom_emoji_id", change.iconEmoji);
-    set("closed", change.closed);
-    set("hidden", change.hidden);
-    set("created_at", change.createdAt);
-    if (change.activity !== void 0) {
-      sets.push("last_activity = max(coalesce(last_activity, 0), ?)");
-      values2.push(change.activity);
-    }
-    this.#db.prepare(`UPDATE topics SET ${sets.join(", ")} WHERE chat_id = ? AND thread_id = ?`).run(...values2, chatId, threadId);
-  }
-  /** Records a topic change the bot made itself (an admin action), as a service message would. */
-  updateTopic(chatId, threadId, change, at = Date.now()) {
-    this.#upsertTopic(chatId, threadId, at, change);
-  }
-  /** Forgets a topic the bot deleted. */
-  forgetTopic(chatId, threadId) {
-    this.#db.prepare("DELETE FROM topics WHERE chat_id = ? AND thread_id = ?").run(chatId, threadId);
-  }
-  /** A topic's name, when the bot has seen it named. */
-  topicName(chatId, threadId) {
-    if (threadId === void 0) {
-      return void 0;
-    }
-    const row = this.#db.prepare("SELECT name FROM topics WHERE chat_id = ? AND thread_id = ?").get(chatId, threadId);
-    return row?.name ?? void 0;
-  }
-  /** The topics the bot has seen in a chat, most recently active first. */
-  topics(chatId) {
-    const rows = this.#db.prepare(
-      `SELECT thread_id, name, icon_color, icon_custom_emoji_id, closed, hidden, last_activity
-         FROM topics WHERE chat_id = ?
-         ORDER BY coalesce(last_activity, updated_at) DESC, thread_id`
-    ).all(chatId);
-    return rows.map((row) => ({
-      threadId: row.thread_id,
-      ...row.name !== null && { name: row.name },
-      closed: row.closed === 1,
-      ...row.thread_id === GENERAL_TOPIC && row.hidden === 1 && { hidden: true },
-      ...row.icon_color !== null && { iconColor: row.icon_color },
-      ...row.icon_custom_emoji_id !== null && { iconCustomEmojiId: row.icon_custom_emoji_id },
-      ...row.last_activity !== null && { lastActivity: row.last_activity }
-    }));
-  }
-  /** The media of a stored message (latest copy, by Telegram message id in a chat). */
-  mediaFor(chatId, messageId) {
-    const row = this.#db.prepare(
-      `SELECT ${MEDIA_COLUMNS} FROM messages JOIN media ON media.message_row = messages.id
-         WHERE chat_id = ? AND message_id = ? ORDER BY messages.id DESC LIMIT 1`
-    ).get(chatId, messageId);
-    return row === void 0 || row.kind === null ? void 0 : toMediaInfo(row);
-  }
-  /** When the sidecar received an ephemeral message in a chat (ms since epoch), if it did. */
-  ephemeralReceivedAt(chatId, ephemeralId) {
-    const row = this.#db.prepare(
-      `SELECT received_at FROM messages WHERE chat_id = ? AND ephemeral_id = ?
-         AND action != 'sent' ORDER BY id DESC LIMIT 1`
-    ).get(chatId, ephemeralId);
-    return row?.received_at;
-  }
-  /** The thread a stored message was in, if any. */
-  threadOf(chatId, messageId) {
-    const row = this.#db.prepare(
-      "SELECT thread_id FROM messages WHERE chat_id = ? AND message_id = ? ORDER BY id DESC LIMIT 1"
-    ).get(chatId, messageId);
-    return row?.thread_id ?? void 0;
-  }
-  /**
-   * Stores a transcript (or the error of a failed attempt) on a stored
-   * message's media; returns whether there was such media to store it on.
-   */
-  saveTranscript(chatId, messageId, result, at = Date.now()) {
-    const changed = this.#db.prepare(
-      `UPDATE media SET transcript = ?, transcript_status = ?, transcribed_at = ?
-         WHERE message_row IN (SELECT id FROM messages WHERE chat_id = ? AND message_id = ?)`
-    ).run(
-      result.ok ? result.text : result.error,
-      result.ok ? "ok" : "failed",
-      at,
-      chatId,
-      messageId
-    );
-    return Number(changed.changes) > 0;
-  }
-  /**
-   * Records messages the bot sent (one row per Telegram message), for the
-   * audit trail and history. They are never unread and never instructions.
-   */
-  recordSent(sent, at = Date.now()) {
-    const ephemeral = sent.ephemeralTo !== void 0;
-    for (const messageId of sent.messageIds) {
-      this.#insert.run(
-        at,
-        at,
-        sent.chatId,
-        "sent",
-        null,
-        ephemeral ? 0 : messageId,
-        null,
-        null,
-        "Bot",
-        sent.text,
-        "sent",
-        null,
-        sent.threadId ?? null,
-        null,
-        null,
-        null,
-        ephemeral ? messageId : null,
-        sent.ephemeralTo ?? null
-      );
-      this.#db.prepare("UPDATE messages SET sent_by = ? WHERE id = last_insert_rowid()").run(sent.by);
-    }
-  }
-  /**
-   * Stores the buttons for a message about to be sent and returns Telegram's
-   * keyboard for them: callback buttons carry `b:<id>`, never the label.
-   * The ids are attached to the message once it is sent ({@link attachButtons}).
-   */
-  createButtons(chatId, rows, once, at = Date.now()) {
-    const insert = this.#db.prepare(
-      `INSERT INTO buttons (chat_id, position, kind, text, label, toast, private_reply, once,
-                            created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    const ids = [];
-    const keyboard = rows.map(
-      (row, r) => row.map((button, c) => {
-        const kind = "url" in button ? "url" : "copy" in button ? "copy" : "callback";
-        const label = isCallbackButton(button) ? button.label ?? button.text : null;
-        const toast = isCallbackButton(button) ? button.toast ?? null : null;
-        const reply = isCallbackButton(button) ? button.reply ?? null : null;
-        const result = insert.run(
-          chatId,
-          r * 100 + c,
-          kind,
-          button.text,
-          label,
-          toast,
-          reply,
-          once ? 1 : 0,
-          at
-        );
-        const id = Number(result.lastInsertRowid);
-        ids.push(id);
-        if ("url" in button) {
-          return { text: button.text, url: button.url };
-        }
-        if ("copy" in button) {
-          return { text: button.text, copy_text: { text: button.copy } };
-        }
-        return { text: button.text, callback_data: `b:${id}` };
-      })
-    );
-    return { keyboard: { inline_keyboard: keyboard }, ids };
-  }
-  /** Ties stored buttons to the message they went out under. */
-  attachButtons(ids, messageId, ephemeral) {
-    const update = this.#db.prepare(
-      "UPDATE buttons SET message_id = ?, ephemeral = ? WHERE id = ?"
-    );
-    for (const id of ids) {
-      update.run(messageId, ephemeral ? 1 : 0, id);
-    }
-  }
-  /** Forgets buttons whose message was never sent. */
-  discardButtons(ids) {
-    const remove = this.#db.prepare("DELETE FROM buttons WHERE id = ? AND message_id IS NULL");
-    for (const id of ids) {
-      remove.run(id);
-    }
-  }
-  /**
-   * The callback button a press's data names, if it is one of the bot's and
-   * under the message the press came from (data from Telegram is checked,
-   * never trusted).
-   */
-  pressedButton(data, chatId, messageId, ephemeral) {
-    const match = /^b:(\d{1,15})$/.exec(data ?? "");
-    if (match === null) {
-      return void 0;
-    }
-    const row = this.#db.prepare(
-      `SELECT id, chat_id, message_id, ephemeral, text, label, toast, private_reply, once,
-                removed_at
-         FROM buttons WHERE id = ? AND kind = 'callback'`
-    ).get(Number(match[1]));
-    if (row === void 0 || row.chat_id !== chatId || row.message_id !== messageId || row.ephemeral === 1 !== ephemeral) {
-      return void 0;
-    }
-    return {
-      id: row.id,
-      chatId: row.chat_id,
-      messageId: row.message_id,
-      ephemeral: row.ephemeral === 1,
-      text: row.text,
-      label: row.label ?? row.text,
-      ...row.toast !== null && { toast: row.toast },
-      ...row.private_reply !== null && { privateReply: row.private_reply },
-      once: row.once === 1,
-      removed: row.removed_at !== null
-    };
-  }
-  /**
-   * One of the bot's own messages in a chat, by its message id or (for an
-   * ephemeral one) its ephemeral id; undefined when the bot did not send it.
-   */
-  ownMessage(chatId, ref) {
-    const row = "messageId" in ref ? this.#db.prepare(
-      `SELECT id, chat_id, message_id, ephemeral_id, receiver_id, thread_id, text, sent_at,
-                      deleted_at
-               FROM messages WHERE chat_id = ? AND action = 'sent' AND message_id = ?
-               ORDER BY id DESC LIMIT 1`
-    ).get(chatId, ref.messageId) : this.#db.prepare(
-      `SELECT id, chat_id, message_id, ephemeral_id, receiver_id, thread_id, text, sent_at,
-                      deleted_at
-               FROM messages WHERE chat_id = ? AND action = 'sent' AND ephemeral_id = ?
-               ORDER BY id DESC LIMIT 1`
-    ).get(chatId, ref.ephemeralId);
-    if (row === void 0 || "messageId" in ref && ref.messageId === 0) {
-      return void 0;
-    }
-    return {
-      row: row.id,
-      chatId: row.chat_id,
-      messageId: row.message_id,
-      ...row.ephemeral_id !== null && { ephemeralId: row.ephemeral_id },
-      ...row.receiver_id !== null && { receiverId: row.receiver_id },
-      ...row.thread_id !== null && { threadId: row.thread_id },
-      text: row.text ?? "",
-      at: row.sent_at,
-      deleted: row.deleted_at !== null
-    };
-  }
-  /** Records an edit of one of the bot's messages, keeping the earlier text. */
-  recordEdit(message, newText, by, at = Date.now()) {
-    this.#db.prepare(
-      "INSERT INTO message_edits (message_row, at, by, old_text, new_text) VALUES (?, ?, ?, ?, ?)"
-    ).run(message.row, at, by, message.text, newText ?? null);
-    if (newText !== void 0) {
-      this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(newText, at, message.row);
-    } else {
-      this.#db.prepare("UPDATE messages SET edited_at = ? WHERE id = ?").run(at, message.row);
-    }
-  }
-  /** The earlier texts of one of the bot's messages, oldest first. */
-  editsOf(row) {
-    const rows = this.#db.prepare(
-      "SELECT at, by, old_text, new_text FROM message_edits WHERE message_row = ? ORDER BY id"
-    ).all(row);
-    return rows.map((r) => ({
-      at: r.at,
-      by: r.by,
-      ...r.old_text !== null && { oldText: r.old_text },
-      ...r.new_text !== null && { newText: r.new_text }
-    }));
-  }
-  /** Marks some of the bot's messages deleted; the store keeps their text. */
-  markDeleted(rows, at = Date.now()) {
-    const update = this.#db.prepare(
-      "UPDATE messages SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL"
-    );
-    for (const row of rows) {
-      update.run(at, row);
-    }
-  }
-  /** Records a press of a callback button. */
-  recordPress(button, user, allowed, at = Date.now()) {
-    this.#db.prepare(
-      `INSERT INTO button_presses (button_id, chat_id, message_id, user_id, user_name, username, allowed, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      button.id,
-      button.chatId,
-      button.messageId ?? 0,
-      user.id,
-      user.name ?? null,
-      user.username ?? null,
-      allowed ? 1 : 0,
-      at
-    );
-  }
-  /** Marks the buttons under a message as taken off it. */
-  markButtonsRemoved(chatId, messageId, ephemeral, at = Date.now()) {
-    this.#db.prepare(
-      "UPDATE buttons SET removed_at = ? WHERE chat_id = ? AND message_id = ? AND ephemeral = ? AND removed_at IS NULL"
-    ).run(at, chatId, messageId, ephemeral ? 1 : 0);
-  }
-  /** The buttons under a message, in order (texts), and whether they were removed. */
-  buttonsOn(chatId, messageId, ephemeral) {
-    const rows = this.#db.prepare(
-      `SELECT text, removed_at FROM buttons
-         WHERE chat_id = ? AND message_id = ? AND ephemeral = ? ORDER BY position`
-    ).all(chatId, messageId, ephemeral ? 1 : 0);
-    if (rows.length === 0) {
-      return void 0;
-    }
-    return {
-      texts: rows.map((row) => row.text),
-      removed: rows.some((row) => row.removed_at !== null)
-    };
-  }
-  /** Presses of the buttons under a message, oldest first. */
-  buttonPresses(chatId, messageId) {
-    const rows = this.#db.prepare(
-      `SELECT b.text, b.label, p.user_id, p.user_name, p.username, p.allowed, p.at
-         FROM button_presses p JOIN buttons b ON b.id = p.button_id
-         WHERE p.chat_id = ? AND p.message_id = ? ORDER BY p.id`
-    ).all(chatId, messageId);
-    return rows.map((row) => ({
-      text: row.text,
-      label: row.label ?? row.text,
-      user: {
-        id: row.user_id,
-        ...row.user_name !== null && { name: row.user_name },
-        ...row.username !== null && { username: row.username }
-      },
-      allowed: row.allowed === 1,
-      at: row.at
-    }));
-  }
-  /**
-   * Records the bot's own reaction on a message (`undefined` when cleared);
-   * `auto` marks one teleclaude set by itself, as opposed to a session's.
-   */
-  setBotReaction(chatId, messageId, emoji, auto) {
-    this.#db.prepare(
-      `UPDATE messages SET bot_reaction = ?, bot_reaction_auto = ?
-         WHERE id = (SELECT max(id) FROM messages WHERE chat_id = ? AND message_id = ?)`
-    ).run(emoji ?? null, auto ? 1 : 0, chatId, messageId);
-  }
-  /** Instructions in a chat still carrying the reaction teleclaude set by itself (not a session's). */
-  autoReacted(chatId, emoji) {
-    const rows = this.#db.prepare(
-      `SELECT message_id FROM messages WHERE chat_id = ? AND action = 'forward'
-         AND bot_reaction = ? AND bot_reaction_auto = 1`
-    ).all(chatId, emoji);
-    return rows.map((row) => row.message_id);
-  }
-  /** Whether the bot sent this message (it is in the store as sent). */
-  sentByBot(chatId, messageId) {
-    return this.#db.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ? AND action = 'sent'").get(chatId, messageId) !== void 0;
-  }
-  /** Records a change of someone's reaction. */
-  recordReaction(change) {
-    this.#db.prepare(
-      `INSERT INTO reactions (chat_id, message_id, user_id, user_name, username, actor, old, new, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      change.chatId,
-      change.messageId,
-      change.user?.id ?? null,
-      change.user?.name ?? null,
-      change.user?.username ?? null,
-      change.actor ?? null,
-      JSON.stringify(change.old),
-      JSON.stringify(change.new),
-      change.at
-    );
-  }
-  /** Records the anonymous reaction totals Telegram reports for a message. */
-  recordReactionCounts(chatId, messageId, counts, at = Date.now()) {
-    this.#db.prepare(
-      `INSERT INTO reaction_counts (chat_id, message_id, counts, at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (chat_id, message_id) DO UPDATE SET counts = excluded.counts, at = excluded.at`
-    ).run(chatId, messageId, JSON.stringify(counts), at);
-  }
-  /**
-   * Current reactions on messages of a chat: each person's latest change,
-   * merged with anonymous totals (the larger count wins).
-   */
-  reactionsOn(chatId, messageIds) {
-    const result = /* @__PURE__ */ new Map();
-    if (messageIds.length === 0) {
-      return result;
-    }
-    const marks = messageIds.map(() => "?").join(", ");
-    const latest = this.#db.prepare(
-      `SELECT r.message_id, r.user_id, r.user_name, r.username, r.actor, r.new FROM reactions r
-         WHERE r.chat_id = ? AND r.message_id IN (${marks})
-           AND r.id = (SELECT max(id) FROM reactions q
-                       WHERE q.chat_id = r.chat_id AND q.message_id = r.message_id
-                         AND coalesce(q.user_id, -1) = coalesce(r.user_id, -1)
-                         AND coalesce(q.actor, '') = coalesce(r.actor, ''))`
-    ).all(chatId, ...messageIds);
-    const tallies = /* @__PURE__ */ new Map();
-    const tally = (messageId) => {
-      let map = tallies.get(messageId);
-      if (map === void 0) {
-        map = /* @__PURE__ */ new Map();
-        tallies.set(messageId, map);
-      }
-      return map;
-    };
-    for (const row of latest) {
-      const who = row.user_name ?? (row.username !== null ? `@${row.username}` : row.actor ?? "someone");
-      for (const reaction of JSON.parse(row.new)) {
-        const entry = tally(row.message_id).get(reaction) ?? { count: 0, by: [] };
-        entry.count++;
-        entry.by.push(who);
-        tally(row.message_id).set(reaction, entry);
-      }
-    }
-    const counts = this.#db.prepare(
-      `SELECT message_id, counts FROM reaction_counts WHERE chat_id = ? AND message_id IN (${marks})`
-    ).all(chatId, ...messageIds);
-    for (const row of counts) {
-      for (const { reaction, count } of JSON.parse(row.counts)) {
-        const entry = tally(row.message_id).get(reaction) ?? { count: 0, by: [] };
-        entry.count = Math.max(entry.count, count);
-        tally(row.message_id).set(reaction, entry);
-      }
-    }
-    for (const [messageId, map] of tallies) {
-      result.set(
-        messageId,
-        [...map].filter(([, entry]) => entry.count > 0).map(([reaction, entry]) => ({
-          reaction,
-          count: entry.count,
-          ...entry.by.length > 0 && { by: entry.by }
-        }))
-      );
-    }
-    return result;
-  }
-  /** Subscribes to reactions on a message, or (no message id) on every message of a chat. */
-  subscribeReactions(chatId, messageId, at = Date.now()) {
-    this.#db.prepare(
-      `INSERT INTO reaction_subscriptions (chat_id, message_id, created_at) VALUES (?, ?, ?)
-         ON CONFLICT DO NOTHING`
-    ).run(chatId, messageId ?? 0, at);
-  }
-  /** Ends a subscription; without a message id, every subscription in the chat. Returns how many. */
-  unsubscribeReactions(chatId, messageId) {
-    const result = messageId === void 0 ? this.#db.prepare("DELETE FROM reaction_subscriptions WHERE chat_id = ?").run(chatId) : this.#db.prepare("DELETE FROM reaction_subscriptions WHERE chat_id = ? AND message_id = ?").run(chatId, messageId);
-    return Number(result.changes);
-  }
-  /** Whether reactions on a message are subscribed to (the message itself, or its whole chat). */
-  reactionsSubscribed(chatId, messageId) {
-    return this.#db.prepare(
-      "SELECT 1 FROM reaction_subscriptions WHERE chat_id = ? AND message_id IN (?, 0) LIMIT 1"
-    ).get(chatId, messageId) !== void 0;
-  }
-  /** Unread forwarded messages in a chat (and thread, if given). */
-  unreadCount(chatId, threadId) {
-    const { scope, params } = scopeOf(chatId, threadId);
-    const row = this.#db.prepare(`SELECT count(*) AS n FROM messages WHERE ${scope} AND ${UNREAD}`).get(...params);
-    return row.n;
-  }
-  /** Marks forwarded messages of a chat read; returns the ids that were unread. */
-  markRead(chatId, messageIds, at = Date.now()) {
-    if (messageIds.length === 0) {
-      return [];
-    }
-    const marks = messageIds.map(() => "?").join(", ");
-    const rows = this.#db.prepare(
-      `UPDATE messages SET read_at = ? WHERE chat_id = ? AND ${UNREAD}
-         AND message_id IN (${marks}) RETURNING message_id`
-    ).all(at, chatId, ...messageIds);
-    return rows.map((row) => row.message_id);
-  }
-  /**
-   * When a chat (and thread) last received a message, and when its latest
-   * delivered message (instruction) arrived; ms since epoch.
-   */
-  activity(chatId, threadId) {
-    const { scope, params } = scopeOf(chatId, threadId);
-    const row = this.#db.prepare(
-      `SELECT max(received_at) AS last,
-                max(CASE WHEN action = 'forward' THEN received_at END) AS instruction
-         FROM messages WHERE ${scope} AND action <> 'sent'`
-    ).get(...params);
-    return {
-      ...row.last !== null && { lastAt: row.last },
-      ...row.instruction !== null && { instructionAt: row.instruction }
-    };
-  }
-  /** How many stored messages a history query matches, and how many of them are unread. */
-  historyCount(query) {
-    const { where, params } = this.#historyWhere(query);
-    const row = this.#db.prepare(
-      `SELECT count(*) AS total, coalesce(sum(CASE WHEN ${UNREAD} THEN 1 ELSE 0 END), 0) AS unread
-         FROM messages WHERE ${where}`
-    ).get(...params);
-    return { total: row.total, unread: row.unread };
-  }
-  /**
-   * Stored messages of one chat (and thread, if given), oldest first; at most
-   * `limit`, the latest ones when more match. The default range is everything
-   * since the instruction before the latest one: the latest delivered message,
-   * whatever came between it and the one delivered before it, and whatever
-   * came after it (the forwards sent with it among them: Telegram sends a
-   * comment before the messages it forwards). With `unread`, only unread
-   * forwarded messages.
-   */
-  history(query) {
-    const { where, params } = this.#historyWhere(query);
-    const range = query.range;
-    const limit = Math.min(range.kind === "last" ? range.count : query.limit, query.limit);
-    const rows = this.#db.prepare(
-      `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
-                action, forward_from, reply_to, reply_to_option, read_at, sent_by, bot_reaction,
-                chat_id, ephemeral_id, receiver_id, edited_at, deleted_at,
-                ${MEDIA_COLUMNS}
-         FROM messages LEFT JOIN media ON media.message_row = messages.id
-         WHERE ${where} ORDER BY id DESC LIMIT ?`
-    ).all(...params, limit + 1);
-    const truncated = rows.length > limit;
-    const messages = rows.slice(0, limit).reverse().map(toHistoryMessage).sort((a, b) => a.at - b.at).map((message) => {
-      const topic = this.topicName(query.chatId, message.threadId);
-      return topic === void 0 ? message : { ...message, topic };
-    });
-    const reactions = this.reactionsOn(
-      query.chatId,
-      messages.filter((message) => message.ephemeral === void 0).map((message) => message.id)
-    );
-    const describe2 = (text2) => describeReaction(text2, (id) => this.customEmoji([id]).get(id));
-    for (const message of messages) {
-      const summary = message.ephemeral === void 0 ? reactions.get(message.id) : void 0;
-      if (summary !== void 0 && summary.length > 0) {
-        message.reactions = summary.map((entry) => ({
-          ...entry,
-          reaction: describe2(entry.reaction)
-        }));
-      }
-      if (message.botReaction !== void 0) {
-        message.botReaction = describe2(message.botReaction);
-      }
-      if (message.fromBot !== void 0) {
-        const ephemeral = message.ephemeral !== void 0;
-        const id = message.ephemeral?.id ?? message.id;
-        const buttons = this.buttonsOn(query.chatId, id, ephemeral);
-        if (buttons !== void 0) {
-          message.buttons = buttons.texts;
-          if (buttons.removed) {
-            message.buttonsRemoved = true;
-          }
-          const presses = this.buttonPresses(query.chatId, id);
-          if (presses.length > 0) {
-            message.presses = presses;
-          }
-        }
-      }
-      if (message.replyToOption !== void 0 && message.replyTo !== void 0) {
-        message.replyToOption = this.optionReply(
-          query.chatId,
-          message.replyTo,
-          message.replyToOption.persistentId
-        );
-      }
-    }
-    return { messages, truncated };
-  }
-  /**
-   * What a reply to a poll option refers to: the poll sent as message
-   * `pollMessageId` in the chat, and its option with that persistent id.
-   * Only the persistent id when the bot does not know the poll or option.
-   */
-  optionReply(chatId, pollMessageId, persistentId) {
-    const poll = this.polls.byMessage(chatId, pollMessageId);
-    const option = poll?.options.find((candidate) => candidate.persistentId === persistentId);
-    if (poll === void 0 || option === void 0) {
-      return { persistentId };
-    }
-    return {
-      persistentId,
-      pollId: poll.id,
-      index: option.index,
-      text: option.text,
-      question: poll.question
-    };
-  }
-  /** Messages replying to options of the poll sent as `pollMessageId`, oldest first. */
-  optionReplies(chatId, pollMessageId) {
-    const rows = this.#db.prepare(
-      `SELECT reply_to_option, message_id, sender_id, sender_name, sender_username, sent_at, text
-         FROM messages
-         WHERE chat_id = ? AND reply_to = ? AND reply_to_option IS NOT NULL AND action != 'sent'
-         ORDER BY id`
-    ).all(chatId, pollMessageId);
-    return rows.map((row) => ({
-      persistentId: row.reply_to_option,
-      messageId: row.message_id,
-      from: {
-        id: row.sender_id ?? 0,
-        ...row.sender_name !== null && { name: row.sender_name },
-        ...row.sender_username !== null && { username: row.sender_username }
-      },
-      at: row.sent_at,
-      text: row.text ?? ""
-    }));
-  }
-  /** What Telegram said these custom emoji are, for the ids looked up before. */
-  customEmoji(ids) {
-    const result = /* @__PURE__ */ new Map();
-    if (ids.length === 0) {
-      return result;
-    }
-    const marks = ids.map(() => "?").join(", ");
-    const rows = this.#db.prepare(`SELECT id, emoji, set_name, format FROM custom_emoji WHERE id IN (${marks})`).all(...ids);
-    for (const row of rows) {
-      result.set(row.id, {
-        id: row.id,
-        ...row.emoji !== null && { emoji: row.emoji },
-        ...row.set_name !== null && { setName: row.set_name },
-        format: row.format
-      });
-    }
-    return result;
-  }
-  /** Keeps Telegram's description of custom emoji (replacing an older one). */
-  saveCustomEmoji(entries, at = Date.now()) {
-    const insert = this.#db.prepare(
-      `INSERT INTO custom_emoji (id, emoji, set_name, format, looked_up_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET emoji = excluded.emoji, set_name = excluded.set_name,
-         format = excluded.format, looked_up_at = excluded.looked_up_at`
-    );
-    for (const entry of entries) {
-      insert.run(entry.id, entry.emoji ?? null, entry.setName ?? null, entry.format, at);
-    }
-  }
-  /** A stored reaction text for display, custom emoji described where known. */
-  describeReaction(text2) {
-    return describeReaction(text2, (id) => this.customEmoji([id]).get(id));
-  }
-  #historyWhere(query) {
-    const { scope, params } = scopeOf(query.chatId, query.threadId);
-    const where = [scope];
-    const range = query.range;
-    const delivered = (count) => this.#db.prepare(
-      `SELECT id FROM messages WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT ?`
-    ).all(...params, count);
-    switch (range.kind) {
-      case "since-instruction": {
-        const latest = delivered(2);
-        if (latest.length > 0) {
-          where.push("id > ?");
-          params.push(latest[1]?.id ?? 0);
-        }
-        break;
-      }
-      case "after-instruction": {
-        where.push("id > ?");
-        params.push(delivered(1)[0]?.id ?? 0);
-        break;
-      }
-      case "list":
-        where.push(`message_id IN (${range.ids.map(() => "?").join(", ")})`);
-        params.push(...range.ids);
-        break;
-      case "last":
-        break;
-      case "ids":
-        if (range.from !== void 0) {
-          where.push("message_id >= ?");
-          params.push(range.from);
-        }
-        if (range.to !== void 0) {
-          where.push("message_id <= ?");
-          params.push(range.to);
-        }
-        break;
-      case "time":
-        where.push("sent_at >= ?");
-        params.push(range.from);
-        if (range.to !== void 0) {
-          where.push("sent_at <= ?");
-          params.push(range.to);
-        }
-        break;
-    }
-    if (query.unread === true) {
-      where.push(UNREAD);
-    }
-    return { where: where.join(" AND "), params };
-  }
-  /** Groups the bot has stored messages from, most recently active first, with their latest title. */
-  knownGroups() {
-    const rows = this.#db.prepare(
-      `SELECT chat_id, chat_type, chat_title, MAX(received_at) AS last FROM messages
-         WHERE chat_type IN ('group', 'supergroup') GROUP BY chat_id ORDER BY last DESC`
-    ).all();
-    return rows.map((row) => ({
-      id: row.chat_id,
-      type: row.chat_type,
-      ...row.chat_title !== null && { title: row.chat_title }
-    }));
-  }
-  /**
-   * Who the bot knows, from its stored messages and grants: users it received
-   * messages from (or granted access), and groups it received messages in,
-   * most recently active first; at most `limit` of each. No message text.
-   */
-  contacts(ownerId, kind, limit) {
-    let truncated = false;
-    let users = [];
-    let groups = [];
-    if (kind !== "groups") {
-      const rows = this.#db.prepare(
-        `SELECT m.sender_id AS id,
-                  (SELECT sender_name FROM messages n
-                   WHERE n.sender_id = m.sender_id AND sender_name IS NOT NULL
-                   ORDER BY n.id DESC LIMIT 1) AS name,
-                  (SELECT sender_username FROM messages n
-                   WHERE n.sender_id = m.sender_id AND sender_username IS NOT NULL
-                   ORDER BY n.id DESC LIMIT 1) AS username,
-                  sum(m.chat_type = 'private') AS private_messages,
-                  max(CASE WHEN m.chat_type = 'private' THEN m.sent_at END) AS private_last,
-                  sum(m.chat_type IN ('group', 'supergroup')) AS group_messages,
-                  max(CASE WHEN m.chat_type IN ('group', 'supergroup') THEN m.sent_at END) AS group_last,
-                  max(m.sent_at) AS last
-           FROM messages m WHERE m.sender_id IS NOT NULL
-           GROUP BY m.sender_id ORDER BY last DESC`
-      ).all();
-      const grants = new Map(this.grants().map((grant) => [grant.userId, grant]));
-      const seen = /* @__PURE__ */ new Set();
-      users = rows.map((row) => {
-        seen.add(row.id);
-        const grant = grants.get(row.id);
-        const name = row.name ?? grant?.name;
-        const username = row.username ?? grant?.username;
-        return {
-          id: row.id,
-          ...name !== void 0 && { name },
-          ...username !== void 0 && { username },
-          ...row.id === ownerId && { owner: true },
-          access: { dm: grant?.dm ?? false, group: grant?.group ?? false },
-          privateMessages: row.private_messages,
-          ...row.private_last !== null && { privateLastAt: row.private_last },
-          groupMessages: row.group_messages,
-          ...row.group_last !== null && { groupLastAt: row.group_last }
-        };
-      });
-      for (const grant of grants.values()) {
-        if (!seen.has(grant.userId)) {
-          users.push({
-            id: grant.userId,
-            ...grant.name !== void 0 && { name: grant.name },
-            ...grant.username !== void 0 && { username: grant.username },
-            ...grant.userId === ownerId && { owner: true },
-            access: { dm: grant.dm, group: grant.group },
-            privateMessages: 0,
-            groupMessages: 0
-          });
-        }
-      }
-      truncated ||= users.length > limit;
-      users = users.slice(0, limit);
-    }
-    if (kind !== "users") {
-      const rows = this.#db.prepare(
-        `SELECT m.chat_id AS id, max(m.chat_type) AS type,
-                  (SELECT chat_title FROM messages n
-                   WHERE n.chat_id = m.chat_id AND chat_title IS NOT NULL
-                   ORDER BY n.id DESC LIMIT 1) AS title,
-                  count(*) AS messages, max(m.sent_at) AS last
-           FROM messages m WHERE m.chat_type IN ('group', 'supergroup')
-           GROUP BY m.chat_id ORDER BY last DESC LIMIT ?`
-      ).all(limit + 1);
-      truncated ||= rows.length > limit;
-      const memberships = new Map(this.admin.memberships().map((m) => [m.chatId, m]));
-      groups = rows.slice(0, limit).map((row) => {
-        const status = memberships.get(row.id)?.status;
-        memberships.delete(row.id);
-        return {
-          id: row.id,
-          type: row.type,
-          ...row.title !== null && { title: row.title },
-          messages: row.messages,
-          lastAt: row.last,
-          ...status !== void 0 && { botStatus: status }
-        };
-      });
-      for (const m of memberships.values()) {
-        if (groups.length >= limit) {
-          truncated = true;
-          break;
-        }
-        groups.push({
-          id: m.chatId,
-          type: m.chatType,
-          ...m.title !== void 0 && { title: m.title },
-          messages: 0,
-          lastAt: m.updatedAt,
-          botStatus: m.status
-        });
-      }
-    }
-    return { users, groups, truncated };
-  }
-  /** Deletes messages received before `before` (ms since epoch); returns how many. */
-  pruneBefore(before) {
-    const result = this.#db.prepare("DELETE FROM messages WHERE received_at < ?").run(before);
-    this.#db.exec("DELETE FROM media WHERE message_row NOT IN (SELECT id FROM messages)");
-    this.#db.prepare("DELETE FROM reactions WHERE at < ?").run(before);
-    this.#db.prepare("DELETE FROM reaction_counts WHERE at < ?").run(before);
-    this.#db.prepare("DELETE FROM button_presses WHERE at < ?").run(before);
-    this.#db.prepare("DELETE FROM buttons WHERE created_at < ?").run(before);
-    this.polls.pruneClosedBefore(before);
-    this.admin.pruneBefore(before);
-    return Number(result.changes);
-  }
-  /**
-   * Whether the session may send to a chat: the owner's private chat, or a chat
-   * where an allowed user has addressed the bot (a message was forwarded), which
-   * includes the private chats of users granted DM access once they write.
-   */
-  canReplyTo(chatId, ownerId) {
-    return chatId === ownerId || this.#forwardedInChat.get(chatId) !== void 0;
-  }
-  /** Grants a user access in a scope, keeping any other scope they have. */
-  grant(user, scope, at = Date.now()) {
-    const column = SCOPE_COLUMN[scope];
-    this.#db.prepare(
-      `INSERT INTO access (user_id, name, username, ${column}, updated_at) VALUES (?, ?, ?, 1, ?)
-         ON CONFLICT (user_id) DO UPDATE SET
-           ${column} = 1,
-           name = coalesce(excluded.name, name),
-           username = coalesce(excluded.username, username),
-           updated_at = excluded.updated_at`
-    ).run(user.id, user.name ?? null, user.username ?? null, at);
-  }
-  /** Revokes a user's access in one scope, or in all when none is given. Returns whether anything changed. */
-  revoke(userId, scope, at = Date.now()) {
-    const columns = scope === void 0 ? ["dm", "grp"] : [SCOPE_COLUMN[scope]];
-    const set = columns.map((column) => `${column} = 0`).join(", ");
-    const held = columns.map((column) => `${column} = 1`).join(" OR ");
-    const result = this.#db.prepare(`UPDATE access SET ${set}, updated_at = ? WHERE user_id = ? AND (${held})`).run(at, userId);
-    return Number(result.changes) > 0;
-  }
-  /** Current grants, for listing to the owner. */
-  grants() {
-    return this.#grants.all().map((row) => {
-      const r = row;
-      return {
-        userId: r.user_id,
-        ...r.name !== null && { name: r.name },
-        ...r.username !== null && { username: r.username },
-        dm: r.dm === 1,
-        group: r.grp === 1,
-        updatedAt: r.updated_at
-      };
-    });
-  }
-  /** One user's access to the bot, as of now. */
-  accessOf(userId, ownerId) {
-    if (userId === ownerId) {
-      return "owner";
-    }
-    const row = this.#db.prepare("SELECT dm, grp FROM access WHERE user_id = ?").get(userId);
-    const dm = row?.dm === 1;
-    const group = row?.grp === 1;
-    return dm && group ? "both" : dm ? "dm" : group ? "group" : "none";
-  }
-  /** The access rules for routing, the owner always included. */
-  access(ownerId) {
-    const grants = this.grants();
-    return {
-      ownerId,
-      dmUsers: new Set(grants.filter((g) => g.dm).map((g) => g.userId)),
-      groupUsers: new Set(grants.filter((g) => g.group).map((g) => g.userId))
-    };
-  }
-  /** Whether the database answers a trivial query (for health checks). */
-  ping() {
-    try {
-      return this.#db.prepare("SELECT 1 AS one").get() !== void 0;
-    } catch {
-      return false;
-    }
-  }
-  close() {
-    this.#db.close();
-  }
-};
 
 // src/sidecar/main.ts
 var DEFAULT_IDLE_TIMEOUT_S = 15 * 60;
