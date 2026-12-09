@@ -15,15 +15,22 @@ export interface BuildInfo {
  * is a release. Looks up a few folders, so it works from `dist/` and `src/`.
  */
 export function readBuild(fromFile: string = fileURLToPath(import.meta.url)): BuildInfo {
+  const root = pluginRoot(fromFile);
+  return root === undefined
+    ? { version: "unknown" }
+    : buildIn(root, path.join(root, ".claude-plugin", "plugin.json"));
+}
+
+/** The plugin folder holding `fromFile` (the one with `.claude-plugin/plugin.json`), if any. */
+export function pluginRoot(fromFile: string = fileURLToPath(import.meta.url)): string | undefined {
   let dir = path.dirname(fromFile);
   for (let level = 0; level < 5; level++) {
-    const manifest = path.join(dir, ".claude-plugin", "plugin.json");
-    if (existsSync(manifest)) {
-      return buildIn(dir, manifest);
+    if (existsSync(path.join(dir, ".claude-plugin", "plugin.json"))) {
+      return dir;
     }
     dir = path.dirname(dir);
   }
-  return { version: "unknown" };
+  return undefined;
 }
 
 function buildIn(root: string, manifest: string): BuildInfo {
