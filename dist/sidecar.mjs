@@ -26792,7 +26792,7 @@ var AdminService = class {
       }
       if (!this.#deps.canSendTo(chatId)) {
         throw new AdminRefusal(
-          "sessions may act only in the owner's chat and chats where an allowed user addressed the bot"
+          "sessions may act only in the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
         );
       }
       return {
@@ -26804,7 +26804,7 @@ var AdminService = class {
     const addedByOwner = membership?.byId === this.#deps.ownerId;
     if (!this.#deps.canSendTo(chatId) && !addedByOwner) {
       throw new AdminRefusal(
-        "sessions may act only in chats where an allowed user addressed the bot, or that the owner added the bot to"
+        "sessions may act only in chats where an allowed user addressed the bot, and groups the bot is in"
       );
     }
     const rights = await this.#botRights(chatId);
@@ -28967,7 +28967,7 @@ var SidecarServer = class {
                 connection,
                 id,
                 "chat-not-allowed",
-                "polls go only to the owner and to chats where an allowed user addressed the bot"
+                "polls go only to the owner and to chats where an allowed user addressed the bot, and groups the bot is in"
               );
               return;
             }
@@ -29008,7 +29008,7 @@ var SidecarServer = class {
             connection,
             id,
             "chat-not-allowed",
-            "history covers only the owner's chat and chats where an allowed user addressed the bot"
+            "history covers only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
           );
           return;
         }
@@ -29065,7 +29065,7 @@ var SidecarServer = class {
             connection,
             id,
             "chat-not-allowed",
-            "keep covers only the owner's chat and chats where an allowed user addressed the bot"
+            "keep covers only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
           );
           return;
         }
@@ -29104,7 +29104,7 @@ var SidecarServer = class {
             connection,
             id,
             "chat-not-allowed",
-            "pins cover only the owner's chat and chats where an allowed user addressed the bot"
+            "pins cover only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
           );
           return;
         }
@@ -29152,7 +29152,7 @@ var SidecarServer = class {
             connection,
             id,
             "chat-not-allowed",
-            "topics cover only the owner's chat and chats where an allowed user addressed the bot"
+            "topics cover only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
           );
           return;
         }
@@ -29233,7 +29233,7 @@ var SidecarServer = class {
             connection,
             id,
             "chat-not-allowed",
-            "only the owner's chat and chats where an allowed user addressed the bot"
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
           );
           return;
         }
@@ -29262,7 +29262,7 @@ var SidecarServer = class {
             connection,
             id,
             "chat-not-allowed",
-            "only the owner's chat and chats where an allowed user addressed the bot"
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
           );
           return;
         }
@@ -29364,7 +29364,7 @@ var SidecarServer = class {
             connection,
             id,
             "chat-not-allowed",
-            "only the owner's chat and chats where an allowed user addressed the bot"
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
           );
           return;
         }
@@ -29383,7 +29383,7 @@ var SidecarServer = class {
             connection,
             id,
             "chat-not-allowed",
-            "sessions may send only to the owner and to chats where an allowed user addressed the bot"
+            "sessions may send only to the owner and to chats where an allowed user addressed the bot, and groups the bot is in"
           );
           return;
         }
@@ -29451,7 +29451,7 @@ var SidecarServer = class {
             connection,
             id,
             "chat-not-allowed",
-            "only the owner's chat and chats where an allowed user addressed the bot"
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
           );
           return;
         }
@@ -29481,7 +29481,7 @@ var SidecarServer = class {
             connection,
             id,
             "chat-not-allowed",
-            "only the owner's chat and chats where an allowed user addressed the bot"
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
           );
           return;
         }
@@ -31657,12 +31657,23 @@ var MessageStore = class _MessageStore {
     return { kept: row.kept, pinned: row.pinned };
   }
   /**
-   * Whether the session may send to a chat: the owner's private chat, or a chat
+   * Whether the session may send to a chat: the owner's private chat, a chat
    * where an allowed user has addressed the bot (a message was forwarded), which
-   * includes the private chats of users granted DM access once they write.
+   * includes the private chats of users granted DM access once they write, or a
+   * group the bot is currently a member or administrator of. Telegram's own
+   * rules (someone added the bot, the group's permissions) gate groups; who may
+   * instruct the bot is decided separately, by access.
    */
   canReplyTo(chatId, ownerId) {
-    return chatId === ownerId || this.#forwardedInChat.get(chatId) !== void 0;
+    return chatId === ownerId || this.#forwardedInChat.get(chatId) !== void 0 || this.isGroupMember(chatId);
+  }
+  /** Whether the bot is, as last recorded, a member or administrator of a group. */
+  isGroupMember(chatId) {
+    if (chatId >= 0) {
+      return false;
+    }
+    const status = this.admin.membership(chatId)?.status;
+    return status === "member" || status === "administrator" || status === "creator";
   }
   /** Grants a user access in a scope, keeping any other scope they have. */
   grant(user, scope, at = Date.now()) {
@@ -33862,7 +33873,7 @@ var WidgetService = class {
   async #create(chatId, action, createdBy) {
     if (!this.#deps.canSendTo(chatId)) {
       throw new WidgetError(
-        "widgets go only to the owner's chat and chats where an allowed user addressed the bot"
+        "widgets go only to the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
       );
     }
     const html = await readLayout(action.layoutPath);

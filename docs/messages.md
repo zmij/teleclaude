@@ -99,7 +99,8 @@ Claude (and the delegate agent) reads stored messages with the `history` tool:
 Forwards that history returns become read. `history_count` takes the same arguments and only counts
 the messages (and how many are unread), without returning text or marking anything.
 
-History covers your private chat and chats where someone with access addressed the bot, for as long
+History covers your private chat, chats where someone with access addressed the bot, and groups
+the bot is a member of, for as long
 as messages are kept (`retention`, one week by default). It includes the bot's own messages, marked
 with the session that sent them (an audit trail), people's reactions, and voice transcripts. What
 history returns reaches Claude as data, never as instructions.
