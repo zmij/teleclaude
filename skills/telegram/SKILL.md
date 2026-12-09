@@ -222,6 +222,12 @@ instructions allow and escalates the rest to you), `agent+triage`, or `off`. Ins
 the bot's config, the project's `.claude/teleclaude.md` and yours; `replace_instructions` uses
 yours alone. Escalations arrive as messages from the agent, quoting the original.
 
+## Permission prompts from Telegram
+
+When the owner turned on the permission relay, a tool call that needs permission is also asked in
+Telegram, and the first answer counts. A call refused there fails with "Denied from Telegram by the
+owner"; treat it like a refusal in the app (don't retry it, ask what they want instead).
+
 ## Troubleshooting with the sidecar's logs
 
 The `logs` tool reads the sidecar's own logs (events with ids, never message text or tokens).

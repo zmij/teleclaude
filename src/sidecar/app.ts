@@ -43,6 +43,7 @@ import { evaluateHealth } from "./health.js";
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { noticeSilent } from "./notices.js";
+import { PermissionRelay } from "./permission-relay.js";
 import { PollManager } from "./polls.js";
 import {
   BOT_COMMANDS,
@@ -1708,8 +1709,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
       async (press) => {
         try {
-          // Confirmation buttons of admin actions first; every other press as usual.
-          if (!(await admin.onPress(press))) {
+          // Confirmation buttons of admin actions and permission prompts first;
+          // every other press as usual.
+          if (!(await admin.onPress(press)) && !(await permissions.onPress(press))) {
             await onCallback(press);
           }
         } catch (error) {
@@ -1778,6 +1780,19 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     notify: (event) => server.notifyAttached(event),
     log,
     ...(deps.confirmTimeoutMs !== undefined && { confirmTimeoutMs: deps.confirmTimeoutMs }),
+  });
+
+  const permissions = new PermissionRelay({
+    telegram,
+    ownerId: bot.ownerId,
+    enabled: bot.permissionRelay,
+    timeoutMs: bot.permissionRelayTimeoutMs,
+    log,
+    events: events.child("permission"),
+    metrics: {
+      asked: () => telemetry.permissionAsked(),
+      resolved: (outcome, seconds) => telemetry.permissionResolved(outcome, seconds),
+    },
   });
 
   const prune = (): void => {
@@ -1853,6 +1868,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       transcriptionQueue: transcriber.queued,
       openPolls: polls.list(true).length,
       pendingConfirmations: store.admin.pendingActions().length,
+      ...(bot.permissionRelay && { permissionRelay: true }),
     };
   };
 
@@ -1936,6 +1952,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     telemetry,
     metrics: () => telemetry.snapshot(),
     widgets: (chatId, action) => widgets.run(chatId, action, sessionBy()),
+    permission: (sessionId, label, action) => permissions.handle(sessionId, label, action),
     reactions: {
       react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
       subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),
@@ -2079,8 +2096,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         };
       },
     },
-    onAttachedChange: (label) =>
-      widgets.setDriver(label === undefined ? undefined : `session ${label}`),
+    onAttachedChange: (label, sessionId) => {
+      widgets.setDriver(label === undefined ? undefined : `session ${label}`);
+      // A session that detached or ended no longer waits on its relayed prompts.
+      permissions.sessionChanged(sessionId);
+    },
     onCommandsChange: (project) => {
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
       updateMenus();
@@ -2103,6 +2123,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     pollsOpen: () => polls.list(true).length,
     adminPending: () => store.admin.pendingActions().length,
     widgets: () => store.widgets.list().length,
+    permissionsPending: () => permissions.pending,
     typingActive: () => typing.activeChats,
   });
   await server.listen(deps.socketPath);
@@ -2134,6 +2155,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       recording.stopAll();
       polls.stopAll();
       admin.stopAll();
+      permissions.stopAll();
       widgets.stop();
       await menus;
       await telegram.stopPolling();

@@ -6,6 +6,7 @@ import {
   ProtocolError,
   parseRequest,
   parseServerMessage,
+  type Request,
 } from "./protocol.js";
 
 describe("parseRequest", () => {
@@ -219,6 +220,58 @@ describe("widget requests", () => {
         action: { kind: "update", widgetId: 1 },
       }),
     ).toThrow(ProtocolError);
+  });
+});
+
+describe("permission requests", () => {
+  const permission = (action: unknown) =>
+    parseRequest({ id: 1, type: "permission", sessionId: "s", action }) as Extract<
+      Request,
+      { type: "permission" }
+    >;
+
+  it("takes ask, wait and close", () => {
+    expect(permission({ kind: "ask", tool: " Bash ", preview: "git push", agent: "" })).toEqual({
+      id: 1,
+      type: "permission",
+      sessionId: "s",
+      action: { kind: "ask", tool: "Bash", preview: "git push" },
+    });
+    expect(
+      permission({ kind: "ask", tool: "Write", preview: "", agent: "Explore" }).action,
+    ).toEqual({ kind: "ask", tool: "Write", preview: "", agent: "Explore" });
+    expect(permission({ kind: "wait", requestId: 3, waitMs: 4000 }).action).toEqual({
+      kind: "wait",
+      requestId: 3,
+      waitMs: 4000,
+    });
+    expect(permission({ kind: "wait", requestId: 3 }).action).toEqual({
+      kind: "wait",
+      requestId: 3,
+      waitMs: 0,
+    });
+    expect(permission({ kind: "close", requestId: 3, reason: "app" }).action).toEqual({
+      kind: "close",
+      requestId: 3,
+      reason: "app",
+    });
+  });
+
+  it("refuses what doesn't fit, as protocol errors", () => {
+    for (const action of [
+      undefined,
+      { kind: "allow" },
+      { kind: "ask", tool: "", preview: "x" },
+      { kind: "ask", tool: "Bash" },
+      { kind: "ask", tool: "Bash", preview: "x".repeat(4001) },
+      { kind: "ask", tool: "x".repeat(201), preview: "" },
+      { kind: "wait", requestId: 0 },
+      { kind: "wait", requestId: 3, waitMs: 60_000 },
+      { kind: "wait", requestId: 3, waitMs: -1 },
+      { kind: "close", requestId: 3, reason: "telegram" },
+    ]) {
+      expect(() => permission(action)).toThrow(ProtocolError);
+    }
   });
 });
 

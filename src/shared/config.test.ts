@@ -192,6 +192,20 @@ ${extra}`).bots.get("a");
     );
   });
 
+  it("relays permission prompts only when permission-relay is on, waiting 10 minutes by default", () => {
+    expect(bot("")?.permissionRelay).toBe(false);
+    expect(bot("")?.permissionRelayTimeoutMs).toBe(10 * 60 * 1000);
+    const on = bot("    permission-relay: true\n    permission-relay-timeout: 90s");
+    expect(on?.permissionRelay).toBe(true);
+    expect(on?.permissionRelayTimeoutMs).toBe(90_000);
+    expect(() => bot("    permission-relay: yes please")).toThrow(
+      /permission-relay must be true or false/,
+    );
+    expect(() => bot("    permission-relay-timeout: soon")).toThrow(
+      /permission-relay-timeout must be a duration/,
+    );
+  });
+
   it("reads them for test-server bots too", () => {
     const config = parseConfig(`telegram-test:
   t:

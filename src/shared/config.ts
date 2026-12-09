@@ -186,7 +186,18 @@ export interface BotConfig {
    * restarting, the offline backlog) go without a sound (`quiet-notices`, default true).
    */
   quietNotices: boolean;
+  /**
+   * Claude Code's permission prompts in the attached session are also put to
+   * the owner in Telegram (`permission-relay`, default false); the first
+   * answer, there or in the app, counts.
+   */
+  permissionRelay: boolean;
+  /** How long a relayed prompt waits for the owner in Telegram (`permission-relay-timeout`). */
+  permissionRelayTimeoutMs: number;
 }
+
+/** How long a relayed permission prompt waits for the owner by default. */
+export const DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** Whose pins count (`pins-from`). */
 export type PinsFrom = "owner" | "allowed" | "anyone";
@@ -598,6 +609,8 @@ export function parseConfig(text: string, source = "config"): Config {
           "pins-from",
           "keep-reaction",
           "quiet-notices",
+          "permission-relay",
+          "permission-relay-timeout",
         ],
         where,
       );
@@ -605,6 +618,17 @@ export function parseConfig(text: string, source = "config"): Config {
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
       }
+      const permissionRelay = bot["permission-relay"] ?? false;
+      if (typeof permissionRelay !== "boolean") {
+        throw new ConfigError(`${where}: permission-relay must be true or false`);
+      }
+      const permissionRelayTimeoutMs =
+        bot["permission-relay-timeout"] === undefined
+          ? DEFAULT_PERMISSION_RELAY_TIMEOUT_MS
+          : parseShortDuration(
+              bot["permission-relay-timeout"],
+              `${where}: permission-relay-timeout`,
+            );
       const token = bot["api-key"];
       if (typeof token !== "string" || !TOKEN.test(token.trim())) {
         throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -669,6 +693,8 @@ export function parseConfig(text: string, source = "config"): Config {
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...(keepReaction !== undefined && { keepReaction }),
         quietNotices,
+        permissionRelay,
+        permissionRelayTimeoutMs,
       });
     }
   }

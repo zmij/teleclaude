@@ -57,6 +57,8 @@ const LAG_BUCKETS = [0.5, 1, 2, 5, 15, 60, 300, 1800];
 const WIDGET_ANSWER_BUCKETS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 12, 15];
 /** Seconds a transcription takes. */
 const TRANSCRIPTION_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 300];
+/** Seconds from a relayed permission prompt to its outcome (the default timeout is 10 min). */
+const PERMISSION_BUCKETS = [1, 2, 5, 10, 30, 60, 120, 300, 600, 1800];
 
 /** Values read when a snapshot is taken (each may be missing in tests). */
 export interface Observations {
@@ -70,6 +72,7 @@ export interface Observations {
   pollsOpen?: () => number;
   adminPending?: () => number;
   widgets?: () => number;
+  permissionsPending?: () => number;
   typingActive?: () => number;
   storeBytes?: () => number | undefined;
 }
@@ -110,6 +113,9 @@ export class SidecarTelemetry {
   readonly #widgetQueries: Counter;
   readonly #widgetAnswers: Counter;
   readonly #widgetAnswerDuration: Histogram;
+  readonly #permissionRequests: Counter;
+  readonly #permissionOutcomes: Counter;
+  readonly #permissionDuration: Histogram;
 
   constructor(options: SidecarTelemetryOptions = {}) {
     this.#now = options.now ?? Date.now;
@@ -247,6 +253,27 @@ export class SidecarTelemetry {
       WIDGET_ANSWER_BUCKETS,
     );
 
+    // Permission relay.
+    this.#permissionRequests = r.counter({
+      name: "teleclaude.permission.requests",
+      description: "Permission prompts put to the owner in Telegram",
+      unit: "{request}",
+    });
+    this.#permissionOutcomes = r.counter({
+      name: "teleclaude.permission.outcomes",
+      description:
+        "Relayed permission prompts decided, by outcome (allowed, denied, timed-out, closed-app, ...)",
+      unit: "{request}",
+    });
+    this.#permissionDuration = r.histogram(
+      {
+        name: "teleclaude.permission.duration",
+        description: "Time from a relayed permission prompt to its outcome, by outcome",
+        unit: "s",
+      },
+      PERMISSION_BUCKETS,
+    );
+
     // Gauges, read at snapshot time.
     const o = () => this.#observations;
     const seconds = (ms: number | undefined) => (ms === undefined ? undefined : ms / 1000);
@@ -323,6 +350,14 @@ export class SidecarTelemetry {
     r.gauge(
       { name: "teleclaude.widgets", description: "Widgets in flight", unit: "{widget}" },
       () => o().widgets?.(),
+    );
+    r.gauge(
+      {
+        name: "teleclaude.permission.pending",
+        description: "Relayed permission prompts waiting for an answer",
+        unit: "{request}",
+      },
+      () => o().permissionsPending?.(),
     );
     r.gauge(
       {
@@ -428,6 +463,15 @@ export class SidecarTelemetry {
   widgetAnswer(by: string, seconds: number): void {
     this.#widgetAnswers.add(1, { by });
     this.#widgetAnswerDuration.record(seconds, { by });
+  }
+
+  permissionAsked(): void {
+    this.#permissionRequests.add(1);
+  }
+
+  permissionResolved(outcome: string, seconds: number): void {
+    this.#permissionOutcomes.add(1, { outcome });
+    this.#permissionDuration.record(seconds, { outcome });
   }
 
   pinRecorded(source: "service" | "chat" | "bot"): void {
