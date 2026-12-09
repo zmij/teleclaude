@@ -324,6 +324,24 @@ describe("ctl command line", () => {
     });
   });
 
+  it("reads widget actions as JSON and prints the widget handler defaults", () => {
+    expect(run(["widget", "--session=s"], '{"kind":"list"}').out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["widget", "--session=s"], "nope").out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/widget reads the action as JSON/),
+    });
+    expect(
+      run(["widget", "--session=s"], '{"kind":"create","layoutPath":"w.html"}').out,
+    ).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/absolute path/),
+    });
+    expect(run(["widget-settings"]).out).toMatchObject({ ok: true, widgets: { handler: "off" } });
+  });
+
   it("checks formatting, edit and delete-own arguments before reaching the sidecar", () => {
     expect(
       run(["send", "--session=s", "--format=markdown", "--link-preview=false", "--pin"], "**x**")

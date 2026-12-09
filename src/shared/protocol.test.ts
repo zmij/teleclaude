@@ -205,6 +205,22 @@ describe("buttons on sends", () => {
   });
 });
 
+describe("widget requests", () => {
+  it("validates widget actions and reports their errors as protocol errors", () => {
+    expect(
+      parseRequest({ id: 1, type: "widget", sessionId: "s", chatId: 5, action: { kind: "list" } }),
+    ).toEqual({ id: 1, type: "widget", sessionId: "s", chatId: 5, action: { kind: "list" } });
+    expect(() =>
+      parseRequest({
+        id: 1,
+        type: "widget",
+        sessionId: "s",
+        action: { kind: "update", widgetId: 1 },
+      }),
+    ).toThrow(ProtocolError);
+  });
+});
+
 describe("admin requests", () => {
   const admin = (action: unknown, chatId?: number) =>
     parseRequest({

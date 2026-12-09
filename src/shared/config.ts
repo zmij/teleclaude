@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
 import { parse } from "yaml";
+import { parseWidgetsConfig, WidgetError, type WidgetsConfig } from "./widgets.js";
 
 /**
  * User-level configuration: `~/.config/teleclaude/config.yaml`.
@@ -122,6 +123,20 @@ export interface BotConfig {
   transcribe?: TranscribeConfig;
   /** Which admin actions a session asks for wait for the owner's confirmation in Telegram. */
   confirm: ConfirmPolicy;
+  /** Defaults for handling widget requests (who answers them). */
+  widgets?: WidgetsConfig;
+}
+
+/** The `widgets:` section, with config errors reported as such. */
+function parseWidgets(value: unknown, where: string): WidgetsConfig {
+  try {
+    return parseWidgetsConfig(value, where);
+  } catch (error) {
+    if (error instanceof WidgetError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -315,6 +330,7 @@ export function parseConfig(text: string, source = "config"): Config {
         "commands",
         "transcribe",
         "confirm",
+        "widgets",
       ],
       where,
     );
@@ -354,6 +370,7 @@ export function parseConfig(text: string, source = "config"): Config {
       ...(transcribe !== undefined && { transcribe }),
       confirm:
         bot.confirm === undefined ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
+      ...(bot.widgets !== undefined && { widgets: parseWidgets(bot.widgets, `${where}.widgets`) }),
     });
   }
   if (bots.size === 0) {

@@ -22,6 +22,7 @@ import type {
   SendFormatting,
   SendMediaOptions,
   TelegramPort,
+  TgWidgetQuery,
 } from "../src/sidecar/telegram.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "../src/sidecar/tg-poll.js";
 import type { CommandResult } from "../src/sidecar/transcriber.js";
@@ -119,14 +120,29 @@ class FakeTelegram implements TelegramPort {
   /** Bot API calls made through callApi (admin actions), and what each method answers. */
   readonly apiCalls: { method: string; params: Record<string, unknown> }[] = [];
   apiResults = new Map<string, unknown>();
+  /** Methods the fake refuses, with Telegram's error text. */
+  apiErrors = new Map<string, string>();
   readonly chatPhotos: { chatId: number; path: string }[] = [];
   /** The bot's status and rights in GROUP, as describeGroup reports them. */
   groupStatus = "administrator";
   groupRights = ["can_pin_messages"];
   #onMembership: ((update: MembershipUpdate) => Promise<void>) | undefined;
+  #onWidgetQuery: ((query: TgWidgetQuery) => Promise<void>) | undefined;
+  #nextWidgetMessage = 7000;
+
+  widgetQuery(query: TgWidgetQuery) {
+    return this.#onWidgetQuery?.(query);
+  }
 
   async callApi(method: string, params: Record<string, unknown>) {
     this.apiCalls.push({ method, params });
+    const refusal = this.apiErrors.get(method);
+    if (refusal !== undefined) {
+      throw new Error(refusal);
+    }
+    if (method === "sendWidget" && !this.apiResults.has(method)) {
+      return { message_id: this.#nextWidgetMessage++ };
+    }
     return this.apiResults.has(method) ? this.apiResults.get(method) : true;
   }
 
@@ -268,7 +284,9 @@ class FakeTelegram implements TelegramPort {
     onReaction?: (update: ReactionUpdate) => Promise<void>,
     onCallback?: (press: CallbackPress) => Promise<void>,
     onMembership?: (update: MembershipUpdate) => Promise<void>,
+    onWidgetQuery?: (query: TgWidgetQuery) => Promise<void>,
   ) {
+    this.#onWidgetQuery = onWidgetQuery;
     this.#onMembership = onMembership;
     this.#onPoll = onPoll;
     this.#onReaction = onReaction;
@@ -3167,6 +3185,271 @@ describe("sidecar with Telegram, store and sessions", () => {
       await expect(
         adminRequest({ kind: "promote", userId: 5, rights: { can_fly: true } }),
       ).rejects.toThrow(/can_fly is not one of/);
+    });
+  });
+  describe("widgets", () => {
+    const LAYOUT =
+      "<!doctype html><html><body><div id=x>hi</div><script>TelegramWidget.ready()</script></body></html>";
+
+    async function restartFast() {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
+        widgetTiming: { autoAnswerMs: 150, updateIntervalMs: 120, inertAfterMs: 100 },
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    async function layout(name: string, html = LAYOUT): Promise<string> {
+      const file = path.join(dir, name);
+      await writeFile(file, html);
+      return file;
+    }
+
+    const widget = (action: Record<string, unknown>, chatId: number = OWNER) =>
+      request({ type: "widget", sessionId: "a", chatId, action } as never);
+
+    const query = (
+      messageId: number,
+      from: number,
+      id = "q1",
+      data = "refresh",
+    ): TgWidgetQuery => ({
+      id,
+      from: { id: from, first_name: `user${from}` },
+      chat: { id: OWNER, type: "private" },
+      message_id: messageId,
+      data,
+    });
+
+    beforeEach(restartFast);
+
+    it("says plainly when Telegram has not enabled widgets for the bot yet", async () => {
+      await attachedSession("a");
+      telegram.apiErrors.set(
+        "sendWidget",
+        "Call to 'sendWidget' failed! (400: Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED)",
+      );
+      await expect(
+        widget({ kind: "create", layoutPath: await layout("w.html"), caption: "Status" }),
+      ).rejects.toThrow(/hasn't enabled widgets for this bot.*ordinary message/);
+    });
+
+    it("sends a valid layout as a widget and lists it", async () => {
+      await attachedSession("a");
+      const created = await widget({
+        kind: "create",
+        layoutPath: await layout("w.html"),
+        publicData: '{"status":"ok"}',
+        caption: "Status",
+        height: 200,
+      });
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "sendWidget",
+        params: {
+          chat_id: OWNER,
+          html: LAYOUT,
+          height: 200,
+          public_data: '{"status":"ok"}',
+          caption: "Status",
+          allow_queries: true,
+        },
+      });
+      expect(created.widget?.widget).toMatchObject({ id: 1, messageId: 7000, subscribed: true });
+      const listed = await widget({ kind: "list" });
+      expect(listed.widget?.widgets?.map((w) => w.id)).toEqual([1]);
+    });
+
+    it("refuses layouts and data Telegram would refuse, with the reason", async () => {
+      await attachedSession("a");
+      await expect(widget({ kind: "create", layoutPath: "relative.html" })).rejects.toThrow(
+        /absolute path/,
+      );
+      await expect(
+        widget({ kind: "create", layoutPath: path.join(dir, "missing.html") }),
+      ).rejects.toThrow(/cannot read the layout/);
+      const noisy = Array.from({ length: 6000 }, (_, i) => ((i * 7919) % 9973).toString(36)).join(
+        "",
+      );
+      await expect(
+        widget({ kind: "create", layoutPath: await layout("big.html", `<p>${noisy}</p>`) }),
+      ).rejects.toThrow(/compresses to \d+ bytes/);
+      await expect(
+        widget({ kind: "create", layoutPath: await layout("huge.html", "x".repeat(40_000)) }),
+      ).rejects.toThrow(/32768 bytes/);
+      await expect(
+        widget({
+          kind: "create",
+          layoutPath: await layout("ok.html"),
+          publicData: "y".repeat(1025),
+        }),
+      ).rejects.toThrow(/publicData is 1025 bytes/);
+      expect(telegram.apiCalls.filter((c) => c.method === "sendWidget")).toEqual([]);
+    });
+
+    it("throttles updates to the interval, the latest data winning", async () => {
+      await attachedSession("a");
+      await widget({ kind: "create", layoutPath: await layout("w.html") });
+      const first = await widget({ kind: "update", widgetId: 1, publicData: "1" });
+      expect(first.widget?.queued).toBe(true);
+      await widget({ kind: "update", widgetId: 1, publicData: "2", chatData: "c" });
+      await widget({ kind: "update", widgetId: 1, publicData: "3" });
+      await vi.waitFor(() =>
+        expect(telegram.apiCalls.filter((c) => c.method === "editMessageWidgetData")).toHaveLength(
+          1,
+        ),
+      );
+      expect(telegram.apiCalls.find((c) => c.method === "editMessageWidgetData")?.params).toEqual({
+        chat_id: OWNER,
+        message_id: 7000,
+        public_data: "3",
+        chat_data: "c",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const later = await widget({ kind: "update", widgetId: 1, publicData: "4" });
+      expect(later.widget?.queued).toBeUndefined();
+    });
+
+    it("delivers requests to the subscribed session, which answers them", async () => {
+      const events = await attachedSession("a");
+      await widget({ kind: "create", layoutPath: await layout("w.html") });
+      await telegram.widgetQuery(query(7000, OWNER));
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          type: "widget-query",
+          widgetId: 1,
+          queryId: "q1",
+          data: "refresh",
+          user: { id: OWNER, access: "owner" },
+        }),
+      );
+      await widget({ kind: "answer", queryId: "q1", data: '{"ok":true}' });
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "answerWidgetQuery",
+        params: { widget_query_id: "q1", data: '{"ok":true}' },
+      });
+      await expect(widget({ kind: "answer", queryId: "q1" })).rejects.toThrow(/no open request/);
+    });
+
+    it("answers by itself: viewers without access, unsubscribed widgets, and nobody in time", async () => {
+      const events = await attachedSession("a");
+      await widget({ kind: "create", layoutPath: await layout("w.html") });
+      const answers = () => telegram.apiCalls.filter((c) => c.method === "answerWidgetQuery");
+
+      await telegram.widgetQuery(query(7000, STRANGER, "stranger"));
+      expect(answers().at(-1)?.params).toEqual({ widget_query_id: "stranger" });
+
+      await widget({ kind: "unsubscribe", widgetId: 1 });
+      await telegram.widgetQuery(query(7000, OWNER, "quiet"));
+      expect(answers().at(-1)?.params).toEqual({ widget_query_id: "quiet" });
+
+      await widget({ kind: "subscribe", widgetId: 1 });
+      await telegram.widgetQuery(query(7000, OWNER, "late"));
+      await vi.waitFor(() => expect(answers().at(-1)?.params).toEqual({ widget_query_id: "late" }));
+      expect(
+        events
+          .filter((e) => e.type === "widget-query")
+          .map((e) => (e as { queryId: string }).queryId),
+      ).toEqual(["late"]);
+    });
+
+    it("keeps several widgets, sends one again, removes one, and survives a restart", async () => {
+      const events = await attachedSession("a");
+      await widget({ kind: "create", layoutPath: await layout("a.html") });
+      await widget({ kind: "create", layoutPath: await layout("b.html") });
+      const resent = await widget({ kind: "resend", widgetId: 1 });
+      expect(resent.widget?.widget?.messageId).toBe(7002);
+      await widget({ kind: "remove", widgetId: 2 });
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "deleteMessage",
+        params: { chat_id: OWNER, message_id: 7001 },
+      });
+
+      await restartFast();
+      const again = await attachedSession("a");
+      const listed = await widget({ kind: "list" });
+      expect(listed.widget?.widgets?.map((w) => [w.id, w.messageId])).toEqual([[1, 7002]]);
+      await telegram.widgetQuery(query(7002, OWNER, "after"));
+      await vi.waitFor(() =>
+        expect(again.at(-1)).toMatchObject({ type: "widget-query", widgetId: 1 }),
+      );
+      expect(events.some((e) => e.type === "widget-query")).toBe(false);
+    });
+
+    it("goes inert with nobody driving it, and comes back when a session attaches", async () => {
+      const events = await attachedSession("a");
+      await widget({
+        kind: "create",
+        layoutPath: await layout("w.html"),
+        publicData: '{"live":true}',
+        chatData: "c1",
+        inertData: '{"closed":true}',
+      });
+      const edits = () => telegram.apiCalls.filter((c) => c.method === "editMessageWidgetData");
+      await request({ type: "detach", sessionId: "a" });
+      await vi.waitFor(() =>
+        expect(edits().at(-1)?.params).toEqual({
+          chat_id: OWNER,
+          message_id: 7000,
+          public_data: '{"closed":true}',
+        }),
+      );
+      await telegram.widgetQuery(query(7000, OWNER, "while-inert"));
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "answerWidgetQuery",
+        params: { widget_query_id: "while-inert" },
+      });
+      expect(events.some((e) => e.type === "widget-query")).toBe(false);
+      expect(store.widgets.get(1)?.lastQueryAt).toBeDefined();
+
+      const back = await attachedSession("b");
+      await vi.waitFor(() =>
+        expect(edits().at(-1)?.params).toEqual({
+          chat_id: OWNER,
+          message_id: 7000,
+          public_data: '{"live":true}',
+          chat_data: "c1",
+        }),
+      );
+      await telegram.widgetQuery(query(7000, OWNER, "live-again"));
+      await vi.waitFor(() =>
+        expect(back.at(-1)).toMatchObject({ type: "widget-query", queryId: "live-again" }),
+      );
+    });
+
+    it("goes inert at once when unsubscribed, keeps updates for later, and lives again on subscribe", async () => {
+      await attachedSession("a");
+      await widget({ kind: "create", layoutPath: await layout("w.html"), inertData: "off" });
+      await widget({ kind: "unsubscribe", widgetId: 1 });
+      expect(telegram.apiCalls.at(-1)?.params).toMatchObject({ public_data: "off" });
+      const kept = await widget({ kind: "update", widgetId: 1, publicData: "new" });
+      expect(kept.widget?.summary).toMatch(/inert/);
+      expect(telegram.apiCalls.at(-1)?.params).toMatchObject({ public_data: "off" });
+      const live = await widget({ kind: "subscribe", widgetId: 1 });
+      expect(live.widget?.widget?.inert).toBe(false);
+      expect(telegram.apiCalls.at(-1)?.params).toEqual({
+        chat_id: OWNER,
+        message_id: 7000,
+        public_data: "new",
+        chat_data: "",
+      });
+    });
+
+    it("routes requests to whichever session is attached (take-over follows attachment)", async () => {
+      await attachedSession("a");
+      await widget({ kind: "create", layoutPath: await layout("w.html") });
+      const b = await attachedSession("b");
+      await telegram.widgetQuery(query(7000, OWNER, "to-b"));
+      await vi.waitFor(() =>
+        expect(b.at(-1)).toMatchObject({ type: "widget-query", queryId: "to-b" }),
+      );
+      await expect(widget({ kind: "list" })).rejects.toThrow(/only the attached session/);
     });
   });
 });

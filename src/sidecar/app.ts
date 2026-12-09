@@ -57,6 +57,7 @@ import {
 import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
+import { WidgetService } from "./widgets.js";
 
 /** What someone without access is told when they press a button. */
 export const BUTTON_NOT_ALLOWED = "Only people allowed to use this bot can press these buttons.";
@@ -239,6 +240,8 @@ export interface SidecarDeps {
   staleSettleMs?: number;
   /** How long admin actions wait for the owner's confirmation (tests use a short one). */
   confirmTimeoutMs?: number;
+  /** Widget timing, for tests: when unanswered requests are answered, update spacing. */
+  widgetTiming?: { autoAnswerMs?: number; updateIntervalMs?: number; inertAfterMs?: number };
   /** Runs the transcriber, and the command it runs (tests fake both). */
   transcribeRun?: CommandRunner;
   transcribeCommand?: readonly string[];
@@ -1497,7 +1500,31 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           log(`handling a membership update failed: ${(error as Error).message}`);
         }
       },
+      async (query) => {
+        try {
+          await widgets.onQuery(query);
+        } catch (error) {
+          log(`handling a widget request failed: ${(error as Error).message}`);
+        }
+      },
     );
+
+  const widgets = new WidgetService({
+    callApi: (method, params) => telegram.callApi(method, params),
+    store: store.widgets,
+    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    accessOf: () => store.access(bot.ownerId),
+    senderAccess: accessOf,
+    notify: (event) => {
+      if (server.attachedLabel === undefined) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    log,
+    ...(deps.widgetTiming !== undefined && deps.widgetTiming),
+  });
 
   const admin = new AdminService({
     telegram,
@@ -1606,6 +1633,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
     admin: (chatId, action) => admin.request(chatId, action, sessionBy()),
+    widgets: (chatId, action) => widgets.run(chatId, action, sessionBy()),
     reactions: {
       react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
       subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),
@@ -1716,6 +1744,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         };
       },
     },
+    onAttachedChange: (label) => widgets.setDriver(label !== undefined),
     onCommandsChange: (project) => {
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
       updateMenus();
@@ -1750,6 +1779,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       recording.stopAll();
       polls.stopAll();
       admin.stopAll();
+      widgets.stop();
       await menus;
       await telegram.stopPolling();
       await server.close();

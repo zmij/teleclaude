@@ -28,6 +28,7 @@ import {
   type TgMessage,
 } from "./routing.js";
 import type { InlineKeyboard } from "./telegram.js";
+import { WIDGETS_SCHEMA, WidgetStore } from "./widget-store.js";
 
 /**
  * Per-bot state in one SQLite database per bot identity:
@@ -47,7 +48,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 /** Schema 4: the media table. */
 const MEDIA_SCHEMA = `
@@ -414,6 +415,8 @@ export class MessageStore {
   /** Polls the bot sent and their votes. */
   readonly polls: PollStore;
   readonly admin: AdminStore;
+  /** Widgets the bot sent (session-driven). */
+  readonly widgets: WidgetStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -423,6 +426,7 @@ export class MessageStore {
     this.#db = db;
     this.polls = new PollStore(db);
     this.admin = new AdminStore(db);
+    this.widgets = new WidgetStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -549,6 +553,7 @@ export class MessageStore {
       db.exec("ALTER TABLE buttons ADD COLUMN private_reply TEXT");
     }
     db.exec(EDITS_SCHEMA);
+    db.exec(WIDGETS_SCHEMA); // 14 → 15: widgets sessions sent
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

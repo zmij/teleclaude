@@ -538,4 +538,18 @@ ${bot}`);
       /confirm must be one of destructive, always, never/,
     );
   });
+  it("reads a bot's widget handler defaults", () => {
+    const parsed = config(
+      "",
+      "    widgets:\n      handler: triage\n      instructions: Answer refresh with the time.",
+    );
+    expect(parsed.bots.get("b")?.widgets).toEqual({
+      handler: "triage",
+      instructions: "Answer refresh with the time.",
+    });
+    expect(parsed.bots.get("a")?.widgets).toBeUndefined();
+    expect(() => config("", "    widgets:\n      handler: robot")).toThrow(
+      /handler must be one of/,
+    );
+  });
 });

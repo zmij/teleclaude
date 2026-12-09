@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; font: 14px/1.35 system-ui, sans-serif; color: var(--tg-theme-text-color); }
+  .wrap { padding: 10px 12px; }
+  .head { display: flex; justify-content: space-between; align-items: baseline; }
+  .title { font-weight: 600; }
+  .muted { color: var(--tg-theme-hint-color); font-size: 12px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--tg-theme-hint-color); }
+  .on { background: #34c759; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
+  .cell { background: var(--tg-theme-secondary-bg-color); border-radius: 8px; padding: 6px; text-align: center; }
+  .num { font-size: 18px; font-weight: 600; }
+  .status { margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button { margin-top: 8px; width: 100%; border: 0; border-radius: 8px; padding: 6px; font: inherit;
+           background: var(--tg-theme-button-color); color: var(--tg-theme-button-text-color); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head"><span class="title" id="session">No session</span><span class="muted" id="at"></span></div>
+  <div class="muted"><span class="dot" id="dot"></span><span id="state">waiting for data</span></div>
+  <div class="grid">
+    <div class="cell"><div class="num" id="unread">0</div><div class="muted">unread</div></div>
+    <div class="cell"><div class="num" id="pending">0</div><div class="muted">pending</div></div>
+    <div class="cell"><div class="num" id="polls">0</div><div class="muted">polls</div></div>
+  </div>
+  <div class="status" id="status"></div>
+  <button type="button" id="refresh">Refresh</button>
+</div>
+<script>
+  // public_data is JSON the session writes: {session, polling, delegation, unread, pending, polls, status, at}.
+  var W = TelegramWidget;
+  function $(id) { return document.getElementById(id); }
+  function draw() {
+    var d = {};
+    try { d = JSON.parse(W.publicData || "{}"); } catch { d = {}; }
+    $("session").textContent = d.session || "No session";
+    $("dot").className = `dot${d.polling ? " on" : ""}`;
+    $("state").textContent = `${d.polling ? "polling" : "not polling"}${d.delegation ? ` · ${d.delegation}` : ""}`;
+    $("unread").textContent = d.unread || 0;
+    $("pending").textContent = d.pending || 0;
+    $("polls").textContent = d.polls || 0;
+    $("status").textContent = d.status || "";
+    $("at").textContent = d.at || "";
+  }
+  W.onEvent("publicDataChanged", draw);
+  $("refresh").addEventListener("click", () => {
+    $("refresh").textContent = "Refreshing…";
+    var done = () => { $("refresh").textContent = "Refresh"; };
+    var p = W.request("refresh");
+    if (p?.then) { p.then(done, done); } else { setTimeout(done, 1500); }
+  });
+  draw();
+  W.ready();
+</script>
+</body>
+</html>
