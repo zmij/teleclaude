@@ -99,7 +99,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
   messages as an unread inbox, history, topics, contacts, granting access.
 - [Delegating routine messages](docs/delegation.md): triage and agent helpers, instructions, the
   project file.
-- [Polls](docs/polls.md), [Media](docs/media.md), [Reactions](docs/reactions.md).
+- [Polls](docs/polls.md), [Media](docs/media.md), [Reactions](docs/reactions.md); buttons
+  under the bot's messages are in [Messages](docs/messages.md#buttons).
 - [Transcribing voice notes](docs/transcription.md) (opt-in).
 - [Running Claude Code as a service](docs/running-as-a-service.md).
 - [Troubleshooting](docs/troubleshooting.md).

@@ -127,6 +127,84 @@ describe("ephemeral sends", () => {
   });
 });
 
+describe("buttons on sends", () => {
+  const send = (extra: Record<string, unknown>) =>
+    parseRequest({ id: 1, type: "send", sessionId: "s", text: "hi", ...extra });
+
+  it("takes rows of callback, link and copy buttons, and once", () => {
+    expect(
+      send({
+        buttons: [
+          [
+            { text: "Yes", label: "y", toast: "Done" },
+            { text: "Docs", url: "https://x.dev/a" },
+          ],
+          [
+            { text: "Copy", copy: "pnpm check" },
+            { text: "Open", url: "tg://resolve?domain=x" },
+          ],
+        ],
+        once: true,
+      }),
+    ).toMatchObject({
+      buttons: [
+        [
+          { text: "Yes", label: "y", toast: "Done" },
+          { text: "Docs", url: "https://x.dev/a" },
+        ],
+        [
+          { text: "Copy", copy: "pnpm check" },
+          { text: "Open", url: "tg://resolve?domain=x" },
+        ],
+      ],
+      once: true,
+    });
+    expect(
+      parseRequest({
+        id: 2,
+        type: "send-media",
+        sessionId: "s",
+        files: [{ path: "/a.png" }],
+        buttons: [[{ text: "OK" }]],
+      }),
+    ).toMatchObject({ buttons: [[{ text: "OK" }]] });
+  });
+
+  it.each([
+    [{ buttons: [] }, /list of rows/],
+    [{ buttons: [[]] }, /non-empty list/],
+    [{ buttons: [[{ label: "x" }]] }, /text must be a non-empty text/],
+    [{ buttons: [[{ text: "x".repeat(65) }]] }, /up to 64/],
+    [{ buttons: [[{ text: "a", url: "http://x.dev" }]] }, /https:\/\/ or tg:\/\//],
+    [{ buttons: [[{ text: "a", url: "https://x.dev", copy: "b" }]] }, /not both/],
+    [{ buttons: [[{ text: "a", url: "https://x.dev", label: "b" }]] }, /for callback buttons/],
+    [{ buttons: [[{ text: "a", callback_data: "b" }]] }, /unknown field/],
+    [{ buttons: [Array.from({ length: 9 }, () => ({ text: "a" }))] }, /more than 8/],
+    [
+      {
+        buttons: Array.from({ length: 13 }, () => Array.from({ length: 8 }, () => ({ text: "a" }))),
+      },
+      /at most 100/,
+    ],
+    [{ once: true }, /once needs buttons/],
+    [{ buttons: [[{ text: "a" }]], once: "yes" }, /once must be true or false/],
+  ])("refuses %j", (extra, error) => {
+    expect(() => send(extra)).toThrow(error);
+  });
+
+  it("reads button presses by message", () => {
+    expect(parseRequest({ id: 3, type: "button-presses", sessionId: "s", messageId: 9 })).toEqual({
+      id: 3,
+      type: "button-presses",
+      sessionId: "s",
+      messageId: 9,
+    });
+    expect(() => parseRequest({ id: 4, type: "button-presses", sessionId: "s" })).toThrow(
+      /messageId/,
+    );
+  });
+});
+
 describe("topics requests", () => {
   it("take an optional chat and refuse a malformed one", () => {
     expect(parseRequest({ id: 1, type: "topics", sessionId: "s" })).toEqual({

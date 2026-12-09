@@ -105,6 +105,32 @@ group sees it: an _ephemeral_ message.
 - **Menus:** in groups, teleclaude's commands are marked ephemeral, so using them stays private. A
   configured or project command gets the same with `ephemeral: true`.
 
+## Buttons
+
+Claude can put buttons under the bot's messages (`send` and `send_media` with `buttons`) for quick
+choices: "Deploy now? Yes / No", "Which branch?", a link to a pull request, or a command to copy.
+
+- **Kinds of button:** a callback button reports a press back to Claude, with the label Claude gave
+  it. A link button opens a URL (`https://` or `tg://`). A copy button copies a text.
+- **Layout and limits:** buttons come in rows of up to 8, at most 100 under one message. A long
+  text that is split into several messages gets them under its last part. One file can carry
+  buttons, an album can't (Telegram's rule).
+- **The label stays private:** Telegram only ever sees a short id for each callback button. The
+  sidecar maps it back to Claude's label, and only for that button under that message, so a
+  press can't hand Claude text it didn't write.
+- **Who can press:** every press is answered at once, so the button stops spinning, with a short
+  notice if Claude set one. Presses by you and by people with access reach Claude as data: who
+  pressed which button. Presses by anyone else are recorded and answered ("Only people allowed
+  to use this bot can press these buttons."), but never reach Claude.
+- **`once`:** removes the buttons after the first press by someone with access. Later presses on
+  an old copy are answered "This was already answered."
+- **In history:** history shows a message's buttons and who pressed them, and `button_presses`
+  lists the presses of one message.
+- **Ephemeral messages** can carry buttons too.
+
+Buttons suit a quick choice from the person Claude is talking to; a [poll](polls.md) suits
+collecting several people's votes.
+
 ## The bot's own commands
 
 - Telegram commands for the bot's menu come from `commands` in the config, plus those of the

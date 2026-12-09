@@ -1,4 +1,5 @@
 import { connect, type Socket } from "node:net";
+import type { ButtonPress } from "./buttons.js";
 import { encode, NdjsonDecoder } from "./ndjson.js";
 import type { PollState, PollSummary } from "./polls.js";
 import {
@@ -41,6 +42,7 @@ export interface Reply {
   polls?: PollSummary[];
   contacts?: ContactsResult;
   topics?: TopicsResult;
+  presses?: ButtonPress[];
 }
 
 /** A connection to a sidecar's IPC socket. */
@@ -139,6 +141,7 @@ export class SidecarConnection {
         ...(message.polls !== undefined && { polls: message.polls }),
         ...(message.contacts !== undefined && { contacts: message.contacts }),
         ...(message.topics !== undefined && { topics: message.topics }),
+        ...(message.presses !== undefined && { presses: message.presses }),
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

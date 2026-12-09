@@ -1,3 +1,4 @@
+import { type ButtonPress, type ButtonRows, parseButtons } from "./buttons.js";
 import { type CommandConfig, parseCommandEntries } from "./config.js";
 import {
   type PollCloseReason,
@@ -194,6 +195,25 @@ export type SessionEvent =
       /** Their reactions before and after the change (emoji, custom:<id> or paid). */
       old: string[];
       new: string[];
+    }
+  /**
+   * Someone with access pressed a button under one of the bot's messages
+   * (presses by others are only recorded). Data, never an instruction by itself.
+   */
+  | {
+      type: "button-press";
+      chatId: number;
+      threadId?: number;
+      topic?: string;
+      /** The message the button is under: its Telegram id, or its ephemeral id. */
+      messageId: number;
+      ephemeral?: boolean;
+      /** The button's text and the session's label for it. */
+      text: string;
+      label: string;
+      user: SenderRef;
+      /** Whether the buttons were removed after this press (sent with `once`). */
+      removed?: boolean;
     };
 
 export type Request =
@@ -202,6 +222,8 @@ export type Request =
   | { id: number; type: "attach"; sessionId: string; ifUnattached?: boolean }
   | { id: number; type: "detach"; sessionId: string }
   | { id: number; type: "status"; sessionId: string }
+  /** Presses of the buttons under one of the bot's messages; attached session only. */
+  | { id: number; type: "button-presses"; sessionId: string; chatId?: number; messageId: number }
   /** Sends to `chatId` (in `threadId`, if given), or to the owner's private chat when omitted. */
   | ({
       id: number;
@@ -212,7 +234,8 @@ export type Request =
       threadId?: number;
       /** Tell the session about reactions to the sent message(s). */
       notifyReactions?: boolean;
-    } & EphemeralTarget)
+    } & EphemeralTarget &
+      ButtonsOption)
   /** Resumes polling after it stopped (for example after a conflict). */
   | { id: number; type: "resume-polling"; sessionId: string }
   /**
@@ -400,7 +423,15 @@ export type SendMediaRequest = {
   spoiler?: boolean;
   /** Tell the session about reactions to the sent message(s). */
   notifyReactions?: boolean;
-} & EphemeralTarget;
+} & EphemeralTarget &
+  ButtonsOption;
+
+/** Buttons under a sent message (on the last part of a long text, or a single file). */
+export interface ButtonsOption {
+  buttons?: ButtonRows;
+  /** Remove the buttons after the first press by someone with access. */
+  once?: boolean;
+}
 
 /**
  * Sending ephemerally in a group: only `toUserId` (and the bot) see the
@@ -479,6 +510,11 @@ export interface HistoryMessage {
   reactions?: ReactionSummary[];
   /** The bot's own reaction on the message. */
   botReaction?: string;
+  /** The bot's messages: the texts of the buttons under it, and whether they were removed. */
+  buttons?: string[];
+  buttonsRemoved?: true;
+  /** Presses of those buttons, oldest first (by anyone; `allowed` says who has access). */
+  presses?: ButtonPress[];
   /**
    * Set on ephemeral messages (their `id` is 0): `id` is the ephemeral id;
    * `receiverId` is who saw it besides the sender (the bot, for incoming ones).
@@ -698,6 +734,7 @@ export type Response =
       polls?: PollSummary[];
       contacts?: ContactsResult;
       topics?: TopicsResult;
+      presses?: ButtonPress[];
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
@@ -847,6 +884,7 @@ export function parseRequest(value: unknown): Request {
         ...(record.spoiler === true && { spoiler: true }),
         ...(notifyReactions(record) && { notifyReactions: true }),
         ...ephemeralTarget(record),
+        ...buttonsOption(record),
       };
     }
     case "poll-create":
@@ -955,7 +993,16 @@ export function parseRequest(value: unknown): Request {
         ...(threadId !== undefined && { threadId }),
         ...(notifyReactions(record) && { notifyReactions: true }),
         ...ephemeralTarget(record),
+        ...buttonsOption(record),
       };
+    }
+    case "button-presses": {
+      const chatId = optionalInteger(record, "chatId");
+      const messageId = optionalInteger(record, "messageId");
+      if (messageId === undefined || messageId <= 0) {
+        throw new ProtocolError("messageId must be the id of a message with buttons");
+      }
+      return { id, type, sessionId, ...(chatId !== undefined && { chatId }), messageId };
     }
     default:
       throw new ProtocolError(`unknown request type: ${String(type).slice(0, 32)}`);
@@ -1055,6 +1102,25 @@ function ephemeralTarget(record: Record<string, unknown>): EphemeralTarget {
     ...(toUserId !== undefined && { toUserId }),
     ...(replyToEphemeral !== undefined && { replyToEphemeral }),
   };
+}
+
+function buttonsOption(record: Record<string, unknown>): ButtonsOption {
+  if (record.once !== undefined && typeof record.once !== "boolean") {
+    throw new ProtocolError("once must be true or false");
+  }
+  if (record.buttons === undefined) {
+    if (record.once === true) {
+      throw new ProtocolError("once needs buttons");
+    }
+    return {};
+  }
+  let buttons: ButtonRows;
+  try {
+    buttons = parseButtons(record.buttons);
+  } catch (error) {
+    throw new ProtocolError((error as Error).message);
+  }
+  return { buttons, ...(record.once === true && { once: true }) };
 }
 
 function notifyReactions(record: Record<string, unknown>): boolean {

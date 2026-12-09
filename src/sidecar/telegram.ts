@@ -38,6 +38,39 @@ export interface EphemeralSend {
   replyTo?: number | undefined;
 }
 
+/** Buttons under a message, as Telegram takes them (`InlineKeyboardMarkup`). */
+export interface InlineKeyboard {
+  inline_keyboard: {
+    text: string;
+    callback_data?: string;
+    url?: string;
+    copy_text?: { text: string };
+  }[][];
+}
+
+/** A press of a callback button (Bot API `CallbackQuery`, the parts the sidecar reads). */
+export interface CallbackPress {
+  /** Telegram's id for the press, to answer it. */
+  id: string;
+  from: {
+    id: number;
+    is_bot?: boolean;
+    first_name?: string;
+    last_name?: string;
+    username?: string;
+  };
+  /** The message the button is under; absent when it is too old for Telegram to say. */
+  message?: {
+    message_id: number;
+    /** Set on ephemeral messages (their `message_id` is 0). */
+    ephemeral_message_id?: number;
+    chat: { id: number };
+    message_thread_id?: number;
+    is_topic_message?: boolean;
+  };
+  data?: string;
+}
+
 /** How long after an ephemeral message Telegram accepts an ephemeral reply to it. */
 export const EPHEMERAL_REPLY_WINDOW_MS = 15_000;
 
@@ -62,6 +95,8 @@ export interface SendMediaOptions {
   spoiler?: boolean | undefined;
   /** Send ephemerally (single files only: Telegram has no ephemeral albums). */
   ephemeral?: EphemeralSend | undefined;
+  /** Buttons under the message (single files only: albums take none). */
+  replyMarkup?: InlineKeyboard | undefined;
 }
 
 /**
@@ -109,7 +144,12 @@ export interface TelegramPort {
     text: string,
     threadId?: number,
     ephemeral?: EphemeralSend,
+    replyMarkup?: InlineKeyboard,
   ): Promise<number[]>;
+  /** Answers a button press (stops its spinner), with a short notice when `text` is given. */
+  answerCallback(callbackId: string, text?: string): Promise<void>;
+  /** Removes the buttons under a public message the bot sent. */
+  removeButtons(chatId: number, messageId: number): Promise<void>;
   /**
    * Downloads a file by its Telegram file id to `destination` (written
    * through a temporary name, so a partial download never stays); returns
@@ -158,6 +198,7 @@ export interface TelegramPort {
     onEnd: (end: PollingEnd) => void,
     onPoll?: (update: PollUpdate) => Promise<void>,
     onReaction?: (update: ReactionUpdate) => Promise<void>,
+    onCallback?: (press: CallbackPress) => Promise<void>,
   ): void;
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
@@ -242,6 +283,11 @@ export class Telegram implements TelegramPort {
     files: OutgoingMedia[],
     options: SendMediaOptions,
   ): Promise<number[]> {
+    if (options.replyMarkup !== undefined && files.length > 1) {
+      throw new Error(
+        "Telegram puts no buttons under an album: send one file, or a text with them",
+      );
+    }
     if (options.ephemeral !== undefined && files.length > 1) {
       throw new Error(
         "Telegram cannot send an album ephemerally: send the files one at a time, or publicly",
@@ -296,6 +342,7 @@ export class Telegram implements TelegramPort {
       ...(threadId !== undefined && { message_thread_id: threadId }),
       ...(options.silent === true && { disable_notification: true }),
       ...ephemeralParams(options.ephemeral),
+      ...(options.replyMarkup !== undefined && { reply_markup: options.replyMarkup }),
     };
     const spoiler = options.spoiler === true ? { has_spoiler: true } : {};
     const sent = await (async (): Promise<SentLike> => {
@@ -393,16 +440,23 @@ export class Telegram implements TelegramPort {
     text: string,
     threadId?: number,
     ephemeral?: EphemeralSend,
+    replyMarkup?: InlineKeyboard,
   ): Promise<number[]> {
     let thread = threadId;
     const ids: number[] = [];
     let first = true;
-    for (const part of splitMessage(text)) {
+    const parts = splitMessage(text);
+    for (const [index, part] of parts.entries()) {
       // Only the first part answers the message an ephemeral reply is for.
       const target =
         ephemeral === undefined || first ? ephemeral : { receiverId: ephemeral.receiverId };
       first = false;
-      const extra = ephemeralParams(target);
+      // Buttons go under the last part, where they read as the end of the message.
+      const markup =
+        replyMarkup !== undefined && index === parts.length - 1
+          ? { reply_markup: replyMarkup }
+          : {};
+      const extra = { ...ephemeralParams(target), ...markup };
       try {
         const sent = await this.#api.sendMessage(chatId, part, {
           ...(thread !== undefined && { message_thread_id: thread }),
@@ -421,6 +475,16 @@ export class Telegram implements TelegramPort {
       }
     }
     return ids;
+  }
+
+  async answerCallback(callbackId: string, text?: string): Promise<void> {
+    await this.#api.answerCallbackQuery(callbackId, text === undefined ? {} : { text });
+  }
+
+  async removeButtons(chatId: number, messageId: number): Promise<void> {
+    await this.#api.editMessageReplyMarkup(chatId, messageId, {
+      reply_markup: { inline_keyboard: [] },
+    });
   }
 
   async sendPoll(args: SendPollArgs): Promise<{ messageId: number; poll: TgPoll }> {
@@ -503,6 +567,7 @@ export class Telegram implements TelegramPort {
     onEnd: (end: PollingEnd) => void,
     onPoll?: (update: PollUpdate) => Promise<void>,
     onReaction?: (update: ReactionUpdate) => Promise<void>,
+    onCallback?: (press: CallbackPress) => Promise<void>,
   ): void {
     if (this.#bot !== undefined) {
       throw new Error("already polling");
@@ -555,6 +620,10 @@ export class Telegram implements TelegramPort {
         });
       });
     }
+    if (onCallback !== undefined) {
+      // grammY's types predate ephemeral messages; the press is read through CallbackPress.
+      bot.on("callback_query", (ctx) => onCallback(ctx.callbackQuery as unknown as CallbackPress));
+    }
     bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
     this.#bot = bot;
     bot
@@ -566,6 +635,7 @@ export class Telegram implements TelegramPort {
           "poll_answer",
           "message_reaction",
           "message_reaction_count",
+          "callback_query",
         ],
       })
       .then(

@@ -281,4 +281,29 @@ describe("ctl command line", () => {
       message: expect.stringMatching(/use status, install or uninstall/),
     });
   });
+
+  it("checks buttons and button-presses arguments before reaching the sidecar", () => {
+    expect(
+      run(["send", "--session=s", '--buttons=[[{"text":"Yes","label":"y"}]]', "--once"], "ok?").out,
+    ).toMatchObject({ ok: false, error: "not-running" });
+    expect(run(["send", "--session=s", "--buttons=[[{oops"], "ok?").out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/--buttons must be JSON/),
+    });
+    expect(
+      run(["send", "--session=s", '--buttons=[[{"text":"a","url":"http://x"}]]'], "x").out,
+    ).toMatchObject({ ok: false, message: expect.stringMatching(/https:\/\/ or tg:\/\//) });
+    expect(run(["send", "--session=s", "--once"], "x").out).toMatchObject({
+      ok: false,
+      message: "--once needs --buttons",
+    });
+    expect(run(["button-presses", "--session=s"]).out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/--message is required/),
+    });
+    expect(run(["button-presses", "--session=s", "--message=5"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+  });
 });
