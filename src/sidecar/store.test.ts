@@ -605,7 +605,33 @@ describe("MessageStore", () => {
         { threadId: 33, closed: false, lastActivity: 1_700_000_000_000 },
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
+      check.close();
+    });
+
+    it("upgrades a schema 16 store with widget types, interactive and owners", () => {
+      store.close();
+      const db = new DatabaseSync(file);
+      db.exec(`
+        ALTER TABLE widgets DROP COLUMN widget_type;
+        ALTER TABLE widgets DROP COLUMN interactive;
+        ALTER TABLE widgets DROP COLUMN owner;
+        INSERT INTO widgets (chat_id, message_id, layout_path, html, sent_at, subscribed,
+                             created_by, created_at, updated_at)
+        VALUES (${OWNER}, 900, '/tmp/My Dashboard.html', '<p>x</p>', 1, 0, 'session old', 1, 1);
+        PRAGMA user_version = 16;
+      `);
+      db.close();
+      store = MessageStore.open(file);
+      expect(store.widgets.get(1)).toMatchObject({
+        type: "My-Dashboard",
+        interactive: true,
+        stopped: true,
+        owner: "session old",
+        createdBy: "session old",
+      });
+      const check = new DatabaseSync(file, { readOnly: true });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
       check.close();
     });
   });
@@ -684,7 +710,33 @@ describe("MessageStore", () => {
       const { ids } = store.createButtons(OWNER, [[{ text: "A" }]], false);
       expect(ids).toHaveLength(1);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
+      check.close();
+    });
+
+    it("upgrades a schema 16 store with widget types, interactive and owners", () => {
+      store.close();
+      const db = new DatabaseSync(file);
+      db.exec(`
+        ALTER TABLE widgets DROP COLUMN widget_type;
+        ALTER TABLE widgets DROP COLUMN interactive;
+        ALTER TABLE widgets DROP COLUMN owner;
+        INSERT INTO widgets (chat_id, message_id, layout_path, html, sent_at, subscribed,
+                             created_by, created_at, updated_at)
+        VALUES (${OWNER}, 900, '/tmp/My Dashboard.html', '<p>x</p>', 1, 0, 'session old', 1, 1);
+        PRAGMA user_version = 16;
+      `);
+      db.close();
+      store = MessageStore.open(file);
+      expect(store.widgets.get(1)).toMatchObject({
+        type: "My-Dashboard",
+        interactive: true,
+        stopped: true,
+        owner: "session old",
+        createdBy: "session old",
+      });
+      const check = new DatabaseSync(file, { readOnly: true });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
       check.close();
     });
   });
@@ -754,7 +806,33 @@ describe("MessageStore", () => {
       store.admin.watchMembers(GROUP);
       expect(store.admin.watchesMembers(GROUP)).toBe(true);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
+      check.close();
+    });
+
+    it("upgrades a schema 16 store with widget types, interactive and owners", () => {
+      store.close();
+      const db = new DatabaseSync(file);
+      db.exec(`
+        ALTER TABLE widgets DROP COLUMN widget_type;
+        ALTER TABLE widgets DROP COLUMN interactive;
+        ALTER TABLE widgets DROP COLUMN owner;
+        INSERT INTO widgets (chat_id, message_id, layout_path, html, sent_at, subscribed,
+                             created_by, created_at, updated_at)
+        VALUES (${OWNER}, 900, '/tmp/My Dashboard.html', '<p>x</p>', 1, 0, 'session old', 1, 1);
+        PRAGMA user_version = 16;
+      `);
+      db.close();
+      store = MessageStore.open(file);
+      expect(store.widgets.get(1)).toMatchObject({
+        type: "My-Dashboard",
+        interactive: true,
+        stopped: true,
+        owner: "session old",
+        createdBy: "session old",
+      });
+      const check = new DatabaseSync(file, { readOnly: true });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
       check.close();
     });
   });
@@ -807,7 +885,33 @@ describe("MessageStore", () => {
       const data = `b:${ids[0]}`;
       expect(store.pressedButton(data, OWNER, 71, false)?.privateReply).toBe("hi");
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
+      check.close();
+    });
+
+    it("upgrades a schema 16 store with widget types, interactive and owners", () => {
+      store.close();
+      const db = new DatabaseSync(file);
+      db.exec(`
+        ALTER TABLE widgets DROP COLUMN widget_type;
+        ALTER TABLE widgets DROP COLUMN interactive;
+        ALTER TABLE widgets DROP COLUMN owner;
+        INSERT INTO widgets (chat_id, message_id, layout_path, html, sent_at, subscribed,
+                             created_by, created_at, updated_at)
+        VALUES (${OWNER}, 900, '/tmp/My Dashboard.html', '<p>x</p>', 1, 0, 'session old', 1, 1);
+        PRAGMA user_version = 16;
+      `);
+      db.close();
+      store = MessageStore.open(file);
+      expect(store.widgets.get(1)).toMatchObject({
+        type: "My-Dashboard",
+        interactive: true,
+        stopped: true,
+        owner: "session old",
+        createdBy: "session old",
+      });
+      const check = new DatabaseSync(file, { readOnly: true });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
       check.close();
     });
   });
@@ -820,7 +924,8 @@ describe("MessageStore", () => {
       html: "<p>x</p>",
       publicData: "",
       chatData: "",
-      subscribed: true,
+      type: "w",
+      interactive: true,
       createdBy: "session a",
       createdAt: 1000,
       updatedAt: 1000,
@@ -838,8 +943,10 @@ describe("MessageStore", () => {
       store.widgets.moveTo(id, 901, 3000);
       expect(store.widgets.byMessage(OWNER, 901)?.id).toBe(id);
       expect(store.widgets.byMessage(OWNER, 900)).toBeUndefined();
-      store.widgets.setSubscribed(id, false);
-      expect(store.widgets.get(id)?.subscribed).toBe(false);
+      store.widgets.setStopped(id, true);
+      expect(store.widgets.get(id)?.stopped).toBe(true);
+      store.widgets.setOwner(id, "session b");
+      expect(store.widgets.get(id)).toMatchObject({ owner: "session b", createdBy: "session a" });
       const other = store.widgets.add({ ...base, messageId: 950 });
       store.widgets.remove(id, 4000);
       expect(store.widgets.list().map((w) => w.id)).toEqual([other]);
@@ -853,7 +960,33 @@ describe("MessageStore", () => {
       store = MessageStore.open(file);
       expect(store.widgets.add(base)).toBe(1);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
+      check.close();
+    });
+
+    it("upgrades a schema 16 store with widget types, interactive and owners", () => {
+      store.close();
+      const db = new DatabaseSync(file);
+      db.exec(`
+        ALTER TABLE widgets DROP COLUMN widget_type;
+        ALTER TABLE widgets DROP COLUMN interactive;
+        ALTER TABLE widgets DROP COLUMN owner;
+        INSERT INTO widgets (chat_id, message_id, layout_path, html, sent_at, subscribed,
+                             created_by, created_at, updated_at)
+        VALUES (${OWNER}, 900, '/tmp/My Dashboard.html', '<p>x</p>', 1, 0, 'session old', 1, 1);
+        PRAGMA user_version = 16;
+      `);
+      db.close();
+      store = MessageStore.open(file);
+      expect(store.widgets.get(1)).toMatchObject({
+        type: "My-Dashboard",
+        interactive: true,
+        stopped: true,
+        owner: "session old",
+        createdBy: "session old",
+      });
+      const check = new DatabaseSync(file, { readOnly: true });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
       check.close();
     });
   });
@@ -881,7 +1014,7 @@ describe("MessageStore", () => {
       ["psst", { id: 12, receiverId: OWNER }],
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
     check.close();
   });
 
@@ -906,7 +1039,7 @@ describe("MessageStore", () => {
       expect.objectContaining({ persistentId: "opt-b", messageId: 20, text: "about this option" }),
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
     check.close();
   });
 
@@ -929,7 +1062,7 @@ describe("MessageStore", () => {
     store.saveTranscript(OWNER, 60, { ok: true, text: "kept" });
     expect(store.mediaFor(OWNER, 60)?.transcript).toEqual({ ok: true, text: "kept" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
     check.close();
   });
 
@@ -942,7 +1075,7 @@ describe("MessageStore", () => {
     store.saveCustomEmoji([{ id: "9", emoji: "🔥", format: "video" }]);
     expect(store.customEmoji(["9"]).get("9")?.emoji).toBe("🔥");
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
     check.close();
   });
 
@@ -972,7 +1105,7 @@ describe("MessageStore", () => {
     );
     expect(store.unreadCount(OWNER)).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
     check.close();
   });
 
@@ -1012,7 +1145,7 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
     check.close();
     store = MessageStore.open(file);
   });
@@ -1239,7 +1372,33 @@ describe("MessageStore", () => {
         ["answer", null, "sidecar"],
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
+      check.close();
+    });
+
+    it("upgrades a schema 16 store with widget types, interactive and owners", () => {
+      store.close();
+      const db = new DatabaseSync(file);
+      db.exec(`
+        ALTER TABLE widgets DROP COLUMN widget_type;
+        ALTER TABLE widgets DROP COLUMN interactive;
+        ALTER TABLE widgets DROP COLUMN owner;
+        INSERT INTO widgets (chat_id, message_id, layout_path, html, sent_at, subscribed,
+                             created_by, created_at, updated_at)
+        VALUES (${OWNER}, 900, '/tmp/My Dashboard.html', '<p>x</p>', 1, 0, 'session old', 1, 1);
+        PRAGMA user_version = 16;
+      `);
+      db.close();
+      store = MessageStore.open(file);
+      expect(store.widgets.get(1)).toMatchObject({
+        type: "My-Dashboard",
+        interactive: true,
+        stopped: true,
+        owner: "session old",
+        createdBy: "session old",
+      });
+      const check = new DatabaseSync(file, { readOnly: true });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
       check.close();
     });
   });

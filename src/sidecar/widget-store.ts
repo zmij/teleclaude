@@ -1,10 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { WidgetInfo } from "../shared/widgets.js";
+import { type WidgetInfo, widgetTypeOf } from "../shared/widgets.js";
 
 /**
  * Widgets the bot sent (schema 15): the layout, both data strings as last
  * sent, who created it and whether its requests go to the session. Kept so
- * widgets survive a sidecar restart and can be sent again.
+ * widgets survive a sidecar restart and can be sent again. Schema 17 adds
+ * their type, whether they are interactive and their owner
+ * ({@link upgradeWidgets}); `subscribed` 0 now means stopped.
  */
 export const WIDGETS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS widgets (
@@ -32,6 +34,32 @@ export const WIDGETS_SCHEMA = `
   CREATE INDEX IF NOT EXISTS widgets_by_message ON widgets (chat_id, message_id);
 `;
 
+/**
+ * 16 → 17: a widget's declared type (its layout file's name for older ones),
+ * whether it is interactive (all older ones were sent with allow_queries) and
+ * the session owning it (its creator, until another session takes it over).
+ */
+export function upgradeWidgets(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(widgets)").all() as { name: string }[];
+  if (columns.some((column) => column.name === "widget_type")) {
+    return;
+  }
+  db.exec(`
+    ALTER TABLE widgets ADD COLUMN widget_type TEXT NOT NULL DEFAULT 'widget';
+    ALTER TABLE widgets ADD COLUMN interactive INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE widgets ADD COLUMN owner TEXT;
+    UPDATE widgets SET owner = created_by;
+  `);
+  const rows = db.prepare("SELECT id, layout_path FROM widgets").all() as {
+    id: number;
+    layout_path: string;
+  }[];
+  const setType = db.prepare("UPDATE widgets SET widget_type = ? WHERE id = ?");
+  for (const row of rows) {
+    setType.run(widgetTypeOf(row.layout_path), row.id);
+  }
+}
+
 /** A stored widget, with what is needed to send it again. */
 export interface StoredWidget extends WidgetInfo {
   html: string;
@@ -56,6 +84,9 @@ interface WidgetRow {
   inert: number;
   sent_at: number;
   subscribed: number;
+  widget_type: string;
+  interactive: number;
+  owner: string | null;
   created_by: string;
   created_at: number;
   updated_at: number;
@@ -80,8 +111,11 @@ function toWidget(row: WidgetRow): StoredWidget {
     sentAt: row.sent_at,
     publicBytes: Buffer.byteLength(row.public_data, "utf8"),
     chatBytes: Buffer.byteLength(row.chat_data, "utf8"),
-    subscribed: row.subscribed === 1,
+    type: row.widget_type,
+    interactive: row.interactive === 1,
+    stopped: row.subscribed === 0,
     createdBy: row.created_by,
+    owner: row.owner ?? row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(row.last_query_at !== null && { lastQueryAt: row.last_query_at }),
@@ -102,14 +136,17 @@ export class WidgetStore {
   }
 
   add(
-    widget: Omit<StoredWidget, "id" | "publicBytes" | "chatBytes" | "lastQueryAt" | "inert">,
+    widget: Omit<
+      StoredWidget,
+      "id" | "publicBytes" | "chatBytes" | "lastQueryAt" | "inert" | "stopped" | "owner"
+    >,
   ): number {
     const result = this.#db
       .prepare(
         `INSERT INTO widgets (chat_id, thread_id, message_id, layout_path, html, width, height, caption,
-                              public_data, chat_data, inert_data, sent_at, subscribed, created_by,
-                              created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                              public_data, chat_data, inert_data, sent_at, widget_type, interactive,
+                              owner, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         widget.chatId,
@@ -124,7 +161,9 @@ export class WidgetStore {
         widget.chatData,
         widget.inertData ?? null,
         widget.sentAt,
-        widget.subscribed ? 1 : 0,
+        widget.type,
+        widget.interactive ? 1 : 0,
+        widget.createdBy,
         widget.createdBy,
         widget.createdAt,
         widget.updatedAt,
@@ -175,8 +214,14 @@ export class WidgetStore {
     }
   }
 
-  setSubscribed(id: number, subscribed: boolean): void {
-    this.#db.prepare("UPDATE widgets SET subscribed = ? WHERE id = ?").run(subscribed ? 1 : 0, id);
+  /** A stopped widget stays inert while a session is attached, until resumed. */
+  setStopped(id: number, stopped: boolean): void {
+    this.#db.prepare("UPDATE widgets SET subscribed = ? WHERE id = ?").run(stopped ? 0 : 1, id);
+  }
+
+  /** The session that owns the widget from now on (after a take-over). */
+  setOwner(id: number, owner: string): void {
+    this.#db.prepare("UPDATE widgets SET owner = ? WHERE id = ?").run(owner, id);
   }
 
   /** After a resend: the widget lives in a new message. */

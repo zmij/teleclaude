@@ -24,6 +24,7 @@ import {
   WidgetError,
   type WidgetOutcome,
   type WidgetQueryEvent,
+  type WidgetsReportEvent,
 } from "./widgets.js";
 /**
  * Messages exchanged between the sidecar and its clients over the IPC socket,
@@ -231,8 +232,13 @@ export type SessionEvent =
       /** Whether the buttons were removed after this press (sent with `once`). */
       removed?: boolean;
     }
-  /** A request from a widget the session subscribed to; answer within the deadline. Data. */
+  /**
+   * A request from an interactive widget, pushed to the attached session (no
+   * subscription); answer within the deadline. Data.
+   */
   | WidgetQueryEvent
+  /** On attach: the widgets in flight the session owns or takes over. */
+  | WidgetsReportEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
   | {
       type: "admin-result";
@@ -318,7 +324,7 @@ export type Request =
    */
   | { id: number; type: "admin"; sessionId: string; chatId?: number; action: AdminAction }
   /**
-   * A widget action (create from a layout file, update, subscribe, answer,
+   * A widget action (create from a layout file, update, answer, stop, resume,
    * list, remove, resend); attached session only, chats it may send to.
    */
   | { id: number; type: "widget"; sessionId: string; chatId?: number; action: WidgetAction }

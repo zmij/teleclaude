@@ -134,8 +134,10 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     pinned-retention: forever # optional: how long pinned messages are kept (a duration or forever); default forever
     pins-from: allowed # optional: whose pins count: owner, allowed (people with access) or anyone; default allowed
     keep-reaction: off # optional: a reaction emoji (or true for ✍) that keeps a message for ever; default off
-    widgets: # optional: who answers widget requests by default (off, triage, agent); see docs/widgets.md
-      handler: off
+    widgets: # optional: who answers widget requests (session, triage, agent); see docs/widgets.md
+      default: { handler: session } # widget types without their own handler
+      types: # per widget type (widget_create's type; by default the layout file's name)
+        dashboard: { handler: triage, instructions: 'Answer "refresh" with {"ok":true}.' }
     commands: # optional: Telegram commands for the bot's menu (not Claude Code commands)
       start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
       about: { description: "What this is", response: "Our bot.", photo: ~/pics/banner.png } # with a picture

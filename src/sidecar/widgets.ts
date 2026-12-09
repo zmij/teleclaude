@@ -8,6 +8,9 @@ import {
   WidgetError,
   type WidgetOutcome,
   type WidgetQueryEvent,
+  type WidgetReportEntry,
+  type WidgetsReportEvent,
+  widgetTypeOf,
 } from "../shared/widgets.js";
 import type { Access } from "./routing.js";
 import type { TgWidgetQuery } from "./telegram.js";
@@ -22,6 +25,8 @@ export const WIDGET_UPDATE_INTERVAL_MS = 1000;
  * before going inert, so a restart or a quick reattach doesn't flicker them.
  */
 export const WIDGET_INERT_AFTER_MS = 30_000;
+/** At most this many widgets are listed in the report a session gets when it attaches. */
+export const WIDGET_REPORT_LIMIT = 50;
 /** Telegram lets bots delete their messages only this long after sending them. */
 export const DELETE_WINDOW_MS = 48 * 60 * 60 * 1000;
 
@@ -36,7 +41,7 @@ export interface WidgetServiceDeps {
   /** A viewer's access tag, as other events carry it. */
   senderAccess?: (userId: number) => SenderRef["access"];
   /** Delivers an event to the attached session (false when none is attached). */
-  notify: (event: WidgetQueryEvent) => boolean;
+  notify: (event: WidgetQueryEvent | WidgetsReportEvent) => boolean;
   log: (line: string) => void;
   now?: () => number;
   autoAnswerMs?: number;
@@ -58,8 +63,11 @@ interface PendingUpdate {
 /**
  * Widgets a session drives. The layout and the data are opaque: the service
  * checks sizes and encoding, sends, updates (throttled, latest wins), and
- * routes each request to the attached session, answering by itself (empty)
- * when nobody does in time, so a widget never hangs on a request.
+ * pushes each request of an interactive widget to the attached session (no
+ * subscription), answering by itself (empty) when nobody does in time, so a
+ * widget never hangs on a request. Widgets belong to the session that created
+ * them; a session that attaches takes over the others and is told about all
+ * of them in one report.
  */
 export class WidgetService {
   readonly #deps: WidgetServiceDeps;
@@ -67,8 +75,8 @@ export class WidgetService {
   readonly #pending = new Map<string, PendingQuery>();
   readonly #updates = new Map<number, PendingUpdate>();
   readonly #lastSent = new Map<number, number>();
-  /** Whether a session is attached to drive widgets. */
-  #driver = false;
+  /** The attached session (`session <label>`) driving widgets, if any. */
+  #driver: string | undefined;
   #inertTimer: NodeJS.Timeout | undefined;
   #stopped = false;
 
@@ -77,31 +85,61 @@ export class WidgetService {
     this.#now = deps.now ?? Date.now;
     // Until a session attaches, nobody drives the stored widgets: after the
     // grace period they go inert (a restart that reattaches in time changes nothing).
-    this.setDriver(false);
+    this.setDriver(undefined);
   }
 
   /**
-   * The attached session came or went. Coming back makes subscribed widgets
-   * live again at once; going away makes them inert after a grace period.
+   * The attached session (`session <label>`) came or went. One that attaches
+   * owns every widget from then on (taking over the others'), makes those not
+   * stopped live again at once and is sent a report of them; when none is
+   * attached, widgets go inert after a grace period.
    */
-  setDriver(present: boolean): void {
+  setDriver(session: string | undefined): void {
     clearTimeout(this.#inertTimer);
     this.#inertTimer = undefined;
     if (this.#stopped) {
       return;
     }
-    if (present) {
-      this.#driver = true;
-      for (const widget of this.#deps.store.list()) {
-        if (widget.subscribed) {
+    if (session !== undefined) {
+      this.#driver = session;
+      const widgets = this.#deps.store.list();
+      const entries: WidgetReportEntry[] = [];
+      for (const widget of widgets) {
+        const previous = widget.owner;
+        if (previous !== session) {
+          this.#deps.store.setOwner(widget.id, session);
+          this.#deps.log(`widget ${widget.id}: taken over by the attached session`);
+        }
+        if (!widget.stopped) {
           void this.#makeLive(widget);
         }
+        entries.push({
+          id: widget.id,
+          chatId: widget.chatId,
+          ...(widget.threadId !== undefined && { threadId: widget.threadId }),
+          messageId: widget.messageId,
+          type: widget.type,
+          interactive: widget.interactive,
+          state: widget.stopped ? "inert" : "live",
+          stopped: widget.stopped,
+          updatedAt: widget.updatedAt,
+          ...(widget.lastQueryAt !== undefined && { lastQueryAt: widget.lastQueryAt }),
+          ...(previous !== session && { takenOverFrom: previous }),
+        });
+      }
+      if (entries.length > 0) {
+        const listed = entries.slice(0, WIDGET_REPORT_LIMIT);
+        this.#deps.notify({
+          type: "widgets-report",
+          widgets: listed,
+          ...(entries.length > listed.length && { more: entries.length - listed.length }),
+        });
       }
       return;
     }
     this.#inertTimer = setTimeout(() => {
       this.#inertTimer = undefined;
-      this.#driver = false;
+      this.#driver = undefined;
       try {
         for (const widget of this.#deps.store.list()) {
           void this.#makeInert(widget);
@@ -119,21 +157,21 @@ export class WidgetService {
         return this.#create(chatId, action, createdBy);
       case "update":
         return this.#update(this.#widget(action.widgetId), action);
-      case "subscribe":
-      case "unsubscribe": {
+      case "stop":
+      case "resume": {
         const widget = this.#widget(action.widgetId);
-        const subscribe = action.kind === "subscribe";
-        this.#deps.store.setSubscribed(widget.id, subscribe);
+        const resume = action.kind === "resume";
+        this.#deps.store.setStopped(widget.id, !resume);
         const current = this.#widget(widget.id);
-        if (subscribe && this.#driver) {
+        if (resume && this.#driver !== undefined) {
           await this.#makeLive(current);
-        } else if (!subscribe) {
+        } else if (!resume) {
           await this.#makeInert(current);
         }
         return {
-          summary: subscribe
-            ? `widget ${widget.id} is live: its requests come to the session`
-            : `widget ${widget.id} is inert: it shows its inert data, and its requests are answered empty`,
+          summary: resume
+            ? `widget ${widget.id} is live again${widget.interactive ? ": its requests come to the session" : ""}`
+            : `widget ${widget.id} is stopped: it shows its inert data${widget.interactive ? ", and its requests are answered empty" : ""}, until resumed`,
           widget: widgetInfo(this.#widget(widget.id)),
         };
       }
@@ -166,7 +204,14 @@ export class WidgetService {
       // Requests are recorded whether or not anyone answers them.
       this.#deps.store.touchQuery(widget.id, now);
     }
-    if (widget === undefined || widget.inert || !this.#driver || !widget.subscribed || !allowed) {
+    if (
+      widget === undefined ||
+      !widget.interactive ||
+      widget.inert ||
+      widget.stopped ||
+      this.#driver === undefined ||
+      !allowed
+    ) {
       await this.#answerQuietly(query.id, undefined);
       return;
     }
@@ -193,6 +238,7 @@ export class WidgetService {
     const delivered = this.#deps.notify({
       type: "widget-query",
       widgetId: widget.id,
+      widgetType: widget.type,
       chatId: widget.chatId,
       messageId: widget.messageId,
       queryId: query.id,
@@ -240,6 +286,7 @@ export class WidgetService {
     }
     const html = await readLayout(action.layoutPath);
     const sizes = checkLayout(html);
+    const interactive = action.interactive ?? true;
     const sent = (await this.#sendWidget({
       chat_id: chatId,
       ...(action.threadId !== undefined && { message_thread_id: action.threadId }),
@@ -249,7 +296,8 @@ export class WidgetService {
       ...(action.publicData !== undefined && { public_data: action.publicData }),
       ...(action.chatData !== undefined && { chat_data: action.chatData }),
       ...(action.caption !== undefined && { caption: action.caption }),
-      allow_queries: true,
+      // Telegram doesn't let this change after sending.
+      allow_queries: interactive,
     })) as { message_id?: number };
     if (typeof sent?.message_id !== "number") {
       throw new WidgetError("Telegram did not return the widget's message");
@@ -268,18 +316,18 @@ export class WidgetService {
       chatData: action.chatData ?? "",
       ...(action.inertData !== undefined && { inertData: action.inertData }),
       sentAt: now,
-      subscribed: action.subscribe ?? true,
+      type: action.type ?? widgetTypeOf(action.layoutPath),
+      interactive,
       createdBy,
       createdAt: now,
       updatedAt: now,
     });
     this.#lastSent.set(id, now);
-    if (action.subscribe === false) {
-      await this.#makeInert(this.#widget(id));
-    }
     const widget = this.#widget(id);
     return {
-      summary: `sent widget ${id} (message #${sent.message_id}; ${sizes.bytes} bytes, ${sizes.compressed} compressed)`,
+      summary:
+        `sent widget ${id} of type ${widget.type} (message #${sent.message_id}; ${sizes.bytes} bytes, ` +
+        `${sizes.compressed} compressed)${interactive ? "" : "; display-only: it sends no requests"}`,
       widget: widgetInfo(widget),
     };
   }
@@ -292,7 +340,7 @@ export class WidgetService {
       // Nobody drives it: keep the data, show it when the widget is live again.
       this.#deps.store.setData(widget.id, action, this.#now());
       return {
-        summary: `widget ${widget.id} is inert (unsubscribed, or no session drove it): the data is kept and shown when it is live again`,
+        summary: `widget ${widget.id} is inert (stopped, or no session drove it): the data is kept and shown when it is live again`,
         widget: widgetInfo(this.#widget(widget.id)),
       };
     }
@@ -376,7 +424,7 @@ export class WidgetService {
       throw new WidgetError(
         `widget ${widget.id} was sent ${new Date(widget.sentAt).toISOString().slice(0, 16).replace("T", " ")} UTC, ` +
           "and Telegram lets bots delete messages only within 48 hours of sending them: it stays " +
-          "(inert while nobody drives it); unsubscribe it to make it inert now",
+          "(inert while nobody drives it); stop it to make it inert now",
       );
     }
     try {
@@ -424,7 +472,7 @@ export class WidgetService {
       ...(widget.publicData !== "" && { public_data: widget.publicData }),
       ...(widget.chatData !== "" && { chat_data: widget.chatData }),
       ...(widget.caption !== undefined && { caption: widget.caption }),
-      allow_queries: true,
+      allow_queries: widget.interactive,
     })) as { message_id?: number };
     if (typeof sent?.message_id !== "number") {
       throw new WidgetError("Telegram did not return the widget's message");
