@@ -288,8 +288,12 @@ export type SessionEvent =
 
 export type Request =
   | { id: number; type: "register"; sessionId: string; label: string }
-  /** `ifUnattached`: a re-attach after a sidecar restart, refused while another session is attached. */
-  | { id: number; type: "attach"; sessionId: string; ifUnattached?: boolean }
+  /**
+   * `ifUnattached`: a re-attach after a sidecar restart, refused while another session is attached.
+   * `resume`: a re-attach after the session itself restarted, refused unless the bot's latest
+   * attachment is this session's and it dropped (no deliberate detach, no takeover since).
+   */
+  | { id: number; type: "attach"; sessionId: string; ifUnattached?: boolean; resume?: boolean }
   | { id: number; type: "detach"; sessionId: string }
   | { id: number; type: "status"; sessionId: string }
   /** The sidecar's health: named checks and the worst of them (ok, degraded, down). */
@@ -856,6 +860,18 @@ export type RequestBody = Request extends infer R
     : never
   : never;
 
+/**
+ * A bot `ctl resumable` lists for a session: its latest attachment is this
+ * session's and dropped, so the session may attach again by itself.
+ */
+export interface ResumableBot {
+  bot: string;
+  /** The session's label when it was attached. */
+  label: string;
+  /** When the attachment dropped (ms), if known. */
+  droppedAt?: number;
+}
+
 export type ErrorCode =
   /** The request was malformed. */
   | "bad-request"
@@ -865,6 +881,8 @@ export type ErrorCode =
   | "not-attached"
   /** A re-attach was refused: another session attached while the sidecar restarted. */
   | "taken"
+  /** A resume was refused: the bot's latest attachment is not this session's dropped one. */
+  | "not-resumable"
   /** The session may not send to that chat. */
   | "chat-not-allowed"
   /** Telegram did not accept the message. */
@@ -1084,11 +1102,20 @@ export function parseRequest(value: unknown): Request {
     case "register":
       return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
     case "attach": {
-      const ifUnattached = record.ifUnattached;
+      const { ifUnattached, resume } = record;
       if (ifUnattached !== undefined && typeof ifUnattached !== "boolean") {
         throw new ProtocolError("ifUnattached must be a boolean");
       }
-      return { id, type, sessionId, ...(ifUnattached === true && { ifUnattached }) };
+      if (resume !== undefined && typeof resume !== "boolean") {
+        throw new ProtocolError("resume must be a boolean");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...(ifUnattached === true && { ifUnattached }),
+        ...(resume === true && { resume }),
+      };
     }
     case "detach":
     case "status":

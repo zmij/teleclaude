@@ -239,8 +239,9 @@ the file in parts, then delete it.
 
 ## When something is wrong
 
-- "No sidecar is running" or a send fails: the session may be detached (after a plugin reload, a
-  disconnect or a take-over; a sidecar restart re-attaches by itself). Reconnect with the
+- "No sidecar is running" or a send fails: the session may be detached (after a disconnect or a
+  take-over; a sidecar restart, a plugin reload or a restart of this session re-attaches by
+  itself unless another session took the bot over meanwhile). Reconnect with the
   `connect` tool when the person asked for this bot (or the project is set up for it), or ask
   them to run `/teleclaude connect`. `restart` (the tool or `/teleclaude restart`) is for a
   sidecar that misbehaves or after teleclaude was updated; only when the person asks.

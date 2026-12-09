@@ -2,6 +2,8 @@
 // `{"ok":true,...}` or `{"ok":false,"error":...,"message":...}`.
 //
 //   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>] [--bot <name>]
+//       (attach --if-unattached: after a sidecar restart; attach --resume: after the session's own
+//        restart, only when the bot's latest attachment is this session's dropped one)
 //   node ctl.mjs health [--session <id>] [--bot <name>]   (exit 0 ok, 1 degraded, 2 down)
 //   node ctl.mjs metrics [--bot <name>] [--format json|prometheus]   (a metrics snapshot)
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]
@@ -20,6 +22,8 @@
 //       [--message <id>]   (no --message: every message in the chat)
 //   node ctl.mjs info --session <id> [--project <dir>] [--bot <name>] [--chat <id>]
 //   node ctl.mjs bots [--project <dir>]   (bot names and the default; never tokens)
+//   node ctl.mjs resumable --session <id>   (bots whose latest attachment is this session's and
+//       dropped, read from their stores without starting a sidecar; attach them with --resume)
 //   node ctl.mjs delegate-settings [--project <dir>] [--bot <name>] [--project-file <path> < text]
 //       (model, mode, instructions; the project file's text, as the plugin read it, on stdin)
 //   node ctl.mjs history|history-count --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
@@ -83,6 +87,7 @@ import {
   type PinsAction,
   parseLogsQuery,
   type RequestBody,
+  type ResumableBot,
 } from "../shared/protocol.js";
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { RestartError, restartSidecar } from "../shared/restart.js";
@@ -91,6 +96,8 @@ import { renderPrometheus } from "../shared/telemetry/metrics.js";
 import { envStatus, installEnv, uninstallEnv } from "../shared/transcription-env.js";
 import { parseWidgetAction } from "../shared/widgets.js";
 import { healthExitCode } from "../sidecar/health.js";
+import { readResumable } from "../sidecar/session-store.js";
+import { storePath } from "../sidecar/store.js";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -104,6 +111,7 @@ const { values, positionals } = parseArgs({
     thread: { type: "string" },
     "project-file": { type: "string" },
     "if-unattached": { type: "boolean" },
+    resume: { type: "boolean" },
     last: { type: "string" },
     "since-id": { type: "string" },
     ids: { type: "string" },
@@ -237,6 +245,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         type: "attach",
         sessionId,
         ...(values["if-unattached"] === true && { ifUnattached: true }),
+        ...(values.resume === true && { resume: true }),
       };
     case "detach":
     case "status":
@@ -616,7 +625,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, health, metrics, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, health, metrics, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
       );
   }
 }
@@ -662,6 +671,30 @@ async function transcription(action: string): Promise<number> {
   return 0;
 }
 
+/**
+ * The configured bots this session may attach to again by itself: their
+ * stores, read without starting a sidecar, say its attachment dropped and is
+ * still the latest (no deliberate detach, no takeover since).
+ */
+async function resumableBots(sessionId: string): Promise<ResumableBot[]> {
+  const config = await loadConfig();
+  const found: ResumableBot[] = [];
+  for (const bot of config.bots.values()) {
+    if (bot.setupMode) {
+      continue;
+    }
+    const record = readResumable(storePath(bot.fileKey), sessionId);
+    if (record !== undefined) {
+      found.push({
+        bot: bot.name,
+        label: record.label,
+        ...(record.endedAt !== undefined && { droppedAt: record.endedAt }),
+      });
+    }
+  }
+  return found;
+}
+
 async function main(): Promise<number> {
   const [verb = ""] = positionals;
   if (verb === "bots") {
@@ -684,6 +717,13 @@ async function main(): Promise<number> {
       }
       throw error;
     }
+  }
+  if (verb === "resumable") {
+    if (!values.session) {
+      throw new Error("--session is required");
+    }
+    print({ ok: true, resumable: await resumableBots(values.session) });
+    return 0;
   }
   if (verb === "widget-settings") {
     print({ ok: true, ...(await widgetSettings(values.project, values.bot)) });
