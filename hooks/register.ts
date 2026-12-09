@@ -196,12 +196,42 @@ const BUTTONS_SCHEMA = {
         text: { type: "string" },
         label: { type: "string" },
         toast: { type: "string" },
+        reply: { type: "string" },
         url: { type: "string" },
         copy: { type: "string" },
       },
       required: ["text"],
     },
   },
+} as const;
+
+/** The format option of send, send_media and edit. */
+const FORMAT_SCHEMA = {
+  type: "string",
+  enum: ["plain", "markdown", "html"],
+  description:
+    "How the text is written (default plain). markdown: **bold**, *italic*, ~~strike~~, " +
+    "||spoiler||, `code`, ```fenced code```, [link](https://…), > quoted lines. html: Telegram's " +
+    "tags (b, i, u, s, tg-spoiler, a href, code, pre, blockquote). If the formatting is not " +
+    "valid, the text goes out plain and the result says so.",
+} as const;
+
+/** The link preview option of send and edit. */
+const LINK_PREVIEW_SCHEMA = {
+  description:
+    'Link preview for the first link: false hides it; {"url":"https://…","above":true,"large":true} ' +
+    "picks another link, shows it above the text, or makes it large. Default: Telegram's preview.",
+  oneOf: [
+    { type: "boolean" },
+    {
+      type: "object",
+      properties: {
+        url: { type: "string" },
+        above: { type: "boolean" },
+        large: { type: "boolean" },
+      },
+    },
+  ],
 } as const;
 
 /** The once option that goes with buttons. */
@@ -314,7 +344,16 @@ interface CtlResult {
     text: string;
     stored: boolean;
   };
-  sent?: { messageIds: number[]; ephemeralIds?: number[]; fallback?: string };
+  sent?: {
+    messageIds: number[];
+    ephemeralIds?: number[];
+    fallback?: string;
+    formatFallback?: string;
+    pinned?: true;
+    pinFailed?: string;
+  };
+  /** An edit or delete of the bot's own messages. */
+  own?: { summary: string; formatFallback?: string };
   // history
   history?: { chatId: number; messages: HistoryMessage[]; truncated: boolean };
   // history-count
@@ -428,6 +467,10 @@ const COMMAND_REFRESH_DELAY_MS = 3000;
 let startupHome: string | undefined;
 let commandRefreshed = false;
 const TOOL = "send";
+const EDIT_TOOL = "edit";
+const EDIT_TOOL_NAME = "mcp__teleclaude__edit";
+const UNSEND_TOOL = "unsend";
+const UNSEND_TOOL_NAME = "mcp__teleclaude__unsend";
 const TOOL_NAME = "mcp__teleclaude__send";
 const INFO_TOOL = "info";
 const INFO_TOOL_NAME = "mcp__teleclaude__info";
@@ -799,10 +842,64 @@ export const register: Register = (on, options) => {
             },
             buttons: BUTTONS_SCHEMA,
             once: ONCE_SCHEMA,
+            format: FORMAT_SCHEMA,
+            link_preview: LINK_PREVIEW_SCHEMA,
+            pin: {
+              type: "boolean",
+              description: "Pin the message in the chat (in groups the bot needs the pin right).",
+            },
           },
           required: ["text"],
         },
         isDeferred: false,
+      });
+      await $.tool.register({
+        name: EDIT_TOOL,
+        description:
+          "Change one of the bot's own Telegram messages (never anyone else's): its text or " +
+          "caption, its buttons, its formatting. Prefer editing one progress message over sending " +
+          "many. Give message_id, or ephemeral_id for an ephemeral message; chat_id defaults to " +
+          "the latest chat. The earlier text is kept in history.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            message_id: { type: "integer", description: "The bot's message to change." },
+            ephemeral_id: {
+              type: "integer",
+              description: "An ephemeral message of the bot's, by its ephemeral id.",
+            },
+            text: { type: "string", description: "The new text (for a text message)." },
+            caption: { type: "string", description: "The new caption (for a file or picture)." },
+            buttons: { ...BUTTONS_SCHEMA, description: "New buttons, replacing the old ones." },
+            remove_buttons: { type: "boolean", description: "Take the buttons off." },
+            format: FORMAT_SCHEMA,
+            link_preview: LINK_PREVIEW_SCHEMA,
+            bot: { type: "string", description: "The bot; defaults to the latest one." },
+            chat_id: { type: "integer", description: "Its chat; defaults to the latest one." },
+          },
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
+        name: UNSEND_TOOL,
+        description:
+          "Delete some of the bot's own Telegram messages (never anyone else's): by message ids, " +
+          "or one ephemeral message by its ephemeral id. In groups Telegram deletes messages only " +
+          "within 48 hours. History keeps the deleted text, marked deleted.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            message_ids: {
+              type: "array",
+              items: { type: "integer" },
+              description: "1 to 100 ids.",
+            },
+            ephemeral_id: { type: "integer", description: "An ephemeral message of the bot's." },
+            bot: { type: "string", description: "The bot; defaults to the latest one." },
+            chat_id: { type: "integer", description: "Its chat; defaults to the latest one." },
+          },
+        },
+        isDeferred: true,
       });
       await $.tool.register({
         name: INFO_TOOL,
@@ -1188,6 +1285,10 @@ export const register: Register = (on, options) => {
             buttons: {
               ...BUTTONS_SCHEMA,
               description: `${BUTTONS_SCHEMA.description} One file only: albums take no buttons.`,
+            },
+            format: {
+              ...FORMAT_SCHEMA,
+              description: `The caption's format. ${FORMAT_SCHEMA.description}`,
             },
             once: ONCE_SCHEMA,
           },
@@ -1735,12 +1836,18 @@ export const register: Register = (on, options) => {
       public?: unknown;
       buttons?: unknown;
       once?: unknown;
+      format?: unknown;
+      link_preview?: unknown;
+      pin?: unknown;
     };
     const text = typeof input.text === "string" ? input.text : "";
     if (text.trim() === "") {
       return { deny: "text must not be empty" };
     }
-    const args = ["send"];
+    const args = ["send", ...formatArgs(input.format, input.link_preview)];
+    if (input.pin === true) {
+      args.push("--pin");
+    }
     if (input.notify_reactions === true) {
       args.push("--notify-reactions");
     }
@@ -1782,6 +1889,71 @@ export const register: Register = (on, options) => {
         }
       : { deny: failure(result) };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sending failed" }));
+
+  on("tool.run", { tool: EDIT_TOOL_NAME }, async ($, e) => {
+    if (botOfAgent(e.agentId) !== undefined) {
+      return { deny: "the Telegram agent cannot change the bot's messages" };
+    }
+    const input = e as unknown as {
+      message_id?: unknown;
+      ephemeral_id?: unknown;
+      text?: unknown;
+      caption?: unknown;
+      buttons?: unknown;
+      remove_buttons?: unknown;
+      format?: unknown;
+      link_preview?: unknown;
+      bot?: unknown;
+      chat_id?: unknown;
+    };
+    const target = ownMessageTarget(input.bot, input.chat_id);
+    const body = {
+      ...(typeof input.message_id === "number" && { messageId: input.message_id }),
+      ...(typeof input.ephemeral_id === "number" && { ephemeralId: input.ephemeral_id }),
+      ...(typeof input.text === "string" && { text: input.text }),
+      ...(typeof input.caption === "string" && { caption: input.caption }),
+      ...(input.buttons !== undefined && { buttons: input.buttons }),
+      ...(input.remove_buttons === true && { removeButtons: true }),
+      ...(typeof input.format === "string" && { format: input.format }),
+      ...(input.link_preview !== undefined && { linkPreview: input.link_preview }),
+    };
+    const bot = target.bot ?? (await defaultBot($));
+    const result = await ctl($, ["edit", ...target.args], bot, JSON.stringify(body));
+    return result.ok && result.own !== undefined
+      ? {
+          result:
+            `teleclaude: ${result.own.summary}.` +
+            (result.own.formatFallback !== undefined
+              ? ` Not formatted: ${result.own.formatFallback}.`
+              : ""),
+        }
+      : { deny: failure(result) };
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: editing failed" }));
+
+  on("tool.run", { tool: UNSEND_TOOL_NAME }, async ($, e) => {
+    if (botOfAgent(e.agentId) !== undefined) {
+      return { deny: "the Telegram agent cannot change the bot's messages" };
+    }
+    const input = e as unknown as {
+      message_ids?: unknown;
+      ephemeral_id?: unknown;
+      bot?: unknown;
+      chat_id?: unknown;
+    };
+    const target = ownMessageTarget(input.bot, input.chat_id);
+    const args = ["delete-own", ...target.args];
+    if (Array.isArray(input.message_ids)) {
+      args.push(`--ids=${input.message_ids.filter((id) => Number.isSafeInteger(id)).join(",")}`);
+    }
+    if (typeof input.ephemeral_id === "number") {
+      args.push(`--ephemeral=${input.ephemeral_id}`);
+    }
+    const bot = target.bot ?? (await defaultBot($));
+    const result = await ctl($, args, bot);
+    return result.ok && result.own !== undefined
+      ? { result: `teleclaude: ${result.own.summary}.` }
+      : { deny: failure(result) };
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: deleting failed" }));
 
   on("tool.run", { tool: INFO_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as { bot?: unknown; chat_id?: unknown };
@@ -2036,6 +2208,7 @@ export const register: Register = (on, options) => {
       ...(input.notify_reactions === true && { notifyReactions: true }),
       ...(input.buttons !== undefined && { buttons: input.buttons }),
       ...(input.buttons !== undefined && input.once === true && { once: true }),
+      ...(typeof input.format === "string" && input.format !== "plain" && { format: input.format }),
     };
     const args = ["send-media"];
     let bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
@@ -3509,14 +3682,49 @@ function sentLabel(sent: CtlResult["sent"]): string {
   if (sent === undefined) {
     return "";
   }
+  const notes = [
+    sent.formatFallback !== undefined && `not formatted: ${sent.formatFallback}`,
+    sent.pinned === true && "pinned",
+    sent.pinFailed !== undefined && `not pinned: ${sent.pinFailed}`,
+  ]
+    .filter(Boolean)
+    .map((note) => `; ${note}`)
+    .join("");
   if (sent.ephemeralIds !== undefined && sent.ephemeralIds.length > 0) {
-    return ` ephemerally (only its recipient sees it; ephemeral ${sent.ephemeralIds.map((id) => `#e${id}`).join(", ")})`;
+    return ` ephemerally (only its recipient sees it; ephemeral ${sent.ephemeralIds.map((id) => `#e${id}`).join(", ")})${notes}`;
   }
   const ids =
     sent.messageIds.length > 0
       ? ` (message ${sent.messageIds.map((id) => `#${id}`).join(", ")})`
       : "";
-  return `${ids}${sent.fallback !== undefined ? `; not ephemeral: ${sent.fallback}` : ""}`;
+  return `${ids}${sent.fallback !== undefined ? `; not ephemeral: ${sent.fallback}` : ""}${notes}`;
+}
+
+/** The bot and chat an edit or delete of the bot's own messages is for: given, else the latest. */
+function ownMessageTarget(bot: unknown, chatId: unknown): { bot?: string; args: string[] } {
+  const named = typeof bot === "string" && bot !== "" ? bot : undefined;
+  if (typeof chatId === "number") {
+    return {
+      ...((named ?? lastChat?.bot) !== undefined && { bot: named ?? lastChat?.bot }),
+      args: [`--chat=${chatId}`],
+    };
+  }
+  if (lastChat !== undefined && (named === undefined || named === lastChat.bot)) {
+    return { bot: lastChat.bot, args: [`--chat=${lastChat.chatId}`] };
+  }
+  return { ...(named !== undefined && { bot: named }), args: [] };
+}
+
+/** The ctl options for a format and link preview from a tool input (checked again by ctl). */
+function formatArgs(format: unknown, linkPreview: unknown): string[] {
+  const args: string[] = [];
+  if (typeof format === "string" && format !== "plain") {
+    args.push(`--format=${format}`);
+  }
+  if (linkPreview !== undefined) {
+    args.push(`--link-preview=${JSON.stringify(linkPreview)}`);
+  }
+  return args;
 }
 
 function failure(result: CtlResult): string {

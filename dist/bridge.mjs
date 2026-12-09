@@ -7977,7 +7977,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.contacts !== void 0 && { contacts: message.contacts },
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
-        ...message.admin !== void 0 && { admin: message.admin }
+        ...message.admin !== void 0 && { admin: message.admin },
+        ...message.own !== void 0 && { own: message.own }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

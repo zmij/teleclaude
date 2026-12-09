@@ -22830,6 +22830,416 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
 import { stat as stat7 } from "node:fs/promises";
 import path6 from "node:path";
 
+// src/shared/format.ts
+var TEXT_FORMATS = ["plain", "markdown", "html"];
+var FormatError = class extends Error {
+  name = "FormatError";
+};
+function formatText(source, format) {
+  switch (format ?? "plain") {
+    case "markdown":
+      return parseMarkdown(source);
+    case "html":
+      return parseHtml(source);
+    default:
+      return { text: source, entities: [] };
+  }
+}
+var SAFE_URL = /^(https?:\/\/|tg:\/\/|mailto:)[^\s]+$/i;
+var MARKERS = [
+  { open: "**", type: "bold" },
+  { open: "~~", type: "strikethrough" },
+  { open: "||", type: "spoiler" },
+  { open: "__", type: "italic" },
+  { open: "*", type: "italic" },
+  { open: "_", type: "italic" }
+];
+var Builder = class {
+  text = "";
+  entities = [];
+  add(type, start, extra = {}) {
+    const length = this.text.length - start;
+    if (length > 0) {
+      this.entities.push({ type, offset: start, length, ...extra });
+    }
+  }
+  result() {
+    const entities = [...this.entities].sort((a, b) => a.offset - b.offset || b.length - a.length);
+    return { text: this.text, entities };
+  }
+};
+function parseMarkdown(source) {
+  const out = new Builder();
+  const lines = source.split("\n");
+  let i = 0;
+  let pending = [];
+  const flushText = () => {
+    if (pending.length > 0) {
+      inline(pending.join("\n"), out);
+      pending = [];
+    }
+  };
+  const newlineBefore = () => {
+    if (out.text !== "" || pending.length > 0) {
+      out.text += "\n";
+    }
+  };
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = /^```([\w+#.-]*)\s*$/.exec(line);
+    if (fence !== null) {
+      const close = lines.findIndex((l, j) => j > i && /^```\s*$/.test(l));
+      if (close !== -1) {
+        flushText();
+        newlineBefore();
+        const start = out.text.length;
+        out.text += lines.slice(i + 1, close).join("\n");
+        out.add("pre", start, fence[1] ? { language: fence[1] } : {});
+        i = close + 1;
+        continue;
+      }
+    }
+    if (/^> ?/.test(line)) {
+      const quoted = [];
+      while (i < lines.length && /^> ?/.test(lines[i])) {
+        quoted.push(lines[i].replace(/^> ?/, ""));
+        i++;
+      }
+      flushText();
+      newlineBefore();
+      const start = out.text.length;
+      inline(quoted.join("\n"), out);
+      out.add("blockquote", start);
+      continue;
+    }
+    if (pending.length === 0 && out.text !== "") {
+      out.text += "\n";
+    }
+    pending.push(line);
+    i++;
+  }
+  flushText();
+  return out.result();
+}
+function inline(source, out) {
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "\\" && i + 1 < source.length) {
+      out.text += source[i + 1];
+      i += 2;
+      continue;
+    }
+    if (char === "`") {
+      const close = source.indexOf("`", i + 1);
+      if (close > i + 1) {
+        const start = out.text.length;
+        out.text += source.slice(i + 1, close);
+        out.add("code", start);
+        i = close + 1;
+        continue;
+      }
+    }
+    if (char === "[") {
+      const link = linkAt(source, i);
+      if (link !== void 0) {
+        const start = out.text.length;
+        inline(link.label, out);
+        out.add("text_link", start, { url: link.url });
+        i = link.end;
+        continue;
+      }
+    }
+    const marker = MARKERS.find((m) => source.startsWith(m.open, i));
+    if (marker !== void 0) {
+      const close = closingMarker(source, i + marker.open.length, marker.open);
+      if (close !== -1) {
+        const start = out.text.length;
+        inline(source.slice(i + marker.open.length, close), out);
+        out.add(marker.type, start);
+        i = close + marker.open.length;
+        continue;
+      }
+    }
+    out.text += char;
+    i++;
+  }
+}
+function closingMarker(source, from, marker) {
+  if (marker === "_" && from >= 2 && /\w/.test(source[from - 2])) {
+    return -1;
+  }
+  if (/\s/.test(source[from] ?? " ")) {
+    return -1;
+  }
+  let at = from;
+  while (true) {
+    let found = source.indexOf(marker, at);
+    if (found === -1) {
+      return -1;
+    }
+    if (marker.length === 2) {
+      while (source[found + marker.length] === marker[0]) {
+        found++;
+      }
+    }
+    if (/\s/.test(source[found - 1] ?? " ")) {
+      at = found + 1;
+      continue;
+    }
+    const escaped = source[found - 1] === "\\";
+    const partOfDouble = marker.length === 1 && (source[found + 1] === marker || found > from && source[found - 1] === marker);
+    if (found > from && !escaped && !partOfDouble) {
+      if (marker === "_" && /\w/.test(source[found + 1] ?? "")) {
+        at = found + 1;
+        continue;
+      }
+      return found;
+    }
+    at = found + 1;
+  }
+}
+function linkAt(source, start) {
+  const middle = source.indexOf("](", start + 1);
+  if (middle === -1 || source.slice(start + 1, middle).includes("\n")) {
+    return void 0;
+  }
+  const close = source.indexOf(")", middle + 2);
+  if (close === -1) {
+    return void 0;
+  }
+  const url = source.slice(middle + 2, close).trim();
+  const label = source.slice(start + 1, middle);
+  if (label === "" || !SAFE_URL.test(url)) {
+    return void 0;
+  }
+  return { label, url, end: close + 1 };
+}
+var SIMPLE_TAGS = {
+  b: "bold",
+  strong: "bold",
+  i: "italic",
+  em: "italic",
+  u: "underline",
+  ins: "underline",
+  s: "strikethrough",
+  strike: "strikethrough",
+  del: "strikethrough",
+  "tg-spoiler": "spoiler",
+  code: "code",
+  pre: "pre",
+  blockquote: "blockquote"
+};
+var NAMED_REFS = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+function parseHtml(source) {
+  const out = new Builder();
+  const stack = [];
+  const dropped = /* @__PURE__ */ new Set();
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "&") {
+      const end2 = source.indexOf(";", i);
+      const ref = end2 === -1 ? void 0 : decodeRef(source.slice(i + 1, end2));
+      if (ref === void 0) {
+        throw new FormatError(`a stray "&" at character ${i + 1}: write &amp;`);
+      }
+      out.text += ref;
+      i = end2 + 1;
+      continue;
+    }
+    if (char !== "<") {
+      out.text += char;
+      i++;
+      continue;
+    }
+    const end = source.indexOf(">", i);
+    if (end === -1) {
+      throw new FormatError(`a stray "<" at character ${i + 1}: write &lt;`);
+    }
+    const tag = source.slice(i + 1, end).trim();
+    i = end + 1;
+    if (tag.startsWith("/")) {
+      const name2 = tag.slice(1).trim().toLowerCase();
+      const open2 = stack.pop();
+      if (open2 === void 0 || open2.name !== name2) {
+        throw new FormatError(`</${name2}> does not close the open tag`);
+      }
+      if (open2.type === "") {
+        continue;
+      }
+      if (!(open2.name === "code" && stack.at(-1)?.name === "pre" && open2.extra.language)) {
+        out.add(open2.type, open2.start, open2.extra);
+      } else {
+        stack.at(-1).extra.language = open2.extra.language;
+      }
+      continue;
+    }
+    const match = /^([a-z][a-z0-9-]*)\s*(.*?)\s*(\/?)$/is.exec(tag);
+    if (match === null) {
+      throw new FormatError(`<${tag}> is not a tag`);
+    }
+    const name = match[1].toLowerCase();
+    if (name === "br") {
+      out.text += "\n";
+      continue;
+    }
+    const attributes = parseAttributes(match[2]);
+    const opened = openTag(name, attributes, out.text.length);
+    if (opened.type === "") {
+      dropped.add(opened.note ?? `<${name}>`);
+      if (match[3] === "/" || VOID_TAGS.has(name)) {
+        continue;
+      }
+    }
+    stack.push(opened);
+  }
+  const unclosed = stack.filter((open2) => open2.type !== "");
+  if (unclosed.length > 0) {
+    throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
+  }
+  const result = out.result();
+  return dropped.size === 0 ? result : { ...result, dropped: [...dropped] };
+}
+var VOID_TAGS = /* @__PURE__ */ new Set(["hr", "img", "input", "meta", "link", "wbr"]);
+function openTag(name, attributes, start) {
+  if (name === "a") {
+    const url = attributes.href ?? "";
+    if (!SAFE_URL.test(url)) {
+      return {
+        name,
+        type: "",
+        start,
+        extra: {},
+        note: "<a> without an https://, http://, tg:// or mailto: link"
+      };
+    }
+    return { name, type: "text_link", start, extra: { url } };
+  }
+  if (name === "span") {
+    if (attributes.class !== "tg-spoiler") {
+      return { name, type: "", start, extra: {}, note: '<span> other than class="tg-spoiler"' };
+    }
+    return { name, type: "spoiler", start, extra: {} };
+  }
+  if (name === "blockquote" && "expandable" in attributes) {
+    return { name, type: "expandable_blockquote", start, extra: {} };
+  }
+  if (name === "code" && attributes.class?.startsWith("language-")) {
+    return { name, type: "code", start, extra: { language: attributes.class.slice(9) } };
+  }
+  const type = SIMPLE_TAGS[name];
+  if (type === void 0) {
+    return { name, type: "", start, extra: {}, note: `<${name}>` };
+  }
+  return { name, type, start, extra: {} };
+}
+function stripHtml(source) {
+  return source.replace(/<br\s*\/?>/gi, "\n").replace(/<\/?[a-z][^<>]*>/gi, "").replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, ref) => decodeRef(ref) ?? whole);
+}
+function parseAttributes(source) {
+  const attributes = {};
+  const pattern = /([a-z-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/gi;
+  for (const match of source.matchAll(pattern)) {
+    const value = match[2] ?? match[3] ?? match[4] ?? "";
+    attributes[match[1].toLowerCase()] = decodeAll(value);
+  }
+  return attributes;
+}
+function decodeRef(ref) {
+  if (ref.startsWith("#x") || ref.startsWith("#X")) {
+    const code = Number.parseInt(ref.slice(2), 16);
+    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
+  }
+  if (ref.startsWith("#")) {
+    const code = Number.parseInt(ref.slice(1), 10);
+    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
+  }
+  return NAMED_REFS[ref];
+}
+function decodeAll(value) {
+  return value.replace(/&([#a-zA-Z0-9]+);/g, (whole, ref) => decodeRef(ref) ?? whole);
+}
+function splitRanges(text2, max) {
+  const ranges = [];
+  let start = 0;
+  while (text2.length - start > max) {
+    const window2 = text2.slice(start, start + max + 1);
+    let cut = window2.lastIndexOf("\n", max);
+    if (cut < max / 2) {
+      cut = window2.lastIndexOf(" ", max);
+    }
+    if (cut < max / 2) {
+      cut = max;
+      const code = text2.charCodeAt(start + cut - 1);
+      if (code >= 55296 && code <= 56319) {
+        cut--;
+      }
+    }
+    ranges.push([start, start + cut]);
+    start += cut;
+    if (text2[start] === "\n" || text2[start] === " ") {
+      start++;
+    }
+  }
+  if (start < text2.length || ranges.length === 0) {
+    ranges.push([start, text2.length]);
+  }
+  return ranges;
+}
+function splitFormatted(formatted, max) {
+  return splitRanges(formatted.text, max).map(([start, end]) => ({
+    text: formatted.text.slice(start, end),
+    entities: formatted.entities.flatMap((entity) => {
+      const from = Math.max(entity.offset, start);
+      const to = Math.min(entity.offset + entity.length, end);
+      return to > from ? [{ ...entity, offset: from - start, length: to - from }] : [];
+    })
+  }));
+}
+function parseLinkPreview(value) {
+  if (value === void 0 || typeof value === "boolean") {
+    return value;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("linkPreview must be true, false or {url?, above?, large?}");
+  }
+  const record = value;
+  const unknown = Object.keys(record).filter((key) => !["url", "above", "large"].includes(key));
+  if (unknown.length > 0) {
+    throw new Error(`linkPreview: unknown field(s) ${unknown.join(", ")}`);
+  }
+  if (record.url !== void 0 && (typeof record.url !== "string" || record.url.length > 2048 || !SAFE_URL.test(record.url))) {
+    throw new Error("linkPreview.url must be an https:// or http:// address");
+  }
+  for (const key of ["above", "large"]) {
+    if (record[key] !== void 0 && typeof record[key] !== "boolean") {
+      throw new Error(`linkPreview.${key} must be true or false`);
+    }
+  }
+  return {
+    ...typeof record.url === "string" && { url: record.url },
+    ...record.above === true && { above: true },
+    ...record.large === true && { large: true }
+  };
+}
+function linkPreviewOptions(preview) {
+  if (preview === void 0 || preview === true) {
+    return void 0;
+  }
+  if (preview === false) {
+    return { is_disabled: true };
+  }
+  return {
+    ...preview.url !== void 0 && { url: preview.url },
+    ...preview.above === true && { show_above_text: true },
+    ...preview.large === true && { prefer_large_media: true }
+  };
+}
+function isEntityError(error) {
+  return /can't parse entities|entit(y|ies)|ENTITY|TEXTURL/i.test(error?.message ?? "");
+}
+
 // src/shared/admin.ts
 var TOPIC_COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047];
 var MEMBER_PERMISSIONS = [
@@ -23362,6 +23772,8 @@ var BUTTON_LIMITS = {
   label: 256,
   /** Telegram's limit for answerCallbackQuery text. */
   toast: 200,
+  /** A private reply to a press: one message. */
+  reply: 4096,
   url: 2048,
   /** Telegram's limit for copy_text. */
   copy: 256
@@ -23391,7 +23803,7 @@ function parseButton(value, where) {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value;
-  const known = ["text", "label", "toast", "url", "copy"];
+  const known = ["text", "label", "toast", "reply", "url", "copy"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
@@ -23402,8 +23814,8 @@ function parseButton(value, where) {
     throw new Error(`${where}: a button is a link (url) or a copy button (copy), not both`);
   }
   if (button.url !== void 0) {
-    if (button.label !== void 0 || button.toast !== void 0) {
-      throw new Error(`${where}: label and toast are for callback buttons, not links`);
+    if (button.label !== void 0 || button.toast !== void 0 || button.reply !== void 0) {
+      throw new Error(`${where}: label, toast and reply are for callback buttons, not links`);
     }
     const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
@@ -23412,17 +23824,21 @@ function parseButton(value, where) {
     return { text: text2, url };
   }
   if (button.copy !== void 0) {
-    if (button.label !== void 0 || button.toast !== void 0) {
-      throw new Error(`${where}: label and toast are for callback buttons, not copy buttons`);
+    if (button.label !== void 0 || button.toast !== void 0 || button.reply !== void 0) {
+      throw new Error(
+        `${where}: label, toast and reply are for callback buttons, not copy buttons`
+      );
     }
     return { text: text2, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
   }
   const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
   const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
+  const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
   return {
     text: text2,
     ...label !== void 0 && { label },
-    ...toast !== void 0 && { toast }
+    ...toast !== void 0 && { toast },
+    ...reply !== void 0 && { reply }
   };
 }
 function textField(value, what, max) {
@@ -23838,6 +24254,9 @@ function parseRequest(value) {
         ...threadId !== void 0 && { threadId },
         ...record.silent === true && { silent: true },
         ...record.spoiler === true && { spoiler: true },
+        ...formattingOption(record).format !== void 0 && {
+          format: formattingOption(record).format
+        },
         ...notifyReactions(record) && { notifyReactions: true },
         ...ephemeralTarget(record),
         ...buttonsOption(record)
@@ -23946,7 +24365,67 @@ function parseRequest(value) {
         ...threadId !== void 0 && { threadId },
         ...notifyReactions(record) && { notifyReactions: true },
         ...ephemeralTarget(record),
-        ...buttonsOption(record)
+        ...buttonsOption(record),
+        ...formattingOption(record)
+      };
+    }
+    case "edit": {
+      const chatId = optionalInteger(record, "chatId");
+      const ref = ownMessageRef(record);
+      const text2 = record.text === void 0 ? void 0 : field(record, "text", LIMITS.text);
+      const caption = record.caption;
+      if (caption !== void 0 && (typeof caption !== "string" || caption.length > SEND_MEDIA_LIMITS.caption)) {
+        throw new ProtocolError(
+          `caption must be a text of up to ${SEND_MEDIA_LIMITS.caption} characters`
+        );
+      }
+      if (record.removeButtons !== void 0 && typeof record.removeButtons !== "boolean") {
+        throw new ProtocolError("removeButtons must be true or false");
+      }
+      const buttons = buttonsOption(record);
+      if (buttons.once === true) {
+        throw new ProtocolError("once is for sending; an edit replaces the buttons as they are");
+      }
+      if (record.removeButtons === true && buttons.buttons !== void 0) {
+        throw new ProtocolError("give buttons or removeButtons, not both");
+      }
+      if (text2 !== void 0 && caption !== void 0) {
+        throw new ProtocolError("a message has a text or a caption: edit one of them");
+      }
+      if (text2 === void 0 && caption === void 0 && buttons.buttons === void 0 && record.removeButtons !== true) {
+        throw new ProtocolError("nothing to change: give text, caption, buttons or removeButtons");
+      }
+      const { pin: _pin, ...formatting } = formattingOption(record);
+      return {
+        id,
+        type,
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        ...ref,
+        ...text2 !== void 0 && { text: text2 },
+        ...typeof caption === "string" && { caption },
+        ...record.removeButtons === true && { removeButtons: true },
+        ...buttons,
+        ...formatting
+      };
+    }
+    case "delete-own": {
+      const chatId = optionalInteger(record, "chatId");
+      const ephemeralId = optionalInteger(record, "ephemeralId");
+      const ids = record.messageIds;
+      if (ids === void 0 === (ephemeralId === void 0)) {
+        throw new ProtocolError("give messageIds or ephemeralId");
+      }
+      if (ids !== void 0 && (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || !ids.every((value2) => Number.isSafeInteger(value2) && value2 > 0))) {
+        throw new ProtocolError("messageIds must list 1 to 100 message ids");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        ...ids !== void 0 && { messageIds: [...new Set(ids)] },
+        ...ephemeralId !== void 0 && { ephemeralId }
       };
     }
     case "admin": {
@@ -24059,6 +24538,40 @@ function buttonsOption(record) {
     throw new ProtocolError(error.message);
   }
   return { buttons, ...record.once === true && { once: true } };
+}
+function formattingOption(record) {
+  const format = record.format;
+  if (format !== void 0 && !TEXT_FORMATS.includes(format)) {
+    throw new ProtocolError(`format must be one of ${TEXT_FORMATS.join(", ")}`);
+  }
+  if (record.pin !== void 0 && typeof record.pin !== "boolean") {
+    throw new ProtocolError("pin must be true or false");
+  }
+  let linkPreview;
+  try {
+    linkPreview = parseLinkPreview(record.linkPreview);
+  } catch (error) {
+    throw new ProtocolError(error.message);
+  }
+  return {
+    ...format !== void 0 && format !== "plain" && { format },
+    ...linkPreview !== void 0 && { linkPreview },
+    ...record.pin === true && { pin: true }
+  };
+}
+function ownMessageRef(record) {
+  const messageId = optionalInteger(record, "messageId");
+  const ephemeralId = optionalInteger(record, "ephemeralId");
+  if (messageId === void 0 === (ephemeralId === void 0)) {
+    throw new ProtocolError("give messageId, or ephemeralId for an ephemeral message");
+  }
+  if (messageId !== void 0) {
+    if (messageId <= 0) {
+      throw new ProtocolError("messageId must be a message id");
+    }
+    return { messageId };
+  }
+  return { ephemeralId };
 }
 function notifyReactions(record) {
   const value = record.notifyReactions;
@@ -25136,7 +25649,7 @@ async function downloadMedia(store, telegram, request) {
     ...media.mime !== void 0 && { mime: media.mime }
   };
 }
-async function sendMedia(telegram, request, ephemeral, replyMarkup) {
+async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntities) {
   const files = [];
   for (const file of request.files) {
     if (!path3.isAbsolute(file.path)) {
@@ -25174,7 +25687,8 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup) {
     silent: request.silent,
     spoiler: request.spoiler,
     ...ephemeral !== void 0 && { ephemeral },
-    ...replyMarkup !== void 0 && { replyMarkup }
+    ...replyMarkup !== void 0 && { replyMarkup },
+    ...captionEntities !== void 0 && { captionEntities }
   });
 }
 
@@ -26239,7 +26753,20 @@ var SidecarServer = class {
         let sent;
         try {
           const messenger = this.#options.messenger;
-          if (request.toUserId !== void 0 && messenger.sendEphemeral !== void 0) {
+          if (messenger.sendStyled !== void 0) {
+            sent = await messenger.sendStyled(
+              chatId,
+              request.text,
+              request.threadId,
+              {
+                ...buttonsOf(request),
+                ...request.format !== void 0 && { format: request.format },
+                ...request.linkPreview !== void 0 && { linkPreview: request.linkPreview },
+                ...request.pin === true && { pin: true }
+              },
+              request.toUserId === void 0 ? void 0 : { toUserId: request.toUserId, replyToEphemeral: request.replyToEphemeral }
+            );
+          } else if (request.toUserId !== void 0 && messenger.sendEphemeral !== void 0) {
             sent = await messenger.sendEphemeral(
               chatId,
               request.text,
@@ -26269,6 +26796,35 @@ var SidecarServer = class {
           }
         }
         this.#write(connection, { type: "response", id, ok: true, sent });
+        return;
+      }
+      case "edit":
+      case "delete-own": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot"
+          );
+          return;
+        }
+        const own = this.#options.ownMessages;
+        if (own === void 0) {
+          this.#respond(connection, id, "send-failed", "this sidecar cannot change its messages");
+          return;
+        }
+        try {
+          const outcome = request.type === "edit" ? await own.edit(chatId, request) : await own.delete(chatId, request);
+          this.#write(connection, { type: "response", id, ok: true, own: outcome });
+        } catch (error) {
+          this.#respond(connection, id, "send-failed", error);
+        }
         return;
       }
       case "react":
@@ -26463,6 +27019,10 @@ var Telegram = class {
     const input = new import_grammy.InputFile(file.path);
     const common = {
       ...options.caption !== void 0 && { caption: options.caption },
+      ...options.captionEntities !== void 0 && options.captionEntities.length > 0 && {
+        // grammY's MessageEntity is a union of literal types; ours are checked by format.ts.
+        caption_entities: options.captionEntities
+      },
       ...threadId !== void 0 && { message_thread_id: threadId },
       ...options.silent === true && { disable_notification: true },
       ...ephemeralParams(options.ephemeral),
@@ -26493,6 +27053,7 @@ var Telegram = class {
         type: file.kind,
         media: new import_grammy.InputFile(file.path),
         ...index === 0 && options.caption !== void 0 && { caption: options.caption },
+        ...index === 0 && options.captionEntities !== void 0 && options.captionEntities.length > 0 && { caption_entities: options.captionEntities },
         ...options.spoiler === true && (file.kind === "photo" || file.kind === "video") && { has_spoiler: true }
       };
       return item;
@@ -26539,16 +27100,26 @@ var Telegram = class {
       await this.#api.sendChatAction(chatId, action);
     }
   }
-  async send(chatId, text2, threadId, ephemeral, replyMarkup) {
+  async send(chatId, text2, threadId, ephemeral, replyMarkup, formatting) {
     let thread = threadId;
     const ids = [];
     let first = true;
-    const parts = splitMessage(text2);
-    for (const [index, part] of parts.entries()) {
+    const parts = splitFormatted(
+      { text: text2, entities: formatting?.entities ?? [] },
+      MAX_MESSAGE_LENGTH
+    );
+    for (const [index, { text: part, entities }] of parts.entries()) {
       const target = ephemeral === void 0 || first ? ephemeral : { receiverId: ephemeral.receiverId };
       first = false;
       const markup = replyMarkup !== void 0 && index === parts.length - 1 ? { reply_markup: replyMarkup } : {};
-      const extra = { ...ephemeralParams(target), ...markup };
+      const extra = {
+        ...ephemeralParams(target),
+        ...markup,
+        ...entities.length > 0 && { entities },
+        ...formatting?.linkPreview !== void 0 && {
+          link_preview_options: formatting.linkPreview
+        }
+      };
       try {
         const sent = await this.#api.sendMessage(chatId, part, {
           ...thread !== void 0 && { message_thread_id: thread },
@@ -26773,29 +27344,6 @@ function classifyPollingError(error) {
 }
 function describeError(error) {
   return error instanceof Error ? error.message : String(error);
-}
-function splitMessage(text2, max = MAX_MESSAGE_LENGTH) {
-  const parts = [];
-  let rest = text2;
-  while (rest.length > max) {
-    let cut = rest.lastIndexOf("\n", max);
-    if (cut < max / 2) {
-      cut = rest.lastIndexOf(" ", max);
-    }
-    if (cut < max / 2) {
-      cut = max;
-      const code = rest.charCodeAt(cut - 1);
-      if (code >= 55296 && code <= 56319) {
-        cut--;
-      }
-    }
-    parts.push(rest.slice(0, cut));
-    rest = rest.slice(cut).replace(/^[\n ]/, "");
-  }
-  if (rest !== "" || parts.length === 0) {
-    parts.push(rest);
-  }
-  return parts;
 }
 function reactionTypes(reaction) {
   if (reaction === void 0) {
@@ -27678,6 +28226,233 @@ async function startSidecar(deps) {
     const messageIds = await sendText(chatId, text2, threadId, by, buttons);
     return { messageIds, ...fallback !== void 0 && chatId < 0 && { fallback } };
   };
+  const formatFor = (text2, format) => {
+    try {
+      const formatted = formatText(text2, format);
+      if (formatted.dropped !== void 0 && formatted.dropped.length > 0) {
+        return {
+          formatted: { text: formatted.text, entities: formatted.entities },
+          fallback: `left out what Telegram does not support (${formatted.dropped.join(", ")}), keeping its text; the rest is formatted`
+        };
+      }
+      return { formatted };
+    } catch (error) {
+      if (error instanceof FormatError) {
+        const plain = format === "html" ? stripHtml(text2) : text2;
+        return {
+          formatted: { text: plain, entities: [] },
+          fallback: `the ${format} formatting is not valid (${error.message}): sent without formatting`
+        };
+      }
+      throw error;
+    }
+  };
+  const withEntities = async (entities, run, onFallback) => {
+    if (entities.length === 0) {
+      return run(void 0);
+    }
+    try {
+      return await run([...entities]);
+    } catch (error) {
+      if (!isEntityError(error)) {
+        throw error;
+      }
+      onFallback(
+        `Telegram refused the formatting (${error.message}): sent as plain text`
+      );
+      return run(void 0);
+    }
+  };
+  const sendStyled = async (chatId, text2, threadId, by, extras, target) => {
+    const styled = formatFor(text2, extras?.format);
+    let formatFallback = styled.fallback;
+    const linkPreview = linkPreviewOptions(extras?.linkPreview);
+    const sendWith = (ephemeral) => withButtons(
+      chatId,
+      extras,
+      ephemeral !== void 0,
+      (keyboard) => withEntities(
+        styled.formatted.entities,
+        (entities) => telegram.send(chatId, styled.formatted.text, threadId, ephemeral, keyboard, {
+          entities,
+          linkPreview
+        }),
+        (reason) => {
+          formatFallback = reason;
+        }
+      )
+    );
+    let outcome;
+    let fallback;
+    if (target !== void 0) {
+      const plan = await planEphemeral(chatId, target);
+      if ("ephemeral" in plan) {
+        try {
+          const ephemeralIds = await sendWith(plan.ephemeral);
+          store.recordSent({
+            chatId,
+            threadId,
+            messageIds: ephemeralIds,
+            text: styled.formatted.text,
+            by,
+            ephemeralTo: target.toUserId
+          });
+          outcome = { messageIds: [], ephemeralIds };
+        } catch (error) {
+          fallback = `Telegram refused the ephemeral message (${error.message}): sent publicly instead`;
+        }
+      } else {
+        fallback = plan.fallback;
+      }
+    }
+    if (outcome === void 0) {
+      const messageIds = await sendWith(void 0);
+      store.recordSent({ chatId, threadId, messageIds, text: styled.formatted.text, by });
+      outcome = { messageIds, ...fallback !== void 0 && chatId < 0 && { fallback } };
+    }
+    if (formatFallback !== void 0) {
+      outcome.formatFallback = formatFallback;
+    }
+    if (extras?.pin === true) {
+      const first = outcome.messageIds[0];
+      if (first === void 0) {
+        outcome.pinFailed = "an ephemeral message cannot be pinned";
+      } else {
+        try {
+          await telegram.callApi("pinChatMessage", {
+            chat_id: chatId,
+            message_id: first,
+            disable_notification: true
+          });
+          outcome.pinned = true;
+        } catch (error) {
+          outcome.pinFailed = error.message;
+        }
+      }
+    }
+    return outcome;
+  };
+  const ownOrFail = (chatId, ref) => {
+    const key = ref.messageId !== void 0 ? { messageId: ref.messageId } : { ephemeralId: ref.ephemeralId };
+    const own = store.ownMessage(chatId, key);
+    const name = ref.messageId !== void 0 ? `#${ref.messageId}` : `#e${ref.ephemeralId}`;
+    if (own === void 0) {
+      throw new Error(
+        `${name} is not a message this bot sent in chat ${chatId}: only the bot's own messages can be changed`
+      );
+    }
+    if (own.deleted) {
+      throw new Error(`${name} was deleted`);
+    }
+    return { own, name };
+  };
+  const editOwn = async (chatId, request) => {
+    const { own, name } = ownOrFail(chatId, request);
+    const ephemeral = own.ephemeralId !== void 0;
+    const target = ephemeral ? {
+      chat_id: chatId,
+      receiver_user_id: own.receiverId,
+      ephemeral_message_id: own.ephemeralId
+    } : { chat_id: chatId, message_id: own.messageId };
+    const source = request.text ?? request.caption;
+    const styled = source === void 0 ? void 0 : formatFor(source, request.format);
+    let formatFallback = styled?.fallback;
+    if (request.text !== void 0 && (styled?.formatted.text.length ?? 0) > 4096) {
+      throw new Error("the new text is longer than one Telegram message (4096 characters)");
+    }
+    let created;
+    if (request.buttons !== void 0) {
+      created = store.createButtons(chatId, request.buttons, false);
+    }
+    const markup = created !== void 0 ? { reply_markup: created.keyboard } : request.removeButtons === true ? { reply_markup: { inline_keyboard: [] } } : {};
+    const preview = linkPreviewOptions(request.linkPreview);
+    const method = (kind) => ephemeral ? `editEphemeralMessage${kind}` : `editMessage${kind}`;
+    try {
+      await withEntities(
+        styled?.formatted.entities ?? [],
+        async (entities) => {
+          try {
+            if (request.text !== void 0) {
+              await telegram.callApi(method("Text"), {
+                ...target,
+                text: styled?.formatted.text,
+                ...entities !== void 0 && { entities },
+                ...preview !== void 0 && { link_preview_options: preview },
+                ...markup
+              });
+            } else if (request.caption !== void 0) {
+              await telegram.callApi(method("Caption"), {
+                ...target,
+                caption: styled?.formatted.text,
+                ...entities !== void 0 && { caption_entities: entities },
+                ...markup
+              });
+            } else {
+              await telegram.callApi(method("ReplyMarkup"), {
+                ...target,
+                ...created !== void 0 ? { reply_markup: created.keyboard } : { reply_markup: { inline_keyboard: [] } }
+              });
+            }
+          } catch (error) {
+            if (!/message is not modified/i.test(error.message)) {
+              throw error;
+            }
+          }
+        },
+        (reason) => {
+          formatFallback = reason;
+        }
+      );
+    } catch (error) {
+      if (created !== void 0) {
+        store.discardButtons(created.ids);
+      }
+      throw error;
+    }
+    const messageKey = ephemeral ? own.ephemeralId : own.messageId;
+    if (created !== void 0 || request.removeButtons === true) {
+      store.markButtonsRemoved(chatId, messageKey, ephemeral);
+    }
+    if (created !== void 0) {
+      store.attachButtons(created.ids, messageKey, ephemeral);
+    }
+    store.recordEdit(own, styled?.formatted.text, sessionBy());
+    const changed = [
+      request.text !== void 0 && "text",
+      request.caption !== void 0 && "caption",
+      created !== void 0 && "buttons",
+      request.removeButtons === true && "buttons removed"
+    ].filter(Boolean);
+    return {
+      summary: `edited ${name} (${changed.join(", ")})`,
+      ...formatFallback !== void 0 && { formatFallback }
+    };
+  };
+  const deleteOwn = async (chatId, request) => {
+    if (request.ephemeralId !== void 0) {
+      const { own, name } = ownOrFail(chatId, { ephemeralId: request.ephemeralId });
+      await telegram.callApi("deleteEphemeralMessage", {
+        chat_id: chatId,
+        receiver_user_id: own.receiverId,
+        ephemeral_message_id: own.ephemeralId
+      });
+      store.markDeleted([own.row]);
+      return { summary: `deleted ${name}` };
+    }
+    const ids = request.messageIds ?? [];
+    const owns = ids.map((messageId) => ownOrFail(chatId, { messageId }).own);
+    if (bot.confirm === "always") {
+      const outcome = await admin.request(
+        chatId,
+        { kind: "delete-messages", messageIds: ids },
+        sessionBy()
+      );
+      return { summary: outcome.summary };
+    }
+    await telegram.callApi("deleteMessages", { chat_id: chatId, message_ids: ids });
+    store.markDeleted(owns.map((own) => own.row));
+    return { summary: `deleted ${ids.map((id) => `#${id}`).join(", ")}` };
+  };
   const answerIn = async (message, text2) => {
     if (isEphemeral(message) && message.from !== void 0) {
       await sendEphemeralText(
@@ -28069,20 +28844,48 @@ async function startSidecar(deps) {
       await answer(BUTTON_ALREADY_ANSWERED);
       return;
     }
+    const threadOfPress = message.is_topic_message === true ? message.message_thread_id : void 0;
+    if (button.privateReply !== void 0) {
+      try {
+        const sent = await telegram.callApi("sendMessage", {
+          chat_id: message.chat.id,
+          text: button.privateReply,
+          ...threadOfPress !== void 0 && { message_thread_id: threadOfPress },
+          ephemeral_message_parameters: { callback_query_id: press.id }
+        });
+        if (typeof sent?.ephemeral_message_id === "number") {
+          store.recordSent({
+            chatId: message.chat.id,
+            threadId: threadOfPress,
+            messageIds: [sent.ephemeral_message_id],
+            text: button.privateReply,
+            by: "sidecar",
+            ephemeralTo: press.from.id
+          });
+        }
+      } catch (error) {
+        log2(`a private reply to a button press failed: ${error.message}`);
+      }
+    }
     await answer(button.toast);
     store.recordPress(button, pressUser(press.from), true);
     let removed = false;
     if (button.once) {
       store.markButtonsRemoved(message.chat.id, messageId, ephemeral);
-      if (!ephemeral) {
-        try {
+      try {
+        if (ephemeral) {
+          await telegram.callApi("editEphemeralMessageReplyMarkup", {
+            chat_id: message.chat.id,
+            receiver_user_id: press.from.id,
+            ephemeral_message_id: messageId,
+            reply_markup: { inline_keyboard: [] }
+          });
+        } else {
           await telegram.removeButtons(message.chat.id, messageId);
-          removed = true;
-        } catch (error) {
-          log2(
-            `removing the buttons under message ${messageId} failed: ${error.message}`
-          );
         }
+        removed = true;
+      } catch (error) {
+        log2(`removing the buttons under message ${messageId} failed: ${error.message}`);
       }
     }
     const threadId = message.is_topic_message === true ? message.message_thread_id : void 0;
@@ -28273,6 +29076,11 @@ async function startSidecar(deps) {
         await answered(chatId);
         return messageIds;
       },
+      sendStyled: async (chatId, text2, threadId, extras, target) => {
+        const sent = await sendStyled(chatId, text2, threadId, sessionBy(), extras, target);
+        await answered(chatId);
+        return sent;
+      },
       sendEphemeral: async (chatId, text2, threadId, target, from = "session", buttons) => {
         const sent = await sendEphemeralText(
           chatId,
@@ -28287,6 +29095,10 @@ async function startSidecar(deps) {
         }
         return sent;
       }
+    },
+    ownMessages: {
+      edit: (chatId, request) => editOwn(chatId, request),
+      delete: (chatId, request) => deleteOwn(chatId, request)
     },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
     admin: (chatId, action) => admin.request(chatId, action, sessionBy()),
@@ -28327,7 +29139,18 @@ async function startSidecar(deps) {
     transcribe: (request) => transcribeNote(request.chatId, request.messageId, request.retry === true),
     media: {
       download: (request) => downloadMedia(store, telegram, request),
-      send: async (request) => {
+      send: async (original) => {
+        const captioned = original.caption === void 0 ? void 0 : formatFor(original.caption, original.format);
+        let formatFallback = captioned?.fallback;
+        const request = captioned === void 0 ? original : { ...original, caption: captioned.formatted.text };
+        const entities = captioned?.formatted.entities ?? [];
+        const send = (ephemeral, keyboard) => withEntities(
+          entities,
+          (captionEntities) => sendMedia(telegram, request, ephemeral, keyboard, captionEntities),
+          (reason) => {
+            formatFallback = reason;
+          }
+        );
         const count = request.files.length;
         const text2 = `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`;
         let fallback;
@@ -28345,7 +29168,7 @@ async function startSidecar(deps) {
                 request.chatId,
                 request,
                 true,
-                (keyboard) => sendMedia(telegram, request, plan.ephemeral, keyboard)
+                (keyboard) => send(plan.ephemeral, keyboard)
               );
               store.recordSent({
                 chatId: request.chatId,
@@ -28356,7 +29179,11 @@ async function startSidecar(deps) {
                 ephemeralTo: request.toUserId
               });
               await answered(request.chatId);
-              return { messageIds: [], ephemeralIds };
+              return {
+                messageIds: [],
+                ephemeralIds,
+                ...formatFallback !== void 0 && { formatFallback }
+              };
             } catch (error) {
               fallback = `Telegram refused the ephemeral message (${error.message}): sent publicly instead`;
             }
@@ -28368,7 +29195,7 @@ async function startSidecar(deps) {
           request.chatId,
           request,
           false,
-          (keyboard) => sendMedia(telegram, request, void 0, keyboard)
+          (keyboard) => send(void 0, keyboard)
         );
         store.recordSent({
           chatId: request.chatId,
@@ -28380,7 +29207,8 @@ async function startSidecar(deps) {
         await answered(request.chatId);
         return {
           messageIds,
-          ...fallback !== void 0 && request.chatId < 0 && { fallback }
+          ...fallback !== void 0 && request.chatId < 0 && { fallback },
+          ...formatFallback !== void 0 && { formatFallback }
         };
       }
     },
@@ -28804,7 +29632,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path7.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 13;
+var SCHEMA_VERSION = 14;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
   -- arrive as one message each). Never downloaded unless a session asks.
@@ -28868,6 +29696,17 @@ var BUTTONS_SCHEMA = `
     at          INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS presses_by_message ON button_presses (chat_id, message_id);
+`;
+var EDITS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS message_edits (
+    id          INTEGER PRIMARY KEY,
+    message_row INTEGER NOT NULL,   -- the bot's message (messages.id)
+    at          INTEGER NOT NULL,
+    by          TEXT    NOT NULL,
+    old_text    TEXT,
+    new_text    TEXT
+  );
+  CREATE INDEX IF NOT EXISTS edits_by_message ON message_edits (message_row);
 `;
 var CUSTOM_EMOJI_SCHEMA = `
   CREATE TABLE IF NOT EXISTS custom_emoji (
@@ -28979,6 +29818,8 @@ function toHistoryMessage(row) {
     ...row.kind !== null && { media: toDescription(toMediaInfo(row)) },
     ...row.sent_by !== null && { fromBot: row.sent_by },
     ...row.bot_reaction !== null && { botReaction: row.bot_reaction },
+    ...row.edited_at !== null && { edited: true },
+    ...row.deleted_at !== null && { deleted: true },
     ...row.ephemeral_id !== null && {
       ephemeral: {
         id: row.ephemeral_id,
@@ -29094,6 +29935,18 @@ var MessageStore = class _MessageStore {
     }
     db.exec(BUTTONS_SCHEMA);
     db.exec(ADMIN_SCHEMA);
+    const sentColumns = db.prepare("PRAGMA table_info(messages)").all();
+    if (!sentColumns.some((column) => column.name === "edited_at")) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN edited_at INTEGER;
+        ALTER TABLE messages ADD COLUMN deleted_at INTEGER;
+      `);
+    }
+    const buttonColumns = db.prepare("PRAGMA table_info(buttons)").all();
+    if (!buttonColumns.some((column) => column.name === "private_reply")) {
+      db.exec("ALTER TABLE buttons ADD COLUMN private_reply TEXT");
+    }
+    db.exec(EDITS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -29305,8 +30158,9 @@ var MessageStore = class _MessageStore {
    */
   createButtons(chatId, rows, once, at = Date.now()) {
     const insert = this.#db.prepare(
-      `INSERT INTO buttons (chat_id, position, kind, text, label, toast, once, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO buttons (chat_id, position, kind, text, label, toast, private_reply, once,
+                            created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     const ids = [];
     const keyboard = rows.map(
@@ -29314,6 +30168,7 @@ var MessageStore = class _MessageStore {
         const kind = "url" in button ? "url" : "copy" in button ? "copy" : "callback";
         const label = isCallbackButton(button) ? button.label ?? button.text : null;
         const toast = isCallbackButton(button) ? button.toast ?? null : null;
+        const reply = isCallbackButton(button) ? button.reply ?? null : null;
         const result = insert.run(
           chatId,
           r * 100 + c,
@@ -29321,6 +30176,7 @@ var MessageStore = class _MessageStore {
           button.text,
           label,
           toast,
+          reply,
           once ? 1 : 0,
           at
         );
@@ -29364,7 +30220,8 @@ var MessageStore = class _MessageStore {
       return void 0;
     }
     const row = this.#db.prepare(
-      `SELECT id, chat_id, message_id, ephemeral, text, label, toast, once, removed_at
+      `SELECT id, chat_id, message_id, ephemeral, text, label, toast, private_reply, once,
+                removed_at
          FROM buttons WHERE id = ? AND kind = 'callback'`
     ).get(Number(match[1]));
     if (row === void 0 || row.chat_id !== chatId || row.message_id !== messageId || row.ephemeral === 1 !== ephemeral) {
@@ -29378,9 +30235,73 @@ var MessageStore = class _MessageStore {
       text: row.text,
       label: row.label ?? row.text,
       ...row.toast !== null && { toast: row.toast },
+      ...row.private_reply !== null && { privateReply: row.private_reply },
       once: row.once === 1,
       removed: row.removed_at !== null
     };
+  }
+  /**
+   * One of the bot's own messages in a chat, by its message id or (for an
+   * ephemeral one) its ephemeral id; undefined when the bot did not send it.
+   */
+  ownMessage(chatId, ref) {
+    const row = "messageId" in ref ? this.#db.prepare(
+      `SELECT id, chat_id, message_id, ephemeral_id, receiver_id, thread_id, text, sent_at,
+                      deleted_at
+               FROM messages WHERE chat_id = ? AND action = 'sent' AND message_id = ?
+               ORDER BY id DESC LIMIT 1`
+    ).get(chatId, ref.messageId) : this.#db.prepare(
+      `SELECT id, chat_id, message_id, ephemeral_id, receiver_id, thread_id, text, sent_at,
+                      deleted_at
+               FROM messages WHERE chat_id = ? AND action = 'sent' AND ephemeral_id = ?
+               ORDER BY id DESC LIMIT 1`
+    ).get(chatId, ref.ephemeralId);
+    if (row === void 0 || "messageId" in ref && ref.messageId === 0) {
+      return void 0;
+    }
+    return {
+      row: row.id,
+      chatId: row.chat_id,
+      messageId: row.message_id,
+      ...row.ephemeral_id !== null && { ephemeralId: row.ephemeral_id },
+      ...row.receiver_id !== null && { receiverId: row.receiver_id },
+      ...row.thread_id !== null && { threadId: row.thread_id },
+      text: row.text ?? "",
+      at: row.sent_at,
+      deleted: row.deleted_at !== null
+    };
+  }
+  /** Records an edit of one of the bot's messages, keeping the earlier text. */
+  recordEdit(message, newText, by, at = Date.now()) {
+    this.#db.prepare(
+      "INSERT INTO message_edits (message_row, at, by, old_text, new_text) VALUES (?, ?, ?, ?, ?)"
+    ).run(message.row, at, by, message.text, newText ?? null);
+    if (newText !== void 0) {
+      this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(newText, at, message.row);
+    } else {
+      this.#db.prepare("UPDATE messages SET edited_at = ? WHERE id = ?").run(at, message.row);
+    }
+  }
+  /** The earlier texts of one of the bot's messages, oldest first. */
+  editsOf(row) {
+    const rows = this.#db.prepare(
+      "SELECT at, by, old_text, new_text FROM message_edits WHERE message_row = ? ORDER BY id"
+    ).all(row);
+    return rows.map((r) => ({
+      at: r.at,
+      by: r.by,
+      ...r.old_text !== null && { oldText: r.old_text },
+      ...r.new_text !== null && { newText: r.new_text }
+    }));
+  }
+  /** Marks some of the bot's messages deleted; the store keeps their text. */
+  markDeleted(rows, at = Date.now()) {
+    const update = this.#db.prepare(
+      "UPDATE messages SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL"
+    );
+    for (const row of rows) {
+      update.run(at, row);
+    }
   }
   /** Records a press of a callback button. */
   recordPress(button, user, allowed, at = Date.now()) {
@@ -29618,7 +30539,7 @@ var MessageStore = class _MessageStore {
     const rows = this.#db.prepare(
       `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
                 action, forward_from, reply_to, reply_to_option, read_at, sent_by, bot_reaction,
-                chat_id, ephemeral_id, receiver_id,
+                chat_id, ephemeral_id, receiver_id, edited_at, deleted_at,
                 ${MEDIA_COLUMNS}
          FROM messages LEFT JOIN media ON media.message_row = messages.id
          WHERE ${where} ORDER BY id DESC LIMIT ?`

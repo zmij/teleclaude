@@ -102,7 +102,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
 - [Administering groups and topics](docs/admin.md): what a session can do where the bot is an
   administrator, and the owner's confirmations (`confirm`).
 - [Polls](docs/polls.md), [Media](docs/media.md), [Reactions](docs/reactions.md); buttons
-  under the bot's messages are in [Messages](docs/messages.md#buttons).
+  under the bot's messages, formatting, and editing or deleting the bot's own messages are in
+  [Messages](docs/messages.md#buttons).
 - [Transcribing voice notes](docs/transcription.md) (opt-in).
 - [Running Claude Code as a service](docs/running-as-a-service.md).
 - [Troubleshooting](docs/troubleshooting.md).

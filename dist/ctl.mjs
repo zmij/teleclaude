@@ -7680,6 +7680,8 @@ var BUTTON_LIMITS = {
   label: 256,
   /** Telegram's limit for answerCallbackQuery text. */
   toast: 200,
+  /** A private reply to a press: one message. */
+  reply: 4096,
   url: 2048,
   /** Telegram's limit for copy_text. */
   copy: 256
@@ -7709,7 +7711,7 @@ function parseButton(value, where) {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value;
-  const known = ["text", "label", "toast", "url", "copy"];
+  const known = ["text", "label", "toast", "reply", "url", "copy"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
@@ -7720,8 +7722,8 @@ function parseButton(value, where) {
     throw new Error(`${where}: a button is a link (url) or a copy button (copy), not both`);
   }
   if (button.url !== void 0) {
-    if (button.label !== void 0 || button.toast !== void 0) {
-      throw new Error(`${where}: label and toast are for callback buttons, not links`);
+    if (button.label !== void 0 || button.toast !== void 0 || button.reply !== void 0) {
+      throw new Error(`${where}: label, toast and reply are for callback buttons, not links`);
     }
     const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
@@ -7730,17 +7732,21 @@ function parseButton(value, where) {
     return { text: text2, url };
   }
   if (button.copy !== void 0) {
-    if (button.label !== void 0 || button.toast !== void 0) {
-      throw new Error(`${where}: label and toast are for callback buttons, not copy buttons`);
+    if (button.label !== void 0 || button.toast !== void 0 || button.reply !== void 0) {
+      throw new Error(
+        `${where}: label, toast and reply are for callback buttons, not copy buttons`
+      );
     }
     return { text: text2, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
   }
   const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
   const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
+  const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
   return {
     text: text2,
     ...label !== void 0 && { label },
-    ...toast !== void 0 && { toast }
+    ...toast !== void 0 && { toast },
+    ...reply !== void 0 && { reply }
   };
 }
 function textField(value, what, max) {
@@ -8234,6 +8240,36 @@ function botList(config) {
   return [...config.bots.keys()].join(", ");
 }
 
+// src/shared/format.ts
+var TEXT_FORMATS = ["plain", "markdown", "html"];
+var SAFE_URL = /^(https?:\/\/|tg:\/\/|mailto:)[^\s]+$/i;
+function parseLinkPreview(value) {
+  if (value === void 0 || typeof value === "boolean") {
+    return value;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("linkPreview must be true, false or {url?, above?, large?}");
+  }
+  const record = value;
+  const unknown = Object.keys(record).filter((key) => !["url", "above", "large"].includes(key));
+  if (unknown.length > 0) {
+    throw new Error(`linkPreview: unknown field(s) ${unknown.join(", ")}`);
+  }
+  if (record.url !== void 0 && (typeof record.url !== "string" || record.url.length > 2048 || !SAFE_URL.test(record.url))) {
+    throw new Error("linkPreview.url must be an https:// or http:// address");
+  }
+  for (const key of ["above", "large"]) {
+    if (record[key] !== void 0 && typeof record[key] !== "boolean") {
+      throw new Error(`linkPreview.${key} must be true or false`);
+    }
+  }
+  return {
+    ...typeof record.url === "string" && { url: record.url },
+    ...record.above === true && { above: true },
+    ...record.large === true && { large: true }
+  };
+}
+
 // src/shared/polls.ts
 var POLL_LIMITS = {
   question: 300,
@@ -8566,7 +8602,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.contacts !== void 0 && { contacts: message.contacts },
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
-        ...message.admin !== void 0 && { admin: message.admin }
+        ...message.admin !== void 0 && { admin: message.admin },
+        ...message.own !== void 0 && { own: message.own }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
@@ -9276,7 +9313,11 @@ var { values, positionals } = parseArgs({
     "reply-to-ephemeral": { type: "string" },
     "notify-reactions": { type: "boolean" },
     buttons: { type: "string" },
-    once: { type: "boolean" }
+    once: { type: "boolean" },
+    format: { type: "string" },
+    "link-preview": { type: "string" },
+    pin: { type: "boolean" },
+    ephemeral: { type: "string" }
   }
 });
 var print = (result) => {
@@ -9289,6 +9330,28 @@ async function readStdin() {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+function formatOptions() {
+  const format = values.format;
+  if (format !== void 0 && !TEXT_FORMATS.includes(format)) {
+    throw new Error(`--format must be one of ${TEXT_FORMATS.join(", ")}`);
+  }
+  let linkPreview;
+  const preview = values["link-preview"];
+  if (preview !== void 0) {
+    let parsed;
+    try {
+      parsed = JSON.parse(preview);
+    } catch {
+      throw new Error('--link-preview must be false, true or JSON such as {"large":true}');
+    }
+    linkPreview = parseLinkPreview(parsed);
+  }
+  return {
+    ...format !== void 0 && { format },
+    ...linkPreview !== void 0 && { linkPreview },
+    ...values.pin === true && { pin: true }
+  };
 }
 function buttonOptions() {
   if (values.buttons === void 0) {
@@ -9515,7 +9578,38 @@ async function request(verb, sessionId) {
         ...threadId !== void 0 && { threadId },
         ...values["notify-reactions"] === true && { notifyReactions: true },
         ...ephemeralOptions(),
-        ...buttonOptions()
+        ...buttonOptions(),
+        ...formatOptions()
+      };
+    }
+    case "edit": {
+      let body;
+      try {
+        body = JSON.parse(await readStdin());
+      } catch {
+        throw new Error('edit reads a JSON object on stdin, such as {"messageId":42,"text":"\u2026"}');
+      }
+      if (body === null || typeof body !== "object" || Array.isArray(body)) {
+        throw new Error("edit reads a JSON object on stdin");
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        ...body,
+        type: "edit",
+        sessionId,
+        ...chatId !== void 0 && { chatId }
+      };
+    }
+    case "delete-own": {
+      const chatId = integer("chat", values.chat);
+      const ephemeralId = integer("ephemeral", values.ephemeral);
+      const ids = values.ids === void 0 ? void 0 : values.ids.split(",").map((id) => integer("ids", id.trim()));
+      return {
+        type: "delete-own",
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        ...ids !== void 0 && { messageIds: ids },
+        ...ephemeralId !== void 0 && { ephemeralId }
       };
     }
     case "admin": {
@@ -9550,7 +9644,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
       );
   }
 }
