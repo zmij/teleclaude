@@ -67,3 +67,69 @@ export function byPriority(watches: readonly TagWatch[]): TagWatch[] {
     .sort((a, b) => (b.watch.priority ?? 0) - (a.watch.priority ?? 0) || a.index - b.index)
     .map(({ watch }) => watch);
 }
+
+/** A session's change to one watched tag: new settings, or no `watch` to stop watching it. */
+export interface TagOverride {
+  tag: string;
+  watch?: TagWatch;
+}
+
+/** What a tags request reports: the config's watches, the session's changes, and the result. */
+export interface TagsResult {
+  config: TagWatch[];
+  overrides: TagOverride[];
+  effective: TagWatch[];
+}
+
+/** The most tags a session may change. */
+export const MAX_TAG_OVERRIDES = 50;
+
+/**
+ * The watches in force: the config's, with a session's changes applied (a
+ * changed tag keeps its config position; new ones follow, in order).
+ */
+export function applyTagOverrides(
+  config: readonly TagWatch[],
+  overrides: readonly TagOverride[],
+): TagWatch[] {
+  const changes = new Map(overrides.map((override) => [override.tag, override]));
+  const watches: TagWatch[] = [];
+  for (const watch of config) {
+    const change = changes.get(watch.tag);
+    if (change === undefined) {
+      watches.push(watch);
+    } else if (change.watch !== undefined) {
+      watches.push(change.watch);
+    }
+  }
+  const configured = new Set(config.map((watch) => watch.tag));
+  for (const override of overrides) {
+    if (override.watch !== undefined && !configured.has(override.tag)) {
+      watches.push(override.watch);
+    }
+  }
+  return watches;
+}
+
+/** "#bug → agent (haiku), from allowed, 2 chats, kept 90d, priority 2": one line per watch. */
+export function describeTagWatch(watch: TagWatch): string {
+  const day = 24 * 60 * 60 * 1000;
+  const parts = [
+    watch.to === undefined
+      ? `#${watch.tag} (kept only)`
+      : `#${watch.tag} → ${watch.to}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
+    ...(watch.from === "allowed" ? ["from allowed"] : []),
+    ...(watch.chats !== undefined
+      ? [`${watch.chats.length} chat${watch.chats.length === 1 ? "" : "s"}`]
+      : []),
+    ...(watch.retention !== undefined
+      ? [
+          watch.retention === "forever"
+            ? "kept for ever"
+            : `kept ${Math.max(1, Math.round(watch.retention / day))}d`,
+        ]
+      : []),
+    ...(watch.priority !== undefined ? [`priority ${watch.priority}`] : []),
+  ];
+  return parts.join(", ");
+}

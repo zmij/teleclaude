@@ -61,6 +61,8 @@
 //   node ctl.mjs restart [--session <id>] [--bot <name>]   (stops the sidecar; the bridge starts a new one)
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
+//   node ctl.mjs tags --session <id> [--bot <name>] [--set]   (watched hashtags; --set replaces
+//       the session's changes with the JSON list of {tag, watch?} on stdin)
 
 import { homedir } from "node:os";
 import path from "node:path";
@@ -130,6 +132,7 @@ const { values, positionals } = parseArgs({
     kept: { type: "boolean" },
     pinned: { type: "boolean" },
     tag: { type: "string" },
+    set: { type: "boolean" },
     for: { type: "string" },
     action: { type: "string" },
     before: { type: "string" },
@@ -280,6 +283,19 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         mode,
         ...(values.model !== undefined && values.model !== "" && { model: values.model }),
       };
+    }
+    case "tags": {
+      if (values.set !== true) {
+        return { type: "tags", sessionId };
+      }
+      let overrides: unknown;
+      try {
+        overrides = JSON.parse(await readStdin());
+      } catch {
+        throw new Error("tags --set reads a JSON list of overrides on stdin");
+      }
+      // The sidecar validates them.
+      return { type: "tags", sessionId, overrides } as RequestBody;
     }
     case "commands": {
       const project = parseProjectFile(await readStdin(), projectFileName(), values.project);

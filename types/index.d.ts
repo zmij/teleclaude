@@ -18,10 +18,29 @@ export interface PersistedWidgetHandler {
   instructions?: string;
 }
 
+/**
+ * A session's change to one watched hashtag (tag_watch), as the sidecar takes
+ * it: the watch in config form (`retention: "3d"`), or none to stop watching.
+ */
+export interface PersistedTagOverride {
+  tag: string;
+  watch?: {
+    to?: "session" | "triage" | "agent";
+    instructions?: string;
+    model?: string;
+    from?: "allowed" | "all";
+    chats?: number[];
+    retention?: string;
+    priority?: number;
+  };
+}
+
 export interface PersistedBot {
   delegation?: PersistedDelegation;
   /** Widget handlers chosen in this session, by widget type ("*": the default). */
   widgetHandlers?: Record<string, PersistedWidgetHandler>;
+  /** Changes to the bot's watched hashtags made in this session, in order. */
+  tagOverrides?: PersistedTagOverride[];
 }
 
 export interface PersistedAttachments {
@@ -32,7 +51,7 @@ export interface PersistedAttachments {
 declare module "claude-code" {
   interface PluginState {
     teleclaude: {
-      /** The bots this session is attached to, their delegation and widget handlers; survives plugin reloads. */
+      /** The bots this session is attached to, their delegation, widget handlers and tag changes; survives plugin reloads. */
       attachments: PersistedAttachments;
     };
   }

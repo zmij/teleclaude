@@ -257,7 +257,13 @@ ${text}`).bots.get("a");
       { tag: "idea", from: "all" },
     ]);
     expect(() => bot("    tags:\n      bug:\n        to: inbox")).toThrow(/tags\.bug\.to must be/);
-    expect(() => bot("    tags:\n      bug:\n        to: agent")).toThrow(/not supported yet/);
+    expect(
+      bot(
+        "    tags:\n      bug:\n        to: agent\n        model: haiku\n        instructions: triage bugs",
+      )?.tags,
+    ).toEqual([
+      { tag: "bug", to: "agent", model: "haiku", instructions: "triage bugs", from: "all" },
+    ]);
     expect(() => bot("    tags:\n      bug:\n        instructions: fix it")).toThrow(
       /applies only to/,
     );
