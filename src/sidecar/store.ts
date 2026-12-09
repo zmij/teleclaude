@@ -47,7 +47,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 /** Schema 4: the media table. */
 const MEDIA_SCHEMA = `
@@ -142,8 +142,39 @@ export interface StoredButton {
   text: string;
   label: string;
   toast?: string;
+  /** Sent privately to whoever presses it. */
+  privateReply?: string;
   once: boolean;
   removed: boolean;
+}
+
+const EDITS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS message_edits (
+    id          INTEGER PRIMARY KEY,
+    message_row INTEGER NOT NULL,   -- the bot's message (messages.id)
+    at          INTEGER NOT NULL,
+    by          TEXT    NOT NULL,
+    old_text    TEXT,
+    new_text    TEXT
+  );
+  CREATE INDEX IF NOT EXISTS edits_by_message ON message_edits (message_row);
+`;
+
+/** One of the bot's own messages, as an edit or delete needs it. */
+export interface OwnMessage {
+  /** The row in the messages table. */
+  row: number;
+  chatId: number;
+  /** Telegram's id; 0 for an ephemeral message. */
+  messageId: number;
+  ephemeralId?: number;
+  /** Who saw an ephemeral message besides the bot. */
+  receiverId?: number;
+  threadId?: number;
+  text: string;
+  /** When it was sent, ms since epoch. */
+  at: number;
+  deleted: boolean;
 }
 
 const CUSTOM_EMOJI_SCHEMA = `
@@ -297,6 +328,8 @@ interface HistoryRow extends MediaRow {
   chat_id: number;
   ephemeral_id: number | null;
   receiver_id: number | null;
+  edited_at: number | null;
+  deleted_at: number | null;
 }
 
 function toHistoryMessage(row: HistoryRow): HistoryMessage {
@@ -319,6 +352,8 @@ function toHistoryMessage(row: HistoryRow): HistoryMessage {
     ...(row.kind !== null && { media: toDescription(toMediaInfo(row)) }),
     ...(row.sent_by !== null && { fromBot: row.sent_by }),
     ...(row.bot_reaction !== null && { botReaction: row.bot_reaction }),
+    ...(row.edited_at !== null && { edited: true }),
+    ...(row.deleted_at !== null && { deleted: true }),
     ...(row.ephemeral_id !== null && {
       ephemeral: {
         id: row.ephemeral_id,
@@ -500,6 +535,20 @@ export class MessageStore {
     }
     db.exec(BUTTONS_SCHEMA); // 11 → 12: buttons and presses
     db.exec(ADMIN_SCHEMA); // 12 → 13: bot membership, member events, admin actions
+    const sentColumns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+    if (!sentColumns.some((column) => column.name === "edited_at")) {
+      // 13 → 14: the bot's own messages can be edited and deleted; the store
+      // keeps every earlier text, and a private reply per button.
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN edited_at INTEGER;
+        ALTER TABLE messages ADD COLUMN deleted_at INTEGER;
+      `);
+    }
+    const buttonColumns = db.prepare("PRAGMA table_info(buttons)").all() as { name: string }[];
+    if (!buttonColumns.some((column) => column.name === "private_reply")) {
+      db.exec("ALTER TABLE buttons ADD COLUMN private_reply TEXT");
+    }
+    db.exec(EDITS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -799,8 +848,9 @@ export class MessageStore {
     at = Date.now(),
   ): { keyboard: InlineKeyboard; ids: number[] } {
     const insert = this.#db.prepare(
-      `INSERT INTO buttons (chat_id, position, kind, text, label, toast, once, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO buttons (chat_id, position, kind, text, label, toast, private_reply, once,
+                            created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const ids: number[] = [];
     const keyboard = rows.map((row, r) =>
@@ -808,6 +858,7 @@ export class MessageStore {
         const kind = "url" in button ? "url" : "copy" in button ? "copy" : "callback";
         const label = isCallbackButton(button) ? (button.label ?? button.text) : null;
         const toast = isCallbackButton(button) ? (button.toast ?? null) : null;
+        const reply = isCallbackButton(button) ? (button.reply ?? null) : null;
         const result = insert.run(
           chatId,
           r * 100 + c,
@@ -815,6 +866,7 @@ export class MessageStore {
           button.text,
           label,
           toast,
+          reply,
           once ? 1 : 0,
           at,
         );
@@ -867,7 +919,8 @@ export class MessageStore {
     }
     const row = this.#db
       .prepare(
-        `SELECT id, chat_id, message_id, ephemeral, text, label, toast, once, removed_at
+        `SELECT id, chat_id, message_id, ephemeral, text, label, toast, private_reply, once,
+                removed_at
          FROM buttons WHERE id = ? AND kind = 'callback'`,
       )
       .get(Number(match[1])) as
@@ -879,6 +932,7 @@ export class MessageStore {
           text: string;
           label: string | null;
           toast: string | null;
+          private_reply: string | null;
           once: number;
           removed_at: number | null;
         }
@@ -899,9 +953,111 @@ export class MessageStore {
       text: row.text,
       label: row.label ?? row.text,
       ...(row.toast !== null && { toast: row.toast }),
+      ...(row.private_reply !== null && { privateReply: row.private_reply }),
       once: row.once === 1,
       removed: row.removed_at !== null,
     };
+  }
+
+  /**
+   * One of the bot's own messages in a chat, by its message id or (for an
+   * ephemeral one) its ephemeral id; undefined when the bot did not send it.
+   */
+  ownMessage(
+    chatId: number,
+    ref: { messageId: number } | { ephemeralId: number },
+  ): OwnMessage | undefined {
+    const row = (
+      "messageId" in ref
+        ? this.#db
+            .prepare(
+              `SELECT id, chat_id, message_id, ephemeral_id, receiver_id, thread_id, text, sent_at,
+                      deleted_at
+               FROM messages WHERE chat_id = ? AND action = 'sent' AND message_id = ?
+               ORDER BY id DESC LIMIT 1`,
+            )
+            .get(chatId, ref.messageId)
+        : this.#db
+            .prepare(
+              `SELECT id, chat_id, message_id, ephemeral_id, receiver_id, thread_id, text, sent_at,
+                      deleted_at
+               FROM messages WHERE chat_id = ? AND action = 'sent' AND ephemeral_id = ?
+               ORDER BY id DESC LIMIT 1`,
+            )
+            .get(chatId, ref.ephemeralId)
+    ) as
+      | {
+          id: number;
+          chat_id: number;
+          message_id: number;
+          ephemeral_id: number | null;
+          receiver_id: number | null;
+          thread_id: number | null;
+          text: string | null;
+          sent_at: number;
+          deleted_at: number | null;
+        }
+      | undefined;
+    if (row === undefined || ("messageId" in ref && ref.messageId === 0)) {
+      return undefined;
+    }
+    return {
+      row: row.id,
+      chatId: row.chat_id,
+      messageId: row.message_id,
+      ...(row.ephemeral_id !== null && { ephemeralId: row.ephemeral_id }),
+      ...(row.receiver_id !== null && { receiverId: row.receiver_id }),
+      ...(row.thread_id !== null && { threadId: row.thread_id }),
+      text: row.text ?? "",
+      at: row.sent_at,
+      deleted: row.deleted_at !== null,
+    };
+  }
+
+  /** Records an edit of one of the bot's messages, keeping the earlier text. */
+  recordEdit(message: OwnMessage, newText: string | undefined, by: string, at = Date.now()): void {
+    this.#db
+      .prepare(
+        "INSERT INTO message_edits (message_row, at, by, old_text, new_text) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(message.row, at, by, message.text, newText ?? null);
+    if (newText !== undefined) {
+      this.#db
+        .prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?")
+        .run(newText, at, message.row);
+    } else {
+      this.#db.prepare("UPDATE messages SET edited_at = ? WHERE id = ?").run(at, message.row);
+    }
+  }
+
+  /** The earlier texts of one of the bot's messages, oldest first. */
+  editsOf(row: number): { at: number; by: string; oldText?: string; newText?: string }[] {
+    const rows = this.#db
+      .prepare(
+        "SELECT at, by, old_text, new_text FROM message_edits WHERE message_row = ? ORDER BY id",
+      )
+      .all(row) as {
+      at: number;
+      by: string;
+      old_text: string | null;
+      new_text: string | null;
+    }[];
+    return rows.map((r) => ({
+      at: r.at,
+      by: r.by,
+      ...(r.old_text !== null && { oldText: r.old_text }),
+      ...(r.new_text !== null && { newText: r.new_text }),
+    }));
+  }
+
+  /** Marks some of the bot's messages deleted; the store keeps their text. */
+  markDeleted(rows: readonly number[], at = Date.now()): void {
+    const update = this.#db.prepare(
+      "UPDATE messages SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+    );
+    for (const row of rows) {
+      update.run(at, row);
+    }
   }
 
   /** Records a press of a callback button. */
@@ -1241,7 +1397,7 @@ export class MessageStore {
       .prepare(
         `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
                 action, forward_from, reply_to, reply_to_option, read_at, sent_by, bot_reaction,
-                chat_id, ephemeral_id, receiver_id,
+                chat_id, ephemeral_id, receiver_id, edited_at, deleted_at,
                 ${MEDIA_COLUMNS}
          FROM messages LEFT JOIN media ON media.message_row = messages.id
          WHERE ${where} ORDER BY id DESC LIMIT ?`,

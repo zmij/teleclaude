@@ -1,5 +1,6 @@
 import { lstat, stat } from "node:fs/promises";
 import path from "node:path";
+import type { TgEntity } from "../shared/format.js";
 import type { DownloadRequest, DownloadResult, SendMediaRequest } from "../shared/protocol.js";
 import {
   albumProblem,
@@ -73,6 +74,7 @@ export async function sendMedia(
   request: SendMediaRequest & { chatId: number },
   ephemeral?: EphemeralSend,
   replyMarkup?: InlineKeyboard,
+  captionEntities?: TgEntity[],
 ): Promise<number[]> {
   const files: OutgoingMedia[] = [];
   for (const file of request.files) {
@@ -112,5 +114,6 @@ export async function sendMedia(
     spoiler: request.spoiler,
     ...(ephemeral !== undefined && { ephemeral }),
     ...(replyMarkup !== undefined && { replyMarkup }),
+    ...(captionEntities !== undefined && { captionEntities }),
   });
 }

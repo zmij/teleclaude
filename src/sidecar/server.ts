@@ -14,10 +14,12 @@ import {
   type DownloadRequest,
   type DownloadResult,
   type ErrorCode,
+  type FormattingOption,
   type HistoryMessage,
   type HistoryRange,
   type InfoResult,
   type MediaSummary,
+  type OwnMessageOutcome,
   parseRequest,
   type ReplyToOption,
   type Request,
@@ -67,6 +69,26 @@ export interface Messenger {
     from?: "session" | "sidecar",
     buttons?: ButtonsOption,
   ): Promise<SendOutcome>;
+  /**
+   * A session's send with everything it may ask for: formatting, a link
+   * preview, buttons, pinning, ephemeral to one user. Used when present.
+   */
+  sendStyled?(
+    chatId: number,
+    text: string,
+    threadId: number | undefined,
+    extras: ButtonsOption & FormattingOption,
+    target?: { toUserId: number; replyToEphemeral?: number | undefined },
+  ): Promise<SendOutcome>;
+}
+
+/** Edits and deletes of the bot's own messages (never anyone else's). */
+export interface OwnMessages {
+  edit(chatId: number, request: Extract<Request, { type: "edit" }>): Promise<OwnMessageOutcome>;
+  delete(
+    chatId: number,
+    request: Extract<Request, { type: "delete-own" }>,
+  ): Promise<OwnMessageOutcome>;
 }
 
 /** Control over Telegram polling, for status and resume requests. */
@@ -105,6 +127,8 @@ export interface SidecarServerOptions {
   /** Carries out an admin action; rejects with the reason when refused or failed. */
   admin?: (chatId: number | undefined, action: AdminAction) => Promise<AdminOutcome>;
   messenger: Messenger;
+  /** Edits and deletes of the bot's own messages. */
+  ownMessages?: OwnMessages;
   /** The owner's private chat: attachment notices go here, and sends default to it. */
   ownerChatId: number;
   /** Whether sessions may send to a chat. */
@@ -747,7 +771,22 @@ export class SidecarServer {
         let sent: SendOutcome;
         try {
           const messenger = this.#options.messenger;
-          if (request.toUserId !== undefined && messenger.sendEphemeral !== undefined) {
+          if (messenger.sendStyled !== undefined) {
+            sent = await messenger.sendStyled(
+              chatId,
+              request.text,
+              request.threadId,
+              {
+                ...buttonsOf(request),
+                ...(request.format !== undefined && { format: request.format }),
+                ...(request.linkPreview !== undefined && { linkPreview: request.linkPreview }),
+                ...(request.pin === true && { pin: true }),
+              },
+              request.toUserId === undefined
+                ? undefined
+                : { toUserId: request.toUserId, replyToEphemeral: request.replyToEphemeral },
+            );
+          } else if (request.toUserId !== undefined && messenger.sendEphemeral !== undefined) {
             sent = await messenger.sendEphemeral(
               chatId,
               request.text,
@@ -778,6 +817,38 @@ export class SidecarServer {
           }
         }
         this.#write(connection, { type: "response", id, ok: true, sent });
+        return;
+      }
+      case "edit":
+      case "delete-own": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot",
+          );
+          return;
+        }
+        const own = this.#options.ownMessages;
+        if (own === undefined) {
+          this.#respond(connection, id, "send-failed", "this sidecar cannot change its messages");
+          return;
+        }
+        try {
+          const outcome =
+            request.type === "edit"
+              ? await own.edit(chatId, request)
+              : await own.delete(chatId, request);
+          this.#write(connection, { type: "response", id, ok: true, own: outcome });
+        } catch (error) {
+          this.#respond(connection, id, "send-failed", error as Error);
+        }
         return;
       }
       case "react":

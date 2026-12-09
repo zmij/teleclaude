@@ -6,6 +6,7 @@ import {
 } from "./admin.js";
 import { type ButtonPress, type ButtonRows, parseButtons } from "./buttons.js";
 import { type CommandConfig, parseCommandEntries } from "./config.js";
+import { type LinkPreview, parseLinkPreview, TEXT_FORMATS, type TextFormat } from "./format.js";
 import {
   type PollCloseReason,
   type PollSpec,
@@ -271,6 +272,32 @@ export type Request =
   /** Presses of the buttons under one of the bot's messages; attached session only. */
   | { id: number; type: "button-presses"; sessionId: string; chatId?: number; messageId: number }
   /**
+   * Changes one of the bot's own messages (never anyone else's): its text,
+   * its caption, its buttons. An ephemeral message is named by its ephemeral id.
+   */
+  | ({
+      id: number;
+      type: "edit";
+      sessionId: string;
+      chatId?: number;
+      text?: string;
+      caption?: string;
+      /** Take the buttons off the message. */
+      removeButtons?: boolean;
+      format?: TextFormat;
+      linkPreview?: LinkPreview;
+    } & OwnMessageRef &
+      ButtonsOption)
+  /** Deletes some of the bot's own messages (never anyone else's). */
+  | {
+      id: number;
+      type: "delete-own";
+      sessionId: string;
+      chatId?: number;
+      messageIds?: number[];
+      ephemeralId?: number;
+    }
+  /**
    * An admin action in a chat (topics, pins, invite links, members…); attached
    * session only, chats it may send to, and the owner's confirmation per the bot's policy.
    */
@@ -286,7 +313,8 @@ export type Request =
       /** Tell the session about reactions to the sent message(s). */
       notifyReactions?: boolean;
     } & EphemeralTarget &
-      ButtonsOption)
+      ButtonsOption &
+      FormattingOption)
   /** Resumes polling after it stopped (for example after a conflict). */
   | { id: number; type: "resume-polling"; sessionId: string }
   /**
@@ -477,9 +505,30 @@ export type SendMediaRequest = {
   /** Tell the session about reactions to the sent message(s). */
   notifyReactions?: boolean;
 } & EphemeralTarget &
-  ButtonsOption;
+  ButtonsOption & { format?: TextFormat };
 
 /** Buttons under a sent message (on the last part of a long text, or a single file). */
+/** How a sent text looks: its format, link preview, and whether to pin it. */
+export interface FormattingOption {
+  format?: TextFormat;
+  linkPreview?: LinkPreview;
+  /** Pin the (first) sent message. */
+  pin?: boolean;
+}
+
+/** One of the bot's own messages: by its message id, or an ephemeral one by its ephemeral id. */
+export type OwnMessageRef =
+  | { messageId: number; ephemeralId?: never }
+  | { ephemeralId: number; messageId?: never };
+
+/** What an edit or delete of the bot's own messages did. */
+export interface OwnMessageOutcome {
+  /** A short account, for the session. */
+  summary: string;
+  /** Set when formatting could not be used and the text went out plain. */
+  formatFallback?: string;
+}
+
 export interface ButtonsOption {
   buttons?: ButtonRows;
   /** Remove the buttons after the first press by someone with access. */
@@ -506,6 +555,11 @@ export interface SendOutcome {
   ephemeralIds?: number[];
   /** Set when an ephemeral send went out publicly instead, with the reason. */
   fallback?: string;
+  /** Set when formatting could not be used and the text went out plain, with the reason. */
+  formatFallback?: string;
+  /** Whether the first message was pinned, when asked; the reason when it was not. */
+  pinned?: true;
+  pinFailed?: string;
 }
 
 /** Which stored messages a history request wants. Telegram message ids; times in ms since epoch. */
@@ -563,6 +617,10 @@ export interface HistoryMessage {
   reactions?: ReactionSummary[];
   /** The bot's own reaction on the message. */
   botReaction?: string;
+  /** The bot's messages: edited after sending (the text shown is the latest). */
+  edited?: true;
+  /** The bot's messages: deleted from the chat (kept here for the record). */
+  deleted?: true;
   /** The bot's messages: the texts of the buttons under it, and whether they were removed. */
   buttons?: string[];
   buttonsRemoved?: true;
@@ -791,6 +849,7 @@ export type Response =
       topics?: TopicsResult;
       presses?: ButtonPress[];
       admin?: AdminOutcome;
+      own?: OwnMessageOutcome;
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
@@ -938,6 +997,9 @@ export function parseRequest(value: unknown): Request {
         ...(threadId !== undefined && { threadId }),
         ...(record.silent === true && { silent: true }),
         ...(record.spoiler === true && { spoiler: true }),
+        ...(formattingOption(record).format !== undefined && {
+          format: formattingOption(record).format,
+        }),
         ...(notifyReactions(record) && { notifyReactions: true }),
         ...ephemeralTarget(record),
         ...buttonsOption(record),
@@ -1050,6 +1112,80 @@ export function parseRequest(value: unknown): Request {
         ...(notifyReactions(record) && { notifyReactions: true }),
         ...ephemeralTarget(record),
         ...buttonsOption(record),
+        ...formattingOption(record),
+      };
+    }
+    case "edit": {
+      const chatId = optionalInteger(record, "chatId");
+      const ref = ownMessageRef(record);
+      const text = record.text === undefined ? undefined : field(record, "text", LIMITS.text);
+      const caption = record.caption;
+      if (
+        caption !== undefined &&
+        (typeof caption !== "string" || caption.length > SEND_MEDIA_LIMITS.caption)
+      ) {
+        throw new ProtocolError(
+          `caption must be a text of up to ${SEND_MEDIA_LIMITS.caption} characters`,
+        );
+      }
+      if (record.removeButtons !== undefined && typeof record.removeButtons !== "boolean") {
+        throw new ProtocolError("removeButtons must be true or false");
+      }
+      const buttons = buttonsOption(record);
+      if (buttons.once === true) {
+        throw new ProtocolError("once is for sending; an edit replaces the buttons as they are");
+      }
+      if (record.removeButtons === true && buttons.buttons !== undefined) {
+        throw new ProtocolError("give buttons or removeButtons, not both");
+      }
+      if (text !== undefined && caption !== undefined) {
+        throw new ProtocolError("a message has a text or a caption: edit one of them");
+      }
+      if (
+        text === undefined &&
+        caption === undefined &&
+        buttons.buttons === undefined &&
+        record.removeButtons !== true
+      ) {
+        throw new ProtocolError("nothing to change: give text, caption, buttons or removeButtons");
+      }
+      const { pin: _pin, ...formatting } = formattingOption(record);
+      return {
+        id,
+        type,
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        ...ref,
+        ...(text !== undefined && { text }),
+        ...(typeof caption === "string" && { caption }),
+        ...(record.removeButtons === true && { removeButtons: true }),
+        ...buttons,
+        ...formatting,
+      };
+    }
+    case "delete-own": {
+      const chatId = optionalInteger(record, "chatId");
+      const ephemeralId = optionalInteger(record, "ephemeralId");
+      const ids = record.messageIds;
+      if ((ids === undefined) === (ephemeralId === undefined)) {
+        throw new ProtocolError("give messageIds or ephemeralId");
+      }
+      if (
+        ids !== undefined &&
+        (!Array.isArray(ids) ||
+          ids.length < 1 ||
+          ids.length > 100 ||
+          !ids.every((value) => Number.isSafeInteger(value) && (value as number) > 0))
+      ) {
+        throw new ProtocolError("messageIds must list 1 to 100 message ids");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        ...(ids !== undefined && { messageIds: [...new Set(ids as number[])] }),
+        ...(ephemeralId !== undefined && { ephemeralId }),
       };
     }
     case "admin": {
@@ -1190,6 +1326,42 @@ function buttonsOption(record: Record<string, unknown>): ButtonsOption {
     throw new ProtocolError((error as Error).message);
   }
   return { buttons, ...(record.once === true && { once: true }) };
+}
+
+function formattingOption(record: Record<string, unknown>): FormattingOption {
+  const format = record.format;
+  if (format !== undefined && !TEXT_FORMATS.includes(format as TextFormat)) {
+    throw new ProtocolError(`format must be one of ${TEXT_FORMATS.join(", ")}`);
+  }
+  if (record.pin !== undefined && typeof record.pin !== "boolean") {
+    throw new ProtocolError("pin must be true or false");
+  }
+  let linkPreview: LinkPreview | undefined;
+  try {
+    linkPreview = parseLinkPreview(record.linkPreview);
+  } catch (error) {
+    throw new ProtocolError((error as Error).message);
+  }
+  return {
+    ...(format !== undefined && format !== "plain" && { format: format as TextFormat }),
+    ...(linkPreview !== undefined && { linkPreview }),
+    ...(record.pin === true && { pin: true }),
+  };
+}
+
+function ownMessageRef(record: Record<string, unknown>): OwnMessageRef {
+  const messageId = optionalInteger(record, "messageId");
+  const ephemeralId = optionalInteger(record, "ephemeralId");
+  if ((messageId === undefined) === (ephemeralId === undefined)) {
+    throw new ProtocolError("give messageId, or ephemeralId for an ephemeral message");
+  }
+  if (messageId !== undefined) {
+    if (messageId <= 0) {
+      throw new ProtocolError("messageId must be a message id");
+    }
+    return { messageId };
+  }
+  return { ephemeralId: ephemeralId as number };
 }
 
 function notifyReactions(record: Record<string, unknown>): boolean {

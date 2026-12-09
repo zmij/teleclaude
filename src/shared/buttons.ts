@@ -13,6 +13,11 @@ export type ButtonSpec =
       label?: string;
       /** A short notice shown to the person who pressed it. */
       toast?: string;
+      /**
+       * A message sent privately (ephemerally) to the person who pressed it,
+       * shown only to them, in any chat (Bot API 10.4).
+       */
+      reply?: string;
     }
   | { text: string; url: string }
   | { text: string; copy: string };
@@ -29,6 +34,8 @@ export const BUTTON_LIMITS = {
   label: 256,
   /** Telegram's limit for answerCallbackQuery text. */
   toast: 200,
+  /** A private reply to a press: one message. */
+  reply: 4096,
   url: 2048,
   /** Telegram's limit for copy_text. */
   copy: 256,
@@ -73,7 +80,7 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value as Record<string, unknown>;
-  const known = ["text", "label", "toast", "url", "copy"];
+  const known = ["text", "label", "toast", "reply", "url", "copy"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
@@ -84,8 +91,8 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     throw new Error(`${where}: a button is a link (url) or a copy button (copy), not both`);
   }
   if (button.url !== undefined) {
-    if (button.label !== undefined || button.toast !== undefined) {
-      throw new Error(`${where}: label and toast are for callback buttons, not links`);
+    if (button.label !== undefined || button.toast !== undefined || button.reply !== undefined) {
+      throw new Error(`${where}: label, toast and reply are for callback buttons, not links`);
     }
     const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
@@ -94,8 +101,10 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     return { text, url };
   }
   if (button.copy !== undefined) {
-    if (button.label !== undefined || button.toast !== undefined) {
-      throw new Error(`${where}: label and toast are for callback buttons, not copy buttons`);
+    if (button.label !== undefined || button.toast !== undefined || button.reply !== undefined) {
+      throw new Error(
+        `${where}: label, toast and reply are for callback buttons, not copy buttons`,
+      );
     }
     return { text, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
   }
@@ -107,10 +116,15 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     button.toast === undefined
       ? undefined
       : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
+  const reply =
+    button.reply === undefined
+      ? undefined
+      : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
   return {
     text,
     ...(label !== undefined && { label }),
     ...(toast !== undefined && { toast }),
+    ...(reply !== undefined && { reply }),
   };
 }
 

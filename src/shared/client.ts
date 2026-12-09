@@ -10,6 +10,7 @@ import {
   type HistoryCount,
   type HistoryResult,
   type InfoResult,
+  type OwnMessageOutcome,
   parseServerMessage,
   type RequestBody,
   type SendOutcome,
@@ -45,6 +46,7 @@ export interface Reply {
   topics?: TopicsResult;
   presses?: ButtonPress[];
   admin?: AdminOutcome;
+  own?: OwnMessageOutcome;
 }
 
 /** A connection to a sidecar's IPC socket. */
@@ -145,6 +147,7 @@ export class SidecarConnection {
         ...(message.topics !== undefined && { topics: message.topics }),
         ...(message.presses !== undefined && { presses: message.presses }),
         ...(message.admin !== undefined && { admin: message.admin }),
+        ...(message.own !== undefined && { own: message.own }),
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

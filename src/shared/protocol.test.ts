@@ -453,3 +453,81 @@ describe("reactions", () => {
     ).toThrow(/notifyReactions must be true or false/);
   });
 });
+
+describe("formatting and own-message requests", () => {
+  const base = { id: 1, sessionId: "s" };
+
+  it("accepts formatting options on send and drops the plain default", () => {
+    expect(
+      parseRequest({
+        ...base,
+        type: "send",
+        text: "x",
+        format: "markdown",
+        linkPreview: { large: true },
+        pin: true,
+      }),
+    ).toMatchObject({ format: "markdown", linkPreview: { large: true }, pin: true });
+    expect(parseRequest({ ...base, type: "send", text: "x", format: "plain" })).not.toHaveProperty(
+      "format",
+    );
+    expect(() => parseRequest({ ...base, type: "send", text: "x", format: "rtf" })).toThrow(
+      /format must be one of/,
+    );
+    expect(() => parseRequest({ ...base, type: "send", text: "x", pin: "yes" })).toThrow(/pin/);
+  });
+
+  it("validates edits of the bot's own messages", () => {
+    expect(
+      parseRequest({ ...base, type: "edit", messageId: 5, text: "new", format: "html" }),
+    ).toMatchObject({ type: "edit", messageId: 5, text: "new", format: "html" });
+    expect(
+      parseRequest({ ...base, type: "edit", ephemeralId: 7, removeButtons: true }),
+    ).toMatchObject({ ephemeralId: 7, removeButtons: true });
+    expect(() => parseRequest({ ...base, type: "edit", text: "x" })).toThrow(/messageId/);
+    expect(() =>
+      parseRequest({ ...base, type: "edit", messageId: 5, ephemeralId: 6, text: "x" }),
+    ).toThrow(/messageId/);
+    expect(() =>
+      parseRequest({
+        ...base,
+        type: "edit",
+        messageId: 5,
+        buttons: [[{ text: "A" }]],
+        removeButtons: true,
+      }),
+    ).toThrow(/not both/);
+    expect(() =>
+      parseRequest({ ...base, type: "edit", messageId: 5, buttons: [[{ text: "A" }]], once: true }),
+    ).toThrow(/once is for sending/);
+  });
+
+  it("validates deletes of the bot's own messages", () => {
+    expect(parseRequest({ ...base, type: "delete-own", messageIds: [3, 3, 4] })).toMatchObject({
+      messageIds: [3, 4],
+    });
+    expect(() => parseRequest({ ...base, type: "delete-own" })).toThrow(
+      /messageIds or ephemeralId/,
+    );
+    expect(() => parseRequest({ ...base, type: "delete-own", messageIds: [] })).toThrow(/1 to 100/);
+  });
+
+  it("accepts a private reply on callback buttons only", () => {
+    expect(
+      parseRequest({
+        ...base,
+        type: "send",
+        text: "x",
+        buttons: [[{ text: "A", reply: "thanks" }]],
+      }),
+    ).toMatchObject({ buttons: [[{ text: "A", reply: "thanks" }]] });
+    expect(() =>
+      parseRequest({
+        ...base,
+        type: "send",
+        text: "x",
+        buttons: [[{ text: "A", url: "https://x.org", reply: "no" }]],
+      }),
+    ).toThrow(/reply are for callback buttons/);
+  });
+});

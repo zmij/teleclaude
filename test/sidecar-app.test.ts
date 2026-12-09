@@ -19,6 +19,7 @@ import type {
   OutgoingMedia,
   PollingEnd,
   ReactionUpdate,
+  SendFormatting,
   SendMediaOptions,
   TelegramPort,
 } from "../src/sidecar/telegram.js";
@@ -70,16 +71,26 @@ class FakeTelegram implements TelegramPort {
   readonly removedButtons: { chatId: number; messageId: number }[] = [];
   #onCallback: ((press: CallbackPress) => Promise<void>) | undefined;
 
+  /** Telegram refuses entities (as it does with "can't parse entities"). */
+  refuseEntities = false;
+  /** Formatting each send carried, in order. */
+  readonly formatting: (SendFormatting | undefined)[] = [];
+
   async send(
     chatId: number,
     text: string,
     threadId?: number,
     ephemeral?: EphemeralSend,
     replyMarkup?: InlineKeyboard,
+    formatting?: SendFormatting,
   ) {
     if (ephemeral !== undefined && this.refuseEphemeral) {
       throw new Error("Bad Request: EPHEMERAL_MESSAGE_FORBIDDEN");
     }
+    if (this.refuseEntities && (formatting?.entities?.length ?? 0) > 0) {
+      throw new Error("Bad Request: can't parse entities: unsupported start tag");
+    }
+    this.formatting.push(formatting);
     this.sent.push({
       chatId,
       text,
@@ -2270,6 +2281,252 @@ describe("sidecar with Telegram, store and sessions", () => {
         ephemeral: true,
         text: "Got it",
       });
+    });
+  });
+
+  describe("formatting, editing and deleting the bot's messages", () => {
+    it("formats a session's text, sets the link preview and pins it", async () => {
+      await attachedSession("a");
+      const reply = await request({
+        type: "send",
+        sessionId: "a",
+        text: "**Done**: see [the PR](https://github.com/zmij/teleclaude/pull/1)",
+        chatId: OWNER,
+        format: "markdown",
+        linkPreview: false,
+        pin: true,
+      });
+      expect(telegram.sent.at(-1)?.text).toBe("Done: see the PR");
+      expect(telegram.formatting.at(-1)).toEqual({
+        entities: [
+          { type: "bold", offset: 0, length: 4 },
+          {
+            type: "text_link",
+            offset: 10,
+            length: 6,
+            url: "https://github.com/zmij/teleclaude/pull/1",
+          },
+        ],
+        linkPreview: { is_disabled: true },
+      });
+      expect(reply.sent).toMatchObject({ pinned: true });
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "pinChatMessage",
+        params: {
+          chat_id: OWNER,
+          message_id: reply.sent?.messageIds[0],
+          disable_notification: true,
+        },
+      });
+    });
+
+    it("sends plain text, with the reason, when the formatting is wrong or refused", async () => {
+      await attachedSession("a");
+      const bad = await request({
+        type: "send",
+        sessionId: "a",
+        text: "<b>unclosed",
+        chatId: OWNER,
+        format: "html",
+      });
+      expect(telegram.sent.at(-1)?.text).toBe("<b>unclosed");
+      expect(bad.sent?.formatFallback).toMatch(/html formatting is not valid.*never closed/);
+
+      telegram.refuseEntities = true;
+      const refused = await request({
+        type: "send",
+        sessionId: "a",
+        text: "**bold**",
+        chatId: OWNER,
+        format: "markdown",
+      });
+      expect(telegram.sent.at(-1)?.text).toBe("bold");
+      expect(telegram.formatting.at(-1)?.entities).toBeUndefined();
+      expect(refused.sent?.formatFallback).toMatch(/Telegram refused the formatting/);
+    });
+
+    it("formats a file's caption", async () => {
+      await attachedSession("a");
+      const file = path.join(dir, "report.txt");
+      await writeFile(file, "report");
+      await request({
+        type: "send-media",
+        sessionId: "a",
+        chatId: OWNER,
+        files: [{ path: file }],
+        caption: "*nightly* report",
+        format: "markdown",
+      });
+      expect(telegram.media.at(-1)?.options).toMatchObject({
+        caption: "nightly report",
+        captionEntities: [{ type: "italic", offset: 0, length: 7 }],
+      });
+    });
+
+    it("edits only the bot's own messages, and history keeps that it was edited", async () => {
+      await attachedSession("a");
+      const sent = await request({ type: "send", sessionId: "a", text: "working…", chatId: OWNER });
+      const messageId = sent.sent?.messageIds[0] as number;
+      const edited = await request({
+        type: "edit",
+        sessionId: "a",
+        chatId: OWNER,
+        messageId,
+        text: "**done**",
+        format: "markdown",
+        buttons: [[{ text: "Details" }]],
+      });
+      expect(edited.own?.summary).toBe(`edited #${messageId} (text, buttons)`);
+      expect(telegram.apiCalls.at(-1)).toMatchObject({
+        method: "editMessageText",
+        params: {
+          chat_id: OWNER,
+          message_id: messageId,
+          text: "done",
+          entities: [{ type: "bold", offset: 0, length: 4 }],
+          reply_markup: { inline_keyboard: [[{ text: "Details" }]] },
+        },
+      });
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        chatId: OWNER,
+        range: { kind: "last", count: 5 },
+      });
+      expect(history.history?.messages.at(-1)).toMatchObject({ text: "done", edited: true });
+
+      // Someone else's message (an incoming one) cannot be edited.
+      const incoming = dm(OWNER, "mine");
+      await telegram.receive(incoming);
+      await expect(
+        request({
+          type: "edit",
+          sessionId: "a",
+          chatId: OWNER,
+          messageId: incoming.message_id,
+          text: "changed",
+        }),
+      ).rejects.toThrow(/not a message this bot sent/);
+    });
+
+    it("edits an ephemeral message through its ephemeral id and receiver", async () => {
+      telegram.botStatus = "administrator";
+      await attachedSession("a");
+      await telegram.receive(inGroup(OWNER, "@test_bot hi"));
+      const sent = await request({
+        type: "send",
+        sessionId: "a",
+        text: "private",
+        chatId: GROUP,
+        toUserId: OWNER,
+      });
+      const ephemeralId = sent.sent?.ephemeralIds?.[0] as number;
+      await request({
+        type: "edit",
+        sessionId: "a",
+        chatId: GROUP,
+        ephemeralId,
+        text: "still private",
+      });
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "editEphemeralMessageText",
+        params: {
+          chat_id: GROUP,
+          receiver_user_id: OWNER,
+          ephemeral_message_id: ephemeralId,
+          text: "still private",
+        },
+      });
+    });
+
+    it("deletes the bot's own messages and keeps them in history, marked deleted", async () => {
+      await attachedSession("a");
+      const sent = await request({ type: "send", sessionId: "a", text: "oops", chatId: OWNER });
+      const messageId = sent.sent?.messageIds[0] as number;
+      const deleted = await request({
+        type: "delete-own",
+        sessionId: "a",
+        chatId: OWNER,
+        messageIds: [messageId],
+      });
+      expect(deleted.own?.summary).toBe(`deleted #${messageId}`);
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "deleteMessages",
+        params: { chat_id: OWNER, message_ids: [messageId] },
+      });
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        chatId: OWNER,
+        range: { kind: "last", count: 5 },
+      });
+      expect(history.history?.messages.at(-1)).toMatchObject({ text: "oops", deleted: true });
+      await expect(
+        request({
+          type: "edit",
+          sessionId: "a",
+          chatId: OWNER,
+          messageId,
+          text: "again",
+        }),
+      ).rejects.toThrow(/was deleted/);
+    });
+
+    it("removes buttons from an ephemeral message after a once press, and replies privately", async () => {
+      telegram.botStatus = "administrator";
+      await attachedSession("a");
+      await telegram.receive(inGroup(OWNER, "@test_bot hi"));
+      telegram.apiResults.set("sendMessage", { message_id: 0, ephemeral_message_id: 4242 });
+      const sent = await request({
+        type: "send",
+        sessionId: "a",
+        text: "Approve?",
+        chatId: GROUP,
+        toUserId: OWNER,
+        buttons: [[{ text: "Yes", reply: "Thanks, noted privately." }]],
+        once: true,
+      });
+      const ephemeralId = sent.sent?.ephemeralIds?.[0] as number;
+      const data = telegram.keyboards.get(ephemeralId)?.inline_keyboard[0]?.[0]?.callback_data;
+      await telegram.press({
+        id: "cb-private",
+        from: { id: OWNER, first_name: "Owner" },
+        message: { message_id: 0, ephemeral_message_id: ephemeralId, chat: { id: GROUP } },
+        data: data as string,
+      });
+      const methods = telegram.apiCalls.map((call) => call.method);
+      expect(methods).toContain("sendMessage");
+      expect(telegram.apiCalls.find((call) => call.method === "sendMessage")?.params).toEqual({
+        chat_id: GROUP,
+        text: "Thanks, noted privately.",
+        ephemeral_message_parameters: { callback_query_id: "cb-private" },
+      });
+      expect(
+        telegram.apiCalls.find((call) => call.method === "editEphemeralMessageReplyMarkup")?.params,
+      ).toEqual({
+        chat_id: GROUP,
+        receiver_user_id: OWNER,
+        ephemeral_message_id: ephemeralId,
+        reply_markup: { inline_keyboard: [] },
+      });
+      expect(telegram.answered.at(-1)?.id).toBe("cb-private");
+    });
+
+    it("refuses edits that change nothing or mix fields", async () => {
+      await attachedSession("a");
+      await expect(
+        request({ type: "edit", sessionId: "a", chatId: OWNER, messageId: 1 } as never),
+      ).rejects.toThrow(/nothing to change/);
+      await expect(
+        request({
+          type: "edit",
+          sessionId: "a",
+          chatId: OWNER,
+          messageId: 1,
+          text: "a",
+          caption: "b",
+        }),
+      ).rejects.toThrow(/text or a caption/);
     });
   });
 
