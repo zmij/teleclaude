@@ -2135,12 +2135,28 @@ export class MessageStore {
   }
 
   /**
-   * Whether the session may send to a chat: the owner's private chat, or a chat
+   * Whether the session may send to a chat: the owner's private chat, a chat
    * where an allowed user has addressed the bot (a message was forwarded), which
-   * includes the private chats of users granted DM access once they write.
+   * includes the private chats of users granted DM access once they write, or a
+   * group the bot is currently a member or administrator of. Telegram's own
+   * rules (someone added the bot, the group's permissions) gate groups; who may
+   * instruct the bot is decided separately, by access.
    */
   canReplyTo(chatId: number, ownerId: number): boolean {
-    return chatId === ownerId || this.#forwardedInChat.get(chatId) !== undefined;
+    return (
+      chatId === ownerId ||
+      this.#forwardedInChat.get(chatId) !== undefined ||
+      this.isGroupMember(chatId)
+    );
+  }
+
+  /** Whether the bot is, as last recorded, a member or administrator of a group. */
+  isGroupMember(chatId: number): boolean {
+    if (chatId >= 0) {
+      return false;
+    }
+    const status = this.admin.membership(chatId)?.status;
+    return status === "member" || status === "administrator" || status === "creator";
   }
 
   /** Grants a user access in a scope, keeping any other scope they have. */

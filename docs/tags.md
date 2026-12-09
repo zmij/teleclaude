@@ -101,8 +101,11 @@ It did not address the bot; it came because the bot watches #bug: ...
   order); the others are listed.
 - Late messages (kept by Telegram while the bot was offline) are only stored, as always.
 
-The session can answer in the chat only where sessions may send: your private chat and chats where
-someone with access has addressed the bot. The same holds for reading the chat's history.
+The session can answer in the chat wherever sessions may send: your private chat, private chats
+where someone with access wrote to the bot, and any group the bot is a member of. Telegram's own
+rules gate groups (someone had to add the bot, and the group's permissions apply); teleclaude adds
+no layer of its own. The same holds for reading the chat's history. Who may _instruct_ the bot is a
+separate question: only people with access, whatever the chat.
 
 ## Retention
 

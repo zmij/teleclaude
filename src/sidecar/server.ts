@@ -784,7 +784,7 @@ export class SidecarServer {
                 connection,
                 id,
                 "chat-not-allowed",
-                "polls go only to the owner and to chats where an allowed user addressed the bot",
+                "polls go only to the owner and to chats where an allowed user addressed the bot, and groups the bot is in",
               );
               return;
             }
@@ -825,7 +825,7 @@ export class SidecarServer {
             connection,
             id,
             "chat-not-allowed",
-            "history covers only the owner's chat and chats where an allowed user addressed the bot",
+            "history covers only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
           );
           return;
         }
@@ -882,7 +882,7 @@ export class SidecarServer {
             connection,
             id,
             "chat-not-allowed",
-            "keep covers only the owner's chat and chats where an allowed user addressed the bot",
+            "keep covers only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
           );
           return;
         }
@@ -921,7 +921,7 @@ export class SidecarServer {
             connection,
             id,
             "chat-not-allowed",
-            "pins cover only the owner's chat and chats where an allowed user addressed the bot",
+            "pins cover only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
           );
           return;
         }
@@ -973,7 +973,7 @@ export class SidecarServer {
             connection,
             id,
             "chat-not-allowed",
-            "topics cover only the owner's chat and chats where an allowed user addressed the bot",
+            "topics cover only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
           );
           return;
         }
@@ -1054,7 +1054,7 @@ export class SidecarServer {
             connection,
             id,
             "chat-not-allowed",
-            "only the owner's chat and chats where an allowed user addressed the bot",
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
           );
           return;
         }
@@ -1083,7 +1083,7 @@ export class SidecarServer {
             connection,
             id,
             "chat-not-allowed",
-            "only the owner's chat and chats where an allowed user addressed the bot",
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
           );
           return;
         }
@@ -1185,7 +1185,7 @@ export class SidecarServer {
             connection,
             id,
             "chat-not-allowed",
-            "only the owner's chat and chats where an allowed user addressed the bot",
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
           );
           return;
         }
@@ -1204,7 +1204,7 @@ export class SidecarServer {
             connection,
             id,
             "chat-not-allowed",
-            "sessions may send only to the owner and to chats where an allowed user addressed the bot",
+            "sessions may send only to the owner and to chats where an allowed user addressed the bot, and groups the bot is in",
           );
           return;
         }
@@ -1275,7 +1275,7 @@ export class SidecarServer {
             connection,
             id,
             "chat-not-allowed",
-            "only the owner's chat and chats where an allowed user addressed the bot",
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
           );
           return;
         }
@@ -1308,7 +1308,7 @@ export class SidecarServer {
             connection,
             id,
             "chat-not-allowed",
-            "only the owner's chat and chats where an allowed user addressed the bot",
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
           );
           return;
         }
