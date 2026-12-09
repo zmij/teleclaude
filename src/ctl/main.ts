@@ -11,7 +11,8 @@
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--notify-reactions] [--to-user <id> [--reply-to-ephemeral <id>]]
 //       [--buttons <JSON rows> [--once]] [--format plain|markdown|html]
-//       [--link-preview false|true|<JSON {url,above,large}>] [--pin] [--silent]  < text
+//       [--link-preview false|true|<JSON {url,above,large}>] [--pin] [--silent]
+//       [--via <helper, e.g. "triage for #question">]  < text
 //   node ctl.mjs edit --session <id> [--bot <name>] [--chat <id>]
 //       < {"messageId":42 | "ephemeralId":7, "text"|"caption":"…", "format":"markdown",
 //          "buttons":[[…]] | "removeButtons":true, "linkPreview":false}   (the bot's own messages only)
@@ -158,6 +159,7 @@ const options = {
   "link-preview": { type: "string" },
   pin: { type: "boolean" },
   ephemeral: { type: "string" },
+  via: { type: "string" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -581,6 +583,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...buttonOptions(),
         ...formatOptions(),
         ...(values.silent === true && { silent: true }),
+        ...(values.via !== undefined && { via: values.via }),
       };
     }
     case "edit": {

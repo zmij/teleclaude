@@ -5474,7 +5474,7 @@ async function routeTagged($: EngineInterface, message: IncomingMessage): Promis
     toMainSession($, message, `triage for #${tag.name} found it routine but drafted no answer`);
     return;
   }
-  const args = ["send", `--chat=${message.chat.id}`];
+  const args = ["send", `--chat=${message.chat.id}`, `--via=triage for #${tag.name}`];
   if (message.chat.threadId !== undefined) {
     args.push(`--thread=${message.chat.threadId}`);
   }
@@ -6104,7 +6104,7 @@ async function routeMessage($: EngineInterface, message: IncomingMessage): Promi
     toMainSession($, message, "triage found it routine but drafted no answer");
     return;
   }
-  const args = ["send", `--chat=${message.chat.id}`];
+  const args = ["send", `--chat=${message.chat.id}`, "--via=triage"];
   if (message.chat.threadId !== undefined) {
     args.push(`--thread=${message.chat.threadId}`);
   }

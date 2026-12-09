@@ -1214,6 +1214,7 @@ export class SidecarServer {
           const extras = {
             ...buttonsOf(request),
             ...(request.silent === true && { silent: true }),
+            ...(request.via !== undefined && { via: request.via }),
           };
           if (messenger.sendStyled !== undefined) {
             sent = await messenger.sendStyled(

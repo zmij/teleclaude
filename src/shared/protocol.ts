@@ -663,6 +663,11 @@ export interface OwnMessageOutcome {
 export interface DeliveryOption {
   /** Without a notification sound (Telegram's disable_notification). */
   silent?: boolean;
+  /**
+   * Send only: which of the session's helpers wrote it (e.g. `triage for #question`), so
+   * history and the audit trail name it beside the session.
+   */
+  via?: string;
 }
 
 export interface ButtonsOption {
@@ -1514,6 +1519,7 @@ export function parseRequest(value: unknown): Request {
         ...buttonsOption(record),
         ...formattingOption(record),
         ...deliveryOption(record),
+        ...viaOption(record),
       };
     }
     case "edit": {
@@ -1756,6 +1762,25 @@ function deliveryOption(record: Record<string, unknown>): DeliveryOption {
     throw new ProtocolError("silent must be true or false");
   }
   return record.silent === true ? { silent: true } : {};
+}
+
+/** The longest `via` label a send may carry. */
+const VIA_MAX = 80;
+
+function viaOption(record: Record<string, unknown>): Pick<DeliveryOption, "via"> {
+  const via = record.via;
+  if (via === undefined) {
+    return {};
+  }
+  if (
+    typeof via !== "string" ||
+    via.trim() === "" ||
+    via.length > VIA_MAX ||
+    [...via].some((char) => char < " " || char === "\u007f")
+  ) {
+    throw new ProtocolError(`via must be a one-line label of up to ${VIA_MAX} characters`);
+  }
+  return { via };
 }
 
 function formattingOption(record: Record<string, unknown>): FormattingOption {

@@ -461,8 +461,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       : summary;
   };
 
-  /** Who sends on behalf of the attached session, for the audit trail. */
-  const sessionBy = (): string => `session ${server.attachedLabel ?? "(unknown)"}`;
+  /**
+   * Who sends on behalf of the attached session, for the audit trail and
+   * history: the session, after the helper that wrote it (`via`), if any.
+   */
+  const sessionBy = (via?: string): string => {
+    const session = `session ${server.attachedLabel ?? "(unknown)"}`;
+    return via === undefined ? session : `${via}, ${session}`;
+  };
 
   /**
    * Runs a send with buttons under its message, when there are any: stores
@@ -2088,12 +2094,19 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           return sendText(chatId, text, threadId, "sidecar", extras);
         }
         // A session's answer ends "typing…" and marks the instructions answered.
-        const messageIds = await sendText(chatId, text, threadId, sessionBy(), extras);
+        const messageIds = await sendText(chatId, text, threadId, sessionBy(extras?.via), extras);
         await answered(chatId);
         return messageIds;
       },
       sendStyled: async (chatId, text, threadId, extras, target) => {
-        const sent = await sendStyled(chatId, text, threadId, sessionBy(), extras, target);
+        const sent = await sendStyled(
+          chatId,
+          text,
+          threadId,
+          sessionBy(extras.via),
+          extras,
+          target,
+        );
         // A session's answer ends "typing…" and marks the instructions answered.
         await answered(chatId);
         return sent;
@@ -2104,7 +2117,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           text,
           threadId,
           target,
-          from === "sidecar" ? "sidecar" : sessionBy(),
+          from === "sidecar" ? "sidecar" : sessionBy(extras?.via),
           extras,
         );
         if (from === "session") {
