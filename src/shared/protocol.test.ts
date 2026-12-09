@@ -727,6 +727,19 @@ describe("keep and pins requests", () => {
         kept: 1,
       }),
     ).toThrow(ProtocolError);
+    const count = (tag: unknown) =>
+      parseRequest({
+        id: 1,
+        type: "history-count",
+        sessionId: "s",
+        range: { kind: "last", count: 5 },
+        tag,
+      });
+    expect(count("#Bug")).toMatchObject({ tag: "bug" });
+    expect(count("bug_2")).toMatchObject({ tag: "bug_2" });
+    for (const tag of ["", "#", "bad-tag", 5]) {
+      expect(() => count(tag)).toThrow(/tag must be a hashtag/);
+    }
   });
 
   it("checks the pins actions and what they need", () => {

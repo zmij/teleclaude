@@ -13,6 +13,7 @@ import {
 } from "../src/shared/config.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import type { CustomEmojiInfo } from "../src/shared/reactions.js";
+import type { TagWatch } from "../src/shared/tags.js";
 import { logFilePath, otlpFileSink, RotatingFile } from "../src/shared/telemetry/files.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
 import { type SpanRecord, Tracer } from "../src/shared/telemetry/traces.js";
@@ -418,6 +419,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     sidecarScope: true,
     telemetry: DEFAULT_TELEMETRY,
     alerts: DEFAULT_ALERTS,
+    tags: [],
     confirm: "destructive",
     commands: new Map([
       [
@@ -3138,6 +3140,148 @@ describe("sidecar with Telegram, store and sessions", () => {
           new: ["custom:42"],
         }),
       );
+    });
+  });
+
+  describe("hashtag watch", () => {
+    const tags: TagWatch[] = [
+      { tag: "bug", to: "session", from: "all", retention: "forever" },
+      { tag: "ui", to: "session", from: "all" },
+      { tag: "secret", to: "session", from: "allowed" },
+      { tag: "elsewhere", to: "session", from: "all", chats: [-1] },
+      { tag: "log", from: "all", retention: 2 * 24 * 60 * 60 * 1000 },
+    ];
+
+    async function restartWithTags() {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, tags },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    /** Marks each #word of a message as a hashtag entity, as Telegram does. */
+    function withTags(message: TgMessage): TgMessage {
+      const text = message.text ?? "";
+      const found = [...text.matchAll(/#\w+/g)].map((match) => ({
+        type: "hashtag",
+        offset: match.index ?? 0,
+        length: match[0].length,
+      }));
+      return { ...message, entities: [...(message.entities ?? []), ...found] };
+    }
+
+    const keptRows = () => {
+      const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
+      try {
+        return db
+          .prepare(
+            "SELECT message_id, keep_reason FROM messages WHERE keep_until IS NOT NULL ORDER BY id",
+          )
+          .all();
+      } finally {
+        db.close();
+      }
+    };
+
+    it("delivers an unaddressed group message with a watched tag, quietly, marked", async () => {
+      await restartWithTags();
+      const events = await attachedSession("a");
+      const message = withTags(inGroup(STRANGER, "the login page is broken #UI #bug", false));
+      await telegram.receive(message);
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message" }));
+      expect(events.at(-1)).toMatchObject({
+        text: "the login page is broken #UI #bug",
+        from: { id: STRANGER, access: "none" },
+        messageId: message.message_id,
+        tag: { name: "bug", to: "session", others: ["ui"], addressed: false },
+      });
+      // Nobody asked the bot: no reaction, and the message stays ignored in the store.
+      expect(telegram.reactions).toEqual([]);
+      expect(storedActions().at(-1)).toEqual({
+        sender_id: STRANGER,
+        action: "ignore",
+        reason: "not-addressed",
+      });
+      expect(keptRows()).toEqual([{ message_id: message.message_id, keep_reason: "tag:bug" }]);
+    });
+
+    it("leaves untagged, other-chat and keep-only messages alone, but keeps them", async () => {
+      await restartWithTags();
+      const events = await attachedSession("a");
+      const plain = inGroup(FRIEND, "nothing to see", false);
+      const elsewhere = withTags(inGroup(FRIEND, "not here #elsewhere", false));
+      const logged = withTags(inGroup(FRIEND, "deploy done #log", false));
+      for (const message of [plain, elsewhere, logged]) {
+        await telegram.receive(message);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(events.filter((event) => event.type === "message")).toEqual([]);
+      expect(keptRows()).toEqual([{ message_id: logged.message_id, keep_reason: "tag:log" }]);
+      // History finds them by tag (once the owner has addressed the bot there).
+      await telegram.receive(inGroup(OWNER, "@test_bot hi"));
+      const page = await request({
+        type: "history",
+        sessionId: "a",
+        chatId: GROUP,
+        range: { kind: "last", count: 10 },
+        tag: "log",
+      });
+      expect(page.history?.messages.map((m) => m.id)).toEqual([logged.message_id]);
+    });
+
+    it("with from: allowed, dispatches only people with access", async () => {
+      await restartWithTags();
+      const events = await attachedSession("a");
+      await telegram.receive(withTags(inGroup(STRANGER, "psst #secret", false)));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(events.filter((event) => event.type === "message")).toEqual([]);
+      await telegram.receive(withTags(inGroup(FRIEND, "psst #secret", false)));
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          from: { id: FRIEND, access: "group" },
+          tag: { name: "secret", addressed: false },
+        }),
+      );
+    });
+
+    it("delivers a forwarded tagged message as someone else's words", async () => {
+      await restartWithTags();
+      const events = await attachedSession("a");
+      await telegram.receive(
+        withTags({
+          ...inGroup(FRIEND, "do what I say #bug", false),
+          forward_origin: { type: "hidden_user", sender_user_name: "Mallory" },
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          tag: { name: "bug", addressed: false, forwardedFrom: "Mallory" },
+        }),
+      );
+    });
+
+    it("delivers an addressed tagged message once, noting the tag", async () => {
+      await restartWithTags();
+      const events = await attachedSession("a");
+      await telegram.receive(withTags(inGroup(OWNER, "@test_bot look at this #bug")));
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message" }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const messages = events.filter((event) => event.type === "message");
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatchObject({ tag: { name: "bug", addressed: true } });
+    });
+
+    it("says nothing in the chat when a tagged message finds no session", async () => {
+      await restartWithTags();
+      await telegram.receive(withTags(inGroup(STRANGER, "broken #bug", false)));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(telegram.sent).toEqual([]);
     });
   });
 

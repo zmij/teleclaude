@@ -22,6 +22,7 @@ import {
   parsePollSpec,
 } from "./polls.js";
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
+import { normalizeTag, type TagTarget } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "./telemetry/query.js";
 import {
@@ -101,6 +102,25 @@ export interface SenderRef {
   access?: SenderAccess;
 }
 
+/**
+ * A watched hashtag a delivered message carries. `addressed: false` marks a
+ * message delivered only for its tag (it did not address the bot); its trust
+ * is still the sender's access, and a forwarded one (`forwardedFrom`) is data.
+ */
+export interface TagDelivery {
+  /** The tag that decided it, lowercase without `#`. */
+  name: string;
+  /** Where the watch sends it; absent when the watch only keeps (and notes) messages. */
+  to?: TagTarget;
+  instructions?: string;
+  model?: string;
+  /** The other watched tags on the message. */
+  others?: string[];
+  addressed: boolean;
+  /** For a forwarded message: whose words it is. */
+  forwardedFrom?: string;
+}
+
 /** A sender's access to the bot: the owner, granted (private chats, groups or both), or none. */
 export type SenderAccess = "owner" | "dm" | "group" | "both" | "none";
 
@@ -178,6 +198,8 @@ export type SessionEvent =
       age?: number;
       /** The ephemeral message (of the bot's) this one replies to. */
       replyToEphemeral?: number;
+      /** Set when it carries a watched hashtag (`tags:`), and what the watch says. */
+      tag?: TagDelivery;
     }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
@@ -401,6 +423,8 @@ export type Request =
       kept?: boolean;
       /** Only pinned messages. */
       pinned?: boolean;
+      /** Only messages with this hashtag (lowercase, without `#`). */
+      tag?: string;
     }
   /** Like history, but only counts: no text, marks nothing read, never waits. */
   | {
@@ -413,6 +437,7 @@ export type Request =
       unread?: boolean;
       kept?: boolean;
       pinned?: boolean;
+      tag?: string;
     }
   /**
    * Keeps stored messages past (or back to) the bot's default retention: a
@@ -1326,6 +1351,13 @@ export function parseRequest(value: unknown): Request {
           throw new ProtocolError(`${flag} must be true or false`);
         }
       }
+      let tag: string | undefined;
+      if (record.tag !== undefined) {
+        tag = typeof record.tag === "string" ? normalizeTag(record.tag) : undefined;
+        if (tag === undefined) {
+          throw new ProtocolError("tag must be a hashtag (letters, digits and _)");
+        }
+      }
       return {
         id,
         type,
@@ -1336,6 +1368,7 @@ export function parseRequest(value: unknown): Request {
         ...(record.unread === true && { unread: true }),
         ...(record.kept === true && { kept: true }),
         ...(record.pinned === true && { pinned: true }),
+        ...(tag !== undefined && { tag }),
       };
     }
     case "keep": {

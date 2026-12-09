@@ -31,7 +31,7 @@
 //   node ctl.mjs history|history-count --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--after-instruction | --ids 1,2,3 | --last N | --since-id ID | --from-id A --to-id B |
 //        --since 2h|ISO [--until …]] [--unread]
-//       [--kept] [--pinned]
+//       [--kept] [--pinned] [--tag=<hashtag>]
 //   node ctl.mjs keep --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
 //       (--ids 1,2,3 | --last N | --since-id ID | --from-id A --to-id B | --since 2h|ISO [--until …] |
 //        --ephemeral <id>) --for=30d|forever|default
@@ -129,6 +129,7 @@ const { values, positionals } = parseArgs({
     unread: { type: "boolean" },
     kept: { type: "boolean" },
     pinned: { type: "boolean" },
+    tag: { type: "string" },
     for: { type: "string" },
     action: { type: "string" },
     before: { type: "string" },
@@ -307,6 +308,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.unread === true && { unread: true }),
         ...(values.kept === true && { kept: true }),
         ...(values.pinned === true && { pinned: true }),
+        ...(values.tag !== undefined && { tag: values.tag }),
       };
     }
     case "keep": {

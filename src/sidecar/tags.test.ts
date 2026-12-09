@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import { hashtagsInText, normalizeTag, type TagWatch, tagsColumn } from "../shared/tags.js";
+import type { TgEntity, TgMessage } from "./routing.js";
+import { hashtagsOf, matchTags, tagDelivery, tagRetention } from "./tags.js";
+
+const GROUP = -100;
+
+/** A group message with a hashtag entity for each #word in it. */
+function tagged(text: string, field: "text" | "caption" = "text"): TgMessage {
+  const entities: TgEntity[] = [...text.matchAll(/#[\w@]+/g)].map((match) => ({
+    type: "hashtag",
+    offset: match.index ?? 0,
+    length: match[0].length,
+  }));
+  return {
+    message_id: 1,
+    date: 1_700_000_000,
+    chat: { id: GROUP, type: "supergroup", title: "Team" },
+    from: { id: 5, first_name: "Ann" },
+    ...(field === "text" ? { text, entities } : { caption: text, caption_entities: entities }),
+  };
+}
+
+const watch = (tag: string, more: Partial<TagWatch> = {}): TagWatch => ({
+  tag,
+  from: "all",
+  to: "session",
+  ...more,
+});
+
+describe("hashtagsOf", () => {
+  it("reads hashtag entities of the text, lowercase, each once", () => {
+    expect(hashtagsOf(tagged("New #Bug in #ui, still #bug"))).toEqual(["bug", "ui"]);
+  });
+
+  it("reads captions, and takes #tag@channel as #tag", () => {
+    expect(hashtagsOf(tagged("photo #Release@news", "caption"))).toEqual(["release"]);
+  });
+
+  it("ignores # text that Telegram did not mark as a hashtag", () => {
+    expect(hashtagsOf({ ...tagged("plain"), text: "issue #bug", entities: [] })).toEqual([]);
+  });
+
+  it("counts UTF-16 offsets, as Telegram does", () => {
+    expect(hashtagsOf(tagged("😀 #ok"))).toEqual(["ok"]);
+  });
+});
+
+describe("hashtagsInText (stored messages)", () => {
+  it("finds the hashtags in plain text, not anchors or digits alone", () => {
+    expect(hashtagsInText("#Bug and a#b, &#39; #123 #v2 #ошибка")).toEqual(["bug", "v2", "ошибка"]);
+    expect(tagsColumn(["bug", "ui"])).toBe(" bug ui ");
+    expect(tagsColumn([])).toBeNull();
+  });
+
+  it("normalizes tags from config and requests", () => {
+    expect(normalizeTag("#Bug")).toBe("bug");
+    expect(normalizeTag("bad-tag")).toBeUndefined();
+    expect(normalizeTag("#")).toBeUndefined();
+  });
+});
+
+describe("matchTags", () => {
+  it("dispatches by the first watched tag in config order", () => {
+    const match = matchTags(["ui", "bug"], [watch("bug"), watch("ui")], GROUP, true);
+    expect(match.dispatch?.tag).toBe("bug");
+    expect(match.others).toEqual(["ui"]);
+  });
+
+  it("lets the highest priority win over config order", () => {
+    const match = matchTags(
+      ["bug", "urgent"],
+      [watch("bug"), watch("urgent", { priority: 5 })],
+      GROUP,
+      true,
+    );
+    expect(match.dispatch?.tag).toBe("urgent");
+    expect(match.others).toEqual(["bug"]);
+  });
+
+  it("skips watches scoped to other chats", () => {
+    expect(matchTags(["bug"], [watch("bug", { chats: [-200] })], GROUP, true).matched).toEqual([]);
+    expect(matchTags(["bug"], [watch("bug", { chats: [GROUP] })], GROUP, true).dispatch?.tag).toBe(
+      "bug",
+    );
+  });
+
+  it("with from: allowed, matches people without access but does not dispatch them", () => {
+    const match = matchTags(["bug"], [watch("bug", { from: "allowed" })], GROUP, false);
+    expect(match.matched.map((w) => w.tag)).toEqual(["bug"]);
+    expect(match.dispatch).toBeUndefined();
+    expect(matchTags(["bug"], [watch("bug")], GROUP, false).dispatch?.tag).toBe("bug");
+  });
+
+  it("dispatches by the first watch with a target; keep-only watches only keep", () => {
+    const keepOnly: TagWatch = { tag: "log", from: "all", retention: "forever" };
+    const match = matchTags(["log", "bug"], [keepOnly, watch("bug")], GROUP, true);
+    expect(match.dispatch?.tag).toBe("bug");
+    expect(matchTags(["log"], [keepOnly], GROUP, true).dispatch).toBeUndefined();
+  });
+
+  it("tells the session the deciding tag and the others", () => {
+    const match = matchTags(["ui", "bug"], [watch("bug"), watch("ui")], GROUP, true);
+    expect(tagDelivery(match, false, "Bob")).toEqual({
+      name: "bug",
+      to: "session",
+      others: ["ui"],
+      addressed: false,
+      forwardedFrom: "Bob",
+    });
+    expect(tagDelivery(matchTags([], [watch("bug")], GROUP, true), true)).toBeUndefined();
+  });
+});
+
+describe("tagRetention", () => {
+  it("takes the longest retention of the matched tags, forever above all", () => {
+    expect(tagRetention([watch("a")])).toBeUndefined();
+    expect(tagRetention([watch("a", { retention: 5 }), watch("b", { retention: 9 })])).toEqual({
+      span: 9,
+      tag: "b",
+    });
+    expect(
+      tagRetention([watch("a", { retention: "forever" }), watch("b", { retention: 9 })]),
+    ).toEqual({ span: "forever", tag: "a" });
+  });
+});

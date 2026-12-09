@@ -232,6 +232,44 @@ ${text}`).bots.get("a");
     expect(() => bot("    alerts:\n      cooldown: soon")).toThrow(/alerts\.cooldown/);
   });
 
+  it("watches the hashtags under tags, in config order, case-insensitively", () => {
+    expect(bot("")?.tags).toEqual([]);
+    const tags = bot(`    tags:
+      Bug:
+        to: session
+        from: allowed
+        chats: [-100123, -100123]
+        retention: 3m
+        priority: 2
+      "#Release":
+        retention: forever
+      idea: {}`)?.tags;
+    expect(tags).toEqual([
+      {
+        tag: "bug",
+        to: "session",
+        from: "allowed",
+        chats: [-100123],
+        retention: 90 * 24 * 60 * 60 * 1000,
+        priority: 2,
+      },
+      { tag: "release", from: "all", retention: "forever" },
+      { tag: "idea", from: "all" },
+    ]);
+    expect(() => bot("    tags:\n      bug:\n        to: inbox")).toThrow(/tags\.bug\.to must be/);
+    expect(() => bot("    tags:\n      bug:\n        to: agent")).toThrow(/not supported yet/);
+    expect(() => bot("    tags:\n      bug:\n        instructions: fix it")).toThrow(
+      /applies only to/,
+    );
+    expect(() => bot("    tags:\n      bug:\n        from: owner")).toThrow(/from must be/);
+    expect(() => bot("    tags:\n      bug:\n        chats: []")).toThrow(/chats must be/);
+    expect(() => bot("    tags:\n      bug:\n        retention: soon")).toThrow(/retention/);
+    expect(() => bot("    tags:\n      bug:\n        priority: 1.5")).toThrow(/whole number/);
+    expect(() => bot("    tags:\n      bug:\n        where: here")).toThrow(/unknown key "where"/);
+    expect(() => bot("    tags:\n      bad-tag: {}")).toThrow(/letters, digits and _/);
+    expect(() => bot("    tags:\n      bug: {}\n      BUG: {}")).toThrow(/configured twice/);
+  });
+
   it("relays permission prompts only when permission-relay is on, waiting 10 minutes by default", () => {
     expect(bot("")?.permissionRelay).toBe(false);
     expect(bot("")?.permissionRelayTimeoutMs).toBe(10 * 60 * 1000);

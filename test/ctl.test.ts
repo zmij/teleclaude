@@ -189,6 +189,10 @@ describe("ctl command line", () => {
     expect(
       run(["history-count", "--session=s", "--after-instruction", "--unread"]).out,
     ).toMatchObject({ ok: false, error: "not-running" });
+    expect(run(["history", "--session=s", "--last=5", "--tag=bug"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
     expect(run(["history", "--session=s", "--after-instruction", "--last=2"]).out).toMatchObject({
       ok: false,
       message:

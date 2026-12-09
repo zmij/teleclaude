@@ -22,6 +22,7 @@ import type {
   SenderAccess,
   SendOutcome,
   StatusResult,
+  TagDelivery,
   TranscribeRequest,
   TranscribeResult,
 } from "../shared/protocol.js";
@@ -31,6 +32,7 @@ import {
   type PollingStopReason,
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
+import type { TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { queryLogs } from "../shared/telemetry/query.js";
@@ -53,7 +55,9 @@ import { PermissionRelay } from "./permission-relay.js";
 import { PollManager } from "./polls.js";
 import {
   BOT_COMMANDS,
+  type IgnoreReason,
   isEphemeral,
+  originName,
   REFUSAL,
   type Route,
   route,
@@ -61,8 +65,14 @@ import {
   type TgMessage,
   type TgUser,
 } from "./routing.js";
-import { type HistoryLookup, NO_SESSION_REPLY, SidecarServer } from "./server.js";
+import {
+  type HistoryLookup,
+  type IncomingMessage,
+  NO_SESSION_REPLY,
+  SidecarServer,
+} from "./server.js";
 import { KEEP_FOREVER, type MessageStore } from "./store.js";
+import { hashtagsOf, matchTags, type TagMatch, tagDelivery, tagRetention } from "./tags.js";
 import {
   type CallbackPress,
   EPHEMERAL_REPLY_WINDOW_MS,
@@ -198,6 +208,16 @@ export const CUSTOM_EMOJI_WAIT_MS = 3000;
 /** The error a session gets when Telegram refuses a custom emoji reaction. */
 export const CUSTOM_REACTION_REFUSED =
   "Telegram refused this custom emoji here: it must already be on the message or be allowed in the chat";
+
+/**
+ * Unaddressed group messages a watched tag may still deliver: not addressed
+ * to the bot, addressed by someone without access, or forwarded (as data).
+ */
+const TAG_DISPATCH_REASONS: ReadonlySet<IgnoreReason> = new Set<IgnoreReason>([
+  "not-addressed",
+  "not-allowed",
+  "forwarded",
+]);
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms).unref());
@@ -1308,65 +1328,18 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     await sendText(message.chat.id, setupReply(bot.name, from.id), undefined, "sidecar");
   };
 
-  const handle = async (message: TgMessage): Promise<void> => {
-    if (bot.setupMode) {
-      return handleSetup(message);
-    }
-    if (
-      message.forward_origin !== undefined &&
-      message.chat.type === "private" &&
-      message.from?.id === bot.ownerId
-    ) {
-      recentForward = { message, at: Date.now() };
-    }
-    const decision = route(message, identity, store.access(bot.ownerId), commands());
-    // A message older than stale-after is a backlog Telegram kept while the
-    // bot was offline: stored, but not acted on as if it were new.
-    const lateBy = Date.now() - message.date * 1000;
-    const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
-    const recorded: Route = stale && decision.action === "forward" ? { action: "stale" } : decision;
-    store.record(message, recorded);
-    telemetry.routed(recorded.action);
-    if (message.pinned_message !== undefined) {
-      onPinned(message);
-    }
-    if (
-      stale &&
-      (decision.action === "forward" ||
-        decision.action === "command" ||
-        decision.action === "respond" ||
-        decision.action === "refuse")
-    ) {
-      holdStale(message, decision);
-      telemetry.backlogHeld(1);
-      return;
-    }
-    if (decision.action === "ignore" && message.chat.type !== "private") {
-      // Entity types only, never text: enough to see why a mention was not recognised.
-      const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
-      events.debug("message.ignored", `ignored a ${message.chat.type} message`, {
-        chat_id: message.chat.id,
-        chat_type: message.chat.type,
-        reason: decision.reason,
-        entities,
-      });
-    }
-    if (decision.action === "command" || decision.action === "respond") {
-      await answerBySidecar(message, decision);
-      return;
-    }
-    if (decision.action === "collect") {
-      // Not delivered: the reaction tells the sender it is kept for the next instruction.
-      await setReaction(message.chat.id, message.message_id, COLLECTED_REACTION, true);
-      return;
-    }
-    if (decision.action === "refuse") {
-      await answerBySidecar(message, decision);
-      return;
-    }
+  /**
+   * What the session is told about a message: who sent it (with their access
+   * now), where, what it replies to, unread forwards and its media.
+   */
+  const incoming = async (
+    message: TgMessage,
+    text: string,
+    extra: { command?: IncomingMessage["command"]; tag?: TagDelivery | undefined },
+  ): Promise<IncomingMessage> => {
     const { chat, from } = message;
-    if (decision.action !== "forward" || chat.type === "channel") {
-      return;
+    if (chat.type === "channel") {
+      throw new Error("channel posts are never delivered");
     }
     const name = senderName(from);
     const threadId = threadOf(message);
@@ -1391,8 +1364,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ? received
         : await autoTranscribe(chat.id, message.message_id, threadId, received);
     const topic = store.topicName(chat.id, threadId);
-    const delivered = await server.deliverMessage({
-      text: decision.text,
+    const lateBy = Date.now() - message.date * 1000;
+    return {
+      text,
       chat: {
         id: chat.id,
         type: chat.type,
@@ -1406,7 +1380,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ...(from?.username !== undefined && { username: from.username }),
         ...(from !== undefined && { access: accessOf(from.id) }),
       },
-      ...(decision.command !== undefined && { command: decision.command }),
+      ...(extra.command !== undefined && { command: extra.command }),
       ...(unread > 0 && { unread }),
       ...(replyTo !== undefined && { replyTo }),
       ...(replyToOption !== undefined && { replyToOption }),
@@ -1418,7 +1392,147 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         media: ephemeral === undefined ? describeDelivered(media) : toDescription(media),
       }),
       ...(lateBy > LATE_DELIVERY_MS && { age: Math.round(lateBy / 1000) }),
+      ...(extra.tag !== undefined && { tag: extra.tag }),
+    };
+  };
+
+  /** The hashtags the bot watches: the config's (a session's own come later). */
+  const tagWatches = (): readonly TagWatch[] => bot.tags;
+
+  /** Whether a user has access to the bot in this kind of chat (the owner everywhere). */
+  const allowedIn = (chatType: string, userId: number): boolean => {
+    const access = store.access(bot.ownerId);
+    return (
+      userId === bot.ownerId ||
+      (chatType === "private" ? access.dmUsers : access.groupUsers).has(userId)
+    );
+  };
+
+  /**
+   * Keeps a message with watched tags as long as the longest of their
+   * retentions, and counts and logs it (tag and target only, never text).
+   */
+  const keepTagged = (row: number, message: TgMessage, tagged: TagMatch): void => {
+    if (tagged.matched.length === 0) {
+      return;
+    }
+    const lead = tagged.dispatch ?? tagged.matched[0];
+    const target = tagged.dispatch?.to ?? "none";
+    if (lead !== undefined) {
+      telemetry.tagged(lead.tag, target);
+    }
+    const retention = tagRetention(tagged.matched);
+    if (retention !== undefined) {
+      store.keepRow(
+        row,
+        retention.span === "forever" ? KEEP_FOREVER : Date.now() + retention.span,
+        `tag:${retention.tag}`,
+      );
+    }
+    events.info("tag.matched", "a message carries a watched hashtag", {
+      chat_id: message.chat.id,
+      message_id: message.message_id,
+      tags: tagged.matched.map((watch) => watch.tag),
+      target,
+      ...(retention !== undefined && { kept_by: retention.tag }),
     });
+  };
+
+  const handle = async (message: TgMessage): Promise<void> => {
+    if (bot.setupMode) {
+      return handleSetup(message);
+    }
+    if (
+      message.forward_origin !== undefined &&
+      message.chat.type === "private" &&
+      message.from?.id === bot.ownerId
+    ) {
+      recentForward = { message, at: Date.now() };
+    }
+    const decision = route(message, identity, store.access(bot.ownerId), commands());
+    // A message older than stale-after is a backlog Telegram kept while the
+    // bot was offline: stored, but not acted on as if it were new.
+    const lateBy = Date.now() - message.date * 1000;
+    const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
+    const recorded: Route = stale && decision.action === "forward" ? { action: "stale" } : decision;
+    const tags = hashtagsOf(message);
+    const row = store.record(message, recorded, undefined, tags);
+    telemetry.routed(recorded.action);
+    const tagged = matchTags(
+      tags,
+      tagWatches(),
+      message.chat.id,
+      message.from !== undefined && allowedIn(message.chat.type, message.from.id),
+    );
+    keepTagged(row, message, tagged);
+    if (message.pinned_message !== undefined) {
+      onPinned(message);
+    }
+    if (
+      stale &&
+      (decision.action === "forward" ||
+        decision.action === "command" ||
+        decision.action === "respond" ||
+        decision.action === "refuse")
+    ) {
+      holdStale(message, decision);
+      telemetry.backlogHeld(1);
+      return;
+    }
+    if (decision.action === "ignore" && message.chat.type !== "private") {
+      // Entity types only, never text: enough to see why a mention was not recognised.
+      const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
+      events.debug("message.ignored", `ignored a ${message.chat.type} message`, {
+        chat_id: message.chat.id,
+        chat_type: message.chat.type,
+        reason: decision.reason,
+        entities,
+      });
+    }
+    if (
+      decision.action === "ignore" &&
+      TAG_DISPATCH_REASONS.has(decision.reason) &&
+      message.chat.type !== "private" &&
+      message.chat.type !== "channel" &&
+      !stale &&
+      tagged.dispatch !== undefined
+    ) {
+      // Not addressed to the bot, but it carries a watched tag: delivered for
+      // the tag only, quietly (no reaction, no "typing…", no notice when no
+      // session is attached).
+      const forwardedFrom =
+        message.forward_origin !== undefined ? originName(message.forward_origin) : undefined;
+      await server.deliverMessage(
+        await incoming(message, message.text ?? message.caption ?? "", {
+          tag: tagDelivery(tagged, false, forwardedFrom),
+        }),
+      );
+      return;
+    }
+    if (decision.action === "command" || decision.action === "respond") {
+      await answerBySidecar(message, decision);
+      return;
+    }
+    if (decision.action === "collect") {
+      // Not delivered: the reaction tells the sender it is kept for the next instruction.
+      await setReaction(message.chat.id, message.message_id, COLLECTED_REACTION, true);
+      return;
+    }
+    if (decision.action === "refuse") {
+      await answerBySidecar(message, decision);
+      return;
+    }
+    const { chat } = message;
+    if (decision.action !== "forward" || chat.type === "channel") {
+      return;
+    }
+    const delivery = await incoming(message, decision.text, {
+      ...(decision.command !== undefined && { command: decision.command }),
+      ...(tagged.matched.length > 0 && { tag: tagDelivery(tagged, true) }),
+    });
+    const threadId = delivery.chat.threadId;
+    const ephemeral = delivery.ephemeral?.id;
+    const delivered = await server.deliverMessage(delivery);
     if (delivered && ephemeral === undefined) {
       typing.start(chat.id, threadId);
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);

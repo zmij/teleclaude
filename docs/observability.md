@@ -84,6 +84,7 @@ reasons, never chat or user ids, names or content. Outcomes of Bot API calls are
 | `teleclaude.update.lag`                | histogram | s    |                    | From a message being sent to the sidecar receiving it                  |
 | `teleclaude.messages.routed`           | counter   |      | `action`           | What routing did (`forward`, `ignore`, `refuse`, `stale`, ...)         |
 | `teleclaude.backlog.held`              | counter   |      |                    | Late messages kept but not delivered                                   |
+| `teleclaude.tags.matched`              | counter   |      | `tag`, `target`    | Messages with a watched hashtag ([Hashtag watch](tags.md#telemetry))   |
 | `teleclaude.messages.sent`             | counter   |      | `by`               | Messages the bot sent (`session` or `sidecar`)                         |
 | `teleclaude.session.events`            | counter   |      | `type`             | Events pushed to sessions                                              |
 | `teleclaude.session.events.unattached` | counter   |      | `type`             | Events for the attached session while none was                         |

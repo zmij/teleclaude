@@ -98,7 +98,7 @@ describe("SessionStore", () => {
     store.sessions.attached("s1", "a", undefined, 1000);
     expect(store.sessions.latest()).toMatchObject({ sessionId: "s1" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 18 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 19 });
     check.close();
   });
 

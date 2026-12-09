@@ -17,6 +17,7 @@ import type {
   UserContact,
 } from "../shared/protocol.js";
 import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
+import { hashtagsInText, tagsColumn } from "../shared/tags.js";
 import { ADMIN_SCHEMA, AdminStore } from "./admin-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
@@ -50,7 +51,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 18;
+const SCHEMA_VERSION = 19;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -256,6 +257,37 @@ const SCHEMA = `
 /** Unread: a forwarded (collected) message that no history request has returned yet. */
 const UNREAD = "action = 'collect' AND read_at IS NULL";
 
+/**
+ * 18 → 19: the hashtags of each message (` a b `, lowercase, without `#`), for
+ * the history tag filter. Older messages get theirs from their stored text
+ * (Telegram's entities were not kept), which finds the same tags but for rare
+ * edge cases.
+ */
+function upgradeTags(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+  if (columns.some((column) => column.name === "tags")) {
+    return;
+  }
+  db.exec("ALTER TABLE messages ADD COLUMN tags TEXT");
+  const rows = db
+    .prepare("SELECT id, text FROM messages WHERE text LIKE '%#%' AND action <> 'sent'")
+    .all() as { id: number; text: string }[];
+  const update = db.prepare("UPDATE messages SET tags = ? WHERE id = ?");
+  db.exec("BEGIN");
+  try {
+    for (const row of rows) {
+      const tags = tagsColumn(hashtagsInText(row.text));
+      if (tags !== null) {
+        update.run(tags, row.id);
+      }
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 function scopeOf(chatId: number, threadId?: number): { scope: string; params: number[] } {
   return threadId === undefined
     ? { scope: "chat_id = ?", params: [chatId] }
@@ -272,12 +304,14 @@ export interface HistoryQuery {
   kept?: boolean | undefined;
   /** Only pinned messages. */
   pinned?: boolean | undefined;
+  /** Only messages with this hashtag (lowercase, without `#`). */
+  tag?: string | undefined;
   /** The most messages to return. */
   limit: number;
 }
 
 /** Which messages keep changes: a history query, optionally narrowed to one ephemeral message. */
-export type KeepQuery = Omit<HistoryQuery, "limit" | "kept" | "pinned"> & {
+export type KeepQuery = Omit<HistoryQuery, "limit" | "kept" | "pinned" | "tag"> & {
   /** An ephemeral message (message id 0) by its ephemeral id. */
   ephemeralId?: number | undefined;
 };
@@ -467,8 +501,8 @@ export class MessageStore {
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
                             thread_id, forward_from, reply_to, reply_to_option,
-                            ephemeral_id, receiver_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ephemeral_id, receiver_id, tags)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.#insertMedia = db.prepare(
       `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
@@ -607,12 +641,21 @@ export class MessageStore {
     }
     upgradeWidgets(db); // 16 → 17: widget types, interactive, owners
     db.exec(SESSIONS_SCHEMA); // 17 → 18: attached sessions and how each attachment ended
+    upgradeTags(db); // 18 → 19: the hashtags of each message
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
 
-  /** Records a received message and what was done with it; returns its row id. */
-  record(message: TgMessage, route: Route, receivedAt = Date.now()): number {
+  /**
+   * Records a received message and what was done with it, with its hashtags
+   * (lowercase, without `#`); returns its row id.
+   */
+  record(
+    message: TgMessage,
+    route: Route,
+    receivedAt = Date.now(),
+    tags: readonly string[] = [],
+  ): number {
     const { chat, from } = message;
     const result = this.#insert.run(
       receivedAt,
@@ -636,6 +679,7 @@ export class MessageStore {
       message.reply_to_message !== undefined ? (message.reply_to_poll_option_id ?? null) : null,
       isEphemeral(message) ? (message.ephemeral_message_id ?? null) : null,
       isEphemeral(message) ? (message.receiver_user?.id ?? null) : null,
+      tagsColumn(tags),
     );
     const row = Number(result.lastInsertRowid);
     this.#noteTopic(message, receivedAt);
@@ -1621,8 +1665,12 @@ export class MessageStore {
     return describeReaction(text, (id) => this.customEmoji([id]).get(id));
   }
 
-  #historyWhere(query: Omit<HistoryQuery, "limit">): { where: string; params: number[] } {
-    const { scope, params } = scopeOf(query.chatId, query.threadId);
+  #historyWhere(query: Omit<HistoryQuery, "limit">): {
+    where: string;
+    params: (number | string)[];
+  } {
+    const { scope, params: scopeParams } = scopeOf(query.chatId, query.threadId);
+    const params: (number | string)[] = [...scopeParams];
     const where = [scope];
     const range = query.range;
     const delivered = (count: number) =>
@@ -1630,7 +1678,7 @@ export class MessageStore {
         .prepare(
           `SELECT id FROM messages WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT ?`,
         )
-        .all(...params, count) as { id: number }[];
+        .all(...scopeParams, count) as { id: number }[];
     switch (range.kind) {
       case "since-instruction": {
         const latest = delivered(2);
@@ -1678,6 +1726,11 @@ export class MessageStore {
     }
     if (query.pinned === true) {
       where.push("pinned_at IS NOT NULL");
+    }
+    if (query.tag !== undefined) {
+      // Stored as " a b ": instr finds one whole tag, with no LIKE wildcards to escape.
+      where.push("instr(tags, ?) > 0");
+      params.push(` ${query.tag} `);
     }
     return { where: where.join(" AND "), params };
   }
@@ -1918,6 +1971,24 @@ export class MessageStore {
            WHERE ${target} AND (keep_until IS NULL OR keep_until < ?)`,
         )
         .run(keepUntil, reason, ...params, limit, keepUntil).changes,
+    );
+  }
+
+  /**
+   * Keeps one stored message (by row id) until `keepUntil` for `reason` (such
+   * as `tag:bug`), unless it is already kept as long: like a reaction, a tag
+   * only lengthens retention. Returns whether it changed.
+   */
+  keepRow(row: number, keepUntil: number, reason: string): boolean {
+    return (
+      Number(
+        this.#db
+          .prepare(
+            `UPDATE messages SET keep_until = ?, keep_reason = ?
+             WHERE id = ? AND (keep_until IS NULL OR keep_until < ?)`,
+          )
+          .run(keepUntil, reason, row, keepUntil).changes,
+      ) > 0
     );
   }
 
