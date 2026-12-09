@@ -10,7 +10,7 @@ import {
   withoutBot,
   withWidgetHandler,
 } from "./attachments";
-import { olderBuildHint, shortAge } from "./status-format";
+import { type DoctorCheckView, formatDoctor, olderBuildHint, shortAge } from "./status-format";
 
 /**
  * The teleclaude mod: the Claude Code side of the Telegram bridge.
@@ -371,6 +371,8 @@ interface CtlResult {
     connections?: number;
     sessions?: number;
   };
+  /** doctor: the worst check, and every check with how to fix it. */
+  doctor?: { status: "pass" | "warn" | "fail"; checks: DoctorCheckView[] };
   /** health: the worst check, and every check. */
   health?: {
     status: "ok" | "degraded" | "down";
@@ -569,7 +571,7 @@ const DEFAULT_PROJECT_FILE = ".claude/teleclaude.md";
 const MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
 const USAGE =
-  "Usage: /teleclaude connect|disconnect|status|resume|restart|info|logs [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall [bot], /teleclaude bots, or /teleclaude help";
+  "Usage: /teleclaude connect|disconnect|status|resume|restart|info|logs|doctor [bot],/teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall [bot], /teleclaude bots, or /teleclaude help";
 
 const HELP = [
   "teleclaude: talk to this Claude Code session from Telegram.",
@@ -583,6 +585,7 @@ const HELP = [
   "  /teleclaude undelegate [bot]    take the messages back",
   "  /teleclaude info [bot]          the bot's settings, retention and the groups it knows",
   "  /teleclaude logs [bot]          the sidecar log of the last hour, and its latest warnings",
+  "  /teleclaude doctor [bot]        check the setup (config, Node, build, folders, sidecars, Telegram) with fixes",
   "  /teleclaude group <id|title> [bot]   the bot's role and rights in a group",
   "  /teleclaude transcription status|install|uninstall [bot]   the voice transcription setup",
   "  /teleclaude bots                the configured bots and the default",
@@ -622,9 +625,9 @@ async function registerCommand($: EngineInterface): Promise<void> {
   await $.command.register({
     name: COMMAND,
     description:
-      "Telegram bridge: connect, disconnect, status, resume, restart, info, logs [bot]; group <id|title>; transcription status|install|uninstall; bots; help",
+      "Telegram bridge: connect, disconnect, status, resume, restart, info, logs, doctor [bot]; group <id|title>; transcription status|install|uninstall; bots; help",
     argumentHint:
-      "[connect|disconnect|status|resume|restart|info|logs|group|transcription|bots|help] [bot]",
+      "[connect|disconnect|status|resume|restart|info|logs|doctor|group|transcription|bots|help] [bot]",
   });
 }
 
@@ -873,6 +876,7 @@ const CONNECT_TOOL_NAME = "mcp__teleclaude__connect";
 const DISCONNECT_TOOL_NAME = "mcp__teleclaude__disconnect";
 const RESTART_TOOL_NAME = "mcp__teleclaude__restart";
 const STATUS_TOOL_NAME = "mcp__teleclaude__status";
+const DOCTOR_TOOL_NAME = "mcp__teleclaude__doctor";
 const ESCALATE_TOOL_NAME = "mcp__teleclaude__escalate";
 const POLL_TOOL_NAME = "mcp__teleclaude__poll";
 const POLL_CLOSE_TOOL_NAME = "mcp__teleclaude__poll_close";
@@ -2165,6 +2169,24 @@ export const register: Register = (on, options) => {
         isDeferred: false,
       });
       await $.tool.register({
+        name: "doctor",
+        description:
+          "Read-only: check teleclaude's setup (the same as /teleclaude doctor): the config file and " +
+          "its permissions, Node, the build, folders, the plugin's last start, each bot's sidecar " +
+          "(health, build, Telegram's getMe) and transcription, with a fix for each problem. " +
+          "Starts no sidecar. Use it when something about the Telegram bot doesn't work.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            bot: {
+              type: "string",
+              description: "Only this bot; default: every configured bot.",
+            },
+          },
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
         name: "escalate",
         description:
           "Delegate agent only: pass the Telegram message you are handling to the developer's main " +
@@ -2219,6 +2241,10 @@ export const register: Register = (on, options) => {
     }
     if (verb === "bots") {
       return { text: await describeBots($) };
+    }
+    if (verb === "doctor") {
+      // Every bot unless one is named; never starts a sidecar.
+      return { text: await runDoctor($, named) };
     }
     if (verb === "delegate" || verb === "undelegate") {
       const rest = e.args.trim().split(/\s+/).slice(1);
@@ -2336,6 +2362,15 @@ export const register: Register = (on, options) => {
   on("tool.run", { tool: STATUS_TOOL_NAME }, ($, e) =>
     connectionTool($, STATUS_TOOL_NAME, e),
   ).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: status failed" }));
+  on("tool.run", { tool: DOCTOR_TOOL_NAME }, async ($, e) => {
+    if (startupProblem !== undefined) {
+      return { deny: `teleclaude could not start in this session: ${startupProblem}` };
+    }
+    const input = e as unknown as { bot?: unknown };
+    const bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
+    const text = await runDoctor($, bot);
+    return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: doctor failed" }));
 
   on("tool.run", { tool: TOOL_NAME }, async ($, e) => {
     const input = e as unknown as {
@@ -4977,6 +5012,12 @@ function formatArgs(format: unknown, linkPreview: unknown): string[] {
 
 function failure(result: CtlResult): string {
   return `teleclaude: ${result.message ?? result.error ?? "request failed"}`;
+}
+
+/** /teleclaude doctor and the doctor tool: the setup checks, for every bot or the one named. */
+async function runDoctor($: EngineInterface, bot: string | undefined): Promise<string> {
+  const result = await ctl($, ["doctor"], bot);
+  return result.ok && result.doctor !== undefined ? formatDoctor(result.doctor) : failure(result);
 }
 
 /** Installs the managed transcription environment through ctl, reporting each step as a toast. */

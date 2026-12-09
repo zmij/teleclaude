@@ -210,3 +210,10 @@ without loading the whole log into its context:
   session owns, for big extracts; the session reads it piecewise and deletes it.
 
 `/teleclaude logs` shows the last hour's summary and the latest warnings and errors.
+
+## Checking the setup
+
+`/teleclaude doctor` (the `doctor` tool, `ctl doctor` for scripts) checks the config, Node, the
+build, the folders, the plugin's last start and each bot's sidecar, build, `getMe` and
+transcription, with a fix for each problem. See
+[Troubleshooting](troubleshooting.md#the-doctor).

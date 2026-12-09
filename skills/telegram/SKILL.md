@@ -252,3 +252,6 @@ the file in parts, then delete it.
 - "Polling stopped": another program polls the same bot. `/teleclaude resume` takes it back once
   the other program has stopped.
 - `/teleclaude status` shows the bot, polling, the attached session and transcription.
+- When something about the bot doesn't work (it doesn't connect, messages don't arrive, a tool
+  fails oddly), run the read-only `doctor` tool first: it checks the config, Node, the build, the
+  folders, each sidecar and Telegram, and says how to fix each problem.

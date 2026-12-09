@@ -27,3 +27,38 @@ export function shortAge(ms: number): string {
   const hours = Math.round(minutes / 60);
   return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
 }
+
+/** One `ctl doctor` check, as the plugin reads it. */
+export interface DoctorCheckView {
+  name: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+  hint?: string;
+  bot?: string;
+}
+
+const DOCTOR_MARK = { pass: "✓", warn: "!", fail: "✗" } as const;
+
+/** /teleclaude doctor: the verdict, then one line per check, with how to fix the ones that aren't fine. */
+export function formatDoctor(report: {
+  status: "pass" | "warn" | "fail";
+  checks: DoctorCheckView[];
+}): string {
+  const counts = { pass: 0, warn: 0, fail: 0 };
+  for (const check of report.checks) {
+    counts[check.status]++;
+  }
+  const verdict =
+    report.status === "pass"
+      ? "everything checks out"
+      : `${counts.fail} failed, ${counts.warn} to look at`;
+  const lines = [`teleclaude doctor: ${verdict} (${report.checks.length} checks)`];
+  for (const check of report.checks) {
+    const what = check.bot === undefined ? check.name : `${check.name} (${check.bot})`;
+    lines.push(`${DOCTOR_MARK[check.status]} ${what}: ${check.detail}`);
+    if (check.hint !== undefined && check.status !== "pass") {
+      lines.push(`    → ${check.hint}`);
+    }
+  }
+  return lines.join("\n");
+}
