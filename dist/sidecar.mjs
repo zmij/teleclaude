@@ -22490,6 +22490,31 @@ function describeReaction(text2, lookup) {
   return `${info2.emoji ?? "?"} (custom${info2.setName !== void 0 ? `, ${info2.setName}` : ""})`;
 }
 
+// src/shared/tags.ts
+var TAG_TARGETS = ["session", "triage", "agent"];
+var TAG_FROM = ["allowed", "all"];
+var TAG = /^[\p{L}\p{N}_]{1,64}$/u;
+function normalizeTag(value) {
+  const tag = (value.startsWith("#") ? value.slice(1) : value).toLowerCase();
+  return TAG.test(tag) ? tag : void 0;
+}
+function hashtagsInText(text2) {
+  const tags = /* @__PURE__ */ new Set();
+  for (const match of text2.matchAll(/(?:^|[^\p{L}\p{N}_&#])#([\p{L}\p{N}_]{1,64})/gu)) {
+    const tag = match[1]?.toLowerCase();
+    if (tag !== void 0 && !/^\d+$/.test(tag)) {
+      tags.add(tag);
+    }
+  }
+  return [...tags];
+}
+function tagsColumn(tags) {
+  return tags.length === 0 ? null : ` ${tags.join(" ")} `;
+}
+function byPriority(watches) {
+  return watches.map((watch, index) => ({ watch, index })).sort((a, b) => (b.watch.priority ?? 0) - (a.watch.priority ?? 0) || a.index - b.index).map(({ watch }) => watch);
+}
+
 // src/shared/widgets.ts
 import { deflateSync } from "node:zlib";
 var WIDGET_LIMITS = {
@@ -23104,11 +23129,13 @@ function parseConfig(text2, source = "config") {
           "permission-relay",
           "permission-relay-timeout",
           "sidecar",
-          "alerts"
+          "alerts",
+          "tags"
         ],
         where
       );
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
+      const tags = parseTags(bot.tags, `${where}.tags`);
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
@@ -23166,7 +23193,8 @@ function parseConfig(text2, source = "config") {
         permissionRelayTimeoutMs,
         // A bot's own sidecar section overrides the top-level one.
         sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
-        alerts
+        alerts,
+        tags
       });
     }
   }
@@ -23322,6 +23350,77 @@ function parseShortDuration(value, where) {
     throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
   }
   return amount * unit;
+}
+var TAG_KEYS = ["to", "instructions", "model", "from", "chats", "retention", "priority"];
+function parseTags(value, where) {
+  if (value === void 0 || value === null) {
+    return [];
+  }
+  const map = expectMap(value, where);
+  const watches = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const [name, entry] of Object.entries(map)) {
+    const tag = normalizeTag(name);
+    const at = `${where}.${name}`;
+    if (tag === void 0) {
+      throw new ConfigError(`${at}: a tag may contain only letters, digits and _ (at most 64)`);
+    }
+    if (seen.has(tag)) {
+      throw new ConfigError(`${at}: #${tag} is configured twice (tags are case-insensitive)`);
+    }
+    seen.add(tag);
+    watches.push(parseTagWatch(tag, entry ?? {}, at));
+  }
+  return watches;
+}
+function parseTagWatch(tag, value, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, TAG_KEYS, where);
+  const watch = { tag, from: "all" };
+  if (map.to !== void 0) {
+    if (typeof map.to !== "string" || !TAG_TARGETS.includes(map.to)) {
+      throw new ConfigError(`${where}.to must be one of ${TAG_TARGETS.join(", ")}`);
+    }
+    if (map.to !== "session") {
+      throw new ConfigError(`${where}.to: ${map.to} is not supported yet; use session`);
+    }
+    watch.to = map.to;
+  }
+  for (const key of ["instructions", "model"]) {
+    const text2 = map[key];
+    if (text2 === void 0) {
+      continue;
+    }
+    if (typeof text2 !== "string" || text2.trim() === "") {
+      throw new ConfigError(`${where}.${key} must be a non-empty string`);
+    }
+    if (watch.to !== "triage" && watch.to !== "agent") {
+      throw new ConfigError(`${where}.${key} applies only to: to: triage or to: agent`);
+    }
+    watch[key] = text2.trim();
+  }
+  if (map.from !== void 0) {
+    if (typeof map.from !== "string" || !TAG_FROM.includes(map.from)) {
+      throw new ConfigError(`${where}.from must be one of ${TAG_FROM.join(", ")}`);
+    }
+    watch.from = map.from;
+  }
+  if (map.chats !== void 0) {
+    if (!Array.isArray(map.chats) || map.chats.length === 0 || !map.chats.every((chat) => typeof chat === "number" && Number.isSafeInteger(chat))) {
+      throw new ConfigError(`${where}.chats must be a non-empty list of numeric chat ids`);
+    }
+    watch.chats = [...new Set(map.chats)];
+  }
+  if (map.retention !== void 0) {
+    watch.retention = map.retention === "forever" ? "forever" : parseDuration(map.retention, `${where}.retention`);
+  }
+  if (map.priority !== void 0) {
+    if (typeof map.priority !== "number" || !Number.isSafeInteger(map.priority)) {
+      throw new ConfigError(`${where}.priority must be a whole number`);
+    }
+    watch.priority = map.priority;
+  }
+  return watch;
 }
 function parseAlerts(value, where) {
   if (value === void 0 || value === true) {
@@ -25488,6 +25587,13 @@ function parseRequest(value) {
           throw new ProtocolError(`${flag} must be true or false`);
         }
       }
+      let tag;
+      if (record.tag !== void 0) {
+        tag = typeof record.tag === "string" ? normalizeTag(record.tag) : void 0;
+        if (tag === void 0) {
+          throw new ProtocolError("tag must be a hashtag (letters, digits and _)");
+        }
+      }
       return {
         id,
         type,
@@ -25497,7 +25603,8 @@ function parseRequest(value) {
         range: parseHistoryRange(record.range),
         ...record.unread === true && { unread: true },
         ...record.kept === true && { kept: true },
-        ...record.pinned === true && { pinned: true }
+        ...record.pinned === true && { pinned: true },
+        ...tag !== void 0 && { tag }
       };
     }
     case "keep": {
@@ -28399,6 +28506,9 @@ var SidecarServer = class {
     const attached = this.#attachments.attached;
     if (attached === void 0) {
       this.#options.telemetry?.sessionEvent("message", false);
+      if (message.tag !== void 0 && !message.tag.addressed) {
+        return false;
+      }
       const messenger = this.#options.messenger;
       if (message.ephemeral !== void 0 && messenger.sendEphemeral !== void 0) {
         try {
@@ -28812,7 +28922,8 @@ var SidecarServer = class {
           range: request.range,
           ...request.unread === true && { unread: true },
           ...request.kept === true && { kept: true },
-          ...request.pinned === true && { pinned: true }
+          ...request.pinned === true && { pinned: true },
+          ...request.tag !== void 0 && { tag: request.tag }
         };
         try {
           if (request.type === "history-count") {
@@ -29998,7 +30109,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path7.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 18;
+var SCHEMA_VERSION = 19;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -30143,6 +30254,28 @@ var SCHEMA = `
   );
 `;
 var UNREAD = "action = 'collect' AND read_at IS NULL";
+function upgradeTags(db) {
+  const columns = db.prepare("PRAGMA table_info(messages)").all();
+  if (columns.some((column) => column.name === "tags")) {
+    return;
+  }
+  db.exec("ALTER TABLE messages ADD COLUMN tags TEXT");
+  const rows = db.prepare("SELECT id, text FROM messages WHERE text LIKE '%#%' AND action <> 'sent'").all();
+  const update = db.prepare("UPDATE messages SET tags = ? WHERE id = ?");
+  db.exec("BEGIN");
+  try {
+    for (const row of rows) {
+      const tags = tagsColumn(hashtagsInText(row.text));
+      if (tags !== null) {
+        update.run(tags, row.id);
+      }
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
 function scopeOf(chatId, threadId) {
   return threadId === void 0 ? { scope: "chat_id = ?", params: [chatId] } : { scope: "chat_id = ? AND thread_id = ?", params: [chatId, threadId] };
 }
@@ -30229,8 +30362,8 @@ var MessageStore = class _MessageStore {
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
                             thread_id, forward_from, reply_to, reply_to_option,
-                            ephemeral_id, receiver_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ephemeral_id, receiver_id, tags)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.#insertMedia = db.prepare(
       `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
@@ -30344,11 +30477,15 @@ var MessageStore = class _MessageStore {
     }
     upgradeWidgets(db);
     db.exec(SESSIONS_SCHEMA);
+    upgradeTags(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
-  /** Records a received message and what was done with it; returns its row id. */
-  record(message, route2, receivedAt = Date.now()) {
+  /**
+   * Records a received message and what was done with it, with its hashtags
+   * (lowercase, without `#`); returns its row id.
+   */
+  record(message, route2, receivedAt = Date.now(), tags = []) {
     const { chat, from } = message;
     const result = this.#insert.run(
       receivedAt,
@@ -30369,7 +30506,8 @@ var MessageStore = class _MessageStore {
       message.reply_to_message !== void 0 && !isEphemeral(message.reply_to_message) ? message.reply_to_message.message_id : null,
       message.reply_to_message !== void 0 ? message.reply_to_poll_option_id ?? null : null,
       isEphemeral(message) ? message.ephemeral_message_id ?? null : null,
-      isEphemeral(message) ? message.receiver_user?.id ?? null : null
+      isEphemeral(message) ? message.receiver_user?.id ?? null : null,
+      tagsColumn(tags)
     );
     const row = Number(result.lastInsertRowid);
     this.#noteTopic(message, receivedAt);
@@ -31061,12 +31199,13 @@ var MessageStore = class _MessageStore {
     return describeReaction(text2, (id) => this.customEmoji([id]).get(id));
   }
   #historyWhere(query) {
-    const { scope, params } = scopeOf(query.chatId, query.threadId);
+    const { scope, params: scopeParams } = scopeOf(query.chatId, query.threadId);
+    const params = [...scopeParams];
     const where = [scope];
     const range = query.range;
     const delivered = (count) => this.#db.prepare(
       `SELECT id FROM messages WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT ?`
-    ).all(...params, count);
+    ).all(...scopeParams, count);
     switch (range.kind) {
       case "since-instruction": {
         const latest = delivered(2);
@@ -31114,6 +31253,10 @@ var MessageStore = class _MessageStore {
     }
     if (query.pinned === true) {
       where.push("pinned_at IS NOT NULL");
+    }
+    if (query.tag !== void 0) {
+      where.push("instr(tags, ?) > 0");
+      params.push(` ${query.tag} `);
     }
     return { where: where.join(" AND "), params };
   }
@@ -31305,6 +31448,19 @@ var MessageStore = class _MessageStore {
       ).run(keepUntil, reason, ...params, limit, keepUntil).changes
     );
   }
+  /**
+   * Keeps one stored message (by row id) until `keepUntil` for `reason` (such
+   * as `tag:bug`), unless it is already kept as long: like a reaction, a tag
+   * only lengthens retention. Returns whether it changed.
+   */
+  keepRow(row, keepUntil, reason) {
+    return Number(
+      this.#db.prepare(
+        `UPDATE messages SET keep_until = ?, keep_reason = ?
+             WHERE id = ? AND (keep_until IS NULL OR keep_until < ?)`
+      ).run(keepUntil, reason, row, keepUntil).changes
+    ) > 0;
+  }
   /** Whether a message is stored (by its Telegram id in a chat). */
   hasMessage(chatId, messageId) {
     return this.#db.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ? LIMIT 1").get(chatId, messageId) !== void 0;
@@ -31472,6 +31628,69 @@ var MessageStore = class _MessageStore {
     this.#db.close();
   }
 };
+
+// src/sidecar/tags.ts
+function hashtagsOf(message) {
+  const text2 = message.text ?? message.caption ?? "";
+  const entities = message.text !== void 0 ? message.entities : message.caption_entities;
+  const tags = /* @__PURE__ */ new Set();
+  for (const entity of entities ?? []) {
+    if (entity.type !== "hashtag") {
+      continue;
+    }
+    const raw = text2.slice(entity.offset, entity.offset + entity.length).split("@")[0] ?? "";
+    const tag = normalizeTag(raw);
+    if (tag !== void 0) {
+      tags.add(tag);
+    }
+  }
+  return [...tags];
+}
+function matchTags(tags, watches, chatId, allowed) {
+  if (tags.length === 0) {
+    return { matched: [], others: [] };
+  }
+  const matched = byPriority(watches).filter(
+    (watch) => tags.includes(watch.tag) && (watch.chats === void 0 || watch.chats.includes(chatId))
+  );
+  const primary = matched.find((watch) => watch.to !== void 0);
+  const dispatch = primary === void 0 || primary.from === "allowed" && !allowed ? void 0 : primary;
+  const lead = dispatch ?? primary ?? matched[0];
+  return {
+    matched,
+    ...dispatch !== void 0 && { dispatch },
+    others: matched.filter((watch) => watch !== lead).map((watch) => watch.tag)
+  };
+}
+function tagRetention(matched) {
+  let best;
+  for (const watch of matched) {
+    const span = watch.retention;
+    if (span === void 0) {
+      continue;
+    }
+    if (best === void 0 || best.span !== "forever" && (span === "forever" || span > best.span)) {
+      best = { span, tag: watch.tag };
+    }
+  }
+  return best;
+}
+function tagDelivery(match, addressed, forwardedFrom) {
+  const lead = match.dispatch ?? match.matched[0];
+  if (lead === void 0) {
+    return void 0;
+  }
+  const dispatch = match.dispatch;
+  return {
+    name: lead.tag,
+    ...dispatch?.to !== void 0 && { to: dispatch.to },
+    ...dispatch?.instructions !== void 0 && { instructions: dispatch.instructions },
+    ...dispatch?.model !== void 0 && { model: dispatch.model },
+    ...match.others.length > 0 && { others: match.others },
+    addressed,
+    ...forwardedFrom !== void 0 && { forwardedFrom }
+  };
+}
 
 // src/sidecar/telegram.ts
 var import_grammy = __toESM(require_mod2(), 1);
@@ -31747,6 +31966,7 @@ var SidecarTelemetry = class {
   #updateLag;
   #routed;
   #backlogHeld;
+  #tagged;
   #sent;
   #sessionEvents;
   #unattachedEvents;
@@ -31819,6 +32039,11 @@ var SidecarTelemetry = class {
     this.#backlogHeld = r.counter({
       name: "teleclaude.backlog.held",
       description: "Late messages kept but not delivered (offline backlog)",
+      unit: "{message}"
+    });
+    this.#tagged = r.counter({
+      name: "teleclaude.tags.matched",
+      description: "Messages with a watched hashtag, by tag and target (session, triage, agent, or none when only kept or left out by from: allowed)",
       unit: "{message}"
     });
     this.#sent = r.counter({
@@ -32054,6 +32279,10 @@ var SidecarTelemetry = class {
   }
   backlogHeld(count) {
     this.#backlogHeld.add(count);
+  }
+  /** A message with a watched tag; `tag` is one of the watched tags, so labels stay bounded. */
+  tagged(tag, target) {
+    this.#tagged.add(1, { tag, target });
   }
   sent(by, count) {
     if (count > 0) {
@@ -33940,6 +34169,11 @@ var ANSWERED_REACTION = "\u{1F44C}";
 var FORWARD_BURST = { quietMs: 700, maxMs: 5e3 };
 var CUSTOM_EMOJI_WAIT_MS = 3e3;
 var CUSTOM_REACTION_REFUSED = "Telegram refused this custom emoji here: it must already be on the message or be allowed in the chat";
+var TAG_DISPATCH_REASONS = /* @__PURE__ */ new Set([
+  "not-addressed",
+  "not-allowed",
+  "forwarded"
+]);
 var ADMIN_STATUS_TTL_MS = 6e4;
 var EPHEMERAL_REPLY_MARGIN_MS = 2e3;
 var STALE_SETTLE_MS = 2e3;
@@ -34708,6 +34942,81 @@ async function startSidecar(deps) {
     setupAnswered.set(from.id, now());
     await sendText(message.chat.id, setupReply(bot.name, from.id), void 0, "sidecar");
   };
+  const incoming = async (message, text2, extra) => {
+    const { chat, from } = message;
+    if (chat.type === "channel") {
+      throw new Error("channel posts are never delivered");
+    }
+    const name = senderName(from);
+    const threadId = threadOf(message);
+    const unread = store.unreadCount(chat.id, threadId);
+    const ephemeral = isEphemeral(message) ? message.ephemeral_message_id : void 0;
+    const target = message.reply_to_message;
+    const replyToEphemeral = target !== void 0 && isEphemeral(target) ? target.ephemeral_message_id : void 0;
+    const replyTo = target !== void 0 && replyToEphemeral === void 0 ? target.message_id : void 0;
+    const replyToOption = replyTo !== void 0 && message.reply_to_poll_option_id !== void 0 ? store.optionReply(chat.id, replyTo, message.reply_to_poll_option_id) : void 0;
+    const received = mediaOf(message);
+    const media = received === void 0 || ephemeral !== void 0 ? received : await autoTranscribe(chat.id, message.message_id, threadId, received);
+    const topic = store.topicName(chat.id, threadId);
+    const lateBy = Date.now() - message.date * 1e3;
+    return {
+      text: text2,
+      chat: {
+        id: chat.id,
+        type: chat.type,
+        ...chat.title !== void 0 && { title: chat.title },
+        ...threadId !== void 0 && { threadId },
+        ...topic !== void 0 && { topic }
+      },
+      from: {
+        id: from?.id ?? 0,
+        ...name !== void 0 && { name },
+        ...from?.username !== void 0 && { username: from.username },
+        ...from !== void 0 && { access: accessOf(from.id) }
+      },
+      ...extra.command !== void 0 && { command: extra.command },
+      ...unread > 0 && { unread },
+      ...replyTo !== void 0 && { replyTo },
+      ...replyToOption !== void 0 && { replyToOption },
+      ...replyToEphemeral !== void 0 && { replyToEphemeral },
+      ...ephemeral === void 0 ? { messageId: message.message_id } : { ephemeral: { id: ephemeral } },
+      ...media !== void 0 && {
+        media: ephemeral === void 0 ? describeDelivered(media) : toDescription(media)
+      },
+      ...lateBy > LATE_DELIVERY_MS && { age: Math.round(lateBy / 1e3) },
+      ...extra.tag !== void 0 && { tag: extra.tag }
+    };
+  };
+  const tagWatches = () => bot.tags;
+  const allowedIn = (chatType, userId) => {
+    const access = store.access(bot.ownerId);
+    return userId === bot.ownerId || (chatType === "private" ? access.dmUsers : access.groupUsers).has(userId);
+  };
+  const keepTagged = (row, message, tagged) => {
+    if (tagged.matched.length === 0) {
+      return;
+    }
+    const lead = tagged.dispatch ?? tagged.matched[0];
+    const target = tagged.dispatch?.to ?? "none";
+    if (lead !== void 0) {
+      telemetry.tagged(lead.tag, target);
+    }
+    const retention = tagRetention(tagged.matched);
+    if (retention !== void 0) {
+      store.keepRow(
+        row,
+        retention.span === "forever" ? KEEP_FOREVER : Date.now() + retention.span,
+        `tag:${retention.tag}`
+      );
+    }
+    events.info("tag.matched", "a message carries a watched hashtag", {
+      chat_id: message.chat.id,
+      message_id: message.message_id,
+      tags: tagged.matched.map((watch) => watch.tag),
+      target,
+      ...retention !== void 0 && { kept_by: retention.tag }
+    });
+  };
   const handle = async (message) => {
     if (bot.setupMode) {
       return handleSetup(message);
@@ -34719,8 +35028,16 @@ async function startSidecar(deps) {
     const lateBy = Date.now() - message.date * 1e3;
     const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
     const recorded = stale && decision.action === "forward" ? { action: "stale" } : decision;
-    store.record(message, recorded);
+    const tags = hashtagsOf(message);
+    const row = store.record(message, recorded, void 0, tags);
     telemetry.routed(recorded.action);
+    const tagged = matchTags(
+      tags,
+      tagWatches(),
+      message.chat.id,
+      message.from !== void 0 && allowedIn(message.chat.type, message.from.id)
+    );
+    keepTagged(row, message, tagged);
     if (message.pinned_message !== void 0) {
       onPinned(message);
     }
@@ -34738,6 +35055,15 @@ async function startSidecar(deps) {
         entities
       });
     }
+    if (decision.action === "ignore" && TAG_DISPATCH_REASONS.has(decision.reason) && message.chat.type !== "private" && message.chat.type !== "channel" && !stale && tagged.dispatch !== void 0) {
+      const forwardedFrom = message.forward_origin !== void 0 ? originName(message.forward_origin) : void 0;
+      await server.deliverMessage(
+        await incoming(message, message.text ?? message.caption ?? "", {
+          tag: tagDelivery(tagged, false, forwardedFrom)
+        })
+      );
+      return;
+    }
     if (decision.action === "command" || decision.action === "respond") {
       await answerBySidecar(message, decision);
       return;
@@ -34750,47 +35076,17 @@ async function startSidecar(deps) {
       await answerBySidecar(message, decision);
       return;
     }
-    const { chat, from } = message;
+    const { chat } = message;
     if (decision.action !== "forward" || chat.type === "channel") {
       return;
     }
-    const name = senderName(from);
-    const threadId = threadOf(message);
-    const unread = store.unreadCount(chat.id, threadId);
-    const ephemeral = isEphemeral(message) ? message.ephemeral_message_id : void 0;
-    const target = message.reply_to_message;
-    const replyToEphemeral = target !== void 0 && isEphemeral(target) ? target.ephemeral_message_id : void 0;
-    const replyTo = target !== void 0 && replyToEphemeral === void 0 ? target.message_id : void 0;
-    const replyToOption = replyTo !== void 0 && message.reply_to_poll_option_id !== void 0 ? store.optionReply(chat.id, replyTo, message.reply_to_poll_option_id) : void 0;
-    const received = mediaOf(message);
-    const media = received === void 0 || ephemeral !== void 0 ? received : await autoTranscribe(chat.id, message.message_id, threadId, received);
-    const topic = store.topicName(chat.id, threadId);
-    const delivered = await server.deliverMessage({
-      text: decision.text,
-      chat: {
-        id: chat.id,
-        type: chat.type,
-        ...chat.title !== void 0 && { title: chat.title },
-        ...threadId !== void 0 && { threadId },
-        ...topic !== void 0 && { topic }
-      },
-      from: {
-        id: from?.id ?? 0,
-        ...name !== void 0 && { name },
-        ...from?.username !== void 0 && { username: from.username },
-        ...from !== void 0 && { access: accessOf(from.id) }
-      },
+    const delivery = await incoming(message, decision.text, {
       ...decision.command !== void 0 && { command: decision.command },
-      ...unread > 0 && { unread },
-      ...replyTo !== void 0 && { replyTo },
-      ...replyToOption !== void 0 && { replyToOption },
-      ...replyToEphemeral !== void 0 && { replyToEphemeral },
-      ...ephemeral === void 0 ? { messageId: message.message_id } : { ephemeral: { id: ephemeral } },
-      ...media !== void 0 && {
-        media: ephemeral === void 0 ? describeDelivered(media) : toDescription(media)
-      },
-      ...lateBy > LATE_DELIVERY_MS && { age: Math.round(lateBy / 1e3) }
+      ...tagged.matched.length > 0 && { tag: tagDelivery(tagged, true) }
     });
+    const threadId = delivery.chat.threadId;
+    const ephemeral = delivery.ephemeral?.id;
+    const delivered = await server.deliverMessage(delivery);
     if (delivered && ephemeral === void 0) {
       typing.start(chat.id, threadId);
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);

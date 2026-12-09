@@ -11,6 +11,8 @@ session. This guide covers those rules, forwarded messages, history and access.
   kind of message, voice included), from you or from users you have granted group access.
   Everything else is only stored. For the bot to see group messages that do not mention it, turn
   off its privacy mode in BotFather (`/setprivacy` → _Disable_).
+- **Watched hashtags:** a group message with a hashtag the bot watches (`tags:`) reaches the
+  session even when it does not address the bot; see [Hashtag watch](tags.md).
 - **No session attached:** the bot says so in the chat the message came from.
 - **Media** (photos, files, voice and so on) follows the same rules; see [Media](media.md).
 

@@ -7903,6 +7903,15 @@ function isReactionEmoji(emoji) {
 }
 var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
 
+// src/shared/tags.ts
+var TAG_TARGETS = ["session", "triage", "agent"];
+var TAG_FROM = ["allowed", "all"];
+var TAG = /^[\p{L}\p{N}_]{1,64}$/u;
+function normalizeTag(value) {
+  const tag = (value.startsWith("#") ? value.slice(1) : value).toLowerCase();
+  return TAG.test(tag) ? tag : void 0;
+}
+
 // src/shared/widgets.ts
 var WIDGET_LIMITS = {
   /** HTML of the widget, in bytes of UTF-8. */
@@ -8483,11 +8492,13 @@ function parseConfig(text2, source = "config") {
           "permission-relay",
           "permission-relay-timeout",
           "sidecar",
-          "alerts"
+          "alerts",
+          "tags"
         ],
         where
       );
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
+      const tags = parseTags(bot.tags, `${where}.tags`);
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
@@ -8545,7 +8556,8 @@ function parseConfig(text2, source = "config") {
         permissionRelayTimeoutMs,
         // A bot's own sidecar section overrides the top-level one.
         sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
-        alerts
+        alerts,
+        tags
       });
     }
   }
@@ -8736,6 +8748,77 @@ function parseShortDuration(value, where) {
     throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
   }
   return amount * unit;
+}
+var TAG_KEYS = ["to", "instructions", "model", "from", "chats", "retention", "priority"];
+function parseTags(value, where) {
+  if (value === void 0 || value === null) {
+    return [];
+  }
+  const map = expectMap(value, where);
+  const watches = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const [name, entry] of Object.entries(map)) {
+    const tag = normalizeTag(name);
+    const at = `${where}.${name}`;
+    if (tag === void 0) {
+      throw new ConfigError(`${at}: a tag may contain only letters, digits and _ (at most 64)`);
+    }
+    if (seen.has(tag)) {
+      throw new ConfigError(`${at}: #${tag} is configured twice (tags are case-insensitive)`);
+    }
+    seen.add(tag);
+    watches.push(parseTagWatch(tag, entry ?? {}, at));
+  }
+  return watches;
+}
+function parseTagWatch(tag, value, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, TAG_KEYS, where);
+  const watch = { tag, from: "all" };
+  if (map.to !== void 0) {
+    if (typeof map.to !== "string" || !TAG_TARGETS.includes(map.to)) {
+      throw new ConfigError(`${where}.to must be one of ${TAG_TARGETS.join(", ")}`);
+    }
+    if (map.to !== "session") {
+      throw new ConfigError(`${where}.to: ${map.to} is not supported yet; use session`);
+    }
+    watch.to = map.to;
+  }
+  for (const key of ["instructions", "model"]) {
+    const text2 = map[key];
+    if (text2 === void 0) {
+      continue;
+    }
+    if (typeof text2 !== "string" || text2.trim() === "") {
+      throw new ConfigError(`${where}.${key} must be a non-empty string`);
+    }
+    if (watch.to !== "triage" && watch.to !== "agent") {
+      throw new ConfigError(`${where}.${key} applies only to: to: triage or to: agent`);
+    }
+    watch[key] = text2.trim();
+  }
+  if (map.from !== void 0) {
+    if (typeof map.from !== "string" || !TAG_FROM.includes(map.from)) {
+      throw new ConfigError(`${where}.from must be one of ${TAG_FROM.join(", ")}`);
+    }
+    watch.from = map.from;
+  }
+  if (map.chats !== void 0) {
+    if (!Array.isArray(map.chats) || map.chats.length === 0 || !map.chats.every((chat) => typeof chat === "number" && Number.isSafeInteger(chat))) {
+      throw new ConfigError(`${where}.chats must be a non-empty list of numeric chat ids`);
+    }
+    watch.chats = [...new Set(map.chats)];
+  }
+  if (map.retention !== void 0) {
+    watch.retention = map.retention === "forever" ? "forever" : parseDuration(map.retention, `${where}.retention`);
+  }
+  if (map.priority !== void 0) {
+    if (typeof map.priority !== "number" || !Number.isSafeInteger(map.priority)) {
+      throw new ConfigError(`${where}.priority must be a whole number`);
+    }
+    watch.priority = map.priority;
+  }
+  return watch;
 }
 function parseAlerts(value, where) {
   if (value === void 0 || value === true) {
@@ -10689,6 +10772,7 @@ var { values, positionals } = parseArgs({
     unread: { type: "boolean" },
     kept: { type: "boolean" },
     pinned: { type: "boolean" },
+    tag: { type: "string" },
     for: { type: "string" },
     action: { type: "string" },
     before: { type: "string" },
@@ -10853,7 +10937,8 @@ async function request(verb, sessionId) {
         ...threadId !== void 0 && { threadId },
         ...values.unread === true && { unread: true },
         ...values.kept === true && { kept: true },
-        ...values.pinned === true && { pinned: true }
+        ...values.pinned === true && { pinned: true },
+        ...values.tag !== void 0 && { tag: values.tag }
       };
     }
     case "keep": {
