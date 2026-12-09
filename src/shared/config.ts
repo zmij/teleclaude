@@ -162,6 +162,12 @@ export interface TelemetryConfig {
   logMaxBytes: number;
   /** How many rotated files to keep besides the current one. */
   logFiles: number;
+  /** Write OpenTelemetry metrics snapshots (on by default). */
+  metrics: boolean;
+  /** How often a metrics snapshot is written, in milliseconds. */
+  metricsIntervalMs: number;
+  /** Write OpenTelemetry trace spans (off by default). */
+  traces: boolean;
 }
 
 export const DEFAULT_TELEMETRY: TelemetryConfig = {
@@ -169,7 +175,27 @@ export const DEFAULT_TELEMETRY: TelemetryConfig = {
   includeNames: false,
   logMaxBytes: 5 * 1024 * 1024,
   logFiles: 3,
+  metrics: true,
+  metricsIntervalMs: 30_000,
+  traces: false,
 };
+
+/** Intervals such as 30s, 2min or 90 (seconds); 5 seconds to 1 hour. */
+function parseInterval(value: unknown, where: string): number {
+  let seconds: number | undefined;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    seconds = value;
+  } else if (typeof value === "string") {
+    const match = /^\s*(\d+)\s*(s|sec|min)?\s*$/i.exec(value);
+    if (match !== null) {
+      seconds = Number(match[1]) * ((match[2] ?? "s").toLowerCase() === "min" ? 60 : 1);
+    }
+  }
+  if (seconds === undefined || seconds < 5 || seconds > 3600) {
+    throw new ConfigError(`${where} must be an interval from 5s to 60min, such as 30s or 2min`);
+  }
+  return Math.round(seconds * 1000);
+}
 
 const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
 
@@ -193,7 +219,20 @@ function parseSize(value: unknown, where: string): number {
 
 function parseTelemetry(value: unknown, base: TelemetryConfig, where: string): TelemetryConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["dir", "log-level", "include-names", "log-max-size", "log-files"], where);
+  rejectUnknownKeys(
+    map,
+    [
+      "dir",
+      "log-level",
+      "include-names",
+      "log-max-size",
+      "log-files",
+      "metrics",
+      "metrics-interval",
+      "traces",
+    ],
+    where,
+  );
   const out: TelemetryConfig = { ...base };
   if (map.dir !== undefined) {
     if (typeof map.dir !== "string" || map.dir.trim() === "") {
@@ -229,6 +268,17 @@ function parseTelemetry(value: unknown, base: TelemetryConfig, where: string): T
       throw new ConfigError(`${where}.log-files must be a whole number from 0 to 20`);
     }
     out.logFiles = files;
+  }
+  for (const key of ["metrics", "traces"] as const) {
+    if (map[key] !== undefined) {
+      if (typeof map[key] !== "boolean") {
+        throw new ConfigError(`${where}.${key} must be true or false`);
+      }
+      out[key] = map[key];
+    }
+  }
+  if (map["metrics-interval"] !== undefined) {
+    out.metricsIntervalMs = parseInterval(map["metrics-interval"], `${where}.metrics-interval`);
   }
   return out;
 }

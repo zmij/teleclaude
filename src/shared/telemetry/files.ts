@@ -35,6 +35,16 @@ export function logFilePath(dir: string, bot: string): string {
   return path.join(dir, `${bot}.logs.jsonl`);
 }
 
+/** A bot's metrics file (OTLP/JSON metrics snapshots). */
+export function metricsFilePath(dir: string, bot: string): string {
+  return path.join(dir, `${bot}.metrics.jsonl`);
+}
+
+/** A bot's traces file (OTLP/JSON spans). */
+export function tracesFilePath(dir: string, bot: string): string {
+  return path.join(dir, `${bot}.traces.jsonl`);
+}
+
 /** Creates the folder (0700) if needed and refuses one that isn't a directory. */
 export function ensurePrivateDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });

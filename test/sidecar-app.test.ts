@@ -14,6 +14,7 @@ import type { SessionEvent } from "../src/shared/protocol.js";
 import type { CustomEmojiInfo } from "../src/shared/reactions.js";
 import { logFilePath, otlpFileSink, RotatingFile } from "../src/shared/telemetry/files.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
+import { type SpanRecord, Tracer } from "../src/shared/telemetry/traces.js";
 import { type Sidecar, STALE_SETTLE_MS, staleNotice, startSidecar } from "../src/sidecar/app.js";
 import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
 import { NO_SESSION_REPLY } from "../src/sidecar/server.js";
@@ -31,6 +32,7 @@ import type {
   TelegramPort,
   TgWidgetQuery,
 } from "../src/sidecar/telegram.js";
+import { SidecarTelemetry } from "../src/sidecar/telemetry.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "../src/sidecar/tg-poll.js";
 import type { CommandResult } from "../src/sidecar/transcriber.js";
 
@@ -3294,6 +3296,96 @@ describe("sidecar with Telegram, store and sessions", () => {
       ).rejects.toThrow(/can_fly is not one of/);
     });
   });
+  describe("telemetry", () => {
+    let telemetry: SidecarTelemetry;
+    let spans: SpanRecord[];
+
+    async function restartWithTelemetry(traces: boolean) {
+      await sidecar.stop();
+      spans = [];
+      telemetry = new SidecarTelemetry({
+        tracer: new Tracer({ enabled: traces, sink: (span) => spans.push(span) }),
+      });
+      sidecar = await startSidecar({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
+        telemetry,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    const value = (name: string, attributes: Record<string, unknown> = {}) =>
+      telemetry
+        .snapshot()
+        .find((metric) => metric.name === name)
+        ?.points.find((point) =>
+          Object.entries(attributes).every(([key, v]) => point.attributes[key] === v),
+        )?.value;
+
+    it("counts routed messages, events, sends and IPC requests by type and outcome", async () => {
+      await restartWithTelemetry(false);
+      await attachedSession("a");
+      await telegram.receive(dm(OWNER, "hello"));
+      await vi.waitFor(() =>
+        expect(value("teleclaude.messages.routed", { action: "forward" })).toBe(1),
+      );
+      expect(value("teleclaude.session.events", { type: "message" })).toBe(1);
+
+      await request({ type: "send", sessionId: "a", text: "hi back", chatId: OWNER });
+      expect(value("teleclaude.messages.sent", { by: "session" })).toBe(1);
+      expect(value("teleclaude.ipc.requests", { type: "send", outcome: "ok" })).toBe(1);
+      await expect(
+        request({ type: "send", sessionId: "nobody", text: "x", chatId: OWNER }),
+      ).rejects.toThrow();
+      expect(value("teleclaude.ipc.requests", { type: "send", outcome: "not-attached" })).toBe(1);
+
+      // Gauges read the parts at snapshot time.
+      expect(value("teleclaude.ipc.attached")).toBe(1);
+      expect(value("teleclaude.polling.active")).toBe(1);
+      // Through the metrics request too, without a session.
+      const reply = await request({ type: "metrics", sessionId: "ctl" });
+      expect(reply.metrics?.some((metric) => metric.name === "teleclaude.ipc.requests")).toBe(true);
+    });
+
+    it("counts events for an unattached session apart", async () => {
+      await restartWithTelemetry(false);
+      await telegram.receive(dm(OWNER, "anyone?"));
+      await vi.waitFor(() =>
+        expect(value("teleclaude.session.events.unattached", { type: "message" })).toBe(1),
+      );
+    });
+
+    it("writes no spans when traces are off", async () => {
+      await restartWithTelemetry(false);
+      await attachedSession("a");
+      await request({ type: "status", sessionId: "a" });
+      expect(spans).toEqual([]);
+    });
+
+    it("writes a span per IPC request, failed with the error code, never with content", async () => {
+      await restartWithTelemetry(true);
+      await attachedSession("a");
+      await request({ type: "send", sessionId: "a", text: "secret words", chatId: OWNER });
+      await expect(
+        request({ type: "send", sessionId: "nobody", text: "more words", chatId: OWNER }),
+      ).rejects.toThrow();
+      const sends = spans.filter((span) => span.name === "ipc send");
+      expect(sends).toHaveLength(2);
+      expect(sends[0]).toMatchObject({
+        kind: "server",
+        attributes: { "ipc.request.type": "send" },
+      });
+      expect(sends[0]?.error).toBeUndefined();
+      expect(sends[1]?.error).toBe("not-attached");
+      expect(JSON.stringify(spans)).not.toMatch(/secret words|more words/);
+    });
+  });
+
   describe("widgets", () => {
     const LAYOUT =
       "<!doctype html><html><body><div id=x>hi</div><script>TelegramWidget.ready()</script></body></html>";
