@@ -73,7 +73,8 @@ rule.
 ## Limits
 
 - **One session per request.** The bot asks for the session attached to it. A session connected to
-  several bots asks through the bot of the latest Telegram message, else any it is connected to.
+  several bots asks through the first of them with `permission-relay` on, trying the bot of the
+  latest Telegram message first.
 - **Same call, twice at once.** The plugin tells calls apart by tool and input; two identical calls
   waiting at the same moment can be confused (the second answer then goes to the app).
 - **A sidecar restart** forgets open requests: the session's prompt stays in the app, and a press on
