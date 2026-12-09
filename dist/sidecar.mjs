@@ -22570,6 +22570,16 @@ function parseWidgetsConfig(value, where) {
 
 // src/shared/config.ts
 var BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+var ENVIRONMENT_SECTIONS = [
+  ["telegram", "production"],
+  ["telegram-test", "test"]
+];
+function canonicalBotName(environment, name) {
+  return environment === "test" ? `test:${name}` : name;
+}
+function botFileKey(environment, name) {
+  return environment === "test" ? `test.${name}` : name;
+}
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
 var DAY_MS = 24 * 60 * 60 * 1e3;
 var DEFAULT_STALE_AFTER_MS = 10 * 60 * 1e3;
@@ -22794,6 +22804,7 @@ function parseConfig(text2, source = "config") {
     root,
     [
       "telegram",
+      "telegram-test",
       "default-bot",
       "projects",
       "retention",
@@ -22809,56 +22820,71 @@ function parseConfig(text2, source = "config") {
   const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
   const defaultTranscribe = root.transcribe === void 0 ? void 0 : parseTranscribe(root.transcribe, `${source}: transcribe`);
   const defaultRetentionMs = root.retention === void 0 ? DEFAULT_RETENTION_MS : parseDuration(root.retention, `${source}: retention`);
-  const telegram = expectMap(root.telegram, `${source}: telegram`);
+  if (root.telegram === void 0 && root["telegram-test"] === void 0) {
+    throw new ConfigError(`${source}: telegram must configure at least one bot`);
+  }
   const bots = /* @__PURE__ */ new Map();
-  for (const [name, value] of Object.entries(telegram)) {
-    const where = `${source}: telegram.${name}`;
-    if (!BOT_NAME.test(name)) {
-      throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
+  for (const [section, environment] of ENVIRONMENT_SECTIONS) {
+    if (root[section] === void 0) {
+      continue;
     }
-    const bot = expectMap(value, where);
-    rejectUnknownKeys(
-      bot,
-      [
-        "api-key",
-        "owner-id",
-        "retention",
-        "stale-after",
-        "delegate",
-        "commands",
-        "transcribe",
-        "confirm",
-        "widgets",
-        "telemetry"
-      ],
-      where
-    );
-    const token = bot["api-key"];
-    if (typeof token !== "string" || !TOKEN.test(token.trim())) {
-      throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
+    const telegram = expectMap(root[section], `${source}: ${section}`);
+    for (const [name, value] of Object.entries(telegram)) {
+      const where = `${source}: ${section}.${name}`;
+      if (!BOT_NAME.test(name)) {
+        throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
+      }
+      const bot = expectMap(value, where);
+      rejectUnknownKeys(
+        bot,
+        [
+          "api-key",
+          "owner-id",
+          "retention",
+          "stale-after",
+          "delegate",
+          "commands",
+          "transcribe",
+          "confirm",
+          "widgets",
+          "telemetry"
+        ],
+        where
+      );
+      const token = bot["api-key"];
+      if (typeof token !== "string" || !TOKEN.test(token.trim())) {
+        throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
+      }
+      const ownerId = bot["owner-id"] ?? 0;
+      if (bot["owner-id"] !== void 0 && (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0)) {
+        throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
+      }
+      const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
+      const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
+      const commands = parseCommands(bot.commands, `${where}.commands`);
+      const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`);
+      const canonical = canonicalBotName(environment, name);
+      bots.set(canonical, {
+        name: canonical,
+        environment,
+        configName: name,
+        fileKey: botFileKey(environment, name),
+        token: new Secret(token.trim()),
+        ownerId,
+        setupMode: bot["owner-id"] === void 0,
+        retentionMs,
+        staleAfterMs: bot["stale-after"] === void 0 ? defaultStaleAfterMs : parseStaleAfter(bot["stale-after"], `${where}: stale-after`),
+        ...delegate !== void 0 && { delegate },
+        commands,
+        ...transcribe !== void 0 && { transcribe },
+        confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
+        ...bot.widgets !== void 0 && {
+          widgets: parseWidgets(bot.widgets, `${where}.widgets`)
+        },
+        // A bot's own telemetry keys override the top-level ones, key by key.
+        telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`)
+      });
     }
-    const ownerId = bot["owner-id"];
-    if (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0) {
-      throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
-    }
-    const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
-    const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
-    const commands = parseCommands(bot.commands, `${where}.commands`);
-    const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`);
-    bots.set(name, {
-      name,
-      token: new Secret(token.trim()),
-      ownerId,
-      retentionMs,
-      staleAfterMs: bot["stale-after"] === void 0 ? defaultStaleAfterMs : parseStaleAfter(bot["stale-after"], `${where}: stale-after`),
-      ...delegate !== void 0 && { delegate },
-      commands,
-      ...transcribe !== void 0 && { transcribe },
-      confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
-      ...bot.widgets !== void 0 && { widgets: parseWidgets(bot.widgets, `${where}.widgets`) },
-      // A bot's own telemetry keys override the top-level ones, key by key.
-      telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`)
-    });
   }
   if (bots.size === 0) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
@@ -27465,6 +27491,16 @@ var Attachments = class {
 };
 
 // src/sidecar/server.ts
+var SETUP_MODE_REQUESTS = /* @__PURE__ */ new Set([
+  "register",
+  "detach",
+  "status",
+  "health",
+  "info",
+  "logs",
+  "shutdown",
+  "commands"
+]);
 var NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 var SidecarServer = class {
   #attachments = new Attachments();
@@ -27652,6 +27688,10 @@ var SidecarServer = class {
       return;
     }
     const { id, sessionId } = request;
+    if (this.#options.setupMode !== void 0 && !SETUP_MODE_REQUESTS.has(request.type)) {
+      this.#respond(connection, id, "setup-mode", this.#options.setupMode);
+      return;
+    }
     switch (request.type) {
       case "register": {
         let effects;
@@ -28886,14 +28926,18 @@ var Telegram = class {
   #api;
   #log;
   #activity = new ApiActivity();
+  #fetch;
   #telemetry;
   #bot;
-  constructor(token, log2, telemetry) {
+  #environment;
+  constructor(token, log2, options = {}) {
     this.#token = token;
-    this.#api = new import_grammy.Api(token.reveal());
+    this.#environment = options.environment ?? "production";
+    this.#fetch = options.fetch ?? fetch;
+    this.#api = new import_grammy.Api(token.reveal(), clientOptions(this.#environment, options.fetch).client);
     this.#api.config.use(this.#observe);
     this.#log = log2;
-    this.#telemetry = telemetry;
+    this.#telemetry = options.telemetry;
   }
   get activity() {
     return this.#activity.snapshot();
@@ -28955,8 +28999,8 @@ var Telegram = class {
     if (file.file_size !== void 0 && file.file_size > MAX_DOWNLOAD_BYTES) {
       throw new Error("the file is larger than the 20 MB bots may download");
     }
-    const response = await fetch(
-      `https://api.telegram.org/file/bot${this.#token.reveal()}/${file.file_path}`
+    const response = await this.#fetch(
+      fileDownloadUrl(this.#token.reveal(), file.file_path, this.#environment)
     ).catch(() => {
       throw new Error("could not reach Telegram to download the file");
     });
@@ -29227,7 +29271,10 @@ var Telegram = class {
     if (this.#bot !== void 0) {
       throw new Error("already polling");
     }
-    const bot = new import_grammy.Bot(this.#token.reveal());
+    const bot = new import_grammy.Bot(
+      this.#token.reveal(),
+      clientOptions(this.#environment, this.#fetch === fetch ? void 0 : this.#fetch)
+    );
     bot.api.config.use(this.#observe);
     bot.use((ctx, next) => {
       this.#activity.update();
@@ -29411,6 +29458,19 @@ function sentId(sent, ephemeral) {
     throw new Error("Telegram returned no ephemeral message id");
   }
   return id;
+}
+function clientOptions(environment, customFetch) {
+  return {
+    client: {
+      environment: environment === "test" ? "test" : "prod",
+      // biome-ignore lint/suspicious/noExplicitAny: grammY types its fetch as node-fetch's; ours is the global one.
+      ...customFetch !== void 0 && { fetch: customFetch }
+    }
+  };
+}
+function fileDownloadUrl(token, filePath, environment) {
+  const prefix2 = environment === "test" ? "test/" : "";
+  return `https://api.telegram.org/file/bot${token}/${prefix2}${filePath}`;
 }
 
 // src/sidecar/transcriber.ts
@@ -30604,10 +30664,13 @@ async function publishMenus(telegram, bot, commands, log2) {
       commands: [...configured(true), ...toMenu(forEveryone, true)],
       scope: { type: "all_group_chats" }
     },
-    {
-      commands: [...configured(false), ...toMenu(entries, false)],
-      scope: { type: "chat", chat_id: bot.ownerId }
-    }
+    // No owner yet in setup mode, so no owner's menu either.
+    ...bot.setupMode ? [] : [
+      {
+        commands: [...configured(false), ...toMenu(entries, false)],
+        scope: { type: "chat", chat_id: bot.ownerId }
+      }
+    ]
   ];
   for (const { commands: commands2, scope } of menus) {
     try {
@@ -31305,7 +31368,24 @@ async function startSidecar(deps) {
     });
     await sendText(chatId, staleNotice(forwards.length), threadId, "sidecar");
   };
+  const setupAnswered = /* @__PURE__ */ new Map();
+  const handleSetup = async (message) => {
+    const from = message.from;
+    if (message.chat.type !== "private" || from === void 0 || from.is_bot) {
+      return;
+    }
+    events.info("setup.sender", "a message reached the bot in setup mode", { user_id: from.id });
+    const last = setupAnswered.get(from.id);
+    if (last !== void 0 && now() - last < SETUP_REPLY_INTERVAL_MS) {
+      return;
+    }
+    setupAnswered.set(from.id, now());
+    await sendText(message.chat.id, setupReply(bot.name, from.id), void 0, "sidecar");
+  };
   const handle = async (message) => {
+    if (bot.setupMode) {
+      return handleSetup(message);
+    }
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
     }
@@ -31563,6 +31643,8 @@ async function startSidecar(deps) {
       info: {
         bot: await telegram.describeBot(),
         polling: telegram.polling,
+        ...bot.setupMode && { setupMode: true },
+        ...bot.environment === "test" && { environment: "test" },
         ...label !== void 0 && { attachedLabel: label },
         ...server.attachedDelegation !== void 0 && { delegation: server.attachedDelegation },
         transcription: await transcription.state(),
@@ -31733,6 +31815,8 @@ async function startSidecar(deps) {
   const statusExtras = async () => {
     const activity = telegram.activity;
     return {
+      ...bot.setupMode && { setupMode: true },
+      ...bot.environment === "test" && { environment: "test" },
       version: build.version,
       ...build.source !== void 0 && { source: build.source },
       startedAt,
@@ -31760,6 +31844,7 @@ async function startSidecar(deps) {
     });
   };
   const server = new SidecarServer({
+    ...bot.setupMode && { setupMode: setupModeReason(bot.name) },
     statusExtras,
     health,
     messenger: {
@@ -31854,7 +31939,7 @@ async function startSidecar(deps) {
     }),
     logs: (query) => {
       const telemetry2 = bot.telemetry;
-      const file = logFilePath(telemetry2.dir ?? defaultTelemetryDir(), bot.name);
+      const file = logFilePath(telemetry2.dir ?? defaultTelemetryDir(), bot.fileKey);
       return queryLogs(logFiles(file, telemetry2.logFiles), query, { bot: bot.name });
     },
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
@@ -31993,6 +32078,14 @@ async function startSidecar(deps) {
       await server.close();
     }
   };
+}
+var SETUP_REPLY_INTERVAL_MS = 60 * 1e3;
+function setupReply(botName2, userId) {
+  return `Setup mode: your Telegram id is ${userId}.
+Set it as owner-id for the bot ${botName2} in ~/.config/teleclaude/config.yaml (then restart its sidecar). Until then this bot only tells people their id.`;
+}
+function setupModeReason(botName2) {
+  return `${botName2} is in setup mode: it has no owner-id yet, so it only tells people their id. Message the bot privately to learn yours, set it as owner-id in the config, then restart the sidecar.`;
 }
 
 // src/sidecar/store.ts
@@ -33715,6 +33808,7 @@ async function main() {
     "service.version": pluginVersion(),
     "service.instance.id": `${hostname()}:${process.pid}`,
     "teleclaude.bot": bot.name,
+    "telegram.environment": bot.environment,
     "process.pid": process.pid
   });
   const scope = { name: "teleclaude.sidecar", version: pluginVersion() };
@@ -33729,7 +33823,7 @@ async function main() {
       return void 0;
     }
   };
-  const logFile = otlpFile(logFilePath(dir, bot.name));
+  const logFile = otlpFile(logFilePath(dir, bot.fileKey));
   if (logFile !== void 0) {
     sinks.push(otlpFileSink(logFile, resource, scope));
   }
@@ -33741,7 +33835,7 @@ async function main() {
   }).child("sidecar");
   log = logger.line;
   logger.info("sidecar.start", "sidecar starting", { version: pluginVersion() });
-  const tracesFile = telemetry.traces ? otlpFile(tracesFilePath(dir, bot.name)) : void 0;
+  const tracesFile = telemetry.traces ? otlpFile(tracesFilePath(dir, bot.fileKey)) : void 0;
   const redactor = logger;
   const metrics = new SidecarTelemetry({
     tracer: new Tracer({
@@ -33755,14 +33849,14 @@ async function main() {
   metrics.observe({
     storeBytes: () => {
       try {
-        return statSync3(storePath(bot.name)).size;
+        return statSync3(storePath(bot.fileKey)).size;
       } catch {
         return void 0;
       }
     }
   });
   if (telemetry.metrics) {
-    const metricsFile = otlpFile(metricsFilePath(dir, bot.name));
+    const metricsFile = otlpFile(metricsFilePath(dir, bot.fileKey));
     if (metricsFile !== void 0) {
       metrics.startWriting(
         (line) => metricsFile.append(line),
@@ -33773,7 +33867,7 @@ async function main() {
     }
   }
   await ensureRuntimeDir();
-  const paths = botPaths(bot.name);
+  const paths = botPaths(bot.fileKey);
   const lock = await acquireLock(paths.lock, { isServing: () => socketIsServing(paths.socket) });
   if (lock === void 0) {
     logger.info("sidecar.duplicate", "another sidecar serves this bot; exiting");
@@ -33781,7 +33875,7 @@ async function main() {
   }
   try {
     await rm4(paths.socket, { force: true });
-    const store = MessageStore.open(storePath(bot.name));
+    const store = MessageStore.open(storePath(bot.fileKey));
     let shutdown = () => {
     };
     const stopped = new Promise((resolve) => {
@@ -33789,7 +33883,10 @@ async function main() {
     });
     const sidecar = await startSidecar({
       bot,
-      telegram: new Telegram(bot.token, logger.child("telegram").line, metrics),
+      telegram: new Telegram(bot.token, logger.child("telegram").line, {
+        environment: bot.environment,
+        telemetry: metrics
+      }),
       telemetry: metrics,
       store,
       socketPath: paths.socket,
