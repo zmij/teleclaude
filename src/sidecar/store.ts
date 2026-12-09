@@ -16,6 +16,7 @@ import type {
   UserContact,
 } from "../shared/protocol.js";
 import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
+import { ADMIN_SCHEMA, AdminStore } from "./admin-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import {
@@ -46,7 +47,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 /** Schema 4: the media table. */
 const MEDIA_SCHEMA = `
@@ -377,6 +378,7 @@ export class MessageStore {
   readonly #db: DatabaseSync;
   /** Polls the bot sent and their votes. */
   readonly polls: PollStore;
+  readonly admin: AdminStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -385,6 +387,7 @@ export class MessageStore {
   private constructor(db: DatabaseSync) {
     this.#db = db;
     this.polls = new PollStore(db);
+    this.admin = new AdminStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -496,6 +499,7 @@ export class MessageStore {
       `);
     }
     db.exec(BUTTONS_SCHEMA); // 11 → 12: buttons and presses
+    db.exec(ADMIN_SCHEMA); // 12 → 13: bot membership, member events, admin actions
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -628,6 +632,30 @@ export class MessageStore {
     this.#db
       .prepare(`UPDATE topics SET ${sets.join(", ")} WHERE chat_id = ? AND thread_id = ?`)
       .run(...values, chatId, threadId);
+  }
+
+  /** Records a topic change the bot made itself (an admin action), as a service message would. */
+  updateTopic(
+    chatId: number,
+    threadId: number,
+    change: {
+      name?: string;
+      iconColor?: number;
+      iconEmoji?: string | null;
+      closed?: number;
+      hidden?: number;
+      createdAt?: number;
+    },
+    at = Date.now(),
+  ): void {
+    this.#upsertTopic(chatId, threadId, at, change);
+  }
+
+  /** Forgets a topic the bot deleted. */
+  forgetTopic(chatId: number, threadId: number): void {
+    this.#db
+      .prepare("DELETE FROM topics WHERE chat_id = ? AND thread_id = ?")
+      .run(chatId, threadId);
   }
 
   /** A topic's name, when the bot has seen it named. */
@@ -1539,13 +1567,34 @@ export class MessageStore {
         last: number;
       }[];
       truncated ||= rows.length > limit;
-      groups = rows.slice(0, limit).map((row) => ({
-        id: row.id,
-        type: row.type,
-        ...(row.title !== null && { title: row.title }),
-        messages: row.messages,
-        lastAt: row.last,
-      }));
+      const memberships = new Map(this.admin.memberships().map((m) => [m.chatId, m]));
+      groups = rows.slice(0, limit).map((row) => {
+        const status = memberships.get(row.id)?.status;
+        memberships.delete(row.id);
+        return {
+          id: row.id,
+          type: row.type,
+          ...(row.title !== null && { title: row.title }),
+          messages: row.messages,
+          lastAt: row.last,
+          ...(status !== undefined && { botStatus: status }),
+        };
+      });
+      // Groups the bot belongs to where nobody has written (yet, or within retention).
+      for (const m of memberships.values()) {
+        if (groups.length >= limit) {
+          truncated = true;
+          break;
+        }
+        groups.push({
+          id: m.chatId,
+          type: m.chatType,
+          ...(m.title !== undefined && { title: m.title }),
+          messages: 0,
+          lastAt: m.updatedAt,
+          botStatus: m.status,
+        });
+      }
     }
     return { users, groups, truncated };
   }
@@ -1559,6 +1608,7 @@ export class MessageStore {
     this.#db.prepare("DELETE FROM button_presses WHERE at < ?").run(before);
     this.#db.prepare("DELETE FROM buttons WHERE created_at < ?").run(before);
     this.polls.pruneClosedBefore(before);
+    this.admin.pruneBefore(before);
     return Number(result.changes);
   }
 

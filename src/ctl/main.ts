@@ -19,6 +19,8 @@
 //       [--after-instruction | --ids 1,2,3 | --last N | --since-id ID | --from-id A --to-id B |
 //        --since 2h|ISO [--until …]] [--unread]
 //   node ctl.mjs poll --session <id> [--bot <name>]  < poll tool input (JSON)
+//   node ctl.mjs admin --session <id> [--bot <name>] [--chat <id>]  < admin action (JSON, such as
+//       {"kind":"pin","messageId":42}; see src/shared/admin.ts)
 //   node ctl.mjs poll-close|poll-results --session <id> [--bot <name>] --poll <id>
 //   node ctl.mjs polls --session <id> [--bot <name>] [--open]
 //   node ctl.mjs contacts --session <id> [--bot <name>] [--kind users|groups|all] [--limit N]
@@ -35,6 +37,7 @@
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 
 import { parseArgs } from "node:util";
+import { parseAdminAction } from "../shared/admin.js";
 import { type ButtonRows, parseButtons } from "../shared/buttons.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import { DELEGATE_MODES, type DelegateMode, loadConfig, resolveBot } from "../shared/config.js";
@@ -339,6 +342,23 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...buttonOptions(),
       };
     }
+    case "admin": {
+      let action: unknown;
+      try {
+        action = JSON.parse(await readStdin());
+      } catch {
+        throw new Error(
+          'admin reads the action as JSON on stdin, such as {"kind":"pin","messageId":42}',
+        );
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "admin",
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        action: parseAdminAction(action),
+      };
+    }
     case "button-presses": {
       const messageId = integer("message", values.message);
       if (messageId === undefined) {
@@ -354,7 +374,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
       );
   }
 }

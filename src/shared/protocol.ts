@@ -1,3 +1,9 @@
+import {
+  type AdminAction,
+  AdminActionError,
+  type AdminOutcome,
+  parseAdminAction,
+} from "./admin.js";
 import { type ButtonPress, type ButtonRows, parseButtons } from "./buttons.js";
 import { type CommandConfig, parseCommandEntries } from "./config.js";
 import {
@@ -214,6 +220,46 @@ export type SessionEvent =
       user: SenderRef;
       /** Whether the buttons were removed after this press (sent with `once`). */
       removed?: boolean;
+    }
+  /** An admin action that waited for the owner's confirmation finished (or did not). */
+  | {
+      type: "admin-result";
+      actionId: number;
+      chatId?: number;
+      summary: string;
+      outcome: "done" | "cancelled" | "expired" | "failed";
+      detail?: string;
+    }
+  /** The bot's own membership in a group or channel changed (added, promoted, removed…). */
+  | {
+      type: "bot-membership";
+      chatId: number;
+      title?: string;
+      chatType: string;
+      status: string;
+      oldStatus: string;
+      /** The rights it holds now, when an administrator. */
+      rights?: string[];
+      by?: SenderRef;
+    }
+  /** Someone joined, left or changed status in a chat the session watches. Data. */
+  | {
+      type: "member-change";
+      chatId: number;
+      title?: string;
+      user: SenderRef;
+      status: string;
+      oldStatus: string;
+      by?: SenderRef;
+    }
+  /** Someone asked to join a group or channel where the bot approves requests. Data. */
+  | {
+      type: "join-request";
+      chatId: number;
+      title?: string;
+      user: SenderRef;
+      bio?: string;
+      inviteLink?: string;
     };
 
 export type Request =
@@ -224,6 +270,11 @@ export type Request =
   | { id: number; type: "status"; sessionId: string }
   /** Presses of the buttons under one of the bot's messages; attached session only. */
   | { id: number; type: "button-presses"; sessionId: string; chatId?: number; messageId: number }
+  /**
+   * An admin action in a chat (topics, pins, invite links, members…); attached
+   * session only, chats it may send to, and the owner's confirmation per the bot's policy.
+   */
+  | { id: number; type: "admin"; sessionId: string; chatId?: number; action: AdminAction }
   /** Sends to `chatId` (in `threadId`, if given), or to the owner's private chat when omitted. */
   | ({
       id: number;
@@ -362,6 +413,8 @@ export interface GroupContact {
   title?: string;
   messages: number;
   lastAt: number;
+  /** The bot's own status there (member, administrator…), when Telegram reported it. */
+  botStatus?: string;
 }
 
 export interface ContactsResult {
@@ -647,7 +700,9 @@ export type ErrorCode =
   /** Telegram refused the reaction, or the request was not valid. */
   | "react-failed"
   /** Transcription is not set up or not ready, or the transcriber failed. */
-  | "transcribe-failed";
+  | "transcribe-failed"
+  /** An admin action was refused (missing right, not an administrator) or failed. */
+  | "admin-failed";
 
 export interface StatusResult {
   registered: boolean;
@@ -735,6 +790,7 @@ export type Response =
       contacts?: ContactsResult;
       topics?: TopicsResult;
       presses?: ButtonPress[];
+      admin?: AdminOutcome;
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
@@ -995,6 +1051,19 @@ export function parseRequest(value: unknown): Request {
         ...ephemeralTarget(record),
         ...buttonsOption(record),
       };
+    }
+    case "admin": {
+      const chatId = optionalInteger(record, "chatId");
+      let action: AdminAction;
+      try {
+        action = parseAdminAction(record.action);
+      } catch (error) {
+        if (error instanceof AdminActionError) {
+          throw new ProtocolError(error.message);
+        }
+        throw error;
+      }
+      return { id, type, sessionId, ...(chatId !== undefined && { chatId }), action };
     }
     case "button-presses": {
       const chatId = optionalInteger(record, "chatId");

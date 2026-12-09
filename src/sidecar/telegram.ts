@@ -48,6 +48,48 @@ export interface InlineKeyboard {
   }[][];
 }
 
+/** A chat member as Telegram reports it (ChatMember): status, user, and any rights flags. */
+export interface TgChatMember {
+  status: string;
+  user: {
+    id: number;
+    is_bot?: boolean;
+    first_name?: string;
+    last_name?: string;
+    username?: string;
+  };
+  [flag: string]: unknown;
+}
+
+/** The chat a membership update is about. */
+export interface TgUpdateChat {
+  id: number;
+  type: string;
+  title?: string;
+}
+
+/**
+ * Membership updates: the bot's own status (`my_chat_member`), someone else's
+ * (`chat_member`, only for administrators that ask for it), and join requests.
+ */
+export type MembershipUpdate =
+  | {
+      kind: "bot" | "member";
+      chat: TgUpdateChat;
+      from: TgChatMember["user"];
+      old: TgChatMember;
+      new: TgChatMember;
+      date: number;
+    }
+  | {
+      kind: "join-request";
+      chat: TgUpdateChat;
+      from: TgChatMember["user"];
+      bio?: string;
+      inviteLink?: string;
+      date: number;
+    };
+
 /** A press of a callback button (Bot API `CallbackQuery`, the parts the sidecar reads). */
 export interface CallbackPress {
   /** Telegram's id for the press, to answer it. */
@@ -199,6 +241,7 @@ export interface TelegramPort {
     onPoll?: (update: PollUpdate) => Promise<void>,
     onReaction?: (update: ReactionUpdate) => Promise<void>,
     onCallback?: (press: CallbackPress) => Promise<void>,
+    onMembership?: (update: MembershipUpdate) => Promise<void>,
   ): void;
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
@@ -207,6 +250,13 @@ export interface TelegramPort {
   describeGroup(chatId: number, botId: number): Promise<GroupInfo>;
   /** A user's member status in a chat (creator, administrator, member, …). */
   memberStatus(chatId: number, userId: number): Promise<string>;
+  /**
+   * Calls a Bot API method by name with plain parameters (the admin actions:
+   * topics, pins, invite links, members…) and returns Telegram's result.
+   */
+  callApi(method: string, params: Record<string, unknown>): Promise<unknown>;
+  /** Sets a group's photo from a local file. */
+  setChatPhoto(chatId: number, path: string): Promise<void>;
   /** Publishes a command list for Telegram's command menu, in a scope (default: everywhere). */
   setCommands(commands: MenuCommand[], scope?: MenuScope): Promise<void>;
   readonly polling: boolean;
@@ -548,6 +598,23 @@ export class Telegram implements TelegramPort {
     return (await this.#api.getChatMember(chatId, userId)).status;
   }
 
+  async callApi(method: string, params: Record<string, unknown>): Promise<unknown> {
+    // The method name comes from the admin action table, never from Telegram or a session.
+    const raw = this.#api.raw as unknown as Record<
+      string,
+      (params: Record<string, unknown>) => Promise<unknown>
+    >;
+    const call = raw[method];
+    if (typeof call !== "function") {
+      throw new Error(`unknown Bot API method ${method}`);
+    }
+    return call.call(this.#api.raw, params);
+  }
+
+  async setChatPhoto(chatId: number, path: string): Promise<void> {
+    await this.#api.setChatPhoto(chatId, new InputFile(path));
+  }
+
   async setCommands(commands: MenuCommand[], scope?: MenuScope): Promise<void> {
     // grammY's BotCommand predates is_ephemeral (Bot API 10.2), hence the cast.
     const list = commands.map(({ command, description, ephemeral }) => ({
@@ -568,6 +635,7 @@ export class Telegram implements TelegramPort {
     onPoll?: (update: PollUpdate) => Promise<void>,
     onReaction?: (update: ReactionUpdate) => Promise<void>,
     onCallback?: (press: CallbackPress) => Promise<void>,
+    onMembership?: (update: MembershipUpdate) => Promise<void>,
   ): void {
     if (this.#bot !== undefined) {
       throw new Error("already polling");
@@ -624,10 +692,49 @@ export class Telegram implements TelegramPort {
       // grammY's types predate ephemeral messages; the press is read through CallbackPress.
       bot.on("callback_query", (ctx) => onCallback(ctx.callbackQuery as unknown as CallbackPress));
     }
+    if (onMembership !== undefined) {
+      // grammY's member types are richer than the sidecar needs; read through TgChatMember.
+      const member = (kind: "bot" | "member", update: unknown) => {
+        const u = update as {
+          chat: TgUpdateChat;
+          from: TgChatMember["user"];
+          old_chat_member: TgChatMember;
+          new_chat_member: TgChatMember;
+          date: number;
+        };
+        return onMembership({
+          kind,
+          chat: { id: u.chat.id, type: u.chat.type, ...(u.chat.title && { title: u.chat.title }) },
+          from: u.from,
+          old: u.old_chat_member,
+          new: u.new_chat_member,
+          date: u.date,
+        });
+      };
+      bot.on("my_chat_member", (ctx) => member("bot", ctx.myChatMember));
+      bot.on("chat_member", (ctx) => member("member", ctx.chatMember));
+      bot.on("chat_join_request", (ctx) => {
+        const r = ctx.chatJoinRequest as unknown as {
+          chat: TgUpdateChat;
+          from: TgChatMember["user"];
+          bio?: string;
+          invite_link?: { invite_link: string };
+          date: number;
+        };
+        return onMembership({
+          kind: "join-request",
+          chat: { id: r.chat.id, type: r.chat.type, ...(r.chat.title && { title: r.chat.title }) },
+          from: r.from,
+          ...(r.bio !== undefined && { bio: r.bio }),
+          ...(r.invite_link !== undefined && { inviteLink: r.invite_link.invite_link }),
+          date: r.date,
+        });
+      });
+    }
     bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
     this.#bot = bot;
     bot
-      // Reaction updates are never sent unless asked for by name.
+      // Reaction and chat_member updates are never sent unless asked for by name.
       .start({
         allowed_updates: [
           "message",
@@ -636,6 +743,10 @@ export class Telegram implements TelegramPort {
           "message_reaction",
           "message_reaction_count",
           "callback_query",
+          // Membership: the bot's own status, others' (admins only, by name), join requests.
+          "my_chat_member",
+          "chat_member",
+          "chat_join_request",
         ],
       })
       .then(
