@@ -8437,10 +8437,12 @@ function parseConfig(text2, source = "config") {
       "stale-after",
       "transcribe",
       "confirm",
-      "telemetry"
+      "telemetry",
+      "sidecar"
     ],
     source
   );
+  const defaultSidecarScope = root.sidecar === void 0 ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
   const defaultTelemetry = root.telemetry === void 0 ? DEFAULT_TELEMETRY : parseTelemetry(root.telemetry, DEFAULT_TELEMETRY, `${source}: telemetry`);
   const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
@@ -8480,6 +8482,7 @@ function parseConfig(text2, source = "config") {
           "quiet-notices",
           "permission-relay",
           "permission-relay-timeout",
+          "sidecar",
           "alerts"
         ],
         where
@@ -8540,6 +8543,8 @@ function parseConfig(text2, source = "config") {
         quietNotices,
         permissionRelay,
         permissionRelayTimeoutMs,
+        // A bot's own sidecar section overrides the top-level one.
+        sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
         alerts
       });
     }
@@ -8703,6 +8708,17 @@ function expectMap(value, where) {
     throw new ConfigError(`${where} must be a mapping`);
   }
   return value;
+}
+function parseSidecar(value, base, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["scope"], where);
+  if (map.scope === void 0) {
+    return base;
+  }
+  if (typeof map.scope !== "boolean") {
+    throw new ConfigError(`${where}: scope must be true or false`);
+  }
+  return map.scope;
 }
 function rejectUnknownKeys(map, known, where) {
   for (const key of Object.keys(map)) {
