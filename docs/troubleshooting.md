@@ -100,6 +100,30 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no sidecar runs):
 - **The config is refused.** The error names the key. The file must be readable by you alone
   (`chmod 600`), and unknown keys are refused, so a typo shows up as an error.
 
+## Where the sidecar runs
+
+A bot's sidecar is shared by every session that uses the bot and outlives them. On Linux with
+systemd, the session that first needs it starts it in a transient systemd scope of its own,
+`teleclaude-sidecar-<bot>.scope` (the bot name escaped as `systemd-escape` does, so `my-bot`
+becomes `my\x2dbot`). Without it, a sidecar stays in the cgroup of whichever service started it
+(a `claude remote-control` unit, say), and restarting that service stops it too, along with any
+other project's bot it happened to start.
+
+- **See it:** `systemctl --user status 'teleclaude-sidecar-<bot>.scope'`, or
+  `systemctl --user list-units 'teleclaude-sidecar-*'`. `/teleclaude status` says when the sidecar
+  runs in its own scope.
+- **Nothing to install:** systemd creates the scope when the sidecar starts and removes it when the
+  sidecar exits (idle timeout, `/teleclaude restart`). Its output still goes to the bot's log file
+  and its OpenTelemetry files, not the journal.
+- **Fallback:** where systemd isn't running (macOS, containers) or `systemd-run` fails, the sidecar
+  starts directly, as before; the reason is noted in the bot's log file.
+- **Turning it off:** `sidecar: { scope: false }` at the top level of the config, or under a bot.
+- **After you log out:** the user's systemd manager stops everything of yours, sidecars included,
+  unless lingering is on: `loginctl enable-linger`.
+- **Its environment:** a sidecar starts with only what it needs (paths, locale, XDG and proxy
+  settings, `TELECLAUDE_*`, `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, pip and Hugging Face
+  settings), never the starting session's own variables or tokens.
+
 ## `/teleclaude` is missing, or says teleclaude could not start
 
 The plugin records every session start as one JSON line in

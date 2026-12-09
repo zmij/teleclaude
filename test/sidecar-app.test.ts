@@ -415,6 +415,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     quietNotices: true,
     permissionRelay: false,
     permissionRelayTimeoutMs: 10 * 60 * 1000,
+    sidecarScope: true,
     telemetry: DEFAULT_TELEMETRY,
     alerts: DEFAULT_ALERTS,
     confirm: "destructive",

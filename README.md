@@ -141,6 +141,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     quiet-notices: true # optional: attached/detached/disconnected/restarting/offline notes without a sound; default true
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
+    sidecar: { scope: true } # optional: overrides the top-level sidecar section for this bot
     alerts: # optional: tell you in Telegram when the sidecar is in trouble; false turns every alert off; see docs/observability.md#alerts
       cooldown: 30m # optional: at most one alert of a kind this often: s, m, h; default 30m
       polling: true # optional: polling stopped (conflict, refused token, error); default true
@@ -187,6 +188,9 @@ transcribe: # optional: voice transcription (opt-in), see docs/transcription.md
   video-notes: false # default false
   max-duration: 10m # default 10m
   timeout: 5m # default 5m
+
+sidecar: # optional: how the sidecar process starts, see docs/troubleshooting.md
+  scope: true # Linux with systemd: its own transient scope, so service restarts don't stop it; false: start it directly
 
 telemetry: # optional: the sidecar's OpenTelemetry files (never sent anywhere), see docs/observability.md
   dir: ~/.local/state/teleclaude/otel # default (macOS: ~/Library/Logs/teleclaude/otel)

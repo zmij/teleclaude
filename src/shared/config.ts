@@ -194,6 +194,12 @@ export interface BotConfig {
   permissionRelay: boolean;
   /** How long a relayed prompt waits for the owner in Telegram (`permission-relay-timeout`). */
   permissionRelayTimeoutMs: number;
+  /**
+   * Start the sidecar in its own transient systemd scope where systemd runs
+   * (`sidecar: { scope }`, default true), so restarting the service that
+   * started it doesn't stop it; elsewhere it starts directly either way.
+   */
+  sidecarScope: boolean;
   /** Owner alerts in Telegram when the sidecar is in trouble (`alerts:`). */
   alerts: AlertsConfig;
 }
@@ -579,9 +585,12 @@ export function parseConfig(text: string, source = "config"): Config {
       "transcribe",
       "confirm",
       "telemetry",
+      "sidecar",
     ],
     source,
   );
+  const defaultSidecarScope =
+    root.sidecar === undefined ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
   const defaultTelemetry =
     root.telemetry === undefined
       ? DEFAULT_TELEMETRY
@@ -635,6 +644,7 @@ export function parseConfig(text: string, source = "config"): Config {
           "quiet-notices",
           "permission-relay",
           "permission-relay-timeout",
+          "sidecar",
           "alerts",
         ],
         where,
@@ -721,6 +731,11 @@ export function parseConfig(text: string, source = "config"): Config {
         quietNotices,
         permissionRelay,
         permissionRelayTimeoutMs,
+        // A bot's own sidecar section overrides the top-level one.
+        sidecarScope:
+          bot.sidecar === undefined
+            ? defaultSidecarScope
+            : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
         alerts,
       });
     }
@@ -924,6 +939,19 @@ function expectMap(value: unknown, where: string): Record<string, unknown> {
     throw new ConfigError(`${where} must be a mapping`);
   }
   return value as Record<string, unknown>;
+}
+
+/** The `sidecar:` section: how the sidecar process is started. */
+function parseSidecar(value: unknown, base: boolean, where: string): boolean {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["scope"], where);
+  if (map.scope === undefined) {
+    return base;
+  }
+  if (typeof map.scope !== "boolean") {
+    throw new ConfigError(`${where}: scope must be true or false`);
+  }
+  return map.scope;
 }
 
 function rejectUnknownKeys(map: Record<string, unknown>, known: string[], where: string): void {

@@ -275,6 +275,8 @@ export interface SidecarDeps {
   widgetTiming?: { autoAnswerMs?: number; updateIntervalMs?: number; inertAfterMs?: number };
   /** The running build (tests give one; otherwise read from the plugin folder). */
   build?: BuildInfo;
+  /** The systemd scope the sidecar runs in, if the launcher gave it one. */
+  scope?: string;
   /** The clock for health and uptime (tests fake it). */
   now?: () => number;
   /** Runs the transcriber, and the command it runs (tests fake both). */
@@ -1880,6 +1882,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       openPolls: polls.list(true).length,
       pendingConfirmations: store.admin.pendingActions().length,
       ...(bot.permissionRelay && { permissionRelay: true }),
+      ...(deps.scope !== undefined && { scope: deps.scope }),
     };
   };
 

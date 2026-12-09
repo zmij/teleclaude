@@ -192,6 +192,24 @@ ${extra}`).bots.get("a");
     );
   });
 
+  it("starts the sidecar in a systemd scope unless sidecar.scope is off, top level or per bot", () => {
+    expect(bot("")?.sidecarScope).toBe(true);
+    expect(bot("    sidecar:\n      scope: false")?.sidecarScope).toBe(false);
+    const top = (text: string) =>
+      parseConfig(`sidecar:
+  scope: false
+telegram:
+  a:
+    api-key: "${TOKEN_A}"
+    owner-id: 1
+${text}`).bots.get("a");
+    expect(top("")?.sidecarScope).toBe(false);
+    expect(top("    sidecar:\n      scope: true")?.sidecarScope).toBe(true);
+    expect(top("    sidecar: {}")?.sidecarScope).toBe(false);
+    expect(() => bot("    sidecar:\n      scope: maybe")).toThrow(/scope must be true or false/);
+    expect(() => bot("    sidecar:\n      detach: true")).toThrow(/unknown key "detach"/);
+  });
+
   it("alerts the owner about every kind, 30 minutes apart, unless alerts says otherwise", () => {
     const all = { polling: true, "telegram-errors": true, transcription: true, store: true };
     expect(bot("")?.alerts).toEqual({ kinds: all, cooldownMs: 30 * 60 * 1000 });
