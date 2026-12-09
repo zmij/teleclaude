@@ -9,8 +9,8 @@ import type {
 import { Logger } from "../shared/telemetry/logger.js";
 import type { CallbackPress, TelegramPort } from "./telegram.js";
 
-/** The longest part of a call's input the owner is shown (the message must stay one message). */
-export const PREVIEW_SHOWN = 1000;
+/** The longest part of a call's input the owner is shown, collapsed under the question until tapped. */
+export const PREVIEW_SHOWN = 400;
 /** How long a decided request is remembered, so a late wait or press gets its outcome. */
 export const DECIDED_KEPT_MS = 15 * 60 * 1000;
 
@@ -67,7 +67,7 @@ const VERDICTS: Record<PermissionResolution, string> = {
 };
 
 /**
- * A bold head, an optional plain line, an optional preformatted block (the
+ * A bold head, an optional plain line, an optional collapsed quote (the
  * call's input, shown as data) and an optional tail, as Telegram's entities
  * mark them (UTF-16 offsets, which JavaScript string lengths are).
  */
@@ -82,7 +82,11 @@ function compose(lines: { head: string; line?: string; preview: string; tail?: s
   }
   if (lines.preview !== "") {
     text += "\n";
-    entities.push({ type: "pre", offset: text.length, length: lines.preview.length });
+    entities.push({
+      type: "expandable_blockquote",
+      offset: text.length,
+      length: lines.preview.length,
+    });
     text += lines.preview;
   }
   if (lines.tail !== undefined) {

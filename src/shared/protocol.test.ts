@@ -576,6 +576,17 @@ describe("formatting and own-message requests", () => {
     );
   });
 
+  it("accepts a one-line via label on send", () => {
+    expect(
+      parseRequest({ ...base, type: "send", text: "x", via: "triage for #question" }),
+    ).toMatchObject({ via: "triage for #question" });
+    for (const via of ["", " ", "a\nb", "x".repeat(81), 3]) {
+      expect(() => parseRequest({ ...base, type: "send", text: "x", via })).toThrow(
+        /via must be a one-line label/,
+      );
+    }
+  });
+
   it("validates edits of the bot's own messages", () => {
     expect(
       parseRequest({ ...base, type: "edit", messageId: 5, text: "new", format: "html" }),

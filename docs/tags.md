@@ -51,7 +51,22 @@ error that names the key.
 
 The helpers learn that a tagged message may not have addressed the bot, and answer in the chat
 only when their instructions say so. Their answers go out only where sessions may send (see
-below); when sending fails, the message comes to the session.
+below); when sending fails, the message comes to the session. History shows them as the helper's,
+such as `Bot (triage for #question, session …)`.
+
+**Give a helper instructions.** Without them it has only a generic note to go on, so it answers
+almost nothing and passes nearly every message to the session, as if the tag went to `session`.
+`/teleclaude status` and the `tag_watch` tool point out such tags. Say what it may answer itself,
+and what must come to you:
+
+```yaml
+tags:
+  question:
+    to: triage
+    instructions: >-
+      Answer questions about installing and configuring the project from the README. Anything
+      about a bug, a release date or a decision comes to the session.
+```
 
 A tag's target applies to unaddressed messages, and also to addressed ones when it is `triage` or
 `agent`: then the tag's helper takes the message instead of the session's delegation. An addressed
