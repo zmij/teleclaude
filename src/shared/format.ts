@@ -34,6 +34,8 @@ export interface TgEntity {
 export interface Formatted {
   text: string;
   entities: TgEntity[];
+  /** Markup that was left out (unsupported tags), its text kept; for the sender's information. */
+  dropped?: string[];
 }
 
 /** A formatting mistake in the source, with what is wrong. */
@@ -273,14 +275,18 @@ const NAMED_REFS: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '
 
 interface OpenTag {
   name: string;
+  /** The entity type; empty for a tag left out (its text is kept). */
   type: string;
   start: number;
   extra: Partial<TgEntity>;
+  /** Why a left-out tag was left out. */
+  note?: string;
 }
 
 export function parseHtml(source: string): Formatted {
   const out = new Builder();
   const stack: OpenTag[] = [];
+  const dropped = new Set<string>();
   let i = 0;
   while (i < source.length) {
     const char = source[i] as string;
@@ -311,6 +317,9 @@ export function parseHtml(source: string): Formatted {
       if (open === undefined || open.name !== name) {
         throw new FormatError(`</${name}> does not close the open tag`);
       }
+      if (open.type === "") {
+        continue;
+      }
       // <pre><code class="language-x"> is one pre entity with a language.
       if (!(open.name === "code" && stack.at(-1)?.name === "pre" && open.extra.language)) {
         out.add(open.type, open.start, open.extra);
@@ -319,31 +328,53 @@ export function parseHtml(source: string): Formatted {
       }
       continue;
     }
-    const match = /^([a-z][a-z-]*)\s*(.*)$/is.exec(tag);
+    const match = /^([a-z][a-z0-9-]*)\s*(.*?)\s*(\/?)$/is.exec(tag);
     if (match === null) {
-      throw new FormatError(`<${tag}> is not a tag Telegram supports`);
+      throw new FormatError(`<${tag}> is not a tag`);
     }
     const name = (match[1] as string).toLowerCase();
+    if (name === "br") {
+      out.text += "\n";
+      continue;
+    }
     const attributes = parseAttributes(match[2] as string);
-    stack.push(openTag(name, attributes, out.text.length));
+    const opened = openTag(name, attributes, out.text.length);
+    if (opened.type === "") {
+      dropped.add(opened.note ?? `<${name}>`);
+      if (match[3] === "/" || VOID_TAGS.has(name)) {
+        continue;
+      }
+    }
+    stack.push(opened);
   }
-  if (stack.length > 0) {
-    throw new FormatError(`<${(stack.at(-1) as OpenTag).name}> is never closed`);
+  const unclosed = stack.filter((open) => open.type !== "");
+  if (unclosed.length > 0) {
+    throw new FormatError(`<${(unclosed.at(-1) as OpenTag).name}> is never closed`);
   }
-  return out.result();
+  const result = out.result();
+  return dropped.size === 0 ? result : { ...result, dropped: [...dropped] };
 }
+
+/** Tags without a closing tag. */
+const VOID_TAGS = new Set(["hr", "img", "input", "meta", "link", "wbr"]);
 
 function openTag(name: string, attributes: Record<string, string>, start: number): OpenTag {
   if (name === "a") {
     const url = attributes.href ?? "";
     if (!SAFE_URL.test(url)) {
-      throw new FormatError("<a> needs an href starting with https://, http://, tg:// or mailto:");
+      return {
+        name,
+        type: "",
+        start,
+        extra: {},
+        note: "<a> without an https://, http://, tg:// or mailto: link",
+      };
     }
     return { name, type: "text_link", start, extra: { url } };
   }
   if (name === "span") {
     if (attributes.class !== "tg-spoiler") {
-      throw new FormatError('<span> is supported only as <span class="tg-spoiler">');
+      return { name, type: "", start, extra: {}, note: '<span> other than class="tg-spoiler"' };
     }
     return { name, type: "spoiler", start, extra: {} };
   }
@@ -355,9 +386,20 @@ function openTag(name: string, attributes: Record<string, string>, start: number
   }
   const type = SIMPLE_TAGS[name];
   if (type === undefined) {
-    throw new FormatError(`<${name}> is not a tag Telegram supports`);
+    return { name, type: "", start, extra: {}, note: `<${name}>` };
   }
   return { name, type, start, extra: {} };
+}
+
+/**
+ * HTML that cannot be parsed, as readable text: tags removed, character
+ * references decoded where they are valid. Never shows markup to the reader.
+ */
+export function stripHtml(source: string): string {
+  return source
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?[a-z][^<>]*>/gi, "")
+    .replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, ref: string) => decodeRef(ref) ?? whole);
 }
 
 function parseAttributes(source: string): Record<string, string> {

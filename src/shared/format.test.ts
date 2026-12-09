@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  FormatError,
   formatText,
   isEntityError,
   linkPreviewOptions,
@@ -9,6 +8,7 @@ import {
   parseMarkdown,
   splitFormatted,
   splitRanges,
+  stripHtml,
 } from "./format.js";
 
 describe("parseMarkdown", () => {
@@ -87,13 +87,39 @@ describe("parseHtml", () => {
     });
   });
 
-  it("refuses unsupported tags, stray characters and unbalanced markup", () => {
-    expect(() => parseHtml("<script>x</script>")).toThrow(FormatError);
+  it("leaves out unsupported tags but keeps their text and the other formatting", () => {
+    expect(
+      parseHtml("<b>HTML test 2:</b> an unsupported tag, <marquee>scrolling text</marquee>, here."),
+    ).toEqual({
+      text: "HTML test 2: an unsupported tag, scrolling text, here.",
+      entities: [{ type: "bold", offset: 0, length: 12 }],
+      dropped: ["<marquee>"],
+    });
+    expect(parseHtml("<script>x</script>")).toEqual({
+      text: "x",
+      entities: [],
+      dropped: ["<script>"],
+    });
+    expect(parseHtml('<a href="javascript:x">y</a>').text).toBe("y");
+    expect(parseHtml('<span class="big">s</span>').dropped).toEqual([
+      '<span> other than class="tg-spoiler"',
+    ]);
+    expect(parseHtml("line<br>next<br/>last").text).toBe("line\nnext\nlast");
+    expect(parseHtml("<b>x</b><hr>y")).toMatchObject({ text: "xy", dropped: ["<hr>"] });
+  });
+
+  it("refuses stray characters and unbalanced markup", () => {
     expect(() => parseHtml("a < b")).toThrow(/stray "<"/);
     expect(() => parseHtml("fish & chips")).toThrow(/stray "&"/);
     expect(() => parseHtml("<b>open")).toThrow(/never closed/);
     expect(() => parseHtml("<b><i>x</b></i>")).toThrow(/does not close/);
-    expect(() => parseHtml('<a href="javascript:x">y</a>')).toThrow(/href/);
+  });
+
+  it("strips broken HTML to readable text", () => {
+    expect(stripHtml("<b>unclosed and <i>broken</b> &amp; 2 &lt; 3, fish & chips")).toBe(
+      "unclosed and broken & 2 < 3, fish & chips",
+    );
+    expect(stripHtml("a<br>b")).toBe("a\nb");
   });
 });
 

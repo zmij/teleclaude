@@ -2329,8 +2329,22 @@ describe("sidecar with Telegram, store and sessions", () => {
         chatId: OWNER,
         format: "html",
       });
-      expect(telegram.sent.at(-1)?.text).toBe("<b>unclosed");
+      // Broken HTML loses its tags, never its words: no raw markup reaches the chat.
+      expect(telegram.sent.at(-1)?.text).toBe("unclosed");
       expect(bad.sent?.formatFallback).toMatch(/html formatting is not valid.*never closed/);
+
+      const partly = await request({
+        type: "send",
+        sessionId: "a",
+        text: "<b>Bold</b> and <marquee>moving</marquee>",
+        chatId: OWNER,
+        format: "html",
+      });
+      expect(telegram.sent.at(-1)?.text).toBe("Bold and moving");
+      expect(telegram.formatting.at(-1)?.entities).toEqual([
+        { type: "bold", offset: 0, length: 4 },
+      ]);
+      expect(partly.sent?.formatFallback).toMatch(/left out.*<marquee>/);
 
       telegram.refuseEntities = true;
       const refused = await request({

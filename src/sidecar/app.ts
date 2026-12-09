@@ -7,6 +7,7 @@ import {
   formatText,
   isEntityError,
   linkPreviewOptions,
+  stripHtml,
   type TextFormat,
   type TgEntity,
 } from "../shared/format.js";
@@ -519,12 +520,21 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     format: TextFormat | undefined,
   ): { formatted: Formatted; fallback?: string } => {
     try {
-      return { formatted: formatText(text, format) };
+      const formatted = formatText(text, format);
+      if (formatted.dropped !== undefined && formatted.dropped.length > 0) {
+        return {
+          formatted: { text: formatted.text, entities: formatted.entities },
+          fallback: `left out what Telegram does not support (${formatted.dropped.join(", ")}), keeping its text; the rest is formatted`,
+        };
+      }
+      return { formatted };
     } catch (error) {
       if (error instanceof FormatError) {
+        // Never show raw markup: broken HTML loses its tags, not its words.
+        const plain = format === "html" ? stripHtml(text) : text;
         return {
-          formatted: { text, entities: [] },
-          fallback: `the ${format} formatting is not valid (${error.message}): sent as plain text`,
+          formatted: { text: plain, entities: [] },
+          fallback: `the ${format} formatting is not valid (${error.message}): sent without formatting`,
         };
       }
       throw error;
