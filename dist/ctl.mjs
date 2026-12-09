@@ -8215,6 +8215,16 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var ALERT_KINDS = [
+  "polling",
+  "telegram-errors",
+  "transcription",
+  "store"
+];
+var DEFAULT_ALERTS = {
+  kinds: { polling: true, "telegram-errors": true, transcription: true, store: true },
+  cooldownMs: 30 * 60 * 1e3
+};
 var DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1e3;
 var PINS_FROM = ["owner", "allowed", "anyone"];
 function parsePinnedRetention(value, where) {
@@ -8469,10 +8479,12 @@ function parseConfig(text2, source = "config") {
           "keep-reaction",
           "quiet-notices",
           "permission-relay",
-          "permission-relay-timeout"
+          "permission-relay-timeout",
+          "alerts"
         ],
         where
       );
+      const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
@@ -8527,7 +8539,8 @@ function parseConfig(text2, source = "config") {
         ...keepReaction !== void 0 && { keepReaction },
         quietNotices,
         permissionRelay,
-        permissionRelayTimeoutMs
+        permissionRelayTimeoutMs,
+        alerts
       });
     }
   }
@@ -8707,6 +8720,34 @@ function parseShortDuration(value, where) {
     throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
   }
   return amount * unit;
+}
+function parseAlerts(value, where) {
+  if (value === void 0 || value === true) {
+    return DEFAULT_ALERTS;
+  }
+  if (value === false) {
+    return {
+      ...DEFAULT_ALERTS,
+      kinds: { polling: false, "telegram-errors": false, transcription: false, store: false }
+    };
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["cooldown", ...ALERT_KINDS], where);
+  const kinds = { ...DEFAULT_ALERTS.kinds };
+  for (const kind of ALERT_KINDS) {
+    const on = map[kind];
+    if (on === void 0) {
+      continue;
+    }
+    if (typeof on !== "boolean") {
+      throw new ConfigError(`${where}.${kind} must be true or false`);
+    }
+    kinds[kind] = on;
+  }
+  return {
+    kinds,
+    cooldownMs: map.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map.cooldown, `${where}.cooldown`)
+  };
 }
 function parseStaleAfter(value, where) {
   if (value === 0 || value === "0" || value === false || value === "off") {

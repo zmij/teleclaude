@@ -22836,6 +22836,16 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var ALERT_KINDS = [
+  "polling",
+  "telegram-errors",
+  "transcription",
+  "store"
+];
+var DEFAULT_ALERTS = {
+  kinds: { polling: true, "telegram-errors": true, transcription: true, store: true },
+  cooldownMs: 30 * 60 * 1e3
+};
 var DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1e3;
 var PINS_FROM = ["owner", "allowed", "anyone"];
 function parsePinnedRetention(value, where) {
@@ -23090,10 +23100,12 @@ function parseConfig(text2, source = "config") {
           "keep-reaction",
           "quiet-notices",
           "permission-relay",
-          "permission-relay-timeout"
+          "permission-relay-timeout",
+          "alerts"
         ],
         where
       );
+      const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
@@ -23148,7 +23160,8 @@ function parseConfig(text2, source = "config") {
         ...keepReaction !== void 0 && { keepReaction },
         quietNotices,
         permissionRelay,
-        permissionRelayTimeoutMs
+        permissionRelayTimeoutMs,
+        alerts
       });
     }
   }
@@ -23293,6 +23306,34 @@ function parseShortDuration(value, where) {
     throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
   }
   return amount * unit;
+}
+function parseAlerts(value, where) {
+  if (value === void 0 || value === true) {
+    return DEFAULT_ALERTS;
+  }
+  if (value === false) {
+    return {
+      ...DEFAULT_ALERTS,
+      kinds: { polling: false, "telegram-errors": false, transcription: false, store: false }
+    };
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["cooldown", ...ALERT_KINDS], where);
+  const kinds = { ...DEFAULT_ALERTS.kinds };
+  for (const kind of ALERT_KINDS) {
+    const on = map[kind];
+    if (on === void 0) {
+      continue;
+    }
+    if (typeof on !== "boolean") {
+      throw new ConfigError(`${where}.${kind} must be true or false`);
+    }
+    kinds[kind] = on;
+  }
+  return {
+    kinds,
+    cooldownMs: map.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map.cooldown, `${where}.cooldown`)
+  };
 }
 function parseStaleAfter(value, where) {
   if (value === 0 || value === "0" || value === false || value === "off") {
@@ -26945,6 +26986,119 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
   }
 };
 
+// src/sidecar/alerts.ts
+var ALERT_ERROR_THRESHOLD = 10;
+var ALERT_CHECK_INTERVAL_MS = 6e4;
+var Alerts = class {
+  #deps;
+  #state = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** Whether a kind's condition is raised. */
+  active(kind) {
+    return this.#state.get(kind)?.active === true;
+  }
+  /**
+   * Raises a condition: tells the session and logs it every time it starts,
+   * and alerts the owner unless the kind is off or within its cooldown.
+   * Resolves once the alert went out (or failed); never rejects.
+   */
+  async raise(kind, detail) {
+    const state = this.#state.get(kind) ?? { active: false, announced: false };
+    this.#state.set(kind, state);
+    if (state.active) {
+      state.detail = detail;
+      return;
+    }
+    const deps = this.#deps;
+    state.active = true;
+    state.detail = detail;
+    state.announced = false;
+    deps.count(kind, "raised");
+    deps.log("warn", "alert.raised", `alert: ${kind}`, kind);
+    deps.notify({ type: "degraded", kind, detail });
+    if (!deps.config.kinds[kind]) {
+      return;
+    }
+    const now = deps.now();
+    if (state.sentAt !== void 0 && now - state.sentAt < deps.config.cooldownMs) {
+      deps.count(kind, "suppressed");
+      deps.log("info", "alert.suppressed", `alert ${kind} not sent: within its cooldown`, kind);
+      return;
+    }
+    state.sentAt = now;
+    state.announced = true;
+    await this.#send(kind, alertText(kind, deps.bot, detail), "alert", "sent");
+  }
+  /**
+   * Clears a condition: tells the session, and the owner when they were
+   * alerted about it. Nothing happens when it wasn't raised.
+   */
+  async clear(kind) {
+    const state = this.#state.get(kind);
+    if (state === void 0 || !state.active) {
+      return;
+    }
+    const deps = this.#deps;
+    state.active = false;
+    deps.log("info", "alert.cleared", `alert cleared: ${kind}`, kind);
+    deps.notify({ type: "degraded", kind, detail: recoveryText(kind, deps.bot), recovered: true });
+    if (state.announced) {
+      state.announced = false;
+      await this.#send(kind, recoveryText(kind, deps.bot), "alert-recovered", "recovered");
+    }
+  }
+  async #send(kind, text2, notice, phase) {
+    try {
+      await this.#deps.send(text2, notice);
+      this.#deps.count(kind, phase);
+    } catch (error) {
+      this.#deps.count(kind, "failed");
+      this.#deps.log(
+        "warn",
+        "alert.failed",
+        `sending the ${kind} alert failed: ${error.message}`,
+        kind
+      );
+    }
+  }
+};
+function alertText(kind, bot, detail) {
+  switch (kind) {
+    case "polling":
+      return `\u26A0\uFE0F ${bot} stopped receiving Telegram messages: ${detail}. Messages to it wait until polling resumes (/teleclaude resume ${bot} in Claude Code).`;
+    case "telegram-errors":
+      return `\u26A0\uFE0F ${bot} keeps failing to talk to Telegram: ${detail}. /teleclaude logs ${bot} in Claude Code shows more.`;
+    case "transcription":
+      return `\u26A0\uFE0F ${bot}: installing voice transcription failed: ${detail}. Try again with /teleclaude transcription install ${bot}.`;
+    case "store":
+      return `\u26A0\uFE0F ${bot}: its message store does not answer, so messages may not be kept or found. /teleclaude doctor in Claude Code checks the setup.`;
+  }
+}
+function pollingStopDetail(end) {
+  switch (end.kind) {
+    case "conflict":
+      return "another program polls the same bot";
+    case "unauthorized":
+      return "Telegram refused the bot's token";
+    case "error":
+      return end.message;
+  }
+}
+function recoveryText(kind, bot) {
+  switch (kind) {
+    case "polling":
+      return `\u2705 ${bot} receives Telegram messages again.`;
+    case "telegram-errors":
+      return `\u2705 ${bot} talks to Telegram without errors again.`;
+    case "transcription":
+      return `\u2705 ${bot}: voice transcription is ready.`;
+    case "store":
+      return `\u2705 ${bot}: its message store answers again.`;
+  }
+}
+
 // src/sidecar/health.ts
 var LONG_POLL_SECONDS = 30;
 var HEARTBEAT_STALE_MS = (2 * LONG_POLL_SECONDS + 15) * 1e3;
@@ -27338,7 +27492,9 @@ var NOTICE_POLICY = {
   disconnected: { quiet: true },
   restarting: { quiet: true },
   "offline-backlog": { quiet: true },
-  "no-session": { quiet: false }
+  "no-session": { quiet: false },
+  alert: { quiet: false },
+  "alert-recovered": { quiet: true }
 };
 function noticeSilent(kind, quietNotices) {
   return quietNotices && NOTICE_POLICY[kind].quiet;
@@ -31579,6 +31735,7 @@ var SidecarTelemetry = class {
   #permissionRequests;
   #permissionOutcomes;
   #permissionDuration;
+  #alerts;
   constructor(options = {}) {
     this.#now = options.now ?? Date.now;
     this.startedAt = this.#now();
@@ -31702,6 +31859,11 @@ var SidecarTelemetry = class {
       },
       WIDGET_ANSWER_BUCKETS
     );
+    this.#alerts = r.counter({
+      name: "teleclaude.alerts",
+      description: "Owner alerts by kind and phase (raised, sent, suppressed by the cooldown, recovered, failed to send)",
+      unit: "{alert}"
+    });
     this.#permissionRequests = r.counter({
       name: "teleclaude.permission.requests",
       description: "Permission prompts put to the owner in Telegram",
@@ -31896,6 +32058,9 @@ var SidecarTelemetry = class {
   widgetAnswer(by, seconds) {
     this.#widgetAnswers.add(1, { by });
     this.#widgetAnswerDuration.record(seconds, { by });
+  }
+  alert(kind, phase) {
+    this.#alerts.add(1, { kind, phase });
   }
   permissionAsked() {
     this.#permissionRequests.add(1);
@@ -34770,6 +34935,9 @@ async function startSidecar(deps) {
       reason,
       ...end.kind === "error" && { message: end.message }
     });
+    if (!bot.setupMode) {
+      void alerts.raise("polling", pollingStopDetail(end));
+    }
   };
   const describe2 = async (chatId) => {
     if (chatId !== void 0) {
@@ -35026,6 +35194,61 @@ async function startSidecar(deps) {
       ...Number.isFinite(p99) && p99 > 0 && { eventLoopDelayMs: p99 }
     });
   };
+  const alerts = new Alerts({
+    config: bot.alerts,
+    bot: bot.name,
+    now,
+    send: async (text2, notice) => {
+      const messageIds = await telegram.send(bot.ownerId, text2, {
+        silent: noticeSilent(notice, bot.quietNotices)
+      });
+      try {
+        recordSent({ chatId: bot.ownerId, messageIds, text: text2, by: "sidecar" });
+      } catch (error) {
+        log2(`recording an alert failed: ${error.message}`);
+      }
+    },
+    notify: (event) => server.notifyAttached(event),
+    log: (level, event, body, kind) => events[level](event, body, { kind }),
+    count: (kind, phase) => telemetry.alert(kind, phase)
+  });
+  const checkAlerts = async () => {
+    if (telegram.polling) {
+      await alerts.clear("polling");
+    }
+    const activity = telegram.activity;
+    if (activity !== void 0) {
+      if (activity.recentErrors >= ALERT_ERROR_THRESHOLD) {
+        const last = activity.lastError?.message;
+        await alerts.raise(
+          "telegram-errors",
+          `${activity.recentErrors} errors in 5 minutes${last === void 0 ? "" : `, the last: ${last}`}`
+        );
+      } else if (activity.recentErrors === 0) {
+        await alerts.clear("telegram-errors");
+      }
+    }
+    if (store.ping()) {
+      await alerts.clear("store");
+    } else {
+      await alerts.raise("store", "the store does not answer");
+    }
+    const state = await transcription.state();
+    if (state.startsWith("failed")) {
+      await alerts.raise("transcription", state.replace(/^failed: /, ""));
+    } else if (state === "ready" || state === "not-configured") {
+      await alerts.clear("transcription");
+    }
+  };
+  let alertTimer;
+  if (!bot.setupMode) {
+    alertTimer = setInterval(() => {
+      checkAlerts().catch((error) => {
+        log2(`checking alerts failed: ${error.message}`);
+      });
+    }, deps.alertCheckIntervalMs ?? ALERT_CHECK_INTERVAL_MS);
+    alertTimer.unref();
+  }
   store.sessions.dropOpen();
   const server = new SidecarServer({
     ...bot.setupMode && { setupMode: setupModeReason(bot.name) },
@@ -35108,6 +35331,7 @@ async function startSidecar(deps) {
         startPolling();
         events.info("polling.resumed", "polling resumed on request");
         server.notifyAttached({ type: "polling-resumed" });
+        await alerts.clear("polling");
       }
     },
     describe: describe2,
@@ -35274,6 +35498,7 @@ async function startSidecar(deps) {
     transcription,
     async stop() {
       clearInterval(pruneTimer);
+      clearInterval(alertTimer);
       loopDelay.disable();
       for (const span of adminSpans.values()) {
         span.fail("the sidecar stopped");
