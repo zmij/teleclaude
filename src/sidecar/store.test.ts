@@ -507,6 +507,109 @@ describe("MessageStore", () => {
     });
   });
 
+  describe("topics", () => {
+    const FORUM = -1001894224892;
+    let nextId = 500;
+    const inTopic = (
+      thread: number,
+      extra: Partial<TgMessage> = {},
+      date = 1_700_000_000,
+    ): TgMessage => ({
+      message_id: nextId++,
+      date,
+      chat: { id: FORUM, type: "supergroup", title: "Team", is_forum: true },
+      from: { id: OWNER, first_name: "Ada" },
+      message_thread_id: thread,
+      is_topic_message: true,
+      ...extra,
+    });
+    const ignore = { action: "ignore", reason: "no-text" } as const;
+
+    it("names topics from their service messages and follows renames, closing and reopening", () => {
+      store.record(
+        inTopic(42, { forum_topic_created: { name: "Release planning", icon_color: 7322096 } }),
+        ignore,
+      );
+      store.record(inTopic(42, { text: "hi" }, 1_700_000_100), {
+        action: "ignore",
+        reason: "not-addressed",
+      });
+      store.record(inTopic(7, { text: "elsewhere" }), {
+        action: "ignore",
+        reason: "not-addressed",
+      });
+      expect(store.topicName(FORUM, 42)).toBe("Release planning");
+      expect(store.topicName(FORUM, 7)).toBeUndefined();
+      expect(store.topicName(FORUM, undefined)).toBeUndefined();
+
+      store.record(inTopic(42, { forum_topic_edited: { name: "Releases" } }), ignore);
+      store.record(inTopic(42, { forum_topic_closed: {} }), ignore);
+      expect(store.topics(FORUM)).toEqual([
+        {
+          threadId: 42,
+          name: "Releases",
+          closed: true,
+          iconColor: 7322096,
+          lastActivity: 1_700_000_100_000,
+        },
+        { threadId: 7, closed: false, lastActivity: 1_700_000_000_000 },
+      ]);
+      store.record(
+        inTopic(42, {
+          forum_topic_reopened: {},
+          forum_topic_edited: { icon_custom_emoji_id: "55" },
+        }),
+        ignore,
+      );
+      expect(store.topics(FORUM)[0]).toMatchObject({ closed: false, iconCustomEmojiId: "55" });
+      store.record(inTopic(42, { forum_topic_edited: { icon_custom_emoji_id: "" } }), ignore);
+      expect(store.topics(FORUM)[0]?.iconCustomEmojiId).toBeUndefined();
+    });
+
+    it("tracks the General topic's hidden state, and shows topic names in history", () => {
+      store.record(
+        {
+          message_id: nextId++,
+          date: 1_700_000_000,
+          chat: { id: FORUM, type: "supergroup", title: "Team" },
+          general_forum_topic_hidden: {},
+        },
+        ignore,
+      );
+      expect(store.topics(FORUM)).toEqual([
+        { threadId: 1, name: "General", closed: false, hidden: true },
+      ]);
+
+      store.record(inTopic(9, { forum_topic_created: { name: "Bugs" } }), ignore);
+      store.record(inTopic(9, { text: "crash on start" }), {
+        action: "ignore",
+        reason: "not-addressed",
+      });
+      const page = store.history({ chatId: FORUM, range: { kind: "last", count: 5 }, limit: 5 });
+      expect(page.messages.at(-1)).toMatchObject({
+        text: "crash on start",
+        threadId: 9,
+        topic: "Bugs",
+      });
+    });
+
+    it("upgrades a schema 10 store, keeping the topics seen so far (unnamed)", () => {
+      store.record(inTopic(33, { text: "old" }), { action: "ignore", reason: "not-addressed" });
+      store.close();
+      const db = new DatabaseSync(file);
+      db.exec("DROP TABLE topics; PRAGMA user_version = 10;");
+      db.close();
+
+      store = MessageStore.open(file);
+      expect(store.topics(FORUM)).toEqual([
+        { threadId: 33, closed: false, lastActivity: 1_700_000_000_000 },
+      ]);
+      const check = new DatabaseSync(file, { readOnly: true });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+      check.close();
+    });
+  });
+
   it("upgrades a schema 9 store by adding the ephemeral columns", async () => {
     store.record(message(GROUP, "before"), { action: "ignore", reason: "not-addressed" });
     store.close();
@@ -530,7 +633,7 @@ describe("MessageStore", () => {
       ["psst", { id: 12, receiverId: OWNER }],
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
     check.close();
   });
 
@@ -555,7 +658,7 @@ describe("MessageStore", () => {
       expect.objectContaining({ persistentId: "opt-b", messageId: 20, text: "about this option" }),
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
     check.close();
   });
 
@@ -578,7 +681,7 @@ describe("MessageStore", () => {
     store.saveTranscript(OWNER, 60, { ok: true, text: "kept" });
     expect(store.mediaFor(OWNER, 60)?.transcript).toEqual({ ok: true, text: "kept" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
     check.close();
   });
 
@@ -591,7 +694,7 @@ describe("MessageStore", () => {
     store.saveCustomEmoji([{ id: "9", emoji: "🔥", format: "video" }]);
     expect(store.customEmoji(["9"]).get("9")?.emoji).toBe("🔥");
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
     check.close();
   });
 
@@ -621,7 +724,7 @@ describe("MessageStore", () => {
     );
     expect(store.unreadCount(OWNER)).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
     check.close();
   });
 
@@ -661,7 +764,7 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
     check.close();
     store = MessageStore.open(file);
   });
@@ -888,7 +991,7 @@ describe("MessageStore", () => {
         ["answer", null, "sidecar"],
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
       check.close();
     });
   });

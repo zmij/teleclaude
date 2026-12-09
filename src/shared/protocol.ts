@@ -40,6 +40,29 @@ export interface ChatRef {
   title?: string;
   /** The forum topic or private-chat thread the message is in, if any. */
   threadId?: number;
+  /** That topic's name, when the bot has seen it named. */
+  topic?: string;
+}
+
+/** A forum topic (or private-chat topic) the bot has seen. */
+export interface TopicInfo {
+  threadId: number;
+  /** Absent until a service message names it. */
+  name?: string;
+  closed: boolean;
+  /** The General topic only: hidden from the topic list. */
+  hidden?: boolean;
+  iconColor?: number;
+  iconCustomEmojiId?: string;
+  /** When its latest message was sent, ms since epoch. */
+  lastActivity?: number;
+  /** A t.me link that opens it. */
+  link?: string;
+}
+
+export interface TopicsResult {
+  chatId: number;
+  topics: TopicInfo[];
 }
 
 export interface SenderRef {
@@ -143,7 +166,7 @@ export type SessionEvent =
   /** A vote or a change of vote in a poll that asked for each vote (`notifyVotes`). */
   | {
       type: "poll-vote";
-      poll: { id: string; question: string; chatId: number; threadId?: number };
+      poll: { id: string; question: string; chatId: number; threadId?: number; topic?: string };
       voter: SenderRef;
       /** Whether the voter has access to the bot. */
       allowed: boolean;
@@ -157,6 +180,9 @@ export type SessionEvent =
   | {
       type: "reaction";
       chatId: number;
+      /** The topic of the message reacted to, when it is in one (and its name, when known). */
+      threadId?: number;
+      topic?: string;
       /** The message reacted to (Telegram id), and whether the bot sent it. */
       messageId: number;
       onBotMessage: boolean;
@@ -245,6 +271,8 @@ export type Request =
    * message store and access grants; for the attached session.
    */
   | { id: number; type: "contacts"; sessionId: string; kind: ContactsKind; limit: number }
+  /** The topics the bot has seen in a chat (the owner's private chat by default). */
+  | { id: number; type: "topics"; sessionId: string; chatId?: number }
   /**
    * Sets the bot's reaction on a message (one emoji, or one custom emoji by
    * id), or clears it (neither).
@@ -425,6 +453,8 @@ export interface HistoryMessage {
   /** When it was sent, ms since epoch. */
   at: number;
   threadId?: number;
+  /** The topic's name, when known. */
+  topic?: string;
   from: SenderRef;
   text?: string;
   /** Set on forwarded messages: who wrote it originally. */
@@ -605,8 +635,12 @@ export interface BotSettings {
   canJoinGroups: boolean;
   /** Privacy mode off: the bot sees every group message, not just mentions. */
   canReadAllGroupMessages: boolean;
-  /** Threads in the bot's private chats (BotFather "Threaded Mode"). */
+  /** Topics in the bot's private chats (BotFather "Threaded Mode"). */
   topicsEnabled: boolean;
+  /** Users may create topics in their private chat with the bot (Bot API 9.4). */
+  usersCreateTopics?: boolean;
+  /** The topic sidebar in private chats (Bot API 10.5). */
+  topicSidebar?: boolean;
   /** Bot management mode: may create and manage other bots for users. */
   canManageBots: boolean;
 }
@@ -663,6 +697,7 @@ export type Response =
       poll?: PollState;
       polls?: PollSummary[];
       contacts?: ContactsResult;
+      topics?: TopicsResult;
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
@@ -891,6 +926,10 @@ export function parseRequest(value: unknown): Request {
         range: parseHistoryRange(record.range),
         ...(record.unread === true && { unread: true }),
       };
+    }
+    case "topics": {
+      const chatId = optionalInteger(record, "chatId");
+      return { id, type, sessionId, ...(chatId !== undefined && { chatId }) };
     }
     case "contacts": {
       const kind = record.kind ?? "all";

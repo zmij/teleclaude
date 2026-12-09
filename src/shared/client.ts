@@ -13,6 +13,7 @@ import {
   type SendOutcome,
   type SessionEvent,
   type StatusResult,
+  type TopicsResult,
   type TranscribeResult,
 } from "./protocol.js";
 
@@ -39,6 +40,7 @@ export interface Reply {
   poll?: PollState;
   polls?: PollSummary[];
   contacts?: ContactsResult;
+  topics?: TopicsResult;
 }
 
 /** A connection to a sidecar's IPC socket. */
@@ -136,6 +138,7 @@ export class SidecarConnection {
         ...(message.poll !== undefined && { poll: message.poll }),
         ...(message.polls !== undefined && { polls: message.polls }),
         ...(message.contacts !== undefined && { contacts: message.contacts }),
+        ...(message.topics !== undefined && { topics: message.topics }),
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

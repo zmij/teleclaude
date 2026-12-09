@@ -94,7 +94,7 @@ describe("answerCommand", () => {
         "@test_bot (900)",
         "• Polling: on; session: none connected",
         "• Privacy mode: on (sees mentions and commands only)",
-        "• Can be added to groups: yes; threads in private chats: yes; manages bots: no",
+        "• Can be added to groups: yes; topics in private chats: yes (users may create them: no; sidebar: no); manages bots: no",
         "• Messages kept for 1w; access granted: 1 DM, 0 group",
         "",
         "Groups (seen recently):",

@@ -36,6 +36,8 @@ export interface PollManagerDeps {
   notify: (event: SessionEvent) => void;
   /** Messages replying to options of the poll sent as `messageId` (by persistent id). */
   optionReplies?: (chatId: number, messageId: number) => OptionReply[];
+  /** A topic's name, when known, for votes in polls sent to a topic. */
+  topicName?: (chatId: number, threadId: number) => string | undefined;
   log: (line: string) => void;
   now?: () => number;
 }
@@ -268,6 +270,10 @@ export class PollManager {
     this.#deps.store.recordVote(poll.id, voter, allowed, answer.option_ids, this.#now());
     const voters = this.#deps.store.currentVoters(poll.id);
     if (poll.notifyVotes) {
+      const topic =
+        poll.threadId === undefined
+          ? undefined
+          : this.#deps.topicName?.(poll.chatId, poll.threadId);
       this.#deps.notify({
         type: "poll-vote",
         poll: {
@@ -275,6 +281,7 @@ export class PollManager {
           question: poll.question,
           chatId: poll.chatId,
           ...(poll.threadId !== undefined && { threadId: poll.threadId }),
+          ...(topic !== undefined && { topic }),
         },
         voter: access === undefined ? voter : { ...voter, access },
         allowed,

@@ -96,7 +96,7 @@ Your own Telegram commands come from `commands` in the config and from the proje
 ## Guides
 
 - [Messages, access and history](docs/messages.md): who reaches Claude, groups, replies, forwarded
-  messages as an unread inbox, history, contacts, granting access.
+  messages as an unread inbox, history, topics, contacts, granting access.
 - [Delegating routine messages](docs/delegation.md): triage and agent helpers, instructions, the
   project file.
 - [Polls](docs/polls.md), [Media](docs/media.md), [Reactions](docs/reactions.md).

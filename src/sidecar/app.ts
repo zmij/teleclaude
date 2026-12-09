@@ -164,6 +164,25 @@ export function staleNotice(count: number): string {
 /** Telegram's limit for a photo caption; a longer response text follows the picture. */
 export const PHOTO_CAPTION_CHARS = 1024;
 
+/**
+ * A t.me link that opens a topic: `t.me/c/<id>/<thread>` in a supergroup
+ * (its id without the -100 prefix), `t.me/<bot>/<thread>` in the bot's
+ * private chats (Bot API 10.5). None for basic groups, which have no topics.
+ */
+export function topicLink(
+  chatId: number,
+  threadId: number,
+  botUsername: string,
+): string | undefined {
+  if (chatId > 0) {
+    return `https://t.me/${botUsername}/${threadId}`;
+  }
+  const id = String(-chatId);
+  return id.startsWith("100") && id.length > 3
+    ? `https://t.me/c/${id.slice(3)}/${threadId}`
+    : undefined;
+}
+
 /** How often the sidecar deletes messages past their retention. */
 export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -728,6 +747,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     const times = forwards.map((message) => message.date * 1000);
     const { chat } = last;
+    const backlogTopic = store.topicName(chat.id, threadId);
     server.notifyAttached({
       type: "backlog",
       chat: {
@@ -735,6 +755,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         type: chat.type === "channel" ? "supergroup" : chat.type,
         ...(chat.title !== undefined && { title: chat.title }),
         ...(threadId !== undefined && { threadId }),
+        ...(backlogTopic !== undefined && { topic: backlogTopic }),
       },
       count: forwards.length,
       oldest: Math.min(...times),
@@ -815,6 +836,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       received === undefined || ephemeral !== undefined
         ? received
         : await autoTranscribe(chat.id, message.message_id, threadId, received);
+    const topic = store.topicName(chat.id, threadId);
     const delivered = await server.deliverMessage({
       text: decision.text,
       chat: {
@@ -822,6 +844,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         type: chat.type,
         ...(chat.title !== undefined && { title: chat.title }),
         ...(threadId !== undefined && { threadId }),
+        ...(topic !== undefined && { topic }),
       },
       from: {
         id: from?.id ?? 0,
@@ -883,9 +906,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (store.reactionsSubscribed(update.chatId, update.messageId)) {
       // Describe custom emoji if the lookup answers soon; else they show as ids.
       await Promise.race([lookup, sleep(CUSTOM_EMOJI_WAIT_MS)]);
+      const reactedThread = store.threadOf(update.chatId, update.messageId);
+      const reactedTopic = store.topicName(update.chatId, reactedThread);
       server.notifyAttached({
         type: "reaction",
         chatId: update.chatId,
+        ...(reactedThread !== undefined && { threadId: reactedThread }),
+        ...(reactedTopic !== undefined && { topic: reactedTopic }),
         messageId: update.messageId,
         onBotMessage: store.sentByBot(update.chatId, update.messageId),
         ...(update.user !== undefined && {
@@ -952,6 +979,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   const polls = new PollManager({
     optionReplies: (chatId, messageId) => store.optionReplies(chatId, messageId),
+    topicName: (chatId, threadId) => store.topicName(chatId, threadId),
     telegram: {
       // A poll is the session asking in the chat: recorded, and an answer there.
       sendPoll: async (args) => {
@@ -1096,6 +1124,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       results: (id) => polls.results(id),
       list: (openOnly) => polls.list(openOnly),
     },
+    topics: (chatId) => ({
+      chatId,
+      topics: store.topics(chatId).map((topic) => {
+        const link = topicLink(chatId, topic.threadId, identity.username);
+        return link === undefined ? topic : { ...topic, link };
+      }),
+    }),
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
     history: readHistory,
     historyCount: (query) => store.historyCount(query),

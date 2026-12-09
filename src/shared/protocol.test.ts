@@ -127,6 +127,20 @@ describe("ephemeral sends", () => {
   });
 });
 
+describe("topics requests", () => {
+  it("take an optional chat and refuse a malformed one", () => {
+    expect(parseRequest({ id: 1, type: "topics", sessionId: "s" })).toEqual({
+      id: 1,
+      type: "topics",
+      sessionId: "s",
+    });
+    expect(parseRequest({ id: 2, type: "topics", sessionId: "s", chatId: -100777 })).toMatchObject({
+      chatId: -100777,
+    });
+    expect(() => parseRequest({ id: 3, type: "topics", sessionId: "s", chatId: "team" })).toThrow();
+  });
+});
+
 describe("transcribe requests", () => {
   it("needs a message id and takes an optional chat and retry", () => {
     expect(parseRequest({ id: 1, type: "transcribe", sessionId: "s", messageId: 7 })).toEqual({
