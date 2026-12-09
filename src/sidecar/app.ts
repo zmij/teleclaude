@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import type { BotConfig, CommandConfig } from "../shared/config.js";
 import type {
+  ButtonsOption,
   SenderAccess,
   SendOutcome,
   TranscribeRequest,
@@ -30,8 +31,10 @@ import {
 import { type HistoryLookup, NO_SESSION_REPLY, SidecarServer } from "./server.js";
 import type { MessageStore } from "./store.js";
 import {
+  type CallbackPress,
   EPHEMERAL_REPLY_WINDOW_MS,
   type EphemeralSend,
+  type InlineKeyboard,
   type MenuCommand,
   type PollingEnd,
   type ReactionUpdate,
@@ -40,6 +43,21 @@ import {
 import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
+
+/** What someone without access is told when they press a button. */
+export const BUTTON_NOT_ALLOWED = "Only people allowed to use this bot can press these buttons.";
+/** What a press on buttons already answered (sent with `once`) is told. */
+export const BUTTON_ALREADY_ANSWERED = "This was already answered.";
+
+/** The presser as the store and events keep them. */
+function pressUser(from: CallbackPress["from"]): { id: number; name?: string; username?: string } {
+  const name = [from.first_name, from.last_name].filter(Boolean).join(" ");
+  return {
+    id: from.id,
+    ...(name !== "" && { name }),
+    ...(from.username !== undefined && { username: from.username }),
+  };
+}
 
 /**
  * The thread to answer in: set only for topic messages (forum topics and
@@ -346,14 +364,48 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   /** Who sends on behalf of the attached session, for the audit trail. */
   const sessionBy = (): string => `session ${server.attachedLabel ?? "(unknown)"}`;
 
+  /**
+   * Runs a send with buttons under its message, when there are any: stores
+   * them first (Telegram only sees their ids), ties them to the last message
+   * sent, and forgets them when the send fails.
+   */
+  const withButtons = async (
+    chatId: number,
+    options: ButtonsOption | undefined,
+    ephemeral: boolean,
+    send: (keyboard: InlineKeyboard | undefined) => Promise<number[]>,
+  ): Promise<number[]> => {
+    if (options?.buttons === undefined) {
+      return send(undefined);
+    }
+    const { keyboard, ids } = store.createButtons(chatId, options.buttons, options.once === true);
+    let messageIds: number[];
+    try {
+      messageIds = await send(keyboard);
+    } catch (error) {
+      store.discardButtons(ids);
+      throw error;
+    }
+    const last = messageIds.at(-1);
+    if (last === undefined) {
+      store.discardButtons(ids);
+    } else {
+      store.attachButtons(ids, last, ephemeral);
+    }
+    return messageIds;
+  };
+
   /** Sends a text and records it in the audit trail; returns the sent message ids. */
   const sendText = async (
     chatId: number,
     text: string,
     threadId: number | undefined,
     by: string,
+    buttons?: ButtonsOption,
   ): Promise<number[]> => {
-    const messageIds = await telegram.send(chatId, text, threadId);
+    const messageIds = await withButtons(chatId, buttons, false, (keyboard) =>
+      telegram.send(chatId, text, threadId, undefined, keyboard),
+    );
     store.recordSent({ chatId, threadId, messageIds, text, by });
     return messageIds;
   };
@@ -420,12 +472,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     threadId: number | undefined,
     target: { toUserId: number; replyToEphemeral?: number | undefined },
     by: string,
+    buttons?: ButtonsOption,
   ): Promise<SendOutcome> => {
     const plan = await planEphemeral(chatId, target);
     let fallback = "fallback" in plan ? plan.fallback : undefined;
     if ("ephemeral" in plan) {
       try {
-        const ephemeralIds = await telegram.send(chatId, text, threadId, plan.ephemeral);
+        const ephemeralIds = await withButtons(chatId, buttons, true, (keyboard) =>
+          telegram.send(chatId, text, threadId, plan.ephemeral, keyboard),
+        );
         store.recordSent({
           chatId,
           threadId,
@@ -439,7 +494,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         fallback = `Telegram refused the ephemeral message (${(error as Error).message}): sent publicly instead`;
       }
     }
-    const messageIds = await sendText(chatId, text, threadId, by);
+    const messageIds = await sendText(chatId, text, threadId, by, buttons);
     return { messageIds, ...(fallback !== undefined && chatId < 0 && { fallback }) };
   };
 
@@ -931,6 +986,78 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
   };
 
+  /**
+   * A button press: always answered at once (the person's spinner stops),
+   * recorded, and passed to the session when the presser has access. Presses
+   * on removed buttons, or on buttons the sidecar does not know, are only
+   * answered.
+   */
+  const onCallback = async (press: CallbackPress): Promise<void> => {
+    const message = press.message;
+    const ephemeral =
+      message !== undefined &&
+      message.message_id === 0 &&
+      message.ephemeral_message_id !== undefined;
+    const messageId = ephemeral ? message?.ephemeral_message_id : message?.message_id;
+    const button =
+      message === undefined || messageId === undefined
+        ? undefined
+        : store.pressedButton(press.data, message.chat.id, messageId, ephemeral);
+    const answer = async (text?: string): Promise<void> => {
+      try {
+        await telegram.answerCallback(press.id, text);
+      } catch (error) {
+        log(`answering a button press failed: ${(error as Error).message}`);
+      }
+    };
+    if (button === undefined || message === undefined || messageId === undefined) {
+      await answer();
+      return;
+    }
+    const allowed = isAllowed(press.from.id);
+    if (!allowed) {
+      await answer(BUTTON_NOT_ALLOWED);
+      store.recordPress(button, pressUser(press.from), false);
+      return;
+    }
+    if (button.removed) {
+      await answer(BUTTON_ALREADY_ANSWERED);
+      return;
+    }
+    await answer(button.toast);
+    store.recordPress(button, pressUser(press.from), true);
+    let removed = false;
+    if (button.once) {
+      // Later presses are only answered, whether or not Telegram lets the buttons go.
+      store.markButtonsRemoved(message.chat.id, messageId, ephemeral);
+      if (!ephemeral) {
+        try {
+          await telegram.removeButtons(message.chat.id, messageId);
+          removed = true;
+        } catch (error) {
+          log(
+            `removing the buttons under message ${messageId} failed: ${(error as Error).message}`,
+          );
+        }
+      }
+    }
+    const threadId = message.is_topic_message === true ? message.message_thread_id : undefined;
+    const topic = store.topicName(message.chat.id, threadId);
+    const user = pressUser(press.from);
+    server.notifyAttached({
+      type: "button-press",
+      chatId: message.chat.id,
+      ...(threadId !== undefined && { threadId }),
+      ...(topic !== undefined && { topic }),
+      messageId,
+      ...(ephemeral && { ephemeral: true }),
+      text: button.text,
+      label: button.label,
+      user: { ...user, access: accessOf(user.id) },
+      ...(removed && { removed: true }),
+    });
+  };
+
   const onEnd = (end: PollingEnd): void => {
     if (end.kind === "stopped") {
       return;
@@ -1021,6 +1148,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           log(`handling a reaction update failed: ${(error as Error).message}`);
         }
       },
+      async (press) => {
+        try {
+          await onCallback(press);
+        } catch (error) {
+          log(`handling a button press failed: ${(error as Error).message}`);
+        }
+      },
     );
 
   const prune = (): void => {
@@ -1077,22 +1211,23 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   const server = new SidecarServer({
     messenger: {
-      send: async (chatId, text, threadId, from) => {
+      send: async (chatId, text, threadId, from, buttons) => {
         if (from === "sidecar") {
-          return sendText(chatId, text, threadId, "sidecar");
+          return sendText(chatId, text, threadId, "sidecar", buttons);
         }
         // A session's answer ends "typing…" and marks the instructions answered.
-        const messageIds = await sendText(chatId, text, threadId, sessionBy());
+        const messageIds = await sendText(chatId, text, threadId, sessionBy(), buttons);
         await answered(chatId);
         return messageIds;
       },
-      sendEphemeral: async (chatId, text, threadId, target, from = "session") => {
+      sendEphemeral: async (chatId, text, threadId, target, from = "session", buttons) => {
         const sent = await sendEphemeralText(
           chatId,
           text,
           threadId,
           target,
           from === "sidecar" ? "sidecar" : sessionBy(),
+          buttons,
         );
         if (from === "session") {
           await answered(chatId);
@@ -1100,6 +1235,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         return sent;
       },
     },
+    buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
     reactions: {
       react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
       subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),
@@ -1152,7 +1288,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           const plan = await planEphemeral(request.chatId, target);
           if ("ephemeral" in plan) {
             try {
-              const ephemeralIds = await sendMedia(telegram, request, plan.ephemeral);
+              const ephemeralIds = await withButtons(request.chatId, request, true, (keyboard) =>
+                sendMedia(telegram, request, plan.ephemeral, keyboard),
+              );
               store.recordSent({
                 chatId: request.chatId,
                 threadId: request.threadId,
@@ -1170,7 +1308,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             fallback = plan.fallback;
           }
         }
-        const messageIds = await sendMedia(telegram, request);
+        const messageIds = await withButtons(request.chatId, request, false, (keyboard) =>
+          sendMedia(telegram, request, undefined, keyboard),
+        );
         store.recordSent({
           chatId: request.chatId,
           threadId: request.threadId,

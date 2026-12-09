@@ -13,7 +13,7 @@ import {
   type SendKind,
 } from "./media.js";
 import type { MessageStore } from "./store.js";
-import type { EphemeralSend, OutgoingMedia, TelegramPort } from "./telegram.js";
+import type { EphemeralSend, InlineKeyboard, OutgoingMedia, TelegramPort } from "./telegram.js";
 
 /**
  * Downloads and sends for the attached session. The session owns the files
@@ -72,6 +72,7 @@ export async function sendMedia(
   telegram: Pick<TelegramPort, "sendMedia">,
   request: SendMediaRequest & { chatId: number },
   ephemeral?: EphemeralSend,
+  replyMarkup?: InlineKeyboard,
 ): Promise<number[]> {
   const files: OutgoingMedia[] = [];
   for (const file of request.files) {
@@ -95,6 +96,9 @@ export async function sendMedia(
   if (request.caption !== undefined && request.caption.length > MAX_CAPTION_LENGTH) {
     throw new Error(`captions are limited to ${MAX_CAPTION_LENGTH} characters`);
   }
+  if (files.length > 1 && replyMarkup !== undefined) {
+    throw new Error("Telegram puts no buttons under an album: send one file, or a text with them");
+  }
   if (files.length > 1) {
     const problem = albumProblem(files.map((file) => file.kind));
     if (problem !== undefined) {
@@ -107,5 +111,6 @@ export async function sendMedia(
     silent: request.silent,
     spoiler: request.spoiler,
     ...(ephemeral !== undefined && { ephemeral }),
+    ...(replyMarkup !== undefined && { replyMarkup }),
   });
 }

@@ -2,6 +2,7 @@ import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { type ButtonPress, type ButtonRows, isCallbackButton } from "../shared/buttons.js";
 import type {
   ContactsKind,
   ContactsResult,
@@ -25,6 +26,7 @@ import {
   senderName,
   type TgMessage,
 } from "./routing.js";
+import type { InlineKeyboard } from "./telegram.js";
 
 /**
  * Per-bot state in one SQLite database per bot identity:
@@ -44,7 +46,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 /** Schema 4: the media table. */
 const MEDIA_SCHEMA = `
@@ -96,6 +98,52 @@ const TOPICS_SCHEMA = `
 
 /** The General topic's thread id (its messages carry none). */
 export const GENERAL_TOPIC = 1;
+
+/** Schema 12: buttons under the bot's messages, and presses of them. */
+const BUTTONS_SCHEMA = `
+  -- Every button the bot put under a message. Callback buttons carry the
+  -- session's label; Telegram only ever sees "b:<id>" as their data.
+  CREATE TABLE IF NOT EXISTS buttons (
+    id          INTEGER PRIMARY KEY,
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER,            -- set once sent: the Telegram id, or the ephemeral id
+    ephemeral   INTEGER NOT NULL DEFAULT 0,
+    position    INTEGER NOT NULL,   -- row * 100 + column
+    kind        TEXT    NOT NULL,   -- callback | url | copy
+    text        TEXT    NOT NULL,
+    label       TEXT,               -- callback buttons: what the session gets back
+    toast       TEXT,
+    once        INTEGER NOT NULL DEFAULT 0,
+    removed_at  INTEGER,            -- the buttons were taken off the message
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS buttons_by_message ON buttons (chat_id, message_id);
+  CREATE TABLE IF NOT EXISTS button_presses (
+    id          INTEGER PRIMARY KEY,
+    button_id   INTEGER NOT NULL,
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    user_id     INTEGER NOT NULL,
+    user_name   TEXT,
+    username    TEXT,
+    allowed     INTEGER NOT NULL,
+    at          INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS presses_by_message ON button_presses (chat_id, message_id);
+`;
+
+/** A callback button as the store keeps it. */
+export interface StoredButton {
+  id: number;
+  chatId: number;
+  messageId?: number;
+  ephemeral: boolean;
+  text: string;
+  label: string;
+  toast?: string;
+  once: boolean;
+  removed: boolean;
+}
 
 const CUSTOM_EMOJI_SCHEMA = `
   CREATE TABLE IF NOT EXISTS custom_emoji (
@@ -447,6 +495,7 @@ export class MessageStore {
         WHERE thread_id IS NOT NULL GROUP BY chat_id, thread_id;
       `);
     }
+    db.exec(BUTTONS_SCHEMA); // 11 → 12: buttons and presses
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -708,6 +757,207 @@ export class MessageStore {
         .prepare("UPDATE messages SET sent_by = ? WHERE id = last_insert_rowid()")
         .run(sent.by);
     }
+  }
+
+  /**
+   * Stores the buttons for a message about to be sent and returns Telegram's
+   * keyboard for them: callback buttons carry `b:<id>`, never the label.
+   * The ids are attached to the message once it is sent ({@link attachButtons}).
+   */
+  createButtons(
+    chatId: number,
+    rows: ButtonRows,
+    once: boolean,
+    at = Date.now(),
+  ): { keyboard: InlineKeyboard; ids: number[] } {
+    const insert = this.#db.prepare(
+      `INSERT INTO buttons (chat_id, position, kind, text, label, toast, once, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const ids: number[] = [];
+    const keyboard = rows.map((row, r) =>
+      row.map((button, c) => {
+        const kind = "url" in button ? "url" : "copy" in button ? "copy" : "callback";
+        const label = isCallbackButton(button) ? (button.label ?? button.text) : null;
+        const toast = isCallbackButton(button) ? (button.toast ?? null) : null;
+        const result = insert.run(
+          chatId,
+          r * 100 + c,
+          kind,
+          button.text,
+          label,
+          toast,
+          once ? 1 : 0,
+          at,
+        );
+        const id = Number(result.lastInsertRowid);
+        ids.push(id);
+        if ("url" in button) {
+          return { text: button.text, url: button.url };
+        }
+        if ("copy" in button) {
+          return { text: button.text, copy_text: { text: button.copy } };
+        }
+        return { text: button.text, callback_data: `b:${id}` };
+      }),
+    );
+    return { keyboard: { inline_keyboard: keyboard }, ids };
+  }
+
+  /** Ties stored buttons to the message they went out under. */
+  attachButtons(ids: readonly number[], messageId: number, ephemeral: boolean): void {
+    const update = this.#db.prepare(
+      "UPDATE buttons SET message_id = ?, ephemeral = ? WHERE id = ?",
+    );
+    for (const id of ids) {
+      update.run(messageId, ephemeral ? 1 : 0, id);
+    }
+  }
+
+  /** Forgets buttons whose message was never sent. */
+  discardButtons(ids: readonly number[]): void {
+    const remove = this.#db.prepare("DELETE FROM buttons WHERE id = ? AND message_id IS NULL");
+    for (const id of ids) {
+      remove.run(id);
+    }
+  }
+
+  /**
+   * The callback button a press's data names, if it is one of the bot's and
+   * under the message the press came from (data from Telegram is checked,
+   * never trusted).
+   */
+  pressedButton(
+    data: string | undefined,
+    chatId: number,
+    messageId: number,
+    ephemeral: boolean,
+  ): StoredButton | undefined {
+    const match = /^b:(\d{1,15})$/.exec(data ?? "");
+    if (match === null) {
+      return undefined;
+    }
+    const row = this.#db
+      .prepare(
+        `SELECT id, chat_id, message_id, ephemeral, text, label, toast, once, removed_at
+         FROM buttons WHERE id = ? AND kind = 'callback'`,
+      )
+      .get(Number(match[1])) as
+      | {
+          id: number;
+          chat_id: number;
+          message_id: number | null;
+          ephemeral: number;
+          text: string;
+          label: string | null;
+          toast: string | null;
+          once: number;
+          removed_at: number | null;
+        }
+      | undefined;
+    if (
+      row === undefined ||
+      row.chat_id !== chatId ||
+      row.message_id !== messageId ||
+      (row.ephemeral === 1) !== ephemeral
+    ) {
+      return undefined;
+    }
+    return {
+      id: row.id,
+      chatId: row.chat_id,
+      messageId: row.message_id,
+      ephemeral: row.ephemeral === 1,
+      text: row.text,
+      label: row.label ?? row.text,
+      ...(row.toast !== null && { toast: row.toast }),
+      once: row.once === 1,
+      removed: row.removed_at !== null,
+    };
+  }
+
+  /** Records a press of a callback button. */
+  recordPress(
+    button: StoredButton,
+    user: { id: number; name?: string | undefined; username?: string | undefined },
+    allowed: boolean,
+    at = Date.now(),
+  ): void {
+    this.#db
+      .prepare(
+        `INSERT INTO button_presses (button_id, chat_id, message_id, user_id, user_name, username, allowed, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        button.id,
+        button.chatId,
+        button.messageId ?? 0,
+        user.id,
+        user.name ?? null,
+        user.username ?? null,
+        allowed ? 1 : 0,
+        at,
+      );
+  }
+
+  /** Marks the buttons under a message as taken off it. */
+  markButtonsRemoved(chatId: number, messageId: number, ephemeral: boolean, at = Date.now()): void {
+    this.#db
+      .prepare(
+        "UPDATE buttons SET removed_at = ? WHERE chat_id = ? AND message_id = ? AND ephemeral = ? AND removed_at IS NULL",
+      )
+      .run(at, chatId, messageId, ephemeral ? 1 : 0);
+  }
+
+  /** The buttons under a message, in order (texts), and whether they were removed. */
+  buttonsOn(
+    chatId: number,
+    messageId: number,
+    ephemeral: boolean,
+  ): { texts: string[]; removed: boolean } | undefined {
+    const rows = this.#db
+      .prepare(
+        `SELECT text, removed_at FROM buttons
+         WHERE chat_id = ? AND message_id = ? AND ephemeral = ? ORDER BY position`,
+      )
+      .all(chatId, messageId, ephemeral ? 1 : 0) as { text: string; removed_at: number | null }[];
+    if (rows.length === 0) {
+      return undefined;
+    }
+    return {
+      texts: rows.map((row) => row.text),
+      removed: rows.some((row) => row.removed_at !== null),
+    };
+  }
+
+  /** Presses of the buttons under a message, oldest first. */
+  buttonPresses(chatId: number, messageId: number): ButtonPress[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT b.text, b.label, p.user_id, p.user_name, p.username, p.allowed, p.at
+         FROM button_presses p JOIN buttons b ON b.id = p.button_id
+         WHERE p.chat_id = ? AND p.message_id = ? ORDER BY p.id`,
+      )
+      .all(chatId, messageId) as {
+      text: string;
+      label: string | null;
+      user_id: number;
+      user_name: string | null;
+      username: string | null;
+      allowed: number;
+      at: number;
+    }[];
+    return rows.map((row) => ({
+      text: row.text,
+      label: row.label ?? row.text,
+      user: {
+        id: row.user_id,
+        ...(row.user_name !== null && { name: row.user_name }),
+        ...(row.username !== null && { username: row.username }),
+      },
+      allowed: row.allowed === 1,
+      at: row.at,
+    }));
   }
 
   /**
@@ -998,6 +1248,21 @@ export class MessageStore {
       }
       if (message.botReaction !== undefined) {
         message.botReaction = describe(message.botReaction);
+      }
+      if (message.fromBot !== undefined) {
+        const ephemeral = message.ephemeral !== undefined;
+        const id = message.ephemeral?.id ?? message.id;
+        const buttons = this.buttonsOn(query.chatId, id, ephemeral);
+        if (buttons !== undefined) {
+          message.buttons = buttons.texts;
+          if (buttons.removed) {
+            message.buttonsRemoved = true;
+          }
+          const presses = this.buttonPresses(query.chatId, id);
+          if (presses.length > 0) {
+            message.presses = presses;
+          }
+        }
       }
       if (message.replyToOption !== undefined && message.replyTo !== undefined) {
         message.replyToOption = this.optionReply(
@@ -1291,6 +1556,8 @@ export class MessageStore {
     this.#db.exec("DELETE FROM media WHERE message_row NOT IN (SELECT id FROM messages)");
     this.#db.prepare("DELETE FROM reactions WHERE at < ?").run(before);
     this.#db.prepare("DELETE FROM reaction_counts WHERE at < ?").run(before);
+    this.#db.prepare("DELETE FROM button_presses WHERE at < ?").run(before);
+    this.#db.prepare("DELETE FROM buttons WHERE created_at < ?").run(before);
     this.polls.pruneClosedBefore(before);
     return Number(result.changes);
   }

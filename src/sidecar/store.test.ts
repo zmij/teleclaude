@@ -605,7 +605,86 @@ describe("MessageStore", () => {
         { threadId: 33, closed: false, lastActivity: 1_700_000_000_000 },
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+      check.close();
+    });
+  });
+
+  describe("buttons", () => {
+    it("keeps labels off Telegram's data and ties buttons to their message", () => {
+      const { keyboard, ids } = store.createButtons(
+        OWNER,
+        [
+          [
+            { text: "Yes", label: "approve-deploy", toast: "OK" },
+            { text: "Docs", url: "https://x.dev" },
+          ],
+        ],
+        true,
+        1000,
+      );
+      expect(keyboard.inline_keyboard[0]?.[0]).toEqual({
+        text: "Yes",
+        callback_data: `b:${ids[0]}`,
+      });
+      expect(keyboard.inline_keyboard[0]?.[1]).toEqual({ text: "Docs", url: "https://x.dev" });
+      // Not sent yet: no message to press it under.
+      expect(store.pressedButton(`b:${ids[0]}`, OWNER, 55, false)).toBeUndefined();
+
+      store.attachButtons(ids, 55, false);
+      const button = store.pressedButton(`b:${ids[0]}`, OWNER, 55, false);
+      expect(button).toMatchObject({
+        text: "Yes",
+        label: "approve-deploy",
+        toast: "OK",
+        once: true,
+      });
+      // The wrong message, chat, kind or made-up data name no button.
+      expect(store.pressedButton(`b:${ids[0]}`, OWNER, 56, false)).toBeUndefined();
+      expect(store.pressedButton(`b:${ids[0]}`, GROUP, 55, false)).toBeUndefined();
+      expect(store.pressedButton(`b:${ids[0]}`, OWNER, 55, true)).toBeUndefined();
+      expect(store.pressedButton(`b:${ids[1]}`, OWNER, 55, false)).toBeUndefined();
+      expect(store.pressedButton("approve-deploy", OWNER, 55, false)).toBeUndefined();
+
+      store.recordPress(button as NonNullable<typeof button>, { id: 7, name: "Ann" }, true, 2000);
+      store.recordPress(button as NonNullable<typeof button>, { id: 8 }, false, 3000);
+      expect(store.buttonPresses(OWNER, 55)).toEqual([
+        {
+          text: "Yes",
+          label: "approve-deploy",
+          user: { id: 7, name: "Ann" },
+          allowed: true,
+          at: 2000,
+        },
+        { text: "Yes", label: "approve-deploy", user: { id: 8 }, allowed: false, at: 3000 },
+      ]);
+      expect(store.buttonsOn(OWNER, 55, false)).toEqual({ texts: ["Yes", "Docs"], removed: false });
+      store.markButtonsRemoved(OWNER, 55, false);
+      expect(store.pressedButton(`b:${ids[0]}`, OWNER, 55, false)?.removed).toBe(true);
+
+      // Retention removes old buttons and presses.
+      store.pruneBefore(5000);
+      expect(store.buttonPresses(OWNER, 55)).toEqual([]);
+      expect(store.buttonsOn(OWNER, 55, false)).toBeUndefined();
+    });
+
+    it("forgets buttons whose message was never sent", () => {
+      const { ids } = store.createButtons(OWNER, [[{ text: "A" }]], false);
+      store.discardButtons(ids);
+      store.attachButtons(ids, 9, false);
+      expect(store.buttonsOn(OWNER, 9, false)).toBeUndefined();
+    });
+
+    it("upgrades a schema 11 store with the buttons tables", () => {
+      store.close();
+      const db = new DatabaseSync(file);
+      db.exec("DROP TABLE buttons; DROP TABLE button_presses; PRAGMA user_version = 11;");
+      db.close();
+      store = MessageStore.open(file);
+      const { ids } = store.createButtons(OWNER, [[{ text: "A" }]], false);
+      expect(ids).toHaveLength(1);
+      const check = new DatabaseSync(file, { readOnly: true });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
       check.close();
     });
   });
@@ -633,7 +712,7 @@ describe("MessageStore", () => {
       ["psst", { id: 12, receiverId: OWNER }],
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
     check.close();
   });
 
@@ -658,7 +737,7 @@ describe("MessageStore", () => {
       expect.objectContaining({ persistentId: "opt-b", messageId: 20, text: "about this option" }),
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
     check.close();
   });
 
@@ -681,7 +760,7 @@ describe("MessageStore", () => {
     store.saveTranscript(OWNER, 60, { ok: true, text: "kept" });
     expect(store.mediaFor(OWNER, 60)?.transcript).toEqual({ ok: true, text: "kept" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
     check.close();
   });
 
@@ -694,7 +773,7 @@ describe("MessageStore", () => {
     store.saveCustomEmoji([{ id: "9", emoji: "🔥", format: "video" }]);
     expect(store.customEmoji(["9"]).get("9")?.emoji).toBe("🔥");
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
     check.close();
   });
 
@@ -724,7 +803,7 @@ describe("MessageStore", () => {
     );
     expect(store.unreadCount(OWNER)).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
     check.close();
   });
 
@@ -764,7 +843,7 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
     check.close();
     store = MessageStore.open(file);
   });
@@ -991,7 +1070,7 @@ describe("MessageStore", () => {
         ["answer", null, "sidecar"],
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
       check.close();
     });
   });

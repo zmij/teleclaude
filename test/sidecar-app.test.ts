@@ -12,7 +12,9 @@ import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
 import { NO_SESSION_REPLY } from "../src/sidecar/server.js";
 import { MessageStore } from "../src/sidecar/store.js";
 import type {
+  CallbackPress,
   EphemeralSend,
+  InlineKeyboard,
   OutgoingMedia,
   PollingEnd,
   ReactionUpdate,
@@ -61,7 +63,19 @@ class FakeTelegram implements TelegramPort {
     return { id: 900, username: "test_bot" };
   }
 
-  async send(chatId: number, text: string, threadId?: number, ephemeral?: EphemeralSend) {
+  /** Keyboards sent, by the message id they went out under. */
+  readonly keyboards = new Map<number, InlineKeyboard>();
+  readonly answered: { id: string; text?: string }[] = [];
+  readonly removedButtons: { chatId: number; messageId: number }[] = [];
+  #onCallback: ((press: CallbackPress) => Promise<void>) | undefined;
+
+  async send(
+    chatId: number,
+    text: string,
+    threadId?: number,
+    ephemeral?: EphemeralSend,
+    replyMarkup?: InlineKeyboard,
+  ) {
     if (ephemeral !== undefined && this.refuseEphemeral) {
       throw new Error("Bad Request: EPHEMERAL_MESSAGE_FORBIDDEN");
     }
@@ -71,7 +85,23 @@ class FakeTelegram implements TelegramPort {
       ...(threadId !== undefined && { threadId }),
       ...(ephemeral !== undefined && { ephemeral }),
     });
-    return [ephemeral === undefined ? this.#nextSent++ : this.#nextEphemeral++];
+    const id = ephemeral === undefined ? this.#nextSent++ : this.#nextEphemeral++;
+    if (replyMarkup !== undefined) {
+      this.keyboards.set(id, replyMarkup);
+    }
+    return [id];
+  }
+
+  async answerCallback(id: string, text?: string) {
+    this.answered.push({ id, ...(text !== undefined && { text }) });
+  }
+
+  async removeButtons(chatId: number, messageId: number) {
+    this.removedButtons.push({ chatId, messageId });
+  }
+
+  press(press: CallbackPress) {
+    return this.#onCallback?.(press);
   }
 
   async memberStatus() {
@@ -122,7 +152,11 @@ class FakeTelegram implements TelegramPort {
 
   async sendMedia(chatId: number, files: OutgoingMedia[], options: SendMediaOptions) {
     this.media.push({ chatId, files, options });
-    return files.map((_, index) => (options.ephemeral !== undefined ? 9500 : 500) + index);
+    const ids = files.map((_, index) => (options.ephemeral !== undefined ? 9500 : 500) + index);
+    if (options.replyMarkup !== undefined) {
+      this.keyboards.set(ids.at(-1) as number, options.replyMarkup);
+    }
+    return ids;
   }
 
   async react(chatId: number, messageId: number, emoji: string | undefined) {
@@ -198,9 +232,11 @@ class FakeTelegram implements TelegramPort {
     onEnd: (end: PollingEnd) => void,
     onPoll?: (update: PollUpdate) => Promise<void>,
     onReaction?: (update: ReactionUpdate) => Promise<void>,
+    onCallback?: (press: CallbackPress) => Promise<void>,
   ) {
     this.#onPoll = onPoll;
     this.#onReaction = onReaction;
+    this.#onCallback = onCallback;
     this.#onMessage = onMessage;
     this.#onEnd = onEnd;
     this.polling = true;
@@ -1974,6 +2010,241 @@ describe("sidecar with Telegram, store and sessions", () => {
     await expect(
       request({ type: "send", sessionId: "a", text: "hi", chatId: GROUP }),
     ).rejects.toMatchObject({ code: "chat-not-allowed" });
+  });
+
+  describe("buttons", () => {
+    const presses = (events: SessionEvent[]) => events.filter((e) => e.type === "button-press");
+    /** The callback data of the button with this text under a sent message. */
+    const dataOf = (messageId: number, text: string): string => {
+      const button = telegram.keyboards
+        .get(messageId)
+        ?.inline_keyboard.flat()
+        .find((entry) => entry.text === text);
+      if (button?.callback_data === undefined) {
+        throw new Error(`no callback button "${text}" under ${messageId}`);
+      }
+      return button.callback_data;
+    };
+    const press = (
+      id: string,
+      from: number,
+      chatId: number,
+      messageId: number,
+      data: string,
+    ): CallbackPress => ({
+      id,
+      from: { id: from, first_name: `user${from}` },
+      message: { message_id: messageId, chat: { id: chatId } },
+      data,
+    });
+
+    it("sends buttons, keeps the session's labels off Telegram, and passes on an owner's press", async () => {
+      const events = await attachedSession("a");
+      const reply = await request({
+        type: "send",
+        sessionId: "a",
+        text: "Deploy now?",
+        chatId: OWNER,
+        buttons: [
+          [
+            { text: "Yes", label: "deploy-yes", toast: "Deploying" },
+            {
+              text: "No",
+              label: "a label longer than Telegram's 64 bytes of callback data allow, for sure",
+            },
+          ],
+          [
+            { text: "Open PR", url: "https://github.com/zmij/teleclaude/pull/1" },
+            { text: "Copy", copy: "pnpm check" },
+          ],
+        ],
+      });
+      const messageId = reply.sent?.messageIds[0] as number;
+      const keyboard = telegram.keyboards.get(messageId)?.inline_keyboard ?? [];
+      expect(keyboard[1]).toEqual([
+        { text: "Open PR", url: "https://github.com/zmij/teleclaude/pull/1" },
+        { text: "Copy", copy_text: { text: "pnpm check" } },
+      ]);
+      // Telegram only sees ids, never the labels.
+      for (const button of keyboard[0] ?? []) {
+        expect(button.callback_data).toMatch(/^b:\d+$/);
+      }
+
+      await telegram.press(press("cb1", OWNER, OWNER, messageId, dataOf(messageId, "Yes")));
+      expect(telegram.answered).toEqual([{ id: "cb1", text: "Deploying" }]);
+      await vi.waitFor(() => expect(presses(events)).toHaveLength(1));
+      expect(presses(events)[0]).toMatchObject({
+        type: "button-press",
+        chatId: OWNER,
+        messageId,
+        text: "Yes",
+        label: "deploy-yes",
+        user: { id: OWNER, access: "owner" },
+      });
+      expect(telegram.removedButtons).toEqual([]);
+
+      const read = await request({
+        type: "button-presses",
+        sessionId: "a",
+        chatId: OWNER,
+        messageId,
+      });
+      expect(read.presses).toMatchObject([{ text: "Yes", label: "deploy-yes", allowed: true }]);
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        chatId: OWNER,
+        range: { kind: "list", ids: [messageId] },
+      });
+      expect(history.history?.messages[0]).toMatchObject({
+        buttons: ["Yes", "No", "Open PR", "Copy"],
+        presses: [{ text: "Yes", allowed: true }],
+      });
+    });
+
+    it("answers presses by people without access but does not pass them on", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(inGroup(OWNER, "@test_bot hi"));
+      const reply = await request({
+        type: "send",
+        sessionId: "a",
+        text: "Who is in?",
+        chatId: GROUP,
+        buttons: [[{ text: "Me" }]],
+      });
+      const messageId = reply.sent?.messageIds[0] as number;
+      await telegram.press(press("cb2", STRANGER, GROUP, messageId, dataOf(messageId, "Me")));
+      expect(telegram.answered).toEqual([
+        { id: "cb2", text: "Only people allowed to use this bot can press these buttons." },
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(presses(events)).toEqual([]);
+      const read = await request({
+        type: "button-presses",
+        sessionId: "a",
+        chatId: GROUP,
+        messageId,
+      });
+      expect(read.presses).toMatchObject([{ text: "Me", label: "Me", allowed: false }]);
+    });
+
+    it("removes buttons sent with once after the first allowed press, and only answers later ones", async () => {
+      const events = await attachedSession("a");
+      const reply = await request({
+        type: "send",
+        sessionId: "a",
+        text: "Merge?",
+        chatId: OWNER,
+        buttons: [[{ text: "Merge" }, { text: "Wait" }]],
+        once: true,
+      });
+      const messageId = reply.sent?.messageIds[0] as number;
+      const merge = dataOf(messageId, "Merge");
+      await telegram.press(press("cb3", OWNER, OWNER, messageId, merge));
+      await vi.waitFor(() => expect(presses(events)).toHaveLength(1));
+      expect(presses(events)[0]).toMatchObject({ removed: true });
+      expect(telegram.removedButtons).toEqual([{ chatId: OWNER, messageId }]);
+
+      await telegram.press(press("cb4", OWNER, OWNER, messageId, merge));
+      expect(telegram.answered.at(-1)).toEqual({ id: "cb4", text: "This was already answered." });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(presses(events)).toHaveLength(1);
+    });
+
+    it("ignores data that names no button of that message, but still answers", async () => {
+      const events = await attachedSession("a");
+      const first = await request({
+        type: "send",
+        sessionId: "a",
+        text: "One",
+        chatId: OWNER,
+        buttons: [[{ text: "A" }]],
+      });
+      const second = await request({ type: "send", sessionId: "a", text: "Two", chatId: OWNER });
+      const data = dataOf(first.sent?.messageIds[0] as number, "A");
+      // The right button id, the wrong message; and made-up data.
+      await telegram.press(press("cb5", OWNER, OWNER, second.sent?.messageIds[0] as number, data));
+      await telegram.press(
+        press("cb6", OWNER, OWNER, first.sent?.messageIds[0] as number, "b:999999"),
+      );
+      expect(telegram.answered).toEqual([{ id: "cb5" }, { id: "cb6" }]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(presses(events)).toEqual([]);
+    });
+
+    it("puts buttons under a single file, refuses them on albums, and checks their shape", async () => {
+      await attachedSession("a");
+      const file = path.join(dir, "shot.png");
+      await writeFile(file, "png");
+      const reply = await request({
+        type: "send-media",
+        sessionId: "a",
+        chatId: OWNER,
+        files: [{ path: file }],
+        buttons: [[{ text: "Looks good", label: "ok" }]],
+      });
+      const messageId = reply.sent?.messageIds[0] as number;
+      expect(telegram.keyboards.get(messageId)?.inline_keyboard[0]?.[0]?.text).toBe("Looks good");
+
+      await expect(
+        request({
+          type: "send-media",
+          sessionId: "a",
+          chatId: OWNER,
+          files: [{ path: file }, { path: file }],
+          buttons: [[{ text: "x" }]],
+        }),
+      ).rejects.toThrow(/no buttons under an album/);
+      await expect(
+        request({
+          type: "send",
+          sessionId: "a",
+          text: "bad",
+          chatId: OWNER,
+          buttons: [[{ text: "Hack", url: "javascript:alert(1)" }]],
+        }),
+      ).rejects.toThrow(/https:\/\/ or tg:\/\//);
+      await expect(
+        request({
+          type: "send",
+          sessionId: "a",
+          text: "bad",
+          chatId: OWNER,
+          buttons: [[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ text: `${n}` }))],
+        }),
+      ).rejects.toThrow(/more than 8 buttons/);
+      await expect(
+        request({ type: "send", sessionId: "a", text: "bad", chatId: OWNER, once: true }),
+      ).rejects.toThrow(/once needs buttons/);
+    });
+
+    it("lets presses on ephemeral messages through by their ephemeral id", async () => {
+      telegram.botStatus = "administrator";
+      const events = await attachedSession("a");
+      await telegram.receive(inGroup(OWNER, "@test_bot hi"));
+      const reply = await request({
+        type: "send",
+        sessionId: "a",
+        text: "Just for you",
+        chatId: GROUP,
+        toUserId: OWNER,
+        buttons: [[{ text: "Got it" }]],
+      });
+      const ephemeralId = reply.sent?.ephemeralIds?.[0] as number;
+      const data = dataOf(ephemeralId, "Got it");
+      await telegram.press({
+        id: "cb7",
+        from: { id: OWNER, first_name: "Owner" },
+        message: { message_id: 0, ephemeral_message_id: ephemeralId, chat: { id: GROUP } },
+        data,
+      });
+      await vi.waitFor(() => expect(presses(events)).toHaveLength(1));
+      expect(presses(events)[0]).toMatchObject({
+        messageId: ephemeralId,
+        ephemeral: true,
+        text: "Got it",
+      });
+    });
   });
 
   describe("reactions and the audit trail", () => {

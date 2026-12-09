@@ -3,8 +3,10 @@
 //
 //   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>] [--bot <name>]
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]
-//       [--notify-reactions] [--to-user <id> [--reply-to-ephemeral <id>]]  < text
-//       (--to-user: ephemeral in a group, only that user sees it)
+//       [--notify-reactions] [--to-user <id> [--reply-to-ephemeral <id>]]
+//       [--buttons <JSON rows> [--once]]  < text
+//       (--to-user: ephemeral in a group, only that user sees it; --buttons: [[{"text":"Yes","label":"yes"}]])
+//   node ctl.mjs button-presses --session <id> [--bot <name>] [--chat <id>] --message <id>
 //   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍 | --custom-emoji <id>]
 //       (no --emoji clears the bot's reaction)
 //   node ctl.mjs reactions-subscribe|reactions-unsubscribe --session <id> [--bot <name>] [--chat <id>]
@@ -25,12 +27,15 @@
 //   node ctl.mjs transcribe --session <id> [--bot <name>] [--chat <id>] --message <id> [--retry]
 //   node ctl.mjs send-media --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--to-user <id> [--reply-to-ephemeral <id>]]
-//       < {"files":[{"path":"/abs/file.png","kind":"photo"}],"caption":"…","silent":false,"spoiler":false}
+//       < {"files":[{"path":"/abs/file.png","kind":"photo"}],"caption":"…","silent":false,"spoiler":false,
+//          "buttons":[[{"text":"Looks good","label":"ok"}]],"once":true}
 //   node ctl.mjs transcription status|install|uninstall [--bot <name>]   (no sidecar needed)
 //   node ctl.mjs restart [--session <id>] [--bot <name>]   (stops the sidecar; the bridge starts a new one)
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
+
 import { parseArgs } from "node:util";
+import { type ButtonRows, parseButtons } from "../shared/buttons.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import { DELEGATE_MODES, type DelegateMode, loadConfig, resolveBot } from "../shared/config.js";
 import { historyRange } from "../shared/history.js";
@@ -75,6 +80,8 @@ const { values, positionals } = parseArgs({
     "to-user": { type: "string" },
     "reply-to-ephemeral": { type: "string" },
     "notify-reactions": { type: "boolean" },
+    buttons: { type: "string" },
+    once: { type: "boolean" },
   },
 });
 
@@ -88,6 +95,23 @@ async function readStdin(): Promise<string> {
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+/** `--buttons` (JSON rows) and `--once`, checked here and again by the sidecar. */
+function buttonOptions(): { buttons?: ButtonRows; once?: true } {
+  if (values.buttons === undefined) {
+    if (values.once === true) {
+      throw new Error("--once needs --buttons");
+    }
+    return {};
+  }
+  let buttons: unknown;
+  try {
+    buttons = JSON.parse(values.buttons);
+  } catch {
+    throw new Error('--buttons must be JSON: rows of buttons, such as [[{"text":"Yes"}]]');
+  }
+  return { buttons: parseButtons(buttons), ...(values.once === true && { once: true }) };
 }
 
 /** `--to-user` and `--reply-to-ephemeral`: an ephemeral send to one user in a group. */
@@ -312,11 +336,25 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(threadId !== undefined && { threadId }),
         ...(values["notify-reactions"] === true && { notifyReactions: true }),
         ...ephemeralOptions(),
+        ...buttonOptions(),
+      };
+    }
+    case "button-presses": {
+      const messageId = integer("message", values.message);
+      if (messageId === undefined) {
+        throw new Error("--message is required: the bot's message with the buttons");
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "button-presses",
+        sessionId,
+        messageId,
+        ...(chatId !== undefined && { chatId }),
       };
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
       );
   }
 }

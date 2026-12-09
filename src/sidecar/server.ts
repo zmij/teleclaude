@@ -1,9 +1,11 @@
 import { chmod } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
+import type { ButtonPress } from "../shared/buttons.js";
 import type { CommandConfig } from "../shared/config.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import type { PollSpec, PollState, PollSummary } from "../shared/polls.js";
 import {
+  type ButtonsOption,
   type ChatRef,
   type ContactsKind,
   type ContactsResult,
@@ -50,6 +52,7 @@ export interface Messenger {
     text: string,
     threadId: number | undefined,
     from: "session" | "sidecar",
+    buttons?: ButtonsOption,
   ): Promise<number[]>;
   /**
    * A session's ephemeral send in a group: ephemeral when Telegram allows it,
@@ -61,6 +64,7 @@ export interface Messenger {
     threadId: number | undefined,
     target: { toUserId: number; replyToEphemeral?: number | undefined },
     from?: "session" | "sidecar",
+    buttons?: ButtonsOption,
   ): Promise<SendOutcome>;
 }
 
@@ -95,6 +99,8 @@ export interface IncomingMessage {
 }
 
 export interface SidecarServerOptions {
+  /** Presses of the buttons under one of the bot's messages. */
+  buttonPresses?: (chatId: number, messageId: number) => ButtonPress[];
   messenger: Messenger;
   /** The owner's private chat: attachment notices go here, and sends default to it. */
   ownerChatId: number;
@@ -683,6 +689,25 @@ export class SidecarServer {
         }
         return;
       }
+      case "button-presses": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot",
+          );
+          return;
+        }
+        const presses = this.#options.buttonPresses?.(chatId, request.messageId) ?? [];
+        this.#write(connection, { type: "response", id, ok: true, presses });
+        return;
+      }
       case "send": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(connection, id, "not-attached", "only the attached session can send");
@@ -702,13 +727,23 @@ export class SidecarServer {
         try {
           const messenger = this.#options.messenger;
           if (request.toUserId !== undefined && messenger.sendEphemeral !== undefined) {
-            sent = await messenger.sendEphemeral(chatId, request.text, request.threadId, {
-              toUserId: request.toUserId,
-              replyToEphemeral: request.replyToEphemeral,
-            });
+            sent = await messenger.sendEphemeral(
+              chatId,
+              request.text,
+              request.threadId,
+              { toUserId: request.toUserId, replyToEphemeral: request.replyToEphemeral },
+              "session",
+              buttonsOf(request),
+            );
           } else {
             sent = {
-              messageIds: await messenger.send(chatId, request.text, request.threadId, "session"),
+              messageIds: await messenger.send(
+                chatId,
+                request.text,
+                request.threadId,
+                "session",
+                buttonsOf(request),
+              ),
             };
           }
         } catch (error) {
@@ -817,4 +852,11 @@ export class SidecarServer {
   #log(line: string): void {
     this.#options.log?.(line);
   }
+}
+
+/** The buttons a send request asks for, if any. */
+function buttonsOf(request: ButtonsOption): ButtonsOption | undefined {
+  return request.buttons === undefined
+    ? undefined
+    : { buttons: request.buttons, ...(request.once === true && { once: true }) };
 }
