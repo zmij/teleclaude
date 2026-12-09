@@ -169,6 +169,8 @@ describe("sidecar IPC with several sessions", () => {
       attachedLabel: "project-b",
       pid: process.pid,
       polling: true,
+      connections: 3,
+      sessions: 2,
     });
   });
 
@@ -293,6 +295,8 @@ describe("sidecar IPC with several sessions", () => {
       attached: false,
       pid: process.pid,
       polling: true,
+      connections: 1,
+      sessions: 0,
     });
   });
 

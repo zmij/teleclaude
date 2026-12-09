@@ -114,6 +114,16 @@ describe("answerCommand", () => {
     );
   });
 
+  it("shows the owner, and only the owner, which build runs and since when", async () => {
+    context.build = { label: "0.1.42 (253031570ea1)", uptimeMs: 3 * 3_600_000 };
+    expect(await run("status")).toBe(
+      "No Claude session is connected.\nteleclaude 0.1.42 (253031570ea1), up 3h",
+    );
+    const stranger = { ...ownerDm(), from: { id: 77, is_bot: false, first_name: "X" } };
+    expect(await run("status", "", stranger)).toBe("No Claude session is connected.");
+    context.build = undefined;
+  });
+
   it("grants access to the sender of a forwarded message the owner replies to", async () => {
     const reply = ownerDm({ reply_to_message: forwardedFrom(BEA) });
     expect(await run("allow", "dm", reply)).toBe("Bea (@bea, 5) now has private-chat access.");

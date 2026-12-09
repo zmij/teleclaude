@@ -278,6 +278,8 @@ export type Request =
   | { id: number; type: "attach"; sessionId: string; ifUnattached?: boolean }
   | { id: number; type: "detach"; sessionId: string }
   | { id: number; type: "status"; sessionId: string }
+  /** The sidecar's health: named checks and the worst of them (ok, degraded, down). */
+  | { id: number; type: "health"; sessionId: string }
   /** Presses of the buttons under one of the bot's messages; attached session only. */
   | { id: number; type: "button-presses"; sessionId: string; chatId?: number; messageId: number }
   /**
@@ -791,6 +793,38 @@ export interface StatusResult {
   delegation?: Delegation;
   /** Voice transcription: not-configured, not-installed, installing, ready, or failed: why. */
   transcription?: string;
+  /** The sidecar's build: plugin version, and the release's source commit. */
+  version?: string;
+  source?: string;
+  /** When the sidecar started, ms since epoch. */
+  startedAt?: number;
+  /** When the last Telegram update arrived, and the last successful poll (heartbeat). */
+  lastUpdateAt?: number;
+  lastPollOkAt?: number;
+  /** The last Telegram API error (method or place, Telegram's description; never content). */
+  lastError?: { at: number; where: string; message: string };
+  /** Telegram API errors in the last five minutes. */
+  recentErrors?: number;
+  /** Voice notes waiting for the transcriber. */
+  transcriptionQueue?: number;
+  openPolls?: number;
+  pendingConfirmations?: number;
+  /** IPC connections (bridges and ctl) and registered sessions. */
+  connections?: number;
+  sessions?: number;
+}
+
+export type HealthStatus = "ok" | "degraded" | "down";
+
+export interface HealthCheck {
+  name: string;
+  status: HealthStatus;
+  detail: string;
+}
+
+export interface HealthReport {
+  status: HealthStatus;
+  checks: HealthCheck[];
 }
 
 /** The bot's own settings, as Telegram reports them. */
@@ -853,6 +887,7 @@ export type Response =
       id: number;
       ok: true;
       status?: StatusResult;
+      health?: HealthReport;
       info?: InfoResult;
       history?: HistoryResult;
       count?: HistoryCount;
@@ -899,6 +934,7 @@ export function parseRequest(value: unknown): Request {
     }
     case "detach":
     case "status":
+    case "health":
     case "resume-polling":
     case "shutdown":
       return { id, type, sessionId };

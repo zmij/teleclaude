@@ -34,9 +34,13 @@ const PEN_PAL = 1004;
 const GROUP = -100777;
 
 /** Stands in for Telegram: lets the test inject updates and polling failures. */
+import type { ActivitySnapshot } from "../src/sidecar/health.js";
+
 class FakeTelegram implements TelegramPort {
   readonly sent: { chatId: number; text: string; threadId?: number; ephemeral?: EphemeralSend }[] =
     [];
+  /** What the sidecar last heard from Telegram, as the real adapter reports it. */
+  activity: ActivitySnapshot | undefined = undefined;
   /** The bot's member status in groups (ephemeral messages at any time need an administrator). */
   botStatus = "member";
   memberStatusCalls = 0;
@@ -1694,9 +1698,12 @@ describe("sidecar with Telegram, store and sessions", () => {
 
     it("tells the owner in a private chat that no session is connected", async () => {
       await telegram.receive(command(dm(OWNER, ""), "/status"));
+      // The owner also sees the build and uptime.
       expect(telegram.sent.at(-1)).toEqual({
         chatId: OWNER,
-        text: "No Claude session is connected.",
+        text: expect.stringMatching(
+          /^No Claude session is connected\.\nteleclaude \S+.*, up \d+s$/,
+        ),
       });
     });
 
@@ -2898,6 +2905,41 @@ describe("sidecar with Telegram, store and sessions", () => {
       { sender_id: OWNER, action: "ignore", reason: "not-addressed" },
       { sender_id: STRANGER, action: "ignore", reason: "not-allowed" },
     ]);
+  });
+
+  it("reports build, Telegram activity and queues in status, and its health", async () => {
+    await attachedSession("a");
+    telegram.activity = {
+      lastPollOkAt: Date.now() - 1000,
+      lastUpdateAt: Date.now() - 2000,
+      lastError: { at: Date.now() - 3000, where: "sendMessage", message: "400: Bad Request: x" },
+      recentErrors: 1,
+    };
+    const status = (await request({ type: "status", sessionId: "a" })).status;
+    expect(status).toMatchObject({
+      version: expect.any(String),
+      startedAt: expect.any(Number),
+      lastPollOkAt: expect.any(Number),
+      lastUpdateAt: expect.any(Number),
+      lastError: { where: "sendMessage", message: "400: Bad Request: x" },
+      recentErrors: 1,
+      transcriptionQueue: 0,
+      openPolls: 0,
+      pendingConfirmations: 0,
+      sessions: 1,
+    });
+    expect(status?.connections).toBeGreaterThanOrEqual(1);
+
+    const health = (await request({ type: "health", sessionId: "a" })).health;
+    expect(health?.status).toBe("ok");
+    expect(health?.checks.map((c) => c.name)).toEqual(
+      expect.arrayContaining(["polling", "heartbeat", "telegram-errors", "store"]),
+    );
+
+    telegram.fail({ kind: "conflict" });
+    await vi.waitFor(async () =>
+      expect((await request({ type: "health", sessionId: "a" })).health?.status).toBe("down"),
+    );
   });
 
   it("stops on a polling conflict, tells the attached session, and resumes on request", async () => {
