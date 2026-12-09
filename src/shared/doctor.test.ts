@@ -243,7 +243,10 @@ describe("doctor", () => {
     expect(check(report, "sidecar build", "mybot")).toMatchObject({
       status: "warn",
       detail: "runs 0.1.58 (def5678), not the installed 0.1.60 (abc1234)",
-      hint: "/teleclaude restart mybot",
+      // Older than the installed build: the next session on it replaces the sidecar.
+      hint: expect.stringMatching(
+        /^fixes itself the next time a session on 0\.1\.60 .*restart mybot/,
+      ),
     });
     expect(check(report, "telegram", "mybot")).toMatchObject({
       status: "pass",

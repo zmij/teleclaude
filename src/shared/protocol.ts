@@ -224,7 +224,12 @@ export type SessionEvent =
    * The sidecar is shutting down on request (`/teleclaude restart`), so a
    * session expects the connection to drop and a fresh sidecar after it.
    */
-  | { type: "restarting"; by: string }
+  | {
+      type: "restarting";
+      by: string;
+      /** Why, beyond a plain request: "updating to 0.1.59" when a newer build replaces it. */
+      reason?: string;
+    }
   /** A vote or a change of vote in a poll that asked for each vote (`notifyVotes`). */
   | {
       type: "poll-vote";
@@ -402,7 +407,13 @@ export type Request =
    * Stops the sidecar cleanly so a fresh one can start (`/teleclaude restart`).
    * Any connection of this OS user may ask: the socket is private to the user.
    */
-  | { id: number; type: "shutdown"; sessionId: string }
+  | {
+      id: number;
+      type: "shutdown";
+      sessionId: string;
+      /** Why, for the notice and the log: "updating to 0.1.59" when a newer build replaces it. */
+      reason?: string;
+    }
   /** The bot's settings and known groups, or its role in one group (`chatId`). */
   | { id: number; type: "info"; sessionId: string; chatId?: number }
   /** Records how the session handles this bot's messages (for status and /status). */
@@ -1004,6 +1015,8 @@ export interface StatusResult {
   transcriptionQueue?: number;
   openPolls?: number;
   pendingConfirmations?: number;
+  /** Permission prompts put to the owner and not answered yet (a restart forgets them). */
+  pendingPermissions?: number;
   /** The bot puts permission prompts to the owner (`permission-relay`). */
   permissionRelay?: boolean;
   /** The systemd scope the sidecar runs in (`teleclaude-sidecar-<bot>.scope`), if any. */
@@ -1180,8 +1193,14 @@ export function parseRequest(value: unknown): Request {
     case "health":
     case "metrics":
     case "resume-polling":
-    case "shutdown":
       return { id, type, sessionId };
+    case "shutdown": {
+      const reason = record.reason;
+      if (reason !== undefined && (typeof reason !== "string" || reason.length > 200)) {
+        throw new ProtocolError("reason must be a short string");
+      }
+      return { id, type, sessionId, ...(reason !== undefined && { reason }) };
+    }
     case "delegation": {
       const mode = record.mode;
       if (typeof mode !== "string" || !DELEGATION_MODES.includes(mode)) {

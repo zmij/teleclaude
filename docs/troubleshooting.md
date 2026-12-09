@@ -46,9 +46,12 @@ and polling:
 - what is waiting: voice notes queued for transcription, open polls, admin actions waiting for
   the owner's confirmation;
 - any health checks that are not ok;
-- **"This sidecar runs build X, not this plugin's Y; run /teleclaude restart"** when the running
-  sidecar was started by an older (or newer) build than the plugin you now have, typically right
-  after `claude plugin update`. A sidecar keeps the build it started with until it restarts.
+- **"This sidecar runs build X, older than this plugin's Y"** when the running sidecar was started
+  by an older build than the plugin you now have, typically right after `claude plugin update`. A
+  sidecar keeps the build it started with until it restarts, and in its own systemd scope it
+  outlives the session that started it. This fixes itself: see [Updates](#updates). **"…not this
+  plugin's Y; run /teleclaude restart"** means it is newer (or another build of the same version),
+  which a session leaves alone.
 
 The owner's Telegram `/status` also shows the build and uptime.
 
@@ -125,6 +128,35 @@ other project's bot it happened to start.
 - **Its environment:** a sidecar starts with only what it needs (paths, locale, XDG and proxy
   settings, `TELECLAUDE_*`, `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, pip and Hugging Face
   settings), never the starting session's own variables or tokens.
+
+## Updates
+
+A sidecar runs the build it was started with, whichever session started it. When a session on a
+newer build connects to a sidecar on an older one, it replaces it: it asks the sidecar to restart
+(as `/teleclaude restart` does), and starts its own build. The bot says so silently
+("Restarting: updating to 0.1.59 (…) (requested by …)."), sessions connected to it see a
+toast, and the sidecar's log and OpenTelemetry log (`sidecar.shutdown`, with the reason) record
+it. The session that was attached attaches again by itself.
+
+- **Newer only.** The version is compared first; for two builds of the same version (another
+  release commit), the one installed last wins, once. A session on an older build never replaces a
+  newer sidecar: it keeps working with it. So it settles after one restart, never a loop. A
+  session gives up after three restarts that still leave an older sidecar (another old session
+  keeps starting its own); `/teleclaude restart` from a session on the new build fixes that once
+  the old sessions are gone.
+- **Not mid-task.** If the sidecar is transcribing voice notes, installing transcription, or
+  waiting on a permission prompt, the session waits until it is done (looking again every 30
+  seconds, for 15 minutes at most) before replacing it.
+
+What a restart keeps and what it loses:
+
+- **Kept** (in the store): messages and history, open polls and their timers, widgets, admin
+  actions waiting for confirmation, the attachment (the session attaches again with its project
+  commands, delegation and tag watches). Messages sent to the bot while it restarts wait at
+  Telegram and arrive when the new sidecar polls.
+- **Lost** (in memory only): voice notes queued for transcription (ask again), an unanswered
+  permission prompt (the prompt stays in the app; answer it there), the "typing…" indicator, and
+  the metrics, which start from zero.
 
 ## `/teleclaude` is missing, or says teleclaude could not start
 

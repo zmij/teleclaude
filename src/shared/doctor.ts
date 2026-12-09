@@ -5,6 +5,7 @@ import { type BotConfig, type Config, loadConfig } from "./config.js";
 import type { BotSettings, HealthReport, StatusResult } from "./protocol.js";
 import { canUseScope, sidecarScopeUnit } from "./scope.js";
 import type { EnvStatus } from "./transcription-env.js";
+import { shouldUpgrade } from "./upgrade.js";
 import { type BuildInfo, buildLabel } from "./version.js";
 
 /**
@@ -471,7 +472,9 @@ async function checkSidecar(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChe
             status: "warn",
             bot: bot.name,
             detail: `runs ${running}, not the installed ${installed}`,
-            hint: `/teleclaude restart ${bot.name}`,
+            hint: shouldUpgrade(deps.build, status)
+              ? `fixes itself the next time a session on ${installed} connects to it; or /teleclaude restart ${bot.name} now`
+              : `/teleclaude restart ${bot.name}`,
           },
     );
   }

@@ -122,7 +122,7 @@ type SessionEvent =
   | { type: "polling-stopped"; reason: string; message?: string }
   | { type: "polling-resumed" }
   | { type: "degraded"; kind: string; detail: string; recovered?: boolean }
-  | { type: "restarting"; by: string }
+  | { type: "restarting"; by: string; reason?: string }
   | {
       type: "poll-vote";
       poll: { id: string; question: string; chatId: number; threadId?: number; topic?: string };
@@ -3898,7 +3898,11 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
     case "restarting":
       // A requested restart, not a crash: the bridge reconnects to a fresh sidecar.
       if (state.restarting !== true) {
-        $.ui.toast(`teleclaude: ${bot}'s sidecar is restarting (requested by ${event.by})`);
+        $.ui.toast(
+          event.reason === undefined
+            ? `teleclaude: ${bot}'s sidecar is restarting (requested by ${event.by})`
+            : `teleclaude: ${bot}'s sidecar is restarting: ${event.reason} (requested by ${event.by})`,
+        );
       }
       return;
     case "poll-vote":
