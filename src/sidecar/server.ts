@@ -44,6 +44,12 @@ import {
   type TranscribeResult,
 } from "../shared/protocol.js";
 import { customReaction } from "../shared/reactions.js";
+import {
+  applyTagOverrides,
+  describeTagWatch,
+  type TagOverride,
+  type TagWatch,
+} from "../shared/tags.js";
 import type { MetricData } from "../shared/telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "../shared/telemetry/query.js";
 import type { WidgetAction, WidgetOutcome } from "../shared/widgets.js";
@@ -212,6 +218,8 @@ export interface SidecarServerOptions {
   ownMessages?: OwnMessages;
   /** The owner's private chat: attachment notices go here, and sends default to it. */
   ownerChatId: number;
+  /** The watched hashtags of the bot's config (`tags:`). */
+  tagWatches?: readonly TagWatch[];
   /** Lifecycle notices go without a sound (the bot's `quiet-notices`; default true). */
   quietNotices?: boolean;
   /** Whether sessions may send to a chat. */
@@ -304,6 +312,8 @@ export class SidecarServer {
   readonly #requestContext = new AsyncLocalStorage<{ outcome: string }>();
   /** How each registered session handles messages, when it delegates them. */
   readonly #delegations = new Map<string, Delegation>();
+  /** Each registered session's changes to the watched hashtags. */
+  readonly #tagOverrides = new Map<string, TagOverride[]>();
   /** The Telegram commands each registered session's project adds. */
   readonly #commands = new Map<string, Record<string, CommandConfig>>();
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
@@ -412,6 +422,17 @@ export class SidecarServer {
     return attached === undefined ? undefined : this.#delegations.get(attached.sessionId);
   }
 
+  /** The attached session's changes to the watched hashtags (none: the config's). */
+  get attachedTagOverrides(): readonly TagOverride[] {
+    const attached = this.#attachments.attached;
+    return (attached === undefined ? undefined : this.#tagOverrides.get(attached.sessionId)) ?? [];
+  }
+
+  /** The watched hashtags in force: the config's, with the attached session's changes. */
+  get tagWatches(): TagWatch[] {
+    return applyTagOverrides(this.#options.tagWatches ?? [], this.attachedTagOverrides);
+  }
+
   /** The Telegram commands the attached session's project adds. */
   get attachedCommands(): Record<string, CommandConfig> {
     const attached = this.#attachments.attached;
@@ -469,6 +490,7 @@ export class SidecarServer {
       void this.#apply(this.#attachments.unregister(connection));
       if (sessionId !== undefined && !this.#attachments.status(sessionId).registered) {
         this.#delegations.delete(sessionId);
+        this.#tagOverrides.delete(sessionId);
         this.#commands.delete(sessionId);
       }
       this.#checkCommands();
@@ -608,6 +630,12 @@ export class SidecarServer {
             pid: process.pid,
             ...(polling !== undefined && { polling: polling.active }),
             ...(this.attachedDelegation !== undefined && { delegation: this.attachedDelegation }),
+            ...(this.tagWatches.length > 0 && {
+              tags: {
+                watches: this.tagWatches.map(describeTagWatch),
+                changed: this.attachedTagOverrides.length > 0,
+              },
+            }),
             ...(transcription !== undefined && { transcription }),
             connections: this.#connections.size,
             sessions: this.#attachments.size,
@@ -647,6 +675,28 @@ export class SidecarServer {
           });
         }
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "tags": {
+        if (!this.#attachments.status(sessionId).registered) {
+          this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
+        }
+        if (request.overrides !== undefined) {
+          if (request.overrides.length === 0) {
+            this.#tagOverrides.delete(sessionId);
+          } else {
+            this.#tagOverrides.set(sessionId, request.overrides);
+          }
+        }
+        const overrides = this.#tagOverrides.get(sessionId) ?? [];
+        const config = [...(this.#options.tagWatches ?? [])];
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          tags: { config, overrides, effective: applyTagOverrides(config, overrides) },
+        });
         return;
       }
       case "commands": {

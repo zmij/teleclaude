@@ -3277,6 +3277,49 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(messages[0]).toMatchObject({ tag: { name: "bug", addressed: true } });
     });
 
+    it("lets the attached session change the watched tags, and reports them", async () => {
+      await restartWithTags();
+      const events = await attachedSession("a");
+      const changed = await request({
+        type: "tags",
+        sessionId: "a",
+        overrides: [
+          { tag: "bug" },
+          // On the wire a watch is in config form; the sidecar parses it.
+          { tag: "idea", watch: { to: "agent", model: "haiku" } as unknown as TagWatch },
+        ],
+      });
+      expect(changed.tags?.overrides.map((o) => o.tag)).toEqual(["bug", "idea"]);
+      expect(changed.tags?.effective.map((w) => w.tag)).toEqual([
+        "ui",
+        "secret",
+        "elsewhere",
+        "log",
+        "idea",
+      ]);
+      // #bug is no longer watched; #idea goes to an agent.
+      await telegram.receive(withTags(inGroup(STRANGER, "broken #bug", false)));
+      await telegram.receive(withTags(inGroup(STRANGER, "what about #idea", false)));
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message" }));
+      const messages = events.filter((event) => event.type === "message");
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatchObject({
+        tag: { name: "idea", to: "agent", model: "haiku", addressed: false },
+      });
+      const status = await request({ type: "status", sessionId: "a" });
+      expect(status.status?.tags?.changed).toBe(true);
+      expect(status.status?.tags?.watches).toContain("#idea → agent (haiku)");
+      // Back to the config.
+      const reset = await request({ type: "tags", sessionId: "a", overrides: [] });
+      expect(reset.tags?.effective.map((w) => w.tag)).toEqual([
+        "bug",
+        "ui",
+        "secret",
+        "elsewhere",
+        "log",
+      ]);
+    });
+
     it("says nothing in the chat when a tagged message finds no session", async () => {
       await restartWithTags();
       await telegram.receive(withTags(inGroup(STRANGER, "broken #bug", false)));

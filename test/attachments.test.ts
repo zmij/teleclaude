@@ -6,6 +6,7 @@ import {
   withBot,
   withDelegation,
   withoutBot,
+  withTagOverrides,
   withWidgetHandler,
 } from "../hooks/attachments.js";
 
@@ -86,5 +87,22 @@ describe("persisted attachments", () => {
         bots: { a: { widgetHandlers: { "a b": { mode: "agent" }, x: { mode: "robot" } } } },
       }),
     ).toEqual({ version: 1, bots: { a: {} } });
+  });
+
+  it("remembers a session's changes to the watched tags", () => {
+    let state = withBot(NO_ATTACHMENTS, "a");
+    state = withTagOverrides(state, "a", [
+      { tag: "bug", watch: { to: "agent", model: "haiku", retention: "3d" } },
+      { tag: "log" },
+    ]);
+    expect(readAttachments(JSON.parse(JSON.stringify(state)))).toEqual(state);
+    expect(withTagOverrides(state, "a", []).bots.a).toEqual({});
+    expect(withTagOverrides(state, "b", [{ tag: "x" }])).toBe(state);
+    expect(
+      readAttachments({
+        version: 1,
+        bots: { a: { tagOverrides: [{ tag: "bad tag" }, { tag: "ok", watch: [1] }, 5] } },
+      }),
+    ).toEqual({ version: 1, bots: { a: { tagOverrides: [{ tag: "ok" }] } } });
   });
 });

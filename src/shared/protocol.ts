@@ -5,7 +5,7 @@ import {
   parseAdminAction,
 } from "./admin.js";
 import { type ButtonPress, type ButtonRows, parseButtons } from "./buttons.js";
-import { type CommandConfig, parseCommandEntries } from "./config.js";
+import { type CommandConfig, parseCommandEntries, parseTagWatch } from "./config.js";
 import { type LinkPreview, parseLinkPreview, TEXT_FORMATS, type TextFormat } from "./format.js";
 import {
   type PermissionAction,
@@ -22,7 +22,13 @@ import {
   parsePollSpec,
 } from "./polls.js";
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
-import { normalizeTag, type TagTarget } from "./tags.js";
+import {
+  MAX_TAG_OVERRIDES,
+  normalizeTag,
+  type TagOverride,
+  type TagsResult,
+  type TagTarget,
+} from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "./telemetry/query.js";
 import {
@@ -401,6 +407,13 @@ export type Request =
   | { id: number; type: "info"; sessionId: string; chatId?: number }
   /** Records how the session handles this bot's messages (for status and /status). */
   | { id: number; type: "delegation"; sessionId: string; mode: DelegationMode; model?: string }
+  /**
+   * The bot's watched hashtags: with `overrides`, replaces the session's changes
+   * to them (empty: back to the config) while it is attached; always reports
+   * the config's watches, the changes and the watches in force. On the wire an
+   * override's `watch` is in config form (`retention: 3d`).
+   */
+  | { id: number; type: "tags"; sessionId: string; overrides?: TagOverride[] }
   /**
    * The Telegram commands the session's project adds to the bot (its
    * teleclaude file), used in the menu and routing while it is attached.
@@ -966,6 +979,8 @@ export interface StatusResult {
   polling?: boolean;
   /** How the attached session handles messages, when it delegates them. */
   delegation?: Delegation;
+  /** The watched hashtags in force, one line each, and whether a session changed them. */
+  tags?: { watches: string[]; changed: boolean };
   /** Voice transcription: not-configured, not-installed, installing, ready, or failed: why. */
   transcription?: string;
   /** The sidecar's build: plugin version, and the release's source commit. */
@@ -1081,6 +1096,7 @@ export type Response =
       status?: StatusResult;
       health?: HealthReport;
       metrics?: MetricData[];
+      tags?: TagsResult;
       info?: InfoResult;
       history?: HistoryResult;
       count?: HistoryCount;
@@ -1177,6 +1193,37 @@ export function parseRequest(value: unknown): Request {
         mode: mode as DelegationMode,
         ...(typeof model === "string" && model !== "" && { model }),
       };
+    }
+    case "tags": {
+      if (record.overrides === undefined) {
+        return { id, type, sessionId };
+      }
+      if (!Array.isArray(record.overrides) || record.overrides.length > MAX_TAG_OVERRIDES) {
+        throw new ProtocolError(`overrides must be a list of at most ${MAX_TAG_OVERRIDES}`);
+      }
+      const overrides: TagOverride[] = [];
+      const seen = new Set<string>();
+      for (const entry of record.overrides as unknown[]) {
+        const item = entry as Record<string, unknown> | null;
+        const tag = typeof item?.tag === "string" ? normalizeTag(item.tag) : undefined;
+        if (item === null || typeof item !== "object" || tag === undefined) {
+          throw new ProtocolError("each override needs a tag (letters, digits and _)");
+        }
+        if (seen.has(tag)) {
+          throw new ProtocolError(`#${tag} is changed twice`);
+        }
+        seen.add(tag);
+        if (item.watch === undefined || item.watch === null) {
+          overrides.push({ tag });
+          continue;
+        }
+        try {
+          overrides.push({ tag, watch: parseTagWatch(tag, item.watch, `#${tag}`) });
+        } catch (error) {
+          throw new ProtocolError((error as Error).message);
+        }
+      }
+      return { id, type, sessionId, overrides };
     }
     case "commands": {
       if (

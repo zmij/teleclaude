@@ -1396,8 +1396,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     };
   };
 
-  /** The hashtags the bot watches: the config's (a session's own come later). */
-  const tagWatches = (): readonly TagWatch[] => bot.tags;
+  /** The hashtags the bot watches: the config's, with the attached session's changes. */
+  const tagWatches = (): readonly TagWatch[] => server.tagWatches;
 
   /** Whether a user has access to the bot in this kind of chat (the owner everywhere). */
   const allowedIn = (chatType: string, userId: number): boolean => {
@@ -2151,6 +2151,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     ownerChatId: bot.ownerId,
     quietNotices: bot.quietNotices,
+    tagWatches: bot.tags,
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
     polling: {
       get active() {

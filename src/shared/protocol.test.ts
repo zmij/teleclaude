@@ -742,6 +742,38 @@ describe("keep and pins requests", () => {
     }
   });
 
+  it("checks the tags request and the session's changes", () => {
+    const tags = (overrides?: unknown) =>
+      parseRequest({ id: 1, type: "tags", sessionId: "s", overrides });
+    expect(tags()).toEqual({ id: 1, type: "tags", sessionId: "s" });
+    expect(
+      tags([
+        { tag: "#Bug", watch: { to: "agent", model: "haiku", retention: "3d" } },
+        { tag: "log" },
+      ]),
+    ).toMatchObject({
+      overrides: [
+        {
+          tag: "bug",
+          watch: {
+            tag: "bug",
+            to: "agent",
+            model: "haiku",
+            from: "all",
+            retention: 3 * 24 * 60 * 60 * 1000,
+          },
+        },
+        { tag: "log" },
+      ],
+    });
+    expect(tags([])).toMatchObject({ overrides: [] });
+    expect(() => tags("bug")).toThrow(/overrides must be a list/);
+    expect(() => tags([{ tag: "bad tag" }])).toThrow(/needs a tag/);
+    expect(() => tags([{ tag: "a" }, { tag: "A" }])).toThrow(/changed twice/);
+    expect(() => tags([{ tag: "a", watch: { to: "inbox" } }])).toThrow(/to must be one of/);
+    expect(() => tags([{ tag: "a", watch: { instructions: "x" } }])).toThrow(/applies only/);
+  });
+
   it("checks the pins actions and what they need", () => {
     expect(pins({})).toEqual({ id: 1, type: "pins", sessionId: "s", action: "list" });
     expect(pins({ action: "release", chatId: -5, messageIds: [3] })).toMatchObject({

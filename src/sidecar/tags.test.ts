@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { hashtagsInText, normalizeTag, type TagWatch, tagsColumn } from "../shared/tags.js";
+import {
+  applyTagOverrides,
+  describeTagWatch,
+  hashtagsInText,
+  normalizeTag,
+  type TagWatch,
+  tagsColumn,
+} from "../shared/tags.js";
 import type { TgEntity, TgMessage } from "./routing.js";
 import { hashtagsOf, matchTags, tagDelivery, tagRetention } from "./tags.js";
 
@@ -122,5 +129,40 @@ describe("tagRetention", () => {
     expect(
       tagRetention([watch("a", { retention: "forever" }), watch("b", { retention: 9 })]),
     ).toEqual({ span: "forever", tag: "a" });
+  });
+});
+
+describe("a session's changes to the watched tags", () => {
+  it("replaces, removes and adds watches, keeping config order", () => {
+    const config = [watch("bug"), watch("ui"), { tag: "log", from: "all" } as TagWatch];
+    const effective = applyTagOverrides(config, [
+      { tag: "new", watch: watch("new", { to: "triage" }) },
+      { tag: "ui" },
+      { tag: "bug", watch: watch("bug", { to: "agent", model: "haiku" }) },
+    ]);
+    expect(effective.map((w) => `${w.tag}:${w.to ?? "-"}`)).toEqual([
+      "bug:agent",
+      "log:-",
+      "new:triage",
+    ]);
+    expect(applyTagOverrides(config, [])).toEqual(config);
+  });
+
+  it("describes a watch on one line", () => {
+    expect(
+      describeTagWatch(
+        watch("bug", {
+          to: "agent",
+          model: "haiku",
+          from: "allowed",
+          chats: [1, 2],
+          retention: 3 * 24 * 60 * 60 * 1000,
+          priority: 2,
+        }),
+      ),
+    ).toBe("#bug → agent (haiku), from allowed, 2 chats, kept 3d, priority 2");
+    expect(describeTagWatch({ tag: "log", from: "all", retention: "forever" })).toBe(
+      "#log (kept only), kept for ever",
+    );
   });
 });

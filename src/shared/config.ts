@@ -1026,10 +1026,6 @@ export function parseTagWatch(tag: string, value: unknown, where: string): TagWa
     if (typeof map.to !== "string" || !(TAG_TARGETS as readonly string[]).includes(map.to)) {
       throw new ConfigError(`${where}.to must be one of ${TAG_TARGETS.join(", ")}`);
     }
-    if (map.to !== "session") {
-      // The triage and agent targets need the plugin's helpers for tags, which follow.
-      throw new ConfigError(`${where}.to: ${map.to} is not supported yet; use session`);
-    }
     watch.to = map.to as TagTarget;
   }
   for (const key of ["instructions", "model"] as const) {

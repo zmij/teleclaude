@@ -23,6 +23,7 @@ import {
   type TopicsResult,
   type TranscribeResult,
 } from "./protocol.js";
+import type { TagsResult } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsResult } from "./telemetry/query.js";
 import type { WidgetOutcome } from "./widgets.js";
@@ -43,6 +44,7 @@ export interface Reply {
   status?: StatusResult;
   health?: HealthReport;
   metrics?: MetricData[];
+  tags?: TagsResult;
   info?: InfoResult;
   history?: HistoryResult;
   count?: HistoryCount;
@@ -151,6 +153,7 @@ export class SidecarConnection {
         ...(message.status !== undefined && { status: message.status }),
         ...(message.health !== undefined && { health: message.health }),
         ...(message.metrics !== undefined && { metrics: message.metrics }),
+        ...(message.tags !== undefined && { tags: message.tags }),
         ...(message.info !== undefined && { info: message.info }),
         ...(message.history !== undefined && { history: message.history }),
         ...(message.count !== undefined && { count: message.count }),
