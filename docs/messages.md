@@ -43,7 +43,8 @@ the bot to hear them again.
 These keep their sound, whatever the setting: an admin action waiting for your confirmation, an
 admin action that failed, someone else adding the bot to a group, and every direct answer to a
 person (no session attached, the refusal to strangers, setup mode, command answers and button
-replies).
+replies). So do [alerts](observability.md#alerts) about the sidecar being in trouble; the "back to
+normal" message after one follows `quiet-notices`.
 
 ## Messages that arrive late
 

@@ -194,7 +194,31 @@ export interface BotConfig {
   permissionRelay: boolean;
   /** How long a relayed prompt waits for the owner in Telegram (`permission-relay-timeout`). */
   permissionRelayTimeoutMs: number;
+  /** Owner alerts in Telegram when the sidecar is in trouble (`alerts:`). */
+  alerts: AlertsConfig;
 }
+
+/** What the sidecar alerts the owner about. */
+export type AlertKind = "polling" | "telegram-errors" | "transcription" | "store";
+
+export const ALERT_KINDS: readonly AlertKind[] = [
+  "polling",
+  "telegram-errors",
+  "transcription",
+  "store",
+];
+
+/** The `alerts:` section of a bot: which kinds are on, and how often each may repeat. */
+export interface AlertsConfig {
+  kinds: Readonly<Record<AlertKind, boolean>>;
+  /** After an alert, the same kind isn't sent again for this long. */
+  cooldownMs: number;
+}
+
+export const DEFAULT_ALERTS: AlertsConfig = {
+  kinds: { polling: true, "telegram-errors": true, transcription: true, store: true },
+  cooldownMs: 30 * 60 * 1000,
+};
 
 /** How long a relayed permission prompt waits for the owner by default. */
 export const DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1000;
@@ -611,9 +635,11 @@ export function parseConfig(text: string, source = "config"): Config {
           "quiet-notices",
           "permission-relay",
           "permission-relay-timeout",
+          "alerts",
         ],
         where,
       );
+      const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
@@ -695,6 +721,7 @@ export function parseConfig(text: string, source = "config"): Config {
         quietNotices,
         permissionRelay,
         permissionRelayTimeoutMs,
+        alerts,
       });
     }
   }
@@ -918,6 +945,42 @@ export function parseShortDuration(value: unknown, where: string): number {
     throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
   }
   return amount * unit;
+}
+
+/**
+ * A bot's `alerts:`: `false` turns every alert off; a map sets `cooldown` and
+ * turns single kinds off (`telegram-errors: false`). Every kind is on by default.
+ */
+function parseAlerts(value: unknown, where: string): AlertsConfig {
+  if (value === undefined || value === true) {
+    return DEFAULT_ALERTS;
+  }
+  if (value === false) {
+    return {
+      ...DEFAULT_ALERTS,
+      kinds: { polling: false, "telegram-errors": false, transcription: false, store: false },
+    };
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["cooldown", ...ALERT_KINDS], where);
+  const kinds = { ...DEFAULT_ALERTS.kinds };
+  for (const kind of ALERT_KINDS) {
+    const on = map[kind];
+    if (on === undefined) {
+      continue;
+    }
+    if (typeof on !== "boolean") {
+      throw new ConfigError(`${where}.${kind} must be true or false`);
+    }
+    kinds[kind] = on;
+  }
+  return {
+    kinds,
+    cooldownMs:
+      map.cooldown === undefined
+        ? DEFAULT_ALERTS.cooldownMs
+        : parseShortDuration(map.cooldown, `${where}.cooldown`),
+  };
 }
 
 /** `stale-after`: a short duration, or `0` / `off` to act on every message however old. */

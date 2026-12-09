@@ -116,6 +116,7 @@ export class SidecarTelemetry {
   readonly #permissionRequests: Counter;
   readonly #permissionOutcomes: Counter;
   readonly #permissionDuration: Histogram;
+  readonly #alerts: Counter;
 
   constructor(options: SidecarTelemetryOptions = {}) {
     this.#now = options.now ?? Date.now;
@@ -252,6 +253,14 @@ export class SidecarTelemetry {
       },
       WIDGET_ANSWER_BUCKETS,
     );
+
+    // Owner alerts.
+    this.#alerts = r.counter({
+      name: "teleclaude.alerts",
+      description:
+        "Owner alerts by kind and phase (raised, sent, suppressed by the cooldown, recovered, failed to send)",
+      unit: "{alert}",
+    });
 
     // Permission relay.
     this.#permissionRequests = r.counter({
@@ -463,6 +472,10 @@ export class SidecarTelemetry {
   widgetAnswer(by: string, seconds: number): void {
     this.#widgetAnswers.add(1, { by });
     this.#widgetAnswerDuration.record(seconds, { by });
+  }
+
+  alert(kind: string, phase: "raised" | "sent" | "suppressed" | "recovered" | "failed"): void {
+    this.#alerts.add(1, { kind, phase });
   }
 
   permissionAsked(): void {

@@ -102,6 +102,7 @@ type SessionEvent =
     }
   | { type: "polling-stopped"; reason: string; message?: string }
   | { type: "polling-resumed" }
+  | { type: "degraded"; kind: string; detail: string; recovered?: boolean }
   | { type: "restarting"; by: string }
   | {
       type: "poll-vote";
@@ -3753,6 +3754,16 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       state.polling = true;
       updateStatus($);
       $.ui.toast(`teleclaude: polling resumed for ${bot}`);
+      return;
+    case "degraded":
+      // Polling has its own events (and toasts) above.
+      if (event.kind !== "polling") {
+        $.ui.toast(
+          event.recovered === true
+            ? `teleclaude: ${event.detail}`
+            : `teleclaude: ${bot} is degraded (${event.kind}): ${event.detail}`,
+        );
+      }
       return;
     case "restarting":
       // A requested restart, not a crash: the bridge reconnects to a fresh sidecar.
