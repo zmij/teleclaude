@@ -7653,6 +7653,7 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1e3;
 var PINS_FROM = ["owner", "allowed", "anyone"];
 function parsePinnedRetention(value, where) {
   if (value === void 0 || value === "forever") {
@@ -7904,7 +7905,9 @@ function parseConfig(text, source = "config") {
           "pinned-retention",
           "pins-from",
           "keep-reaction",
-          "quiet-notices"
+          "quiet-notices",
+          "permission-relay",
+          "permission-relay-timeout"
         ],
         where
       );
@@ -7912,6 +7915,14 @@ function parseConfig(text, source = "config") {
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
       }
+      const permissionRelay = bot["permission-relay"] ?? false;
+      if (typeof permissionRelay !== "boolean") {
+        throw new ConfigError(`${where}: permission-relay must be true or false`);
+      }
+      const permissionRelayTimeoutMs = bot["permission-relay-timeout"] === void 0 ? DEFAULT_PERMISSION_RELAY_TIMEOUT_MS : parseShortDuration(
+        bot["permission-relay-timeout"],
+        `${where}: permission-relay-timeout`
+      );
       const token = bot["api-key"];
       if (typeof token !== "string" || !TOKEN.test(token.trim())) {
         throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -7952,7 +7963,9 @@ function parseConfig(text, source = "config") {
         ...pinnedRetentionMs !== void 0 && { pinnedRetentionMs },
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...keepReaction !== void 0 && { keepReaction },
-        quietNotices
+        quietNotices,
+        permissionRelay,
+        permissionRelayTimeoutMs
       });
     }
   }
@@ -8352,7 +8365,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.admin !== void 0 && { admin: message.admin },
         ...message.widget !== void 0 && { widget: message.widget },
-        ...message.own !== void 0 && { own: message.own }
+        ...message.own !== void 0 && { own: message.own },
+        ...message.permission !== void 0 && { permission: message.permission }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

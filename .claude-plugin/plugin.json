@@ -1,6 +1,6 @@
 {
   "name": "teleclaude",
-  "version": "0.1.49",
+  "version": "0.1.50",
   "description": "Talk to a running Claude Code session from Telegram through a per-bot sidecar.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/zmij/teleclaude",
@@ -13,6 +13,13 @@
       "title": "Project file",
       "description": "Where teleclaude reads a project's Telegram commands and delegation instructions: a path relative to the project directory, or an absolute one.",
       "default": ".claude/teleclaude.md",
+      "required": false
+    },
+    "permissionRelay": {
+      "type": "boolean",
+      "title": "Permission relay",
+      "description": "Put permission prompts to the bot's owner in Telegram as well (for bots with permission-relay: true); the first answer counts. Its hooks watch every tool call, which turns off moving a running call to the background and its live output.",
+      "default": false,
       "required": false
     }
   },

@@ -111,6 +111,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
 - [Widgets](docs/widgets.md): small HTML pages in messages that a session creates, updates and
   answers; a status dashboard example.
 - [Transcribing voice notes](docs/transcription.md) (opt-in).
+- [Permission prompts in Telegram](docs/permission-relay.md) (opt-in): answer Claude Code's
+  permission prompts from Telegram while they stay open in the app; the first answer counts.
 - [Running Claude Code as a service](docs/running-as-a-service.md).
 - [Telegram's test server](docs/test-server.md): test accounts and bots, `telegram-test`, setup mode.
 - [Observability](docs/observability.md): the sidecar's OpenTelemetry log files, what they may
@@ -135,6 +137,8 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     pins-from: allowed # optional: whose pins count: owner, allowed (people with access) or anyone; default allowed
     keep-reaction: off # optional: a reaction emoji (or true for ✍) that keeps a message for ever; default off
     quiet-notices: true # optional: attached/detached/disconnected/restarting/offline notes without a sound; default true
+    permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
+    permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     widgets: # optional: who answers widget requests (session, triage, agent); see docs/widgets.md
       default: { handler: session } # widget types without their own handler
       types: # per widget type (widget_create's type; by default the layout file's name)
@@ -206,6 +210,9 @@ telemetry: # optional: the sidecar's OpenTelemetry files (never sent anywhere), 
 - The plugin's `projectFile` option (`/config`, or `pluginConfigs.teleclaude.options` in Claude
   Code's settings) moves the [project file](docs/delegation.md#the-project-file) from its default
   `.claude/teleclaude.md`.
+- The plugin's `permissionRelay` option (off by default) installs the hooks the
+  [permission relay](docs/permission-relay.md) needs; the bot's `permission-relay` turns it on for
+  that bot. Both are needed.
 - Each bot gets its own sidecar, so several bots can run side by side.
 - **Storage:** one SQLite database per bot, `~/.local/share/teleclaude/<bot>.sqlite` (or under
   `$XDG_DATA_HOME`), readable by you only: messages (received and sent), reactions, poll votes,

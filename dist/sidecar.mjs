@@ -22836,6 +22836,7 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1e3;
 var PINS_FROM = ["owner", "allowed", "anyone"];
 function parsePinnedRetention(value, where) {
   if (value === void 0 || value === "forever") {
@@ -23087,7 +23088,9 @@ function parseConfig(text2, source = "config") {
           "pinned-retention",
           "pins-from",
           "keep-reaction",
-          "quiet-notices"
+          "quiet-notices",
+          "permission-relay",
+          "permission-relay-timeout"
         ],
         where
       );
@@ -23095,6 +23098,14 @@ function parseConfig(text2, source = "config") {
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
       }
+      const permissionRelay = bot["permission-relay"] ?? false;
+      if (typeof permissionRelay !== "boolean") {
+        throw new ConfigError(`${where}: permission-relay must be true or false`);
+      }
+      const permissionRelayTimeoutMs = bot["permission-relay-timeout"] === void 0 ? DEFAULT_PERMISSION_RELAY_TIMEOUT_MS : parseShortDuration(
+        bot["permission-relay-timeout"],
+        `${where}: permission-relay-timeout`
+      );
       const token = bot["api-key"];
       if (typeof token !== "string" || !TOKEN.test(token.trim())) {
         throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -23135,7 +23146,9 @@ function parseConfig(text2, source = "config") {
         ...pinnedRetentionMs !== void 0 && { pinnedRetentionMs },
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...keepReaction !== void 0 && { keepReaction },
-        quietNotices
+        quietNotices,
+        permissionRelay,
+        permissionRelayTimeoutMs
       });
     }
   }
@@ -24939,6 +24952,79 @@ function isCallbackButton(button) {
   return !("url" in button) && !("copy" in button);
 }
 
+// src/shared/permission.ts
+var MAX_TOOL_LENGTH = 200;
+var MAX_PREVIEW_LENGTH = 4e3;
+var MAX_AGENT_LENGTH = 100;
+var MAX_WAIT_MS = 25e3;
+var PERMISSION_CLOSE_REASONS = [
+  "app",
+  "cancelled",
+  "ended"
+];
+var PermissionActionError = class extends Error {
+  name = "PermissionActionError";
+};
+function requestIdOf(record) {
+  const requestId = record.requestId;
+  if (typeof requestId !== "number" || !Number.isSafeInteger(requestId) || requestId <= 0) {
+    throw new PermissionActionError("requestId must be a positive integer");
+  }
+  return requestId;
+}
+function parsePermissionAction(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new PermissionActionError("action must be an object");
+  }
+  const record = value;
+  switch (record.kind) {
+    case "ask": {
+      const { tool, preview, agent } = record;
+      if (typeof tool !== "string" || tool.trim() === "" || tool.length > MAX_TOOL_LENGTH) {
+        throw new PermissionActionError(
+          `tool must be a tool name of at most ${MAX_TOOL_LENGTH} characters`
+        );
+      }
+      if (typeof preview !== "string" || preview.length > MAX_PREVIEW_LENGTH) {
+        throw new PermissionActionError(
+          `preview must be a string of at most ${MAX_PREVIEW_LENGTH} characters`
+        );
+      }
+      if (agent !== void 0 && (typeof agent !== "string" || agent.length > MAX_AGENT_LENGTH)) {
+        throw new PermissionActionError(
+          `agent must be a string of at most ${MAX_AGENT_LENGTH} characters`
+        );
+      }
+      return {
+        kind: "ask",
+        tool: tool.trim(),
+        preview,
+        ...typeof agent === "string" && agent.trim() !== "" && { agent: agent.trim() }
+      };
+    }
+    case "wait": {
+      const requestId = requestIdOf(record);
+      const waitMs = record.waitMs ?? 0;
+      if (typeof waitMs !== "number" || !Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > MAX_WAIT_MS) {
+        throw new PermissionActionError(`waitMs must be 0 to ${MAX_WAIT_MS} milliseconds`);
+      }
+      return { kind: "wait", requestId, waitMs };
+    }
+    case "close": {
+      const requestId = requestIdOf(record);
+      const reason = record.reason;
+      if (typeof reason !== "string" || !PERMISSION_CLOSE_REASONS.includes(reason)) {
+        throw new PermissionActionError(
+          `reason must be one of ${PERMISSION_CLOSE_REASONS.join(", ")}`
+        );
+      }
+      return { kind: "close", requestId, reason };
+    }
+    default:
+      throw new PermissionActionError("kind must be ask, wait or close");
+  }
+}
+
 // src/shared/polls.ts
 var POLL_LIMITS = {
   question: 300,
@@ -25490,6 +25576,16 @@ function parseRequest(value) {
         return { id, type, sessionId, ...chatId !== void 0 && { chatId }, action };
       } catch (error) {
         if (error instanceof WidgetError) {
+          throw new ProtocolError(error.message);
+        }
+        throw error;
+      }
+    }
+    case "permission": {
+      try {
+        return { id, type, sessionId, action: parsePermissionAction(record.action) };
+      } catch (error) {
+        if (error instanceof PermissionActionError) {
           throw new ProtocolError(error.message);
         }
         throw error;
@@ -26934,11 +27030,11 @@ function ago(ms) {
   if (seconds < 90) {
     return `${seconds}s`;
   }
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 90) {
-    return `${minutes}m`;
+  const minutes2 = Math.round(seconds / 60);
+  if (minutes2 < 90) {
+    return `${minutes2}m`;
   }
-  const hours = Math.round(minutes / 60);
+  const hours = Math.round(minutes2 / 60);
   return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
 }
 
@@ -27235,6 +27331,315 @@ var NOTICE_POLICY = {
 function noticeSilent(kind, quietNotices) {
   return quietNotices && NOTICE_POLICY[kind].quiet;
 }
+
+// src/sidecar/permission-relay.ts
+import { randomBytes as randomBytes2 } from "node:crypto";
+var PREVIEW_SHOWN = 1e3;
+var DECIDED_KEPT_MS = 15 * 60 * 1e3;
+var VERDICTS = {
+  allowed: "\u2705 Allowed from Telegram",
+  denied: "\u274C Denied from Telegram",
+  "timed-out": "\u231B Timed out; answer in the app",
+  "closed-app": "Answered in the app",
+  "closed-cancelled": "\u2716 Cancelled in the app",
+  "closed-ended": "No longer waiting: the session detached or ended"
+};
+function compose(lines) {
+  let text2 = lines.head;
+  const entities = [{ type: "bold", offset: 0, length: lines.head.length }];
+  if (lines.line !== void 0) {
+    text2 += `
+${lines.line}`;
+  }
+  if (lines.preview !== "") {
+    text2 += "\n";
+    entities.push({ type: "pre", offset: text2.length, length: lines.preview.length });
+    text2 += lines.preview;
+  }
+  if (lines.tail !== void 0) {
+    text2 += `
+${lines.tail}`;
+  }
+  return { text: text2, entities };
+}
+function shorten(preview) {
+  const trimmed = preview.trim();
+  return trimmed.length <= PREVIEW_SHOWN ? trimmed : `${trimmed.slice(0, PREVIEW_SHOWN - 1)}\u2026`;
+}
+function minutes(ms) {
+  const value = Math.round(ms / 6e4);
+  return value >= 1 ? `${value} min` : `${Math.round(ms / 1e3)} s`;
+}
+var PermissionRelay = class {
+  #deps;
+  #now;
+  #events;
+  #requests = /* @__PURE__ */ new Map();
+  #nextId = 1;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+    this.#events = deps.events ?? new Logger({ level: "info", sinks: [(record) => deps.log(record.body)] });
+  }
+  /** Requests waiting for an answer, for metrics. */
+  get pending() {
+    let count = 0;
+    for (const request of this.#requests.values()) {
+      if (request.state === "pending") {
+        count++;
+      }
+    }
+    return count;
+  }
+  stopAll() {
+    for (const request of this.#requests.values()) {
+      if (request.timer !== void 0) {
+        clearTimeout(request.timer);
+      }
+      for (const wake of request.waiters) {
+        wake();
+      }
+    }
+    this.#requests.clear();
+  }
+  /** Handles a session's permission request (the attached session's; checked by the server). */
+  async handle(sessionId, label, action) {
+    switch (action.kind) {
+      case "ask":
+        return this.#ask(sessionId, label, action);
+      case "wait":
+        return {
+          kind: "state",
+          requestId: action.requestId,
+          state: await this.#wait(sessionId, action.requestId, action.waitMs)
+        };
+      case "close":
+        return {
+          kind: "state",
+          requestId: action.requestId,
+          state: await this.#close(sessionId, action.requestId, action.reason)
+        };
+    }
+  }
+  async #ask(sessionId, label, action) {
+    if (!this.#deps.enabled) {
+      return { kind: "off", reason: "permission-relay is off for this bot" };
+    }
+    if (this.#deps.ownerId <= 0) {
+      return { kind: "off", reason: "the bot has no owner to ask" };
+    }
+    this.#forgetOld();
+    const id = this.#nextId++;
+    const nonce = randomBytes2(6).toString("base64url");
+    const who = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
+    const toolLine = `${who}: ${action.tool}`;
+    const preview = shorten(action.preview);
+    const timeoutMs = this.#deps.timeoutMs;
+    const question = compose({
+      head: `\u{1F510} ${toolLine}`,
+      preview,
+      tail: `Allow it? Answer here or in the app; the first answer counts. Waits ${minutes(timeoutMs)}.`
+    });
+    let messageId;
+    try {
+      [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, question.text, {
+        entities: question.entities,
+        replyMarkup: {
+          inline_keyboard: [
+            [
+              { text: "\u2705 Allow", callback_data: `p:${id}:${nonce}:y` },
+              { text: "\u274C Deny", callback_data: `p:${id}:${nonce}:n` }
+            ]
+          ]
+        }
+      });
+    } catch (error) {
+      this.#events.warn("permission.failed", "asking the owner about a permission prompt failed", {
+        request_id: id,
+        tool: action.tool,
+        error: error.message
+      });
+      throw new Error(`could not ask the owner: ${error.message}`);
+    }
+    if (messageId === void 0) {
+      throw new Error("Telegram returned no message for the question");
+    }
+    const request = {
+      id,
+      nonce,
+      sessionId,
+      toolLine,
+      preview,
+      messageId,
+      askedAt: this.#now(),
+      state: "pending",
+      waiters: /* @__PURE__ */ new Set()
+    };
+    request.timer = setTimeout(() => void this.#resolve(request, "timed-out"), timeoutMs);
+    request.timer.unref();
+    this.#requests.set(id, request);
+    this.#events.info("permission.asked", "put a permission prompt to the owner", {
+      request_id: id,
+      tool: action.tool,
+      ...action.agent !== void 0 && { agent: action.agent },
+      preview_chars: action.preview.length,
+      timeout_ms: timeoutMs
+    });
+    this.#deps.metrics?.asked();
+    return { kind: "asked", requestId: id, timeoutMs };
+  }
+  #own(sessionId, requestId) {
+    const request = this.#requests.get(requestId);
+    return request?.sessionId === sessionId ? request : void 0;
+  }
+  async #wait(sessionId, requestId, waitMs) {
+    const request = this.#own(sessionId, requestId);
+    if (request === void 0) {
+      return "unknown";
+    }
+    if (request.state !== "pending" || waitMs === 0) {
+      return request.state;
+    }
+    await new Promise((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        request.waiters.delete(wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, waitMs);
+      timer.unref();
+      request.waiters.add(wake);
+    });
+    return request.state;
+  }
+  async #close(sessionId, requestId, reason) {
+    const request = this.#own(sessionId, requestId);
+    if (request === void 0) {
+      return "unknown";
+    }
+    if (request.state === "pending") {
+      await this.#resolve(request, `closed-${reason}`);
+    }
+    return request.state;
+  }
+  /** The attached session changed: requests of any other session are no longer waited on. */
+  sessionChanged(attachedSessionId) {
+    for (const request of this.#requests.values()) {
+      if (request.state === "pending" && request.sessionId !== attachedSessionId) {
+        void this.#resolve(request, "closed-ended");
+      }
+    }
+  }
+  /**
+   * A press on a relay button (`p:<id>:<nonce>:y|n`); returns whether it was
+   * one, so other presses go on to the other handlers. Only the owner's press
+   * counts, and only on the message that asked.
+   */
+  async onPress(press) {
+    const match = /^p:(\d{1,15}):([A-Za-z0-9_-]{8}):([yn])$/.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    const answer = async (text2) => {
+      try {
+        await this.#deps.telegram.answerCallback(press.id, text2);
+      } catch (error) {
+        this.#deps.log(`answering a permission press failed: ${error.message}`);
+      }
+    };
+    if (press.from.id !== this.#deps.ownerId) {
+      this.#events.info("permission.press_refused", "someone other than the owner pressed", {
+        request_id: Number(match[1]),
+        from_id: press.from.id
+      });
+      await answer("Only the bot's owner can answer this.");
+      return true;
+    }
+    const request = this.#requests.get(Number(match[1]));
+    const onItsMessage = press.message === void 0 || press.message.chat.id === this.#deps.ownerId && press.message.message_id === request?.messageId;
+    if (request === void 0 || request.nonce !== match[2] || !onItsMessage) {
+      await answer("This request is no longer pending.");
+      if (press.message !== void 0 && press.message.message_id !== 0) {
+        try {
+          await this.#deps.telegram.removeButtons(press.message.chat.id, press.message.message_id);
+        } catch (error) {
+          this.#deps.log(`removing stale permission buttons failed: ${error.message}`);
+        }
+      }
+      return true;
+    }
+    if (request.state !== "pending") {
+      this.#events.info("permission.press_late", "a press came after the request was decided", {
+        request_id: request.id,
+        state: request.state
+      });
+      await answer("Already decided.");
+      return true;
+    }
+    const allowed = match[3] === "y";
+    await answer(allowed ? "Allowed." : "Denied.");
+    await this.#resolve(request, allowed ? "allowed" : "denied");
+    return true;
+  }
+  /** Decides a pending request once: wakes its waiters and replaces the question with the verdict. */
+  async #resolve(request, outcome) {
+    if (request.state !== "pending") {
+      return;
+    }
+    request.state = outcome === "allowed" || outcome === "denied" || outcome === "timed-out" ? outcome : "closed";
+    request.decidedAt = this.#now();
+    if (request.timer !== void 0) {
+      clearTimeout(request.timer);
+      request.timer = void 0;
+    }
+    for (const wake of [...request.waiters]) {
+      wake();
+    }
+    const seconds = (request.decidedAt - request.askedAt) / 1e3;
+    this.#events.info("permission.resolved", "a relayed permission prompt was decided", {
+      request_id: request.id,
+      outcome,
+      duration_ms: request.decidedAt - request.askedAt
+    });
+    this.#deps.metrics?.resolved(outcome, seconds);
+    const verdict = compose({
+      head: VERDICTS[outcome],
+      line: request.toolLine,
+      preview: request.preview
+    });
+    try {
+      await this.#deps.telegram.callApi("editMessageText", {
+        chat_id: this.#deps.ownerId,
+        message_id: request.messageId,
+        text: verdict.text,
+        entities: verdict.entities,
+        reply_markup: { inline_keyboard: [] }
+      });
+    } catch (error) {
+      this.#events.warn(
+        "permission.failed",
+        "replacing a permission prompt with its verdict failed",
+        {
+          request_id: request.id,
+          error: error.message
+        }
+      );
+      try {
+        await this.#deps.telegram.removeButtons(this.#deps.ownerId, request.messageId);
+      } catch {
+      }
+    }
+  }
+  /** Drops decided requests kept long enough for late waits and presses. */
+  #forgetOld() {
+    const before = this.#now() - DECIDED_KEPT_MS;
+    for (const [id, request] of this.#requests) {
+      if (request.state !== "pending" && (request.decidedAt ?? 0) < before) {
+        this.#requests.delete(id);
+      }
+    }
+  }
+};
 
 // src/sidecar/polls.ts
 var MAX_TIMER_MS = 2147483647;
@@ -27851,7 +28256,7 @@ var SidecarServer = class {
     const attached = this.#attachments.attached?.sessionId;
     if (attached !== this.#reportedAttached) {
       this.#reportedAttached = attached;
-      this.#options.onAttachedChange?.(this.attachedLabel);
+      this.#options.onAttachedChange?.(this.attachedLabel, attached);
     }
     const commands = this.attachedCommands;
     const key = JSON.stringify(commands);
@@ -28476,6 +28881,30 @@ var SidecarServer = class {
           this.#write(connection, { type: "response", id, ok: true, widget });
         } catch (error) {
           this.#respond(connection, id, "widget-failed", error);
+        }
+        return;
+      }
+      case "permission": {
+        const attached = this.#attachments.attached;
+        if (attached === void 0 || attached.sessionId !== sessionId) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.permission;
+        if (run === void 0) {
+          this.#respond(
+            connection,
+            id,
+            "permission-failed",
+            "this sidecar has no permission relay"
+          );
+          return;
+        }
+        try {
+          const permission = await run(sessionId, attached.label, request.action);
+          this.#write(connection, { type: "response", id, ok: true, permission });
+        } catch (error) {
+          this.#respond(connection, id, "permission-failed", error);
         }
         return;
       }
@@ -30966,6 +31395,7 @@ var DURATION_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
 var LAG_BUCKETS = [0.5, 1, 2, 5, 15, 60, 300, 1800];
 var WIDGET_ANSWER_BUCKETS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 12, 15];
 var TRANSCRIPTION_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 300];
+var PERMISSION_BUCKETS = [1, 2, 5, 10, 30, 60, 120, 300, 600, 1800];
 var SidecarTelemetry = class {
   registry = new MetricsRegistry();
   tracer;
@@ -30996,6 +31426,9 @@ var SidecarTelemetry = class {
   #widgetQueries;
   #widgetAnswers;
   #widgetAnswerDuration;
+  #permissionRequests;
+  #permissionOutcomes;
+  #permissionDuration;
   constructor(options = {}) {
     this.#now = options.now ?? Date.now;
     this.startedAt = this.#now();
@@ -31119,6 +31552,24 @@ var SidecarTelemetry = class {
       },
       WIDGET_ANSWER_BUCKETS
     );
+    this.#permissionRequests = r.counter({
+      name: "teleclaude.permission.requests",
+      description: "Permission prompts put to the owner in Telegram",
+      unit: "{request}"
+    });
+    this.#permissionOutcomes = r.counter({
+      name: "teleclaude.permission.outcomes",
+      description: "Relayed permission prompts decided, by outcome (allowed, denied, timed-out, closed-app, ...)",
+      unit: "{request}"
+    });
+    this.#permissionDuration = r.histogram(
+      {
+        name: "teleclaude.permission.duration",
+        description: "Time from a relayed permission prompt to its outcome, by outcome",
+        unit: "s"
+      },
+      PERMISSION_BUCKETS
+    );
     const o = () => this.#observations;
     const seconds = (ms) => ms === void 0 ? void 0 : ms / 1e3;
     r.gauge(
@@ -31195,6 +31646,14 @@ var SidecarTelemetry = class {
     r.gauge(
       { name: "teleclaude.widgets", description: "Widgets in flight", unit: "{widget}" },
       () => o().widgets?.()
+    );
+    r.gauge(
+      {
+        name: "teleclaude.permission.pending",
+        description: "Relayed permission prompts waiting for an answer",
+        unit: "{request}"
+      },
+      () => o().permissionsPending?.()
     );
     r.gauge(
       {
@@ -31287,6 +31746,13 @@ var SidecarTelemetry = class {
   widgetAnswer(by, seconds) {
     this.#widgetAnswers.add(1, { by });
     this.#widgetAnswerDuration.record(seconds, { by });
+  }
+  permissionAsked() {
+    this.#permissionRequests.add(1);
+  }
+  permissionResolved(outcome, seconds) {
+    this.#permissionOutcomes.add(1, { outcome });
+    this.#permissionDuration.record(seconds, { outcome });
   }
   pinRecorded(source) {
     this.#pins.add(1, { source });
@@ -34250,7 +34716,7 @@ async function startSidecar(deps) {
     },
     async (press) => {
       try {
-        if (!await admin.onPress(press)) {
+        if (!await admin.onPress(press) && !await permissions.onPress(press)) {
           await onCallback(press);
         }
       } catch (error) {
@@ -34318,6 +34784,18 @@ async function startSidecar(deps) {
     log: log2,
     ...deps.confirmTimeoutMs !== void 0 && { confirmTimeoutMs: deps.confirmTimeoutMs }
   });
+  const permissions = new PermissionRelay({
+    telegram,
+    ownerId: bot.ownerId,
+    enabled: bot.permissionRelay,
+    timeoutMs: bot.permissionRelayTimeoutMs,
+    log: log2,
+    events: events.child("permission"),
+    metrics: {
+      asked: () => telemetry.permissionAsked(),
+      resolved: (outcome, seconds) => telemetry.permissionResolved(outcome, seconds)
+    }
+  });
   const prune = () => {
     const now2 = Date.now();
     const removed = store.pruneBefore(now2 - bot.retentionMs, {
@@ -34380,7 +34858,8 @@ async function startSidecar(deps) {
       ...activity !== void 0 && { recentErrors: activity.recentErrors },
       transcriptionQueue: transcriber.queued,
       openPolls: polls.list(true).length,
-      pendingConfirmations: store.admin.pendingActions().length
+      pendingConfirmations: store.admin.pendingActions().length,
+      ...bot.permissionRelay && { permissionRelay: true }
     };
   };
   const health = async () => {
@@ -34460,6 +34939,7 @@ async function startSidecar(deps) {
     telemetry,
     metrics: () => telemetry.snapshot(),
     widgets: (chatId, action) => widgets.run(chatId, action, sessionBy()),
+    permission: (sessionId, label, action) => permissions.handle(sessionId, label, action),
     reactions: {
       react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
       subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),
@@ -34601,7 +35081,10 @@ async function startSidecar(deps) {
         };
       }
     },
-    onAttachedChange: (label) => widgets.setDriver(label === void 0 ? void 0 : `session ${label}`),
+    onAttachedChange: (label, sessionId) => {
+      widgets.setDriver(label === void 0 ? void 0 : `session ${label}`);
+      permissions.sessionChanged(sessionId);
+    },
     onCommandsChange: (project2) => {
       log2(`menu: ${Object.keys(project2).length} command(s) from the attached session's project`);
       updateMenus();
@@ -34623,6 +35106,7 @@ async function startSidecar(deps) {
     pollsOpen: () => polls.list(true).length,
     adminPending: () => store.admin.pendingActions().length,
     widgets: () => store.widgets.list().length,
+    permissionsPending: () => permissions.pending,
     typingActive: () => typing.activeChats
   });
   await server.listen(deps.socketPath);
@@ -34652,6 +35136,7 @@ async function startSidecar(deps) {
       recording.stopAll();
       polls.stopAll();
       admin.stopAll();
+      permissions.stopAll();
       widgets.stop();
       await menus;
       await telegram.stopPolling();

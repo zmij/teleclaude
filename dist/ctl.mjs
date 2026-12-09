@@ -8213,6 +8213,7 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1e3;
 var PINS_FROM = ["owner", "allowed", "anyone"];
 function parsePinnedRetention(value, where) {
   if (value === void 0 || value === "forever") {
@@ -8464,7 +8465,9 @@ function parseConfig(text2, source = "config") {
           "pinned-retention",
           "pins-from",
           "keep-reaction",
-          "quiet-notices"
+          "quiet-notices",
+          "permission-relay",
+          "permission-relay-timeout"
         ],
         where
       );
@@ -8472,6 +8475,14 @@ function parseConfig(text2, source = "config") {
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
       }
+      const permissionRelay = bot["permission-relay"] ?? false;
+      if (typeof permissionRelay !== "boolean") {
+        throw new ConfigError(`${where}: permission-relay must be true or false`);
+      }
+      const permissionRelayTimeoutMs = bot["permission-relay-timeout"] === void 0 ? DEFAULT_PERMISSION_RELAY_TIMEOUT_MS : parseShortDuration(
+        bot["permission-relay-timeout"],
+        `${where}: permission-relay-timeout`
+      );
       const token = bot["api-key"];
       if (typeof token !== "string" || !TOKEN.test(token.trim())) {
         throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -8512,7 +8523,9 @@ function parseConfig(text2, source = "config") {
         ...pinnedRetentionMs !== void 0 && { pinnedRetentionMs },
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...keepReaction !== void 0 && { keepReaction },
-        quietNotices
+        quietNotices,
+        permissionRelay,
+        permissionRelayTimeoutMs
       });
     }
   }
@@ -8810,6 +8823,79 @@ function parseLinkPreview(value) {
     ...record.above === true && { above: true },
     ...record.large === true && { large: true }
   };
+}
+
+// src/shared/permission.ts
+var MAX_TOOL_LENGTH = 200;
+var MAX_PREVIEW_LENGTH = 4e3;
+var MAX_AGENT_LENGTH = 100;
+var MAX_WAIT_MS = 25e3;
+var PERMISSION_CLOSE_REASONS = [
+  "app",
+  "cancelled",
+  "ended"
+];
+var PermissionActionError = class extends Error {
+  name = "PermissionActionError";
+};
+function requestIdOf(record) {
+  const requestId = record.requestId;
+  if (typeof requestId !== "number" || !Number.isSafeInteger(requestId) || requestId <= 0) {
+    throw new PermissionActionError("requestId must be a positive integer");
+  }
+  return requestId;
+}
+function parsePermissionAction(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new PermissionActionError("action must be an object");
+  }
+  const record = value;
+  switch (record.kind) {
+    case "ask": {
+      const { tool, preview, agent } = record;
+      if (typeof tool !== "string" || tool.trim() === "" || tool.length > MAX_TOOL_LENGTH) {
+        throw new PermissionActionError(
+          `tool must be a tool name of at most ${MAX_TOOL_LENGTH} characters`
+        );
+      }
+      if (typeof preview !== "string" || preview.length > MAX_PREVIEW_LENGTH) {
+        throw new PermissionActionError(
+          `preview must be a string of at most ${MAX_PREVIEW_LENGTH} characters`
+        );
+      }
+      if (agent !== void 0 && (typeof agent !== "string" || agent.length > MAX_AGENT_LENGTH)) {
+        throw new PermissionActionError(
+          `agent must be a string of at most ${MAX_AGENT_LENGTH} characters`
+        );
+      }
+      return {
+        kind: "ask",
+        tool: tool.trim(),
+        preview,
+        ...typeof agent === "string" && agent.trim() !== "" && { agent: agent.trim() }
+      };
+    }
+    case "wait": {
+      const requestId = requestIdOf(record);
+      const waitMs = record.waitMs ?? 0;
+      if (typeof waitMs !== "number" || !Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > MAX_WAIT_MS) {
+        throw new PermissionActionError(`waitMs must be 0 to ${MAX_WAIT_MS} milliseconds`);
+      }
+      return { kind: "wait", requestId, waitMs };
+    }
+    case "close": {
+      const requestId = requestIdOf(record);
+      const reason = record.reason;
+      if (typeof reason !== "string" || !PERMISSION_CLOSE_REASONS.includes(reason)) {
+        throw new PermissionActionError(
+          `reason must be one of ${PERMISSION_CLOSE_REASONS.join(", ")}`
+        );
+      }
+      return { kind: "close", requestId, reason };
+    }
+    default:
+      throw new PermissionActionError("kind must be ask, wait or close");
+  }
 }
 
 // src/shared/polls.ts
@@ -9256,7 +9342,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.admin !== void 0 && { admin: message.admin },
         ...message.widget !== void 0 && { widget: message.widget },
-        ...message.own !== void 0 && { own: message.own }
+        ...message.own !== void 0 && { own: message.own },
+        ...message.permission !== void 0 && { permission: message.permission }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
@@ -10463,6 +10550,17 @@ async function request(verb, sessionId) {
         ...chatId !== void 0 && { chatId },
         action: parseWidgetAction(action)
       };
+    }
+    case "permission": {
+      let action;
+      try {
+        action = JSON.parse(await readStdin());
+      } catch {
+        throw new Error(
+          'permission reads the action as JSON on stdin, such as {"kind":"wait","requestId":3,"waitMs":5000}'
+        );
+      }
+      return { type: "permission", sessionId, action: parsePermissionAction(action) };
     }
     case "button-presses": {
       const messageId = integer("message", values.message);

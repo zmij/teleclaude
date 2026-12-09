@@ -325,6 +325,15 @@ type LogsReply =
 
 interface CtlResult {
   ok: boolean;
+  /** The permission relay: off for the bot, the owner asked, or where a request stands. */
+  permission?:
+    | { kind: "off"; reason: string }
+    | { kind: "asked"; requestId: number; timeoutMs: number }
+    | {
+        kind: "state";
+        requestId: number;
+        state: "pending" | "allowed" | "denied" | "timed-out" | "closed" | "unknown";
+      };
   /** An admin action's outcome: done, or waiting for the owner's confirmation. */
   admin?: { status: "done" | "pending"; summary: string; result?: unknown; actionId?: number };
   /** A logs query's result: a page of records, a summary, or a written file. */
@@ -355,6 +364,8 @@ interface CtlResult {
     transcriptionQueue?: number;
     openPolls?: number;
     pendingConfirmations?: number;
+    /** The bot puts permission prompts to the owner (`permission-relay`). */
+    permissionRelay?: boolean;
     connections?: number;
     sessions?: number;
   };
@@ -649,6 +660,8 @@ function noteProblem(report: StartupReport, step: string, error: unknown): void 
 let projectDir = "";
 /** The project file's location (the `projectFile` option), relative to the project or absolute. */
 let projectFileOption = DEFAULT_PROJECT_FILE;
+/** The `permissionRelay` option: whether the permission relay's hooks are registered. */
+let permissionRelayOption = false;
 const bots = new Map<string, BotState>();
 /**
  * Where replies go by default: the chat (and thread) of the latest message,
@@ -3305,7 +3318,218 @@ export const register: Register = (on, options) => {
   ).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: the delegate agent guard failed" },
   );
+
+  // The permission relay, only when the plugin's permissionRelay option is
+  // on: the hooks that notice a call settled in the app match every tool, which
+  // turns off moving a running call to the background and its live output.
+  permissionRelayOption = options.permissionRelay === true;
+  if (permissionRelayOption) {
+    registerPermissionRelay(on);
+  }
 };
+
+/** teleclaude's own tools are never relayed (or watched): a prompt for them stays with the app. */
+const NOT_TELECLAUDE = /^(?!mcp__teleclaude__)/;
+
+/**
+ * The permission relay's hooks: a `PermissionRequest` hook that puts the
+ * prompt to the bot's owner in Telegram while the prompt in the app stays
+ * open, and two watchers that notice the app answered first (the call ran,
+ * or the call ended without running).
+ */
+function registerPermissionRelay(on: Parameters<Register>[0]): void {
+  on("tool.run", { tool: NOT_TELECLAUDE }, (_$, e, next) => {
+    settleCall(e);
+    return next(e);
+  });
+  on("tool.call", { tool: NOT_TELECLAUDE }, async (_$, e, next) => {
+    try {
+      return await next(e);
+    } finally {
+      // Allowed or denied, by whoever: the call is no longer waiting on a prompt.
+      settleCall(e);
+    }
+  });
+  on("classic.PermissionRequest", async ($, e, next) => {
+    const decision = await relayPermission($, e.tool_name, e.tool_input, e.agent_type, next.signal);
+    if (decision === undefined) {
+      return next(e);
+    }
+    return { decision };
+  }).catch((_$, e, next) => next(e));
+}
+
+/** Calls waiting on a relayed prompt, by tool and input; each entry is set once the call settled. */
+const watchedCalls = new Map<string, { settled: boolean }[]>();
+
+/** A call's identity as both the PermissionRequest hook and the tool hooks see it. */
+function callKey(tool: string, input: unknown): string {
+  const stable = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+      return value.map(stable);
+    }
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, item]) => [key, stable(item)]),
+      );
+    }
+    return value;
+  };
+  return `${tool} ${JSON.stringify(stable(input) ?? null)}`;
+}
+
+/** A tool hook's event: marks waiting calls with the same tool and input settled. */
+function settleCall(e: { tool: string } & Record<string, unknown>): void {
+  if (watchedCalls.size === 0) {
+    return;
+  }
+  // The keys the engine adds beside the tool's own arguments.
+  const { tool, tool_use_id, consent, agentId, requestMeta, ...input } = e;
+  const watches = watchedCalls.get(callKey(tool, input));
+  for (const watch of watches ?? []) {
+    watch.settled = true;
+  }
+}
+
+/** How long one wait for the owner's answer lasts before the plugin checks the app again. */
+const RELAY_WAIT_MS = 4000;
+/** Failed waits in a row after which the relay gives up (the prompt stays with the app). */
+const RELAY_MAX_FAILURES = 3;
+/** The longest input preview sent to the sidecar. */
+const RELAY_PREVIEW_CHARS = 1500;
+
+/** What the owner is shown of a call: the command, the file, or the input as JSON. */
+function permissionPreview(tool: string, input: unknown): string {
+  const record =
+    input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  let preview: string;
+  if (typeof record.command === "string") {
+    preview = record.command;
+  } else if (typeof record.file_path === "string" && (tool === "Write" || tool === "Edit")) {
+    preview = record.file_path;
+  } else if (typeof record.url === "string") {
+    preview = record.url;
+  } else {
+    try {
+      preview = JSON.stringify(input) ?? "";
+    } catch {
+      preview = "";
+    }
+  }
+  return preview.length > RELAY_PREVIEW_CHARS
+    ? `${preview.slice(0, RELAY_PREVIEW_CHARS - 1)}…`
+    : preview;
+}
+
+/** The bot to relay through: the one of the latest Telegram message if attached, else any attached. */
+function relayBot(): string | undefined {
+  if (lastChat !== undefined && bots.get(lastChat.bot)?.attached === true) {
+    return lastChat.bot;
+  }
+  for (const [bot, state] of bots) {
+    if (state.attached) {
+      return bot;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Puts a permission prompt to the bot's owner in Telegram and waits, in
+ * short steps, for the first answer: the owner's (returned as the decision),
+ * or the app's, a timeout, an abandoned call or a detached session (all
+ * `undefined`: the prompt is the app's). Never throws.
+ */
+async function relayPermission(
+  $: EngineInterface,
+  tool: string,
+  input: unknown,
+  agent: string | undefined,
+  signal: AbortSignal,
+): Promise<{ behavior: "allow" } | { behavior: "deny"; message: string } | undefined> {
+  if (!NOT_TELECLAUDE.test(tool)) {
+    return undefined;
+  }
+  const bot = relayBot();
+  if (bot === undefined) {
+    return undefined;
+  }
+  const key = callKey(tool, input);
+  const watch = { settled: false };
+  watchedCalls.set(key, [...(watchedCalls.get(key) ?? []), watch]);
+  try {
+    const asked = await ctl(
+      $,
+      ["permission"],
+      bot,
+      JSON.stringify({
+        kind: "ask",
+        tool,
+        preview: permissionPreview(tool, input),
+        ...(agent !== undefined && agent !== "" && { agent: agent.slice(0, 100) }),
+      }),
+    );
+    if (!asked.ok || asked.permission?.kind !== "asked") {
+      return undefined;
+    }
+    const requestId = asked.permission.requestId;
+    const close = async (reason: "app" | "cancelled" | "ended"): Promise<void> => {
+      await ctl($, ["permission"], bot, JSON.stringify({ kind: "close", requestId, reason }));
+    };
+    let failures = 0;
+    while (true) {
+      if (watch.settled) {
+        await close("app");
+        return undefined;
+      }
+      if (signal.aborted) {
+        await close("cancelled");
+        return undefined;
+      }
+      if (bots.get(bot)?.attached !== true) {
+        await close("ended");
+        return undefined;
+      }
+      const waited = await ctl(
+        $,
+        ["permission"],
+        bot,
+        JSON.stringify({ kind: "wait", requestId, waitMs: RELAY_WAIT_MS }),
+      );
+      if (!waited.ok || waited.permission?.kind !== "state") {
+        failures++;
+        if (failures >= RELAY_MAX_FAILURES) {
+          await close("ended");
+          return undefined;
+        }
+        continue;
+      }
+      failures = 0;
+      switch (waited.permission.state) {
+        case "pending":
+          continue;
+        case "allowed":
+          return watch.settled ? undefined : { behavior: "allow" };
+        case "denied":
+          return watch.settled
+            ? undefined
+            : { behavior: "deny", message: "Denied from Telegram by the owner." };
+        default:
+          // Timed out, closed, or forgotten by a restarted sidecar: the app decides.
+          return undefined;
+      }
+    }
+  } finally {
+    const left = (watchedCalls.get(key) ?? []).filter((item) => item !== watch);
+    if (left.length === 0) {
+      watchedCalls.delete(key);
+    } else {
+      watchedCalls.set(key, left);
+    }
+  }
+}
 
 /** `/teleclaude group <chat id or title words…> [bot]`: the last word names a bot if it is one. */
 async function describeGroupCommand($: EngineInterface, words: string[]): Promise<string> {
@@ -4846,6 +5070,17 @@ function describeStatus(
   }
   if (status?.transcription !== undefined && status.transcription !== "not-configured") {
     lines.push(`Voice transcription: ${status.transcription}.`);
+  }
+  if (status?.permissionRelay === true) {
+    lines.push(
+      permissionRelayOption
+        ? "Permission relay: on; permission prompts of the connected session also go to the owner in Telegram."
+        : "Permission relay: on for this bot, but this session's plugin has it off (turn on teleclaude's permissionRelay option in /config).",
+    );
+  } else if (permissionRelayOption && status !== undefined) {
+    lines.push(
+      "Permission relay: on in the plugin, off for this bot (permission-relay in its config).",
+    );
   }
   return lines.join("\n");
 }
