@@ -48,6 +48,7 @@ import type { LogsQuery, LogsResult } from "../shared/telemetry/query.js";
 import type { WidgetAction, WidgetOutcome } from "../shared/widgets.js";
 import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
+import type { SessionEnd } from "./session-store.js";
 import type { SidecarTelemetry } from "./telemetry.js";
 
 /** Which stored messages a history or history-count request asks for. */
@@ -267,6 +268,19 @@ export interface SidecarServerOptions {
    * undefined when none is attached.
    */
   onAttachedChange?: (label: string | undefined, sessionId: string | undefined) => void;
+  /**
+   * Records attachments and how each ended (the store's sessions), so a session
+   * whose connection dropped can resume after it restarts; resumes are refused
+   * without it.
+   */
+  sessions?: SessionRecorder;
+}
+
+/** Where the server records attachments (see src/sidecar/session-store.ts). */
+export interface SessionRecorder {
+  attached(sessionId: string, label: string, takenOverFrom?: string): void;
+  ended(sessionId: string, end: SessionEnd): void;
+  resumable(sessionId: string): boolean;
 }
 
 /** Reply when nobody can receive a forwarded message. */
@@ -318,6 +332,12 @@ export class SidecarServer {
   async close(): Promise<void> {
     clearTimeout(this.#idleTimer);
     this.#idleTimer = undefined;
+    // The sidecar stops under the attached session: its attachment dropped, so
+    // it may resume. Recorded now, while the store is still open.
+    const attached = this.#attachments.attached;
+    if (attached !== undefined) {
+      this.#recordEnd(attached.sessionId, "dropped");
+    }
     for (const socket of this.#connections.values()) {
       socket.destroy();
     }
@@ -434,6 +454,9 @@ export class SidecarServer {
     socket.on("close", () => {
       this.#connections.delete(connection);
       const sessionId = this.#attachments.registration(connection)?.sessionId;
+      if (sessionId !== undefined && this.#attachments.attached?.connection === connection) {
+        this.#recordEnd(sessionId, "dropped");
+      }
       void this.#apply(this.#attachments.unregister(connection));
       if (sessionId !== undefined && !this.#attachments.status(sessionId).registered) {
         this.#delegations.delete(sessionId);
@@ -493,7 +516,12 @@ export class SidecarServer {
       case "register": {
         let effects: Effect[];
         try {
+          const wasAttached = this.#attachments.attached?.sessionId === sessionId;
           effects = this.#attachments.register(connection, sessionId, request.label);
+          if (wasAttached) {
+            // A new bridge replaced the attached one: that attachment dropped.
+            this.#recordEnd(sessionId, "dropped");
+          }
         } catch (error) {
           this.#respond(connection, id, "bad-request", error as Error);
           return;
@@ -505,10 +533,26 @@ export class SidecarServer {
         return;
       }
       case "attach": {
+        const resume = request.resume === true;
+        const already = this.#attachments.attached?.sessionId === sessionId;
+        if (resume && !already && this.#options.sessions?.resumable(sessionId) !== true) {
+          this.#log(`resume refused for session ${sessionId}: not its dropped attachment`);
+          this.#respond(
+            connection,
+            id,
+            "not-resumable",
+            "this bot's latest attachment is not this session's, or it ended on purpose",
+          );
+          return;
+        }
+        const previous = this.#attachments.attached;
         const result = this.#attachments.attach(sessionId, {
-          ...(request.ifUnattached === true && { ifUnattached: true }),
+          ...((request.ifUnattached === true || resume) && { ifUnattached: true }),
         });
         if (!result.ok) {
+          if (resume) {
+            this.#log(`resume refused for session ${sessionId}: another session is attached`);
+          }
           if (result.error === "taken") {
             this.#respond(
               connection,
@@ -521,12 +565,22 @@ export class SidecarServer {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }
+        if (result.effects.length > 0) {
+          const label = this.#attachments.bySession(sessionId)?.label ?? sessionId;
+          this.#recordAttached(sessionId, label, previous?.sessionId);
+          if (resume) {
+            this.#log(`session ${sessionId} resumed its attachment`);
+          }
+        }
         this.#write(connection, { type: "response", id, ok: true });
         await this.#apply(result.effects);
         return;
       }
       case "detach": {
         const effects = this.#attachments.detach(sessionId);
+        if (effects.length > 0) {
+          this.#recordEnd(sessionId, "disconnected");
+        }
         this.#write(connection, { type: "response", id, ok: true });
         await this.#apply(effects);
         return;
@@ -1224,6 +1278,24 @@ export class SidecarServer {
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
+    }
+  }
+
+  /** Records an attachment; a store that fails is logged, never fails the attach. */
+  #recordAttached(sessionId: string, label: string, takenOverFrom?: string): void {
+    try {
+      this.#options.sessions?.attached(sessionId, label, takenOverFrom);
+    } catch (error) {
+      this.#log(`recording an attachment failed: ${(error as Error).message}`);
+    }
+  }
+
+  /** Records how an attachment ended; a store that fails is logged. */
+  #recordEnd(sessionId: string, end: SessionEnd): void {
+    try {
+      this.#options.sessions?.ended(sessionId, end);
+    } catch (error) {
+      this.#log(`recording the end of an attachment failed: ${(error as Error).message}`);
     }
   }
 

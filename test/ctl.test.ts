@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MessageStore } from "../src/sidecar/store.js";
 
 /**
  * The bundled ctl as the mod runs it: options as --key=value, so negative
@@ -60,6 +61,27 @@ describe("ctl command line", () => {
       default: "-dash_bot",
       test: ["test:probe"],
       setup: ["test:probe"],
+    });
+  });
+
+  it("lists the bots a session may resume, read from their stores without a sidecar", () => {
+    const data = path.join(dir, "data");
+    expect(run(["resumable"]).out).toMatchObject({ ok: false });
+    expect(run(["resumable", "--session=s1"], "", { XDG_DATA_HOME: data }).out).toEqual({
+      ok: true,
+      resumable: [],
+    });
+    const store = MessageStore.open(path.join(data, "teleclaude", "-dash_bot.sqlite"));
+    store.sessions.attached("s1", "proj (s1)", undefined, 1000);
+    store.sessions.ended("s1", "dropped", 2000);
+    store.close();
+    expect(run(["resumable", "--session=s1"], "", { XDG_DATA_HOME: data }).out).toEqual({
+      ok: true,
+      resumable: [{ bot: "-dash_bot", label: "proj (s1)", droppedAt: 2000 }],
+    });
+    expect(run(["resumable", "--session=s2"], "", { XDG_DATA_HOME: data }).out).toEqual({
+      ok: true,
+      resumable: [],
     });
   });
 

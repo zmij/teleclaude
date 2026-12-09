@@ -12,6 +12,7 @@ import {
   type PollingControl,
   SidecarServer,
 } from "../src/sidecar/server.js";
+import { MessageStore } from "../src/sidecar/store.js";
 
 const OWNER_CHAT = 1001;
 const GROUP_CHAT = -100500;
@@ -417,5 +418,127 @@ describe("sidecar IPC with several sessions", () => {
     onIdle = () => idle++;
     await startServer(50);
     await vi.waitFor(() => expect(idle).toBe(1), { timeout: 1000 });
+  });
+});
+
+describe("sidecar IPC: resuming after a session restarts", () => {
+  let dir: string;
+  let socketPath: string;
+  let owner: FakeOwner;
+  let store: MessageStore;
+  let server: SidecarServer;
+  const open: SidecarConnection[] = [];
+
+  async function startServer(): Promise<void> {
+    server = new SidecarServer({
+      messenger: owner,
+      ownerChatId: OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      sessions: store.sessions,
+    });
+    await server.listen(socketPath);
+  }
+
+  async function session(id: string): Promise<SidecarConnection> {
+    const bridge = await SidecarConnection.connect(socketPath);
+    open.push(bridge);
+    await bridge.request({ type: "register", sessionId: id, label: `project-${id}` });
+    return bridge;
+  }
+
+  async function ctl(body: Parameters<SidecarConnection["request"]>[0]): Promise<Reply> {
+    const connection = await SidecarConnection.connect(socketPath);
+    try {
+      return await connection.request(body);
+    } finally {
+      connection.close();
+    }
+  }
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-resume-"));
+    socketPath = path.join(dir, "bot.sock");
+    owner = new FakeOwner();
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    await startServer();
+  });
+
+  afterEach(async () => {
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("resumes a session whose connection dropped", async () => {
+    const a = await session("a");
+    await ctl({ type: "attach", sessionId: "a" });
+    a.close();
+    await vi.waitFor(() => expect(store.sessions.resumable("a")).toBe(true));
+
+    await session("a");
+    await ctl({ type: "attach", sessionId: "a", resume: true });
+    expect((await ctl({ type: "status", sessionId: "a" })).status?.attached).toBe(true);
+    await vi.waitFor(() => expect(owner.sent.at(-1)).toBe("Attached to project-a (reconnected)."));
+    expect(store.sessions.latest()).toMatchObject({ sessionId: "a" });
+    expect(store.sessions.latest()?.ended).toBeUndefined();
+  });
+
+  it("resumes after the sidecar itself stopped under the session", async () => {
+    await session("a");
+    await ctl({ type: "attach", sessionId: "a" });
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    expect(store.sessions.resumable("a")).toBe(true);
+
+    await startServer();
+    await session("a");
+    await ctl({ type: "attach", sessionId: "a", resume: true });
+    expect((await ctl({ type: "status", sessionId: "a" })).status?.attached).toBe(true);
+  });
+
+  it("never resumes a deliberate detach", async () => {
+    const a = await session("a");
+    await ctl({ type: "attach", sessionId: "a" });
+    await ctl({ type: "detach", sessionId: "a" });
+    a.close();
+    await vi.waitFor(() => expect(server.sessions).toBe(0));
+
+    await session("a");
+    await expect(ctl({ type: "attach", sessionId: "a", resume: true })).rejects.toMatchObject({
+      code: "not-resumable",
+    });
+    expect(store.sessions.latest()).toMatchObject({ ended: "disconnected" });
+  });
+
+  it("refuses a resume after another session took over", async () => {
+    const a = await session("a");
+    await ctl({ type: "attach", sessionId: "a" });
+    a.close();
+    await vi.waitFor(() => expect(store.sessions.resumable("a")).toBe(true));
+    await session("b");
+    await ctl({ type: "attach", sessionId: "b" });
+
+    await session("a");
+    await expect(ctl({ type: "attach", sessionId: "a", resume: true })).rejects.toMatchObject({
+      code: "not-resumable",
+    });
+    expect((await ctl({ type: "status", sessionId: "b" })).status?.attached).toBe(true);
+  });
+
+  it("records a takeover, so the session that lost the bot does not take it back", async () => {
+    await session("a");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "a" });
+    await ctl({ type: "attach", sessionId: "b" });
+    await expect(ctl({ type: "attach", sessionId: "a", resume: true })).rejects.toMatchObject({
+      code: "not-resumable",
+    });
   });
 });

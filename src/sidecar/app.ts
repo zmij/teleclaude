@@ -1887,8 +1887,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     });
   };
 
+  // An attachment still open from a sidecar that died ended with it: it dropped,
+  // so its session may resume once it comes back.
+  store.sessions.dropOpen();
   const server = new SidecarServer({
     ...(bot.setupMode && { setupMode: setupModeReason(bot.name) }),
+    sessions: store.sessions,
     statusExtras,
     health,
     messenger: {

@@ -28,6 +28,7 @@ import {
   senderName,
   type TgMessage,
 } from "./routing.js";
+import { SESSIONS_SCHEMA, SessionStore } from "./session-store.js";
 import type { InlineKeyboard } from "./telegram.js";
 import { upgradeWidgets, WIDGETS_SCHEMA, WidgetStore } from "./widget-store.js";
 
@@ -49,7 +50,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 17;
+const SCHEMA_VERSION = 18;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -449,6 +450,8 @@ export class MessageStore {
   readonly admin: AdminStore;
   /** Widgets the bot sent (session-driven). */
   readonly widgets: WidgetStore;
+  /** The sessions attached to the bot, and how each attachment ended. */
+  readonly sessions: SessionStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -459,6 +462,7 @@ export class MessageStore {
     this.polls = new PollStore(db);
     this.admin = new AdminStore(db);
     this.widgets = new WidgetStore(db);
+    this.sessions = new SessionStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -602,6 +606,7 @@ export class MessageStore {
       `);
     }
     upgradeWidgets(db); // 16 → 17: widget types, interactive, owners
+    db.exec(SESSIONS_SCHEMA); // 17 → 18: attached sessions and how each attachment ended
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

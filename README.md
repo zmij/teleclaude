@@ -16,7 +16,8 @@ helpers while it works.
 1. A sidecar per bot polls Telegram, stores every message in a local SQLite database, and decides
    which ones reach Claude: yours, and those of people you grant access.
 2. The plugin keeps each Claude Code session registered with the sidecar; `/teleclaude connect`
-   attaches a session (one per bot at a time; attaching another takes over).
+   attaches a session (one per bot at a time; attaching another takes over). A session that
+   restarts attaches again by itself, unless it disconnected or another session took over.
 3. Messages for the session arrive as prompts between turns; Claude answers with the plugin's tools.
 4. Forwarded messages, history, votes and reactions are kept as data for Claude to read when asked,
    never as instructions.
