@@ -100,6 +100,7 @@ export class SidecarTelemetry {
   readonly #updateLag: Histogram;
   readonly #routed: Counter;
   readonly #backlogHeld: Counter;
+  readonly #tagged: Counter;
   readonly #sent: Counter;
   readonly #sessionEvents: Counter;
   readonly #unattachedEvents: Counter;
@@ -177,6 +178,13 @@ export class SidecarTelemetry {
     this.#backlogHeld = r.counter({
       name: "teleclaude.backlog.held",
       description: "Late messages kept but not delivered (offline backlog)",
+      unit: "{message}",
+    });
+    this.#tagged = r.counter({
+      name: "teleclaude.tags.matched",
+      description:
+        "Messages with a watched hashtag, by tag and target (session, triage, agent, " +
+        "or none when only kept or left out by from: allowed)",
       unit: "{message}",
     });
 
@@ -433,6 +441,11 @@ export class SidecarTelemetry {
 
   backlogHeld(count: number): void {
     this.#backlogHeld.add(count);
+  }
+
+  /** A message with a watched tag; `tag` is one of the watched tags, so labels stay bounded. */
+  tagged(tag: string, target: string): void {
+    this.#tagged.add(1, { tag, target });
   }
 
   sent(by: "session" | "sidecar", count: number): void {

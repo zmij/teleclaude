@@ -38,6 +38,7 @@ import {
   type ServerMessage,
   type SessionEvent,
   type StatusResult,
+  type TagDelivery,
   type TopicsResult,
   type TranscribeRequest,
   type TranscribeResult,
@@ -62,6 +63,8 @@ export interface HistoryLookup {
   kept?: boolean;
   /** Only pinned messages. */
   pinned?: boolean;
+  /** Only messages with this hashtag. */
+  tag?: string;
 }
 
 /** Per-message retention and the pins the bot knows of. */
@@ -162,6 +165,8 @@ export interface IncomingMessage {
   replyToEphemeral?: number;
   /** Seconds since it was sent, when it took over a minute to arrive. */
   age?: number;
+  /** Set when it carries a watched hashtag. */
+  tag?: TagDelivery;
 }
 
 /** Requests a bot in setup mode still answers: bookkeeping and read-only views. */
@@ -349,6 +354,10 @@ export class SidecarServer {
     const attached = this.#attachments.attached;
     if (attached === undefined) {
       this.#options.telemetry?.sessionEvent("message", false);
+      if (message.tag !== undefined && !message.tag.addressed) {
+        // Nobody asked the bot anything: no "no session" notice in the chat.
+        return false;
+      }
       const messenger = this.#options.messenger;
       if (message.ephemeral !== undefined && messenger.sendEphemeral !== undefined) {
         // An ephemeral message gets its answer the same way.
@@ -782,6 +791,7 @@ export class SidecarServer {
           ...(request.unread === true && { unread: true }),
           ...(request.kept === true && { kept: true }),
           ...(request.pinned === true && { pinned: true }),
+          ...(request.tag !== undefined && { tag: request.tag }),
         };
         try {
           if (request.type === "history-count") {

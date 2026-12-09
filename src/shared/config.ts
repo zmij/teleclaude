@@ -5,6 +5,14 @@ import path from "node:path";
 import { inspect } from "node:util";
 import { parse } from "yaml";
 import { isReactionEmoji } from "./reactions.js";
+import {
+  normalizeTag,
+  TAG_FROM,
+  TAG_TARGETS,
+  type TagFrom,
+  type TagTarget,
+  type TagWatch,
+} from "./tags.js";
 import { parseWidgetsConfig, WidgetError, type WidgetsConfig } from "./widgets.js";
 
 /**
@@ -202,6 +210,8 @@ export interface BotConfig {
   sidecarScope: boolean;
   /** Owner alerts in Telegram when the sidecar is in trouble (`alerts:`). */
   alerts: AlertsConfig;
+  /** Hashtags the bot watches (`tags:`), in config order. */
+  tags: readonly TagWatch[];
 }
 
 /** What the sidecar alerts the owner about. */
@@ -646,10 +656,12 @@ export function parseConfig(text: string, source = "config"): Config {
           "permission-relay-timeout",
           "sidecar",
           "alerts",
+          "tags",
         ],
         where,
       );
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
+      const tags = parseTags(bot.tags, `${where}.tags`);
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
@@ -737,6 +749,7 @@ export function parseConfig(text: string, source = "config"): Config {
             ? defaultSidecarScope
             : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
         alerts,
+        tags,
       });
     }
   }
@@ -973,6 +986,92 @@ export function parseShortDuration(value: unknown, where: string): number {
     throw new ConfigError(`${where} must be a duration such as 90s, 2m (minutes) or 1h`);
   }
   return amount * unit;
+}
+
+const TAG_KEYS = ["to", "instructions", "model", "from", "chats", "retention", "priority"];
+
+/**
+ * A bot's `tags:`: hashtag (with or without `#`) → `{ to, instructions, model,
+ * from, chats, retention, priority }`, every key optional. Kept in config order,
+ * which breaks ties between tags of the same priority.
+ */
+export function parseTags(value: unknown, where: string): TagWatch[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  const map = expectMap(value, where);
+  const watches: TagWatch[] = [];
+  const seen = new Set<string>();
+  for (const [name, entry] of Object.entries(map)) {
+    const tag = normalizeTag(name);
+    const at = `${where}.${name}`;
+    if (tag === undefined) {
+      throw new ConfigError(`${at}: a tag may contain only letters, digits and _ (at most 64)`);
+    }
+    if (seen.has(tag)) {
+      throw new ConfigError(`${at}: #${tag} is configured twice (tags are case-insensitive)`);
+    }
+    seen.add(tag);
+    watches.push(parseTagWatch(tag, entry ?? {}, at));
+  }
+  return watches;
+}
+
+/** One watch's settings, from the config or from a session's tag_watch request. */
+export function parseTagWatch(tag: string, value: unknown, where: string): TagWatch {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, TAG_KEYS, where);
+  const watch: TagWatch = { tag, from: "all" };
+  if (map.to !== undefined) {
+    if (typeof map.to !== "string" || !(TAG_TARGETS as readonly string[]).includes(map.to)) {
+      throw new ConfigError(`${where}.to must be one of ${TAG_TARGETS.join(", ")}`);
+    }
+    if (map.to !== "session") {
+      // The triage and agent targets need the plugin's helpers for tags, which follow.
+      throw new ConfigError(`${where}.to: ${map.to} is not supported yet; use session`);
+    }
+    watch.to = map.to as TagTarget;
+  }
+  for (const key of ["instructions", "model"] as const) {
+    const text = map[key];
+    if (text === undefined) {
+      continue;
+    }
+    if (typeof text !== "string" || text.trim() === "") {
+      throw new ConfigError(`${where}.${key} must be a non-empty string`);
+    }
+    if (watch.to !== "triage" && watch.to !== "agent") {
+      throw new ConfigError(`${where}.${key} applies only to: to: triage or to: agent`);
+    }
+    watch[key] = text.trim();
+  }
+  if (map.from !== undefined) {
+    if (typeof map.from !== "string" || !(TAG_FROM as readonly string[]).includes(map.from)) {
+      throw new ConfigError(`${where}.from must be one of ${TAG_FROM.join(", ")}`);
+    }
+    watch.from = map.from as TagFrom;
+  }
+  if (map.chats !== undefined) {
+    if (
+      !Array.isArray(map.chats) ||
+      map.chats.length === 0 ||
+      !map.chats.every((chat) => typeof chat === "number" && Number.isSafeInteger(chat))
+    ) {
+      throw new ConfigError(`${where}.chats must be a non-empty list of numeric chat ids`);
+    }
+    watch.chats = [...new Set(map.chats as number[])];
+  }
+  if (map.retention !== undefined) {
+    watch.retention =
+      map.retention === "forever" ? "forever" : parseDuration(map.retention, `${where}.retention`);
+  }
+  if (map.priority !== undefined) {
+    if (typeof map.priority !== "number" || !Number.isSafeInteger(map.priority)) {
+      throw new ConfigError(`${where}.priority must be a whole number`);
+    }
+    watch.priority = map.priority;
+  }
+  return watch;
 }
 
 /**
