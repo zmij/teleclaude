@@ -7368,6 +7368,86 @@ var require_dist = __commonJS({
 // src/ctl/main.ts
 import { parseArgs } from "node:util";
 
+// src/shared/buttons.ts
+var BUTTON_LIMITS = {
+  /** Buttons in one row. */
+  perRow: 8,
+  /** Buttons under one message. */
+  total: 100,
+  text: 64,
+  label: 256,
+  /** Telegram's limit for answerCallbackQuery text. */
+  toast: 200,
+  url: 2048,
+  /** Telegram's limit for copy_text. */
+  copy: 256
+};
+function parseButtons(value) {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error("buttons must be a list of rows, each a list of buttons");
+  }
+  let total = 0;
+  const rows = value.map((row, r) => {
+    if (!Array.isArray(row) || row.length === 0) {
+      throw new Error(`buttons row ${r + 1} must be a non-empty list of buttons`);
+    }
+    if (row.length > BUTTON_LIMITS.perRow) {
+      throw new Error(`buttons row ${r + 1} has more than ${BUTTON_LIMITS.perRow} buttons`);
+    }
+    total += row.length;
+    return row.map((button, b) => parseButton(button, `button ${b + 1} of row ${r + 1}`));
+  });
+  if (total > BUTTON_LIMITS.total) {
+    throw new Error(`at most ${BUTTON_LIMITS.total} buttons under one message`);
+  }
+  return rows;
+}
+function parseButton(value, where) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be an object with a text`);
+  }
+  const button = value;
+  const known = ["text", "label", "toast", "url", "copy"];
+  const unknown = Object.keys(button).filter((key) => !known.includes(key));
+  if (unknown.length > 0) {
+    throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
+  }
+  const text2 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
+  const kinds = ["url", "copy"].filter((key) => button[key] !== void 0);
+  if (kinds.length > 1) {
+    throw new Error(`${where}: a button is a link (url) or a copy button (copy), not both`);
+  }
+  if (button.url !== void 0) {
+    if (button.label !== void 0 || button.toast !== void 0) {
+      throw new Error(`${where}: label and toast are for callback buttons, not links`);
+    }
+    const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
+    if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
+      throw new Error(`${where}: url must start with https:// or tg://`);
+    }
+    return { text: text2, url };
+  }
+  if (button.copy !== void 0) {
+    if (button.label !== void 0 || button.toast !== void 0) {
+      throw new Error(`${where}: label and toast are for callback buttons, not copy buttons`);
+    }
+    return { text: text2, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
+  }
+  const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
+  const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
+  return {
+    text: text2,
+    ...label !== void 0 && { label },
+    ...toast !== void 0 && { toast }
+  };
+}
+function textField(value, what, max) {
+  if (typeof value !== "string" || value.trim() === "" || value.length > max) {
+    throw new Error(`${what} must be a non-empty text of up to ${max} characters`);
+  }
+  return value;
+}
+
 // src/shared/client.ts
 import { connect } from "node:net";
 
@@ -8164,7 +8244,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.poll !== void 0 && { poll: message.poll },
         ...message.polls !== void 0 && { polls: message.polls },
         ...message.contacts !== void 0 && { contacts: message.contacts },
-        ...message.topics !== void 0 && { topics: message.topics }
+        ...message.topics !== void 0 && { topics: message.topics },
+        ...message.presses !== void 0 && { presses: message.presses }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
@@ -8872,7 +8953,9 @@ var { values, positionals } = parseArgs({
     "custom-emoji": { type: "string" },
     "to-user": { type: "string" },
     "reply-to-ephemeral": { type: "string" },
-    "notify-reactions": { type: "boolean" }
+    "notify-reactions": { type: "boolean" },
+    buttons: { type: "string" },
+    once: { type: "boolean" }
   }
 });
 var print = (result) => {
@@ -8885,6 +8968,21 @@ async function readStdin() {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+function buttonOptions() {
+  if (values.buttons === void 0) {
+    if (values.once === true) {
+      throw new Error("--once needs --buttons");
+    }
+    return {};
+  }
+  let buttons;
+  try {
+    buttons = JSON.parse(values.buttons);
+  } catch {
+    throw new Error('--buttons must be JSON: rows of buttons, such as [[{"text":"Yes"}]]');
+  }
+  return { buttons: parseButtons(buttons), ...values.once === true && { once: true } };
 }
 function ephemeralOptions() {
   const toUserId = integer("to-user", values["to-user"]);
@@ -9095,12 +9193,26 @@ async function request(verb, sessionId) {
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId },
         ...values["notify-reactions"] === true && { notifyReactions: true },
-        ...ephemeralOptions()
+        ...ephemeralOptions(),
+        ...buttonOptions()
+      };
+    }
+    case "button-presses": {
+      const messageId = integer("message", values.message);
+      if (messageId === void 0) {
+        throw new Error("--message is required: the bot's message with the buttons");
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "button-presses",
+        sessionId,
+        messageId,
+        ...chatId !== void 0 && { chatId }
       };
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
       );
   }
 }
