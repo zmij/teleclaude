@@ -1001,6 +1001,12 @@ export const register: Register = (on, options) => {
               type: "boolean",
               description: "Pin the message in the chat (in groups the bot needs the pin right).",
             },
+            silent: {
+              type: "boolean",
+              description:
+                "Send without a notification sound (still delivered and shown): for progress " +
+                "pings and other updates nobody needs to hear.",
+            },
           },
           required: ["text"],
         },
@@ -1719,6 +1725,7 @@ export const register: Register = (on, options) => {
                 "written once as its public_data, up to 1024 bytes; draw a 'closed' state from " +
                 "it in your layout. Without it the last state stays.",
             },
+            silent: { type: "boolean", description: "Send without a notification sound." },
           },
           required: ["layout_path"],
         },
@@ -2067,6 +2074,7 @@ export const register: Register = (on, options) => {
             text: { type: "string" },
             chat_id: { type: "integer" },
             thread_id: { type: "integer" },
+            silent: { type: "boolean", description: "Send without a notification sound." },
           },
           required: ["text"],
         },
@@ -2326,6 +2334,7 @@ export const register: Register = (on, options) => {
       format?: unknown;
       link_preview?: unknown;
       pin?: unknown;
+      silent?: unknown;
     };
     const text = typeof input.text === "string" ? input.text : "";
     if (text.trim() === "") {
@@ -2334,6 +2343,9 @@ export const register: Register = (on, options) => {
     const args = ["send", ...formatArgs(input.format, input.link_preview)];
     if (input.pin === true) {
       args.push("--pin");
+    }
+    if (input.silent === true) {
+      args.push("--silent");
     }
     if (input.notify_reactions === true) {
       args.push("--notify-reactions");
@@ -2984,6 +2996,7 @@ export const register: Register = (on, options) => {
       type: input.type,
       interactive: input.interactive,
       inertData: input.inert_data,
+      silent: input.silent === true ? true : undefined,
     });
     const result = await widgetCall($, bot, action, chatId);
     if (!result.ok) {
@@ -3030,10 +3043,12 @@ export const register: Register = (on, options) => {
     if (bot === undefined) {
       return { deny: "no default bot for this project; name one" };
     }
+    // Who answered, for the sidecar's logs: a widget helper agent, or the session.
+    const by = e.agentId !== undefined && widgetAgentBots.has(e.agentId) ? "agent" : "session";
     const result = await widgetCall(
       $,
       bot,
-      compact({ kind: "answer", queryId: input.query_id, data: input.data }),
+      compact({ kind: "answer", queryId: input.query_id, data: input.data, by }),
     );
     return result.ok ? { result: result.widget?.summary ?? "answered" } : { deny: failure(result) };
   }).catch((_$, e, next) =>
@@ -3212,7 +3227,12 @@ export const register: Register = (on, options) => {
         deny: "only teleclaude's delegate agent may use this tool; use mcp__teleclaude__send",
       };
     }
-    const input = e as unknown as { text?: unknown; chat_id?: unknown; thread_id?: unknown };
+    const input = e as unknown as {
+      text?: unknown;
+      chat_id?: unknown;
+      thread_id?: unknown;
+      silent?: unknown;
+    };
     const text = typeof input.text === "string" ? input.text : "";
     if (text.trim() === "") {
       return { deny: "text must not be empty" };
@@ -3225,6 +3245,9 @@ export const register: Register = (on, options) => {
           : undefined
         : last?.chat.threadId;
     const args = ["send"];
+    if (input.silent === true) {
+      args.push("--silent");
+    }
     if (chatId !== undefined) {
       args.push(`--chat=${chatId}`);
     }
@@ -5994,6 +6017,7 @@ async function setWidgetHandler(
     resetWidgetHandlers(bot);
     await rememberAttachments($, (saved) => withWidgetHandler(saved, bot, type, undefined));
     const { settings } = await widgetHandlerSettings($, bot, type);
+    await reportWidgetHandler($, bot, type, "config");
     return `Requests of ${typeLabel(type)} via ${bot} follow the bot's config again (${settings.handler}).`;
   }
   const current = (await widgetHandlerSettings($, bot, type)).settings;
@@ -6012,9 +6036,29 @@ async function setWidgetHandler(
   resetWidgetHandlers(bot);
   await rememberAttachments($, (saved) => withWidgetHandler(saved, bot, type, choice));
   const handler = await widgetHandlerOf($, bot, type);
+  await reportWidgetHandler($, bot, type, handler.mode, handler.model);
   return handler.mode === "session"
     ? `Requests of ${typeLabel(type)} via ${bot} come to you.`
     : `Requests of ${typeLabel(type)} via ${bot} go to ${handler.mode === "triage" ? "a small model" : "a helper agent"} (${handler.model}); unclear ones come to you.`;
+}
+
+/**
+ * Tells the sidecar about a handler change, for its logs only (requests are
+ * routed here). Best effort: a detached session or a stopped sidecar loses
+ * nothing but the log line.
+ */
+async function reportWidgetHandler(
+  $: EngineInterface,
+  bot: string,
+  type: string,
+  handler: WidgetHandlerMode | "config",
+  model?: string,
+): Promise<void> {
+  await widgetCall(
+    $,
+    bot,
+    compact({ kind: "handler", type, handler, model: handler === "session" ? undefined : model }),
+  );
 }
 
 /** After a plugin reload: the handlers this session had chosen. */
@@ -6181,6 +6225,7 @@ async function triageWidget(
       kind: "answer",
       queryId: event.queryId,
       data: typeof parsed.answer === "string" ? parsed.answer : undefined,
+      by: "triage",
     }),
   );
   return answered.ok;

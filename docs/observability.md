@@ -73,41 +73,44 @@ reasons, never chat or user ids, names or content. Outcomes of Bot API calls are
 `bad_request` (400), `forbidden` (401, 403), `not_found` (404), `conflict` (409),
 `rate_limited` (429), `server` (5xx), `error` (anything else) and `network` (no answer).
 
-| Metric                                 | Type      | Unit | Attributes         | What                                                           |
-| -------------------------------------- | --------- | ---- | ------------------ | -------------------------------------------------------------- |
-| `teleclaude.telegram.requests`         | counter   |      | `method`,`outcome` | Bot API calls                                                  |
-| `teleclaude.telegram.request.duration` | histogram | s    | `method`           | Bot API call time (not `getUpdates`, which long-polls)         |
-| `teleclaude.telegram.rate_limited`     | counter   |      | `method`           | Calls refused with 429                                         |
-| `teleclaude.telegram.retry_after`      | counter   | s    |                    | Total `retry_after` Telegram asked for                         |
-| `teleclaude.polling.stops`             | counter   |      | `reason`           | Times polling stopped (`conflict`, `unauthorized`, `error`)    |
-| `teleclaude.updates`                   | counter   |      | `type`             | Updates received (`message`, `callback_query`, ...)            |
-| `teleclaude.update.lag`                | histogram | s    |                    | From a message being sent to the sidecar receiving it          |
-| `teleclaude.messages.routed`           | counter   |      | `action`           | What routing did (`forward`, `ignore`, `refuse`, `stale`, ...) |
-| `teleclaude.backlog.held`              | counter   |      |                    | Late messages kept but not delivered                           |
-| `teleclaude.messages.sent`             | counter   |      | `by`               | Messages the bot sent (`session` or `sidecar`)                 |
-| `teleclaude.session.events`            | counter   |      | `type`             | Events pushed to sessions                                      |
-| `teleclaude.session.events.unattached` | counter   |      | `type`             | Events for the attached session while none was                 |
-| `teleclaude.ipc.requests`              | counter   |      | `type`,`outcome`   | IPC requests (`outcome` is `ok` or the error code)             |
-| `teleclaude.ipc.request.duration`      | histogram | s    | `type`             | IPC request time                                               |
-| `teleclaude.transcriptions`            | counter   |      | `outcome`          | Transcriptions run (`ok`, `failed`)                            |
-| `teleclaude.transcription.duration`    | histogram | s    |                    | Transcription time                                             |
-| `teleclaude.store.pruned`              | counter   |      |                    | Messages deleted past the retention period                     |
-| `teleclaude.build.info`                | gauge     |      |                    | Always 1; the resource carries the version                     |
-| `teleclaude.start_time`                | gauge     | s    |                    | When the sidecar started (Unix time)                           |
-| `teleclaude.polling.active`            | gauge     |      |                    | 1 while polling Telegram                                       |
-| `teleclaude.polling.last_ok`           | gauge     | s    |                    | When `getUpdates` last succeeded (Unix time)                   |
-| `teleclaude.update.last`               | gauge     | s    |                    | When the last update arrived (Unix time)                       |
-| `teleclaude.ipc.connections`           | gauge     |      |                    | Open IPC connections                                           |
-| `teleclaude.ipc.sessions`              | gauge     |      |                    | Registered sessions                                            |
-| `teleclaude.ipc.attached`              | gauge     |      |                    | 1 while a session is attached                                  |
-| `teleclaude.transcription.queue`       | gauge     |      |                    | Voice notes waiting to be transcribed                          |
-| `teleclaude.polls.open`                | gauge     |      |                    | Open polls                                                     |
-| `teleclaude.admin.pending`             | gauge     |      |                    | Admin actions waiting for the owner's confirmation             |
-| `teleclaude.widgets`                   | gauge     |      |                    | Widgets in flight                                              |
-| `teleclaude.typing.active`             | gauge     |      |                    | Chats showing the bot typing                                   |
-| `teleclaude.store.size`                | gauge     | By   |                    | The store's database file                                      |
-| `teleclaude.process.memory.rss`        | gauge     | By   |                    | Resident memory                                                |
-| `teleclaude.event_loop.delay`          | gauge     | s    |                    | Event-loop delay, p99 since the previous snapshot              |
+| Metric                                 | Type      | Unit | Attributes         | What                                                                  |
+| -------------------------------------- | --------- | ---- | ------------------ | --------------------------------------------------------------------- |
+| `teleclaude.telegram.requests`         | counter   |      | `method`,`outcome` | Bot API calls                                                         |
+| `teleclaude.telegram.request.duration` | histogram | s    | `method`           | Bot API call time (not `getUpdates`, which long-polls)                |
+| `teleclaude.telegram.rate_limited`     | counter   |      | `method`           | Calls refused with 429                                                |
+| `teleclaude.telegram.retry_after`      | counter   | s    |                    | Total `retry_after` Telegram asked for                                |
+| `teleclaude.polling.stops`             | counter   |      | `reason`           | Times polling stopped (`conflict`, `unauthorized`, `error`)           |
+| `teleclaude.updates`                   | counter   |      | `type`             | Updates received (`message`, `callback_query`, ...)                   |
+| `teleclaude.update.lag`                | histogram | s    |                    | From a message being sent to the sidecar receiving it                 |
+| `teleclaude.messages.routed`           | counter   |      | `action`           | What routing did (`forward`, `ignore`, `refuse`, `stale`, ...)        |
+| `teleclaude.backlog.held`              | counter   |      |                    | Late messages kept but not delivered                                  |
+| `teleclaude.messages.sent`             | counter   |      | `by`               | Messages the bot sent (`session` or `sidecar`)                        |
+| `teleclaude.session.events`            | counter   |      | `type`             | Events pushed to sessions                                             |
+| `teleclaude.session.events.unattached` | counter   |      | `type`             | Events for the attached session while none was                        |
+| `teleclaude.ipc.requests`              | counter   |      | `type`,`outcome`   | IPC requests (`outcome` is `ok` or the error code)                    |
+| `teleclaude.ipc.request.duration`      | histogram | s    | `type`             | IPC request time                                                      |
+| `teleclaude.transcriptions`            | counter   |      | `outcome`          | Transcriptions run (`ok`, `failed`)                                   |
+| `teleclaude.transcription.duration`    | histogram | s    |                    | Transcription time                                                    |
+| `teleclaude.store.pruned`              | counter   |      |                    | Messages deleted past the retention period                            |
+| `teleclaude.widget.queries`            | counter   |      | `route`            | Widget requests: `session`, or why answered empty at once             |
+| `teleclaude.widget.answers`            | counter   |      | `by`               | Widget requests answered (`session`, `triage`, `agent`, `auto-empty`) |
+| `teleclaude.widget.answer.duration`    | histogram | s    | `by`               | From a widget request to its answer                                   |
+| `teleclaude.build.info`                | gauge     |      |                    | Always 1; the resource carries the version                            |
+| `teleclaude.start_time`                | gauge     | s    |                    | When the sidecar started (Unix time)                                  |
+| `teleclaude.polling.active`            | gauge     |      |                    | 1 while polling Telegram                                              |
+| `teleclaude.polling.last_ok`           | gauge     | s    |                    | When `getUpdates` last succeeded (Unix time)                          |
+| `teleclaude.update.last`               | gauge     | s    |                    | When the last update arrived (Unix time)                              |
+| `teleclaude.ipc.connections`           | gauge     |      |                    | Open IPC connections                                                  |
+| `teleclaude.ipc.sessions`              | gauge     |      |                    | Registered sessions                                                   |
+| `teleclaude.ipc.attached`              | gauge     |      |                    | 1 while a session is attached                                         |
+| `teleclaude.transcription.queue`       | gauge     |      |                    | Voice notes waiting to be transcribed                                 |
+| `teleclaude.polls.open`                | gauge     |      |                    | Open polls                                                            |
+| `teleclaude.admin.pending`             | gauge     |      |                    | Admin actions waiting for the owner's confirmation                    |
+| `teleclaude.widgets`                   | gauge     |      |                    | Widgets in flight                                                     |
+| `teleclaude.typing.active`             | gauge     |      |                    | Chats showing the bot typing                                          |
+| `teleclaude.store.size`                | gauge     | By   |                    | The store's database file                                             |
+| `teleclaude.process.memory.rss`        | gauge     | By   |                    | Resident memory                                                       |
+| `teleclaude.event_loop.delay`          | gauge     | s    |                    | Event-loop delay, p99 since the previous snapshot                     |
 
 A metric with nothing recorded yet is left out of the snapshot.
 
@@ -147,6 +150,21 @@ Levels control how many **events** are logged, not what they contain: `debug` ad
 - **Always fine**: ids (chats, users, messages), method names, error codes, durations, counts,
   usernames of users and bots, and group or channel names.
 - **Only with `include-names: true`**: people's display names (first and last name).
+
+### Widget events
+
+Each widget request gives one `widget.query` record: the widget's id and type, the chat, message
+and viewer ids, the size of the request's data, and its `route`: `session` (it went to the
+attached session, whose handler answers it), or why the sidecar answered it empty at once
+(`display-only`, `stopped`, `inert`, `no-driver`, `not-allowed`, `unknown-widget`,
+`undelivered`). Then `widget.answered` says who answered (`answered_by`: `session`, `triage` or
+`agent`) and how long it took (`latency_ms`), or `widget.auto_answered` that nobody did within
+about 12 seconds. `widget.created`, `widget.removed`, `widget.resent`, `widget.stopped`,
+`widget.resumed`, `widget.inert`, `widget.live`, `widget.taken_over` and `widget.handler` (a
+session chose another handler for a type) record the rest at `info`; `widget.updated` (each data
+change sent, at most one a second per widget) only at `debug`. A failed Bot API call for a widget
+is a `widget.failed` warning with the operation and Telegram's error. Data and layouts are never
+logged, only their sizes.
 
 ## Settings
 

@@ -7925,6 +7925,9 @@ var DEFAULT_WIDGETS_CONFIG = {
   types: {}
 };
 var WIDGET_TYPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+function isHandlerMode(value) {
+  return typeof value === "string" && WIDGET_HANDLER_MODES.includes(value);
+}
 function isWidgetType(value) {
   return typeof value === "string" && WIDGET_TYPE.test(value);
 }
@@ -7987,6 +7990,9 @@ function parseWidgetAction(value) {
       if (record.interactive !== void 0 && typeof record.interactive !== "boolean") {
         throw new WidgetError("interactive must be true or false");
       }
+      if (record.silent !== void 0 && typeof record.silent !== "boolean") {
+        throw new WidgetError("silent must be true or false");
+      }
       if (record.type !== void 0 && !isWidgetType(record.type)) {
         throw new WidgetError(
           "type must be 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit"
@@ -8008,7 +8014,8 @@ function parseWidgetAction(value) {
         ...typeof record.interactive === "boolean" && { interactive: record.interactive },
         ...record.inertData !== void 0 && {
           inertData: checkData("inertData", record.inertData)
-        }
+        },
+        ...record.silent === true && { silent: true }
       };
     }
     case "update": {
@@ -8035,19 +8042,45 @@ function parseWidgetAction(value) {
       if (typeof queryId !== "string" || queryId === "" || queryId.length > 256) {
         throw new WidgetError("queryId is required: the id of the widget's request");
       }
+      if (record.by !== void 0 && !isHandlerMode(record.by)) {
+        throw new WidgetError(`by must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
+      }
       return {
         kind: "answer",
         queryId,
         ...record.data !== void 0 && {
           data: checkData("data", record.data, WIDGET_LIMITS.answer)
-        }
+        },
+        ...isHandlerMode(record.by) && { by: record.by }
+      };
+    }
+    case "handler": {
+      const type = record.type;
+      if (type !== "*" && !isWidgetType(type)) {
+        throw new WidgetError("type must be a widget type, or * for types without their own");
+      }
+      const handler = record.handler;
+      if (handler !== "config" && !isHandlerMode(handler)) {
+        throw new WidgetError(
+          `handler must be one of ${WIDGET_HANDLER_MODES.join(", ")} or config`
+        );
+      }
+      const model = record.model;
+      if (model !== void 0 && (typeof model !== "string" || model === "" || model.length > 128)) {
+        throw new WidgetError("model must be a model name");
+      }
+      return {
+        kind: "handler",
+        type,
+        handler,
+        ...typeof model === "string" && { model }
       };
     }
     case "list":
       return { kind: "list" };
     default:
       throw new WidgetError(
-        "kind must be create, update, answer, list, remove, resend, stop or resume"
+        "kind must be create, update, answer, handler, list, remove, resend, stop or resume"
       );
   }
 }
@@ -8430,10 +8463,15 @@ function parseConfig(text2, source = "config") {
           "telemetry",
           "pinned-retention",
           "pins-from",
-          "keep-reaction"
+          "keep-reaction",
+          "quiet-notices"
         ],
         where
       );
+      const quietNotices = bot["quiet-notices"] ?? true;
+      if (typeof quietNotices !== "boolean") {
+        throw new ConfigError(`${where}: quiet-notices must be true or false`);
+      }
       const token = bot["api-key"];
       if (typeof token !== "string" || !TOKEN.test(token.trim())) {
         throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -8473,7 +8511,8 @@ function parseConfig(text2, source = "config") {
         telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
         ...pinnedRetentionMs !== void 0 && { pinnedRetentionMs },
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
-        ...keepReaction !== void 0 && { keepReaction }
+        ...keepReaction !== void 0 && { keepReaction },
+        quietNotices
       });
     }
   }
@@ -9996,6 +10035,7 @@ var { values, positionals } = parseArgs({
     "to-user": { type: "string" },
     "reply-to-ephemeral": { type: "string" },
     "notify-reactions": { type: "boolean" },
+    silent: { type: "boolean" },
     buttons: { type: "string" },
     once: { type: "boolean" },
     format: { type: "string" },
@@ -10356,7 +10396,8 @@ async function request(verb, sessionId) {
         ...values["notify-reactions"] === true && { notifyReactions: true },
         ...ephemeralOptions(),
         ...buttonOptions(),
-        ...formatOptions()
+        ...formatOptions(),
+        ...values.silent === true && { silent: true }
       };
     }
     case "edit": {

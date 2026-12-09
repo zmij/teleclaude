@@ -22512,6 +22512,9 @@ var WIDGET_LIMITS = {
 var WIDGET_QUERY_TIMEOUT_MS = 15e3;
 var WIDGET_HANDLER_MODES = ["session", "triage", "agent"];
 var WIDGET_TYPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+function isHandlerMode(value) {
+  return typeof value === "string" && WIDGET_HANDLER_MODES.includes(value);
+}
 function isWidgetType(value) {
   return typeof value === "string" && WIDGET_TYPE.test(value);
 }
@@ -22601,6 +22604,9 @@ function parseWidgetAction(value) {
       if (record.interactive !== void 0 && typeof record.interactive !== "boolean") {
         throw new WidgetError("interactive must be true or false");
       }
+      if (record.silent !== void 0 && typeof record.silent !== "boolean") {
+        throw new WidgetError("silent must be true or false");
+      }
       if (record.type !== void 0 && !isWidgetType(record.type)) {
         throw new WidgetError(
           "type must be 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit"
@@ -22622,7 +22628,8 @@ function parseWidgetAction(value) {
         ...typeof record.interactive === "boolean" && { interactive: record.interactive },
         ...record.inertData !== void 0 && {
           inertData: checkData("inertData", record.inertData)
-        }
+        },
+        ...record.silent === true && { silent: true }
       };
     }
     case "update": {
@@ -22649,19 +22656,45 @@ function parseWidgetAction(value) {
       if (typeof queryId !== "string" || queryId === "" || queryId.length > 256) {
         throw new WidgetError("queryId is required: the id of the widget's request");
       }
+      if (record.by !== void 0 && !isHandlerMode(record.by)) {
+        throw new WidgetError(`by must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
+      }
       return {
         kind: "answer",
         queryId,
         ...record.data !== void 0 && {
           data: checkData("data", record.data, WIDGET_LIMITS.answer)
-        }
+        },
+        ...isHandlerMode(record.by) && { by: record.by }
+      };
+    }
+    case "handler": {
+      const type = record.type;
+      if (type !== "*" && !isWidgetType(type)) {
+        throw new WidgetError("type must be a widget type, or * for types without their own");
+      }
+      const handler = record.handler;
+      if (handler !== "config" && !isHandlerMode(handler)) {
+        throw new WidgetError(
+          `handler must be one of ${WIDGET_HANDLER_MODES.join(", ")} or config`
+        );
+      }
+      const model = record.model;
+      if (model !== void 0 && (typeof model !== "string" || model === "" || model.length > 128)) {
+        throw new WidgetError("model must be a model name");
+      }
+      return {
+        kind: "handler",
+        type,
+        handler,
+        ...typeof model === "string" && { model }
       };
     }
     case "list":
       return { kind: "list" };
     default:
       throw new WidgetError(
-        "kind must be create, update, answer, list, remove, resend, stop or resume"
+        "kind must be create, update, answer, handler, list, remove, resend, stop or resume"
       );
   }
 }
@@ -23053,10 +23086,15 @@ function parseConfig(text2, source = "config") {
           "telemetry",
           "pinned-retention",
           "pins-from",
-          "keep-reaction"
+          "keep-reaction",
+          "quiet-notices"
         ],
         where
       );
+      const quietNotices = bot["quiet-notices"] ?? true;
+      if (typeof quietNotices !== "boolean") {
+        throw new ConfigError(`${where}: quiet-notices must be true or false`);
+      }
       const token = bot["api-key"];
       if (typeof token !== "string" || !TOKEN.test(token.trim())) {
         throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -23096,7 +23134,8 @@ function parseConfig(text2, source = "config") {
         telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
         ...pinnedRetentionMs !== void 0 && { pinnedRetentionMs },
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
-        ...keepReaction !== void 0 && { keepReaction }
+        ...keepReaction !== void 0 && { keepReaction },
+        quietNotices
       });
     }
   }
@@ -25381,7 +25420,8 @@ function parseRequest(value) {
         ...notifyReactions(record) && { notifyReactions: true },
         ...ephemeralTarget(record),
         ...buttonsOption(record),
-        ...formattingOption(record)
+        ...formattingOption(record),
+        ...deliveryOption(record)
       };
     }
     case "edit": {
@@ -25565,6 +25605,12 @@ function buttonsOption(record) {
     throw new ProtocolError(error.message);
   }
   return { buttons, ...record.once === true && { once: true } };
+}
+function deliveryOption(record) {
+  if (record.silent !== void 0 && typeof record.silent !== "boolean") {
+    throw new ProtocolError("silent must be true or false");
+  }
+  return record.silent === true ? { silent: true } : {};
 }
 function formattingOption(record) {
   const format = record.format;
@@ -26465,13 +26511,15 @@ var AdminService = class {
 Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     let messageId;
     try {
-      [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text2, void 0, void 0, {
-        inline_keyboard: [
-          [
-            { text: "\u2705 Confirm", callback_data: `a:${id}:y` },
-            { text: "\u2716 Cancel", callback_data: `a:${id}:n` }
+      [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text2, {
+        replyMarkup: {
+          inline_keyboard: [
+            [
+              { text: "\u2705 Confirm", callback_data: `a:${id}:y` },
+              { text: "\u2716 Cancel", callback_data: `a:${id}:n` }
+            ]
           ]
-        ]
+        }
       });
     } catch (error) {
       this.#deps.admin.finishAction(
@@ -27174,6 +27222,20 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntit
   });
 }
 
+// src/sidecar/notices.ts
+var NOTICE_POLICY = {
+  attached: { quiet: true },
+  reattached: { quiet: true },
+  detached: { quiet: true },
+  disconnected: { quiet: true },
+  restarting: { quiet: true },
+  "offline-backlog": { quiet: true },
+  "no-session": { quiet: false }
+};
+function noticeSilent(kind, quietNotices) {
+  return quietNotices && NOTICE_POLICY[kind].quiet;
+}
+
 // src/sidecar/polls.ts
 var MAX_TIMER_MS = 2147483647;
 var PollManager = class {
@@ -27588,10 +27650,7 @@ var Attachments = class {
     this.#attached = connection;
     effects.push(
       { kind: "session", connection, event: { type: "attached" } },
-      {
-        kind: "owner",
-        text: options.ifUnattached === true ? `Attached to ${label} (reconnected).` : `Attached to ${label}.`
-      }
+      options.ifUnattached === true ? { kind: "owner", notice: "reattached", text: `Attached to ${label} (reconnected).` } : { kind: "owner", notice: "attached", text: `Attached to ${label}.` }
     );
     return { ok: true, effects };
   }
@@ -27604,7 +27663,7 @@ var Attachments = class {
     this.#attached = void 0;
     return [
       this.#detachedEvent(connection, "requested"),
-      { kind: "owner", text: `${this.#label(connection)} detached.` }
+      { kind: "owner", notice: "detached", text: `${this.#label(connection)} detached.` }
     ];
   }
   /** Whether a session may send to the owner: only the attached session may. */
@@ -27652,7 +27711,11 @@ var Attachments = class {
       if (reason !== void 0) {
         effects.push(this.#detachedEvent(connection, reason));
       }
-      effects.push({ kind: "owner", text: `${registration.label} disconnected.` });
+      effects.push({
+        kind: "owner",
+        notice: "disconnected",
+        text: `${registration.label} disconnected.`
+      });
     }
     this.#byConnection.delete(connection);
     if (this.#bySession.get(registration.sessionId) === connection) {
@@ -27746,7 +27809,7 @@ var SidecarServer = class {
         }
         return false;
       }
-      await this.#sendTo(message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
+      await this.#notice("no-session", message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
       return false;
     }
     this.#write(attached.connection, { type: "event", event: { type: "message", ...message } });
@@ -28009,7 +28072,11 @@ var SidecarServer = class {
             event: { type: "restarting", by }
           });
         }
-        await this.#sendTo(this.#options.ownerChatId, `Restarting (requested by ${by}).`);
+        await this.#notice(
+          "restarting",
+          this.#options.ownerChatId,
+          `Restarting (requested by ${by}).`
+        );
         onShutdown(by);
         return;
       }
@@ -28449,13 +28516,17 @@ var SidecarServer = class {
         let sent;
         try {
           const messenger = this.#options.messenger;
+          const extras = {
+            ...buttonsOf(request),
+            ...request.silent === true && { silent: true }
+          };
           if (messenger.sendStyled !== void 0) {
             sent = await messenger.sendStyled(
               chatId,
               request.text,
               request.threadId,
               {
-                ...buttonsOf(request),
+                ...extras,
                 ...request.format !== void 0 && { format: request.format },
                 ...request.linkPreview !== void 0 && { linkPreview: request.linkPreview },
                 ...request.pin === true && { pin: true }
@@ -28469,7 +28540,7 @@ var SidecarServer = class {
               request.threadId,
               { toUserId: request.toUserId, replyToEphemeral: request.replyToEphemeral },
               "session",
-              buttonsOf(request)
+              extras
             );
           } else {
             sent = {
@@ -28478,7 +28549,7 @@ var SidecarServer = class {
                 request.text,
                 request.threadId,
                 "session",
-                buttonsOf(request)
+                extras
               )
             };
           }
@@ -28571,13 +28642,21 @@ var SidecarServer = class {
       if (effect.kind === "session") {
         this.#write(effect.connection, { type: "event", event: effect.event });
       } else {
-        await this.#sendTo(this.#options.ownerChatId, effect.text);
+        await this.#notice(effect.notice, this.#options.ownerChatId, effect.text);
       }
     }
   }
-  async #sendTo(chatId, text2, threadId) {
+  /** Sends one of the sidecar's own notices, as loudly as NOTICE_POLICY and `quiet-notices` say. */
+  async #notice(kind, chatId, text2, threadId) {
+    const silent = noticeSilent(kind, this.#options.quietNotices ?? true);
     try {
-      await this.#options.messenger.send(chatId, text2, threadId, "sidecar");
+      await this.#options.messenger.send(
+        chatId,
+        text2,
+        threadId,
+        "sidecar",
+        silent ? { silent: true } : void 0
+      );
     } catch (error) {
       this.#log(`sending a notice to chat ${chatId} failed: ${error.message}`);
     }
@@ -30885,6 +30964,7 @@ function classifyApiError(code) {
 }
 var DURATION_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
 var LAG_BUCKETS = [0.5, 1, 2, 5, 15, 60, 300, 1800];
+var WIDGET_ANSWER_BUCKETS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 12, 15];
 var TRANSCRIPTION_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 300];
 var SidecarTelemetry = class {
   registry = new MetricsRegistry();
@@ -30913,6 +30993,9 @@ var SidecarTelemetry = class {
   #pruned;
   #kept;
   #pins;
+  #widgetQueries;
+  #widgetAnswers;
+  #widgetAnswerDuration;
   constructor(options = {}) {
     this.#now = options.now ?? Date.now;
     this.startedAt = this.#now();
@@ -31018,6 +31101,24 @@ var SidecarTelemetry = class {
       description: "Pins recorded, by how the bot learned of them",
       unit: "{pin}"
     });
+    this.#widgetQueries = r.counter({
+      name: "teleclaude.widget.queries",
+      description: "Widget requests, by route (session, or why they were answered empty at once)",
+      unit: "{request}"
+    });
+    this.#widgetAnswers = r.counter({
+      name: "teleclaude.widget.answers",
+      description: "Widget requests answered, by who answered (a handler, or auto-empty)",
+      unit: "{request}"
+    });
+    this.#widgetAnswerDuration = r.histogram(
+      {
+        name: "teleclaude.widget.answer.duration",
+        description: "Time from a widget request to its answer, by who answered",
+        unit: "s"
+      },
+      WIDGET_ANSWER_BUCKETS
+    );
     const o = () => this.#observations;
     const seconds = (ms) => ms === void 0 ? void 0 : ms / 1e3;
     r.gauge(
@@ -31179,6 +31280,13 @@ var SidecarTelemetry = class {
     if (count > 0) {
       this.#kept.add(count, { reason });
     }
+  }
+  widgetQuery(route2) {
+    this.#widgetQueries.add(1, { route: route2 });
+  }
+  widgetAnswer(by, seconds) {
+    this.#widgetAnswers.add(1, { by });
+    this.#widgetAnswerDuration.record(seconds, { by });
   }
   pinRecorded(source) {
     this.#pins.add(1, { source });
@@ -31449,14 +31557,12 @@ var Telegram = class {
       await this.#api.sendChatAction(chatId, action);
     }
   }
-  async send(chatId, text2, threadId, ephemeral, replyMarkup, formatting) {
-    let thread = threadId;
+  async send(chatId, text2, options = {}) {
+    const { ephemeral, replyMarkup } = options;
+    let thread = options.threadId;
     const ids = [];
     let first = true;
-    const parts = splitFormatted(
-      { text: text2, entities: formatting?.entities ?? [] },
-      MAX_MESSAGE_LENGTH
-    );
+    const parts = splitFormatted({ text: text2, entities: options.entities ?? [] }, MAX_MESSAGE_LENGTH);
     for (const [index, { text: part, entities }] of parts.entries()) {
       const target = ephemeral === void 0 || first ? ephemeral : { receiverId: ephemeral.receiverId };
       first = false;
@@ -31465,9 +31571,10 @@ var Telegram = class {
         ...ephemeralParams(target),
         ...markup,
         ...entities.length > 0 && { entities },
-        ...formatting?.linkPreview !== void 0 && {
-          link_preview_options: formatting.linkPreview
-        }
+        ...options.linkPreview !== void 0 && {
+          link_preview_options: options.linkPreview
+        },
+        ...options.silent === true && { disable_notification: true }
       };
       try {
         const sent = await this.#api.sendMessage(chatId, part, {
@@ -32383,9 +32490,11 @@ var WidgetService = class {
   #driver;
   #inertTimer;
   #stopped = false;
+  #events;
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    this.#events = deps.events ?? new Logger({ level: "info", sinks: [(record) => deps.log(record.body)] });
     this.setDriver(void 0);
   }
   /**
@@ -32408,7 +32517,12 @@ var WidgetService = class {
         const previous = widget.owner;
         if (previous !== session) {
           this.#deps.store.setOwner(widget.id, session);
-          this.#deps.log(`widget ${widget.id}: taken over by the attached session`);
+          this.#events.info("widget.taken_over", "the attached session took over a widget", {
+            widget_id: widget.id,
+            widget_type: widget.type,
+            owner: session,
+            previous_owner: previous
+          });
         }
         if (!widget.stopped) {
           void this.#makeLive(widget);
@@ -32461,6 +32575,11 @@ var WidgetService = class {
         const widget = this.#widget(action.widgetId);
         const resume = action.kind === "resume";
         this.#deps.store.setStopped(widget.id, !resume);
+        this.#events.info(
+          resume ? "widget.resumed" : "widget.stopped",
+          resume ? "a widget was resumed" : "a widget was stopped",
+          { widget_id: widget.id, widget_type: widget.type, by: createdBy }
+        );
         const current = this.#widget(widget.id);
         if (resume && this.#driver !== void 0) {
           await this.#makeLive(current);
@@ -32473,7 +32592,19 @@ var WidgetService = class {
         };
       }
       case "answer":
-        return this.#answer(action.queryId, action.data);
+        return this.#answer(action.queryId, action.data, action.by);
+      case "handler": {
+        const types = action.type === "*" ? "types without their own" : `type ${action.type}`;
+        this.#events.info("widget.handler", "a session changed a widget type's handler", {
+          widget_type: action.type,
+          handler: action.handler,
+          ...action.model !== void 0 && { model: action.model },
+          by: createdBy
+        });
+        return {
+          summary: `noted: requests of widgets of ${types} ${action.handler === "config" ? "follow the bot's config" : `go to ${action.handler}`}`
+        };
+      }
       case "list": {
         const widgets = this.#deps.store.list().map(widgetInfo);
         return { summary: `${widgets.length} widget(s)`, widgets };
@@ -32493,7 +32624,26 @@ var WidgetService = class {
     if (widget !== void 0) {
       this.#deps.store.touchQuery(widget.id, now);
     }
-    if (widget === void 0 || !widget.interactive || widget.inert || widget.stopped || this.#driver === void 0 || !allowed) {
+    const route2 = widget === void 0 ? "unknown-widget" : !widget.interactive ? "display-only" : widget.stopped ? "stopped" : widget.inert ? "inert" : this.#driver === void 0 ? "no-driver" : !allowed ? "not-allowed" : "session";
+    const queryAttributes = {
+      ...widget !== void 0 && { widget_id: widget.id, widget_type: widget.type },
+      ...query.chat !== void 0 && { chat_id: query.chat.id },
+      ...query.message_id !== void 0 && { message_id: query.message_id },
+      user_id: query.from.id,
+      ...query.from.username !== void 0 && { username: query.from.username },
+      query_id: query.id,
+      data_bytes: Buffer.byteLength(query.data ?? "")
+    };
+    const routed = (to) => {
+      this.#deps.metrics?.query(to);
+      this.#events.info(
+        "widget.query",
+        to === "session" ? "a widget request went to the attached session" : `a widget request was answered empty (${to})`,
+        { ...queryAttributes, route: to, ...to === "session" && { session: this.#driver } }
+      );
+    };
+    if (widget === void 0 || route2 !== "session") {
+      routed(route2);
       await this.#answerQuietly(query.id, void 0);
       return;
     }
@@ -32503,12 +32653,28 @@ var WidgetService = class {
     );
     const timer = setTimeout(() => {
       if (!this.#stopped && this.#pending.delete(query.id)) {
-        this.#deps.log(`widget ${widget.id}: nobody answered a request in time; answered empty`);
+        const seconds = (this.#now() - now) / 1e3;
+        this.#deps.metrics?.answer("auto-empty", seconds);
+        this.#events.info(
+          "widget.auto_answered",
+          "nobody answered a widget request in time; answered empty",
+          {
+            widget_id: widget.id,
+            widget_type: widget.type,
+            query_id: query.id,
+            latency_ms: Math.round(seconds * 1e3)
+          }
+        );
         void this.#answerQuietly(query.id, void 0);
       }
     }, autoAnswerMs);
     timer.unref();
-    this.#pending.set(query.id, { widgetId: widget.id, timer });
+    this.#pending.set(query.id, {
+      widgetId: widget.id,
+      widgetType: widget.type,
+      receivedAt: now,
+      timer
+    });
     const name = [query.from.first_name, query.from.last_name].filter(Boolean).join(" ");
     const tag = this.#deps.senderAccess?.(query.from.id);
     const user = {
@@ -32528,6 +32694,7 @@ var WidgetService = class {
       user,
       deadline: now + autoAnswerMs
     });
+    routed(delivered ? "session" : "undelivered");
     if (!delivered) {
       this.#settle(query.id);
       await this.#answerQuietly(query.id, void 0);
@@ -32572,7 +32739,8 @@ var WidgetService = class {
       ...action.chatData !== void 0 && { chat_data: action.chatData },
       ...action.caption !== void 0 && { caption: action.caption },
       // Telegram doesn't let this change after sending.
-      allow_queries: interactive
+      allow_queries: interactive,
+      ...action.silent === true && { disable_notification: true }
     });
     if (typeof sent?.message_id !== "number") {
       throw new WidgetError("Telegram did not return the widget's message");
@@ -32599,6 +32767,17 @@ var WidgetService = class {
     });
     this.#lastSent.set(id, now);
     const widget = this.#widget(id);
+    this.#events.info("widget.created", "sent a widget", {
+      widget_id: id,
+      widget_type: widget.type,
+      chat_id: chatId,
+      ...action.threadId !== void 0 && { thread_id: action.threadId },
+      message_id: sent.message_id,
+      interactive,
+      html_bytes: sizes.bytes,
+      silent: action.silent === true,
+      by: createdBy
+    });
     return {
       summary: `sent widget ${id} of type ${widget.type} (message #${sent.message_id}; ${sizes.bytes} bytes, ${sizes.compressed} compressed)${interactive ? "" : "; display-only: it sends no requests"}`,
       widget: widgetInfo(widget)
@@ -32634,9 +32813,7 @@ var WidgetService = class {
           this.#updates.delete(widget.id);
           if (queued !== void 0) {
             void this.#send(widget.id, queued).catch(
-              (error) => this.#deps.log(
-                `widget ${widget.id}: a queued update failed: ${error.message}`
-              )
+              (error) => this.#failed("update", widget, error)
             );
           }
         },
@@ -32650,10 +32827,24 @@ var WidgetService = class {
         queued: true
       };
     }
-    return this.#send(widget.id, merged).then(() => ({
-      summary: `updated widget ${widget.id}`,
-      widget: widgetInfo(this.#widget(widget.id))
-    }));
+    return this.#send(widget.id, merged).then(
+      () => ({
+        summary: `updated widget ${widget.id}`,
+        widget: widgetInfo(this.#widget(widget.id))
+      }),
+      (error) => {
+        this.#failed("update", widget, error);
+        throw error;
+      }
+    );
+  }
+  /** A Telegram call for a widget failed: a warning with the method's role and the error. */
+  #failed(operation, widget, error) {
+    this.#events.warn("widget.failed", `a widget ${operation} failed`, {
+      operation,
+      ...widget !== void 0 && { widget_id: widget.id, widget_type: widget.type },
+      error: error.message
+    });
   }
   async #send(id, data) {
     const widget = this.#deps.store.get(id);
@@ -32669,18 +32860,44 @@ var WidgetService = class {
     const now = this.#now();
     this.#lastSent.set(id, now);
     this.#deps.store.setData(id, data, now);
+    this.#events.debug("widget.updated", "sent a widget's new data", {
+      widget_id: id,
+      widget_type: widget.type,
+      ...data.publicData !== void 0 && { public_bytes: Buffer.byteLength(data.publicData) },
+      ...data.chatData !== void 0 && { chat_bytes: Buffer.byteLength(data.chatData) }
+    });
   }
-  async #answer(queryId, data) {
+  async #answer(queryId, data, by) {
     const pending = this.#pending.get(queryId);
     if (pending === void 0) {
+      this.#events.info("widget.answer_late", "an answer came for no open widget request", {
+        query_id: queryId,
+        answered_by: by ?? "unknown"
+      });
       throw new WidgetError(
         "no open request with that id: it was answered already, or the sidecar answered it empty after about 12 s"
       );
     }
     this.#settle(queryId);
-    await this.#deps.callApi("answerWidgetQuery", {
-      widget_query_id: queryId,
-      ...data !== void 0 && { data }
+    const widget = { id: pending.widgetId, type: pending.widgetType };
+    try {
+      await this.#deps.callApi("answerWidgetQuery", {
+        widget_query_id: queryId,
+        ...data !== void 0 && { data }
+      });
+    } catch (error) {
+      this.#failed("answer", widget, error);
+      throw error;
+    }
+    const seconds = (this.#now() - pending.receivedAt) / 1e3;
+    this.#deps.metrics?.answer(by ?? "unknown", seconds);
+    this.#events.info("widget.answered", "a widget request was answered", {
+      widget_id: pending.widgetId,
+      widget_type: pending.widgetType,
+      query_id: queryId,
+      answered_by: by ?? "unknown",
+      latency_ms: Math.round(seconds * 1e3),
+      data_bytes: Buffer.byteLength(data ?? "")
     });
     return { summary: `answered the request to widget ${pending.widgetId}` };
   }
@@ -32696,11 +32913,15 @@ var WidgetService = class {
         message_id: widget.messageId
       });
     } catch (error) {
-      this.#deps.log(
-        `widget ${widget.id}: deleting its message failed: ${error.message}`
-      );
+      this.#failed("delete", widget, error);
     }
     this.#deps.store.remove(widget.id, this.#now());
+    this.#events.info("widget.removed", "removed a widget", {
+      widget_id: widget.id,
+      widget_type: widget.type,
+      chat_id: widget.chatId,
+      message_id: widget.messageId
+    });
     const pending = this.#updates.get(widget.id);
     if (pending !== void 0) {
       clearTimeout(pending.timer);
@@ -32713,6 +32934,11 @@ var WidgetService = class {
     try {
       return await this.#deps.callApi("sendWidget", params);
     } catch (error) {
+      this.#events.warn("widget.failed", "sending a widget failed", {
+        operation: "send",
+        chat_id: params.chat_id,
+        error: error.message
+      });
       const text2 = error.message;
       if (text2.includes("INPUT_MEDIA_WIDGET_NOT_ALLOWED")) {
         throw new WidgetError(
@@ -32740,6 +32966,13 @@ var WidgetService = class {
     const now = this.#now();
     this.#deps.store.moveTo(widget.id, sent.message_id, now);
     this.#lastSent.set(widget.id, now);
+    this.#events.info("widget.resent", "sent a widget again", {
+      widget_id: widget.id,
+      widget_type: widget.type,
+      chat_id: widget.chatId,
+      message_id: sent.message_id,
+      previous_message_id: widget.messageId
+    });
     return {
       summary: `sent widget ${widget.id} again (message #${sent.message_id})`,
       widget: widgetInfo(this.#widget(widget.id))
@@ -32765,12 +32998,14 @@ var WidgetService = class {
           public_data: widget.inertData
         });
       } catch (error) {
-        this.#deps.log(
-          `widget ${widget.id}: showing its inert data failed: ${error.message}`
-        );
+        this.#failed("inert", widget, error);
       }
     }
-    this.#deps.log(`widget ${widget.id} is inert: nobody drives it`);
+    this.#events.info("widget.inert", "a widget went inert", {
+      widget_id: widget.id,
+      widget_type: widget.type,
+      reason: widget.stopped ? "stopped" : "no-driver"
+    });
   }
   /** A driver is back: restore the widget's data (including changes kept while inert). */
   async #makeLive(widget) {
@@ -32787,8 +33022,13 @@ var WidgetService = class {
       });
       this.#lastSent.set(widget.id, this.#now());
     } catch (error) {
-      this.#deps.log(`widget ${widget.id}: restoring its data failed: ${error.message}`);
+      this.#failed("live", widget, error);
     }
+    this.#events.info("widget.live", "a widget is live again", {
+      widget_id: widget.id,
+      widget_type: widget.type,
+      ...this.#driver !== void 0 && { session: this.#driver }
+    });
   }
   #settle(queryId) {
     const pending = this.#pending.get(queryId);
@@ -32804,7 +33044,7 @@ var WidgetService = class {
         ...data !== void 0 && { data }
       });
     } catch (error) {
-      this.#deps.log(`answering a widget request failed: ${error.message}`);
+      this.#failed("answer", void 0, error);
     }
   }
 };
@@ -33032,12 +33272,16 @@ async function startSidecar(deps) {
     }
     return messageIds;
   };
-  const sendText = async (chatId, text2, threadId, by, buttons) => {
+  const sendText = async (chatId, text2, threadId, by, extras) => {
     const messageIds = await withButtons(
       chatId,
-      buttons,
+      extras,
       false,
-      (keyboard) => telegram.send(chatId, text2, threadId, void 0, keyboard)
+      (keyboard) => telegram.send(chatId, text2, {
+        threadId,
+        replyMarkup: keyboard,
+        silent: extras?.silent
+      })
     );
     recordSent({ chatId, threadId, messageIds, text: text2, by });
     return messageIds;
@@ -33073,16 +33317,21 @@ async function startSidecar(deps) {
       fallback: "the bot is not an administrator in this chat, and Telegram allows an ephemeral answer only within 15 seconds of the message it answers: sent publicly instead"
     };
   };
-  const sendEphemeralText = async (chatId, text2, threadId, target, by, buttons) => {
+  const sendEphemeralText = async (chatId, text2, threadId, target, by, extras) => {
     const plan = await planEphemeral(chatId, target);
     let fallback = "fallback" in plan ? plan.fallback : void 0;
     if ("ephemeral" in plan) {
       try {
         const ephemeralIds = await withButtons(
           chatId,
-          buttons,
+          extras,
           true,
-          (keyboard) => telegram.send(chatId, text2, threadId, plan.ephemeral, keyboard)
+          (keyboard) => telegram.send(chatId, text2, {
+            threadId,
+            ephemeral: plan.ephemeral,
+            replyMarkup: keyboard,
+            silent: extras?.silent
+          })
         );
         recordSent({
           chatId,
@@ -33097,7 +33346,7 @@ async function startSidecar(deps) {
         fallback = `Telegram refused the ephemeral message (${error.message}): sent publicly instead`;
       }
     }
-    const messageIds = await sendText(chatId, text2, threadId, by, buttons);
+    const messageIds = await sendText(chatId, text2, threadId, by, extras);
     return { messageIds, ...fallback !== void 0 && chatId < 0 && { fallback } };
   };
   const formatFor = (text2, format) => {
@@ -33147,9 +33396,13 @@ async function startSidecar(deps) {
       ephemeral !== void 0,
       (keyboard) => withEntities(
         styled.formatted.entities,
-        (entities) => telegram.send(chatId, styled.formatted.text, threadId, ephemeral, keyboard, {
+        (entities) => telegram.send(chatId, styled.formatted.text, {
+          threadId,
+          ephemeral,
+          replyMarkup: keyboard,
           entities,
-          linkPreview
+          linkPreview,
+          silent: extras?.silent
         }),
         (reason) => {
           formatFallback = reason;
@@ -33568,7 +33821,9 @@ async function startSidecar(deps) {
       newest: Math.max(...times),
       ids: forwards.filter((message) => !isEphemeral(message)).map((m) => m.message_id)
     });
-    await sendText(chatId, staleNotice(forwards.length), threadId, "sidecar");
+    await sendText(chatId, staleNotice(forwards.length), threadId, "sidecar", {
+      silent: noticeSilent("offline-backlog", bot.quietNotices)
+    });
   };
   const pinCounts = (userId) => {
     if (bot.pinsFrom === "anyone") {
@@ -34031,6 +34286,11 @@ async function startSidecar(deps) {
       return true;
     },
     log: log2,
+    events: events.child("widgets"),
+    metrics: {
+      query: (route2) => telemetry.widgetQuery(route2),
+      answer: (by, seconds) => telemetry.widgetAnswer(by, seconds)
+    },
     ...deps.widgetTiming !== void 0 && deps.widgetTiming
   });
   const admin = new AdminService({
@@ -34142,11 +34402,11 @@ async function startSidecar(deps) {
     statusExtras,
     health,
     messenger: {
-      send: async (chatId, text2, threadId, from, buttons) => {
+      send: async (chatId, text2, threadId, from, extras) => {
         if (from === "sidecar") {
-          return sendText(chatId, text2, threadId, "sidecar", buttons);
+          return sendText(chatId, text2, threadId, "sidecar", extras);
         }
-        const messageIds = await sendText(chatId, text2, threadId, sessionBy(), buttons);
+        const messageIds = await sendText(chatId, text2, threadId, sessionBy(), extras);
         await answered(chatId);
         return messageIds;
       },
@@ -34155,14 +34415,14 @@ async function startSidecar(deps) {
         await answered(chatId);
         return sent;
       },
-      sendEphemeral: async (chatId, text2, threadId, target, from = "session", buttons) => {
+      sendEphemeral: async (chatId, text2, threadId, target, from = "session", extras) => {
         const sent = await sendEphemeralText(
           chatId,
           text2,
           threadId,
           target,
           from === "sidecar" ? "sidecar" : sessionBy(),
-          buttons
+          extras
         );
         if (from === "session") {
           await answered(chatId);
@@ -34206,6 +34466,7 @@ async function startSidecar(deps) {
       unsubscribe: (chatId, messageId) => store.unsubscribeReactions(chatId, messageId)
     },
     ownerChatId: bot.ownerId,
+    quietNotices: bot.quietNotices,
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
     polling: {
       get active() {

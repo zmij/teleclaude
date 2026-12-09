@@ -7903,10 +7903,15 @@ function parseConfig(text, source = "config") {
           "telemetry",
           "pinned-retention",
           "pins-from",
-          "keep-reaction"
+          "keep-reaction",
+          "quiet-notices"
         ],
         where
       );
+      const quietNotices = bot["quiet-notices"] ?? true;
+      if (typeof quietNotices !== "boolean") {
+        throw new ConfigError(`${where}: quiet-notices must be true or false`);
+      }
       const token = bot["api-key"];
       if (typeof token !== "string" || !TOKEN.test(token.trim())) {
         throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -7946,7 +7951,8 @@ function parseConfig(text, source = "config") {
         telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
         ...pinnedRetentionMs !== void 0 && { pinnedRetentionMs },
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
-        ...keepReaction !== void 0 && { keepReaction }
+        ...keepReaction !== void 0 && { keepReaction },
+        quietNotices
       });
     }
   }
