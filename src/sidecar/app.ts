@@ -30,6 +30,9 @@ import {
   type PollingStopReason,
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
+import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
+import { Logger } from "../shared/telemetry/logger.js";
+import { queryLogs } from "../shared/telemetry/query.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
 import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
 import { AdminService } from "./admin.js";
@@ -235,6 +238,8 @@ export interface SidecarDeps {
   /** Called when a session or ctl asks the sidecar to stop (`/teleclaude restart`). */
   onShutdown?: (requestedBy: string) => void;
   log: (line: string) => void;
+  /** Structured events (OpenTelemetry log records); without it they go to `log` as text. */
+  logger?: Logger;
   /** How long "typing…" is shown without an answer; defaults to five minutes. */
   typingTimeoutMs?: number;
   /** How the managed transcription environment is installed (tests fake the programs). */
@@ -269,6 +274,8 @@ export interface Sidecar {
  */
 export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const { bot, telegram, store, log } = deps;
+  const events =
+    deps.logger ?? new Logger({ level: "debug", sinks: [(record) => log(record.body)] });
   const now = deps.now ?? Date.now;
   const startedAt = now();
   const build = deps.build ?? readBuild();
@@ -276,7 +283,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const loopDelay = monitorEventLoopDelay({ resolution: 20 });
   loopDelay.enable();
   const identity = await telegram.identify();
-  log(`telegram bot @${identity.username} (${identity.id})`);
+  events.info("telegram.identity", "connected to Telegram", { bot_id: identity.id });
 
   const commands = () => mergeCommands(bot.commands, server.attachedCommands);
   // Menu updates run one at a time, so the last change wins.
@@ -1032,7 +1039,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     decision: Extract<Route, { action: "command" | "respond" | "refuse" }>,
   ): Promise<void> => {
     if (decision.action === "refuse") {
-      log(`refused a private message from user ${message.from?.id}`);
+      events.info("message.refused", "refused a private message", {
+        user_id: message.from?.id,
+        username: message.from?.username,
+        user_name: events.personName(senderName(message.from)),
+      });
       await sendText(message.chat.id, REFUSAL, threadOf(message), "sidecar");
       return;
     }
@@ -1114,7 +1125,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     const chatId = last.chat.id;
     const threadId = threadOf(last);
-    log(`${forwards.length} late message(s) in chat ${chatId} kept, not delivered`);
+    events.info("backlog.held", "late messages kept, not delivered", {
+      chat_id: chatId,
+      count: forwards.length,
+    });
     if (server.attachedLabel === undefined) {
       await sendText(chatId, NO_SESSION_REPLY, threadId, "sidecar");
       return;
@@ -1167,9 +1181,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (decision.action === "ignore" && message.chat.type !== "private") {
       // Entity types only, never text: enough to see why a mention was not recognised.
       const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
-      log(
-        `ignored a ${message.chat.type} message (${decision.reason}); entities: [${entities.join(", ")}]`,
-      );
+      events.debug("message.ignored", `ignored a ${message.chat.type} message`, {
+        chat_id: message.chat.id,
+        chat_type: message.chat.type,
+        reason: decision.reason,
+        entities,
+      });
     }
     if (decision.action === "command" || decision.action === "respond") {
       await answerBySidecar(message, decision);
@@ -1414,7 +1431,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return;
     }
     const reason: PollingStopReason = end.kind;
-    log(`polling stopped: ${end.kind === "error" ? end.message : end.kind}`);
+    events.warn("polling.stopped", "polling stopped", {
+      reason,
+      ...(end.kind === "error" && { error: end.message }),
+    });
     server.notifyAttached({
       type: "polling-stopped",
       reason,
@@ -1562,7 +1582,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const prune = (): void => {
     const removed = store.pruneBefore(Date.now() - bot.retentionMs);
     if (removed > 0) {
-      log(`deleted ${removed} message(s) past the retention period`);
+      events.info("store.pruned", "deleted messages past the retention period", { count: removed });
     }
   };
   prune();
@@ -1697,7 +1717,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
       async resume() {
         startPolling();
-        log("polling resumed on request");
+        events.info("polling.resumed", "polling resumed on request");
         server.notifyAttached({ type: "polling-resumed" });
       },
     },
@@ -1715,6 +1735,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         return link === undefined ? topic : { ...topic, link };
       }),
     }),
+    logs: (query) => {
+      const telemetry = bot.telemetry;
+      const file = logFilePath(telemetry.dir ?? defaultTelemetryDir(), bot.name);
+      return queryLogs(logFiles(file, telemetry.logFiles), query, { bot: bot.name });
+    },
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
     history: readHistory,
     historyCount: (query) => store.historyCount(query),

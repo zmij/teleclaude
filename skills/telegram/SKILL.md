@@ -187,6 +187,15 @@ instructions allow and escalates the rest to you), `agent+triage`, or `off`. Ins
 the bot's config, the project's `.claude/teleclaude.md` and yours; `replace_instructions` uses
 yours alone. Escalations arrive as messages from the agent, quoting the original.
 
+## Troubleshooting with the sidecar's logs
+
+The `logs` tool reads the sidecar's own logs (events with ids, never message text or tokens).
+They can be large, so: start with `mode: summary` over a range (`since: "1h"`), then narrow by
+`level`, `events` (prefixes such as `polling.` or `telegram.`), `components`, `chat_id` or
+`text`, and ask only for the `fields` you need. Pages are capped (50 records or 8 KB) and come
+with a `cursor`; for a big extract use `mode: file` with `to_dir` (a directory you own) and read
+the file in parts, then delete it.
+
 ## When something is wrong
 
 - "No sidecar is running" or a send fails: the session may be detached (after a plugin reload, a

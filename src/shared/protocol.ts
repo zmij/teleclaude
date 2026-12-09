@@ -16,6 +16,7 @@ import {
   parsePollSpec,
 } from "./polls.js";
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
+import type { LogsQuery, LogsResult } from "./telemetry/query.js";
 import {
   parseWidgetAction,
   type WidgetAction,
@@ -389,6 +390,8 @@ export type Request =
    * message store and access grants; for the attached session.
    */
   | { id: number; type: "contacts"; sessionId: string; kind: ContactsKind; limit: number }
+  /** The sidecar's own logs, filtered and paged (the attached session only). */
+  | { id: number; type: "logs"; sessionId: string; query: LogsQuery }
   /** The topics the bot has seen in a chat (the owner's private chat by default). */
   | { id: number; type: "topics"; sessionId: string; chatId?: number }
   /**
@@ -769,6 +772,8 @@ export type ErrorCode =
   | "poll-failed"
   /** This sidecar cannot list contacts. */
   | "contacts-failed"
+  /** The logs could not be read. */
+  | "logs-failed"
   /** The message has no media, or it cannot be downloaded or written. */
   | "download-failed"
   /** Telegram refused the reaction, or the request was not valid. */
@@ -897,6 +902,7 @@ export type Response =
       poll?: PollState;
       polls?: PollSummary[];
       contacts?: ContactsResult;
+      logs?: LogsResult;
       topics?: TopicsResult;
       presses?: ButtonPress[];
       admin?: AdminOutcome;
@@ -1151,6 +1157,8 @@ export function parseRequest(value: unknown): Request {
       }
       return { id, type, sessionId, kind, limit: Math.min(limit, MAX_CONTACTS) };
     }
+    case "logs":
+      return { id, type, sessionId, query: parseLogsQuery(record.query) };
     case "send": {
       const text = field(record, "text", LIMITS.text);
       const chatId = optionalInteger(record, "chatId");
@@ -1435,6 +1443,111 @@ function notifyReactions(record: Record<string, unknown>): boolean {
     throw new ProtocolError("notifyReactions must be true or false");
   }
   return value === true;
+}
+
+const LOG_LEVEL_NAMES = ["debug", "info", "warn", "error"];
+
+function stringList(value: unknown, where: string): string[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (
+    !Array.isArray(value) ||
+    value.length > 20 ||
+    !value.every((v) => typeof v === "string" && v.length <= 100)
+  ) {
+    throw new ProtocolError(`${where} must be a list of up to 20 short strings`);
+  }
+  return value as string[];
+}
+
+/** Validates a logs query: times as ms since the epoch, small lists, a bounded page. */
+export function parseLogsQuery(value: unknown): LogsQuery {
+  if (value === undefined) {
+    return {};
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError("query must be an object");
+  }
+  const q = value as Record<string, unknown>;
+  const out: LogsQuery = {};
+  for (const key of ["since", "until"] as const) {
+    const v = optionalInteger(q, key);
+    if (v !== undefined) {
+      out[key] = v;
+    }
+  }
+  if (q.level !== undefined) {
+    if (typeof q.level !== "string" || !LOG_LEVEL_NAMES.includes(q.level)) {
+      throw new ProtocolError(`level must be one of ${LOG_LEVEL_NAMES.join(", ")}`);
+    }
+    out.level = q.level as NonNullable<LogsQuery["level"]>;
+  }
+  const components = stringList(q.components, "components");
+  if (components !== undefined) {
+    out.components = components;
+  }
+  const events = stringList(q.events, "events");
+  if (events !== undefined) {
+    out.events = events;
+  }
+  const fields = stringList(q.fields, "fields");
+  if (fields !== undefined) {
+    out.fields = fields;
+  }
+  if (q.ids !== undefined) {
+    if (q.ids === null || typeof q.ids !== "object" || Array.isArray(q.ids)) {
+      throw new ProtocolError("ids must be an object");
+    }
+    const ids = q.ids as Record<string, unknown>;
+    const chatId = optionalInteger(ids, "chatId");
+    const userId = optionalInteger(ids, "userId");
+    out.ids = {
+      ...(chatId !== undefined && { chatId }),
+      ...(userId !== undefined && { userId }),
+      ...(typeof ids.session === "string" && ids.session.length <= 200 && { session: ids.session }),
+      ...(typeof ids.requestId === "string" &&
+        ids.requestId.length <= 200 && { requestId: ids.requestId }),
+    };
+  }
+  if (q.text !== undefined) {
+    if (typeof q.text !== "string" || q.text.length > 200) {
+      throw new ProtocolError("text must be a string of up to 200 characters");
+    }
+    out.text = q.text;
+  }
+  const limit = optionalInteger(q, "limit");
+  if (limit !== undefined) {
+    if (limit < 1) {
+      throw new ProtocolError("limit must be a positive integer");
+    }
+    out.limit = limit;
+  }
+  if (q.cursor !== undefined) {
+    if (typeof q.cursor !== "string" || q.cursor.length > 200) {
+      throw new ProtocolError("cursor must be a string this tool returned");
+    }
+    out.cursor = q.cursor;
+  }
+  if (q.order !== undefined) {
+    if (q.order !== "newest" && q.order !== "oldest") {
+      throw new ProtocolError("order must be newest or oldest");
+    }
+    out.order = q.order;
+  }
+  if (q.mode !== undefined) {
+    if (q.mode !== "records" && q.mode !== "summary" && q.mode !== "file") {
+      throw new ProtocolError("mode must be records, summary or file");
+    }
+    out.mode = q.mode;
+  }
+  if (q.toDir !== undefined) {
+    if (typeof q.toDir !== "string" || q.toDir.length > 4096) {
+      throw new ProtocolError("toDir must be a directory path");
+    }
+    out.toDir = q.toDir;
+  }
+  return out;
 }
 
 function optionalInteger(record: Record<string, unknown>, name: string): number | undefined {

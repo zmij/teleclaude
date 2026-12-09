@@ -115,3 +115,10 @@ Either way, you can **ask the session** in plain words: "connect to questodo_bot
   only a folder it created (it carries a marker file). Point `venv` elsewhere or empty the folder.
 - **Slow or failing transcriptions:** check the sidecar log for the command's error. On a machine
   without a GPU, choose a smaller model (`model: small`); see [Transcription](transcription.md).
+
+## The sidecar's logs
+
+Besides the runtime log (crashes and warnings as text), the sidecar writes structured
+OpenTelemetry logs to `~/.local/state/teleclaude/otel/<bot>.logs.jsonl` (macOS:
+`~/Library/Logs/teleclaude/otel/`). A session can read them with the `logs` tool, and
+`/teleclaude logs` shows the last hour at a glance. See [Observability](observability.md).

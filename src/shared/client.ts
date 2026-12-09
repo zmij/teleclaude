@@ -20,6 +20,7 @@ import {
   type TopicsResult,
   type TranscribeResult,
 } from "./protocol.js";
+import type { LogsResult } from "./telemetry/query.js";
 import type { WidgetOutcome } from "./widgets.js";
 
 /** A request the sidecar refused. */
@@ -46,6 +47,7 @@ export interface Reply {
   poll?: PollState;
   polls?: PollSummary[];
   contacts?: ContactsResult;
+  logs?: LogsResult;
   topics?: TopicsResult;
   presses?: ButtonPress[];
   admin?: AdminOutcome;
@@ -149,6 +151,7 @@ export class SidecarConnection {
         ...(message.poll !== undefined && { poll: message.poll }),
         ...(message.polls !== undefined && { polls: message.polls }),
         ...(message.contacts !== undefined && { contacts: message.contacts }),
+        ...(message.logs !== undefined && { logs: message.logs }),
         ...(message.topics !== undefined && { topics: message.topics }),
         ...(message.presses !== undefined && { presses: message.presses }),
         ...(message.admin !== undefined && { admin: message.admin }),
