@@ -104,6 +104,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
 - [Polls](docs/polls.md), [Media](docs/media.md), [Reactions](docs/reactions.md); buttons
   under the bot's messages, formatting, and editing or deleting the bot's own messages are in
   [Messages](docs/messages.md#buttons).
+- [Widgets](docs/widgets.md): small HTML pages in messages that a session creates, updates and
+  answers; a status dashboard example.
 - [Transcribing voice notes](docs/transcription.md) (opt-in).
 - [Running Claude Code as a service](docs/running-as-a-service.md).
 - [Troubleshooting](docs/troubleshooting.md).
@@ -122,6 +124,8 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     retention: 2w # optional: overrides the top-level retention for this bot
     stale-after: 30m # optional: overrides the top-level stale-after for this bot
     confirm: never # optional: overrides the top-level confirm for this bot
+    widgets: # optional: who answers widget requests by default (off, triage, agent); see docs/widgets.md
+      handler: off
     commands: # optional: Telegram commands for the bot's menu (not Claude Code commands)
       start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
       about: { description: "What this is", response: "Our bot.", photo: ~/pics/banner.png } # with a picture

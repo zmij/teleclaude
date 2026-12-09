@@ -7434,6 +7434,41 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
+
+// src/shared/widgets.ts
+var WIDGET_HANDLER_MODES = ["off", "triage", "agent"];
+var WidgetError = class extends Error {
+  name = "WidgetError";
+};
+function parseWidgetsConfig(value, where) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new WidgetError(`${where} must be a map (handler, model, instructions)`);
+  }
+  const record = value;
+  const unknown = Object.keys(record).filter(
+    (key) => !["handler", "model", "instructions"].includes(key)
+  );
+  if (unknown.length > 0) {
+    throw new WidgetError(`${where}: unknown key(s): ${unknown.join(", ")}`);
+  }
+  const handler = record.handler ?? "off";
+  if (typeof handler !== "string" || !WIDGET_HANDLER_MODES.includes(handler)) {
+    throw new WidgetError(`${where}.handler must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
+  }
+  for (const key of ["model", "instructions"]) {
+    const v = record[key];
+    if (v !== void 0 && (typeof v !== "string" || v.trim() === "")) {
+      throw new WidgetError(`${where}.${key} must be non-empty text`);
+    }
+  }
+  return {
+    handler,
+    ...typeof record.model === "string" && { model: record.model.trim() },
+    ...typeof record.instructions === "string" && { instructions: record.instructions.trim() }
+  };
+}
+
+// src/shared/config.ts
 var BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
 var DAY_MS = 24 * 60 * 60 * 1e3;
@@ -7478,6 +7513,16 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+function parseWidgets(value, where) {
+  try {
+    return parseWidgetsConfig(value, where);
+  } catch (error) {
+    if (error instanceof WidgetError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+}
 var CONFIRM_POLICIES = ["destructive", "always", "never"];
 function parseConfirm(value, where) {
   if (typeof value !== "string" || !CONFIRM_POLICIES.includes(value)) {
@@ -7561,7 +7606,8 @@ function parseConfig(text, source = "config") {
         "delegate",
         "commands",
         "transcribe",
-        "confirm"
+        "confirm",
+        "widgets"
       ],
       where
     );
@@ -7586,7 +7632,8 @@ function parseConfig(text, source = "config") {
       ...delegate !== void 0 && { delegate },
       commands,
       ...transcribe !== void 0 && { transcribe },
-      confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`)
+      confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
+      ...bot.widgets !== void 0 && { widgets: parseWidgets(bot.widgets, `${where}.widgets`) }
     });
   }
   if (bots.size === 0) {
@@ -7978,6 +8025,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.admin !== void 0 && { admin: message.admin },
+        ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own }
       });
     } else {

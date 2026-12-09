@@ -7819,6 +7819,172 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
+
+// src/shared/widgets.ts
+var WIDGET_LIMITS = {
+  /** HTML of the widget, in bytes of UTF-8. */
+  html: 32768,
+  /** The HTML compressed by zlib at the maximum level. */
+  compressed: 4096,
+  /** public_data and chat_data, each, in bytes of UTF-8. */
+  data: 1024,
+  /** An answer to a widget's request. */
+  answer: 1024,
+  /** Telegram clamps the width to 200 and up, the height to 50-600. */
+  minWidth: 200,
+  maxWidth: 2e3,
+  minHeight: 50,
+  maxHeight: 600,
+  /** A caption, in characters. */
+  caption: 1024
+};
+var WIDGET_HANDLER_MODES = ["off", "triage", "agent"];
+var WidgetError = class extends Error {
+  name = "WidgetError";
+};
+var bytes = (text2) => Buffer.byteLength(text2, "utf8");
+function checkData(name, value, limit = WIDGET_LIMITS.data) {
+  if (typeof value !== "string") {
+    throw new WidgetError(`${name} must be a string (often JSON)`);
+  }
+  const size = bytes(value);
+  if (size > limit) {
+    throw new WidgetError(`${name} is ${size} bytes; at most ${limit} bytes of UTF-8`);
+  }
+  return value;
+}
+function positiveInt(record, name) {
+  const value = record[name];
+  if (value === void 0) {
+    return void 0;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new WidgetError(`${name} must be a positive integer`);
+  }
+  return value;
+}
+function widgetId(record) {
+  const id = positiveInt(record, "widgetId");
+  if (id === void 0) {
+    throw new WidgetError("widgetId is required: the id create or list gave");
+  }
+  return id;
+}
+function parseWidgetAction(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new WidgetError("the widget action must be an object with a kind");
+  }
+  const record = value;
+  switch (record.kind) {
+    case "create": {
+      const path4 = record.layoutPath;
+      if (typeof path4 !== "string" || !path4.startsWith("/") || path4.length > 4096) {
+        throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
+      }
+      const width = positiveInt(record, "width");
+      const height = positiveInt(record, "height");
+      if (width !== void 0 && (width < WIDGET_LIMITS.minWidth || width > WIDGET_LIMITS.maxWidth)) {
+        throw new WidgetError(`width must be ${WIDGET_LIMITS.minWidth}-${WIDGET_LIMITS.maxWidth}`);
+      }
+      if (height !== void 0 && (height < WIDGET_LIMITS.minHeight || height > WIDGET_LIMITS.maxHeight)) {
+        throw new WidgetError(
+          `height must be ${WIDGET_LIMITS.minHeight}-${WIDGET_LIMITS.maxHeight}`
+        );
+      }
+      const caption = record.caption;
+      if (caption !== void 0 && (typeof caption !== "string" || caption.length > WIDGET_LIMITS.caption)) {
+        throw new WidgetError(`caption must be text of up to ${WIDGET_LIMITS.caption} characters`);
+      }
+      if (record.subscribe !== void 0 && typeof record.subscribe !== "boolean") {
+        throw new WidgetError("subscribe must be true or false");
+      }
+      const threadId = positiveInt(record, "threadId");
+      return {
+        kind: "create",
+        layoutPath: path4,
+        ...threadId !== void 0 && { threadId },
+        ...width !== void 0 && { width },
+        ...height !== void 0 && { height },
+        ...record.publicData !== void 0 && {
+          publicData: checkData("publicData", record.publicData)
+        },
+        ...record.chatData !== void 0 && { chatData: checkData("chatData", record.chatData) },
+        ...typeof caption === "string" && caption !== "" && { caption },
+        ...typeof record.subscribe === "boolean" && { subscribe: record.subscribe },
+        ...record.inertData !== void 0 && {
+          inertData: checkData("inertData", record.inertData)
+        }
+      };
+    }
+    case "update": {
+      const id = widgetId(record);
+      if (record.publicData === void 0 && record.chatData === void 0) {
+        throw new WidgetError("an update needs publicData, chatData or both");
+      }
+      return {
+        kind: "update",
+        widgetId: id,
+        ...record.publicData !== void 0 && {
+          publicData: checkData("publicData", record.publicData)
+        },
+        ...record.chatData !== void 0 && { chatData: checkData("chatData", record.chatData) }
+      };
+    }
+    case "subscribe":
+    case "unsubscribe":
+    case "remove":
+    case "resend":
+      return { kind: record.kind, widgetId: widgetId(record) };
+    case "answer": {
+      const queryId = record.queryId;
+      if (typeof queryId !== "string" || queryId === "" || queryId.length > 256) {
+        throw new WidgetError("queryId is required: the id of the widget's request");
+      }
+      return {
+        kind: "answer",
+        queryId,
+        ...record.data !== void 0 && {
+          data: checkData("data", record.data, WIDGET_LIMITS.answer)
+        }
+      };
+    }
+    case "list":
+      return { kind: "list" };
+    default:
+      throw new WidgetError(
+        "kind must be create, update, subscribe, unsubscribe, answer, list, remove or resend"
+      );
+  }
+}
+function parseWidgetsConfig(value, where) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new WidgetError(`${where} must be a map (handler, model, instructions)`);
+  }
+  const record = value;
+  const unknown = Object.keys(record).filter(
+    (key) => !["handler", "model", "instructions"].includes(key)
+  );
+  if (unknown.length > 0) {
+    throw new WidgetError(`${where}: unknown key(s): ${unknown.join(", ")}`);
+  }
+  const handler = record.handler ?? "off";
+  if (typeof handler !== "string" || !WIDGET_HANDLER_MODES.includes(handler)) {
+    throw new WidgetError(`${where}.handler must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
+  }
+  for (const key of ["model", "instructions"]) {
+    const v = record[key];
+    if (v !== void 0 && (typeof v !== "string" || v.trim() === "")) {
+      throw new WidgetError(`${where}.${key} must be non-empty text`);
+    }
+  }
+  return {
+    handler,
+    ...typeof record.model === "string" && { model: record.model.trim() },
+    ...typeof record.instructions === "string" && { instructions: record.instructions.trim() }
+  };
+}
+
+// src/shared/config.ts
 var BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
 var DAY_MS = 24 * 60 * 60 * 1e3;
@@ -7863,6 +8029,16 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+function parseWidgets(value, where) {
+  try {
+    return parseWidgetsConfig(value, where);
+  } catch (error) {
+    if (error instanceof WidgetError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+}
 var CONFIRM_POLICIES = ["destructive", "always", "never"];
 function parseConfirm(value, where) {
   if (typeof value !== "string" || !CONFIRM_POLICIES.includes(value)) {
@@ -7946,7 +8122,8 @@ function parseConfig(text2, source = "config") {
         "delegate",
         "commands",
         "transcribe",
-        "confirm"
+        "confirm",
+        "widgets"
       ],
       where
     );
@@ -7971,7 +8148,8 @@ function parseConfig(text2, source = "config") {
       ...delegate !== void 0 && { delegate },
       commands,
       ...transcribe !== void 0 && { transcribe },
-      confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`)
+      confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
+      ...bot.widgets !== void 0 && { widgets: parseWidgets(bot.widgets, `${where}.widgets`) }
     });
   }
   if (bots.size === 0) {
@@ -8603,6 +8781,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.admin !== void 0 && { admin: message.admin },
+        ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own }
       });
     } else {
@@ -8895,6 +9074,11 @@ async function listBots(projectDir) {
   return { bots: [...config.bots.keys()], default: defaultBot };
 }
 var MAX_INSTRUCTIONS_BYTES = 64 * 1024;
+async function widgetSettings(projectDir, botName) {
+  const config = await loadConfig();
+  const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
+  return { bot: bot.name, widgets: bot.widgets ?? { handler: "off" } };
+}
 async function delegateSettings(projectDir, botName, projectFile) {
   const config = await loadConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
@@ -9629,6 +9813,23 @@ async function request(verb, sessionId) {
         action: parseAdminAction(action)
       };
     }
+    case "widget": {
+      let action;
+      try {
+        action = JSON.parse(await readStdin());
+      } catch {
+        throw new Error(
+          'widget reads the action as JSON on stdin, such as {"kind":"create","layoutPath":"/tmp/w.html"}'
+        );
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "widget",
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        action: parseWidgetAction(action)
+      };
+    }
     case "button-presses": {
       const messageId = integer("message", values.message);
       if (messageId === void 0) {
@@ -9644,7 +9845,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`
       );
   }
 }
@@ -9703,6 +9904,10 @@ async function main() {
       }
       throw error;
     }
+  }
+  if (verb === "widget-settings") {
+    print({ ok: true, ...await widgetSettings(values.project, values.bot) });
+    return 0;
   }
   if (verb === "delegate-settings") {
     const projectFile = values["project-file"] === void 0 ? void 0 : { text: await readStdin(), where: projectFileName() };

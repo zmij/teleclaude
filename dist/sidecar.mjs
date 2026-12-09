@@ -22377,6 +22377,195 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
+
+// src/shared/widgets.ts
+import { deflateSync } from "node:zlib";
+var WIDGET_LIMITS = {
+  /** HTML of the widget, in bytes of UTF-8. */
+  html: 32768,
+  /** The HTML compressed by zlib at the maximum level. */
+  compressed: 4096,
+  /** public_data and chat_data, each, in bytes of UTF-8. */
+  data: 1024,
+  /** An answer to a widget's request. */
+  answer: 1024,
+  /** Telegram clamps the width to 200 and up, the height to 50-600. */
+  minWidth: 200,
+  maxWidth: 2e3,
+  minHeight: 50,
+  maxHeight: 600,
+  /** A caption, in characters. */
+  caption: 1024
+};
+var WIDGET_QUERY_TIMEOUT_MS = 15e3;
+var WIDGET_HANDLER_MODES = ["off", "triage", "agent"];
+var WidgetError = class extends Error {
+  name = "WidgetError";
+};
+var bytes = (text2) => Buffer.byteLength(text2, "utf8");
+function checkLayout(html) {
+  if (html.includes("\uFFFD")) {
+    throw new WidgetError("the layout is not valid UTF-8");
+  }
+  const size = bytes(html);
+  if (size === 0) {
+    throw new WidgetError("the layout is empty");
+  }
+  if (size > WIDGET_LIMITS.html) {
+    throw new WidgetError(
+      `the layout is ${size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
+    );
+  }
+  const compressed = deflateSync(Buffer.from(html, "utf8"), { level: 9 }).length;
+  if (compressed > WIDGET_LIMITS.compressed) {
+    throw new WidgetError(
+      `the layout compresses to ${compressed} bytes; Telegram allows ${WIDGET_LIMITS.compressed} (zlib, level 9): shorten it`
+    );
+  }
+  return { bytes: size, compressed };
+}
+function checkData(name, value, limit = WIDGET_LIMITS.data) {
+  if (typeof value !== "string") {
+    throw new WidgetError(`${name} must be a string (often JSON)`);
+  }
+  const size = bytes(value);
+  if (size > limit) {
+    throw new WidgetError(`${name} is ${size} bytes; at most ${limit} bytes of UTF-8`);
+  }
+  return value;
+}
+function positiveInt(record, name) {
+  const value = record[name];
+  if (value === void 0) {
+    return void 0;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new WidgetError(`${name} must be a positive integer`);
+  }
+  return value;
+}
+function widgetId(record) {
+  const id = positiveInt(record, "widgetId");
+  if (id === void 0) {
+    throw new WidgetError("widgetId is required: the id create or list gave");
+  }
+  return id;
+}
+function parseWidgetAction(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new WidgetError("the widget action must be an object with a kind");
+  }
+  const record = value;
+  switch (record.kind) {
+    case "create": {
+      const path8 = record.layoutPath;
+      if (typeof path8 !== "string" || !path8.startsWith("/") || path8.length > 4096) {
+        throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
+      }
+      const width = positiveInt(record, "width");
+      const height = positiveInt(record, "height");
+      if (width !== void 0 && (width < WIDGET_LIMITS.minWidth || width > WIDGET_LIMITS.maxWidth)) {
+        throw new WidgetError(`width must be ${WIDGET_LIMITS.minWidth}-${WIDGET_LIMITS.maxWidth}`);
+      }
+      if (height !== void 0 && (height < WIDGET_LIMITS.minHeight || height > WIDGET_LIMITS.maxHeight)) {
+        throw new WidgetError(
+          `height must be ${WIDGET_LIMITS.minHeight}-${WIDGET_LIMITS.maxHeight}`
+        );
+      }
+      const caption = record.caption;
+      if (caption !== void 0 && (typeof caption !== "string" || caption.length > WIDGET_LIMITS.caption)) {
+        throw new WidgetError(`caption must be text of up to ${WIDGET_LIMITS.caption} characters`);
+      }
+      if (record.subscribe !== void 0 && typeof record.subscribe !== "boolean") {
+        throw new WidgetError("subscribe must be true or false");
+      }
+      const threadId = positiveInt(record, "threadId");
+      return {
+        kind: "create",
+        layoutPath: path8,
+        ...threadId !== void 0 && { threadId },
+        ...width !== void 0 && { width },
+        ...height !== void 0 && { height },
+        ...record.publicData !== void 0 && {
+          publicData: checkData("publicData", record.publicData)
+        },
+        ...record.chatData !== void 0 && { chatData: checkData("chatData", record.chatData) },
+        ...typeof caption === "string" && caption !== "" && { caption },
+        ...typeof record.subscribe === "boolean" && { subscribe: record.subscribe },
+        ...record.inertData !== void 0 && {
+          inertData: checkData("inertData", record.inertData)
+        }
+      };
+    }
+    case "update": {
+      const id = widgetId(record);
+      if (record.publicData === void 0 && record.chatData === void 0) {
+        throw new WidgetError("an update needs publicData, chatData or both");
+      }
+      return {
+        kind: "update",
+        widgetId: id,
+        ...record.publicData !== void 0 && {
+          publicData: checkData("publicData", record.publicData)
+        },
+        ...record.chatData !== void 0 && { chatData: checkData("chatData", record.chatData) }
+      };
+    }
+    case "subscribe":
+    case "unsubscribe":
+    case "remove":
+    case "resend":
+      return { kind: record.kind, widgetId: widgetId(record) };
+    case "answer": {
+      const queryId = record.queryId;
+      if (typeof queryId !== "string" || queryId === "" || queryId.length > 256) {
+        throw new WidgetError("queryId is required: the id of the widget's request");
+      }
+      return {
+        kind: "answer",
+        queryId,
+        ...record.data !== void 0 && {
+          data: checkData("data", record.data, WIDGET_LIMITS.answer)
+        }
+      };
+    }
+    case "list":
+      return { kind: "list" };
+    default:
+      throw new WidgetError(
+        "kind must be create, update, subscribe, unsubscribe, answer, list, remove or resend"
+      );
+  }
+}
+function parseWidgetsConfig(value, where) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new WidgetError(`${where} must be a map (handler, model, instructions)`);
+  }
+  const record = value;
+  const unknown = Object.keys(record).filter(
+    (key) => !["handler", "model", "instructions"].includes(key)
+  );
+  if (unknown.length > 0) {
+    throw new WidgetError(`${where}: unknown key(s): ${unknown.join(", ")}`);
+  }
+  const handler = record.handler ?? "off";
+  if (typeof handler !== "string" || !WIDGET_HANDLER_MODES.includes(handler)) {
+    throw new WidgetError(`${where}.handler must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
+  }
+  for (const key of ["model", "instructions"]) {
+    const v = record[key];
+    if (v !== void 0 && (typeof v !== "string" || v.trim() === "")) {
+      throw new WidgetError(`${where}.${key} must be non-empty text`);
+    }
+  }
+  return {
+    handler,
+    ...typeof record.model === "string" && { model: record.model.trim() },
+    ...typeof record.instructions === "string" && { instructions: record.instructions.trim() }
+  };
+}
+
+// src/shared/config.ts
 var BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
 var DAY_MS = 24 * 60 * 60 * 1e3;
@@ -22430,6 +22619,16 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+function parseWidgets(value, where) {
+  try {
+    return parseWidgetsConfig(value, where);
+  } catch (error) {
+    if (error instanceof WidgetError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+}
 var CONFIRM_POLICIES = ["destructive", "always", "never"];
 function parseConfirm(value, where) {
   if (typeof value !== "string" || !CONFIRM_POLICIES.includes(value)) {
@@ -22513,7 +22712,8 @@ function parseConfig(text2, source = "config") {
         "delegate",
         "commands",
         "transcribe",
-        "confirm"
+        "confirm",
+        "widgets"
       ],
       where
     );
@@ -22538,7 +22738,8 @@ function parseConfig(text2, source = "config") {
       ...delegate !== void 0 && { delegate },
       commands,
       ...transcribe !== void 0 && { transcribe },
-      confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`)
+      confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
+      ...bot.widgets !== void 0 && { widgets: parseWidgets(bot.widgets, `${where}.widgets`) }
     });
   }
   if (bots.size === 0) {
@@ -22827,7 +23028,7 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
 }
 
 // src/sidecar/app.ts
-import { stat as stat7 } from "node:fs/promises";
+import { stat as stat8 } from "node:fs/promises";
 import path6 from "node:path";
 
 // src/shared/format.ts
@@ -24428,6 +24629,18 @@ function parseRequest(value) {
         ...ephemeralId !== void 0 && { ephemeralId }
       };
     }
+    case "widget": {
+      const chatId = optionalInteger(record, "chatId");
+      try {
+        const action = parseWidgetAction(record.action);
+        return { id, type, sessionId, ...chatId !== void 0 && { chatId }, action };
+      } catch (error) {
+        if (error instanceof WidgetError) {
+          throw new ProtocolError(error.message);
+        }
+        throw error;
+      }
+    }
     case "admin": {
       const chatId = optionalInteger(record, "chatId");
       let action;
@@ -24708,14 +24921,14 @@ function toDescription(media) {
     transcript: transcript.text
   } : { ...summary, description: `[${head}, transcription failed]`, transcription: "failed" };
 }
-function formatBytes(bytes) {
-  if (bytes < 1024) {
-    return `${bytes} B`;
+function formatBytes(bytes2) {
+  if (bytes2 < 1024) {
+    return `${bytes2} B`;
   }
-  if (bytes < 1024 * 1024) {
-    return `${Math.round(bytes / 1024)} KB`;
+  if (bytes2 < 1024 * 1024) {
+    return `${Math.round(bytes2 / 1024)} KB`;
   }
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes2 / (1024 * 1024)).toFixed(1)} MB`;
 }
 function formatSeconds(seconds) {
   const m = Math.floor(seconds / 60);
@@ -26200,6 +26413,8 @@ var SidecarServer = class {
   #commands = /* @__PURE__ */ new Map();
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
   #reportedCommands = "{}";
+  /** The attached session {@link SidecarServerOptions.onAttachedChange} last reported. */
+  #reportedAttached;
   #options;
   #server;
   #nextConnection = 1;
@@ -26277,6 +26492,11 @@ var SidecarServer = class {
   }
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
   #checkCommands() {
+    const attached = this.#attachments.attached?.sessionId;
+    if (attached !== this.#reportedAttached) {
+      this.#reportedAttached = attached;
+      this.#options.onAttachedChange?.(this.attachedLabel);
+    }
     const commands = this.attachedCommands;
     const key = JSON.stringify(commands);
     if (key !== this.#reportedCommands) {
@@ -26713,6 +26933,24 @@ var SidecarServer = class {
           this.#write(connection, { type: "response", id, ok: true, admin });
         } catch (error) {
           this.#respond(connection, id, "admin-failed", error);
+        }
+        return;
+      }
+      case "widget": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.widgets;
+        if (run === void 0) {
+          this.#respond(connection, id, "widget-failed", "this sidecar cannot send widgets");
+          return;
+        }
+        try {
+          const widget = await run(request.chatId ?? this.#options.ownerChatId, request.action);
+          this.#write(connection, { type: "response", id, ok: true, widget });
+        } catch (error) {
+          this.#respond(connection, id, "widget-failed", error);
         }
         return;
       }
@@ -27220,11 +27458,17 @@ var Telegram = class {
   get polling() {
     return this.#bot?.isRunning() ?? false;
   }
-  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership) {
+  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery) {
     if (this.#bot !== void 0) {
       throw new Error("already polling");
     }
     const bot = new import_grammy.Bot(this.#token.reveal());
+    if (onWidgetQuery !== void 0) {
+      bot.use((ctx, next) => {
+        const query = ctx.update.widget_query;
+        return query === void 0 ? next() : onWidgetQuery(query);
+      });
+    }
     bot.on("message", (ctx) => onMessage(ctx.message));
     if (onPoll !== void 0) {
       bot.on("poll_answer", (ctx) => onPoll({ kind: "answer", answer: ctx.pollAnswer }));
@@ -27310,7 +27554,9 @@ var Telegram = class {
         // Membership: the bot's own status, others' (admins only, by name), join requests.
         "my_chat_member",
         "chat_member",
-        "chat_join_request"
+        "chat_join_request",
+        // Requests from widgets (Bot API 10.4); grammY's update list predates it.
+        "widget_query"
       ]
     }).then(
       () => ({ kind: "stopped" }),
@@ -27976,6 +28222,569 @@ function keyOf(chatId, threadId) {
   return threadId === void 0 ? `${chatId}` : `${chatId}:${threadId}`;
 }
 
+// src/sidecar/widgets.ts
+import { readFile as readFile4, stat as stat7 } from "node:fs/promises";
+
+// src/sidecar/widget-store.ts
+var WIDGETS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS widgets (
+    id           INTEGER PRIMARY KEY,
+    chat_id      INTEGER NOT NULL,
+    thread_id    INTEGER,
+    message_id   INTEGER NOT NULL,
+    layout_path  TEXT    NOT NULL,
+    html         TEXT    NOT NULL,
+    width        INTEGER,
+    height       INTEGER,
+    caption      TEXT,
+    public_data  TEXT    NOT NULL DEFAULT '',
+    chat_data    TEXT    NOT NULL DEFAULT '',
+    inert_data   TEXT,                 -- what the widget shows with nobody driving it (public_data)
+    inert        INTEGER NOT NULL DEFAULT 0,
+    sent_at      INTEGER NOT NULL,     -- when its current message was sent (deleting: 48 h)
+    subscribed   INTEGER NOT NULL DEFAULT 1,
+    created_by   TEXT    NOT NULL,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    last_query_at INTEGER,
+    removed_at   INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS widgets_by_message ON widgets (chat_id, message_id);
+`;
+function toWidget(row) {
+  return {
+    id: row.id,
+    chatId: row.chat_id,
+    ...row.thread_id !== null && { threadId: row.thread_id },
+    messageId: row.message_id,
+    layoutPath: row.layout_path,
+    html: row.html,
+    ...row.width !== null && { width: row.width },
+    ...row.height !== null && { height: row.height },
+    ...row.caption !== null && { caption: row.caption },
+    publicData: row.public_data,
+    chatData: row.chat_data,
+    ...row.inert_data !== null && { inertData: row.inert_data },
+    inert: row.inert === 1,
+    sentAt: row.sent_at,
+    publicBytes: Buffer.byteLength(row.public_data, "utf8"),
+    chatBytes: Buffer.byteLength(row.chat_data, "utf8"),
+    subscribed: row.subscribed === 1,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...row.last_query_at !== null && { lastQueryAt: row.last_query_at }
+  };
+}
+function widgetInfo(widget) {
+  const { html: _html, publicData: _public, chatData: _chat, inertData: _inert, ...info2 } = widget;
+  return info2;
+}
+var WidgetStore = class {
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  add(widget) {
+    const result = this.#db.prepare(
+      `INSERT INTO widgets (chat_id, thread_id, message_id, layout_path, html, width, height, caption,
+                              public_data, chat_data, inert_data, sent_at, subscribed, created_by,
+                              created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      widget.chatId,
+      widget.threadId ?? null,
+      widget.messageId,
+      widget.layoutPath,
+      widget.html,
+      widget.width ?? null,
+      widget.height ?? null,
+      widget.caption ?? null,
+      widget.publicData,
+      widget.chatData,
+      widget.inertData ?? null,
+      widget.sentAt,
+      widget.subscribed ? 1 : 0,
+      widget.createdBy,
+      widget.createdAt,
+      widget.updatedAt
+    );
+    return Number(result.lastInsertRowid);
+  }
+  /** A widget that has not been removed. */
+  get(id) {
+    const row = this.#db.prepare("SELECT * FROM widgets WHERE id = ? AND removed_at IS NULL").get(id);
+    return row === void 0 ? void 0 : toWidget(row);
+  }
+  /** The widget in a message, if the bot sent one there. */
+  byMessage(chatId, messageId) {
+    const row = this.#db.prepare(
+      "SELECT * FROM widgets WHERE chat_id = ? AND message_id = ? AND removed_at IS NULL ORDER BY id DESC LIMIT 1"
+    ).get(chatId, messageId);
+    return row === void 0 ? void 0 : toWidget(row);
+  }
+  /** Widgets not removed, newest first; optionally in one chat. */
+  list(chatId) {
+    const rows = chatId === void 0 ? this.#db.prepare("SELECT * FROM widgets WHERE removed_at IS NULL ORDER BY id DESC").all() : this.#db.prepare(
+      "SELECT * FROM widgets WHERE chat_id = ? AND removed_at IS NULL ORDER BY id DESC"
+    ).all(chatId);
+    return rows.map(toWidget);
+  }
+  setData(id, data, at) {
+    if (data.publicData !== void 0) {
+      this.#db.prepare("UPDATE widgets SET public_data = ?, updated_at = ? WHERE id = ?").run(data.publicData, at, id);
+    }
+    if (data.chatData !== void 0) {
+      this.#db.prepare("UPDATE widgets SET chat_data = ?, updated_at = ? WHERE id = ?").run(data.chatData, at, id);
+    }
+  }
+  setSubscribed(id, subscribed) {
+    this.#db.prepare("UPDATE widgets SET subscribed = ? WHERE id = ?").run(subscribed ? 1 : 0, id);
+  }
+  /** After a resend: the widget lives in a new message. */
+  moveTo(id, messageId, at) {
+    this.#db.prepare("UPDATE widgets SET message_id = ?, sent_at = ?, updated_at = ? WHERE id = ?").run(messageId, at, at, id);
+  }
+  setInert(id, inert) {
+    this.#db.prepare("UPDATE widgets SET inert = ? WHERE id = ?").run(inert ? 1 : 0, id);
+  }
+  touchQuery(id, at) {
+    this.#db.prepare("UPDATE widgets SET last_query_at = ? WHERE id = ?").run(at, id);
+  }
+  remove(id, at) {
+    this.#db.prepare("UPDATE widgets SET removed_at = ? WHERE id = ?").run(at, id);
+  }
+};
+
+// src/sidecar/widgets.ts
+var WIDGET_AUTO_ANSWER_MS = 12e3;
+var WIDGET_UPDATE_INTERVAL_MS = 1e3;
+var WIDGET_INERT_AFTER_MS = 3e4;
+var DELETE_WINDOW_MS = 48 * 60 * 60 * 1e3;
+var WidgetService = class {
+  #deps;
+  #now;
+  #pending = /* @__PURE__ */ new Map();
+  #updates = /* @__PURE__ */ new Map();
+  #lastSent = /* @__PURE__ */ new Map();
+  /** Whether a session is attached to drive widgets. */
+  #driver = false;
+  #inertTimer;
+  #stopped = false;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+    this.setDriver(false);
+  }
+  /**
+   * The attached session came or went. Coming back makes subscribed widgets
+   * live again at once; going away makes them inert after a grace period.
+   */
+  setDriver(present) {
+    clearTimeout(this.#inertTimer);
+    this.#inertTimer = void 0;
+    if (this.#stopped) {
+      return;
+    }
+    if (present) {
+      this.#driver = true;
+      for (const widget of this.#deps.store.list()) {
+        if (widget.subscribed) {
+          void this.#makeLive(widget);
+        }
+      }
+      return;
+    }
+    this.#inertTimer = setTimeout(() => {
+      this.#inertTimer = void 0;
+      this.#driver = false;
+      try {
+        for (const widget of this.#deps.store.list()) {
+          void this.#makeInert(widget);
+        }
+      } catch (error) {
+        this.#deps.log(`making widgets inert failed: ${error.message}`);
+      }
+    }, this.#deps.inertAfterMs ?? WIDGET_INERT_AFTER_MS);
+    this.#inertTimer.unref();
+  }
+  async run(chatId, action, createdBy) {
+    switch (action.kind) {
+      case "create":
+        return this.#create(chatId, action, createdBy);
+      case "update":
+        return this.#update(this.#widget(action.widgetId), action);
+      case "subscribe":
+      case "unsubscribe": {
+        const widget = this.#widget(action.widgetId);
+        const subscribe = action.kind === "subscribe";
+        this.#deps.store.setSubscribed(widget.id, subscribe);
+        const current = this.#widget(widget.id);
+        if (subscribe && this.#driver) {
+          await this.#makeLive(current);
+        } else if (!subscribe) {
+          await this.#makeInert(current);
+        }
+        return {
+          summary: subscribe ? `widget ${widget.id} is live: its requests come to the session` : `widget ${widget.id} is inert: it shows its inert data, and its requests are answered empty`,
+          widget: widgetInfo(this.#widget(widget.id))
+        };
+      }
+      case "answer":
+        return this.#answer(action.queryId, action.data);
+      case "list": {
+        const widgets = this.#deps.store.list().map(widgetInfo);
+        return { summary: `${widgets.length} widget(s)`, widgets };
+      }
+      case "remove":
+        return this.#remove(this.#widget(action.widgetId));
+      case "resend":
+        return this.#resend(this.#widget(action.widgetId));
+    }
+  }
+  /** A request from a widget: to the session when it listens, else answered empty at once. */
+  async onQuery(query) {
+    const widget = query.chat !== void 0 && query.message_id !== void 0 ? this.#deps.store.byMessage(query.chat.id, query.message_id) : void 0;
+    const access = this.#deps.accessOf(query.from.id);
+    const allowed = query.from.id === access.ownerId || access.dmUsers.has(query.from.id) || access.groupUsers.has(query.from.id);
+    const now = this.#now();
+    if (widget !== void 0) {
+      this.#deps.store.touchQuery(widget.id, now);
+    }
+    if (widget === void 0 || widget.inert || !this.#driver || !widget.subscribed || !allowed) {
+      await this.#answerQuietly(query.id, void 0);
+      return;
+    }
+    const autoAnswerMs = Math.min(
+      this.#deps.autoAnswerMs ?? WIDGET_AUTO_ANSWER_MS,
+      WIDGET_QUERY_TIMEOUT_MS - 1e3
+    );
+    const timer = setTimeout(() => {
+      if (!this.#stopped && this.#pending.delete(query.id)) {
+        this.#deps.log(`widget ${widget.id}: nobody answered a request in time; answered empty`);
+        void this.#answerQuietly(query.id, void 0);
+      }
+    }, autoAnswerMs);
+    timer.unref();
+    this.#pending.set(query.id, { widgetId: widget.id, timer });
+    const name = [query.from.first_name, query.from.last_name].filter(Boolean).join(" ");
+    const tag = this.#deps.senderAccess?.(query.from.id);
+    const user = {
+      id: query.from.id,
+      ...name !== "" && { name },
+      ...query.from.username !== void 0 && { username: query.from.username },
+      ...tag !== void 0 && { access: tag }
+    };
+    const delivered = this.#deps.notify({
+      type: "widget-query",
+      widgetId: widget.id,
+      chatId: widget.chatId,
+      messageId: widget.messageId,
+      queryId: query.id,
+      data: query.data,
+      user,
+      deadline: now + autoAnswerMs
+    });
+    if (!delivered) {
+      this.#settle(query.id);
+      await this.#answerQuietly(query.id, void 0);
+    }
+  }
+  /** Stops timers (on shutdown). Pending requests expire on Telegram's side. */
+  stop() {
+    this.#stopped = true;
+    clearTimeout(this.#inertTimer);
+    for (const { timer } of this.#pending.values()) {
+      clearTimeout(timer);
+    }
+    this.#pending.clear();
+    for (const { timer } of this.#updates.values()) {
+      clearTimeout(timer);
+    }
+    this.#updates.clear();
+  }
+  #widget(id) {
+    const widget = this.#deps.store.get(id);
+    if (widget === void 0) {
+      throw new WidgetError(`no widget ${id}: list shows the widgets the bot has`);
+    }
+    return widget;
+  }
+  async #create(chatId, action, createdBy) {
+    if (!this.#deps.canSendTo(chatId)) {
+      throw new WidgetError(
+        "widgets go only to the owner's chat and chats where an allowed user addressed the bot"
+      );
+    }
+    const html = await readLayout(action.layoutPath);
+    const sizes = checkLayout(html);
+    const sent = await this.#sendWidget({
+      chat_id: chatId,
+      ...action.threadId !== void 0 && { message_thread_id: action.threadId },
+      html,
+      ...action.width !== void 0 && { width: action.width },
+      ...action.height !== void 0 && { height: action.height },
+      ...action.publicData !== void 0 && { public_data: action.publicData },
+      ...action.chatData !== void 0 && { chat_data: action.chatData },
+      ...action.caption !== void 0 && { caption: action.caption },
+      allow_queries: true
+    });
+    if (typeof sent?.message_id !== "number") {
+      throw new WidgetError("Telegram did not return the widget's message");
+    }
+    const now = this.#now();
+    const id = this.#deps.store.add({
+      chatId,
+      ...action.threadId !== void 0 && { threadId: action.threadId },
+      messageId: sent.message_id,
+      layoutPath: action.layoutPath,
+      html,
+      ...action.width !== void 0 && { width: action.width },
+      ...action.height !== void 0 && { height: action.height },
+      ...action.caption !== void 0 && { caption: action.caption },
+      publicData: action.publicData ?? "",
+      chatData: action.chatData ?? "",
+      ...action.inertData !== void 0 && { inertData: action.inertData },
+      sentAt: now,
+      subscribed: action.subscribe ?? true,
+      createdBy,
+      createdAt: now,
+      updatedAt: now
+    });
+    this.#lastSent.set(id, now);
+    if (action.subscribe === false) {
+      await this.#makeInert(this.#widget(id));
+    }
+    const widget = this.#widget(id);
+    return {
+      summary: `sent widget ${id} (message #${sent.message_id}; ${sizes.bytes} bytes, ${sizes.compressed} compressed)`,
+      widget: widgetInfo(widget)
+    };
+  }
+  #update(widget, action) {
+    if (widget.inert) {
+      this.#deps.store.setData(widget.id, action, this.#now());
+      return {
+        summary: `widget ${widget.id} is inert (unsubscribed, or no session drove it): the data is kept and shown when it is live again`,
+        widget: widgetInfo(this.#widget(widget.id))
+      };
+    }
+    const interval = this.#deps.updateIntervalMs ?? WIDGET_UPDATE_INTERVAL_MS;
+    const pending = this.#updates.get(widget.id);
+    const merged = {
+      ...pending?.publicData !== void 0 && { publicData: pending.publicData },
+      ...pending?.chatData !== void 0 && { chatData: pending.chatData },
+      ...action.publicData !== void 0 && { publicData: action.publicData },
+      ...action.chatData !== void 0 && { chatData: action.chatData }
+    };
+    const wait = (this.#lastSent.get(widget.id) ?? 0) + interval - this.#now();
+    if (pending !== void 0 || wait > 0) {
+      if (pending !== void 0) {
+        clearTimeout(pending.timer);
+      }
+      const timer = setTimeout(
+        () => {
+          if (this.#stopped) {
+            return;
+          }
+          const queued = this.#updates.get(widget.id);
+          this.#updates.delete(widget.id);
+          if (queued !== void 0) {
+            void this.#send(widget.id, queued).catch(
+              (error) => this.#deps.log(
+                `widget ${widget.id}: a queued update failed: ${error.message}`
+              )
+            );
+          }
+        },
+        Math.max(wait, 0)
+      );
+      timer.unref();
+      this.#updates.set(widget.id, { ...merged, timer });
+      return {
+        summary: `widget ${widget.id}: update queued (at most one a second; the latest wins)`,
+        widget: widgetInfo(widget),
+        queued: true
+      };
+    }
+    return this.#send(widget.id, merged).then(() => ({
+      summary: `updated widget ${widget.id}`,
+      widget: widgetInfo(this.#widget(widget.id))
+    }));
+  }
+  async #send(id, data) {
+    const widget = this.#deps.store.get(id);
+    if (widget === void 0) {
+      return;
+    }
+    await this.#deps.callApi("editMessageWidgetData", {
+      chat_id: widget.chatId,
+      message_id: widget.messageId,
+      ...data.publicData !== void 0 && { public_data: data.publicData },
+      ...data.chatData !== void 0 && { chat_data: data.chatData }
+    });
+    const now = this.#now();
+    this.#lastSent.set(id, now);
+    this.#deps.store.setData(id, data, now);
+  }
+  async #answer(queryId, data) {
+    const pending = this.#pending.get(queryId);
+    if (pending === void 0) {
+      throw new WidgetError(
+        "no open request with that id: it was answered already, or the sidecar answered it empty after about 12 s"
+      );
+    }
+    this.#settle(queryId);
+    await this.#deps.callApi("answerWidgetQuery", {
+      widget_query_id: queryId,
+      ...data !== void 0 && { data }
+    });
+    return { summary: `answered the request to widget ${pending.widgetId}` };
+  }
+  async #remove(widget) {
+    if (this.#now() - widget.sentAt >= DELETE_WINDOW_MS) {
+      throw new WidgetError(
+        `widget ${widget.id} was sent ${new Date(widget.sentAt).toISOString().slice(0, 16).replace("T", " ")} UTC, and Telegram lets bots delete messages only within 48 hours of sending them: it stays (inert while nobody drives it); unsubscribe it to make it inert now`
+      );
+    }
+    try {
+      await this.#deps.callApi("deleteMessage", {
+        chat_id: widget.chatId,
+        message_id: widget.messageId
+      });
+    } catch (error) {
+      this.#deps.log(
+        `widget ${widget.id}: deleting its message failed: ${error.message}`
+      );
+    }
+    this.#deps.store.remove(widget.id, this.#now());
+    const pending = this.#updates.get(widget.id);
+    if (pending !== void 0) {
+      clearTimeout(pending.timer);
+      this.#updates.delete(widget.id);
+    }
+    return { summary: `removed widget ${widget.id}` };
+  }
+  /** sendWidget, with Telegram's refusals turned into reasons a session can act on. */
+  async #sendWidget(params) {
+    try {
+      return await this.#deps.callApi("sendWidget", params);
+    } catch (error) {
+      const text2 = error.message;
+      if (text2.includes("INPUT_MEDIA_WIDGET_NOT_ALLOWED")) {
+        throw new WidgetError(
+          "Telegram hasn't enabled widgets for this bot or chat yet (they are rolling out in steps; in production only private chats with the bot): send an ordinary message instead"
+        );
+      }
+      throw error;
+    }
+  }
+  async #resend(widget) {
+    const sent = await this.#sendWidget({
+      chat_id: widget.chatId,
+      ...widget.threadId !== void 0 && { message_thread_id: widget.threadId },
+      html: widget.html,
+      ...widget.width !== void 0 && { width: widget.width },
+      ...widget.height !== void 0 && { height: widget.height },
+      ...widget.publicData !== "" && { public_data: widget.publicData },
+      ...widget.chatData !== "" && { chat_data: widget.chatData },
+      ...widget.caption !== void 0 && { caption: widget.caption },
+      allow_queries: true
+    });
+    if (typeof sent?.message_id !== "number") {
+      throw new WidgetError("Telegram did not return the widget's message");
+    }
+    const now = this.#now();
+    this.#deps.store.moveTo(widget.id, sent.message_id, now);
+    this.#lastSent.set(widget.id, now);
+    return {
+      summary: `sent widget ${widget.id} again (message #${sent.message_id})`,
+      widget: widgetInfo(this.#widget(widget.id))
+    };
+  }
+  /** Nobody drives the widget: show its inert data once, answer its requests empty. */
+  async #makeInert(widget) {
+    if (widget.inert) {
+      return;
+    }
+    this.#deps.store.setInert(widget.id, true);
+    const pending = this.#updates.get(widget.id);
+    if (pending !== void 0) {
+      clearTimeout(pending.timer);
+      this.#updates.delete(widget.id);
+      this.#deps.store.setData(widget.id, pending, this.#now());
+    }
+    if (widget.inertData !== void 0) {
+      try {
+        await this.#deps.callApi("editMessageWidgetData", {
+          chat_id: widget.chatId,
+          message_id: widget.messageId,
+          public_data: widget.inertData
+        });
+      } catch (error) {
+        this.#deps.log(
+          `widget ${widget.id}: showing its inert data failed: ${error.message}`
+        );
+      }
+    }
+    this.#deps.log(`widget ${widget.id} is inert: nobody drives it`);
+  }
+  /** A driver is back: restore the widget's data (including changes kept while inert). */
+  async #makeLive(widget) {
+    if (!widget.inert) {
+      return;
+    }
+    this.#deps.store.setInert(widget.id, false);
+    try {
+      await this.#deps.callApi("editMessageWidgetData", {
+        chat_id: widget.chatId,
+        message_id: widget.messageId,
+        public_data: widget.publicData,
+        chat_data: widget.chatData
+      });
+      this.#lastSent.set(widget.id, this.#now());
+    } catch (error) {
+      this.#deps.log(`widget ${widget.id}: restoring its data failed: ${error.message}`);
+    }
+  }
+  #settle(queryId) {
+    const pending = this.#pending.get(queryId);
+    if (pending !== void 0) {
+      clearTimeout(pending.timer);
+      this.#pending.delete(queryId);
+    }
+  }
+  async #answerQuietly(queryId, data) {
+    try {
+      await this.#deps.callApi("answerWidgetQuery", {
+        widget_query_id: queryId,
+        ...data !== void 0 && { data }
+      });
+    } catch (error) {
+      this.#deps.log(`answering a widget request failed: ${error.message}`);
+    }
+  }
+};
+async function readLayout(path8) {
+  let info2;
+  try {
+    info2 = await stat7(path8);
+  } catch (error) {
+    throw new WidgetError(`cannot read the layout ${path8}: ${error.message}`);
+  }
+  if (!info2.isFile()) {
+    throw new WidgetError(`${path8} is not a file`);
+  }
+  if (info2.size > WIDGET_LIMITS.html) {
+    throw new WidgetError(
+      `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
+    );
+  }
+  const bytes2 = await readFile4(path8);
+  const text2 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
+  return text2;
+}
+
 // src/sidecar/app.ts
 var BUTTON_NOT_ALLOWED = "Only people allowed to use this bot can press these buttons.";
 var BUTTON_ALREADY_ANSWERED = "This was already answered.";
@@ -28493,7 +29302,7 @@ async function startSidecar(deps) {
     }
     let key;
     try {
-      const info2 = await stat7(photo);
+      const info2 = await stat8(photo);
       if (!info2.isFile()) {
         throw new Error("not a file");
       }
@@ -29005,8 +29814,31 @@ async function startSidecar(deps) {
       } catch (error) {
         log2(`handling a membership update failed: ${error.message}`);
       }
+    },
+    async (query) => {
+      try {
+        await widgets.onQuery(query);
+      } catch (error) {
+        log2(`handling a widget request failed: ${error.message}`);
+      }
     }
   );
+  const widgets = new WidgetService({
+    callApi: (method, params) => telegram.callApi(method, params),
+    store: store.widgets,
+    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    accessOf: () => store.access(bot.ownerId),
+    senderAccess: accessOf,
+    notify: (event) => {
+      if (server.attachedLabel === void 0) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    log: log2,
+    ...deps.widgetTiming !== void 0 && deps.widgetTiming
+  });
   const admin = new AdminService({
     telegram,
     admin: store.admin,
@@ -29102,6 +29934,7 @@ async function startSidecar(deps) {
     },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
     admin: (chatId, action) => admin.request(chatId, action, sessionBy()),
+    widgets: (chatId, action) => widgets.run(chatId, action, sessionBy()),
     reactions: {
       react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
       subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),
@@ -29212,6 +30045,7 @@ async function startSidecar(deps) {
         };
       }
     },
+    onAttachedChange: (label) => widgets.setDriver(label !== void 0),
     onCommandsChange: (project) => {
       log2(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
       updateMenus();
@@ -29243,6 +30077,7 @@ async function startSidecar(deps) {
       recording.stopAll();
       polls.stopAll();
       admin.stopAll();
+      widgets.stop();
       await menus;
       await telegram.stopPolling();
       await server.close();
@@ -29632,7 +30467,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path7.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 14;
+var SCHEMA_VERSION = 15;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
   -- arrive as one message each). Never downloaded unless a session asks.
@@ -29834,6 +30669,8 @@ var MessageStore = class _MessageStore {
   /** Polls the bot sent and their votes. */
   polls;
   admin;
+  /** Widgets the bot sent (session-driven). */
+  widgets;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -29842,6 +30679,7 @@ var MessageStore = class _MessageStore {
     this.#db = db;
     this.polls = new PollStore(db);
     this.admin = new AdminStore(db);
+    this.widgets = new WidgetStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -29947,6 +30785,7 @@ var MessageStore = class _MessageStore {
       db.exec("ALTER TABLE buttons ADD COLUMN private_reply TEXT");
     }
     db.exec(EDITS_SCHEMA);
+    db.exec(WIDGETS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
