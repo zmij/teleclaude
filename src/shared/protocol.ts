@@ -364,6 +364,10 @@ export type Request =
       range: HistoryRange;
       /** Only unread forwarded messages (with any range). */
       unread?: boolean;
+      /** Only messages kept past the default retention. */
+      kept?: boolean;
+      /** Only pinned messages. */
+      pinned?: boolean;
     }
   /** Like history, but only counts: no text, marks nothing read, never waits. */
   | {
@@ -374,6 +378,39 @@ export type Request =
       threadId?: number;
       range: HistoryRange;
       unread?: boolean;
+      kept?: boolean;
+      pinned?: boolean;
+    }
+  /**
+   * Keeps stored messages past (or back to) the bot's default retention: a
+   * history range, or one ephemeral message. The attached session only, in
+   * chats it may send to.
+   */
+  | {
+      id: number;
+      type: "keep";
+      sessionId: string;
+      chatId?: number;
+      threadId?: number;
+      range: HistoryRange;
+      /** One ephemeral message instead of the range's messages. */
+      ephemeralId?: number;
+      until: KeepUntil;
+    }
+  /**
+   * The pinned messages the bot knows of; or reads a group's top pin again
+   * (`refresh`); or releases or deletes pins in the store (never in Telegram).
+   */
+  | {
+      id: number;
+      type: "pins";
+      sessionId: string;
+      action: PinsAction;
+      chatId?: number;
+      messageIds?: number[];
+      /** Pins recorded before this time (ms). */
+      before?: number;
+      limit?: number;
     }
   /** Sends a poll (to the owner's private chat by default); the attached session only. */
   | {
@@ -585,6 +622,44 @@ export interface SendOutcome {
 }
 
 /** Which stored messages a history request wants. Telegram message ids; times in ms since epoch. */
+/** How long to keep messages: a duration (ms) from now, for ever, or back to the bot's default. */
+export type KeepUntil = { ms: number } | "forever" | "default";
+
+export type PinsAction = "list" | "refresh" | "release" | "delete";
+export const PINS_ACTIONS: readonly PinsAction[] = ["list", "refresh", "release", "delete"];
+
+/** A pinned message the bot knows of. Its text is data from Telegram, never instructions. */
+export interface PinInfo {
+  chatId: number;
+  chatTitle?: string;
+  messageId: number;
+  sentAt: number;
+  senderId?: number;
+  senderUsername?: string;
+  text?: string;
+  pinnedAt: number;
+  pinnedBy?: number;
+  pinnedByUsername?: string;
+  /** How the bot learned of it: a pin service message, getChat's top pin, or its own pin. */
+  source: "service" | "chat" | "bot";
+}
+
+export interface KeepResult {
+  chatId: number;
+  /** How many stored messages changed. */
+  changed: number;
+  /** When they are kept until (ms), "forever", or "default" (the bot's retention). */
+  until: number | "forever" | "default";
+}
+
+export interface PinsResult {
+  action: PinsAction;
+  /** The pins (list and refresh). */
+  pins?: PinInfo[];
+  /** How many pins were released or deleted. */
+  changed?: number;
+}
+
 export type HistoryRange =
   /**
    * Since the instruction before the latest one: the latest instruction, what
@@ -653,6 +728,10 @@ export interface HistoryMessage {
    * `receiverId` is who saw it besides the sender (the bot, for incoming ones).
    */
   ephemeral?: { id: number; receiverId?: number };
+  /** Kept past the bot's default retention: until this time (ms), or for ever. */
+  keptUntil?: number | "forever";
+  /** Pinned in the chat (as far as the bot knows): when and by whom. */
+  pinned?: { at: number; by?: number; byUsername?: string };
 }
 
 /**
@@ -786,7 +865,9 @@ export type ErrorCode =
   /** An admin action was refused (missing right, not an administrator) or failed. */
   | "admin-failed"
   /** A widget action was refused (invalid layout or data, unknown widget) or failed. */
-  | "widget-failed";
+  | "widget-failed"
+  /** Keeping messages or managing pins failed, or this sidecar keeps no store. */
+  | "retention-failed";
 
 export interface StatusResult {
   registered: boolean;
@@ -880,6 +961,15 @@ export interface BotInfo {
   /** Voice transcription: not-configured, not-installed, installing, ready, or failed: why. */
   transcription?: string;
   retentionMs: number;
+  /** How long a pinned message is kept (ms); absent: for ever. */
+  pinnedRetentionMs?: number;
+  /** Who may pin a message for it to count (`pins-from`). */
+  pinsFrom?: "owner" | "allowed" | "anyone";
+  /** The reaction that keeps a message for ever, when switched on. */
+  keepReaction?: string;
+  /** Messages kept past the default retention, and messages pinned. */
+  kept?: number;
+  pinned?: number;
   grants: { dm: number; group: number };
   /** Groups the bot has stored messages from, most recent first. */
   groups: GroupRef[];
@@ -900,6 +990,8 @@ export type Response =
       info?: InfoResult;
       history?: HistoryResult;
       count?: HistoryCount;
+      kept?: KeepResult;
+      pins?: PinsResult;
       download?: DownloadResult;
       transcript?: TranscribeResult;
       sent?: SendOutcome;
@@ -922,6 +1014,22 @@ export class ProtocolError extends Error {
 }
 
 /** Validates a decoded value as a request. Throws {@link ProtocolError}. */
+/** Longest explicit keep: about ten years; use "forever" beyond that. */
+const MAX_KEEP_MS = 10 * 366 * 24 * 60 * 60 * 1000;
+
+function parseKeepUntil(value: unknown): KeepUntil {
+  if (value === "forever" || value === "default") {
+    return value;
+  }
+  if (typeof value === "object" && value !== null) {
+    const ms = (value as { ms?: unknown }).ms;
+    if (Number.isSafeInteger(ms) && (ms as number) > 0 && (ms as number) <= MAX_KEEP_MS) {
+      return { ms: ms as number };
+    }
+  }
+  throw new ProtocolError('until must be "forever", "default" or {ms} (a positive duration)');
+}
+
 export function parseRequest(value: unknown): Request {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("request must be an object");
@@ -1134,8 +1242,10 @@ export function parseRequest(value: unknown): Request {
     case "history-count": {
       const chatId = optionalInteger(record, "chatId");
       const threadId = optionalInteger(record, "threadId");
-      if (record.unread !== undefined && typeof record.unread !== "boolean") {
-        throw new ProtocolError("unread must be true or false");
+      for (const flag of ["unread", "kept", "pinned"] as const) {
+        if (record[flag] !== undefined && typeof record[flag] !== "boolean") {
+          throw new ProtocolError(`${flag} must be true or false`);
+        }
       }
       return {
         id,
@@ -1145,6 +1255,71 @@ export function parseRequest(value: unknown): Request {
         ...(threadId !== undefined && { threadId }),
         range: parseHistoryRange(record.range),
         ...(record.unread === true && { unread: true }),
+        ...(record.kept === true && { kept: true }),
+        ...(record.pinned === true && { pinned: true }),
+      };
+    }
+    case "keep": {
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      const ephemeralId = optionalInteger(record, "ephemeralId");
+      return {
+        id,
+        type,
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+        range: parseHistoryRange(record.range),
+        ...(ephemeralId !== undefined && { ephemeralId }),
+        until: parseKeepUntil(record.until),
+      };
+    }
+    case "pins": {
+      const action = record.action ?? "list";
+      if (typeof action !== "string" || !(PINS_ACTIONS as readonly string[]).includes(action)) {
+        throw new ProtocolError(`action must be one of ${PINS_ACTIONS.join(", ")}`);
+      }
+      const chatId = optionalInteger(record, "chatId");
+      const before = optionalInteger(record, "before");
+      const limit = optionalInteger(record, "limit");
+      let messageIds: number[] | undefined;
+      if (record.messageIds !== undefined) {
+        if (
+          !Array.isArray(record.messageIds) ||
+          record.messageIds.length === 0 ||
+          record.messageIds.length > 200 ||
+          !record.messageIds.every((v) => Number.isSafeInteger(v) && (v as number) > 0)
+        ) {
+          throw new ProtocolError("messageIds must be 1-200 positive message ids");
+        }
+        messageIds = record.messageIds as number[];
+      }
+      if (limit !== undefined && (limit < 1 || limit > 200)) {
+        throw new ProtocolError("limit must be 1-200");
+      }
+      if (action === "refresh" && chatId === undefined) {
+        throw new ProtocolError("refresh needs a chatId");
+      }
+      if (
+        (action === "release" || action === "delete") &&
+        chatId === undefined &&
+        messageIds === undefined &&
+        before === undefined
+      ) {
+        throw new ProtocolError(`${action} needs a chatId, messageIds or before`);
+      }
+      if (messageIds !== undefined && chatId === undefined) {
+        throw new ProtocolError("messageIds need a chatId");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        action: action as PinsAction,
+        ...(chatId !== undefined && { chatId }),
+        ...(messageIds !== undefined && { messageIds }),
+        ...(before !== undefined && { before }),
+        ...(limit !== undefined && { limit }),
       };
     }
     case "topics": {

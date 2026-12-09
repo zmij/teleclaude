@@ -160,6 +160,43 @@ telegram:
   });
 });
 
+describe("pins and the keep reaction", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const bot = (extra: string) =>
+    parseConfig(`telegram:
+  a:
+    api-key: "${TOKEN_A}"
+    owner-id: 1
+${extra}`).bots.get("a");
+
+  it("defaults to pins kept for ever, from allowed users, and no keep reaction", () => {
+    const config = bot("");
+    expect(config?.pinnedRetentionMs).toBeUndefined();
+    expect(config?.pinsFrom).toBe("allowed");
+    expect(config?.keepReaction).toBeUndefined();
+  });
+
+  it("reads the settings", () => {
+    const config = bot(`    pinned-retention: 1y
+    pins-from: anyone
+    keep-reaction: "❤️"`);
+    expect(config?.pinnedRetentionMs).toBe(365 * DAY);
+    expect(config?.pinsFrom).toBe("anyone");
+    expect(config?.keepReaction).toBe("❤");
+    expect(bot("    pinned-retention: forever\n    keep-reaction: true")?.keepReaction).toBe("✍");
+    expect(bot("    keep-reaction: custom:123")?.keepReaction).toBe("custom:123");
+    expect(bot("    keep-reaction: off")?.keepReaction).toBeUndefined();
+  });
+
+  it.each([
+    ["    pins-from: everyone", /pins-from must be one of/],
+    ["    pinned-retention: always", /pinned-retention must be a duration/],
+    ["    keep-reaction: 📌", /keep-reaction must be one of Telegram's reaction emoji/],
+  ])("rejects %j", (extra, message) => {
+    expect(() => bot(extra)).toThrow(message);
+  });
+});
+
 describe("stale-after", () => {
   const MINUTE = 60 * 1000;
   const config = (top: string, bot = "") =>

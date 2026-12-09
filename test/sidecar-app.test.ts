@@ -404,6 +404,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     retentionMs: 7 * 24 * 60 * 60 * 1000,
     // Test messages carry a fixed 2023 date: off, except in the backlog tests.
     staleAfterMs: 0,
+    pinsFrom: "allowed",
     telemetry: DEFAULT_TELEMETRY,
     confirm: "destructive",
     commands: new Map([
@@ -1695,6 +1696,9 @@ describe("sidecar with Telegram, store and sessions", () => {
           polling: true,
           transcription: "not-configured",
           retentionMs: 7 * 24 * 60 * 60 * 1000,
+          pinsFrom: "allowed",
+          kept: 0,
+          pinned: 0,
           grants: { dm: 1, group: 1 },
           groups: [{ id: GROUP, type: "supergroup", title: "Team" }],
         },
@@ -3649,6 +3653,261 @@ describe("sidecar with Telegram, store and sessions", () => {
         expect(b.at(-1)).toMatchObject({ type: "widget-query", queryId: "to-b" }),
       );
       await expect(widget({ kind: "list" })).rejects.toThrow(/only the attached session/);
+    });
+  });
+
+  describe("retention and pins", () => {
+    async function restartWith(extra: Partial<BotConfig>) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, ...extra },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    /** A pin service message in the group, by `from`, of `pinned`. */
+    const pinService = (from: number, pinned: TgMessage): TgMessage => ({
+      message_id: nextId++,
+      date: 1_700_000_500,
+      chat: { id: GROUP, type: "supergroup", title: "Team" },
+      from: { id: from, first_name: `user${from}`, username: `u${from}` },
+      pinned_message: pinned,
+    });
+
+    const pinnedIds = () => store.pins().map((pin) => [pin.chatId, pin.messageId, pin.source]);
+
+    it("records pins from allowed users, storing a pinned message it had not seen", async () => {
+      await telegram.receive(inGroup(OWNER, "@test_bot hello"));
+      const seen = inGroup(FRIEND, "the plan", false);
+      await telegram.receive(seen);
+      await telegram.receive(pinService(FRIEND, seen));
+      const unseen: TgMessage = { ...inGroup(STRANGER, "old spec", false), message_id: 90_005 };
+      await telegram.receive(pinService(OWNER, unseen));
+      // A stranger's pin does not count under pins-from: allowed.
+      const other = inGroup(STRANGER, "noise", false);
+      await telegram.receive(other);
+      await telegram.receive(pinService(STRANGER, other));
+      // An inaccessible message (date 0) the bot never stored cannot be recorded.
+      await telegram.receive(pinService(OWNER, { ...unseen, message_id: 90_006, date: 0 }));
+
+      expect(pinnedIds()).toEqual([
+        [GROUP, seen.message_id, "service"],
+        [GROUP, 90_005, "service"],
+      ]);
+      expect(store.pins()[1]).toMatchObject({ text: "old spec", pinnedBy: OWNER });
+      expect(store.hasMessage(GROUP, 90_006)).toBe(false);
+
+      await attachedSession("a");
+      const listed = await request({ type: "pins", sessionId: "a", action: "list" });
+      expect(listed.pins?.pins?.map((pin) => pin.messageId)).toEqual([seen.message_id, 90_005]);
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        chatId: GROUP,
+        range: { kind: "last", count: 50 },
+        pinned: true,
+      });
+      expect(history.history?.messages.map((m) => [m.id, m.pinned?.by])).toEqual([
+        // In the order the bot stored them: the unseen message only once it was pinned.
+        [seen.message_id, FRIEND],
+        [90_005, OWNER],
+      ]);
+    });
+
+    it("counts only the owner's pins with pins-from: owner, and anyone's with anyone", async () => {
+      await restartWith({ pinsFrom: "owner" });
+      const a = inGroup(FRIEND, "a", false);
+      await telegram.receive(a);
+      await telegram.receive(pinService(FRIEND, a));
+      expect(pinnedIds()).toEqual([]);
+      await restartWith({ pinsFrom: "anyone" });
+      await telegram.receive(pinService(STRANGER, a));
+      expect(pinnedIds()).toEqual([[GROUP, a.message_id, "service"]]);
+    });
+
+    it("records the bot's own pin, and reads the top pin on joining a group", async () => {
+      await attachedSession("a");
+      const sent = await request({
+        type: "send",
+        sessionId: "a",
+        text: "rules",
+        chatId: OWNER,
+        pin: true,
+      });
+      const own = sent.sent?.messageIds[0] as number;
+      expect(store.pins()).toEqual([
+        expect.objectContaining({
+          chatId: OWNER,
+          messageId: own,
+          source: "bot",
+          pinnedByUsername: "test_bot",
+        }),
+      ]);
+
+      telegram.apiResults.set("getChat", {
+        id: -100555,
+        pinned_message: {
+          message_id: 77,
+          date: 1_600_000_000,
+          chat: { id: -100555, type: "supergroup", title: "Ops" },
+          from: { id: STRANGER, first_name: "Old" },
+          text: "welcome to ops",
+        },
+      });
+      await telegram.membership({
+        kind: "bot",
+        chat: { id: -100555, type: "supergroup", title: "Ops" },
+        from: { id: OWNER, first_name: "Owner" },
+        old: { status: "left", user: { id: 900, first_name: "bot" } },
+        new: { status: "member", user: { id: 900, first_name: "bot" } },
+        date: 1_700_000_000,
+      });
+      await vi.waitFor(() =>
+        expect(store.pins([-100555])).toEqual([
+          expect.objectContaining({ messageId: 77, text: "welcome to ops", source: "chat" }),
+        ]),
+      );
+      expect(telegram.apiCalls).toContainEqual({ method: "getChat", params: { chat_id: -100555 } });
+    });
+
+    it("keeps a message with the keep reaction from someone with access, and releases it", async () => {
+      await restartWith({ keepReaction: "✍" });
+      const target = inGroup(STRANGER, "worth keeping", false);
+      await telegram.receive(target);
+      const react = (user: number, now: string[], old: string[] = []) =>
+        telegram.reaction({
+          kind: "change",
+          chatId: GROUP,
+          messageId: target.message_id,
+          user: { id: user, name: `user${user}` },
+          old: old.map((emoji) => ({ type: "emoji", emoji })),
+          new: now.map((emoji) => ({ type: "emoji", emoji })),
+          date: 1_700_000_100,
+        });
+      await react(STRANGER, ["✍"]);
+      expect(store.retentionCounts().kept).toBe(0);
+      await react(FRIEND, ["✍"]);
+      expect(store.retentionCounts().kept).toBe(1);
+      await react(FRIEND, ["👍"], ["✍"]);
+      expect(store.retentionCounts().kept).toBe(0);
+
+      // An explicit keep is not released by taking a reaction back.
+      await react(FRIEND, ["✍"]);
+      store.setKeep(
+        { chatId: GROUP, range: { kind: "list", ids: [target.message_id] } },
+        1e13,
+        "keep",
+      );
+      await react(FRIEND, [], ["✍"]);
+      expect(store.retentionCounts().kept).toBe(1);
+    });
+
+    it("ignores reactions for keeping when keep-reaction is off", async () => {
+      const target = inGroup(FRIEND, "x", false);
+      await telegram.receive(target);
+      await telegram.reaction({
+        kind: "change",
+        chatId: GROUP,
+        messageId: target.message_id,
+        user: { id: OWNER, name: "Owner" },
+        old: [],
+        new: [{ type: "emoji", emoji: "✍" }],
+        date: 1_700_000_100,
+      });
+      expect(store.retentionCounts().kept).toBe(0);
+    });
+
+    it("keeps messages for a session, only in chats it may send to", async () => {
+      await attachedSession("a");
+      const first = dm(OWNER, "decision");
+      await telegram.receive(first);
+      const kept = await request({
+        type: "keep",
+        sessionId: "a",
+        chatId: OWNER,
+        range: { kind: "list", ids: [first.message_id] },
+        until: "forever",
+      });
+      expect(kept.kept).toEqual({ chatId: OWNER, changed: 1, until: "forever" });
+      const later = await request({
+        type: "keep",
+        sessionId: "a",
+        chatId: OWNER,
+        range: { kind: "list", ids: [first.message_id] },
+        until: { ms: 60_000 },
+      });
+      expect(later.kept?.until).toBeGreaterThan(Date.now());
+      const history = await request({
+        type: "history-count",
+        sessionId: "a",
+        chatId: OWNER,
+        range: { kind: "last", count: 50 },
+        kept: true,
+      });
+      expect(history.count?.total).toBe(1);
+      await expect(
+        request({
+          type: "keep",
+          sessionId: "a",
+          chatId: GROUP,
+          range: { kind: "last", count: 5 },
+          until: "forever",
+        }),
+      ).rejects.toThrow(/keep covers only/);
+      await expect(
+        request({
+          type: "keep",
+          sessionId: "other",
+          chatId: OWNER,
+          range: { kind: "last", count: 5 },
+          until: "forever",
+        }),
+      ).rejects.toThrow(/only the attached session/);
+    });
+
+    it("refreshes, releases and deletes pins in the store, never in Telegram", async () => {
+      await telegram.receive(inGroup(OWNER, "@test_bot hello"));
+      const a = inGroup(OWNER, "a", false);
+      const b = inGroup(OWNER, "b", false);
+      await telegram.receive(a);
+      await telegram.receive(b);
+      await telegram.receive(pinService(OWNER, a));
+      await telegram.receive(pinService(OWNER, b));
+      await attachedSession("a");
+
+      telegram.apiResults.set("getChat", { id: GROUP, pinned_message: { ...b } });
+      const refreshed = await request({
+        type: "pins",
+        sessionId: "a",
+        action: "refresh",
+        chatId: GROUP,
+      });
+      expect(refreshed.pins?.pins).toHaveLength(2);
+
+      const released = await request({
+        type: "pins",
+        sessionId: "a",
+        action: "release",
+        chatId: GROUP,
+        messageIds: [a.message_id],
+      });
+      expect(released.pins).toEqual({ action: "release", changed: 1 });
+      expect(store.hasMessage(GROUP, a.message_id)).toBe(true);
+      const deleted = await request({
+        type: "pins",
+        sessionId: "a",
+        action: "delete",
+        before: Date.now() + 1000,
+      });
+      expect(deleted.pins).toEqual({ action: "delete", changed: 1 });
+      expect(store.hasMessage(GROUP, b.message_id)).toBe(false);
+      expect(telegram.apiCalls.map((call) => call.method)).not.toContain("unpinChatMessage");
     });
   });
 });

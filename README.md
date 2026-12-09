@@ -127,6 +127,9 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     retention: 2w # optional: overrides the top-level retention for this bot
     stale-after: 30m # optional: overrides the top-level stale-after for this bot
     confirm: never # optional: overrides the top-level confirm for this bot
+    pinned-retention: forever # optional: how long pinned messages are kept (a duration or forever); default forever
+    pins-from: allowed # optional: whose pins count: owner, allowed (people with access) or anyone; default allowed
+    keep-reaction: off # optional: a reaction emoji (or true for ✍) that keeps a message for ever; default off
     widgets: # optional: who answers widget requests by default (off, triage, agent); see docs/widgets.md
       handler: off
     commands: # optional: Telegram commands for the bot's menu (not Claude Code commands)
@@ -190,7 +193,8 @@ telemetry: # optional: the sidecar's OpenTelemetry files (never sent anywhere), 
 - Each bot gets its own sidecar, so several bots can run side by side.
 - **Storage:** one SQLite database per bot, `~/.local/share/teleclaude/<bot>.sqlite` (or under
   `$XDG_DATA_HOME`), readable by you only: messages (received and sent), reactions, poll votes,
-  transcripts, and the access you granted. Everything but access is deleted after `retention`.
+  transcripts, and the access you granted. Everything but access is deleted after `retention`,
+  except messages kept longer or pinned ([keeping messages and pins](docs/messages.md#keeping-messages-and-pins)).
 
 ## Securing your bot
 

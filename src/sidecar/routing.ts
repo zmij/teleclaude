@@ -88,6 +88,11 @@ export interface TgMessage extends TgMedia {
   /** 0 for ephemeral messages, which have an `ephemeral_message_id` instead. */
   message_id: number;
   /**
+   * Service message: a message was pinned. The pinned message itself, or an
+   * inaccessible one (`date` 0) when the bot can't see it.
+   */
+  pinned_message?: TgMessage | undefined;
+  /**
    * Set on ephemeral messages (Bot API 10.2): seen only by the sender and the
    * receiver. It may be reused once the message is deleted or expires.
    */
@@ -146,7 +151,9 @@ export type IgnoreReason =
   /** Nothing to forward: no text and no media (service messages, polls, locations…). */
   | "no-text"
   /** A forwarded message in a group: stored, readable through history, never acted on. */
-  | "forwarded";
+  | "forwarded"
+  /** A message the bot learned of only because it was pinned (from a pin service message or getChat). */
+  | "pinned";
 
 /** Commands the sidecar answers itself. */
 export const BOT_COMMANDS = {

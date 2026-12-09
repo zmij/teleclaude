@@ -41,6 +41,10 @@ export interface AdminDeps {
     forget(chatId: number, threadId: number): void;
   };
   accessOf: (userId: number) => SenderAccess;
+  /** Called after the bot pinned a message itself (the store marks it pinned). */
+  pinned?: (chatId: number, messageId: number) => void;
+  /** Called when the bot joins a group (the sidecar reads its top pin). */
+  joined?: (chatId: number) => void;
   /** Delivers an event to the attached session. */
   notify: (event: SessionEvent) => void;
   log: (line: string) => void;
@@ -383,6 +387,9 @@ export class AdminService {
     }
     const result = await telegram.callApi(call.method, call.params);
     const id = chatId ?? 0;
+    if (action.kind === "pin") {
+      this.#deps.pinned?.(id, action.messageId);
+    }
     switch (action.kind) {
       case "topic-create": {
         const topic = result as {
@@ -550,6 +557,9 @@ export class AdminService {
         (oldStatus === "left" || oldStatus === "kicked") &&
         status !== "left" &&
         status !== "kicked";
+      if (joined) {
+        this.#deps.joined?.(chat.id);
+      }
       if (joined && update.from.id !== this.#deps.ownerId) {
         const name = by.name ?? (by.username !== undefined ? `@${by.username}` : `user ${by.id}`);
         try {

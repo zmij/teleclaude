@@ -9,6 +9,7 @@ import type {
   GroupContact,
   HistoryMessage,
   HistoryRange,
+  PinInfo,
   ReactionSummary,
   ReplyToOption,
   SenderAccess,
@@ -48,7 +49,10 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 15;
+const SCHEMA_VERSION = 16;
+
+/** `keep_until` for messages kept forever (any value far beyond real dates). */
+export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 
 /** Schema 4: the media table. */
 const MEDIA_SCHEMA = `
@@ -263,9 +267,19 @@ export interface HistoryQuery {
   range: HistoryRange;
   /** Only unread forwarded messages. */
   unread?: boolean | undefined;
+  /** Only messages kept past the default retention (by keep, a reaction or a tag). */
+  kept?: boolean | undefined;
+  /** Only pinned messages. */
+  pinned?: boolean | undefined;
   /** The most messages to return. */
   limit: number;
 }
+
+/** Which messages keep changes: a history query, optionally narrowed to one ephemeral message. */
+export type KeepQuery = Omit<HistoryQuery, "limit" | "kept" | "pinned"> & {
+  /** An ephemeral message (message id 0) by its ephemeral id. */
+  ephemeralId?: number | undefined;
+};
 
 export interface HistoryPage {
   messages: HistoryMessage[];
@@ -331,6 +345,10 @@ interface HistoryRow extends MediaRow {
   receiver_id: number | null;
   edited_at: number | null;
   deleted_at: number | null;
+  keep_until: number | null;
+  pinned_at: number | null;
+  pinned_by: number | null;
+  pinned_by_username: string | null;
 }
 
 function toHistoryMessage(row: HistoryRow): HistoryMessage {
@@ -361,8 +379,22 @@ function toHistoryMessage(row: HistoryRow): HistoryMessage {
         ...(row.receiver_id !== null && { receiverId: row.receiver_id }),
       },
     }),
+    ...(row.keep_until !== null && {
+      keptUntil: row.keep_until >= KEEP_FOREVER ? ("forever" as const) : row.keep_until,
+    }),
+    ...(row.pinned_at !== null && {
+      pinned: {
+        at: row.pinned_at,
+        ...(row.pinned_by !== null && { by: row.pinned_by }),
+        ...(row.pinned_by_username !== null && { byUsername: row.pinned_by_username }),
+      },
+    }),
   };
 }
+
+/** A pinned message the store knows of. */
+/** A pinned message, as the store knows it. */
+export type StoredPin = PinInfo;
 
 /** A message the bot sent, for the audit trail. */
 export interface SentMessage {
@@ -554,6 +586,21 @@ export class MessageStore {
     }
     db.exec(EDITS_SCHEMA);
     db.exec(WIDGETS_SCHEMA); // 14 → 15: widgets sessions sent
+    const keepColumns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+    if (!keepColumns.some((column) => column.name === "keep_until")) {
+      // 15 → 16: per-message retention and pins. keep_until (ms; KEEP_FOREVER
+      // for ever) keeps a message past the bot's retention; keep_reason says
+      // what set it (keep, reaction, later tag:<name>). Pinned messages have
+      // their own retention, counted from pinned_at.
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN keep_until INTEGER;
+        ALTER TABLE messages ADD COLUMN keep_reason TEXT;
+        ALTER TABLE messages ADD COLUMN pinned_at INTEGER;
+        ALTER TABLE messages ADD COLUMN pinned_by INTEGER;
+        ALTER TABLE messages ADD COLUMN pinned_by_username TEXT;
+        ALTER TABLE messages ADD COLUMN pin_source TEXT;
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -1403,6 +1450,7 @@ export class MessageStore {
         `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
                 action, forward_from, reply_to, reply_to_option, read_at, sent_by, bot_reaction,
                 chat_id, ephemeral_id, receiver_id, edited_at, deleted_at,
+                keep_until, pinned_at, pinned_by, pinned_by_username,
                 ${MEDIA_COLUMNS}
          FROM messages LEFT JOIN media ON media.message_row = messages.id
          WHERE ${where} ORDER BY id DESC LIMIT ?`,
@@ -1619,6 +1667,12 @@ export class MessageStore {
     if (query.unread === true) {
       where.push(UNREAD);
     }
+    if (query.kept === true) {
+      where.push("keep_until IS NOT NULL");
+    }
+    if (query.pinned === true) {
+      where.push("pinned_at IS NOT NULL");
+    }
     return { where: where.join(" AND "), params };
   }
 
@@ -1760,17 +1814,247 @@ export class MessageStore {
     return { users, groups, truncated };
   }
 
-  /** Deletes messages received before `before` (ms since epoch); returns how many. */
-  pruneBefore(before: number): number {
-    const result = this.#db.prepare("DELETE FROM messages WHERE received_at < ?").run(before);
-    this.#db.exec("DELETE FROM media WHERE message_row NOT IN (SELECT id FROM messages)");
-    this.#db.prepare("DELETE FROM reactions WHERE at < ?").run(before);
-    this.#db.prepare("DELETE FROM reaction_counts WHERE at < ?").run(before);
-    this.#db.prepare("DELETE FROM button_presses WHERE at < ?").run(before);
-    this.#db.prepare("DELETE FROM buttons WHERE created_at < ?").run(before);
+  /**
+   * Deletes messages received before `before` (ms since epoch), except those
+   * kept longer: a `keep_until` still in the future, or a pin younger than the
+   * pin retention (`pinnedBefore`: pins from before it go too; undefined keeps
+   * pins for ever). The longest applicable retention wins. A kept message's
+   * related rows (media, edits, reactions, buttons and presses) stay with it.
+   * Returns how many messages were deleted.
+   */
+  pruneBefore(
+    before: number,
+    options: { now?: number; pinnedBefore?: number | undefined } = {},
+  ): number {
+    const now = options.now ?? Date.now();
+    const pinned =
+      options.pinnedBefore === undefined
+        ? "pinned_at IS NULL"
+        : "(pinned_at IS NULL OR pinned_at < ?)";
+    const params: number[] = [before, now];
+    if (options.pinnedBefore !== undefined) {
+      params.push(options.pinnedBefore);
+    }
+    const result = this.#db
+      .prepare(
+        `DELETE FROM messages WHERE received_at < ?
+           AND (keep_until IS NULL OR keep_until <= ?) AND ${pinned}`,
+      )
+      .run(...params);
+    this.#dropOrphans(before);
     this.polls.pruneClosedBefore(before);
     this.admin.pruneBefore(before);
     return Number(result.changes);
+  }
+
+  /** Related rows older than `before` whose message is gone (kept messages keep theirs). */
+  #dropOrphans(before: number): void {
+    const gone = (table: string) =>
+      `NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ${table}.chat_id
+         AND (m.message_id = ${table}.message_id OR m.ephemeral_id = ${table}.message_id))`;
+    this.#db.exec("DELETE FROM media WHERE message_row NOT IN (SELECT id FROM messages)");
+    this.#db.exec("DELETE FROM message_edits WHERE message_row NOT IN (SELECT id FROM messages)");
+    this.#db.prepare(`DELETE FROM reactions WHERE at < ? AND ${gone("reactions")}`).run(before);
+    this.#db
+      .prepare(`DELETE FROM reaction_counts WHERE at < ? AND ${gone("reaction_counts")}`)
+      .run(before);
+    this.#db
+      .prepare(`DELETE FROM button_presses WHERE at < ? AND ${gone("button_presses")}`)
+      .run(before);
+    this.#db
+      .prepare(
+        `DELETE FROM buttons WHERE created_at < ? AND (message_id IS NULL OR ${gone("buttons")})`,
+      )
+      .run(before);
+  }
+
+  /**
+   * Sets how long the messages a query selects are kept: until `keepUntil`
+   * (ms; KEEP_FOREVER for ever), or back to the bot's default (null). `reason`
+   * says what set it (keep, reaction, tag:<name>). A reaction or tag only ever
+   * extends a message's retention and never shortens one set by `keep`; an
+   * explicit keep sets it as asked. Returns how many messages changed.
+   */
+  setKeep(query: KeepQuery, keepUntil: number | null, reason: string): number {
+    const { where, params } = this.#historyWhere(query);
+    const conditions = [where];
+    if (query.ephemeralId !== undefined) {
+      conditions.push("ephemeral_id = ?");
+      params.push(query.ephemeralId);
+    }
+    // "last N" limits by count, which a WHERE clause alone can't say.
+    const limit = query.range.kind === "last" ? query.range.count : -1;
+    const target = `id IN (SELECT id FROM messages WHERE ${conditions.join(" AND ")}
+                           ORDER BY id DESC LIMIT ?)`;
+    if (reason === "keep") {
+      return Number(
+        this.#db
+          .prepare(`UPDATE messages SET keep_until = ?, keep_reason = ? WHERE ${target}`)
+          .run(keepUntil, keepUntil === null ? null : reason, ...params, limit).changes,
+      );
+    }
+    if (keepUntil === null) {
+      // Releasing what this reason set, and only that.
+      return Number(
+        this.#db
+          .prepare(
+            `UPDATE messages SET keep_until = NULL, keep_reason = NULL
+             WHERE ${target} AND keep_reason = ?`,
+          )
+          .run(...params, limit, reason).changes,
+      );
+    }
+    // Other reasons only lengthen: the longest applicable retention wins.
+    return Number(
+      this.#db
+        .prepare(
+          `UPDATE messages SET keep_until = ?, keep_reason = ?
+           WHERE ${target} AND (keep_until IS NULL OR keep_until < ?)`,
+        )
+        .run(keepUntil, reason, ...params, limit, keepUntil).changes,
+    );
+  }
+
+  /** Whether a message is stored (by its Telegram id in a chat). */
+  hasMessage(chatId: number, messageId: number): boolean {
+    return (
+      this.#db
+        .prepare("SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ? LIMIT 1")
+        .get(chatId, messageId) !== undefined
+    );
+  }
+
+  /**
+   * Marks a stored message pinned (who pinned it, when, how the bot learned
+   * of it: a pin service message, getChat's top pin, or the bot's own pin).
+   * Returns whether it was newly marked: a message already pinned keeps its first pin.
+   */
+  markPinned(pin: {
+    chatId: number;
+    messageId: number;
+    at: number;
+    by?: number | undefined;
+    byUsername?: string | undefined;
+    source: "service" | "chat" | "bot";
+  }): boolean {
+    const result = this.#db
+      .prepare(
+        `UPDATE messages SET pinned_at = ?, pinned_by = ?, pinned_by_username = ?, pin_source = ?
+         WHERE chat_id = ? AND message_id = ? AND pinned_at IS NULL`,
+      )
+      .run(pin.at, pin.by ?? null, pin.byUsername ?? null, pin.source, pin.chatId, pin.messageId);
+    return Number(result.changes) > 0;
+  }
+
+  /** Pinned messages the store knows, latest pin first (one chat, or all). */
+  pins(chatIds?: number[], limit = 50): StoredPin[] {
+    if (chatIds !== undefined && chatIds.length === 0) {
+      return [];
+    }
+    const inChats =
+      chatIds === undefined ? "" : `AND chat_id IN (${chatIds.map(() => "?").join(", ")})`;
+    const rows = this.#db
+      .prepare(
+        `SELECT chat_id, chat_title, message_id, sent_at, sender_id, sender_username, text,
+                pinned_at, pinned_by, pinned_by_username, pin_source
+         FROM messages WHERE pinned_at IS NOT NULL ${inChats}
+         ORDER BY pinned_at DESC LIMIT ?`,
+      )
+      .all(...(chatIds ?? []), limit) as {
+      chat_id: number;
+      chat_title: string | null;
+      message_id: number;
+      sent_at: number;
+      sender_id: number | null;
+      sender_username: string | null;
+      text: string | null;
+      pinned_at: number;
+      pinned_by: number | null;
+      pinned_by_username: string | null;
+      pin_source: string | null;
+    }[];
+    return rows.map((row) => ({
+      chatId: row.chat_id,
+      ...(row.chat_title !== null && { chatTitle: row.chat_title }),
+      messageId: row.message_id,
+      sentAt: row.sent_at,
+      ...(row.sender_id !== null && { senderId: row.sender_id }),
+      ...(row.sender_username !== null && { senderUsername: row.sender_username }),
+      ...(row.text !== null && { text: row.text }),
+      pinnedAt: row.pinned_at,
+      ...(row.pinned_by !== null && { pinnedBy: row.pinned_by }),
+      ...(row.pinned_by_username !== null && { pinnedByUsername: row.pinned_by_username }),
+      source: (row.pin_source ?? "service") as StoredPin["source"],
+    }));
+  }
+
+  /**
+   * Releases pins in the store (the messages fall back to the other
+   * retention rules) or deletes the pinned messages outright, selected by
+   * chat, message ids and/or a pin time cut-off. The pin in Telegram is never
+   * touched. Returns how many messages were affected.
+   */
+  prunePins(select: {
+    /** Only in these chats. */
+    chatIds?: number[] | undefined;
+    messageIds?: number[] | undefined;
+    pinnedBefore?: number | undefined;
+    action: "release" | "delete";
+  }): number {
+    const where = ["pinned_at IS NOT NULL"];
+    const params: number[] = [];
+    if (select.chatIds !== undefined) {
+      if (select.chatIds.length === 0) {
+        return 0;
+      }
+      where.push(`chat_id IN (${select.chatIds.map(() => "?").join(", ")})`);
+      params.push(...select.chatIds);
+    }
+    if (select.messageIds !== undefined && select.messageIds.length > 0) {
+      where.push(`message_id IN (${select.messageIds.map(() => "?").join(", ")})`);
+      params.push(...select.messageIds);
+    }
+    if (select.pinnedBefore !== undefined) {
+      where.push("pinned_at < ?");
+      params.push(select.pinnedBefore);
+    }
+    const clause = where.join(" AND ");
+    if (select.action === "release") {
+      return Number(
+        this.#db
+          .prepare(
+            `UPDATE messages SET pinned_at = NULL, pinned_by = NULL, pinned_by_username = NULL,
+               pin_source = NULL WHERE ${clause}`,
+          )
+          .run(...params).changes,
+      );
+    }
+    const changes = Number(
+      this.#db.prepare(`DELETE FROM messages WHERE ${clause}`).run(...params).changes,
+    );
+    this.#dropOrphans(Number.MAX_SAFE_INTEGER);
+    return changes;
+  }
+
+  /** The chats with pinned messages in the store. */
+  pinnedChats(): number[] {
+    return (
+      this.#db
+        .prepare("SELECT DISTINCT chat_id FROM messages WHERE pinned_at IS NOT NULL")
+        .all() as { chat_id: number }[]
+    ).map((row) => row.chat_id);
+  }
+
+  /** How many stored messages are kept past the default retention, and how many are pinned. */
+  retentionCounts(): { kept: number; pinned: number } {
+    const row = this.#db
+      .prepare(
+        `SELECT coalesce(sum(CASE WHEN keep_until IS NOT NULL THEN 1 ELSE 0 END), 0) AS kept,
+                coalesce(sum(CASE WHEN pinned_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS pinned
+         FROM messages`,
+      )
+      .get() as { kept: number; pinned: number };
+    return { kept: row.kept, pinned: row.pinned };
   }
 
   /**
