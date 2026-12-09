@@ -192,6 +192,24 @@ ${extra}`).bots.get("a");
     );
   });
 
+  it("starts the sidecar in a systemd scope unless sidecar.scope is off, top level or per bot", () => {
+    expect(bot("")?.sidecarScope).toBe(true);
+    expect(bot("    sidecar:\n      scope: false")?.sidecarScope).toBe(false);
+    const top = (text: string) =>
+      parseConfig(`sidecar:
+  scope: false
+telegram:
+  a:
+    api-key: "${TOKEN_A}"
+    owner-id: 1
+${text}`).bots.get("a");
+    expect(top("")?.sidecarScope).toBe(false);
+    expect(top("    sidecar:\n      scope: true")?.sidecarScope).toBe(true);
+    expect(top("    sidecar: {}")?.sidecarScope).toBe(false);
+    expect(() => bot("    sidecar:\n      scope: maybe")).toThrow(/scope must be true or false/);
+    expect(() => bot("    sidecar:\n      detach: true")).toThrow(/unknown key "detach"/);
+  });
+
   it("relays permission prompts only when permission-relay is on, waiting 10 minutes by default", () => {
     expect(bot("")?.permissionRelay).toBe(false);
     expect(bot("")?.permissionRelayTimeoutMs).toBe(10 * 60 * 1000);

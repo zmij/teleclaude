@@ -368,6 +368,8 @@ interface CtlResult {
     pendingConfirmations?: number;
     /** The bot puts permission prompts to the owner (`permission-relay`). */
     permissionRelay?: boolean;
+    /** The systemd scope the sidecar runs in, if any. */
+    scope?: string;
     connections?: number;
     sessions?: number;
   };
@@ -5077,6 +5079,11 @@ function describeStatus(
   ];
   if (status?.environment === "test") {
     lines.push("This bot is on Telegram's test server.");
+  }
+  if (status?.scope !== undefined) {
+    lines.push(
+      `The sidecar runs in its own systemd scope (${status.scope}), so restarting a session or its service doesn't stop it.`,
+    );
   }
   if (status?.setupMode === true) {
     lines.push(

@@ -13,6 +13,8 @@ import {
 import { connectOrStart } from "./launcher.js";
 import { type BotPaths, botPaths, ensureRuntimeDir } from "./paths.js";
 import { parseProjectFile } from "./project.js";
+import { canUseScope, sidecarScopeUnit } from "./scope.js";
+import { sidecarEnv } from "./sidecar-env.js";
 import { DEFAULT_WIDGETS_CONFIG, type WidgetsConfig } from "./widgets.js";
 
 /**
@@ -160,11 +162,18 @@ export function sidecarScript(): string {
   return fileURLToPath(new URL("./sidecar.mjs", import.meta.url));
 }
 
-/** Connects to the target's sidecar, starting it in the background if none runs. */
+/**
+ * Connects to the target's sidecar, starting it in the background if none
+ * runs: in its own systemd scope where that works (unless the config turns it
+ * off), with only the environment it needs.
+ */
 export function connectOrStartSidecar(target: SidecarTarget): Promise<SidecarConnection> {
+  const useScope = target.bot.sidecarScope && canUseScope();
   return connectOrStart({
     connect: () => SidecarConnection.connect(target.paths.socket),
     command: [process.execPath, "--no-deprecation", sidecarScript(), "--bot", target.bot.name],
     logPath: target.paths.log,
+    env: sidecarEnv(),
+    ...(useScope && { scopeUnit: sidecarScopeUnit(target.bot.name) }),
   });
 }

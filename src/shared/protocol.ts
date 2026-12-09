@@ -951,6 +951,8 @@ export interface StatusResult {
   pendingConfirmations?: number;
   /** The bot puts permission prompts to the owner (`permission-relay`). */
   permissionRelay?: boolean;
+  /** The systemd scope the sidecar runs in (`teleclaude-sidecar-<bot>.scope`), if any. */
+  scope?: string;
   /** IPC connections (bridges and ctl) and registered sessions. */
   connections?: number;
   sessions?: number;

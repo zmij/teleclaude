@@ -17,6 +17,7 @@ import { parseArgs } from "node:util";
 import { defaultConfigPath, loadConfig } from "../shared/config.js";
 import { detachFromParent } from "../shared/detach.js";
 import { botPaths, ensureRuntimeDir } from "../shared/paths.js";
+import { ownScope } from "../shared/scope.js";
 import {
   defaultTelemetryDir,
   logFilePath,
@@ -175,7 +176,19 @@ async function main(): Promise<number> {
       shutdown = resolve;
     });
 
+    // The systemd scope the launcher started us in, if any (Linux only).
+    let scope: string | undefined;
+    try {
+      scope = ownScope(readFileSync("/proc/self/cgroup", "utf8"));
+    } catch {
+      scope = undefined;
+    }
+    logger.info(
+      "sidecar.scope",
+      scope === undefined ? "running without a scope of its own" : `running in ${scope}`,
+    );
     const sidecar = await startSidecar({
+      ...(scope !== undefined && { scope }),
       bot,
       telegram: new Telegram(bot.token, logger.child("telegram").line, {
         environment: bot.environment,
