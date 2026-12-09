@@ -22430,6 +22430,13 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var CONFIRM_POLICIES = ["destructive", "always", "never"];
+function parseConfirm(value, where) {
+  if (typeof value !== "string" || !CONFIRM_POLICIES.includes(value)) {
+    throw new ConfigError(`${where} must be one of ${CONFIRM_POLICIES.join(", ")}`);
+  }
+  return value;
+}
 var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
@@ -22481,9 +22488,10 @@ function parseConfig(text2, source = "config") {
   const root = expectMap(raw, source);
   rejectUnknownKeys(
     root,
-    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe"],
+    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe", "confirm"],
     source
   );
+  const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
   const defaultTranscribe = root.transcribe === void 0 ? void 0 : parseTranscribe(root.transcribe, `${source}: transcribe`);
   const defaultRetentionMs = root.retention === void 0 ? DEFAULT_RETENTION_MS : parseDuration(root.retention, `${source}: retention`);
@@ -22497,7 +22505,16 @@ function parseConfig(text2, source = "config") {
     const bot = expectMap(value, where);
     rejectUnknownKeys(
       bot,
-      ["api-key", "owner-id", "retention", "stale-after", "delegate", "commands", "transcribe"],
+      [
+        "api-key",
+        "owner-id",
+        "retention",
+        "stale-after",
+        "delegate",
+        "commands",
+        "transcribe",
+        "confirm"
+      ],
       where
     );
     const token = bot["api-key"];
@@ -22520,7 +22537,8 @@ function parseConfig(text2, source = "config") {
       staleAfterMs: bot["stale-after"] === void 0 ? defaultStaleAfterMs : parseStaleAfter(bot["stale-after"], `${where}: stale-after`),
       ...delegate !== void 0 && { delegate },
       commands,
-      ...transcribe !== void 0 && { transcribe }
+      ...transcribe !== void 0 && { transcribe },
+      confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`)
     });
   }
   if (bots.size === 0) {
@@ -22809,8 +22827,530 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
 }
 
 // src/sidecar/app.ts
-import { stat as stat6 } from "node:fs/promises";
+import { stat as stat7 } from "node:fs/promises";
 import path6 from "node:path";
+
+// src/shared/admin.ts
+var TOPIC_COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047];
+var MEMBER_PERMISSIONS = [
+  "can_send_messages",
+  "can_send_audios",
+  "can_send_documents",
+  "can_send_photos",
+  "can_send_videos",
+  "can_send_video_notes",
+  "can_send_voice_notes",
+  "can_send_polls",
+  "can_send_other_messages",
+  "can_add_web_page_previews",
+  "can_change_info",
+  "can_invite_users",
+  "can_pin_messages",
+  "can_manage_topics"
+];
+var ADMIN_RIGHTS = [
+  "is_anonymous",
+  "can_manage_chat",
+  "can_delete_messages",
+  "can_manage_video_chats",
+  "can_restrict_members",
+  "can_promote_members",
+  "can_change_info",
+  "can_invite_users",
+  "can_post_stories",
+  "can_edit_stories",
+  "can_delete_stories",
+  "can_post_messages",
+  "can_edit_messages",
+  "can_pin_messages",
+  "can_manage_topics"
+];
+var ACTIONS = {
+  "topic-create": { right: "can_manage_topics", privateOk: true },
+  // Telegram lets the bot edit, close and reopen topics it created without the right.
+  "topic-edit": { privateOk: true },
+  "topic-close": {},
+  "topic-reopen": {},
+  "topic-delete": { right: "can_delete_messages", destructive: true, privateOk: true },
+  "topic-unpin-all": { right: "can_pin_messages", privateOk: true },
+  "general-edit": { right: "can_manage_topics" },
+  "general-close": { right: "can_manage_topics" },
+  "general-reopen": { right: "can_manage_topics" },
+  "general-hide": { right: "can_manage_topics" },
+  "general-unhide": { right: "can_manage_topics" },
+  "general-unpin-all": { right: "can_pin_messages" },
+  "topic-icons": { read: true, noChat: true },
+  "bot-topic-settings": { noChat: true },
+  pin: { right: "can_pin_messages" },
+  unpin: { right: "can_pin_messages" },
+  "unpin-all": { right: "can_pin_messages" },
+  // The bot may delete its own messages without the right; Telegram decides.
+  "delete-messages": { destructive: true, privateOk: true },
+  "invite-create": { right: "can_invite_users" },
+  "invite-edit": { right: "can_invite_users" },
+  "invite-revoke": { right: "can_invite_users" },
+  // Exporting makes a new primary link and revokes the old one.
+  "invite-export": { right: "can_invite_users", destructive: true },
+  "join-approve": { right: "can_invite_users" },
+  "join-decline": { right: "can_invite_users" },
+  "set-title": { right: "can_change_info" },
+  "set-description": { right: "can_change_info" },
+  "set-photo": { right: "can_change_info", destructive: true },
+  "delete-photo": { right: "can_change_info", destructive: true },
+  "set-permissions": { right: "can_restrict_members", destructive: true },
+  ban: { right: "can_restrict_members", destructive: true },
+  unban: { right: "can_restrict_members" },
+  restrict: { right: "can_restrict_members", destructive: true },
+  promote: { right: "can_promote_members", destructive: true },
+  admins: { read: true },
+  member: { read: true },
+  "member-count": { read: true },
+  "member-events": { read: true, local: true, privateOk: true },
+  "watch-members": { read: true, local: true },
+  "unwatch-members": { read: true, local: true }
+};
+function needsConfirmation(action, policy) {
+  const spec = ACTIONS[action.kind];
+  if (spec.read === true || policy === "never") {
+    return false;
+  }
+  return policy === "always" || spec.destructive === true;
+}
+function apiCall(action, chatId) {
+  const chat = { chat_id: chatId };
+  switch (action.kind) {
+    case "topic-create":
+      return {
+        method: "createForumTopic",
+        params: {
+          ...chat,
+          name: action.name,
+          ...action.iconColor !== void 0 && { icon_color: action.iconColor },
+          ...action.iconEmoji !== void 0 && { icon_custom_emoji_id: action.iconEmoji }
+        }
+      };
+    case "topic-edit":
+      return {
+        method: "editForumTopic",
+        params: {
+          ...chat,
+          message_thread_id: action.threadId,
+          ...action.name !== void 0 && { name: action.name },
+          ...action.iconEmoji !== void 0 && { icon_custom_emoji_id: action.iconEmoji }
+        }
+      };
+    case "topic-close":
+      return { method: "closeForumTopic", params: { ...chat, message_thread_id: action.threadId } };
+    case "topic-reopen":
+      return {
+        method: "reopenForumTopic",
+        params: { ...chat, message_thread_id: action.threadId }
+      };
+    case "topic-delete":
+      return {
+        method: "deleteForumTopic",
+        params: { ...chat, message_thread_id: action.threadId }
+      };
+    case "topic-unpin-all":
+      return {
+        method: "unpinAllForumTopicMessages",
+        params: { ...chat, message_thread_id: action.threadId }
+      };
+    case "general-edit":
+      return { method: "editGeneralForumTopic", params: { ...chat, name: action.name } };
+    case "general-close":
+      return { method: "closeGeneralForumTopic", params: chat };
+    case "general-reopen":
+      return { method: "reopenGeneralForumTopic", params: chat };
+    case "general-hide":
+      return { method: "hideGeneralForumTopic", params: chat };
+    case "general-unhide":
+      return { method: "unhideGeneralForumTopic", params: chat };
+    case "general-unpin-all":
+      return { method: "unpinAllGeneralForumTopicMessages", params: chat };
+    case "topic-icons":
+      return { method: "getForumTopicIconStickers", params: {} };
+    case "bot-topic-settings":
+      return {
+        method: "setMySettings",
+        params: {
+          ...action.hasTopics !== void 0 && { has_topics_enabled: action.hasTopics },
+          ...action.usersCreateTopics !== void 0 && {
+            allows_users_to_create_topics: action.usersCreateTopics
+          },
+          ...action.sidebar !== void 0 && { has_topic_sidebar: action.sidebar }
+        }
+      };
+    case "pin":
+      return {
+        method: "pinChatMessage",
+        params: {
+          ...chat,
+          message_id: action.messageId,
+          ...action.silent === true && { disable_notification: true }
+        }
+      };
+    case "unpin":
+      return {
+        method: "unpinChatMessage",
+        params: {
+          ...chat,
+          ...action.messageId !== void 0 && { message_id: action.messageId }
+        }
+      };
+    case "unpin-all":
+      return { method: "unpinAllChatMessages", params: chat };
+    case "delete-messages":
+      return { method: "deleteMessages", params: { ...chat, message_ids: action.messageIds } };
+    case "invite-create":
+    case "invite-edit":
+      return {
+        method: action.kind === "invite-create" ? "createChatInviteLink" : "editChatInviteLink",
+        params: {
+          ...chat,
+          ...action.kind === "invite-edit" && { invite_link: action.link },
+          ...action.name !== void 0 && { name: action.name },
+          ...action.expireDate !== void 0 && { expire_date: action.expireDate },
+          ...action.memberLimit !== void 0 && { member_limit: action.memberLimit },
+          ...action.joinRequest !== void 0 && { creates_join_request: action.joinRequest }
+        }
+      };
+    case "invite-revoke":
+      return { method: "revokeChatInviteLink", params: { ...chat, invite_link: action.link } };
+    case "invite-export":
+      return { method: "exportChatInviteLink", params: chat };
+    case "join-approve":
+      return { method: "approveChatJoinRequest", params: { ...chat, user_id: action.userId } };
+    case "join-decline":
+      return { method: "declineChatJoinRequest", params: { ...chat, user_id: action.userId } };
+    case "set-title":
+      return { method: "setChatTitle", params: { ...chat, title: action.title } };
+    case "set-description":
+      return { method: "setChatDescription", params: { ...chat, description: action.description } };
+    case "delete-photo":
+      return { method: "deleteChatPhoto", params: chat };
+    case "set-permissions":
+      return {
+        method: "setChatPermissions",
+        params: {
+          ...chat,
+          permissions: action.permissions,
+          use_independent_chat_permissions: true
+        }
+      };
+    case "ban":
+      return {
+        method: "banChatMember",
+        params: {
+          ...chat,
+          user_id: action.userId,
+          ...action.untilDate !== void 0 && { until_date: action.untilDate },
+          ...action.revokeMessages === true && { revoke_messages: true }
+        }
+      };
+    case "unban":
+      return {
+        method: "unbanChatMember",
+        params: { ...chat, user_id: action.userId, only_if_banned: true }
+      };
+    case "restrict":
+      return {
+        method: "restrictChatMember",
+        params: {
+          ...chat,
+          user_id: action.userId,
+          permissions: action.permissions,
+          use_independent_chat_permissions: true,
+          ...action.untilDate !== void 0 && { until_date: action.untilDate }
+        }
+      };
+    case "promote":
+      return {
+        method: "promoteChatMember",
+        params: { ...chat, user_id: action.userId, ...action.rights }
+      };
+    case "admins":
+      return { method: "getChatAdministrators", params: chat };
+    case "member":
+      return { method: "getChatMember", params: { ...chat, user_id: action.userId } };
+    case "member-count":
+      return { method: "getChatMemberCount", params: chat };
+    default:
+      return void 0;
+  }
+}
+function describeAction(action, chat) {
+  const user = "userId" in action ? ` user ${action.userId}` : "";
+  switch (action.kind) {
+    case "topic-create":
+      return `create the topic "${action.name}" in ${chat}`;
+    case "topic-edit":
+      return `edit topic ${action.threadId} in ${chat}${action.name !== void 0 ? ` (rename to "${action.name}")` : ""}`;
+    case "topic-close":
+    case "topic-reopen":
+    case "topic-unpin-all":
+      return `${action.kind.slice(6).replace("-", " ")} topic ${action.threadId} in ${chat}`;
+    case "topic-delete":
+      return `DELETE topic ${action.threadId} in ${chat}, with all its messages`;
+    case "general-edit":
+      return `rename the General topic of ${chat} to "${action.name}"`;
+    case "delete-messages":
+      return `DELETE ${action.messageIds.length} message(s) in ${chat}: ${action.messageIds.join(", ")}`;
+    case "invite-export":
+      return `make a new primary invite link for ${chat} (the current one stops working)`;
+    case "invite-revoke":
+      return `revoke the invite link ${action.link} of ${chat}`;
+    case "set-title":
+      return `rename ${chat} to "${action.title}"`;
+    case "set-description":
+      return `change the description of ${chat}`;
+    case "set-photo":
+      return `change the photo of ${chat}`;
+    case "delete-photo":
+      return `remove the photo of ${chat}`;
+    case "set-permissions":
+      return `change what members of ${chat} may do: ${describeRights(action.permissions)}`;
+    case "ban":
+      return `BAN${user} from ${chat}${action.untilDate !== void 0 ? ` until ${new Date(action.untilDate * 1e3).toISOString()}` : ""}${action.revokeMessages === true ? ", deleting their messages" : ""}`;
+    case "restrict":
+      return `restrict${user} in ${chat}: ${describeRights(action.permissions)}`;
+    case "promote": {
+      const any = Object.values(action.rights).some(Boolean);
+      return `${any ? "promote" : "demote"}${user} in ${chat}${any ? `: ${describeRights(action.rights)}` : ""}${action.customTitle !== void 0 ? ` (title "${action.customTitle}")` : ""}`;
+    }
+    case "bot-topic-settings":
+      return "change the bot's private-chat topic settings";
+    default:
+      return `${action.kind.replaceAll("-", " ")}${user} in ${chat}`;
+  }
+}
+function describeRights(rights) {
+  const on = Object.entries(rights).filter(([, value]) => value).map(([key]) => key.replace(/^can_/, "").replaceAll("_", " "));
+  const off = Object.entries(rights).filter(([, value]) => !value).map(([key]) => key.replace(/^can_/, "").replaceAll("_", " "));
+  return [on.length > 0 && `allow ${on.join(", ")}`, off.length > 0 && `deny ${off.join(", ")}`].filter(Boolean).join("; ");
+}
+var AdminActionError = class extends Error {
+  name = "AdminActionError";
+};
+function parseAdminAction(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new AdminActionError("action must be an object");
+  }
+  const r = value;
+  const kind = r.kind;
+  if (typeof kind !== "string" || !Object.hasOwn(ACTIONS, kind)) {
+    throw new AdminActionError(`unknown action kind ${JSON.stringify(kind)}`);
+  }
+  const int = (name, min = 1) => {
+    const v = r[name];
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < min) {
+      throw new AdminActionError(`${name} must be an integer of at least ${min}`);
+    }
+    return v;
+  };
+  const optInt = (name, min = 1) => r[name] === void 0 ? void 0 : int(name, min);
+  const userId = () => {
+    const v = r.userId;
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v === 0) {
+      throw new AdminActionError("userId must be a Telegram user id");
+    }
+    return v;
+  };
+  const text2 = (name, min, max) => {
+    const v = r[name];
+    if (typeof v !== "string" || v.length < min || v.length > max) {
+      throw new AdminActionError(`${name} must be a text of ${min}-${max} characters`);
+    }
+    return v;
+  };
+  const optText = (name, min, max) => r[name] === void 0 ? void 0 : text2(name, min, max);
+  const optBool = (name) => {
+    const v = r[name];
+    if (v === void 0) {
+      return void 0;
+    }
+    if (typeof v !== "boolean") {
+      throw new AdminActionError(`${name} must be true or false`);
+    }
+    return v;
+  };
+  const rights = (name, allowed) => {
+    const v = r[name];
+    if (v === null || typeof v !== "object" || Array.isArray(v)) {
+      throw new AdminActionError(`${name} must be a map of rights to true or false`);
+    }
+    const out = {};
+    for (const [key, on] of Object.entries(v)) {
+      if (!allowed.includes(key) || typeof on !== "boolean") {
+        throw new AdminActionError(
+          `${name}: ${key} is not one of ${allowed.join(", ")} (each true or false)`
+        );
+      }
+      out[key] = on;
+    }
+    return out;
+  };
+  const emoji = () => {
+    const v = r.iconEmoji;
+    if (v === void 0) {
+      return void 0;
+    }
+    if (typeof v !== "string" || !/^\d{0,32}$/.test(v)) {
+      throw new AdminActionError("iconEmoji must be a custom emoji id (digits), or empty");
+    }
+    return v;
+  };
+  const link = () => {
+    const v = text2("link", 1, 256);
+    if (!/^https:\/\/t\.me\/\S+$/.test(v)) {
+      throw new AdminActionError("link must be a https://t.me/\u2026 invite link");
+    }
+    return v;
+  };
+  const inviteOptions = () => ({
+    ...defined("name", optText("name", 0, 32)),
+    ...defined("expireDate", optInt("expireDate")),
+    ...defined("memberLimit", checkLimit(optInt("memberLimit"))),
+    ...defined("joinRequest", optBool("joinRequest"))
+  });
+  switch (kind) {
+    case "topic-create": {
+      const iconColor = optInt("iconColor");
+      if (iconColor !== void 0 && !TOPIC_COLORS.includes(iconColor)) {
+        throw new AdminActionError(`iconColor must be one of ${TOPIC_COLORS.join(", ")}`);
+      }
+      return {
+        kind: "topic-create",
+        name: text2("name", 1, 128),
+        ...defined("iconColor", iconColor),
+        ...defined("iconEmoji", emoji())
+      };
+    }
+    case "topic-edit":
+      return {
+        kind: "topic-edit",
+        threadId: int("threadId"),
+        ...defined("name", optText("name", 0, 128)),
+        ...defined("iconEmoji", emoji())
+      };
+    case "topic-close":
+    case "topic-reopen":
+    case "topic-delete":
+    case "topic-unpin-all":
+      return { kind, threadId: int("threadId") };
+    case "general-edit":
+      return { kind: "general-edit", name: text2("name", 1, 128) };
+    case "general-close":
+    case "general-reopen":
+    case "general-hide":
+    case "general-unhide":
+    case "general-unpin-all":
+    case "topic-icons":
+    case "unpin-all":
+    case "invite-export":
+    case "delete-photo":
+    case "admins":
+    case "member-count":
+    case "watch-members":
+    case "unwatch-members":
+      return { kind };
+    case "bot-topic-settings": {
+      const settings = {
+        ...defined("hasTopics", optBool("hasTopics")),
+        ...defined("usersCreateTopics", optBool("usersCreateTopics")),
+        ...defined("sidebar", optBool("sidebar"))
+      };
+      if (Object.keys(settings).length === 0) {
+        throw new AdminActionError(
+          "bot-topic-settings needs hasTopics, usersCreateTopics or sidebar"
+        );
+      }
+      return { kind: "bot-topic-settings", ...settings };
+    }
+    case "pin":
+      return {
+        kind: "pin",
+        messageId: int("messageId"),
+        ...defined("silent", optBool("silent"))
+      };
+    case "unpin":
+      return { kind: "unpin", ...defined("messageId", optInt("messageId")) };
+    case "delete-messages": {
+      const ids = r.messageIds;
+      if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || !ids.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
+        throw new AdminActionError("messageIds must be 1-100 message ids");
+      }
+      return { kind: "delete-messages", messageIds: [...new Set(ids)] };
+    }
+    case "invite-create":
+      return { kind: "invite-create", ...inviteOptions() };
+    case "invite-edit":
+      return { kind: "invite-edit", link: link(), ...inviteOptions() };
+    case "invite-revoke":
+      return { kind: "invite-revoke", link: link() };
+    case "join-approve":
+    case "join-decline":
+    case "unban":
+    case "member":
+      return { kind, userId: userId() };
+    case "set-title":
+      return { kind: "set-title", title: text2("title", 1, 128) };
+    case "set-description":
+      return { kind: "set-description", description: text2("description", 0, 255) };
+    case "set-photo": {
+      const path8 = text2("path", 1, 4096);
+      if (!path8.startsWith("/")) {
+        throw new AdminActionError("path must be an absolute path");
+      }
+      return { kind: "set-photo", path: path8 };
+    }
+    case "set-permissions":
+      return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
+    case "ban":
+      return {
+        kind: "ban",
+        userId: userId(),
+        ...defined("untilDate", optInt("untilDate")),
+        ...defined("revokeMessages", optBool("revokeMessages"))
+      };
+    case "restrict":
+      return {
+        kind: "restrict",
+        userId: userId(),
+        permissions: rights("permissions", MEMBER_PERMISSIONS),
+        ...defined("untilDate", optInt("untilDate"))
+      };
+    case "promote": {
+      const title = optText("customTitle", 0, 16);
+      if (title !== void 0 && new RegExp("\\p{Extended_Pictographic}", "u").test(title)) {
+        throw new AdminActionError("customTitle may not contain emoji");
+      }
+      return {
+        kind: "promote",
+        userId: userId(),
+        rights: rights("rights", ADMIN_RIGHTS),
+        ...defined("customTitle", title)
+      };
+    }
+    case "member-events":
+      return { kind: "member-events", ...defined("limit", checkMax(optInt("limit"), 200)) };
+  }
+}
+function checkLimit(value) {
+  if (value !== void 0 && value > 99999) {
+    throw new AdminActionError("memberLimit must be 1-99999");
+  }
+  return value;
+}
+function checkMax(value, max) {
+  if (value !== void 0 && value > max) {
+    throw new AdminActionError(`limit must be at most ${max}`);
+  }
+  return value;
+}
+function defined(key, value) {
+  return value === void 0 ? {} : { [key]: value };
+}
 
 // src/shared/buttons.ts
 var BUTTON_LIMITS = {
@@ -23409,6 +23949,19 @@ function parseRequest(value) {
         ...buttonsOption(record)
       };
     }
+    case "admin": {
+      const chatId = optionalInteger(record, "chatId");
+      let action;
+      try {
+        action = parseAdminAction(record.action);
+      } catch (error) {
+        if (error instanceof AdminActionError) {
+          throw new ProtocolError(error.message);
+        }
+        throw error;
+      }
+      return { id, type, sessionId, ...chatId !== void 0 && { chatId }, action };
+    }
     case "button-presses": {
       const chatId = optionalInteger(record, "chatId");
       const messageId = optionalInteger(record, "messageId");
@@ -23534,6 +24087,9 @@ function field(record, name, maxLength) {
   }
   return value;
 }
+
+// src/sidecar/admin.ts
+import { stat as stat2 } from "node:fs/promises";
 
 // src/sidecar/media.ts
 var MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
@@ -23870,6 +24426,481 @@ function senderName(user) {
   return full || user.username;
 }
 
+// src/sidecar/admin.ts
+var CONFIRM_TIMEOUT_MS = 10 * 60 * 1e3;
+var RIGHTS_TTL_MS = 60 * 1e3;
+var MAX_PHOTO_BYTES2 = 10 * 1024 * 1024;
+var AdminRefusal = class extends Error {
+  name = "AdminRefusal";
+};
+var AdminService = class {
+  #deps;
+  #rights = /* @__PURE__ */ new Map();
+  #timers = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+    for (const record of deps.admin.pendingActions()) {
+      deps.admin.finishAction(record.id, "expired", "the sidecar restarted", this.#now());
+    }
+  }
+  #now() {
+    return (this.#deps.now ?? Date.now)();
+  }
+  stopAll() {
+    for (const timer of this.#timers.values()) {
+      clearTimeout(timer);
+    }
+    this.#timers.clear();
+  }
+  /** Handles a session's admin request. Throws {@link AdminRefusal} when refused. */
+  async request(chatId, action, requestedBy) {
+    const spec = ACTIONS[action.kind];
+    const chat = spec.noChat === true ? void 0 : await this.#checkChat(chatId, action);
+    const where = chat === void 0 ? "the bot" : chat.label;
+    const summary = describeAction(action, where);
+    if (action.kind === "member-events") {
+      const events = this.#deps.admin.memberEvents(chat?.id ?? 0, action.limit ?? 50);
+      return { status: "done", summary: `${events.length} member event(s)`, result: events };
+    }
+    if (action.kind === "watch-members" || action.kind === "unwatch-members") {
+      if (action.kind === "watch-members") {
+        this.#deps.admin.watchMembers(chat?.id ?? 0, this.#now());
+      } else {
+        this.#deps.admin.unwatchMembers(chat?.id ?? 0);
+      }
+      return {
+        status: "done",
+        summary: action.kind === "watch-members" ? `member changes in ${where} will be delivered (Telegram reports them only while the bot is an administrator)` : `member changes in ${where} are no longer delivered`
+      };
+    }
+    if (spec.read === true) {
+      const result = await this.#execute(chat?.id, action);
+      return { status: "done", summary: result.summary, result: result.result };
+    }
+    if (needsConfirmation(action, this.#deps.policy)) {
+      const id2 = this.#deps.admin.recordAction(
+        chat?.id,
+        action,
+        summary,
+        requestedBy,
+        "pending",
+        this.#now()
+      );
+      await this.#askOwner(id2, summary, requestedBy);
+      return { status: "pending", actionId: id2, summary };
+    }
+    const id = this.#deps.admin.recordAction(
+      chat?.id,
+      action,
+      summary,
+      requestedBy,
+      "running",
+      this.#now()
+    );
+    try {
+      const result = await this.#execute(chat?.id, action);
+      this.#deps.admin.finishAction(id, "done", result.summary, this.#now());
+      return { status: "done", summary: result.summary, result: result.result };
+    } catch (error) {
+      const message = error.message;
+      this.#deps.admin.finishAction(id, "failed", message, this.#now());
+      throw new AdminRefusal(`${summary} failed: ${message}`);
+    }
+  }
+  async #checkChat(chatId, action) {
+    if (chatId === void 0) {
+      throw new AdminRefusal("this action needs a chat (chat_id)");
+    }
+    const spec = ACTIONS[action.kind];
+    const isPrivate = chatId > 0;
+    if (isPrivate) {
+      if (spec.privateOk !== true) {
+        throw new AdminRefusal(`${action.kind} works in groups only`);
+      }
+      if (!this.#deps.canSendTo(chatId)) {
+        throw new AdminRefusal(
+          "sessions may act only in the owner's chat and chats where an allowed user addressed the bot"
+        );
+      }
+      return {
+        id: chatId,
+        label: chatId === this.#deps.ownerId ? "the owner's chat" : `chat ${chatId}`
+      };
+    }
+    const membership = this.#deps.admin.membership(chatId);
+    const addedByOwner = membership?.byId === this.#deps.ownerId;
+    if (!this.#deps.canSendTo(chatId) && !addedByOwner) {
+      throw new AdminRefusal(
+        "sessions may act only in chats where an allowed user addressed the bot, or that the owner added the bot to"
+      );
+    }
+    const rights = await this.#botRights(chatId);
+    const label = rights.title !== void 0 ? `"${rights.title}"` : `chat ${chatId}`;
+    if (spec.local === true) {
+      return { id: chatId, label };
+    }
+    const isAdmin = rights.status === "administrator" || rights.status === "creator";
+    if (spec.read !== true && !isAdmin) {
+      throw new AdminRefusal(
+        `the bot is not an administrator in ${label} (it is ${rights.status})`
+      );
+    }
+    if ((action.kind.startsWith("topic-") || action.kind.startsWith("general-")) && action.kind !== "topic-icons" && !rights.isForum) {
+      throw new AdminRefusal(`${label} has no topics (it is not a forum)`);
+    }
+    if (spec.right !== void 0 && rights.status === "administrator" && !rights.rights.includes(spec.right)) {
+      throw new AdminRefusal(
+        `the bot lacks the admin right ${spec.right} in ${label}; an administrator can grant it`
+      );
+    }
+    return { id: chatId, label };
+  }
+  async #botRights(chatId) {
+    const cached = this.#rights.get(chatId);
+    if (cached !== void 0 && this.#now() - cached.at < RIGHTS_TTL_MS) {
+      return cached;
+    }
+    let info2;
+    try {
+      info2 = await this.#deps.telegram.describeGroup(chatId, this.#deps.botId);
+    } catch (error) {
+      throw new AdminRefusal(
+        `cannot read the bot's rights in chat ${chatId}: ${error.message}`
+      );
+    }
+    const rights = {
+      status: info2.status,
+      rights: info2.rights,
+      isForum: info2.isForum,
+      ...info2.title !== void 0 && { title: info2.title },
+      at: this.#now()
+    };
+    this.#rights.set(chatId, rights);
+    return rights;
+  }
+  async #askOwner(id, summary, requestedBy) {
+    const text2 = `\u{1F510} ${requestedBy} asks to ${summary}.
+Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
+    let messageId;
+    try {
+      [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text2, void 0, void 0, {
+        inline_keyboard: [
+          [
+            { text: "\u2705 Confirm", callback_data: `a:${id}:y` },
+            { text: "\u2716 Cancel", callback_data: `a:${id}:n` }
+          ]
+        ]
+      });
+    } catch (error) {
+      this.#deps.admin.finishAction(
+        id,
+        "failed",
+        `asking the owner failed: ${error.message}`
+      );
+      throw new AdminRefusal(`could not ask the owner to confirm: ${error.message}`);
+    }
+    if (messageId !== void 0) {
+      this.#deps.admin.setConfirmMessage(id, this.#deps.ownerId, messageId);
+    }
+    const timer = setTimeout(() => void this.#expire(id), this.#timeout());
+    timer.unref();
+    this.#timers.set(id, timer);
+  }
+  #timeout() {
+    return this.#deps.confirmTimeoutMs ?? CONFIRM_TIMEOUT_MS;
+  }
+  async #expire(id) {
+    this.#timers.delete(id);
+    const record = this.#deps.admin.action(id);
+    if (record === void 0 || !this.#deps.admin.finishAction(id, "expired", void 0, this.#now())) {
+      return;
+    }
+    await this.#closeConfirmation(record.confirmChat, record.confirmMessage);
+    this.#deps.notify({
+      type: "admin-result",
+      actionId: id,
+      ...record.chatId !== void 0 && { chatId: record.chatId },
+      summary: record.summary,
+      outcome: "expired",
+      detail: "the owner did not confirm in time"
+    });
+  }
+  async #closeConfirmation(chatId, messageId) {
+    if (chatId === void 0 || messageId === void 0) {
+      return;
+    }
+    try {
+      await this.#deps.telegram.removeButtons(chatId, messageId);
+    } catch (error) {
+      this.#deps.log(`removing confirmation buttons failed: ${error.message}`);
+    }
+  }
+  /**
+   * A press on a confirmation button (`a:<id>:y|n`); returns whether it was
+   * one, so other presses go on to the regular button handling. Only the
+   * owner's press counts.
+   */
+  async onPress(press) {
+    const match = /^a:(\d{1,15}):([yn])$/.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    const answer = async (text2) => {
+      try {
+        await this.#deps.telegram.answerCallback(press.id, text2);
+      } catch (error) {
+        this.#deps.log(`answering a confirmation press failed: ${error.message}`);
+      }
+    };
+    if (press.from.id !== this.#deps.ownerId) {
+      await answer("Only the bot's owner can confirm this.");
+      return true;
+    }
+    const id = Number(match[1]);
+    const record = this.#deps.admin.action(id);
+    const timer = this.#timers.get(id);
+    if (record === void 0 || !this.#deps.admin.claimPending(id)) {
+      await answer("This request is no longer open.");
+      return true;
+    }
+    if (timer !== void 0) {
+      clearTimeout(timer);
+      this.#timers.delete(id);
+    }
+    await this.#closeConfirmation(record.confirmChat, record.confirmMessage);
+    const base = {
+      type: "admin-result",
+      actionId: id,
+      ...record.chatId !== void 0 && { chatId: record.chatId },
+      summary: record.summary
+    };
+    if (match[2] === "n") {
+      this.#deps.admin.finishAction(id, "cancelled", "cancelled by the owner", this.#now());
+      await answer("Cancelled.");
+      this.#deps.notify({ ...base, outcome: "cancelled", detail: "the owner cancelled it" });
+      return true;
+    }
+    await answer("Confirmed; doing it now.");
+    try {
+      const result = await this.#execute(record.chatId, record.action);
+      this.#deps.admin.finishAction(id, "done", result.summary, this.#now());
+      this.#deps.notify({ ...base, outcome: "done", detail: result.summary });
+    } catch (error) {
+      const message = error.message;
+      this.#deps.admin.finishAction(id, "failed", message, this.#now());
+      this.#deps.notify({ ...base, outcome: "failed", detail: message });
+      try {
+        await this.#deps.telegram.send(this.#deps.ownerId, `\u26A0\uFE0F Failed: ${message}`);
+      } catch {
+      }
+    }
+    return true;
+  }
+  /** Performs an action (already checked and, where needed, confirmed). */
+  async #execute(chatId, action) {
+    const telegram = this.#deps.telegram;
+    if (action.kind === "set-photo") {
+      const info2 = await stat2(action.path);
+      if (!info2.isFile() || info2.size > MAX_PHOTO_BYTES2) {
+        throw new Error("the photo must be a file of at most 10 MB");
+      }
+      await telegram.setChatPhoto(chatId ?? 0, action.path);
+      return { summary: "chat photo changed" };
+    }
+    const call = apiCall(action, chatId ?? 0);
+    if (call === void 0) {
+      throw new Error(`${action.kind} has no Bot API call`);
+    }
+    const result = await telegram.callApi(call.method, call.params);
+    const id = chatId ?? 0;
+    switch (action.kind) {
+      case "topic-create": {
+        const topic = result;
+        this.#deps.topics.update(id, topic.message_thread_id, {
+          name: topic.name,
+          createdAt: this.#now(),
+          ...topic.icon_color !== void 0 && { iconColor: topic.icon_color },
+          ...topic.icon_custom_emoji_id !== void 0 && {
+            iconEmoji: topic.icon_custom_emoji_id
+          }
+        });
+        return {
+          summary: `created the topic "${topic.name}" (topic ${topic.message_thread_id})`,
+          result: { threadId: topic.message_thread_id, name: topic.name }
+        };
+      }
+      case "topic-edit":
+        this.#deps.topics.update(id, action.threadId, {
+          ...action.name !== void 0 && action.name !== "" && { name: action.name },
+          ...action.iconEmoji !== void 0 && {
+            iconEmoji: action.iconEmoji === "" ? null : action.iconEmoji
+          }
+        });
+        return { summary: `edited topic ${action.threadId}` };
+      case "topic-close":
+      case "topic-reopen":
+        this.#deps.topics.update(id, action.threadId, {
+          closed: action.kind === "topic-close" ? 1 : 0
+        });
+        return {
+          summary: `${action.kind === "topic-close" ? "closed" : "reopened"} topic ${action.threadId}`
+        };
+      case "topic-delete":
+        this.#deps.topics.forget(id, action.threadId);
+        return { summary: `deleted topic ${action.threadId}` };
+      case "general-edit":
+        this.#deps.topics.update(id, 1, { name: action.name });
+        return { summary: `renamed the General topic to "${action.name}"` };
+      case "general-hide":
+      case "general-unhide":
+        this.#deps.topics.update(id, 1, { hidden: action.kind === "general-hide" ? 1 : 0 });
+        return {
+          summary: `${action.kind === "general-hide" ? "hid" : "showed"} the General topic`
+        };
+      case "topic-icons": {
+        const stickers = result.map((s) => ({
+          emoji: s.emoji,
+          customEmojiId: s.custom_emoji_id
+        }));
+        return { summary: `${stickers.length} topic icon(s)`, result: stickers };
+      }
+      case "promote":
+        if (action.customTitle !== void 0) {
+          await telegram.callApi("setChatAdministratorCustomTitle", {
+            chat_id: id,
+            user_id: action.userId,
+            custom_title: action.customTitle
+          });
+        }
+        return {
+          summary: Object.values(action.rights).some(Boolean) ? `promoted user ${action.userId}` : `demoted user ${action.userId}`
+        };
+      case "invite-create":
+      case "invite-edit": {
+        const link = result;
+        return { summary: `invite link ${link.invite_link}`, result: link };
+      }
+      case "invite-export":
+        return { summary: `new primary invite link ${String(result)}`, result };
+      case "admins": {
+        const admins = result.map((m) => ({
+          user: this.#sender(m.user),
+          status: m.status,
+          ...typeof m.custom_title === "string" && { title: m.custom_title }
+        }));
+        return { summary: `${admins.length} administrator(s)`, result: admins };
+      }
+      case "member": {
+        const m = result;
+        return {
+          summary: `user ${action.userId} is ${m.status}`,
+          result: { user: this.#sender(m.user), status: m.status }
+        };
+      }
+      case "member-count":
+        return { summary: `${String(result)} member(s)`, result };
+      default:
+        return {
+          summary: describeAction(action, "the chat").replace(/^./, (c) => c.toUpperCase()) + ": done"
+        };
+    }
+  }
+  #sender(user) {
+    const name = senderName(user);
+    return {
+      id: user.id,
+      ...name !== void 0 && { name },
+      ...user.username !== void 0 && { username: user.username },
+      access: this.#deps.accessOf(user.id)
+    };
+  }
+  /** Membership updates: the bot's own status, member changes, join requests. */
+  async onMembership(update) {
+    const at = update.date * 1e3;
+    const chat = update.chat;
+    const by = this.#sender(update.from);
+    if (update.kind === "join-request") {
+      const user2 = this.#sender(update.from);
+      this.#deps.admin.recordMemberEvent(chat.id, {
+        kind: "join-request",
+        user: user2,
+        ...update.inviteLink !== void 0 && { detail: update.inviteLink },
+        at
+      });
+      this.#deps.notify({
+        type: "join-request",
+        chatId: chat.id,
+        ...chat.title !== void 0 && { title: chat.title },
+        user: user2,
+        ...update.bio !== void 0 && { bio: update.bio },
+        ...update.inviteLink !== void 0 && { inviteLink: update.inviteLink }
+      });
+      return;
+    }
+    const oldStatus = update.old.status;
+    const status = update.new.status;
+    if (update.kind === "bot") {
+      const rights = Object.entries(update.new).filter(([key, on]) => key.startsWith("can_") && on === true).map(([key]) => key);
+      this.#rights.delete(chat.id);
+      if (chat.id > 0) {
+        return;
+      }
+      this.#deps.admin.setMembership({
+        chatId: chat.id,
+        chatType: chat.type,
+        ...chat.title !== void 0 && { title: chat.title },
+        status,
+        rights,
+        byId: update.from.id,
+        updatedAt: at
+      });
+      this.#deps.notify({
+        type: "bot-membership",
+        chatId: chat.id,
+        ...chat.title !== void 0 && { title: chat.title },
+        chatType: chat.type,
+        status,
+        oldStatus,
+        ...status === "administrator" && { rights },
+        by
+      });
+      const joined = (oldStatus === "left" || oldStatus === "kicked") && status !== "left" && status !== "kicked";
+      if (joined && update.from.id !== this.#deps.ownerId) {
+        const name = by.name ?? (by.username !== void 0 ? `@${by.username}` : `user ${by.id}`);
+        try {
+          await this.#deps.telegram.send(
+            this.#deps.ownerId,
+            `\u2139\uFE0F ${name} (id ${by.id}) added me to "${chat.title ?? chat.id}" (${chat.type}).`
+          );
+        } catch (error) {
+          this.#deps.log(`telling the owner about a new group failed: ${error.message}`);
+        }
+      }
+      return;
+    }
+    const user = this.#sender(update.new.user);
+    this.#deps.admin.recordMemberEvent(chat.id, {
+      kind: "change",
+      user,
+      oldStatus,
+      status,
+      byId: update.from.id,
+      at
+    });
+    if (this.#deps.admin.watchesMembers(chat.id)) {
+      this.#deps.notify({
+        type: "member-change",
+        chatId: chat.id,
+        ...chat.title !== void 0 && { title: chat.title },
+        user,
+        status,
+        oldStatus,
+        ...update.from.id !== update.new.user.id && { by }
+      });
+    }
+  }
+};
+
 // src/sidecar/commands.ts
 var INFO_MAX_GROUPS = 10;
 var RECENT_FORWARD_MS = 10 * 60 * 1e3;
@@ -24065,7 +25096,7 @@ function describeScope(scope) {
 }
 
 // src/sidecar/media-service.ts
-import { lstat as lstat2, stat as stat2 } from "node:fs/promises";
+import { lstat as lstat2, stat as stat3 } from "node:fs/promises";
 import path3 from "node:path";
 async function downloadMedia(store, telegram, request) {
   if (request.messageId === 0) {
@@ -24086,7 +25117,7 @@ async function downloadMedia(store, telegram, request) {
   if (!path3.isAbsolute(request.dir)) {
     throw new Error("dir must be an absolute path");
   }
-  const info2 = await stat2(request.dir).catch(() => void 0);
+  const info2 = await stat3(request.dir).catch(() => void 0);
   if (info2 === void 0 || !info2.isDirectory()) {
     throw new Error(`${request.dir} is not a directory`);
   }
@@ -24111,7 +25142,7 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup) {
     if (!path3.isAbsolute(file.path)) {
       throw new Error(`${file.path}: paths must be absolute`);
     }
-    const info2 = await stat2(file.path).catch(() => void 0);
+    const info2 = await stat3(file.path).catch(() => void 0);
     if (info2 === void 0 || !info2.isFile()) {
       throw new Error(`${file.path} is not a readable file`);
     }
@@ -25153,6 +26184,24 @@ var SidecarServer = class {
         }
         return;
       }
+      case "admin": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.admin;
+        if (run === void 0) {
+          this.#respond(connection, id, "admin-failed", "this sidecar cannot do admin actions");
+          return;
+        }
+        try {
+          const admin = await run(request.chatId, request.action);
+          this.#write(connection, { type: "response", id, ok: true, admin });
+        } catch (error) {
+          this.#respond(connection, id, "admin-failed", error);
+        }
+        return;
+      }
       case "button-presses": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
@@ -25578,6 +26627,17 @@ var Telegram = class {
   async memberStatus(chatId, userId) {
     return (await this.#api.getChatMember(chatId, userId)).status;
   }
+  async callApi(method, params) {
+    const raw = this.#api.raw;
+    const call = raw[method];
+    if (typeof call !== "function") {
+      throw new Error(`unknown Bot API method ${method}`);
+    }
+    return call.call(this.#api.raw, params);
+  }
+  async setChatPhoto(chatId, path8) {
+    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path8));
+  }
   async setCommands(commands, scope) {
     const list = commands.map(({ command, description, ephemeral }) => ({
       command,
@@ -25589,7 +26649,7 @@ var Telegram = class {
   get polling() {
     return this.#bot?.isRunning() ?? false;
   }
-  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback) {
+  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership) {
     if (this.#bot !== void 0) {
       throw new Error("already polling");
     }
@@ -25640,6 +26700,32 @@ var Telegram = class {
     if (onCallback !== void 0) {
       bot.on("callback_query", (ctx) => onCallback(ctx.callbackQuery));
     }
+    if (onMembership !== void 0) {
+      const member = (kind, update) => {
+        const u = update;
+        return onMembership({
+          kind,
+          chat: { id: u.chat.id, type: u.chat.type, ...u.chat.title && { title: u.chat.title } },
+          from: u.from,
+          old: u.old_chat_member,
+          new: u.new_chat_member,
+          date: u.date
+        });
+      };
+      bot.on("my_chat_member", (ctx) => member("bot", ctx.myChatMember));
+      bot.on("chat_member", (ctx) => member("member", ctx.chatMember));
+      bot.on("chat_join_request", (ctx) => {
+        const r = ctx.chatJoinRequest;
+        return onMembership({
+          kind: "join-request",
+          chat: { id: r.chat.id, type: r.chat.type, ...r.chat.title && { title: r.chat.title } },
+          from: r.from,
+          ...r.bio !== void 0 && { bio: r.bio },
+          ...r.invite_link !== void 0 && { inviteLink: r.invite_link.invite_link },
+          date: r.date
+        });
+      });
+    }
     bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
     this.#bot = bot;
     bot.start({
@@ -25649,7 +26735,11 @@ var Telegram = class {
         "poll_answer",
         "message_reaction",
         "message_reaction_count",
-        "callback_query"
+        "callback_query",
+        // Membership: the bot's own status, others' (admins only, by name), join requests.
+        "my_chat_member",
+        "chat_member",
+        "chat_join_request"
       ]
     }).then(
       () => ({ kind: "stopped" }),
@@ -25756,12 +26846,12 @@ import path5 from "node:path";
 // src/shared/transcription-env.ts
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir as mkdir2, readdir, readFile as readFile3, rm as rm2, stat as stat4, writeFile } from "node:fs/promises";
+import { mkdir as mkdir2, readdir, readFile as readFile3, rm as rm2, stat as stat5, writeFile } from "node:fs/promises";
 import path4 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/sidecar/lock.ts
-import { open, readFile as readFile2, stat as stat3, unlink } from "node:fs/promises";
+import { open, readFile as readFile2, stat as stat4, unlink } from "node:fs/promises";
 import { connect } from "node:net";
 var DEFAULT_GRACE_MS = 1e4;
 var BREAK_STALE_MS = 1e4;
@@ -25787,7 +26877,7 @@ async function acquireLock(lockPath, options = {}) {
   const isServing = options.isServing ?? (async () => false);
   const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
   const holderIsLive = async () => {
-    const info2 = await stat3(lockPath).catch(() => void 0);
+    const info2 = await stat4(lockPath).catch(() => void 0);
     if (info2 === void 0) {
       return false;
     }
@@ -25854,7 +26944,7 @@ async function tryCreate(lockPath, pid) {
 async function breakStaleLock(lockPath, pid, holderIsLive) {
   const breakPath = `${lockPath}.break`;
   if (!await tryCreate(breakPath, pid)) {
-    const info2 = await stat3(breakPath).catch(() => void 0);
+    const info2 = await stat4(breakPath).catch(() => void 0);
     if (info2 !== void 0 && Date.now() - info2.mtimeMs > BREAK_STALE_MS) {
       await unlink(breakPath).catch(() => {
       });
@@ -26193,7 +27283,7 @@ var Transcriber = class {
 };
 
 // src/sidecar/transcription.ts
-import { stat as stat5 } from "node:fs/promises";
+import { stat as stat6 } from "node:fs/promises";
 var Transcription = class {
   #config;
   #log;
@@ -26267,7 +27357,7 @@ var Transcription = class {
         if (marker.status === "failed") {
           return `failed: ${marker.error ?? "unknown error"}`;
         }
-        const locked = await stat5(`${dir}.lock`).catch(() => void 0);
+        const locked = await stat6(`${dir}.lock`).catch(() => void 0);
         return locked !== void 0 ? "installing" : "failed: an install was interrupted";
       }
     }
@@ -26536,15 +27626,15 @@ async function startSidecar(deps) {
     if (known !== void 0 && Date.now() - known.at < ADMIN_STATUS_TTL_MS) {
       return known.admin;
     }
-    let admin = false;
+    let admin2 = false;
     try {
       const status = await telegram.memberStatus(chatId, identity.id);
-      admin = status === "administrator" || status === "creator";
+      admin2 = status === "administrator" || status === "creator";
     } catch (error) {
       log2(`checking the bot's status in chat ${chatId} failed: ${error.message}`);
     }
-    adminStatus.set(chatId, { admin, at: Date.now() });
-    return admin;
+    adminStatus.set(chatId, { admin: admin2, at: Date.now() });
+    return admin2;
   };
   const planEphemeral = async (chatId, target) => {
     if (chatId > 0) {
@@ -26628,7 +27718,7 @@ async function startSidecar(deps) {
     }
     let key;
     try {
-      const info2 = await stat6(photo);
+      const info2 = await stat7(photo);
       if (!info2.isFile()) {
         throw new Error("not a file");
       }
@@ -27099,12 +28189,37 @@ async function startSidecar(deps) {
     },
     async (press) => {
       try {
-        await onCallback(press);
+        if (!await admin.onPress(press)) {
+          await onCallback(press);
+        }
       } catch (error) {
         log2(`handling a button press failed: ${error.message}`);
       }
+    },
+    async (update) => {
+      try {
+        await admin.onMembership(update);
+      } catch (error) {
+        log2(`handling a membership update failed: ${error.message}`);
+      }
     }
   );
+  const admin = new AdminService({
+    telegram,
+    admin: store.admin,
+    botId: identity.id,
+    ownerId: bot.ownerId,
+    policy: bot.confirm,
+    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    topics: {
+      update: (chatId, threadId, change) => store.updateTopic(chatId, threadId, change),
+      forget: (chatId, threadId) => store.forgetTopic(chatId, threadId)
+    },
+    accessOf,
+    notify: (event) => server.notifyAttached(event),
+    log: log2,
+    ...deps.confirmTimeoutMs !== void 0 && { confirmTimeoutMs: deps.confirmTimeoutMs }
+  });
   const prune = () => {
     const removed = store.pruneBefore(Date.now() - bot.retentionMs);
     if (removed > 0) {
@@ -27174,6 +28289,7 @@ async function startSidecar(deps) {
       }
     },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
+    admin: (chatId, action) => admin.request(chatId, action, sessionBy()),
     reactions: {
       react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
       subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),
@@ -27298,6 +28414,7 @@ async function startSidecar(deps) {
       typing.stopAll();
       recording.stopAll();
       polls.stopAll();
+      admin.stopAll();
       await menus;
       await telegram.stopPolling();
       await server.close();
@@ -27310,6 +28427,204 @@ import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import path7 from "node:path";
 import { DatabaseSync } from "node:sqlite";
+
+// src/sidecar/admin-store.ts
+var ADMIN_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS bot_membership (
+    chat_id     INTEGER PRIMARY KEY,
+    chat_type   TEXT    NOT NULL,
+    title       TEXT,
+    status      TEXT    NOT NULL,      -- creator | administrator | member | restricted | left | kicked
+    rights      TEXT,                  -- JSON: the can_* rights it holds, when an administrator
+    by_id       INTEGER,               -- who changed it
+    updated_at  INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS member_events (
+    id          INTEGER PRIMARY KEY,
+    chat_id     INTEGER NOT NULL,
+    kind        TEXT    NOT NULL,      -- change | join-request
+    user_id     INTEGER NOT NULL,
+    user_name   TEXT,
+    username    TEXT,
+    old_status  TEXT,
+    status      TEXT,
+    by_id       INTEGER,
+    detail      TEXT,                  -- join requests: the invite link used
+    at          INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS member_events_by_chat ON member_events (chat_id, at);
+  CREATE TABLE IF NOT EXISTS member_watches (
+    chat_id     INTEGER PRIMARY KEY,
+    created_at  INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS admin_actions (
+    id            INTEGER PRIMARY KEY,
+    chat_id       INTEGER,
+    kind          TEXT    NOT NULL,
+    action        TEXT    NOT NULL,    -- JSON: the validated action
+    summary       TEXT    NOT NULL,
+    requested_by  TEXT    NOT NULL,    -- the session's label
+    status        TEXT    NOT NULL,    -- pending | done | cancelled | expired | failed | refused
+    detail        TEXT,
+    confirm_chat  INTEGER,             -- the owner's message asking for confirmation
+    confirm_msg   INTEGER,
+    created_at    INTEGER NOT NULL,
+    finished_at   INTEGER
+  );
+`;
+var AdminStore = class {
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  setMembership(m) {
+    this.#db.prepare(
+      `INSERT INTO bot_membership (chat_id, chat_type, title, status, rights, by_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (chat_id) DO UPDATE SET chat_type = excluded.chat_type,
+           title = coalesce(excluded.title, title), status = excluded.status,
+           rights = excluded.rights, by_id = excluded.by_id, updated_at = excluded.updated_at`
+    ).run(
+      m.chatId,
+      m.chatType,
+      m.title ?? null,
+      m.status,
+      JSON.stringify(m.rights),
+      m.byId ?? null,
+      m.updatedAt
+    );
+  }
+  membership(chatId) {
+    const row = this.#db.prepare(
+      "SELECT chat_id, chat_type, title, status, rights, by_id, updated_at FROM bot_membership WHERE chat_id = ?"
+    ).get(chatId);
+    return row === void 0 ? void 0 : toMembership(row);
+  }
+  /** Chats the bot belongs to (not left or kicked), most recently changed first. */
+  memberships() {
+    const rows = this.#db.prepare(
+      `SELECT chat_id, chat_type, title, status, rights, by_id, updated_at FROM bot_membership
+         WHERE status NOT IN ('left', 'kicked') ORDER BY updated_at DESC`
+    ).all();
+    return rows.map(toMembership);
+  }
+  recordMemberEvent(chatId, event) {
+    this.#db.prepare(
+      `INSERT INTO member_events (chat_id, kind, user_id, user_name, username, old_status, status, by_id, detail, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      chatId,
+      event.kind,
+      event.user.id,
+      event.user.name ?? null,
+      event.user.username ?? null,
+      event.oldStatus ?? null,
+      event.status ?? null,
+      event.byId ?? null,
+      event.detail ?? null,
+      event.at
+    );
+  }
+  /** The latest member events of a chat, newest first. */
+  memberEvents(chatId, limit) {
+    const rows = this.#db.prepare(
+      `SELECT kind, user_id, user_name, username, old_status, status, by_id, detail, at
+         FROM member_events WHERE chat_id = ? ORDER BY at DESC, id DESC LIMIT ?`
+    ).all(chatId, limit);
+    return rows.map((r) => ({
+      kind: r.kind === "join-request" ? "join-request" : "change",
+      user: {
+        id: r.user_id,
+        ...r.user_name !== null && { name: r.user_name },
+        ...r.username !== null && { username: r.username }
+      },
+      ...r.old_status !== null && { oldStatus: r.old_status },
+      ...r.status !== null && { status: r.status },
+      ...r.by_id !== null && { byId: r.by_id },
+      ...r.detail !== null && { detail: r.detail },
+      at: r.at
+    }));
+  }
+  watchMembers(chatId, at = Date.now()) {
+    this.#db.prepare("INSERT OR IGNORE INTO member_watches (chat_id, created_at) VALUES (?, ?)").run(chatId, at);
+  }
+  unwatchMembers(chatId) {
+    return Number(this.#db.prepare("DELETE FROM member_watches WHERE chat_id = ?").run(chatId).changes) > 0;
+  }
+  watchesMembers(chatId) {
+    return this.#db.prepare("SELECT 1 FROM member_watches WHERE chat_id = ?").get(chatId) !== void 0;
+  }
+  /** Records an admin action a session asked for; returns its id. */
+  recordAction(chatId, action, summary, requestedBy, status, at = Date.now()) {
+    const result = this.#db.prepare(
+      `INSERT INTO admin_actions (chat_id, kind, action, summary, requested_by, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(chatId ?? null, action.kind, JSON.stringify(action), summary, requestedBy, status, at);
+    return Number(result.lastInsertRowid);
+  }
+  setConfirmMessage(id, chatId, messageId) {
+    this.#db.prepare("UPDATE admin_actions SET confirm_chat = ?, confirm_msg = ? WHERE id = ?").run(chatId, messageId, id);
+  }
+  /**
+   * Finishes an action that is pending or running; false when it was already
+   * finished (a second press, a timeout racing a confirmation).
+   */
+  finishAction(id, status, detail, at = Date.now()) {
+    const result = this.#db.prepare(
+      `UPDATE admin_actions SET status = ?, detail = ?, finished_at = ?
+         WHERE id = ? AND status IN ('pending', 'running')`
+    ).run(status, detail ?? null, at, id);
+    return Number(result.changes) > 0;
+  }
+  /** Moves a pending action to running; false when it is not pending (already decided). */
+  claimPending(id) {
+    const result = this.#db.prepare("UPDATE admin_actions SET status = 'running' WHERE id = ? AND status = 'pending'").run(id);
+    return Number(result.changes) > 0;
+  }
+  action(id) {
+    const row = this.#db.prepare(
+      `SELECT id, chat_id, action, summary, requested_by, status, confirm_chat, confirm_msg, created_at
+         FROM admin_actions WHERE id = ?`
+    ).get(id);
+    if (row === void 0) {
+      return void 0;
+    }
+    return {
+      id: row.id,
+      ...row.chat_id !== null && { chatId: row.chat_id },
+      action: JSON.parse(row.action),
+      summary: row.summary,
+      requestedBy: row.requested_by,
+      status: row.status,
+      ...row.confirm_chat !== null && { confirmChat: row.confirm_chat },
+      ...row.confirm_msg !== null && { confirmMessage: row.confirm_msg },
+      createdAt: row.created_at
+    };
+  }
+  /** Actions still waiting for the owner, for expiring them after a restart. */
+  pendingActions() {
+    const ids = this.#db.prepare("SELECT id FROM admin_actions WHERE status = 'pending' ORDER BY id").all();
+    return ids.flatMap(({ id }) => {
+      const record = this.action(id);
+      return record === void 0 ? [] : [record];
+    });
+  }
+  pruneBefore(before) {
+    this.#db.prepare("DELETE FROM member_events WHERE at < ?").run(before);
+    this.#db.prepare("DELETE FROM admin_actions WHERE created_at < ? AND status != 'pending'").run(before);
+  }
+};
+function toMembership(row) {
+  return {
+    chatId: row.chat_id,
+    chatType: row.chat_type,
+    ...row.title !== null && { title: row.title },
+    status: row.status,
+    rights: row.rights === null ? [] : JSON.parse(row.rights),
+    ...row.by_id !== null && { byId: row.by_id },
+    updatedAt: row.updated_at
+  };
+}
 
 // src/sidecar/poll-store.ts
 var POLL_SCHEMA = `
@@ -27489,7 +28804,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path7.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 12;
+var SCHEMA_VERSION = 13;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
   -- arrive as one message each). Never downloaded unless a session asks.
@@ -27677,6 +28992,7 @@ var MessageStore = class _MessageStore {
   #db;
   /** Polls the bot sent and their votes. */
   polls;
+  admin;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -27684,6 +29000,7 @@ var MessageStore = class _MessageStore {
   constructor(db) {
     this.#db = db;
     this.polls = new PollStore(db);
+    this.admin = new AdminStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -27776,6 +29093,7 @@ var MessageStore = class _MessageStore {
       `);
     }
     db.exec(BUTTONS_SCHEMA);
+    db.exec(ADMIN_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -27876,6 +29194,14 @@ var MessageStore = class _MessageStore {
       values2.push(change.activity);
     }
     this.#db.prepare(`UPDATE topics SET ${sets.join(", ")} WHERE chat_id = ? AND thread_id = ?`).run(...values2, chatId, threadId);
+  }
+  /** Records a topic change the bot made itself (an admin action), as a service message would. */
+  updateTopic(chatId, threadId, change, at = Date.now()) {
+    this.#upsertTopic(chatId, threadId, at, change);
+  }
+  /** Forgets a topic the bot deleted. */
+  forgetTopic(chatId, threadId) {
+    this.#db.prepare("DELETE FROM topics WHERE chat_id = ? AND thread_id = ?").run(chatId, threadId);
   }
   /** A topic's name, when the bot has seen it named. */
   topicName(chatId, threadId) {
@@ -28550,13 +29876,33 @@ var MessageStore = class _MessageStore {
            GROUP BY m.chat_id ORDER BY last DESC LIMIT ?`
       ).all(limit + 1);
       truncated ||= rows.length > limit;
-      groups = rows.slice(0, limit).map((row) => ({
-        id: row.id,
-        type: row.type,
-        ...row.title !== null && { title: row.title },
-        messages: row.messages,
-        lastAt: row.last
-      }));
+      const memberships = new Map(this.admin.memberships().map((m) => [m.chatId, m]));
+      groups = rows.slice(0, limit).map((row) => {
+        const status = memberships.get(row.id)?.status;
+        memberships.delete(row.id);
+        return {
+          id: row.id,
+          type: row.type,
+          ...row.title !== null && { title: row.title },
+          messages: row.messages,
+          lastAt: row.last,
+          ...status !== void 0 && { botStatus: status }
+        };
+      });
+      for (const m of memberships.values()) {
+        if (groups.length >= limit) {
+          truncated = true;
+          break;
+        }
+        groups.push({
+          id: m.chatId,
+          type: m.chatType,
+          ...m.title !== void 0 && { title: m.title },
+          messages: 0,
+          lastAt: m.updatedAt,
+          botStatus: m.status
+        });
+      }
     }
     return { users, groups, truncated };
   }
@@ -28569,6 +29915,7 @@ var MessageStore = class _MessageStore {
     this.#db.prepare("DELETE FROM button_presses WHERE at < ?").run(before);
     this.#db.prepare("DELETE FROM buttons WHERE created_at < ?").run(before);
     this.polls.pruneClosedBefore(before);
+    this.admin.pruneBefore(before);
     return Number(result.changes);
   }
   /**

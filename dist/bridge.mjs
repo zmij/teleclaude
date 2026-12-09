@@ -7478,6 +7478,13 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var CONFIRM_POLICIES = ["destructive", "always", "never"];
+function parseConfirm(value, where) {
+  if (typeof value !== "string" || !CONFIRM_POLICIES.includes(value)) {
+    throw new ConfigError(`${where} must be one of ${CONFIRM_POLICIES.join(", ")}`);
+  }
+  return value;
+}
 var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
@@ -7529,9 +7536,10 @@ function parseConfig(text, source = "config") {
   const root = expectMap(raw, source);
   rejectUnknownKeys(
     root,
-    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe"],
+    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe", "confirm"],
     source
   );
+  const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
   const defaultTranscribe = root.transcribe === void 0 ? void 0 : parseTranscribe(root.transcribe, `${source}: transcribe`);
   const defaultRetentionMs = root.retention === void 0 ? DEFAULT_RETENTION_MS : parseDuration(root.retention, `${source}: retention`);
@@ -7545,7 +7553,16 @@ function parseConfig(text, source = "config") {
     const bot = expectMap(value, where);
     rejectUnknownKeys(
       bot,
-      ["api-key", "owner-id", "retention", "stale-after", "delegate", "commands", "transcribe"],
+      [
+        "api-key",
+        "owner-id",
+        "retention",
+        "stale-after",
+        "delegate",
+        "commands",
+        "transcribe",
+        "confirm"
+      ],
       where
     );
     const token = bot["api-key"];
@@ -7568,7 +7585,8 @@ function parseConfig(text, source = "config") {
       staleAfterMs: bot["stale-after"] === void 0 ? defaultStaleAfterMs : parseStaleAfter(bot["stale-after"], `${where}: stale-after`),
       ...delegate !== void 0 && { delegate },
       commands,
-      ...transcribe !== void 0 && { transcribe }
+      ...transcribe !== void 0 && { transcribe },
+      confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`)
     });
   }
   if (bots.size === 0) {
@@ -7958,7 +7976,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.polls !== void 0 && { polls: message.polls },
         ...message.contacts !== void 0 && { contacts: message.contacts },
         ...message.topics !== void 0 && { topics: message.topics },
-        ...message.presses !== void 0 && { presses: message.presses }
+        ...message.presses !== void 0 && { presses: message.presses },
+        ...message.admin !== void 0 && { admin: message.admin }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

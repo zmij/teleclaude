@@ -7368,6 +7368,308 @@ var require_dist = __commonJS({
 // src/ctl/main.ts
 import { parseArgs } from "node:util";
 
+// src/shared/admin.ts
+var TOPIC_COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047];
+var MEMBER_PERMISSIONS = [
+  "can_send_messages",
+  "can_send_audios",
+  "can_send_documents",
+  "can_send_photos",
+  "can_send_videos",
+  "can_send_video_notes",
+  "can_send_voice_notes",
+  "can_send_polls",
+  "can_send_other_messages",
+  "can_add_web_page_previews",
+  "can_change_info",
+  "can_invite_users",
+  "can_pin_messages",
+  "can_manage_topics"
+];
+var ADMIN_RIGHTS = [
+  "is_anonymous",
+  "can_manage_chat",
+  "can_delete_messages",
+  "can_manage_video_chats",
+  "can_restrict_members",
+  "can_promote_members",
+  "can_change_info",
+  "can_invite_users",
+  "can_post_stories",
+  "can_edit_stories",
+  "can_delete_stories",
+  "can_post_messages",
+  "can_edit_messages",
+  "can_pin_messages",
+  "can_manage_topics"
+];
+var ACTIONS = {
+  "topic-create": { right: "can_manage_topics", privateOk: true },
+  // Telegram lets the bot edit, close and reopen topics it created without the right.
+  "topic-edit": { privateOk: true },
+  "topic-close": {},
+  "topic-reopen": {},
+  "topic-delete": { right: "can_delete_messages", destructive: true, privateOk: true },
+  "topic-unpin-all": { right: "can_pin_messages", privateOk: true },
+  "general-edit": { right: "can_manage_topics" },
+  "general-close": { right: "can_manage_topics" },
+  "general-reopen": { right: "can_manage_topics" },
+  "general-hide": { right: "can_manage_topics" },
+  "general-unhide": { right: "can_manage_topics" },
+  "general-unpin-all": { right: "can_pin_messages" },
+  "topic-icons": { read: true, noChat: true },
+  "bot-topic-settings": { noChat: true },
+  pin: { right: "can_pin_messages" },
+  unpin: { right: "can_pin_messages" },
+  "unpin-all": { right: "can_pin_messages" },
+  // The bot may delete its own messages without the right; Telegram decides.
+  "delete-messages": { destructive: true, privateOk: true },
+  "invite-create": { right: "can_invite_users" },
+  "invite-edit": { right: "can_invite_users" },
+  "invite-revoke": { right: "can_invite_users" },
+  // Exporting makes a new primary link and revokes the old one.
+  "invite-export": { right: "can_invite_users", destructive: true },
+  "join-approve": { right: "can_invite_users" },
+  "join-decline": { right: "can_invite_users" },
+  "set-title": { right: "can_change_info" },
+  "set-description": { right: "can_change_info" },
+  "set-photo": { right: "can_change_info", destructive: true },
+  "delete-photo": { right: "can_change_info", destructive: true },
+  "set-permissions": { right: "can_restrict_members", destructive: true },
+  ban: { right: "can_restrict_members", destructive: true },
+  unban: { right: "can_restrict_members" },
+  restrict: { right: "can_restrict_members", destructive: true },
+  promote: { right: "can_promote_members", destructive: true },
+  admins: { read: true },
+  member: { read: true },
+  "member-count": { read: true },
+  "member-events": { read: true, local: true, privateOk: true },
+  "watch-members": { read: true, local: true },
+  "unwatch-members": { read: true, local: true }
+};
+var AdminActionError = class extends Error {
+  name = "AdminActionError";
+};
+function parseAdminAction(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new AdminActionError("action must be an object");
+  }
+  const r = value;
+  const kind = r.kind;
+  if (typeof kind !== "string" || !Object.hasOwn(ACTIONS, kind)) {
+    throw new AdminActionError(`unknown action kind ${JSON.stringify(kind)}`);
+  }
+  const int = (name, min = 1) => {
+    const v = r[name];
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < min) {
+      throw new AdminActionError(`${name} must be an integer of at least ${min}`);
+    }
+    return v;
+  };
+  const optInt = (name, min = 1) => r[name] === void 0 ? void 0 : int(name, min);
+  const userId = () => {
+    const v = r.userId;
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v === 0) {
+      throw new AdminActionError("userId must be a Telegram user id");
+    }
+    return v;
+  };
+  const text2 = (name, min, max) => {
+    const v = r[name];
+    if (typeof v !== "string" || v.length < min || v.length > max) {
+      throw new AdminActionError(`${name} must be a text of ${min}-${max} characters`);
+    }
+    return v;
+  };
+  const optText = (name, min, max) => r[name] === void 0 ? void 0 : text2(name, min, max);
+  const optBool = (name) => {
+    const v = r[name];
+    if (v === void 0) {
+      return void 0;
+    }
+    if (typeof v !== "boolean") {
+      throw new AdminActionError(`${name} must be true or false`);
+    }
+    return v;
+  };
+  const rights = (name, allowed) => {
+    const v = r[name];
+    if (v === null || typeof v !== "object" || Array.isArray(v)) {
+      throw new AdminActionError(`${name} must be a map of rights to true or false`);
+    }
+    const out = {};
+    for (const [key, on] of Object.entries(v)) {
+      if (!allowed.includes(key) || typeof on !== "boolean") {
+        throw new AdminActionError(
+          `${name}: ${key} is not one of ${allowed.join(", ")} (each true or false)`
+        );
+      }
+      out[key] = on;
+    }
+    return out;
+  };
+  const emoji = () => {
+    const v = r.iconEmoji;
+    if (v === void 0) {
+      return void 0;
+    }
+    if (typeof v !== "string" || !/^\d{0,32}$/.test(v)) {
+      throw new AdminActionError("iconEmoji must be a custom emoji id (digits), or empty");
+    }
+    return v;
+  };
+  const link = () => {
+    const v = text2("link", 1, 256);
+    if (!/^https:\/\/t\.me\/\S+$/.test(v)) {
+      throw new AdminActionError("link must be a https://t.me/\u2026 invite link");
+    }
+    return v;
+  };
+  const inviteOptions = () => ({
+    ...defined("name", optText("name", 0, 32)),
+    ...defined("expireDate", optInt("expireDate")),
+    ...defined("memberLimit", checkLimit(optInt("memberLimit"))),
+    ...defined("joinRequest", optBool("joinRequest"))
+  });
+  switch (kind) {
+    case "topic-create": {
+      const iconColor = optInt("iconColor");
+      if (iconColor !== void 0 && !TOPIC_COLORS.includes(iconColor)) {
+        throw new AdminActionError(`iconColor must be one of ${TOPIC_COLORS.join(", ")}`);
+      }
+      return {
+        kind: "topic-create",
+        name: text2("name", 1, 128),
+        ...defined("iconColor", iconColor),
+        ...defined("iconEmoji", emoji())
+      };
+    }
+    case "topic-edit":
+      return {
+        kind: "topic-edit",
+        threadId: int("threadId"),
+        ...defined("name", optText("name", 0, 128)),
+        ...defined("iconEmoji", emoji())
+      };
+    case "topic-close":
+    case "topic-reopen":
+    case "topic-delete":
+    case "topic-unpin-all":
+      return { kind, threadId: int("threadId") };
+    case "general-edit":
+      return { kind: "general-edit", name: text2("name", 1, 128) };
+    case "general-close":
+    case "general-reopen":
+    case "general-hide":
+    case "general-unhide":
+    case "general-unpin-all":
+    case "topic-icons":
+    case "unpin-all":
+    case "invite-export":
+    case "delete-photo":
+    case "admins":
+    case "member-count":
+    case "watch-members":
+    case "unwatch-members":
+      return { kind };
+    case "bot-topic-settings": {
+      const settings = {
+        ...defined("hasTopics", optBool("hasTopics")),
+        ...defined("usersCreateTopics", optBool("usersCreateTopics")),
+        ...defined("sidebar", optBool("sidebar"))
+      };
+      if (Object.keys(settings).length === 0) {
+        throw new AdminActionError(
+          "bot-topic-settings needs hasTopics, usersCreateTopics or sidebar"
+        );
+      }
+      return { kind: "bot-topic-settings", ...settings };
+    }
+    case "pin":
+      return {
+        kind: "pin",
+        messageId: int("messageId"),
+        ...defined("silent", optBool("silent"))
+      };
+    case "unpin":
+      return { kind: "unpin", ...defined("messageId", optInt("messageId")) };
+    case "delete-messages": {
+      const ids = r.messageIds;
+      if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || !ids.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
+        throw new AdminActionError("messageIds must be 1-100 message ids");
+      }
+      return { kind: "delete-messages", messageIds: [...new Set(ids)] };
+    }
+    case "invite-create":
+      return { kind: "invite-create", ...inviteOptions() };
+    case "invite-edit":
+      return { kind: "invite-edit", link: link(), ...inviteOptions() };
+    case "invite-revoke":
+      return { kind: "invite-revoke", link: link() };
+    case "join-approve":
+    case "join-decline":
+    case "unban":
+    case "member":
+      return { kind, userId: userId() };
+    case "set-title":
+      return { kind: "set-title", title: text2("title", 1, 128) };
+    case "set-description":
+      return { kind: "set-description", description: text2("description", 0, 255) };
+    case "set-photo": {
+      const path4 = text2("path", 1, 4096);
+      if (!path4.startsWith("/")) {
+        throw new AdminActionError("path must be an absolute path");
+      }
+      return { kind: "set-photo", path: path4 };
+    }
+    case "set-permissions":
+      return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
+    case "ban":
+      return {
+        kind: "ban",
+        userId: userId(),
+        ...defined("untilDate", optInt("untilDate")),
+        ...defined("revokeMessages", optBool("revokeMessages"))
+      };
+    case "restrict":
+      return {
+        kind: "restrict",
+        userId: userId(),
+        permissions: rights("permissions", MEMBER_PERMISSIONS),
+        ...defined("untilDate", optInt("untilDate"))
+      };
+    case "promote": {
+      const title = optText("customTitle", 0, 16);
+      if (title !== void 0 && new RegExp("\\p{Extended_Pictographic}", "u").test(title)) {
+        throw new AdminActionError("customTitle may not contain emoji");
+      }
+      return {
+        kind: "promote",
+        userId: userId(),
+        rights: rights("rights", ADMIN_RIGHTS),
+        ...defined("customTitle", title)
+      };
+    }
+    case "member-events":
+      return { kind: "member-events", ...defined("limit", checkMax(optInt("limit"), 200)) };
+  }
+}
+function checkLimit(value) {
+  if (value !== void 0 && value > 99999) {
+    throw new AdminActionError("memberLimit must be 1-99999");
+  }
+  return value;
+}
+function checkMax(value, max) {
+  if (value !== void 0 && value > max) {
+    throw new AdminActionError(`limit must be at most ${max}`);
+  }
+  return value;
+}
+function defined(key, value) {
+  return value === void 0 ? {} : { [key]: value };
+}
+
 // src/shared/buttons.ts
 var BUTTON_LIMITS = {
   /** Buttons in one row. */
@@ -7555,6 +7857,13 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var CONFIRM_POLICIES = ["destructive", "always", "never"];
+function parseConfirm(value, where) {
+  if (typeof value !== "string" || !CONFIRM_POLICIES.includes(value)) {
+    throw new ConfigError(`${where} must be one of ${CONFIRM_POLICIES.join(", ")}`);
+  }
+  return value;
+}
 var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
@@ -7606,9 +7915,10 @@ function parseConfig(text2, source = "config") {
   const root = expectMap(raw, source);
   rejectUnknownKeys(
     root,
-    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe"],
+    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe", "confirm"],
     source
   );
+  const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
   const defaultTranscribe = root.transcribe === void 0 ? void 0 : parseTranscribe(root.transcribe, `${source}: transcribe`);
   const defaultRetentionMs = root.retention === void 0 ? DEFAULT_RETENTION_MS : parseDuration(root.retention, `${source}: retention`);
@@ -7622,7 +7932,16 @@ function parseConfig(text2, source = "config") {
     const bot = expectMap(value, where);
     rejectUnknownKeys(
       bot,
-      ["api-key", "owner-id", "retention", "stale-after", "delegate", "commands", "transcribe"],
+      [
+        "api-key",
+        "owner-id",
+        "retention",
+        "stale-after",
+        "delegate",
+        "commands",
+        "transcribe",
+        "confirm"
+      ],
       where
     );
     const token = bot["api-key"];
@@ -7645,7 +7964,8 @@ function parseConfig(text2, source = "config") {
       staleAfterMs: bot["stale-after"] === void 0 ? defaultStaleAfterMs : parseStaleAfter(bot["stale-after"], `${where}: stale-after`),
       ...delegate !== void 0 && { delegate },
       commands,
-      ...transcribe !== void 0 && { transcribe }
+      ...transcribe !== void 0 && { transcribe },
+      confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`)
     });
   }
   if (bots.size === 0) {
@@ -8245,7 +8565,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.polls !== void 0 && { polls: message.polls },
         ...message.contacts !== void 0 && { contacts: message.contacts },
         ...message.topics !== void 0 && { topics: message.topics },
-        ...message.presses !== void 0 && { presses: message.presses }
+        ...message.presses !== void 0 && { presses: message.presses },
+        ...message.admin !== void 0 && { admin: message.admin }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
@@ -9197,6 +9518,23 @@ async function request(verb, sessionId) {
         ...buttonOptions()
       };
     }
+    case "admin": {
+      let action;
+      try {
+        action = JSON.parse(await readStdin());
+      } catch {
+        throw new Error(
+          'admin reads the action as JSON on stdin, such as {"kind":"pin","messageId":42}'
+        );
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "admin",
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        action: parseAdminAction(action)
+      };
+    }
     case "button-presses": {
       const messageId = integer("message", values.message);
       if (messageId === void 0) {
@@ -9212,7 +9550,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, resume, send, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`
       );
   }
 }
