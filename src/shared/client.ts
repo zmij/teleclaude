@@ -20,6 +20,7 @@ import {
   type TopicsResult,
   type TranscribeResult,
 } from "./protocol.js";
+import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsResult } from "./telemetry/query.js";
 import type { WidgetOutcome } from "./widgets.js";
 
@@ -38,6 +39,7 @@ export class SidecarError extends Error {
 export interface Reply {
   status?: StatusResult;
   health?: HealthReport;
+  metrics?: MetricData[];
   info?: InfoResult;
   history?: HistoryResult;
   count?: HistoryCount;
@@ -142,6 +144,7 @@ export class SidecarConnection {
       pending.resolve({
         ...(message.status !== undefined && { status: message.status }),
         ...(message.health !== undefined && { health: message.health }),
+        ...(message.metrics !== undefined && { metrics: message.metrics }),
         ...(message.info !== undefined && { info: message.info }),
         ...(message.history !== undefined && { history: message.history }),
         ...(message.count !== undefined && { count: message.count }),

@@ -558,20 +558,23 @@ describe("telemetry", () => {
   const bot = (extra = "", top = "") =>
     `${top}telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n${extra}`;
 
-  it("defaults to info, no personal names, 5 MiB × 3, the platform folder", () => {
+  it("defaults to info, no personal names, 5 MiB × 3, metrics every 30s, no traces", () => {
     expect(parseConfig(bot()).bots.get("a")?.telemetry).toEqual({
       logLevel: "info",
       includeNames: false,
       logMaxBytes: 5 * 1024 * 1024,
       logFiles: 3,
+      metrics: true,
+      metricsIntervalMs: 30_000,
+      traces: false,
     });
   });
 
   it("takes top-level settings and per-bot overrides key by key", () => {
     const config = parseConfig(
       bot(
-        "    telemetry:\n      log-level: debug\n",
-        "telemetry:\n  dir: ~/otel\n  include-names: true\n  log-max-size: 1MiB\n  log-files: 5\n",
+        "    telemetry:\n      log-level: debug\n      traces: true\n",
+        "telemetry:\n  dir: ~/otel\n  include-names: true\n  log-max-size: 1MiB\n  log-files: 5\n  metrics-interval: 2min\n",
       ),
     );
     expect(config.bots.get("a")?.telemetry).toEqual({
@@ -580,7 +583,14 @@ describe("telemetry", () => {
       includeNames: true,
       logMaxBytes: 1024 * 1024,
       logFiles: 5,
+      metrics: true,
+      metricsIntervalMs: 120_000,
+      traces: true,
     });
+    expect(
+      parseConfig(bot("", "telemetry:\n  metrics: false\n  metrics-interval: 45\n")).bots.get("a")
+        ?.telemetry,
+    ).toMatchObject({ metrics: false, metricsIntervalMs: 45_000 });
   });
 
   it("refuses bad values and unknown keys", () => {
@@ -589,6 +599,10 @@ describe("telemetry", () => {
       /at least 64KiB/,
     );
     expect(() => parseConfig(bot("", "telemetry:\n  dir: relative/path\n"))).toThrow(/absolute/);
-    expect(() => parseConfig(bot("", "telemetry:\n  metrics: true\n"))).toThrow(ConfigError);
+    expect(() => parseConfig(bot("", "telemetry:\n  traces: yes\n"))).toThrow(/true or false/);
+    expect(() => parseConfig(bot("", "telemetry:\n  metrics-interval: 1s\n"))).toThrow(
+      /5s to 60min/,
+    );
+    expect(() => parseConfig(bot("", "telemetry:\n  exporter: otlp\n"))).toThrow(ConfigError);
   });
 });

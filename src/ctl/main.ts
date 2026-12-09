@@ -3,6 +3,7 @@
 //
 //   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>] [--bot <name>]
 //   node ctl.mjs health [--session <id>] [--bot <name>]   (exit 0 ok, 1 degraded, 2 down)
+//   node ctl.mjs metrics [--bot <name>] [--format json|prometheus]   (a metrics snapshot)
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--notify-reactions] [--to-user <id> [--reply-to-ephemeral <id>]]
 //       [--buttons <JSON rows> [--once]] [--format plain|markdown|html]
@@ -64,6 +65,7 @@ import { parseLogsQuery, type RequestBody } from "../shared/protocol.js";
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { RestartError, restartSidecar } from "../shared/restart.js";
 import { delegateSettings, listBots, resolveTarget, widgetSettings } from "../shared/sidecar.js";
+import { renderPrometheus } from "../shared/telemetry/metrics.js";
 import { envStatus, installEnv, uninstallEnv } from "../shared/transcription-env.js";
 import { parseWidgetAction } from "../shared/widgets.js";
 import { healthExitCode } from "../sidecar/health.js";
@@ -200,6 +202,11 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     case "detach":
     case "status":
     case "health":
+      return { type: verb, sessionId };
+    case "metrics":
+      if (values.format !== undefined && !["json", "prometheus"].includes(values.format)) {
+        throw new Error("--format must be json or prometheus");
+      }
       return { type: verb, sessionId };
     case "resume":
       return { type: "resume-polling", sessionId };
@@ -492,7 +499,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, health, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, health, metrics, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`,
       );
   }
 }
@@ -574,7 +581,7 @@ async function main(): Promise<number> {
     return 0;
   }
   // health is read-only and checked from scripts: no session needed.
-  const sessionId = values.session || (verb === "health" ? "ctl" : undefined);
+  const sessionId = values.session || (verb === "health" || verb === "metrics" ? "ctl" : undefined);
   if (!sessionId) {
     throw new Error("--session is required");
   }
@@ -610,6 +617,11 @@ async function main(): Promise<number> {
   }
   try {
     const reply = await connection.request(body);
+    if (body.type === "metrics" && values.format === "prometheus") {
+      // For a human's quick look: the Prometheus text format, not a JSON line.
+      process.stdout.write(renderPrometheus(reply.metrics ?? []));
+      return 0;
+    }
     print({
       ok: true,
       bot: target.bot.name,
