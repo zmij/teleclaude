@@ -17,6 +17,7 @@ import { type CustomEmojiInfo, customEmojiIdOf, type TgReactionType } from "../s
 import { type ActivitySnapshot, ApiActivity } from "./health.js";
 import { MAX_DOWNLOAD_BYTES, type SendKind } from "./media.js";
 import type { BotIdentity, TgMessage } from "./routing.js";
+import { classifyApiError, type SidecarTelemetry } from "./telemetry.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "./tg-poll.js";
 import type { ChatAction } from "./typing.js";
 
@@ -307,6 +308,7 @@ export class Telegram implements TelegramPort {
   readonly #log: (line: string) => void;
   readonly #activity = new ApiActivity();
   readonly #fetch: typeof fetch;
+  readonly #telemetry: SidecarTelemetry | undefined;
   #bot: Bot | undefined;
 
   readonly #environment: BotEnvironment;
@@ -314,7 +316,11 @@ export class Telegram implements TelegramPort {
   constructor(
     token: Secret,
     log: (line: string) => void,
-    options: { environment?: BotEnvironment; fetch?: typeof fetch } = {},
+    options: {
+      environment?: BotEnvironment;
+      fetch?: typeof fetch;
+      telemetry?: SidecarTelemetry;
+    } = {},
   ) {
     this.#token = token;
     this.#environment = options.environment ?? "production";
@@ -322,6 +328,7 @@ export class Telegram implements TelegramPort {
     this.#api = new Api(token.reveal(), clientOptions(this.#environment, options.fetch).client);
     this.#api.config.use(this.#observe);
     this.#log = log;
+    this.#telemetry = options.telemetry;
   }
 
   get activity(): ActivitySnapshot {
@@ -339,22 +346,42 @@ export class Telegram implements TelegramPort {
     payload,
     signal,
   ) => {
+    const telemetry = this.#telemetry;
+    // Long polls are the heartbeat, not operations: no span for getUpdates.
+    const traced = telemetry?.tracer.enabled === true && method !== "getUpdates";
+    const span = traced
+      ? telemetry.tracer.start(`telegram ${method}`, {
+          kind: "client",
+          attributes: { "telegram.method": method },
+        })
+      : undefined;
+    const started = performance.now();
+    const elapsed = () => (performance.now() - started) / 1000;
     try {
       const result = await prev(method, payload, signal);
       if (result.ok) {
         if (method === "getUpdates") {
           this.#activity.pollOk();
         }
+        telemetry?.apiCall(method, "ok", elapsed());
       } else {
         this.#activity.error(method, `${result.error_code}: ${result.description}`);
+        const outcome = classifyApiError(result.error_code);
+        telemetry?.apiCall(method, outcome, elapsed(), result.parameters?.retry_after);
+        span?.setAttribute("telegram.error_code", result.error_code);
+        span?.fail(`${result.error_code}: ${result.description}`);
       }
       return result;
     } catch (error) {
       // Stopping polling aborts the pending getUpdates: not an error.
       if (!signal?.aborted) {
         this.#activity.error(method, describeError(error));
+        telemetry?.apiCall(method, "network", elapsed());
+        span?.fail(describeError(error));
       }
       throw error;
+    } finally {
+      span?.end();
     }
   };
 
@@ -746,9 +773,23 @@ export class Telegram implements TelegramPort {
       clientOptions(this.#environment, this.#fetch === fetch ? undefined : this.#fetch),
     );
     bot.api.config.use(this.#observe);
-    bot.use((_ctx, next) => {
+    bot.use((ctx, next) => {
       this.#activity.update();
-      return next();
+      const telemetry = this.#telemetry;
+      if (telemetry === undefined) {
+        return next();
+      }
+      // The update's type is its one field besides update_id (message, poll_answer, …).
+      const update = ctx.update as unknown as Record<string, unknown>;
+      const type = Object.keys(update).find((key) => key !== "update_id") ?? "unknown";
+      const date = (update[type] as { date?: unknown } | undefined)?.date;
+      telemetry.update(type, typeof date === "number" ? Date.now() / 1000 - date : undefined);
+      // Each update starts a trace; routing, delivery and the replies nest under it.
+      return telemetry.tracer.withSpan(
+        "telegram update",
+        { kind: "consumer", parent: null, attributes: { "telegram.update.type": type } },
+        () => next(),
+      );
     });
     if (onWidgetQuery !== undefined) {
       // grammY's filters don't know widget_query (Bot API 10.4): read it off the raw update.

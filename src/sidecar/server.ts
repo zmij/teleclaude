@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { chmod } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import type { AdminAction, AdminOutcome } from "../shared/admin.js";
@@ -36,9 +37,11 @@ import {
   type TranscribeResult,
 } from "../shared/protocol.js";
 import { customReaction } from "../shared/reactions.js";
+import type { MetricData } from "../shared/telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "../shared/telemetry/query.js";
 import type { WidgetAction, WidgetOutcome } from "../shared/widgets.js";
 import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
+import type { SidecarTelemetry } from "./telemetry.js";
 
 /** Which stored messages a history or history-count request asks for. */
 export interface HistoryLookup {
@@ -151,6 +154,10 @@ export interface SidecarServerOptions {
   buttonPresses?: (chatId: number, messageId: number) => ButtonPress[];
   /** Carries out an admin action; rejects with the reason when refused or failed. */
   admin?: (chatId: number | undefined, action: AdminAction) => Promise<AdminOutcome>;
+  /** Metrics and spans for requests and session events (tests may leave it out). */
+  telemetry?: SidecarTelemetry;
+  /** The metrics snapshot for `metrics` requests. */
+  metrics?: () => MetricData[];
   /** Widget actions; chatId is the chat for create (default: the owner's chat). */
   widgets?: (chatId: number, action: WidgetAction) => Promise<WidgetOutcome>;
   messenger: Messenger;
@@ -226,6 +233,8 @@ export const NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 export class SidecarServer {
   readonly #attachments = new Attachments();
   readonly #connections = new Map<ConnectionId, Socket>();
+  /** The outcome of the request being handled, for metrics (ok, or the error code). */
+  readonly #requestContext = new AsyncLocalStorage<{ outcome: string }>();
   /** How each registered session handles messages, when it delegates them. */
   readonly #delegations = new Map<string, Delegation>();
   /** The Telegram commands each registered session's project adds. */
@@ -271,6 +280,7 @@ export class SidecarServer {
   async deliverMessage(message: IncomingMessage): Promise<boolean> {
     const attached = this.#attachments.attached;
     if (attached === undefined) {
+      this.#options.telemetry?.sessionEvent("message", false);
       const messenger = this.#options.messenger;
       if (message.ephemeral !== undefined && messenger.sendEphemeral !== undefined) {
         // An ephemeral message gets its answer the same way.
@@ -299,7 +309,19 @@ export class SidecarServer {
     const attached = this.#attachments.attached;
     if (attached !== undefined) {
       this.#write(attached.connection, { type: "event", event });
+    } else {
+      this.#options.telemetry?.sessionEvent(event.type, false);
     }
+  }
+
+  /** Open IPC connections (bridges and ctl), for metrics. */
+  get connectionCount(): number {
+    return this.#connections.size;
+  }
+
+  /** Whether a session is attached, for metrics. */
+  get isAttached(): boolean {
+    return this.#attachments.attached !== undefined;
   }
 
   /** Label of the attached session, if any. */
@@ -375,7 +397,33 @@ export class SidecarServer {
   }
 
   async #handle(connection: ConnectionId, value: unknown): Promise<void> {
-    await this.#handleRequest(connection, value);
+    const telemetry = this.#options.telemetry;
+    if (telemetry === undefined) {
+      await this.#handleRequest(connection, value);
+      this.#checkCommands();
+      return;
+    }
+    // A bounded label: the request's type only once it parses, else "invalid".
+    let type = "invalid";
+    try {
+      type = parseRequest(value).type;
+    } catch {
+      // Counted as invalid; #handleRequest answers it.
+    }
+    const context = { outcome: "ok" };
+    const started = performance.now();
+    await telemetry.tracer.withSpan(
+      `ipc ${type}`,
+      { kind: "server", parent: null, attributes: { "ipc.request.type": type } },
+      (span) =>
+        this.#requestContext.run(context, async () => {
+          await this.#handleRequest(connection, value);
+          if (context.outcome !== "ok") {
+            span.fail(context.outcome);
+          }
+        }),
+    );
+    telemetry.ipcRequest(type, context.outcome, (performance.now() - started) / 1000);
     this.#checkCommands();
   }
 
@@ -463,6 +511,15 @@ export class SidecarServer {
           return;
         }
         this.#write(connection, { type: "response", id, ok: true, health: await health() });
+        return;
+      }
+      case "metrics": {
+        const metrics = this.#options.metrics;
+        if (metrics === undefined) {
+          this.#respond(connection, id, "bad-request", "this sidecar does not report metrics");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true, metrics: metrics() });
         return;
       }
       case "delegation": {
@@ -1016,12 +1073,19 @@ export class SidecarServer {
   }
 
   #respond(connection: ConnectionId, id: number, error: ErrorCode, cause: Error | string): void {
+    const context = this.#requestContext.getStore();
+    if (context !== undefined) {
+      context.outcome = error;
+    }
     const message = typeof cause === "string" ? cause : cause.message;
     const response: Response = { type: "response", id, ok: false, error, message };
     this.#write(connection, response);
   }
 
   #write(connection: ConnectionId, message: ServerMessage): void {
+    if (message.type === "event") {
+      this.#options.telemetry?.sessionEvent(message.event.type, true);
+    }
     const socket = this.#connections.get(connection);
     if (socket !== undefined && !socket.destroyed) {
       socket.write(encode(message));

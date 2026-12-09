@@ -33,6 +33,7 @@ import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { queryLogs } from "../shared/telemetry/query.js";
+import type { Span } from "../shared/telemetry/traces.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
 import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
 import { AdminService } from "./admin.js";
@@ -62,6 +63,7 @@ import {
   type ReactionUpdate,
   type TelegramPort,
 } from "./telegram.js";
+import { SidecarTelemetry } from "./telemetry.js";
 import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
@@ -245,6 +247,8 @@ export interface SidecarDeps {
   log: (line: string) => void;
   /** Structured events (OpenTelemetry log records); without it they go to `log` as text. */
   logger?: Logger;
+  /** Metrics and spans (main writes them to OTLP files; tests may leave it out). */
+  telemetry?: SidecarTelemetry;
   /** How long "typing…" is shown without an answer; defaults to five minutes. */
   typingTimeoutMs?: number;
   /** How the managed transcription environment is installed (tests fake the programs). */
@@ -279,6 +283,15 @@ export interface Sidecar {
  */
 export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const { bot, telegram, store, log } = deps;
+  // Metrics and spans; tests that don't care get an in-memory one that writes nothing.
+  const telemetry = deps.telemetry ?? new SidecarTelemetry();
+  /** Spans of admin actions waiting for the owner's confirmation, by action id. */
+  const adminSpans = new Map<number, Span>();
+  /** Records a sent message in the audit trail, and counts it. */
+  const recordSent = (sent: Parameters<MessageStore["recordSent"]>[0]): void => {
+    store.recordSent(sent);
+    telemetry.sent(sent.by === "sidecar" ? "sidecar" : "session", sent.messageIds.length);
+  };
   const events =
     deps.logger ?? new Logger({ level: "debug", sinks: [(record) => log(record.body)] });
   const now = deps.now ?? Date.now;
@@ -362,12 +375,19 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       threadId,
       media.kind === "video_note" ? "record_video_note" : "record_voice",
     );
+    const started = performance.now();
     try {
-      const text = await transcriber.transcribe(media);
+      const text = await telemetry.tracer.withSpan(
+        "transcribe",
+        { attributes: { chat_id: chatId, message_id: messageId, "media.kind": media.kind } },
+        () => transcriber.transcribe(media),
+      );
+      telemetry.transcription("ok", (performance.now() - started) / 1000);
       store.saveTranscript(chatId, messageId, { ok: true, text });
       return result(text, false);
     } catch (error) {
       if (error instanceof TranscribeError && error.ran) {
+        telemetry.transcription("failed", (performance.now() - started) / 1000);
         store.saveTranscript(chatId, messageId, { ok: false, error: error.message });
       }
       throw error;
@@ -452,7 +472,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const messageIds = await withButtons(chatId, buttons, false, (keyboard) =>
       telegram.send(chatId, text, threadId, undefined, keyboard),
     );
-    store.recordSent({ chatId, threadId, messageIds, text, by });
+    recordSent({ chatId, threadId, messageIds, text, by });
     return messageIds;
   };
 
@@ -527,7 +547,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         const ephemeralIds = await withButtons(chatId, buttons, true, (keyboard) =>
           telegram.send(chatId, text, threadId, plan.ephemeral, keyboard),
         );
-        store.recordSent({
+        recordSent({
           chatId,
           threadId,
           messageIds: ephemeralIds,
@@ -630,7 +650,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       if ("ephemeral" in plan) {
         try {
           const ephemeralIds = await sendWith(plan.ephemeral);
-          store.recordSent({
+          recordSent({
             chatId,
             threadId,
             messageIds: ephemeralIds,
@@ -648,7 +668,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     if (outcome === undefined) {
       const messageIds = await sendWith(undefined);
-      store.recordSent({ chatId, threadId, messageIds, text: styled.formatted.text, by });
+      recordSent({ chatId, threadId, messageIds, text: styled.formatted.text, by });
       outcome = { messageIds, ...(fallback !== undefined && chatId < 0 && { fallback }) };
     }
     if (formatFallback !== undefined) {
@@ -947,7 +967,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       ephemeralTo = undefined;
       sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId });
     }
-    store.recordSent({
+    recordSent({
       chatId,
       threadId,
       messageIds: [sent],
@@ -1192,6 +1212,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
     const recorded: Route = stale && decision.action === "forward" ? { action: "stale" } : decision;
     store.record(message, recorded);
+    telemetry.routed(recorded.action);
     if (
       stale &&
       (decision.action === "forward" ||
@@ -1200,6 +1221,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         decision.action === "refuse")
     ) {
       holdStale(message, decision);
+      telemetry.backlogHeld(1);
       return;
     }
     if (decision.action === "ignore" && message.chat.type !== "private") {
@@ -1397,7 +1419,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           ephemeral_message_parameters: { callback_query_id: press.id },
         })) as { ephemeral_message_id?: number } | undefined;
         if (typeof sent?.ephemeral_message_id === "number") {
-          store.recordSent({
+          recordSent({
             chatId: message.chat.id,
             threadId: threadOfPress,
             messageIds: [sent.ephemeral_message_id],
@@ -1455,6 +1477,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return;
     }
     const reason: PollingStopReason = end.kind;
+    telemetry.pollingStopped(reason);
     events.warn("polling.stopped", "polling stopped", {
       reason,
       ...(end.kind === "error" && { error: end.message }),
@@ -1508,7 +1531,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       // A poll is the session asking in the chat: recorded, and an answer there.
       sendPoll: async (args) => {
         const sent = await telegram.sendPoll(args);
-        store.recordSent({
+        recordSent({
           chatId: args.chat_id,
           threadId: args.message_thread_id,
           messageIds: [sent.messageId],
@@ -1523,7 +1546,21 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     store: store.polls,
     isAllowed,
     accessOf,
-    notify: (event) => server.notifyAttached(event),
+    notify: (event) => {
+      if (event.type === "admin-result") {
+        // An action that waited for the owner ends its span with the outcome.
+        const span = adminSpans.get(event.actionId);
+        if (span !== undefined) {
+          adminSpans.delete(event.actionId);
+          span.setAttribute("admin.outcome", event.outcome);
+          if (event.outcome !== "done") {
+            span.fail(event.outcome);
+          }
+          span.end();
+        }
+      }
+      server.notifyAttached(event);
+    },
     log,
   });
 
@@ -1607,6 +1644,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   const prune = (): void => {
     const removed = store.pruneBefore(Date.now() - bot.retentionMs);
+    telemetry.pruned(removed);
     if (removed > 0) {
       events.info("store.pruned", "deleted messages past the retention period", { count: removed });
     }
@@ -1731,7 +1769,30 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       delete: (chatId, request) => deleteOwn(chatId, request),
     },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
-    admin: (chatId, action) => admin.request(chatId, action, sessionBy()),
+    admin: async (chatId, action) => {
+      const span = telemetry.tracer.start(`admin ${action.kind}`, {
+        attributes: { "admin.kind": action.kind, ...(chatId !== undefined && { chat_id: chatId }) },
+      });
+      try {
+        const outcome = await telemetry.tracer.run(span, () =>
+          admin.request(chatId, action, sessionBy()),
+        );
+        if (outcome.status === "pending" && outcome.actionId !== undefined && span.recording) {
+          // Waiting for the owner: the span ends when the confirmation does.
+          span.setAttribute("admin.confirmation", true);
+          adminSpans.set(outcome.actionId, span);
+        } else {
+          span.end();
+        }
+        return outcome;
+      } catch (error) {
+        span.fail((error as Error).message);
+        span.end();
+        throw error;
+      }
+    },
+    telemetry,
+    metrics: () => telemetry.snapshot(),
     widgets: (chatId, action) => widgets.run(chatId, action, sessionBy()),
     reactions: {
       react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
@@ -1808,7 +1869,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
               const ephemeralIds = await withButtons(request.chatId, request, true, (keyboard) =>
                 send(plan.ephemeral, keyboard),
               );
-              store.recordSent({
+              recordSent({
                 chatId: request.chatId,
                 threadId: request.threadId,
                 messageIds: ephemeralIds,
@@ -1832,7 +1893,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         const messageIds = await withButtons(request.chatId, request, false, (keyboard) =>
           send(undefined, keyboard),
         );
-        store.recordSent({
+        recordSent({
           chatId: request.chatId,
           threadId: request.threadId,
           messageIds,
@@ -1860,6 +1921,19 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     log,
   });
 
+  telemetry.observe({
+    pollingActive: () => telegram.polling,
+    lastPollOkAt: () => telegram.activity?.lastPollOkAt,
+    lastUpdateAt: () => telegram.activity?.lastUpdateAt,
+    ipcConnections: () => server.connectionCount,
+    ipcSessions: () => server.sessions,
+    ipcAttached: () => server.isAttached,
+    transcriptionQueue: () => transcriber.queued,
+    pollsOpen: () => polls.list(true).length,
+    adminPending: () => store.admin.pendingActions().length,
+    widgets: () => store.widgets.list().length,
+    typingActive: () => typing.activeChats,
+  });
   await server.listen(deps.socketPath);
   updateMenus();
   await menus;
@@ -1876,6 +1950,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     async stop() {
       clearInterval(pruneTimer);
       loopDelay.disable();
+      for (const span of adminSpans.values()) {
+        span.fail("the sidecar stopped");
+        span.end();
+      }
+      adminSpans.clear();
       for (const backlog of backlogs.values()) {
         clearTimeout(backlog.timer);
       }

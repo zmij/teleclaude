@@ -16,6 +16,7 @@ import {
   parsePollSpec,
 } from "./polls.js";
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
+import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "./telemetry/query.js";
 import {
   parseWidgetAction,
@@ -281,6 +282,8 @@ export type Request =
   | { id: number; type: "status"; sessionId: string }
   /** The sidecar's health: named checks and the worst of them (ok, degraded, down). */
   | { id: number; type: "health"; sessionId: string }
+  /** A snapshot of the sidecar's metrics (read-only, no content). */
+  | { id: number; type: "metrics"; sessionId: string }
   /** Presses of the buttons under one of the bot's messages; attached session only. */
   | { id: number; type: "button-presses"; sessionId: string; chatId?: number; messageId: number }
   /**
@@ -903,6 +906,7 @@ export type Response =
       ok: true;
       status?: StatusResult;
       health?: HealthReport;
+      metrics?: MetricData[];
       info?: InfoResult;
       history?: HistoryResult;
       count?: HistoryCount;
@@ -951,6 +955,7 @@ export function parseRequest(value: unknown): Request {
     case "detach":
     case "status":
     case "health":
+    case "metrics":
     case "resume-polling":
     case "shutdown":
       return { id, type, sessionId };

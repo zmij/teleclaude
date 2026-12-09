@@ -9,7 +9,7 @@
 // process and exits, so it leaves the process tree of whichever session started
 // it: hosts kill a plugin's helper processes with all their descendants, and the
 // sidecar is shared by every session using the bot.
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -20,15 +20,19 @@ import { botPaths, ensureRuntimeDir } from "../shared/paths.js";
 import {
   defaultTelemetryDir,
   logFilePath,
+  metricsFilePath,
   otlpFileSink,
   RotatingFile,
   resourceAttributes,
+  tracesFilePath,
 } from "../shared/telemetry/files.js";
 import { Logger, type LogSink, parseLevel, textSink } from "../shared/telemetry/logger.js";
+import { encodeSpanLine, type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
 import { startSidecar } from "./app.js";
 import { acquireLock, socketIsServing } from "./lock.js";
 import { MessageStore, storePath } from "./store.js";
 import { describeError, Telegram } from "./telegram.js";
+import { SidecarTelemetry } from "./telemetry.js";
 
 const DEFAULT_IDLE_TIMEOUT_S = 15 * 60;
 
@@ -88,27 +92,29 @@ async function main(): Promise<number> {
   const telemetry = bot.telemetry;
   const sinks: LogSink[] = [textSink((line) => process.stderr.write(line), prefix, "warn")];
   const dir = telemetry.dir ?? defaultTelemetryDir();
-  try {
-    const file = new RotatingFile({
-      file: logFilePath(dir, bot.fileKey),
-      maxBytes: telemetry.logMaxBytes,
-      keep: telemetry.logFiles,
-    });
-    const resource = resourceAttributes({
-      "service.name": "teleclaude-sidecar",
-      "service.version": pluginVersion(),
-      "service.instance.id": `${hostname()}:${process.pid}`,
-      "teleclaude.bot": bot.name,
-      "telegram.environment": bot.environment,
-      "process.pid": process.pid,
-    });
-    sinks.push(
-      otlpFileSink(file, resource, { name: "teleclaude.sidecar", version: pluginVersion() }),
-    );
-  } catch (error) {
-    process.stderr.write(
-      `${new Date().toISOString()} ${prefix} warn: no telemetry file in ${dir}: ${(error as Error).message}\n`,
-    );
+  const resource = resourceAttributes({
+    "service.name": "teleclaude-sidecar",
+    "service.version": pluginVersion(),
+    "service.instance.id": `${hostname()}:${process.pid}`,
+    "teleclaude.bot": bot.name,
+    "telegram.environment": bot.environment,
+    "process.pid": process.pid,
+  });
+  const scope = { name: "teleclaude.sidecar", version: pluginVersion() };
+  /** A rotating OTLP file in the telemetry folder, or nothing (with a warning) when it can't be made. */
+  const otlpFile = (file: string): RotatingFile | undefined => {
+    try {
+      return new RotatingFile({ file, maxBytes: telemetry.logMaxBytes, keep: telemetry.logFiles });
+    } catch (error) {
+      process.stderr.write(
+        `${new Date().toISOString()} ${prefix} warn: no telemetry file ${file}: ${(error as Error).message}\n`,
+      );
+      return undefined;
+    }
+  };
+  const logFile = otlpFile(logFilePath(dir, bot.fileKey));
+  if (logFile !== undefined) {
+    sinks.push(otlpFileSink(logFile, resource, scope));
   }
   logger = new Logger({
     level: parseLevel(process.env.TELECLAUDE_LOG_LEVEL) ?? telemetry.logLevel,
@@ -118,6 +124,39 @@ async function main(): Promise<number> {
   }).child("sidecar");
   log = logger.line;
   logger.info("sidecar.start", "sidecar starting", { version: pluginVersion() });
+
+  // Metrics snapshots and (when enabled) spans, each to its own OTLP file.
+  const tracesFile = telemetry.traces ? otlpFile(tracesFilePath(dir, bot.fileKey)) : undefined;
+  const redactor = logger;
+  const metrics = new SidecarTelemetry({
+    tracer: new Tracer({
+      enabled: tracesFile !== undefined,
+      redact: (text) => redactor.redact(text),
+      ...(tracesFile !== undefined && {
+        sink: (span: SpanRecord) => tracesFile.append(encodeSpanLine(span, resource, scope)),
+      }),
+    }),
+  });
+  metrics.observe({
+    storeBytes: () => {
+      try {
+        return statSync(storePath(bot.fileKey)).size;
+      } catch {
+        return undefined;
+      }
+    },
+  });
+  if (telemetry.metrics) {
+    const metricsFile = otlpFile(metricsFilePath(dir, bot.fileKey));
+    if (metricsFile !== undefined) {
+      metrics.startWriting(
+        (line) => metricsFile.append(line),
+        resource,
+        scope,
+        telemetry.metricsIntervalMs,
+      );
+    }
+  }
 
   await ensureRuntimeDir();
   const paths = botPaths(bot.fileKey);
@@ -140,7 +179,9 @@ async function main(): Promise<number> {
       bot,
       telegram: new Telegram(bot.token, logger.child("telegram").line, {
         environment: bot.environment,
+        telemetry: metrics,
       }),
+      telemetry: metrics,
       store,
       socketPath: paths.socket,
       idleTimeoutMs: idleTimeoutS * 1000,
@@ -161,6 +202,7 @@ async function main(): Promise<number> {
 
     await stopped;
     await sidecar.stop();
+    metrics.close();
     store.close();
     await rm(paths.socket, { force: true });
     return 0;

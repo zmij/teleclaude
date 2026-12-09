@@ -100,6 +100,21 @@ describe("ctl command line", () => {
     expect(health.out).toMatchObject({ ok: true, running: false, health: { status: "down" } });
   });
 
+  it("asks for metrics without a session, failing plainly when no sidecar runs", () => {
+    expect(run(["metrics", "--bot=-dash_bot"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["metrics", "--bot=-dash_bot", "--format=prometheus"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["metrics", "--format=xml"]).out).toMatchObject({
+      ok: false,
+      message: "--format must be json or prometheus",
+    });
+  });
+
   it("reports a malformed chat id instead of guessing", () => {
     expect(run(["info", "--session=s", "--chat=abc"]).out).toMatchObject({
       ok: false,

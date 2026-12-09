@@ -170,12 +170,15 @@ transcribe: # optional: voice transcription (opt-in), see docs/transcription.md
   max-duration: 10m # default 10m
   timeout: 5m # default 5m
 
-telemetry: # optional: the sidecar's OpenTelemetry log files (never sent anywhere), see docs/observability.md
+telemetry: # optional: the sidecar's OpenTelemetry files (never sent anywhere), see docs/observability.md
   dir: ~/.local/state/teleclaude/otel # default (macOS: ~/Library/Logs/teleclaude/otel)
   log-level: info # debug | info | warn | error (or TELECLAUDE_LOG_LEVEL); detail, not content
   include-names: false # log people's display names (usernames and group names are always logged)
   log-max-size: 5MiB # rotate past this size
-  log-files: 3 # rotated files kept besides the current one
+  log-files: 3 # rotated files kept besides the current one (logs, metrics, traces)
+  metrics: true # write <bot>.metrics.jsonl; false turns the file off
+  metrics-interval: 30s # how often a metrics snapshot is written (5s to 60min)
+  traces: false # write spans to <bot>.traces.jsonl
 ```
 
 - **Which bot a session uses:** the `TELECLAUDE_BOT` environment variable, then the most specific

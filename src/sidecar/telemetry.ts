@@ -1,0 +1,427 @@
+/**
+ * The sidecar's OpenTelemetry metrics and spans: every instrument in one
+ * place, with small methods the Telegram adapter, the IPC server and the app
+ * call. Metrics are snapshotted every `metrics-interval` into an OTLP/JSON
+ * file; nothing is ever sent anywhere (the user harvests the files).
+ *
+ * Attributes on metrics stay bounded (method names, outcomes, update and
+ * request types); chat and user ids only ever go on spans, which describe
+ * single operations.
+ */
+import { monitorEventLoopDelay } from "node:perf_hooks";
+import {
+  type Counter,
+  encodeMetricsLine,
+  type Histogram,
+  type MetricData,
+  MetricsRegistry,
+} from "../shared/telemetry/metrics.js";
+import type { Attributes, Scope } from "../shared/telemetry/otlp.js";
+import { Tracer } from "../shared/telemetry/traces.js";
+
+/** How a Bot API call ended, for metrics. */
+export type ApiOutcome =
+  | "ok"
+  | "bad_request"
+  | "forbidden"
+  | "not_found"
+  | "conflict"
+  | "rate_limited"
+  | "server"
+  | "error"
+  | "network";
+
+export function classifyApiError(code: number | undefined): ApiOutcome {
+  switch (code) {
+    case 400:
+      return "bad_request";
+    case 401:
+    case 403:
+      return "forbidden";
+    case 404:
+      return "not_found";
+    case 409:
+      return "conflict";
+    case 429:
+      return "rate_limited";
+    default:
+      return code !== undefined && code >= 500 ? "server" : "error";
+  }
+}
+
+/** Seconds; for Telegram calls, IPC requests and similar. */
+const DURATION_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
+/** Seconds between a message being sent and the sidecar receiving it. */
+const LAG_BUCKETS = [0.5, 1, 2, 5, 15, 60, 300, 1800];
+/** Seconds a transcription takes. */
+const TRANSCRIPTION_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 300];
+
+/** Values read when a snapshot is taken (each may be missing in tests). */
+export interface Observations {
+  pollingActive?: () => boolean;
+  lastPollOkAt?: () => number | undefined;
+  lastUpdateAt?: () => number | undefined;
+  ipcConnections?: () => number;
+  ipcSessions?: () => number;
+  ipcAttached?: () => boolean;
+  transcriptionQueue?: () => number;
+  pollsOpen?: () => number;
+  adminPending?: () => number;
+  widgets?: () => number;
+  typingActive?: () => number;
+  storeBytes?: () => number | undefined;
+}
+
+export interface SidecarTelemetryOptions {
+  tracer?: Tracer;
+  now?: () => number;
+}
+
+export class SidecarTelemetry {
+  readonly registry = new MetricsRegistry();
+  readonly tracer: Tracer;
+  readonly startedAt: number;
+  readonly #now: () => number;
+  #observations: Observations = {};
+  readonly #loopDelay = monitorEventLoopDelay({ resolution: 20 });
+  #timer: NodeJS.Timeout | undefined;
+
+  readonly #apiRequests: Counter;
+  readonly #apiDuration: Histogram;
+  readonly #rateLimited: Counter;
+  readonly #retryAfter: Counter;
+  readonly #pollingStops: Counter;
+  readonly #updates: Counter;
+  readonly #updateLag: Histogram;
+  readonly #routed: Counter;
+  readonly #backlogHeld: Counter;
+  readonly #sent: Counter;
+  readonly #sessionEvents: Counter;
+  readonly #unattachedEvents: Counter;
+  readonly #ipcRequests: Counter;
+  readonly #ipcDuration: Histogram;
+  readonly #transcriptions: Counter;
+  readonly #transcriptionDuration: Histogram;
+  readonly #pruned: Counter;
+
+  constructor(options: SidecarTelemetryOptions = {}) {
+    this.#now = options.now ?? Date.now;
+    this.startedAt = this.#now();
+    this.tracer = options.tracer ?? new Tracer({ enabled: false });
+    this.#loopDelay.enable();
+    const r = this.registry;
+
+    // Telegram API.
+    this.#apiRequests = r.counter({
+      name: "teleclaude.telegram.requests",
+      description: "Bot API calls, by method and outcome",
+      unit: "{request}",
+    });
+    this.#apiDuration = r.histogram(
+      {
+        name: "teleclaude.telegram.request.duration",
+        description: "Bot API call duration (getUpdates excluded: it long-polls)",
+        unit: "s",
+      },
+      DURATION_BUCKETS,
+    );
+    this.#rateLimited = r.counter({
+      name: "teleclaude.telegram.rate_limited",
+      description: "Bot API calls refused with 429 Too Many Requests",
+      unit: "{request}",
+    });
+    this.#retryAfter = r.counter({
+      name: "teleclaude.telegram.retry_after",
+      description: "Total retry_after Telegram asked for on 429 refusals",
+      unit: "s",
+    });
+
+    // Polling and updates.
+    this.#pollingStops = r.counter({
+      name: "teleclaude.polling.stops",
+      description: "Times polling stopped, by reason",
+      unit: "{stop}",
+    });
+    this.#updates = r.counter({
+      name: "teleclaude.updates",
+      description: "Telegram updates received, by type",
+      unit: "{update}",
+    });
+    this.#updateLag = r.histogram(
+      {
+        name: "teleclaude.update.lag",
+        description: "Time from a message being sent to the sidecar receiving it",
+        unit: "s",
+      },
+      LAG_BUCKETS,
+    );
+    this.#routed = r.counter({
+      name: "teleclaude.messages.routed",
+      description: "Received messages, by what routing did with them",
+      unit: "{message}",
+    });
+    this.#backlogHeld = r.counter({
+      name: "teleclaude.backlog.held",
+      description: "Late messages kept but not delivered (offline backlog)",
+      unit: "{message}",
+    });
+
+    // Outgoing and sessions.
+    this.#sent = r.counter({
+      name: "teleclaude.messages.sent",
+      description: "Messages the bot sent, by who sent them (session or sidecar)",
+      unit: "{message}",
+    });
+    this.#sessionEvents = r.counter({
+      name: "teleclaude.session.events",
+      description: "Events pushed to sessions, by type",
+      unit: "{event}",
+    });
+    this.#unattachedEvents = r.counter({
+      name: "teleclaude.session.events.unattached",
+      description: "Events for the attached session while none was attached",
+      unit: "{event}",
+    });
+
+    // IPC.
+    this.#ipcRequests = r.counter({
+      name: "teleclaude.ipc.requests",
+      description: "IPC requests, by type and outcome (ok or the error code)",
+      unit: "{request}",
+    });
+    this.#ipcDuration = r.histogram(
+      { name: "teleclaude.ipc.request.duration", description: "IPC request duration", unit: "s" },
+      DURATION_BUCKETS,
+    );
+
+    // Transcription and the store.
+    this.#transcriptions = r.counter({
+      name: "teleclaude.transcriptions",
+      description: "Transcriptions run, by outcome",
+      unit: "{transcription}",
+    });
+    this.#transcriptionDuration = r.histogram(
+      { name: "teleclaude.transcription.duration", description: "Transcription time", unit: "s" },
+      TRANSCRIPTION_BUCKETS,
+    );
+    this.#pruned = r.counter({
+      name: "teleclaude.store.pruned",
+      description: "Messages deleted past the retention period",
+      unit: "{message}",
+    });
+
+    // Gauges, read at snapshot time.
+    const o = () => this.#observations;
+    const seconds = (ms: number | undefined) => (ms === undefined ? undefined : ms / 1000);
+    r.gauge(
+      { name: "teleclaude.build.info", description: "Always 1; the resource carries the version" },
+      () => 1,
+    );
+    r.gauge(
+      {
+        name: "teleclaude.start_time",
+        description: "When the sidecar started (Unix time)",
+        unit: "s",
+      },
+      () => this.startedAt / 1000,
+    );
+    r.gauge({ name: "teleclaude.polling.active", description: "1 while polling Telegram" }, () => {
+      const active = o().pollingActive;
+      return active === undefined ? undefined : active() ? 1 : 0;
+    });
+    r.gauge(
+      {
+        name: "teleclaude.polling.last_ok",
+        description: "When getUpdates last succeeded (Unix time)",
+        unit: "s",
+      },
+      () => seconds(o().lastPollOkAt?.()),
+    );
+    r.gauge(
+      {
+        name: "teleclaude.update.last",
+        description: "When the last update arrived (Unix time)",
+        unit: "s",
+      },
+      () => seconds(o().lastUpdateAt?.()),
+    );
+    r.gauge(
+      {
+        name: "teleclaude.ipc.connections",
+        description: "Open IPC connections",
+        unit: "{connection}",
+      },
+      () => o().ipcConnections?.(),
+    );
+    r.gauge(
+      { name: "teleclaude.ipc.sessions", description: "Registered sessions", unit: "{session}" },
+      () => o().ipcSessions?.(),
+    );
+    r.gauge(
+      { name: "teleclaude.ipc.attached", description: "1 while a session is attached" },
+      () => {
+        const attached = o().ipcAttached;
+        return attached === undefined ? undefined : attached() ? 1 : 0;
+      },
+    );
+    r.gauge(
+      {
+        name: "teleclaude.transcription.queue",
+        description: "Voice notes waiting to be transcribed",
+        unit: "{transcription}",
+      },
+      () => o().transcriptionQueue?.(),
+    );
+    r.gauge({ name: "teleclaude.polls.open", description: "Open polls", unit: "{poll}" }, () =>
+      o().pollsOpen?.(),
+    );
+    r.gauge(
+      {
+        name: "teleclaude.admin.pending",
+        description: "Admin actions waiting for the owner's confirmation",
+        unit: "{action}",
+      },
+      () => o().adminPending?.(),
+    );
+    r.gauge(
+      { name: "teleclaude.widgets", description: "Widgets in flight", unit: "{widget}" },
+      () => o().widgets?.(),
+    );
+    r.gauge(
+      {
+        name: "teleclaude.typing.active",
+        description: "Chats showing the bot typing",
+        unit: "{chat}",
+      },
+      () => o().typingActive?.(),
+    );
+    r.gauge(
+      { name: "teleclaude.store.size", description: "The store's database file", unit: "By" },
+      () => o().storeBytes?.(),
+    );
+    r.gauge(
+      { name: "teleclaude.process.memory.rss", description: "Resident memory", unit: "By" },
+      () => process.memoryUsage().rss,
+    );
+    r.gauge(
+      {
+        name: "teleclaude.event_loop.delay",
+        description: "Event-loop delay, p99 since the previous snapshot",
+        unit: "s",
+      },
+      () => {
+        const p99 = this.#loopDelay.percentile(99) / 1e9;
+        this.#loopDelay.reset();
+        return Number.isFinite(p99) && p99 > 0 ? p99 : undefined;
+      },
+    );
+  }
+
+  /** Where the gauges read from (the app sets these once its parts exist). */
+  observe(observations: Observations): void {
+    this.#observations = { ...this.#observations, ...observations };
+  }
+
+  apiCall(method: string, outcome: ApiOutcome, seconds?: number, retryAfter?: number): void {
+    this.#apiRequests.add(1, { method, outcome });
+    if (seconds !== undefined && method !== "getUpdates") {
+      this.#apiDuration.record(seconds, { method });
+    }
+    if (outcome === "rate_limited") {
+      this.#rateLimited.add(1, { method });
+      if (retryAfter !== undefined && retryAfter > 0) {
+        this.#retryAfter.add(retryAfter);
+      }
+    }
+  }
+
+  pollingStopped(reason: string): void {
+    this.#pollingStops.add(1, { reason });
+  }
+
+  update(type: string, lagSeconds?: number): void {
+    this.#updates.add(1, { type });
+    if (lagSeconds !== undefined && lagSeconds >= 0) {
+      this.#updateLag.record(lagSeconds);
+    }
+  }
+
+  routed(action: string): void {
+    this.#routed.add(1, { action });
+  }
+
+  backlogHeld(count: number): void {
+    this.#backlogHeld.add(count);
+  }
+
+  sent(by: "session" | "sidecar", count: number): void {
+    if (count > 0) {
+      this.#sent.add(count, { by });
+    }
+  }
+
+  sessionEvent(type: string, delivered: boolean): void {
+    if (delivered) {
+      this.#sessionEvents.add(1, { type });
+    } else {
+      this.#unattachedEvents.add(1, { type });
+    }
+  }
+
+  ipcRequest(type: string, outcome: string, seconds: number): void {
+    this.#ipcRequests.add(1, { type, outcome });
+    this.#ipcDuration.record(seconds, { type });
+  }
+
+  transcription(outcome: "ok" | "failed", seconds: number): void {
+    this.#transcriptions.add(1, { outcome });
+    this.#transcriptionDuration.record(seconds);
+  }
+
+  pruned(count: number): void {
+    if (count > 0) {
+      this.#pruned.add(count);
+    }
+  }
+
+  snapshot(): MetricData[] {
+    return this.registry.collect();
+  }
+
+  /** Appends a metrics snapshot to `write` every `intervalMs` (and once at stop). */
+  startWriting(
+    write: (line: string) => void,
+    resource: Attributes,
+    scope: Scope,
+    intervalMs: number,
+  ): void {
+    this.stopWriting();
+    const flush = () => {
+      try {
+        write(encodeMetricsLine(this.snapshot(), resource, scope, this.startedAt, this.#now()));
+      } catch {
+        // A full disk must not take the sidecar down; the next snapshot tries again.
+      }
+    };
+    this.#timer = setInterval(flush, intervalMs);
+    this.#timer.unref();
+    this.#flush = flush;
+  }
+
+  #flush: (() => void) | undefined;
+
+  /** Stops writing snapshots, writing a last one first. */
+  stopWriting(): void {
+    if (this.#timer !== undefined) {
+      clearInterval(this.#timer);
+      this.#timer = undefined;
+      this.#flush?.();
+    }
+    this.#flush = undefined;
+  }
+
+  close(): void {
+    this.stopWriting();
+    this.#loopDelay.disable();
+  }
+}
