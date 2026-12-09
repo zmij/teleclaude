@@ -22,6 +22,23 @@ export interface PersistedWidgetHandler {
   instructions?: string;
 }
 
+/**
+ * A session's change to one watched hashtag (tag_watch), as the sidecar takes
+ * it: the watch in config form (`retention: "3d"`), or none to stop watching.
+ */
+export interface PersistedTagOverride {
+  tag: string;
+  watch?: {
+    to?: "session" | "triage" | "agent";
+    instructions?: string;
+    model?: string;
+    from?: "allowed" | "all";
+    chats?: number[];
+    retention?: string;
+    priority?: number;
+  };
+}
+
 /** The key of the default handler among a bot's widget handlers (not a valid widget type). */
 export const DEFAULT_WIDGET_TYPE = "*";
 
@@ -29,6 +46,8 @@ export interface PersistedBot {
   delegation?: PersistedDelegation;
   /** Widget handlers chosen in this session, by widget type ({@link DEFAULT_WIDGET_TYPE}: default). */
   widgetHandlers?: Record<string, PersistedWidgetHandler>;
+  /** Changes to the bot's watched hashtags made in this session, in order. */
+  tagOverrides?: PersistedTagOverride[];
 }
 
 export interface PersistedAttachments {
@@ -59,9 +78,11 @@ export function readAttachments(value: unknown): PersistedAttachments {
     }
     const delegation = readDelegation((entry as { delegation?: unknown }).delegation);
     const handlers = readWidgetHandlers((entry as { widgetHandlers?: unknown }).widgetHandlers);
+    const tags = readTagOverrides((entry as { tagOverrides?: unknown }).tagOverrides);
     bots[bot] = {
       ...(delegation !== undefined && { delegation }),
       ...(handlers !== undefined && { widgetHandlers: handlers }),
+      ...(tags !== undefined && { tagOverrides: tags }),
     };
   }
   return { version: 1, bots };
@@ -94,6 +115,31 @@ function readWidgetHandlers(value: unknown): Record<string, PersistedWidgetHandl
     };
   }
   return Object.keys(handlers).length === 0 ? undefined : handlers;
+}
+
+const TAG = /^[\p{L}\p{N}_]{1,64}$/u;
+
+/** Stored tag changes; the sidecar validates their settings again when they are sent. */
+function readTagOverrides(value: unknown): PersistedTagOverride[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const overrides: PersistedTagOverride[] = [];
+  for (const entry of value) {
+    if (entry === null || typeof entry !== "object") {
+      continue;
+    }
+    const { tag, watch } = entry as { tag?: unknown; watch?: unknown };
+    if (typeof tag !== "string" || !TAG.test(tag)) {
+      continue;
+    }
+    overrides.push(
+      watch !== null && typeof watch === "object" && !Array.isArray(watch)
+        ? { tag, watch: watch as NonNullable<PersistedTagOverride["watch"]> }
+        : { tag },
+    );
+  }
+  return overrides.length === 0 ? undefined : overrides;
 }
 
 function readDelegation(value: unknown): PersistedDelegation | undefined {
@@ -170,6 +216,29 @@ export function withWidgetHandler(
     bots: {
       ...state.bots,
       [bot]: Object.keys(handlers).length === 0 ? rest : { ...rest, widgetHandlers: handlers },
+    },
+  };
+}
+
+/**
+ * Records (or, with an empty list, clears) the session's changes to a bot's
+ * watched hashtags. Only for a bot the session is attached to.
+ */
+export function withTagOverrides(
+  state: PersistedAttachments,
+  bot: string,
+  overrides: PersistedTagOverride[],
+): PersistedAttachments {
+  const entry = state.bots[bot];
+  if (entry === undefined) {
+    return state;
+  }
+  const { tagOverrides: _old, ...rest } = entry;
+  return {
+    version: 1,
+    bots: {
+      ...state.bots,
+      [bot]: overrides.length === 0 ? rest : { ...rest, tagOverrides: overrides },
     },
   };
 }

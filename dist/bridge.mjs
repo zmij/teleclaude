@@ -8217,9 +8217,6 @@ function parseTagWatch(tag, value, where) {
     if (typeof map.to !== "string" || !TAG_TARGETS.includes(map.to)) {
       throw new ConfigError(`${where}.to must be one of ${TAG_TARGETS.join(", ")}`);
     }
-    if (map.to !== "session") {
-      throw new ConfigError(`${where}.to: ${map.to} is not supported yet; use session`);
-    }
     watch.to = map.to;
   }
   for (const key of ["instructions", "model"]) {
@@ -8489,6 +8486,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.status !== void 0 && { status: message.status },
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
+        ...message.tags !== void 0 && { tags: message.tags },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },

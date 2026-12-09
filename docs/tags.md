@@ -25,20 +25,46 @@ telegram:
         retention: forever # not delivered; only kept, and findable by tag
 ```
 
-| Key         | Meaning                                                                                                 | Default             |
-| ----------- | ------------------------------------------------------------------------------------------------------- | ------------------- |
-| `to`        | Where tagged messages go: `session` (the attached session). Without it, tagged messages are only kept.  | none                |
-| `from`      | `all`: everyone's messages, as data unless the sender has access. `allowed`: only people with access.   | `all`               |
-| `chats`     | Only messages in these chats (numeric ids; see `contacts` or `/teleclaude info`).                       | every chat          |
-| `retention` | How long tagged messages are kept: `12h`, `30d`, `2w`, `3m` (months), `1y`, or `forever`.               | the bot's retention |
-| `priority`  | Which tag decides when a message carries several: the highest priority, then the first in config order. | `0`                 |
+| Key            | Meaning                                                                                                                    | Default             |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `to`           | Where tagged messages go: `session`, `triage` or `agent` ([targets](#targets)). Without it, tagged messages are only kept. | none                |
+| `instructions` | For `triage` and `agent`: what the helper may handle for this tag.                                                         | a generic note      |
+| `model`        | For `triage` and `agent`: the helper's model.                                                                              | `haiku`             |
+| `from`         | `all`: everyone's messages, as data unless the sender has access. `allowed`: only people with access.                      | `all`               |
+| `chats`        | Only messages in these chats (numeric ids; see `contacts` or `/teleclaude info`).                                          | every chat          |
+| `retention`    | How long tagged messages are kept: `12h`, `30d`, `2w`, `3m` (months), `1y`, or `forever`.                                  | the bot's retention |
+| `priority`     | Which tag decides when a message carries several: the highest priority, then the first in config order.                    | `0`                 |
 
 The tag is written with or without `#`, in any case: tags match exactly and case-insensitively
 (`#Bug` and `#bug` are the same tag, `#bugs` is another). An invalid entry is a configuration
 error that names the key.
 
-Targets other than `session` (`triage` and `agent`, handled by cheaper helpers) and changing the
-watched tags from a session come in a later version.
+## Targets
+
+- `session`: the attached session gets the message (see [what it receives](#what-the-session-receives)).
+- `triage`: a small model reads the message with the tag's `instructions`. A routine one gets the
+  answer it drafts, sent to the chat; anything else comes to the session with a note. Messages with
+  media, replies or forwards go straight to the session, since triage sees only the text.
+- `agent`: a background agent for this bot and tag, on the tag's model, with the same tools as the
+  [delegate agent](delegation.md). It answers what its instructions allow and passes the rest to the
+  session. Each tag has its own agent, started with the first tagged message.
+
+The helpers learn that a tagged message may not have addressed the bot, and answer in the chat
+only when their instructions say so. Their answers go out only where sessions may send (see
+below); when sending fails, the message comes to the session.
+
+A tag's target applies to unaddressed messages, and also to addressed ones when it is `triage` or
+`agent`: then the tag's helper takes the message instead of the session's delegation. An addressed
+message with a `session` tag (or a keep-only one) follows the usual routing, delegation included.
+
+## Changing the watched tags from a session
+
+The main session can change the watched tags with the `tag_watch` tool: `list` shows them, `add`
+watches a tag (or replaces its settings), `remove` stops watching one, `redirect` sends a watched
+tag to another target (with new instructions or model), and `reset` goes back to the config.
+Changes override the config, tag by tag, while the session is connected; the plugin remembers them
+across reloads and sends them again after a sidecar restart. `/teleclaude status` lists the watched
+tags in force and says when the connected session changed them.
 
 ## What counts as a hashtag
 
@@ -95,6 +121,6 @@ marks, and older ones from their text.
 ## Telemetry
 
 Each message with a watched tag adds to the `teleclaude.tags.matched` counter, labelled with the
-deciding tag and its target (`session`, or `none` when it was only kept or left out by
+deciding tag and its target (`session`, `triage`, `agent`, or `none` when it was only kept or left out by
 `from: allowed`), and logs a `tag.matched` record with the chat and message ids and the tags. Only
 watched tags appear in labels, and never message text. See [Observability](observability.md).

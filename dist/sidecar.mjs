@@ -22514,6 +22514,39 @@ function tagsColumn(tags) {
 function byPriority(watches) {
   return watches.map((watch, index) => ({ watch, index })).sort((a, b) => (b.watch.priority ?? 0) - (a.watch.priority ?? 0) || a.index - b.index).map(({ watch }) => watch);
 }
+var MAX_TAG_OVERRIDES = 50;
+function applyTagOverrides(config, overrides) {
+  const changes = new Map(overrides.map((override) => [override.tag, override]));
+  const watches = [];
+  for (const watch of config) {
+    const change = changes.get(watch.tag);
+    if (change === void 0) {
+      watches.push(watch);
+    } else if (change.watch !== void 0) {
+      watches.push(change.watch);
+    }
+  }
+  const configured = new Set(config.map((watch) => watch.tag));
+  for (const override of overrides) {
+    if (override.watch !== void 0 && !configured.has(override.tag)) {
+      watches.push(override.watch);
+    }
+  }
+  return watches;
+}
+function describeTagWatch(watch) {
+  const day = 24 * 60 * 60 * 1e3;
+  const parts = [
+    watch.to === void 0 ? `#${watch.tag} (kept only)` : `#${watch.tag} \u2192 ${watch.to}${watch.model !== void 0 ? ` (${watch.model})` : ""}`,
+    ...watch.from === "allowed" ? ["from allowed"] : [],
+    ...watch.chats !== void 0 ? [`${watch.chats.length} chat${watch.chats.length === 1 ? "" : "s"}`] : [],
+    ...watch.retention !== void 0 ? [
+      watch.retention === "forever" ? "kept for ever" : `kept ${Math.max(1, Math.round(watch.retention / day))}d`
+    ] : [],
+    ...watch.priority !== void 0 ? [`priority ${watch.priority}`] : []
+  ];
+  return parts.join(", ");
+}
 
 // src/shared/widgets.ts
 import { deflateSync } from "node:zlib";
@@ -23380,9 +23413,6 @@ function parseTagWatch(tag, value, where) {
   if (map.to !== void 0) {
     if (typeof map.to !== "string" || !TAG_TARGETS.includes(map.to)) {
       throw new ConfigError(`${where}.to must be one of ${TAG_TARGETS.join(", ")}`);
-    }
-    if (map.to !== "session") {
-      throw new ConfigError(`${where}.to: ${map.to} is not supported yet; use session`);
     }
     watch.to = map.to;
   }
@@ -25423,6 +25453,37 @@ function parseRequest(value) {
         mode,
         ...typeof model === "string" && model !== "" && { model }
       };
+    }
+    case "tags": {
+      if (record.overrides === void 0) {
+        return { id, type, sessionId };
+      }
+      if (!Array.isArray(record.overrides) || record.overrides.length > MAX_TAG_OVERRIDES) {
+        throw new ProtocolError(`overrides must be a list of at most ${MAX_TAG_OVERRIDES}`);
+      }
+      const overrides = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const entry of record.overrides) {
+        const item = entry;
+        const tag = typeof item?.tag === "string" ? normalizeTag(item.tag) : void 0;
+        if (item === null || typeof item !== "object" || tag === void 0) {
+          throw new ProtocolError("each override needs a tag (letters, digits and _)");
+        }
+        if (seen.has(tag)) {
+          throw new ProtocolError(`#${tag} is changed twice`);
+        }
+        seen.add(tag);
+        if (item.watch === void 0 || item.watch === null) {
+          overrides.push({ tag });
+          continue;
+        }
+        try {
+          overrides.push({ tag, watch: parseTagWatch(tag, item.watch, `#${tag}`) });
+        } catch (error) {
+          throw new ProtocolError(error.message);
+        }
+      }
+      return { id, type, sessionId, overrides };
     }
     case "commands": {
       if (typeof record.commands !== "object" || record.commands === null || Array.isArray(record.commands)) {
@@ -28462,6 +28523,8 @@ var SidecarServer = class {
   #requestContext = new AsyncLocalStorage2();
   /** How each registered session handles messages, when it delegates them. */
   #delegations = /* @__PURE__ */ new Map();
+  /** Each registered session's changes to the watched hashtags. */
+  #tagOverrides = /* @__PURE__ */ new Map();
   /** The Telegram commands each registered session's project adds. */
   #commands = /* @__PURE__ */ new Map();
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
@@ -28556,6 +28619,15 @@ var SidecarServer = class {
     const attached = this.#attachments.attached;
     return attached === void 0 ? void 0 : this.#delegations.get(attached.sessionId);
   }
+  /** The attached session's changes to the watched hashtags (none: the config's). */
+  get attachedTagOverrides() {
+    const attached = this.#attachments.attached;
+    return (attached === void 0 ? void 0 : this.#tagOverrides.get(attached.sessionId)) ?? [];
+  }
+  /** The watched hashtags in force: the config's, with the attached session's changes. */
+  get tagWatches() {
+    return applyTagOverrides(this.#options.tagWatches ?? [], this.attachedTagOverrides);
+  }
   /** The Telegram commands the attached session's project adds. */
   get attachedCommands() {
     const attached = this.#attachments.attached;
@@ -28608,6 +28680,7 @@ var SidecarServer = class {
       void this.#apply(this.#attachments.unregister(connection));
       if (sessionId !== void 0 && !this.#attachments.status(sessionId).registered) {
         this.#delegations.delete(sessionId);
+        this.#tagOverrides.delete(sessionId);
         this.#commands.delete(sessionId);
       }
       this.#checkCommands();
@@ -28741,6 +28814,12 @@ var SidecarServer = class {
             pid: process.pid,
             ...polling !== void 0 && { polling: polling.active },
             ...this.attachedDelegation !== void 0 && { delegation: this.attachedDelegation },
+            ...this.tagWatches.length > 0 && {
+              tags: {
+                watches: this.tagWatches.map(describeTagWatch),
+                changed: this.attachedTagOverrides.length > 0
+              }
+            },
             ...transcription !== void 0 && { transcription },
             connections: this.#connections.size,
             sessions: this.#attachments.size
@@ -28780,6 +28859,28 @@ var SidecarServer = class {
           });
         }
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "tags": {
+        if (!this.#attachments.status(sessionId).registered) {
+          this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
+        }
+        if (request.overrides !== void 0) {
+          if (request.overrides.length === 0) {
+            this.#tagOverrides.delete(sessionId);
+          } else {
+            this.#tagOverrides.set(sessionId, request.overrides);
+          }
+        }
+        const overrides = this.#tagOverrides.get(sessionId) ?? [];
+        const config = [...this.#options.tagWatches ?? []];
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          tags: { config, overrides, effective: applyTagOverrides(config, overrides) }
+        });
         return;
       }
       case "commands": {
@@ -34987,7 +35088,7 @@ async function startSidecar(deps) {
       ...extra.tag !== void 0 && { tag: extra.tag }
     };
   };
-  const tagWatches = () => bot.tags;
+  const tagWatches = () => server.tagWatches;
   const allowedIn = (chatType, userId) => {
     const access = store.access(bot.ownerId);
     return userId === bot.ownerId || (chatType === "private" ? access.dmUsers : access.groupUsers).has(userId);
@@ -35647,6 +35748,7 @@ async function startSidecar(deps) {
     },
     ownerChatId: bot.ownerId,
     quietNotices: bot.quietNotices,
+    tagWatches: bot.tags,
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
     polling: {
       get active() {

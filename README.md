@@ -104,7 +104,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
 - [Messages, access and history](docs/messages.md): who reaches Claude, groups, replies, forwarded
   messages as an unread inbox, history, topics, contacts, granting access.
 - [Hashtag watch](docs/tags.md): act on tagged messages (`#bug`) in groups, even ones that don't
-  address the bot; per-tag retention and the history tag filter.
+  address the bot, in the session or through helpers; per-tag retention, the history tag filter,
+  and `tag_watch`.
 - [Delegating routine messages](docs/delegation.md): triage and agent helpers, instructions, the
   project file.
 - [Administering groups and topics](docs/admin.md): what a session can do where the bot is an
@@ -152,7 +153,9 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       store: true # optional: the message store does not answer; default true
     tags: # optional: hashtags the bot watches, also in group messages that don't address it; see docs/tags.md
       bug: # the tag, with or without #, any case
-        to: session # optional: deliver tagged messages to the attached session; without it, only kept
+        to: session # optional: session, triage or agent (cheaper helpers); without it, only kept
+        instructions: "Thank the reporter; ask for steps." # optional: for triage and agent
+        model: haiku # optional: for triage and agent; default haiku
         from: all # optional: all (default; people without access as data) or allowed (only people with access)
         chats: [-1001234567890] # optional: only in these chats; default every chat
         retention: 3m # optional: keep tagged messages this long (h, d, w, m, y) or forever; default the bot's retention
