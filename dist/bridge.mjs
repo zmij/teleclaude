@@ -7524,6 +7524,66 @@ function parseWidgets(value, where) {
   }
 }
 var CONFIRM_POLICIES = ["destructive", "always", "never"];
+var DEFAULT_TELEMETRY = {
+  logLevel: "info",
+  includeNames: false,
+  logMaxBytes: 5 * 1024 * 1024,
+  logFiles: 3
+};
+var LOG_LEVELS = ["debug", "info", "warn", "error"];
+function parseSize(value, where) {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 64 * 1024) {
+    return value;
+  }
+  const match = typeof value === "string" ? /^\s*(\d+)\s*(KiB|MiB|GiB|K|M|G)?\s*$/i.exec(value) : null;
+  if (match !== null) {
+    const unit = (match[2] ?? "").toLowerCase().charAt(0);
+    const factor = unit === "k" ? 1024 : unit === "m" ? 1024 ** 2 : unit === "g" ? 1024 ** 3 : 1;
+    const bytes = Number(match[1]) * factor;
+    if (bytes >= 64 * 1024) {
+      return bytes;
+    }
+  }
+  throw new ConfigError(`${where} must be a size of at least 64KiB, such as 5MiB`);
+}
+function parseTelemetry(value, base, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["dir", "log-level", "include-names", "log-max-size", "log-files"], where);
+  const out = { ...base };
+  if (map.dir !== void 0) {
+    if (typeof map.dir !== "string" || map.dir.trim() === "") {
+      throw new ConfigError(`${where}.dir must be a folder path`);
+    }
+    const dir = expandHome(map.dir.trim());
+    if (!path.isAbsolute(dir)) {
+      throw new ConfigError(`${where}.dir must be absolute (or start with ~/)`);
+    }
+    out.dir = dir;
+  }
+  if (map["log-level"] !== void 0) {
+    if (typeof map["log-level"] !== "string" || !LOG_LEVELS.includes(map["log-level"])) {
+      throw new ConfigError(`${where}.log-level must be one of ${LOG_LEVELS.join(", ")}`);
+    }
+    out.logLevel = map["log-level"];
+  }
+  if (map["include-names"] !== void 0) {
+    if (typeof map["include-names"] !== "boolean") {
+      throw new ConfigError(`${where}.include-names must be true or false`);
+    }
+    out.includeNames = map["include-names"];
+  }
+  if (map["log-max-size"] !== void 0) {
+    out.logMaxBytes = parseSize(map["log-max-size"], `${where}.log-max-size`);
+  }
+  if (map["log-files"] !== void 0) {
+    const files = map["log-files"];
+    if (typeof files !== "number" || !Number.isSafeInteger(files) || files < 0 || files > 20) {
+      throw new ConfigError(`${where}.log-files must be a whole number from 0 to 20`);
+    }
+    out.logFiles = files;
+  }
+  return out;
+}
 function parseConfirm(value, where) {
   if (typeof value !== "string" || !CONFIRM_POLICIES.includes(value)) {
     throw new ConfigError(`${where} must be one of ${CONFIRM_POLICIES.join(", ")}`);
@@ -7581,9 +7641,19 @@ function parseConfig(text, source = "config") {
   const root = expectMap(raw, source);
   rejectUnknownKeys(
     root,
-    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe", "confirm"],
+    [
+      "telegram",
+      "default-bot",
+      "projects",
+      "retention",
+      "stale-after",
+      "transcribe",
+      "confirm",
+      "telemetry"
+    ],
     source
   );
+  const defaultTelemetry = root.telemetry === void 0 ? DEFAULT_TELEMETRY : parseTelemetry(root.telemetry, DEFAULT_TELEMETRY, `${source}: telemetry`);
   const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
   const defaultTranscribe = root.transcribe === void 0 ? void 0 : parseTranscribe(root.transcribe, `${source}: transcribe`);
@@ -7607,7 +7677,8 @@ function parseConfig(text, source = "config") {
         "commands",
         "transcribe",
         "confirm",
-        "widgets"
+        "widgets",
+        "telemetry"
       ],
       where
     );
@@ -7633,7 +7704,9 @@ function parseConfig(text, source = "config") {
       commands,
       ...transcribe !== void 0 && { transcribe },
       confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
-      ...bot.widgets !== void 0 && { widgets: parseWidgets(bot.widgets, `${where}.widgets`) }
+      ...bot.widgets !== void 0 && { widgets: parseWidgets(bot.widgets, `${where}.widgets`) },
+      // A bot's own telemetry keys override the top-level ones, key by key.
+      telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`)
     });
   }
   if (bots.size === 0) {
@@ -8023,6 +8096,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.poll !== void 0 && { poll: message.poll },
         ...message.polls !== void 0 && { polls: message.polls },
         ...message.contacts !== void 0 && { contacts: message.contacts },
+        ...message.logs !== void 0 && { logs: message.logs },
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.admin !== void 0 && { admin: message.admin },

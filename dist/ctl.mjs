@@ -8040,6 +8040,66 @@ function parseWidgets(value, where) {
   }
 }
 var CONFIRM_POLICIES = ["destructive", "always", "never"];
+var DEFAULT_TELEMETRY = {
+  logLevel: "info",
+  includeNames: false,
+  logMaxBytes: 5 * 1024 * 1024,
+  logFiles: 3
+};
+var LOG_LEVELS = ["debug", "info", "warn", "error"];
+function parseSize(value, where) {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 64 * 1024) {
+    return value;
+  }
+  const match = typeof value === "string" ? /^\s*(\d+)\s*(KiB|MiB|GiB|K|M|G)?\s*$/i.exec(value) : null;
+  if (match !== null) {
+    const unit = (match[2] ?? "").toLowerCase().charAt(0);
+    const factor = unit === "k" ? 1024 : unit === "m" ? 1024 ** 2 : unit === "g" ? 1024 ** 3 : 1;
+    const bytes2 = Number(match[1]) * factor;
+    if (bytes2 >= 64 * 1024) {
+      return bytes2;
+    }
+  }
+  throw new ConfigError(`${where} must be a size of at least 64KiB, such as 5MiB`);
+}
+function parseTelemetry(value, base, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["dir", "log-level", "include-names", "log-max-size", "log-files"], where);
+  const out = { ...base };
+  if (map.dir !== void 0) {
+    if (typeof map.dir !== "string" || map.dir.trim() === "") {
+      throw new ConfigError(`${where}.dir must be a folder path`);
+    }
+    const dir = expandHome(map.dir.trim());
+    if (!path.isAbsolute(dir)) {
+      throw new ConfigError(`${where}.dir must be absolute (or start with ~/)`);
+    }
+    out.dir = dir;
+  }
+  if (map["log-level"] !== void 0) {
+    if (typeof map["log-level"] !== "string" || !LOG_LEVELS.includes(map["log-level"])) {
+      throw new ConfigError(`${where}.log-level must be one of ${LOG_LEVELS.join(", ")}`);
+    }
+    out.logLevel = map["log-level"];
+  }
+  if (map["include-names"] !== void 0) {
+    if (typeof map["include-names"] !== "boolean") {
+      throw new ConfigError(`${where}.include-names must be true or false`);
+    }
+    out.includeNames = map["include-names"];
+  }
+  if (map["log-max-size"] !== void 0) {
+    out.logMaxBytes = parseSize(map["log-max-size"], `${where}.log-max-size`);
+  }
+  if (map["log-files"] !== void 0) {
+    const files = map["log-files"];
+    if (typeof files !== "number" || !Number.isSafeInteger(files) || files < 0 || files > 20) {
+      throw new ConfigError(`${where}.log-files must be a whole number from 0 to 20`);
+    }
+    out.logFiles = files;
+  }
+  return out;
+}
 function parseConfirm(value, where) {
   if (typeof value !== "string" || !CONFIRM_POLICIES.includes(value)) {
     throw new ConfigError(`${where} must be one of ${CONFIRM_POLICIES.join(", ")}`);
@@ -8097,9 +8157,19 @@ function parseConfig(text2, source = "config") {
   const root = expectMap(raw, source);
   rejectUnknownKeys(
     root,
-    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe", "confirm"],
+    [
+      "telegram",
+      "default-bot",
+      "projects",
+      "retention",
+      "stale-after",
+      "transcribe",
+      "confirm",
+      "telemetry"
+    ],
     source
   );
+  const defaultTelemetry = root.telemetry === void 0 ? DEFAULT_TELEMETRY : parseTelemetry(root.telemetry, DEFAULT_TELEMETRY, `${source}: telemetry`);
   const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
   const defaultTranscribe = root.transcribe === void 0 ? void 0 : parseTranscribe(root.transcribe, `${source}: transcribe`);
@@ -8123,7 +8193,8 @@ function parseConfig(text2, source = "config") {
         "commands",
         "transcribe",
         "confirm",
-        "widgets"
+        "widgets",
+        "telemetry"
       ],
       where
     );
@@ -8149,7 +8220,9 @@ function parseConfig(text2, source = "config") {
       commands,
       ...transcribe !== void 0 && { transcribe },
       confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
-      ...bot.widgets !== void 0 && { widgets: parseWidgets(bot.widgets, `${where}.widgets`) }
+      ...bot.widgets !== void 0 && { widgets: parseWidgets(bot.widgets, `${where}.widgets`) },
+      // A bot's own telemetry keys override the top-level ones, key by key.
+      telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`)
     });
   }
   if (bots.size === 0) {
@@ -8683,6 +8756,112 @@ function parseServerMessage(value) {
   }
   throw new ProtocolError("unknown message from sidecar");
 }
+var LOG_LEVEL_NAMES = ["debug", "info", "warn", "error"];
+function stringList(value, where) {
+  if (value === void 0) {
+    return void 0;
+  }
+  if (!Array.isArray(value) || value.length > 20 || !value.every((v) => typeof v === "string" && v.length <= 100)) {
+    throw new ProtocolError(`${where} must be a list of up to 20 short strings`);
+  }
+  return value;
+}
+function parseLogsQuery(value) {
+  if (value === void 0) {
+    return {};
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError("query must be an object");
+  }
+  const q = value;
+  const out = {};
+  for (const key of ["since", "until"]) {
+    const v = optionalInteger(q, key);
+    if (v !== void 0) {
+      out[key] = v;
+    }
+  }
+  if (q.level !== void 0) {
+    if (typeof q.level !== "string" || !LOG_LEVEL_NAMES.includes(q.level)) {
+      throw new ProtocolError(`level must be one of ${LOG_LEVEL_NAMES.join(", ")}`);
+    }
+    out.level = q.level;
+  }
+  const components = stringList(q.components, "components");
+  if (components !== void 0) {
+    out.components = components;
+  }
+  const events = stringList(q.events, "events");
+  if (events !== void 0) {
+    out.events = events;
+  }
+  const fields = stringList(q.fields, "fields");
+  if (fields !== void 0) {
+    out.fields = fields;
+  }
+  if (q.ids !== void 0) {
+    if (q.ids === null || typeof q.ids !== "object" || Array.isArray(q.ids)) {
+      throw new ProtocolError("ids must be an object");
+    }
+    const ids = q.ids;
+    const chatId = optionalInteger(ids, "chatId");
+    const userId = optionalInteger(ids, "userId");
+    out.ids = {
+      ...chatId !== void 0 && { chatId },
+      ...userId !== void 0 && { userId },
+      ...typeof ids.session === "string" && ids.session.length <= 200 && { session: ids.session },
+      ...typeof ids.requestId === "string" && ids.requestId.length <= 200 && { requestId: ids.requestId }
+    };
+  }
+  if (q.text !== void 0) {
+    if (typeof q.text !== "string" || q.text.length > 200) {
+      throw new ProtocolError("text must be a string of up to 200 characters");
+    }
+    out.text = q.text;
+  }
+  const limit = optionalInteger(q, "limit");
+  if (limit !== void 0) {
+    if (limit < 1) {
+      throw new ProtocolError("limit must be a positive integer");
+    }
+    out.limit = limit;
+  }
+  if (q.cursor !== void 0) {
+    if (typeof q.cursor !== "string" || q.cursor.length > 200) {
+      throw new ProtocolError("cursor must be a string this tool returned");
+    }
+    out.cursor = q.cursor;
+  }
+  if (q.order !== void 0) {
+    if (q.order !== "newest" && q.order !== "oldest") {
+      throw new ProtocolError("order must be newest or oldest");
+    }
+    out.order = q.order;
+  }
+  if (q.mode !== void 0) {
+    if (q.mode !== "records" && q.mode !== "summary" && q.mode !== "file") {
+      throw new ProtocolError("mode must be records, summary or file");
+    }
+    out.mode = q.mode;
+  }
+  if (q.toDir !== void 0) {
+    if (typeof q.toDir !== "string" || q.toDir.length > 4096) {
+      throw new ProtocolError("toDir must be a directory path");
+    }
+    out.toDir = q.toDir;
+  }
+  return out;
+}
+function optionalInteger(record, name) {
+  const value = record[name];
+  if (value === void 0) {
+    return void 0;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    throw new ProtocolError(`${name} must be an integer`);
+  }
+  return value;
+}
 
 // src/shared/client.ts
 var SidecarError = class extends Error {
@@ -8779,6 +8958,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.poll !== void 0 && { poll: message.poll },
         ...message.polls !== void 0 && { polls: message.polls },
         ...message.contacts !== void 0 && { contacts: message.contacts },
+        ...message.logs !== void 0 && { logs: message.logs },
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.admin !== void 0 && { admin: message.admin },
@@ -9720,6 +9900,24 @@ async function request(verb, sessionId) {
       const limit = integer("limit", values.limit);
       return { type: "contacts", sessionId, kind, limit: limit ?? 50 };
     }
+    case "logs": {
+      const text2 = (await readStdin()).trim();
+      let raw = {};
+      if (text2 !== "") {
+        try {
+          raw = JSON.parse(text2);
+        } catch {
+          throw new Error("the logs query on stdin must be JSON");
+        }
+      }
+      const now = Date.now();
+      for (const key of ["since", "until"]) {
+        if (typeof raw[key] === "string") {
+          raw[key] = parseTimePoint(raw[key], now, key);
+        }
+      }
+      return { type: "logs", sessionId, query: parseLogsQuery(raw) };
+    }
     case "topics": {
       const chatId = integer("chat", values.chat);
       return { type: "topics", sessionId, ...chatId !== void 0 && { chatId } };
@@ -9856,7 +10054,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, health, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, health, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`
       );
   }
 }
