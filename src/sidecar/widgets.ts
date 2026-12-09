@@ -381,7 +381,7 @@ export class WidgetService {
   ): Promise<WidgetOutcome> {
     if (!this.#deps.canSendTo(chatId)) {
       throw new WidgetError(
-        "widgets go only to the owner's chat and chats where an allowed user addressed the bot",
+        "widgets go only to the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
       );
     }
     const html = await readLayout(action.layoutPath);

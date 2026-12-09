@@ -20,7 +20,8 @@ confirmation in Telegram, unless you configure the bot otherwise (below).
 Only the main session has them; a delegate agent escalates such requests.
 
 Before each action the sidecar checks that the chat is one sessions may act in (your private chat,
-chats where an allowed user addressed the bot, or groups you added the bot to) and that the bot holds
+chats where an allowed user addressed the bot, groups the bot is a member of, or groups you added the
+bot to) and that the bot holds
 the admin right the action needs. A refusal names the missing right, for example
 `the bot lacks the admin right can_delete_messages in "Team"`.
 

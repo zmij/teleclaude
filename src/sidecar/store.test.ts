@@ -1211,6 +1211,29 @@ describe("MessageStore", () => {
     expect(store.canReplyTo(-100999, OWNER)).toBe(false);
   });
 
+  it("allows replies to groups the bot is a member of, whoever added it", () => {
+    const status = (value: string, updatedAt: number) =>
+      store.admin.setMembership({
+        chatId: GROUP,
+        chatType: "group",
+        status: value,
+        rights: [],
+        byId: 77, // someone without access: who added the bot doesn't matter
+        updatedAt,
+      });
+    expect(store.canReplyTo(GROUP, OWNER)).toBe(false); // never seen
+    status("member", 1000);
+    expect(store.canReplyTo(GROUP, OWNER)).toBe(true);
+    status("administrator", 2000);
+    expect(store.canReplyTo(GROUP, OWNER)).toBe(true);
+    status("left", 3000);
+    expect(store.canReplyTo(GROUP, OWNER)).toBe(false);
+    status("member", 4000);
+    status("kicked", 5000);
+    expect(store.canReplyTo(GROUP, OWNER)).toBe(false);
+    expect(store.isGroupMember(OWNER)).toBe(false);
+  });
+
   it("starts with no grants: only the owner has access", () => {
     expect(store.grants()).toEqual([]);
     expect(store.access(OWNER)).toEqual({

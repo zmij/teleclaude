@@ -167,7 +167,7 @@ export class AdminService {
       }
       if (!this.#deps.canSendTo(chatId)) {
         throw new AdminRefusal(
-          "sessions may act only in the owner's chat and chats where an allowed user addressed the bot",
+          "sessions may act only in the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
         );
       }
       return {
@@ -179,7 +179,7 @@ export class AdminService {
     const addedByOwner = membership?.byId === this.#deps.ownerId;
     if (!this.#deps.canSendTo(chatId) && !addedByOwner) {
       throw new AdminRefusal(
-        "sessions may act only in chats where an allowed user addressed the bot, or that the owner added the bot to",
+        "sessions may act only in chats where an allowed user addressed the bot, and groups the bot is in",
       );
     }
     const rights = await this.#botRights(chatId);
