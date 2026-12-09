@@ -14,6 +14,7 @@ describe("parseRequest", () => {
     { id: 2, type: "attach", sessionId: "s" },
     { id: 3, type: "detach", sessionId: "s" },
     { id: 4, type: "status", sessionId: "s" },
+    { id: 41, type: "health", sessionId: "s" },
     { id: 5, type: "send", sessionId: "s", text: "hello\nthere" },
     { id: 6, type: "send", sessionId: "s", text: "to a group", chatId: -100123 },
     { id: 7, type: "resume-polling", sessionId: "s" },

@@ -1853,6 +1853,15 @@ export class MessageStore {
     };
   }
 
+  /** Whether the database answers a trivial query (for health checks). */
+  ping(): boolean {
+    try {
+      return this.#db.prepare("SELECT 1 AS one").get() !== undefined;
+    } catch {
+      return false;
+    }
+  }
+
   close(): void {
     this.#db.close();
   }

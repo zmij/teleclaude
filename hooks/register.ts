@@ -7,6 +7,7 @@ import {
   withDelegation,
   withoutBot,
 } from "./attachments";
+import { olderBuildHint, shortAge } from "./status-format";
 
 /**
  * The teleclaude mod: the Claude Code side of the Telegram bridge.
@@ -331,6 +332,24 @@ interface CtlResult {
     pid?: number;
     polling?: boolean;
     transcription?: string;
+    /** The sidecar's build, uptime and what it last heard from Telegram. */
+    version?: string;
+    source?: string;
+    startedAt?: number;
+    lastUpdateAt?: number;
+    lastPollOkAt?: number;
+    lastError?: { at: number; where: string; message: string };
+    recentErrors?: number;
+    transcriptionQueue?: number;
+    openPolls?: number;
+    pendingConfirmations?: number;
+    connections?: number;
+    sessions?: number;
+  };
+  /** health: the worst check, and every check. */
+  health?: {
+    status: "ok" | "degraded" | "down";
+    checks: { name: string; status: "ok" | "degraded" | "down"; detail: string }[];
   };
   // restart
   stopped?: "requested" | "signalled" | "not-running";
@@ -4053,7 +4072,26 @@ async function disconnectBot($: EngineInterface, bot: string): Promise<string> {
 /** A bot's status: its sidecar, polling, the attached session, transcription. */
 async function statusOf($: EngineInterface, bot: string): Promise<string> {
   const result = await ctl($, ["status"], bot);
-  return result.ok ? describeStatus(result) : failure(result);
+  if (!result.ok) {
+    return failure(result);
+  }
+  if (!result.running) {
+    return describeStatus(result, undefined, undefined);
+  }
+  const health = await ctl($, ["health"], bot);
+  return describeStatus(result, health.health, await pluginVersion($));
+}
+
+/** This plugin's version, from its manifest (compared with the sidecar's build). */
+async function pluginVersion($: EngineInterface): Promise<string | undefined> {
+  try {
+    const manifest = JSON.parse(await $.fs.read(`${root}/.claude-plugin/plugin.json`)) as {
+      version?: unknown;
+    };
+    return typeof manifest.version === "string" ? manifest.version : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function restartBot($: EngineInterface, bot: string): Promise<string> {
@@ -4333,14 +4371,57 @@ function describeTranscription(result: CtlResult): string {
   }
 }
 
-function describeStatus(result: CtlResult): string {
+function describeStatus(
+  result: CtlResult,
+  health: CtlResult["health"],
+  pluginBuild: string | undefined,
+): string {
   if (!result.running) {
     return `Telegram bot ${result.bot}: sidecar not running.`;
   }
   const status = result.status;
+  const now = Date.now();
+  const build =
+    status?.version === undefined
+      ? ""
+      : ` teleclaude ${status.version}${status.source !== undefined ? ` (${status.source})` : ""}` +
+        (status.startedAt !== undefined ? `, up ${shortAge(now - status.startedAt)}` : "") +
+        ".";
   const lines = [
-    `Telegram bot ${result.bot}: sidecar running, polling ${status?.polling ? "on" : "stopped"}.`,
+    `Telegram bot ${result.bot}: sidecar running, polling ${status?.polling ? "on" : "stopped"}.${build}`,
   ];
+  const older = olderBuildHint(status?.version, pluginBuild);
+  if (older !== undefined) {
+    lines.push(older);
+  }
+  if (health !== undefined && health.status !== "ok") {
+    lines.push(`Health: ${health.status}.`);
+    for (const check of health.checks.filter((c) => c.status !== "ok")) {
+      lines.push(`  ${check.status === "down" ? "✗" : "!"} ${check.name}: ${check.detail}`);
+    }
+  }
+  const activity: string[] = [];
+  if (status?.lastUpdateAt !== undefined) {
+    activity.push(`last update ${shortAge(now - status.lastUpdateAt)} ago`);
+  }
+  if (status?.lastError !== undefined) {
+    activity.push(
+      `last error ${shortAge(now - status.lastError.at)} ago (${status.lastError.where}: ${status.lastError.message})`,
+    );
+  }
+  const queues = [
+    status?.transcriptionQueue ? `${status.transcriptionQueue} voice note(s) queued` : "",
+    status?.openPolls ? `${status.openPolls} open poll(s)` : "",
+    status?.pendingConfirmations
+      ? `${status.pendingConfirmations} confirmation(s) waiting for the owner`
+      : "",
+  ].filter(Boolean);
+  if (activity.length > 0) {
+    lines.push(`Telegram: ${activity.join("; ")}.`);
+  }
+  if (queues.length > 0) {
+    lines.push(`Waiting: ${queues.join(", ")}.`);
+  }
   if (status?.attached) {
     lines.push("This session is connected.");
   } else {

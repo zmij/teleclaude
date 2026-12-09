@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { BotConfig, CommandConfig } from "../shared/config.js";
 import {
   FormatError,
@@ -14,10 +15,12 @@ import {
 import type {
   ButtonsOption,
   FormattingOption,
+  HealthReport,
   OwnMessageOutcome,
   OwnMessageRef,
   SenderAccess,
   SendOutcome,
+  StatusResult,
   TranscribeRequest,
   TranscribeResult,
 } from "../shared/protocol.js";
@@ -31,8 +34,10 @@ import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/
 import { Logger } from "../shared/telemetry/logger.js";
 import { queryLogs } from "../shared/telemetry/query.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
+import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
 import { AdminService } from "./admin.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
+import { evaluateHealth } from "./health.js";
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { PollManager } from "./polls.js";
@@ -247,6 +252,10 @@ export interface SidecarDeps {
   confirmTimeoutMs?: number;
   /** Widget timing, for tests: when unanswered requests are answered, update spacing. */
   widgetTiming?: { autoAnswerMs?: number; updateIntervalMs?: number; inertAfterMs?: number };
+  /** The running build (tests give one; otherwise read from the plugin folder). */
+  build?: BuildInfo;
+  /** The clock for health and uptime (tests fake it). */
+  now?: () => number;
   /** Runs the transcriber, and the command it runs (tests fake both). */
   transcribeRun?: CommandRunner;
   transcribeCommand?: readonly string[];
@@ -267,6 +276,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const { bot, telegram, store, log } = deps;
   const events =
     deps.logger ?? new Logger({ level: "debug", sinks: [(record) => log(record.body)] });
+  const now = deps.now ?? Date.now;
+  const startedAt = now();
+  const build = deps.build ?? readBuild();
+  // Event-loop delay for health: sampled continuously, p99 since the last health check.
+  const loopDelay = monitorEventLoopDelay({ resolution: 20 });
+  loopDelay.enable();
   const identity = await telegram.identify();
   events.info("telegram.identity", "connected to Telegram", { bot_id: identity.id });
 
@@ -1048,6 +1063,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       recentForward: recent,
       describe,
       transcription: await transcription.state(),
+      build: { label: buildLabel(build), uptimeMs: now() - startedAt },
     });
     await answerIn(message, reply);
   };
@@ -1615,7 +1631,41 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     return page;
   };
 
+  /** Build, uptime, Telegram activity and queues, for status replies. */
+  const statusExtras = async (): Promise<Partial<StatusResult>> => {
+    const activity = telegram.activity;
+    return {
+      version: build.version,
+      ...(build.source !== undefined && { source: build.source }),
+      startedAt,
+      ...(activity?.lastUpdateAt !== undefined && { lastUpdateAt: activity.lastUpdateAt }),
+      ...(activity?.lastPollOkAt !== undefined && { lastPollOkAt: activity.lastPollOkAt }),
+      ...(activity?.lastError !== undefined && { lastError: activity.lastError }),
+      ...(activity !== undefined && { recentErrors: activity.recentErrors }),
+      transcriptionQueue: transcriber.queued,
+      openPolls: polls.list(true).length,
+      pendingConfirmations: store.admin.pendingActions().length,
+    };
+  };
+
+  const health = async (): Promise<HealthReport> => {
+    const p99 = loopDelay.percentile(99) / 1e6;
+    loopDelay.reset();
+    const transcriptionState = await transcription.state();
+    return evaluateHealth({
+      now: now(),
+      startedAt,
+      polling: telegram.polling,
+      activity: telegram.activity ?? { recentErrors: 0 },
+      storeOk: store.ping(),
+      ...(transcriptionState !== undefined && { transcription: transcriptionState }),
+      ...(Number.isFinite(p99) && p99 > 0 && { eventLoopDelayMs: p99 }),
+    });
+  };
+
   const server = new SidecarServer({
+    statusExtras,
+    health,
     messenger: {
       send: async (chatId, text, threadId, from, buttons) => {
         if (from === "sidecar") {
@@ -1796,6 +1846,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     transcription,
     async stop() {
       clearInterval(pruneTimer);
+      loopDelay.disable();
       for (const backlog of backlogs.values()) {
         clearTimeout(backlog.timer);
       }

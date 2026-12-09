@@ -18,6 +18,7 @@ const COPIES = [
   "hooks/hooks.json",
   "hooks/register.ts",
   "hooks/attachments.ts",
+  "hooks/status-format.ts",
   "types",
   "README.md",
   "LICENSE",

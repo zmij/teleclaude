@@ -7,6 +7,7 @@ import {
   type ContactsResult,
   type DownloadResult,
   type ErrorCode,
+  type HealthReport,
   type HistoryCount,
   type HistoryResult,
   type InfoResult,
@@ -36,6 +37,7 @@ export class SidecarError extends Error {
 
 export interface Reply {
   status?: StatusResult;
+  health?: HealthReport;
   info?: InfoResult;
   history?: HistoryResult;
   count?: HistoryCount;
@@ -139,6 +141,7 @@ export class SidecarConnection {
     if (message.ok) {
       pending.resolve({
         ...(message.status !== undefined && { status: message.status }),
+        ...(message.health !== undefined && { health: message.health }),
         ...(message.info !== undefined && { info: message.info }),
         ...(message.history !== undefined && { history: message.history }),
         ...(message.count !== undefined && { count: message.count }),

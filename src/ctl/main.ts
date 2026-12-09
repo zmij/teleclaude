@@ -2,6 +2,7 @@
 // `{"ok":true,...}` or `{"ok":false,"error":...,"message":...}`.
 //
 //   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>] [--bot <name>]
+//   node ctl.mjs health [--session <id>] [--bot <name>]   (exit 0 ok, 1 degraded, 2 down)
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--notify-reactions] [--to-user <id> [--reply-to-ephemeral <id>]]
 //       [--buttons <JSON rows> [--once]] [--format plain|markdown|html]
@@ -65,6 +66,7 @@ import { RestartError, restartSidecar } from "../shared/restart.js";
 import { delegateSettings, listBots, resolveTarget, widgetSettings } from "../shared/sidecar.js";
 import { envStatus, installEnv, uninstallEnv } from "../shared/transcription-env.js";
 import { parseWidgetAction } from "../shared/widgets.js";
+import { healthExitCode } from "../sidecar/health.js";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -197,6 +199,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       };
     case "detach":
     case "status":
+    case "health":
       return { type: verb, sessionId };
     case "resume":
       return { type: "resume-polling", sessionId };
@@ -489,7 +492,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, logs, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, health, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`,
       );
   }
 }
@@ -570,7 +573,8 @@ async function main(): Promise<number> {
     print({ ok: true, ...(await delegateSettings(values.project, values.bot, projectFile)) });
     return 0;
   }
-  const sessionId = values.session;
+  // health is read-only and checked from scripts: no session needed.
+  const sessionId = values.session || (verb === "health" ? "ctl" : undefined);
   if (!sessionId) {
     throw new Error("--session is required");
   }
@@ -584,6 +588,18 @@ async function main(): Promise<number> {
     if (verb === "status") {
       print({ ok: true, bot: target.bot.name, running: false });
       return 0;
+    }
+    if (verb === "health") {
+      print({
+        ok: true,
+        bot: target.bot.name,
+        running: false,
+        health: {
+          status: "down",
+          checks: [{ name: "sidecar", status: "down", detail: "no sidecar is running" }],
+        },
+      });
+      return healthExitCode("down");
     }
     print({
       ok: false,
@@ -601,7 +617,8 @@ async function main(): Promise<number> {
       ...reply,
       ...(body.type === "commands" && { commands: Object.keys(body.commands) }),
     });
-    return 0;
+    // health exits 0 ok, 1 degraded, 2 down, for scripts.
+    return reply.health === undefined ? 0 : healthExitCode(reply.health.status);
   } catch (error) {
     if (error instanceof SidecarError) {
       print({ ok: false, error: error.code, message: error.message });

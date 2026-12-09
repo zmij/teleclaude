@@ -1,5 +1,6 @@
 import { formatDuration } from "../shared/config.js";
 import type { BotInfo, Delegation, GroupInfo, InfoResult } from "../shared/protocol.js";
+import { ago } from "./health.js";
 import {
   BOT_COMMANDS,
   type BotCommand,
@@ -32,6 +33,8 @@ export interface CommandContext {
   describe: (chatId?: number) => Promise<InfoResult>;
   /** Voice transcription state, when known. */
   transcription?: string | undefined;
+  /** The sidecar's build and uptime, shown to the owner by /status. */
+  build?: { label: string; uptimeMs: number } | undefined;
 }
 
 /** At most this many groups are looked up for /info. */
@@ -58,19 +61,24 @@ export async function answerCommand(
     case "help":
       return helpText(message.from?.id === context.ownerId);
     case "status": {
+      // Only the owner sees which build runs and since when.
+      const running =
+        context.build !== undefined && message.from?.id === context.ownerId
+          ? `\nteleclaude ${context.build.label}, up ${ago(context.build.uptimeMs)}`
+          : "";
       const voice =
         context.transcription === undefined || context.transcription === "not-configured"
           ? ""
           : `\nVoice transcription: ${context.transcription.startsWith("failed") ? "failed" : context.transcription}`;
       if (context.attachedLabel === undefined) {
-        return `No Claude session is connected.${voice}`;
+        return `No Claude session is connected.${voice}${running}`;
       }
       const delegation = context.delegation;
       const delegated =
         delegation === undefined
           ? ""
           : ` (delegating: ${delegation.mode}${delegation.model ? `, ${delegation.model}` : ""})`;
-      return `Connected to Claude session: ${context.attachedLabel}${delegated}${voice}`;
+      return `Connected to Claude session: ${context.attachedLabel}${delegated}${voice}${running}`;
     }
     case "users":
       return listUsers(context.store);

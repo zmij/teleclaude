@@ -15,6 +15,7 @@ import {
   type DownloadResult,
   type ErrorCode,
   type FormattingOption,
+  type HealthReport,
   type HistoryMessage,
   type HistoryRange,
   type InfoResult,
@@ -29,6 +30,7 @@ import {
   type SendOutcome,
   type ServerMessage,
   type SessionEvent,
+  type StatusResult,
   type TopicsResult,
   type TranscribeRequest,
   type TranscribeResult,
@@ -124,6 +126,10 @@ export interface IncomingMessage {
 }
 
 export interface SidecarServerOptions {
+  /** More for status replies: build, uptime, Telegram activity, queues (merged in). */
+  statusExtras?: () => Promise<Partial<StatusResult>>;
+  /** Answers health requests. */
+  health?: () => Promise<HealthReport>;
   /** Presses of the buttons under one of the bot's messages. */
   buttonPresses?: (chatId: number, messageId: number) => ButtonPress[];
   /** Carries out an admin action; rejects with the reason when refused or failed. */
@@ -411,18 +417,31 @@ export class SidecarServer {
       case "status": {
         const polling = this.#options.polling;
         const transcription = await this.#options.transcription?.();
+        const extras = (await this.#options.statusExtras?.()) ?? {};
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
           status: {
+            ...extras,
             ...this.#attachments.status(sessionId),
             pid: process.pid,
             ...(polling !== undefined && { polling: polling.active }),
             ...(this.attachedDelegation !== undefined && { delegation: this.attachedDelegation }),
             ...(transcription !== undefined && { transcription }),
+            connections: this.#connections.size,
+            sessions: this.#attachments.size,
           },
         });
+        return;
+      }
+      case "health": {
+        const health = this.#options.health;
+        if (health === undefined) {
+          this.#respond(connection, id, "bad-request", "this sidecar does not report its health");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true, health: await health() });
         return;
       }
       case "delegation": {

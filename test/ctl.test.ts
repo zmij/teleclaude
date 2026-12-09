@@ -86,6 +86,12 @@ describe("ctl command line", () => {
     });
   });
 
+  it("reports health down, exit 2, when no sidecar runs, without a session", () => {
+    const health = run(["health", "--bot=-dash_bot"]);
+    expect(health.code).toBe(2);
+    expect(health.out).toMatchObject({ ok: true, running: false, health: { status: "down" } });
+  });
+
   it("reports a malformed chat id instead of guessing", () => {
     expect(run(["info", "--session=s", "--chat=abc"]).out).toMatchObject({
       ok: false,

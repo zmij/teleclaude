@@ -14,6 +14,7 @@ import type { Secret } from "../shared/config.js";
 import { splitFormatted, type TgEntity } from "../shared/format.js";
 import type { BotSettings, GroupInfo } from "../shared/protocol.js";
 import { type CustomEmojiInfo, customEmojiIdOf, type TgReactionType } from "../shared/reactions.js";
+import { type ActivitySnapshot, ApiActivity } from "./health.js";
 import { MAX_DOWNLOAD_BYTES, type SendKind } from "./media.js";
 import type { BotIdentity, TgMessage } from "./routing.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "./tg-poll.js";
@@ -291,6 +292,8 @@ export interface TelegramPort {
   /** Publishes a command list for Telegram's command menu, in a scope (default: everywhere). */
   setCommands(commands: MenuCommand[], scope?: MenuScope): Promise<void>;
   readonly polling: boolean;
+  /** What the sidecar last heard from Telegram (heartbeat, updates, API errors); fakes may omit it. */
+  readonly activity?: ActivitySnapshot | undefined;
 }
 
 /**
@@ -302,13 +305,49 @@ export class Telegram implements TelegramPort {
   readonly #token: Secret;
   readonly #api: Api;
   readonly #log: (line: string) => void;
+  readonly #activity = new ApiActivity();
   #bot: Bot | undefined;
 
   constructor(token: Secret, log: (line: string) => void) {
     this.#token = token;
     this.#api = new Api(token.reveal());
+    this.#api.config.use(this.#observe);
     this.#log = log;
   }
+
+  get activity(): ActivitySnapshot {
+    return this.#activity.snapshot();
+  }
+
+  /**
+   * Records every Bot API call's outcome: a successful getUpdates is the
+   * polling heartbeat, a failure is the last error (method and Telegram's
+   * description only; payloads are never looked at).
+   */
+  readonly #observe: Parameters<Api["config"]["use"]>[0] = async (
+    prev,
+    method,
+    payload,
+    signal,
+  ) => {
+    try {
+      const result = await prev(method, payload, signal);
+      if (result.ok) {
+        if (method === "getUpdates") {
+          this.#activity.pollOk();
+        }
+      } else {
+        this.#activity.error(method, `${result.error_code}: ${result.description}`);
+      }
+      return result;
+    } catch (error) {
+      // Stopping polling aborts the pending getUpdates: not an error.
+      if (!signal?.aborted) {
+        this.#activity.error(method, describeError(error));
+      }
+      throw error;
+    }
+  };
 
   async identify(): Promise<BotIdentity> {
     const me = await this.#api.getMe();
@@ -694,6 +733,11 @@ export class Telegram implements TelegramPort {
     }
     // A grammY Bot cannot be started twice, so each polling run gets its own.
     const bot = new Bot(this.#token.reveal());
+    bot.api.config.use(this.#observe);
+    bot.use((_ctx, next) => {
+      this.#activity.update();
+      return next();
+    });
     if (onWidgetQuery !== undefined) {
       // grammY's filters don't know widget_query (Bot API 10.4): read it off the raw update.
       bot.use((ctx, next) => {
