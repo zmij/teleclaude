@@ -3539,7 +3539,14 @@ describe("sidecar with Telegram, store and sessions", () => {
           allow_queries: true,
         },
       });
-      expect(created.widget?.widget).toMatchObject({ id: 1, messageId: 7000, subscribed: true });
+      expect(created.widget?.widget).toMatchObject({
+        id: 1,
+        messageId: 7000,
+        type: "w",
+        interactive: true,
+        stopped: false,
+        owner: "session a",
+      });
       const listed = await widget({ kind: "list" });
       expect(listed.widget?.widgets?.map((w) => w.id)).toEqual([1]);
     });
@@ -3594,7 +3601,49 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(later.widget?.queued).toBeUndefined();
     });
 
-    it("delivers requests to the subscribed session, which answers them", async () => {
+    it("sends a display-only widget with allow_queries false and answers its requests empty", async () => {
+      const events = await attachedSession("a");
+      const created = await widget({
+        kind: "create",
+        layoutPath: await layout("clock.html"),
+        interactive: false,
+        type: "wall-clock",
+      });
+      expect(telegram.apiCalls.at(-1)?.params).toMatchObject({ allow_queries: false });
+      expect(created.widget?.summary).toMatch(/display-only/);
+      expect(created.widget?.widget).toMatchObject({ type: "wall-clock", interactive: false });
+      await widget({ kind: "resend", widgetId: 1 });
+      expect(telegram.apiCalls.at(-1)?.params).toMatchObject({ allow_queries: false });
+      await telegram.widgetQuery(query(7001, OWNER, "ignored"));
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "answerWidgetQuery",
+        params: { widget_query_id: "ignored" },
+      });
+      expect(events.some((e) => e.type === "widget-query")).toBe(false);
+    });
+
+    it("pushes requests of interactive widgets to the session with their type, unasked", async () => {
+      const events = await attachedSession("a");
+      await widget({ kind: "create", layoutPath: await layout("board.html") });
+      await widget({ kind: "create", layoutPath: await layout("x.html"), type: "poll-card" });
+      await telegram.widgetQuery(query(7000, OWNER, "q-board"));
+      await telegram.widgetQuery(query(7001, OWNER, "q-card"));
+      await vi.waitFor(() =>
+        expect(
+          events
+            .filter((e) => e.type === "widget-query")
+            .map((e) => [
+              (e as { queryId: string }).queryId,
+              (e as { widgetType: string }).widgetType,
+            ]),
+        ).toEqual([
+          ["q-board", "board"],
+          ["q-card", "poll-card"],
+        ]),
+      );
+    });
+
+    it("delivers requests to the attached session, which answers them", async () => {
       const events = await attachedSession("a");
       await widget({ kind: "create", layoutPath: await layout("w.html") });
       await telegram.widgetQuery(query(7000, OWNER));
@@ -3615,7 +3664,7 @@ describe("sidecar with Telegram, store and sessions", () => {
       await expect(widget({ kind: "answer", queryId: "q1" })).rejects.toThrow(/no open request/);
     });
 
-    it("answers by itself: viewers without access, unsubscribed widgets, and nobody in time", async () => {
+    it("answers by itself: viewers without access, stopped widgets, and nobody in time", async () => {
       const events = await attachedSession("a");
       await widget({ kind: "create", layoutPath: await layout("w.html") });
       const answers = () => telegram.apiCalls.filter((c) => c.method === "answerWidgetQuery");
@@ -3623,11 +3672,11 @@ describe("sidecar with Telegram, store and sessions", () => {
       await telegram.widgetQuery(query(7000, STRANGER, "stranger"));
       expect(answers().at(-1)?.params).toEqual({ widget_query_id: "stranger" });
 
-      await widget({ kind: "unsubscribe", widgetId: 1 });
+      await widget({ kind: "stop", widgetId: 1 });
       await telegram.widgetQuery(query(7000, OWNER, "quiet"));
       expect(answers().at(-1)?.params).toEqual({ widget_query_id: "quiet" });
 
-      await widget({ kind: "subscribe", widgetId: 1 });
+      await widget({ kind: "resume", widgetId: 1 });
       await telegram.widgetQuery(query(7000, OWNER, "late"));
       await vi.waitFor(() => expect(answers().at(-1)?.params).toEqual({ widget_query_id: "late" }));
       expect(
@@ -3701,15 +3750,16 @@ describe("sidecar with Telegram, store and sessions", () => {
       );
     });
 
-    it("goes inert at once when unsubscribed, keeps updates for later, and lives again on subscribe", async () => {
+    it("goes inert at once when stopped, keeps updates for later, and lives again on resume", async () => {
       await attachedSession("a");
       await widget({ kind: "create", layoutPath: await layout("w.html"), inertData: "off" });
-      await widget({ kind: "unsubscribe", widgetId: 1 });
+      const stopped = await widget({ kind: "stop", widgetId: 1 });
+      expect(stopped.widget?.widget).toMatchObject({ stopped: true, inert: true });
       expect(telegram.apiCalls.at(-1)?.params).toMatchObject({ public_data: "off" });
       const kept = await widget({ kind: "update", widgetId: 1, publicData: "new" });
       expect(kept.widget?.summary).toMatch(/inert/);
       expect(telegram.apiCalls.at(-1)?.params).toMatchObject({ public_data: "off" });
-      const live = await widget({ kind: "subscribe", widgetId: 1 });
+      const live = await widget({ kind: "resume", widgetId: 1 });
       expect(live.widget?.widget?.inert).toBe(false);
       expect(telegram.apiCalls.at(-1)?.params).toEqual({
         chat_id: OWNER,
@@ -3728,6 +3778,56 @@ describe("sidecar with Telegram, store and sessions", () => {
         expect(b.at(-1)).toMatchObject({ type: "widget-query", queryId: "to-b" }),
       );
       await expect(widget({ kind: "list" })).rejects.toThrow(/only the attached session/);
+    });
+
+    it("reports the widgets in flight on attach: owned ones, and those it takes over", async () => {
+      const a = await attachedSession("a");
+      await widget({ kind: "create", layoutPath: await layout("board.html") });
+      await widget({
+        kind: "create",
+        layoutPath: await layout("clock.html"),
+        interactive: false,
+      });
+      await widget({ kind: "stop", widgetId: 2 });
+      // Nothing to report when the first session attached.
+      expect(a.some((e) => e.type === "widgets-report")).toBe(false);
+
+      const b = await attachedSession("b");
+      await vi.waitFor(() => expect(b.some((e) => e.type === "widgets-report")).toBe(true));
+      const report = b.find((e) => e.type === "widgets-report") as Extract<
+        SessionEvent,
+        { type: "widgets-report" }
+      >;
+      expect(report.widgets).toEqual([
+        expect.objectContaining({
+          id: 2,
+          type: "clock",
+          interactive: false,
+          state: "inert",
+          stopped: true,
+          takenOverFrom: "session a",
+        }),
+        expect.objectContaining({
+          id: 1,
+          chatId: OWNER,
+          messageId: 7000,
+          type: "board",
+          interactive: true,
+          state: "live",
+          takenOverFrom: "session a",
+        }),
+      ]);
+      expect(store.widgets.get(1)).toMatchObject({ owner: "session b", createdBy: "session a" });
+
+      // b owns them now: attaching again reports them as its own.
+      await request({ type: "detach", sessionId: "b" });
+      const again = await attachedSession("b");
+      await vi.waitFor(() => expect(again.some((e) => e.type === "widgets-report")).toBe(true));
+      const second = again.find((e) => e.type === "widgets-report") as Extract<
+        SessionEvent,
+        { type: "widgets-report" }
+      >;
+      expect(second.widgets.every((w) => w.takenOverFrom === undefined)).toBe(true);
     });
   });
 

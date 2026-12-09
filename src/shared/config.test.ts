@@ -593,8 +593,8 @@ ${bot}`);
       "    widgets:\n      handler: triage\n      instructions: Answer refresh with the time.",
     );
     expect(parsed.bots.get("b")?.widgets).toEqual({
-      handler: "triage",
-      instructions: "Answer refresh with the time.",
+      default: { handler: "triage", instructions: "Answer refresh with the time." },
+      types: {},
     });
     expect(parsed.bots.get("a")?.widgets).toBeUndefined();
     expect(() => config("", "    widgets:\n      handler: robot")).toThrow(

@@ -29,7 +29,7 @@ import {
   type TgMessage,
 } from "./routing.js";
 import type { InlineKeyboard } from "./telegram.js";
-import { WIDGETS_SCHEMA, WidgetStore } from "./widget-store.js";
+import { upgradeWidgets, WIDGETS_SCHEMA, WidgetStore } from "./widget-store.js";
 
 /**
  * Per-bot state in one SQLite database per bot identity:
@@ -49,7 +49,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -601,6 +601,7 @@ export class MessageStore {
         ALTER TABLE messages ADD COLUMN pin_source TEXT;
       `);
     }
+    upgradeWidgets(db); // 16 → 17: widget types, interactive, owners
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

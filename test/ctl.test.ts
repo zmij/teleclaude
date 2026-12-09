@@ -368,7 +368,10 @@ describe("ctl command line", () => {
       ok: false,
       message: expect.stringMatching(/absolute path/),
     });
-    expect(run(["widget-settings"]).out).toMatchObject({ ok: true, widgets: { handler: "off" } });
+    expect(run(["widget-settings"]).out).toMatchObject({
+      ok: true,
+      widgets: { default: { handler: "session" }, types: {} },
+    });
   });
 
   it("checks formatting, edit and delete-own arguments before reaching the sidecar", () => {

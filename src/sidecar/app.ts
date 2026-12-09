@@ -2056,7 +2056,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         };
       },
     },
-    onAttachedChange: (label) => widgets.setDriver(label !== undefined),
+    onAttachedChange: (label) =>
+      widgets.setDriver(label === undefined ? undefined : `session ${label}`),
     onCommandsChange: (project) => {
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
       updateMenus();

@@ -43,8 +43,16 @@ export type WidgetAction =
       publicData?: string;
       chatData?: string;
       caption?: string;
-      /** Deliver its requests to the session (default true). */
-      subscribe?: boolean;
+      /**
+       * The widget's type, which picks who handles its requests (per-type
+       * handlers); defaults to the layout file's name without extension.
+       */
+      type?: string;
+      /**
+       * Whether it sends requests (default true). A display-only widget is sent
+       * with allow_queries false, which Telegram doesn't let change later.
+       */
+      interactive?: boolean;
       /**
        * What the widget shows when nobody drives it (written once as its
        * public_data); opaque, at most 1024 bytes. Without it, the last state stays.
@@ -52,7 +60,11 @@ export type WidgetAction =
       inertData?: string;
     }
   | { kind: "update"; widgetId: number; publicData?: string; chatData?: string }
-  | { kind: "subscribe" | "unsubscribe"; widgetId: number }
+  /**
+   * stop: nobody drives it any more (inert data shown, requests answered
+   * empty) even while a session is attached; resume undoes it.
+   */
+  | { kind: "stop" | "resume"; widgetId: number }
   | { kind: "answer"; queryId: string; data?: string }
   | { kind: "list" }
   | { kind: "remove" | "resend"; widgetId: number };
@@ -70,17 +82,23 @@ export interface WidgetInfo {
   caption?: string;
   /** The layout file it was created from. */
   layoutPath: string;
-  /** Whether its requests are delivered to the session. */
-  subscribed: boolean;
+  /** Its declared type (picks the handler of its requests). */
+  type: string;
+  /** Whether it sends requests (false: display-only, sent with allow_queries false). */
+  interactive: boolean;
+  /** The session stopped it: it stays inert until resumed. */
+  stopped: boolean;
   /**
-   * Nobody drives it (no session attached, or unsubscribed): its inert data
-   * is shown and its requests are answered empty.
+   * Nobody drives it (no session attached, or stopped): its inert data is
+   * shown and its requests are answered empty.
    */
   inert: boolean;
   /** When its current message was sent (Telegram deletes messages only within 48 hours). */
   sentAt: number;
-  /** The session that created it (requests go to the attached session). */
+  /** The session that created it. */
   createdBy: string;
+  /** The session that owns it now: its creator, or the last session that took it over. */
+  owner: string;
   createdAt: number;
   updatedAt: number;
   lastQueryAt?: number;
@@ -101,6 +119,8 @@ export interface WidgetOutcome {
 export interface WidgetQueryEvent {
   type: "widget-query";
   widgetId: number;
+  /** The widget's declared type: the plugin routes the request to that type's handler. */
+  widgetType: string;
   chatId: number;
   messageId: number;
   /** Answer with this id, within `deadline`. */
@@ -113,17 +133,96 @@ export interface WidgetQueryEvent {
   deadline: number;
 }
 
-/** Who handles widget requests: the session itself, a small model, or a helper agent. */
-export type WidgetHandlerMode = "off" | "triage" | "agent";
+/** A widget the attaching session owns or takes over, as the attach report lists it. */
+export interface WidgetReportEntry {
+  id: number;
+  chatId: number;
+  threadId?: number;
+  messageId: number;
+  type: string;
+  interactive: boolean;
+  /** live: driven by the session now; inert: stopped (the session made it inert). */
+  state: "live" | "inert";
+  stopped: boolean;
+  /** Last change of its data. */
+  updatedAt: number;
+  lastQueryAt?: number;
+  /** Set when it belonged to another session until this attach. */
+  takenOverFrom?: string;
+}
 
-export const WIDGET_HANDLER_MODES: readonly WidgetHandlerMode[] = ["off", "triage", "agent"];
+/**
+ * Sent to a session when it attaches: the widgets in flight it owns or takes
+ * over (they belong to it from now on). Only sent when there are any.
+ */
+export interface WidgetsReportEvent {
+  type: "widgets-report";
+  widgets: WidgetReportEntry[];
+  /** How many more there are beyond the listed ones (the newest are listed). */
+  more?: number;
+}
 
-/** The `widgets:` section of a bot's config: defaults for handling widget requests. */
-export interface WidgetsConfig {
+/**
+ * Who handles widget requests: the session itself, a small model, or a
+ * helper agent. "off" is the old name of "session", still accepted.
+ */
+export type WidgetHandlerMode = "session" | "triage" | "agent";
+
+export const WIDGET_HANDLER_MODES: readonly WidgetHandlerMode[] = ["session", "triage", "agent"];
+
+/** One handler's settings (for the default, or one widget type). */
+export interface WidgetHandlerConfig {
   handler: WidgetHandlerMode;
   model?: string;
   /** Instructions for the handler (how to answer requests). */
   instructions?: string;
+}
+
+/**
+ * The `widgets:` section of a bot's config: who handles widget requests, by
+ * default and per widget type. A type's missing keys come from the default.
+ */
+export interface WidgetsConfig {
+  default: WidgetHandlerConfig;
+  types: Record<string, WidgetHandlerConfig>;
+}
+
+export const DEFAULT_WIDGETS_CONFIG: WidgetsConfig = {
+  default: { handler: "session" },
+  types: {},
+};
+
+/** A widget type: letters, digits, '-', '_' and '.', starting with a letter or digit. */
+const WIDGET_TYPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+export function isWidgetType(value: unknown): value is string {
+  return typeof value === "string" && WIDGET_TYPE.test(value);
+}
+
+/** The default type of a widget: its layout file's name without extension, made a valid type. */
+export function widgetTypeOf(layoutPath: string): string {
+  const base = layoutPath.split("/").pop() ?? "";
+  const stem = base.includes(".") ? base.slice(0, base.lastIndexOf(".")) : base;
+  const cleaned = stem
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^[^A-Za-z0-9]+/, "")
+    .slice(0, 64);
+  return cleaned === "" ? "widget" : cleaned;
+}
+
+/** The handler settings for a widget type: the type's, filled in from the default. */
+export function widgetHandlerFor(config: WidgetsConfig, type: string): WidgetHandlerConfig {
+  const own = config.types[type];
+  if (own === undefined) {
+    return config.default;
+  }
+  const model = own.model ?? config.default.model;
+  const instructions = own.instructions ?? config.default.instructions;
+  return {
+    handler: own.handler,
+    ...(model !== undefined && { model }),
+    ...(instructions !== undefined && { instructions }),
+  };
 }
 
 export class WidgetError extends Error {
@@ -225,8 +324,13 @@ export function parseWidgetAction(value: unknown): WidgetAction {
       ) {
         throw new WidgetError(`caption must be text of up to ${WIDGET_LIMITS.caption} characters`);
       }
-      if (record.subscribe !== undefined && typeof record.subscribe !== "boolean") {
-        throw new WidgetError("subscribe must be true or false");
+      if (record.interactive !== undefined && typeof record.interactive !== "boolean") {
+        throw new WidgetError("interactive must be true or false");
+      }
+      if (record.type !== undefined && !isWidgetType(record.type)) {
+        throw new WidgetError(
+          "type must be 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit",
+        );
       }
       const threadId = positiveInt(record, "threadId");
       return {
@@ -240,7 +344,8 @@ export function parseWidgetAction(value: unknown): WidgetAction {
         }),
         ...(record.chatData !== undefined && { chatData: checkData("chatData", record.chatData) }),
         ...(typeof caption === "string" && caption !== "" && { caption }),
-        ...(typeof record.subscribe === "boolean" && { subscribe: record.subscribe }),
+        ...(typeof record.type === "string" && { type: record.type }),
+        ...(typeof record.interactive === "boolean" && { interactive: record.interactive }),
         ...(record.inertData !== undefined && {
           inertData: checkData("inertData", record.inertData),
         }),
@@ -260,8 +365,8 @@ export function parseWidgetAction(value: unknown): WidgetAction {
         ...(record.chatData !== undefined && { chatData: checkData("chatData", record.chatData) }),
       };
     }
-    case "subscribe":
-    case "unsubscribe":
+    case "stop":
+    case "resume":
     case "remove":
     case "resend":
       return { kind: record.kind, widgetId: widgetId(record) };
@@ -282,24 +387,21 @@ export function parseWidgetAction(value: unknown): WidgetAction {
       return { kind: "list" };
     default:
       throw new WidgetError(
-        "kind must be create, update, subscribe, unsubscribe, answer, list, remove or resend",
+        "kind must be create, update, answer, list, remove, resend, stop or resume",
       );
   }
 }
 
-/** Validates the `widgets:` section of a bot's config. */
-export function parseWidgetsConfig(value: unknown, where: string): WidgetsConfig {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new WidgetError(`${where} must be a map (handler, model, instructions)`);
-  }
-  const record = value as Record<string, unknown>;
-  const unknown = Object.keys(record).filter(
-    (key) => !["handler", "model", "instructions"].includes(key),
-  );
-  if (unknown.length > 0) {
-    throw new WidgetError(`${where}: unknown key(s): ${unknown.join(", ")}`);
-  }
-  const handler = record.handler ?? "off";
+const HANDLER_KEYS = ["handler", "model", "instructions"];
+
+/** One handler's settings; `fallback` fills in the handler when it is not given. */
+function parseHandlerConfig(
+  record: Record<string, unknown>,
+  where: string,
+  fallback: WidgetHandlerMode | undefined,
+): WidgetHandlerConfig {
+  const given = record.handler ?? fallback;
+  const handler = given === "off" ? "session" : given;
   if (
     typeof handler !== "string" ||
     !(WIDGET_HANDLER_MODES as readonly string[]).includes(handler)
@@ -317,4 +419,66 @@ export function parseWidgetsConfig(value: unknown, where: string): WidgetsConfig
     ...(typeof record.model === "string" && { model: record.model.trim() }),
     ...(typeof record.instructions === "string" && { instructions: record.instructions.trim() }),
   };
+}
+
+function isMap(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Validates the `widgets:` section of a bot's config: `default:` and
+ * `types: { <type>: ... }`, each with handler, model and instructions. The
+ * older top-level handler, model and instructions still work, as the default
+ * (`default:` wins where both give a key).
+ */
+export function parseWidgetsConfig(value: unknown, where: string): WidgetsConfig {
+  if (!isMap(value)) {
+    throw new WidgetError(
+      `${where} must be a map (default, types; or handler, model, instructions)`,
+    );
+  }
+  const unknown = Object.keys(value).filter(
+    (key) => ![...HANDLER_KEYS, "default", "types"].includes(key),
+  );
+  if (unknown.length > 0) {
+    throw new WidgetError(`${where}: unknown key(s): ${unknown.join(", ")}`);
+  }
+  const legacy = parseHandlerConfig(value, where, "session");
+  let base = legacy;
+  if (value.default !== undefined) {
+    if (!isMap(value.default)) {
+      throw new WidgetError(`${where}.default must be a map (handler, model, instructions)`);
+    }
+    const extra = Object.keys(value.default).filter((key) => !HANDLER_KEYS.includes(key));
+    if (extra.length > 0) {
+      throw new WidgetError(`${where}.default: unknown key(s): ${extra.join(", ")}`);
+    }
+    base = { ...legacy, ...parseHandlerConfig(value.default, `${where}.default`, legacy.handler) };
+  }
+  const types: Record<string, WidgetHandlerConfig> = {};
+  if (value.types !== undefined) {
+    if (!isMap(value.types)) {
+      throw new WidgetError(`${where}.types must be a map of widget types`);
+    }
+    for (const [type, entry] of Object.entries(value.types)) {
+      const at = `${where}.types.${type}`;
+      if (!isWidgetType(type)) {
+        throw new WidgetError(
+          `${at}: a widget type is 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit`,
+        );
+      }
+      if (!isMap(entry)) {
+        throw new WidgetError(`${at} must be a map (handler, model, instructions)`);
+      }
+      const extra = Object.keys(entry).filter((key) => !HANDLER_KEYS.includes(key));
+      if (extra.length > 0) {
+        throw new WidgetError(`${at}: unknown key(s): ${extra.join(", ")}`);
+      }
+      if (entry.handler === undefined) {
+        throw new WidgetError(`${at}.handler is required (${WIDGET_HANDLER_MODES.join(", ")})`);
+      }
+      types[type] = parseHandlerConfig(entry, at, undefined);
+    }
+  }
+  return { default: base, types };
 }

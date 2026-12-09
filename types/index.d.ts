@@ -11,8 +11,17 @@ export interface PersistedDelegation {
   escalation?: "message" | "tool";
 }
 
+/** Who answers one widget type's requests, as the session chose it. */
+export interface PersistedWidgetHandler {
+  mode: "session" | "triage" | "agent";
+  model?: string;
+  instructions?: string;
+}
+
 export interface PersistedBot {
   delegation?: PersistedDelegation;
+  /** Widget handlers chosen in this session, by widget type ("*": the default). */
+  widgetHandlers?: Record<string, PersistedWidgetHandler>;
 }
 
 export interface PersistedAttachments {
@@ -23,7 +32,7 @@ export interface PersistedAttachments {
 declare module "claude-code" {
   interface PluginState {
     teleclaude: {
-      /** The bots this session is attached to, and their delegation; survives plugin reloads. */
+      /** The bots this session is attached to, their delegation and widget handlers; survives plugin reloads. */
       attachments: PersistedAttachments;
     };
   }

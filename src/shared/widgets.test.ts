@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   checkData,
   checkLayout,
+  isWidgetType,
   parseWidgetAction,
   parseWidgetsConfig,
   WIDGET_LIMITS,
   WidgetError,
+  widgetHandlerFor,
+  widgetTypeOf,
 } from "./widgets.js";
 
 describe("checkLayout", () => {
@@ -35,8 +38,25 @@ describe("checkData", () => {
 describe("parseWidgetAction", () => {
   it("validates every kind", () => {
     expect(
-      parseWidgetAction({ kind: "create", layoutPath: "/w.html", width: 300, subscribe: false }),
-    ).toEqual({ kind: "create", layoutPath: "/w.html", width: 300, subscribe: false });
+      parseWidgetAction({
+        kind: "create",
+        layoutPath: "/w.html",
+        width: 300,
+        type: "clock",
+        interactive: false,
+      }),
+    ).toEqual({
+      kind: "create",
+      layoutPath: "/w.html",
+      width: 300,
+      type: "clock",
+      interactive: false,
+    });
+    expect(parseWidgetAction({ kind: "stop", widgetId: 3 })).toEqual({ kind: "stop", widgetId: 3 });
+    expect(parseWidgetAction({ kind: "resume", widgetId: 3 })).toEqual({
+      kind: "resume",
+      widgetId: 3,
+    });
     expect(parseWidgetAction({ kind: "update", widgetId: 2, chatData: "" })).toEqual({
       kind: "update",
       widgetId: 2,
@@ -68,6 +88,13 @@ describe("parseWidgetAction", () => {
       parseWidgetAction({ kind: "answer", queryId: "q", data: "z".repeat(1025) }),
     ).toThrow(WidgetError);
     expect(() => parseWidgetAction({ kind: "fly" })).toThrow(/kind must be/);
+    expect(() => parseWidgetAction({ kind: "subscribe", widgetId: 1 })).toThrow(/kind must be/);
+    expect(() => parseWidgetAction({ kind: "create", layoutPath: "/w", type: "a b" })).toThrow(
+      /type must be/,
+    );
+    expect(() =>
+      parseWidgetAction({ kind: "create", layoutPath: "/w", interactive: "no" }),
+    ).toThrow(/interactive must be/);
   });
 });
 
@@ -76,12 +103,54 @@ describe("parseWidgetsConfig", () => {
     expect(
       parseWidgetsConfig({ handler: "triage", model: "haiku", instructions: " Be brief. " }, "w"),
     ).toEqual({
-      handler: "triage",
-      model: "haiku",
-      instructions: "Be brief.",
+      default: { handler: "triage", model: "haiku", instructions: "Be brief." },
+      types: {},
     });
-    expect(parseWidgetsConfig({}, "w")).toEqual({ handler: "off" });
+    expect(parseWidgetsConfig({}, "w")).toEqual({ default: { handler: "session" }, types: {} });
+    expect(parseWidgetsConfig({ handler: "off" }, "w").default.handler).toBe("session");
     expect(() => parseWidgetsConfig({ handler: "robot" }, "w")).toThrow(/handler must be one of/);
     expect(() => parseWidgetsConfig({ colour: "red" }, "w")).toThrow(/unknown key/);
+  });
+
+  it("reads per-type handlers over a default, the older keys as a fallback", () => {
+    const config = parseWidgetsConfig(
+      {
+        handler: "triage",
+        model: "haiku",
+        instructions: "Old default.",
+        default: { handler: "agent", instructions: "New default." },
+        types: {
+          clock: { handler: "triage", instructions: "Answer with the time." },
+          board: { handler: "session" },
+        },
+      },
+      "w",
+    );
+    expect(config.default).toEqual({
+      handler: "agent",
+      model: "haiku",
+      instructions: "New default.",
+    });
+    expect(widgetHandlerFor(config, "clock")).toEqual({
+      handler: "triage",
+      model: "haiku",
+      instructions: "Answer with the time.",
+    });
+    expect(widgetHandlerFor(config, "board").handler).toBe("session");
+    expect(widgetHandlerFor(config, "other")).toEqual(config.default);
+    expect(() => parseWidgetsConfig({ types: { "a b": { handler: "agent" } } }, "w")).toThrow(
+      /widget type/,
+    );
+    expect(() => parseWidgetsConfig({ types: { a: { model: "haiku" } } }, "w")).toThrow(
+      /handler is required/,
+    );
+    expect(() => parseWidgetsConfig({ default: { colour: 1 } }, "w")).toThrow(/unknown key/);
+  });
+
+  it("derives a widget's type from its layout file", () => {
+    expect(widgetTypeOf("/tmp/dashboard.html")).toBe("dashboard");
+    expect(widgetTypeOf("/tmp/My Board.v2.html")).toBe("My-Board.v2");
+    expect(widgetTypeOf("/tmp/.html")).toBe("widget");
+    expect(isWidgetType(widgetTypeOf("/x/__é__.htm"))).toBe(true);
   });
 });

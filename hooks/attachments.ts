@@ -15,8 +15,20 @@ export interface PersistedDelegation {
   escalation?: "message" | "tool";
 }
 
+/** Who answers one widget type's requests, as the session chose it (widget_handler). */
+export interface PersistedWidgetHandler {
+  mode: "session" | "triage" | "agent";
+  model?: string;
+  instructions?: string;
+}
+
+/** The key of the default handler among a bot's widget handlers (not a valid widget type). */
+export const DEFAULT_WIDGET_TYPE = "*";
+
 export interface PersistedBot {
   delegation?: PersistedDelegation;
+  /** Widget handlers chosen in this session, by widget type ({@link DEFAULT_WIDGET_TYPE}: default). */
+  widgetHandlers?: Record<string, PersistedWidgetHandler>;
 }
 
 export interface PersistedAttachments {
@@ -46,9 +58,42 @@ export function readAttachments(value: unknown): PersistedAttachments {
       continue;
     }
     const delegation = readDelegation((entry as { delegation?: unknown }).delegation);
-    bots[bot] = delegation === undefined ? {} : { delegation };
+    const handlers = readWidgetHandlers((entry as { widgetHandlers?: unknown }).widgetHandlers);
+    bots[bot] = {
+      ...(delegation !== undefined && { delegation }),
+      ...(handlers !== undefined && { widgetHandlers: handlers }),
+    };
   }
   return { version: 1, bots };
+}
+
+const WIDGET_TYPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const WIDGET_MODES = ["session", "triage", "agent"];
+
+function readWidgetHandlers(value: unknown): Record<string, PersistedWidgetHandler> | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const handlers: Record<string, PersistedWidgetHandler> = {};
+  for (const [type, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (type !== DEFAULT_WIDGET_TYPE && !WIDGET_TYPE.test(type)) {
+      continue;
+    }
+    if (entry === null || typeof entry !== "object") {
+      continue;
+    }
+    const h = entry as Record<string, unknown>;
+    if (typeof h.mode !== "string" || !WIDGET_MODES.includes(h.mode)) {
+      continue;
+    }
+    handlers[type] = {
+      mode: h.mode as PersistedWidgetHandler["mode"],
+      ...(typeof h.model === "string" && h.model !== "" && { model: h.model }),
+      ...(typeof h.instructions === "string" &&
+        h.instructions !== "" && { instructions: h.instructions }),
+    };
+  }
+  return Object.keys(handlers).length === 0 ? undefined : handlers;
 }
 
 function readDelegation(value: unknown): PersistedDelegation | undefined {
@@ -95,8 +140,36 @@ export function withDelegation(
   if (entry === undefined) {
     return state;
   }
+  const { delegation: _old, ...rest } = entry;
   return {
     version: 1,
-    bots: { ...state.bots, [bot]: delegation === undefined ? {} : { delegation } },
+    bots: { ...state.bots, [bot]: delegation === undefined ? rest : { ...rest, delegation } },
+  };
+}
+
+/**
+ * Records (or, with `undefined`, clears) the session's handler for one widget
+ * type of a bot ({@link DEFAULT_WIDGET_TYPE} for its default). Only for a bot
+ * the session is attached to: widget requests go to the attached session.
+ */
+export function withWidgetHandler(
+  state: PersistedAttachments,
+  bot: string,
+  type: string,
+  handler: PersistedWidgetHandler | undefined,
+): PersistedAttachments {
+  const entry = state.bots[bot];
+  if (entry === undefined) {
+    return state;
+  }
+  const { [type]: _old, ...others } = entry.widgetHandlers ?? {};
+  const handlers = handler === undefined ? others : { ...others, [type]: handler };
+  const { widgetHandlers: _gone, ...rest } = entry;
+  return {
+    version: 1,
+    bots: {
+      ...state.bots,
+      [bot]: Object.keys(handlers).length === 0 ? rest : { ...rest, widgetHandlers: handlers },
+    },
   };
 }

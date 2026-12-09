@@ -13,7 +13,7 @@ import {
 import { connectOrStart } from "./launcher.js";
 import { type BotPaths, botPaths, ensureRuntimeDir } from "./paths.js";
 import { parseProjectFile } from "./project.js";
-import type { WidgetsConfig } from "./widgets.js";
+import { DEFAULT_WIDGETS_CONFIG, type WidgetsConfig } from "./widgets.js";
 
 /**
  * How the plugin side (bridge and ctl) finds a bot's sidecar: the bot named
@@ -89,7 +89,7 @@ export async function widgetSettings(
 ): Promise<{ bot: string; widgets: WidgetsConfig }> {
   const config = await loadConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
-  return { bot: bot.name, widgets: bot.widgets ?? { handler: "off" } };
+  return { bot: bot.name, widgets: bot.widgets ?? DEFAULT_WIDGETS_CONFIG };
 }
 
 export async function delegateSettings(

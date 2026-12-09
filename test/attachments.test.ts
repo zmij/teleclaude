@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_WIDGET_TYPE,
   NO_ATTACHMENTS,
   readAttachments,
   withBot,
   withDelegation,
   withoutBot,
+  withWidgetHandler,
 } from "../hooks/attachments.js";
 
 describe("persisted attachments", () => {
@@ -57,5 +59,32 @@ describe("persisted attachments", () => {
 
   it("records no delegation for a bot the session is not attached to", () => {
     expect(withDelegation(NO_ATTACHMENTS, "a", { mode: "agent" })).toEqual(NO_ATTACHMENTS);
+  });
+
+  it("remembers widget handlers per type next to the delegation, and reads them back", () => {
+    let state = withBot(NO_ATTACHMENTS, "a");
+    state = withDelegation(state, "a", { mode: "triage" });
+    state = withWidgetHandler(state, "a", "clock", { mode: "triage", instructions: "Time." });
+    state = withWidgetHandler(state, "a", DEFAULT_WIDGET_TYPE, { mode: "agent", model: "haiku" });
+    // Changing the delegation keeps the widget handlers, and the other way round.
+    state = withDelegation(state, "a", undefined);
+    expect(state.bots.a).toEqual({
+      widgetHandlers: {
+        clock: { mode: "triage", instructions: "Time." },
+        "*": { mode: "agent", model: "haiku" },
+      },
+    });
+    expect(readAttachments(JSON.parse(JSON.stringify(state)))).toEqual(state);
+    state = withWidgetHandler(state, "a", "clock", undefined);
+    state = withWidgetHandler(state, "a", DEFAULT_WIDGET_TYPE, undefined);
+    expect(state.bots.a).toEqual({});
+    // Only for an attached bot; broken entries are dropped when read.
+    expect(withWidgetHandler(state, "b", "clock", { mode: "session" })).toBe(state);
+    expect(
+      readAttachments({
+        version: 1,
+        bots: { a: { widgetHandlers: { "a b": { mode: "agent" }, x: { mode: "robot" } } } },
+      }),
+    ).toEqual({ version: 1, bots: { a: {} } });
   });
 });

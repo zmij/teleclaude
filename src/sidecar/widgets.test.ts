@@ -29,7 +29,7 @@ describe("WidgetService removal", () => {
       log: () => {},
       now: () => now,
     });
-    service.setDriver(true);
+    service.setDriver("session a");
   });
 
   afterEach(async () => {
