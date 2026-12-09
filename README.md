@@ -76,6 +76,7 @@ In Claude Code:
 | `/teleclaude undelegate [bot]`                               | Take the bot's messages back                                   |
 | `/teleclaude info [bot]`                                     | The bot's settings, polling, retention and the groups it knows |
 | `/teleclaude logs [bot]`                                     | The sidecar log of the last hour, and its latest warnings      |
+| `/teleclaude doctor [bot]`                                   | Check the setup, with a fix for each problem (every bot)       |
 | `/teleclaude group <id or title> [bot]`                      | The bot's role and admin rights in a group, and its settings   |
 | `/teleclaude transcription status\|install\|uninstall [bot]` | The voice transcription setup                                  |
 | `/teleclaude bots`                                           | List the configured bots (names only) and the default          |

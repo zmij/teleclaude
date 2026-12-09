@@ -26088,15 +26088,18 @@ import { existsSync as existsSync2, readFileSync } from "node:fs";
 import path5 from "node:path";
 import { fileURLToPath } from "node:url";
 function readBuild(fromFile2 = fileURLToPath(import.meta.url)) {
+  const root = pluginRoot(fromFile2);
+  return root === void 0 ? { version: "unknown" } : buildIn(root, path5.join(root, ".claude-plugin", "plugin.json"));
+}
+function pluginRoot(fromFile2 = fileURLToPath(import.meta.url)) {
   let dir = path5.dirname(fromFile2);
   for (let level = 0; level < 5; level++) {
-    const manifest = path5.join(dir, ".claude-plugin", "plugin.json");
-    if (existsSync2(manifest)) {
-      return buildIn(dir, manifest);
+    if (existsSync2(path5.join(dir, ".claude-plugin", "plugin.json"))) {
+      return dir;
     }
     dir = path5.dirname(dir);
   }
-  return { version: "unknown" };
+  return void 0;
 }
 function buildIn(root, manifest) {
   let version = "unknown";
