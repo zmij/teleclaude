@@ -22543,7 +22543,9 @@ function describeTagWatch(watch) {
     ...watch.retention !== void 0 ? [
       watch.retention === "forever" ? "kept for ever" : `kept ${Math.max(1, Math.round(watch.retention / day))}d`
     ] : [],
-    ...watch.priority !== void 0 ? [`priority ${watch.priority}`] : []
+    ...watch.priority !== void 0 ? [`priority ${watch.priority}`] : [],
+    // A helper with nothing to answer from passes nearly every message on.
+    ...(watch.to === "triage" || watch.to === "agent") && watch.instructions === void 0 ? ["no instructions: passes nearly everything on"] : []
   ];
   return parts.join(", ");
 }
@@ -25753,7 +25755,8 @@ function parseRequest(value) {
         ...ephemeralTarget(record),
         ...buttonsOption(record),
         ...formattingOption(record),
-        ...deliveryOption(record)
+        ...deliveryOption(record),
+        ...viaOption(record)
       };
     }
     case "edit": {
@@ -25953,6 +25956,17 @@ function deliveryOption(record) {
     throw new ProtocolError("silent must be true or false");
   }
   return record.silent === true ? { silent: true } : {};
+}
+var VIA_MAX = 80;
+function viaOption(record) {
+  const via = record.via;
+  if (via === void 0) {
+    return {};
+  }
+  if (typeof via !== "string" || via.trim() === "" || via.length > VIA_MAX || [...via].some((char) => char < " " || char === "\x7F")) {
+    throw new ProtocolError(`via must be a one-line label of up to ${VIA_MAX} characters`);
+  }
+  return { via };
 }
 function formattingOption(record) {
   const format = record.format;
@@ -27698,7 +27712,7 @@ function noticeSilent(kind, quietNotices) {
 
 // src/sidecar/permission-relay.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
-var PREVIEW_SHOWN = 1e3;
+var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
 var VERDICTS = {
   allowed: "\u2705 Allowed from Telegram",
@@ -27717,7 +27731,11 @@ ${lines.line}`;
   }
   if (lines.preview !== "") {
     text2 += "\n";
-    entities.push({ type: "pre", offset: text2.length, length: lines.preview.length });
+    entities.push({
+      type: "expandable_blockquote",
+      offset: text2.length,
+      length: lines.preview.length
+    });
     text2 += lines.preview;
   }
   if (lines.tail !== void 0) {
@@ -29392,7 +29410,8 @@ var SidecarServer = class {
           const messenger = this.#options.messenger;
           const extras = {
             ...buttonsOf(request),
-            ...request.silent === true && { silent: true }
+            ...request.silent === true && { silent: true },
+            ...request.via !== void 0 && { via: request.via }
           };
           if (messenger.sendStyled !== void 0) {
             sent = await messenger.sendStyled(
@@ -34406,7 +34425,10 @@ async function startSidecar(deps) {
     const summary = toDescription(media);
     return media.transcript === void 0 && transcriber.accepts(media) ? { ...summary, transcribable: true } : summary;
   };
-  const sessionBy = () => `session ${server.attachedLabel ?? "(unknown)"}`;
+  const sessionBy = (via) => {
+    const session = `session ${server.attachedLabel ?? "(unknown)"}`;
+    return via === void 0 ? session : `${via}, ${session}`;
+  };
   const withButtons = async (chatId, options, ephemeral, send) => {
     if (options?.buttons === void 0) {
       return send(void 0);
@@ -35697,12 +35719,19 @@ async function startSidecar(deps) {
         if (from === "sidecar") {
           return sendText(chatId, text2, threadId, "sidecar", extras);
         }
-        const messageIds = await sendText(chatId, text2, threadId, sessionBy(), extras);
+        const messageIds = await sendText(chatId, text2, threadId, sessionBy(extras?.via), extras);
         await answered(chatId);
         return messageIds;
       },
       sendStyled: async (chatId, text2, threadId, extras, target) => {
-        const sent = await sendStyled(chatId, text2, threadId, sessionBy(), extras, target);
+        const sent = await sendStyled(
+          chatId,
+          text2,
+          threadId,
+          sessionBy(extras.via),
+          extras,
+          target
+        );
         await answered(chatId);
         return sent;
       },
@@ -35712,7 +35741,7 @@ async function startSidecar(deps) {
           text2,
           threadId,
           target,
-          from === "sidecar" ? "sidecar" : sessionBy(),
+          from === "sidecar" ? "sidecar" : sessionBy(extras?.via),
           extras
         );
         if (from === "session") {

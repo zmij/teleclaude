@@ -62,7 +62,8 @@ for every session with the plugin, so the hooks are installed only when you ask 
 - Only the **attached** session's prompts, and only to the **owner**, in the private chat. Groups and
   people you granted access never see them, and only the owner's press counts.
 - What the call does, shortened: a shell command, the file a Write or Edit changes, a URL, or the
-  input as JSON, at most 1000 characters. It is shown as preformatted data, never as formatting.
+  input as JSON, at most 400 characters, in a quote collapsed until you tap it. It is shown as data,
+  never as formatting.
 - Calls of a subagent say so ("(subagent Explore)").
 - Not teleclaude's own tools: their prompts stay with the app.
 - Not the prompts Claude Code never relays to hooks: trusting a project, consenting to an MCP server.

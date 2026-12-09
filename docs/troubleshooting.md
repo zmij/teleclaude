@@ -25,8 +25,10 @@
   telemetry folder is writable;
 - **plugin start:** the last session start recorded in `plugin-start.log`, and whether it failed;
 - **per bot:** whether its sidecar runs, its health (polling, the last update, Telegram errors),
-  whether it runs the installed build (else `/teleclaude restart`), Telegram's `getMe` through
-  it, and its transcription environment.
+  whether it runs the installed build (else `/teleclaude restart`), the systemd scope it runs in
+  (`teleclaude-sidecar-<bot>.scope`; a warning when it fell back to a direct start, n/a without
+  systemd or with `sidecar.scope` off), Telegram's `getMe` through it, and its transcription
+  environment.
 
 It starts no sidecar: a bot whose sidecar isn't running is reported as such, and Telegram isn't
 checked for it. It never prints a token. Without a bot name it checks every configured bot. For

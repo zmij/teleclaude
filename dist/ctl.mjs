@@ -112,17 +112,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path9) {
-      const ctrl = callVisitor(key, node, visitor, path9);
+    function visit_(key, node, visitor, path10) {
+      const ctrl = callVisitor(key, node, visitor, path10);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path9, ctrl);
-        return visit_(key, ctrl, visitor, path9);
+        replaceNode(key, path10, ctrl);
+        return visit_(key, ctrl, visitor, path10);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path9 = Object.freeze(path9.concat(node));
+          path10 = Object.freeze(path10.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path9);
+            const ci = visit_(i, node.items[i], visitor, path10);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -133,13 +133,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path9 = Object.freeze(path9.concat(node));
-          const ck = visit_("key", node.key, visitor, path9);
+          path10 = Object.freeze(path10.concat(node));
+          const ck = visit_("key", node.key, visitor, path10);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path9);
+          const cv = visit_("value", node.value, visitor, path10);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -160,17 +160,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path9) {
-      const ctrl = await callVisitor(key, node, visitor, path9);
+    async function visitAsync_(key, node, visitor, path10) {
+      const ctrl = await callVisitor(key, node, visitor, path10);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path9, ctrl);
-        return visitAsync_(key, ctrl, visitor, path9);
+        replaceNode(key, path10, ctrl);
+        return visitAsync_(key, ctrl, visitor, path10);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path9 = Object.freeze(path9.concat(node));
+          path10 = Object.freeze(path10.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path9);
+            const ci = await visitAsync_(i, node.items[i], visitor, path10);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -181,13 +181,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path9 = Object.freeze(path9.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path9);
+          path10 = Object.freeze(path10.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path10);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path9);
+          const cv = await visitAsync_("value", node.value, visitor, path10);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -214,23 +214,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node, visitor, path9) {
+    function callVisitor(key, node, visitor, path10) {
       if (typeof visitor === "function")
-        return visitor(key, node, path9);
+        return visitor(key, node, path10);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path9);
+        return visitor.Map?.(key, node, path10);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path9);
+        return visitor.Seq?.(key, node, path10);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path9);
+        return visitor.Pair?.(key, node, path10);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path9);
+        return visitor.Scalar?.(key, node, path10);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path9);
+        return visitor.Alias?.(key, node, path10);
       return void 0;
     }
-    function replaceNode(key, path9, node) {
-      const parent = path9[path9.length - 1];
+    function replaceNode(key, path10, node) {
+      const parent = path10[path10.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -842,10 +842,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path9, value) {
+    function collectionFromPath(schema, path10, value) {
       let v = value;
-      for (let i = path9.length - 1; i >= 0; --i) {
-        const k = path9[i];
+      for (let i = path10.length - 1; i >= 0; --i) {
+        const k = path10[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -864,7 +864,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path9) => path9 == null || typeof path9 === "object" && !!path9[Symbol.iterator]().next().done;
+    var isEmptyPath = (path10) => path10 == null || typeof path10 === "object" && !!path10[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -894,11 +894,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path9, value) {
-        if (isEmptyPath(path9))
+      addIn(path10, value) {
+        if (isEmptyPath(path10))
           this.add(value);
         else {
-          const [key, ...rest] = path9;
+          const [key, ...rest] = path10;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -912,8 +912,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path9) {
-        const [key, ...rest] = path9;
+      deleteIn(path10) {
+        const [key, ...rest] = path10;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -927,8 +927,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path9, keepScalar) {
-        const [key, ...rest] = path9;
+      getIn(path10, keepScalar) {
+        const [key, ...rest] = path10;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -946,8 +946,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path9) {
-        const [key, ...rest] = path9;
+      hasIn(path10) {
+        const [key, ...rest] = path10;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -957,8 +957,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path9, value) {
-        const [key, ...rest] = path9;
+      setIn(path10, value) {
+        const [key, ...rest] = path10;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -1422,7 +1422,7 @@ var require_stringify = __commonJS({
     var identity = require_identity();
     var stringifyComment = require_stringifyComment();
     var stringifyString = require_stringifyString();
-    function createStringifyContext(doc, options) {
+    function createStringifyContext(doc, options2) {
       const opt = Object.assign({
         blockQuote: true,
         commentString: stringifyComment.stringifyComment,
@@ -1442,7 +1442,7 @@ var require_stringify = __commonJS({
         trailingComma: false,
         trueStr: "true",
         verifyAliasOrder: true
-      }, doc.schema.toStringOptions, options);
+      }, doc.schema.toStringOptions, options2);
       let inFlow;
       switch (opt.collectionStyle) {
         case "block":
@@ -1864,10 +1864,10 @@ var require_stringifyCollection = __commonJS({
     var identity = require_identity();
     var stringify = require_stringify();
     var stringifyComment = require_stringifyComment();
-    function stringifyCollection(collection, ctx, options) {
+    function stringifyCollection(collection, ctx, options2) {
       const flow = ctx.inFlow ?? collection.flow;
       const stringify2 = flow ? stringifyFlowCollection : stringifyBlockCollection;
-      return stringify2(collection, ctx, options);
+      return stringify2(collection, ctx, options2);
     }
     function stringifyBlockCollection({ comment, items }, ctx, { blockItemPrefix, flowChars, itemIndent, onChompKeep, onComment }) {
       const { indent, options: { commentString } } = ctx;
@@ -3322,10 +3322,10 @@ var require_stringifyDocument = __commonJS({
     var identity = require_identity();
     var stringify = require_stringify();
     var stringifyComment = require_stringifyComment();
-    function stringifyDocument(doc, options) {
+    function stringifyDocument(doc, options2) {
       const lines = [];
-      let hasDirectives = options.directives === true;
-      if (options.directives !== false && doc.directives) {
+      let hasDirectives = options2.directives === true;
+      if (options2.directives !== false && doc.directives) {
         const dir = doc.directives.toString(doc);
         if (dir) {
           lines.push(dir);
@@ -3335,7 +3335,7 @@ var require_stringifyDocument = __commonJS({
       }
       if (hasDirectives)
         lines.push("---");
-      const ctx = stringify.createStringifyContext(doc, options);
+      const ctx = stringify.createStringifyContext(doc, options2);
       const { commentString } = ctx.options;
       if (doc.commentBefore) {
         if (lines.length !== 1)
@@ -3411,7 +3411,7 @@ var require_Document = __commonJS({
     var createNode = require_createNode();
     var directives = require_directives();
     var Document = class _Document {
-      constructor(value, replacer, options) {
+      constructor(value, replacer, options2) {
         this.commentBefore = null;
         this.comment = null;
         this.errors = [];
@@ -3420,8 +3420,8 @@ var require_Document = __commonJS({
         let _replacer = null;
         if (typeof replacer === "function" || Array.isArray(replacer)) {
           _replacer = replacer;
-        } else if (options === void 0 && replacer) {
-          options = replacer;
+        } else if (options2 === void 0 && replacer) {
+          options2 = replacer;
           replacer = void 0;
         }
         const opt = Object.assign({
@@ -3433,17 +3433,17 @@ var require_Document = __commonJS({
           stringKeys: false,
           uniqueKeys: true,
           version: "1.2"
-        }, options);
+        }, options2);
         this.options = opt;
         let { version } = opt;
-        if (options?._directives) {
-          this.directives = options._directives.atDocument();
+        if (options2?._directives) {
+          this.directives = options2._directives.atDocument();
           if (this.directives.yaml.explicit)
             version = this.directives.yaml.version;
         } else
           this.directives = new directives.Directives({ version });
-        this.setSchema(version, options);
-        this.contents = value === void 0 ? null : this.createNode(value, _replacer, options);
+        this.setSchema(version, options2);
+        this.contents = value === void 0 ? null : this.createNode(value, _replacer, options2);
       }
       /**
        * Create a deep copy of this Document and its contents.
@@ -3473,9 +3473,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path9, value) {
+      addIn(path10, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path9, value);
+          this.contents.addIn(path10, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3494,7 +3494,7 @@ var require_Document = __commonJS({
         }
         return new Alias.Alias(node.anchor);
       }
-      createNode(value, replacer, options) {
+      createNode(value, replacer, options2) {
         let _replacer = void 0;
         if (typeof replacer === "function") {
           value = replacer.call({ "": value }, "", value);
@@ -3505,11 +3505,11 @@ var require_Document = __commonJS({
           if (asStr.length > 0)
             replacer = replacer.concat(asStr);
           _replacer = replacer;
-        } else if (options === void 0 && replacer) {
-          options = replacer;
+        } else if (options2 === void 0 && replacer) {
+          options2 = replacer;
           replacer = void 0;
         }
-        const { aliasDuplicateObjects, anchorPrefix, flow, keepUndefined, onTagObj, tag } = options ?? {};
+        const { aliasDuplicateObjects, anchorPrefix, flow, keepUndefined, onTagObj, tag } = options2 ?? {};
         const { onAnchor, setAnchors, sourceObjects } = anchors.createNodeAnchors(
           this,
           // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
@@ -3534,9 +3534,9 @@ var require_Document = __commonJS({
        * Convert a key and a value into a `Pair` using the current schema,
        * recursively wrapping all values as `Scalar` or `Collection` nodes.
        */
-      createPair(key, value, options = {}) {
-        const k = this.createNode(key, null, options);
-        const v = this.createNode(value, null, options);
+      createPair(key, value, options2 = {}) {
+        const k = this.createNode(key, null, options2);
+        const v = this.createNode(value, null, options2);
         return new Pair.Pair(k, v);
       }
       /**
@@ -3550,14 +3550,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path9) {
-        if (Collection.isEmptyPath(path9)) {
+      deleteIn(path10) {
+        if (Collection.isEmptyPath(path10)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path9) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path10) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3572,10 +3572,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path9, keepScalar) {
-        if (Collection.isEmptyPath(path9))
+      getIn(path10, keepScalar) {
+        if (Collection.isEmptyPath(path10))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path9, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path10, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3586,10 +3586,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path9) {
-        if (Collection.isEmptyPath(path9))
+      hasIn(path10) {
+        if (Collection.isEmptyPath(path10))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path9) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path10) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3606,13 +3606,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path9, value) {
-        if (Collection.isEmptyPath(path9)) {
+      setIn(path10, value) {
+        if (Collection.isEmptyPath(path10)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path9), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path10), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path9, value);
+          this.contents.setIn(path10, value);
         }
       }
       /**
@@ -3622,7 +3622,7 @@ var require_Document = __commonJS({
        *
        * Overrides all previously set schema options.
        */
-      setSchema(version, options = {}) {
+      setSchema(version, options2 = {}) {
         if (typeof version === "number")
           version = String(version);
         let opt;
@@ -3652,10 +3652,10 @@ var require_Document = __commonJS({
             throw new Error(`Expected '1.1', '1.2' or null as first argument, but found: ${sv}`);
           }
         }
-        if (options.schema instanceof Object)
-          this.schema = options.schema;
+        if (options2.schema instanceof Object)
+          this.schema = options2.schema;
         else if (opt)
-          this.schema = new Schema.Schema(Object.assign(opt, options));
+          this.schema = new Schema.Schema(Object.assign(opt, options2));
         else
           throw new Error(`With a null YAML version, the { schema: Schema } option is required`);
       }
@@ -3685,14 +3685,14 @@ var require_Document = __commonJS({
         return this.toJS({ json: true, jsonArg, mapAsMap: false, onAnchor });
       }
       /** A YAML representation of the document. */
-      toString(options = {}) {
+      toString(options2 = {}) {
         if (this.errors.length > 0)
           throw new Error("Document with errors cannot be stringified");
-        if ("indent" in options && (!Number.isInteger(options.indent) || Number(options.indent) <= 0)) {
-          const s = JSON.stringify(options.indent);
+        if ("indent" in options2 && (!Number.isInteger(options2.indent) || Number(options2.indent) <= 0)) {
+          const s = JSON.stringify(options2.indent);
           throw new Error(`"indent" option must be a positive integer, not ${s}`);
         }
-        return stringifyDocument.stringifyDocument(this, options);
+        return stringifyDocument.stringifyDocument(this, options2);
       }
     };
     function assertCollection(contents) {
@@ -5043,14 +5043,14 @@ var require_compose_node = __commonJS({
       }
       return node;
     }
-    function composeAlias({ options }, { offset, source, end }, onError) {
+    function composeAlias({ options: options2 }, { offset, source, end }, onError) {
       const alias = new Alias.Alias(source.substring(1));
       if (alias.source === "")
         onError(offset, "BAD_ALIAS", "Alias cannot be an empty string");
       if (alias.source.endsWith(":"))
         onError(offset + source.length - 1, "BAD_ALIAS", "Alias ending in : is ambiguous", true);
       const valueEnd = offset + source.length;
-      const re = resolveEnd.resolveEnd(end, valueEnd, options.strict, onError);
+      const re = resolveEnd.resolveEnd(end, valueEnd, options2.strict, onError);
       alias.range = [offset, valueEnd, re.offset];
       if (re.comment)
         alias.comment = re.comment;
@@ -5069,8 +5069,8 @@ var require_compose_doc = __commonJS({
     var composeNode = require_compose_node();
     var resolveEnd = require_resolve_end();
     var resolveProps = require_resolve_props();
-    function composeDoc(options, directives, { offset, start, value, end }, onError) {
-      const opts = Object.assign({ _directives: directives }, options);
+    function composeDoc(options2, directives, { offset, start, value, end }, onError) {
+      const opts = Object.assign({ _directives: directives }, options2);
       const doc = new Document.Document(void 0, opts);
       const ctx = {
         atKey: false,
@@ -5149,7 +5149,7 @@ var require_composer = __commonJS({
       return { comment, afterEmptyLine };
     }
     var Composer = class {
-      constructor(options = {}) {
+      constructor(options2 = {}) {
         this.doc = null;
         this.atDirectives = false;
         this.prelude = [];
@@ -5162,8 +5162,8 @@ var require_composer = __commonJS({
           else
             this.errors.push(new errors.YAMLParseError(pos, code, message));
         };
-        this.directives = new directives.Directives({ version: options.version || "1.2" });
-        this.options = options;
+        this.directives = new directives.Directives({ version: options2.version || "1.2" });
+        this.options = options2;
       }
       decorate(doc, afterDoc) {
         const { comment, afterEmptyLine } = parsePrelude(this.prelude);
@@ -5573,9 +5573,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path9) => {
+    visit.itemAtPath = (cst, path10) => {
       let item = cst;
-      for (const [field, index] of path9) {
+      for (const [field, index] of path10) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5584,23 +5584,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path9) => {
-      const parent = visit.itemAtPath(cst, path9.slice(0, -1));
-      const field = path9[path9.length - 1][0];
+    visit.parentCollection = (cst, path10) => {
+      const parent = visit.itemAtPath(cst, path10.slice(0, -1));
+      const field = path10[path10.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path9, item, visitor) {
-      let ctrl = visitor(item, path9);
+    function _visit(path10, item, visitor) {
+      let ctrl = visitor(item, path10);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path9.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path10.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5611,10 +5611,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path9);
+            ctrl = ctrl(item, path10);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path9) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path10) : ctrl;
     }
     exports.visit = visit;
   }
@@ -7227,15 +7227,15 @@ var require_public_api = __commonJS({
     var identity = require_identity();
     var lineCounter = require_line_counter();
     var parser = require_parser();
-    function parseOptions(options) {
-      const prettyErrors = options.prettyErrors !== false;
-      const lineCounter$1 = options.lineCounter || prettyErrors && new lineCounter.LineCounter() || null;
+    function parseOptions(options2) {
+      const prettyErrors = options2.prettyErrors !== false;
+      const lineCounter$1 = options2.lineCounter || prettyErrors && new lineCounter.LineCounter() || null;
       return { lineCounter: lineCounter$1, prettyErrors };
     }
-    function parseAllDocuments(source, options = {}) {
-      const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
+    function parseAllDocuments(source, options2 = {}) {
+      const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options2);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
-      const composer$1 = new composer.Composer(options);
+      const composer$1 = new composer.Composer(options2);
       const docs = Array.from(composer$1.compose(parser$1.parse(source)));
       if (prettyErrors && lineCounter2)
         for (const doc of docs) {
@@ -7246,10 +7246,10 @@ var require_public_api = __commonJS({
         return docs;
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
-    function parseDocument(source, options = {}) {
-      const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
+    function parseDocument(source, options2 = {}) {
+      const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options2);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
-      const composer$1 = new composer.Composer(options);
+      const composer$1 = new composer.Composer(options2);
       let doc = null;
       for (const _doc of composer$1.compose(parser$1.parse(source), true, source.length)) {
         if (!doc)
@@ -7265,14 +7265,14 @@ var require_public_api = __commonJS({
       }
       return doc;
     }
-    function parse3(src, reviver, options) {
+    function parse3(src, reviver, options2) {
       let _reviver = void 0;
       if (typeof reviver === "function") {
         _reviver = reviver;
-      } else if (options === void 0 && reviver && typeof reviver === "object") {
-        options = reviver;
+      } else if (options2 === void 0 && reviver && typeof reviver === "object") {
+        options2 = reviver;
       }
-      const doc = parseDocument(src, options);
+      const doc = parseDocument(src, options2);
       if (!doc)
         return null;
       doc.warnings.forEach((warning) => log.warn(doc.options.logLevel, warning));
@@ -7282,29 +7282,29 @@ var require_public_api = __commonJS({
         else
           doc.errors = [];
       }
-      return doc.toJS(Object.assign({ reviver: _reviver }, options));
+      return doc.toJS(Object.assign({ reviver: _reviver }, options2));
     }
-    function stringify(value, replacer, options) {
+    function stringify(value, replacer, options2) {
       let _replacer = null;
       if (typeof replacer === "function" || Array.isArray(replacer)) {
         _replacer = replacer;
-      } else if (options === void 0 && replacer) {
-        options = replacer;
+      } else if (options2 === void 0 && replacer) {
+        options2 = replacer;
       }
-      if (typeof options === "string")
-        options = options.length;
-      if (typeof options === "number") {
-        const indent = Math.round(options);
-        options = indent < 1 ? void 0 : indent > 8 ? { indent: 8 } : { indent };
+      if (typeof options2 === "string")
+        options2 = options2.length;
+      if (typeof options2 === "number") {
+        const indent = Math.round(options2);
+        options2 = indent < 1 ? void 0 : indent > 8 ? { indent: 8 } : { indent };
       }
       if (value === void 0) {
-        const { keepUndefined } = options ?? replacer ?? {};
+        const { keepUndefined } = options2 ?? replacer ?? {};
         if (!keepUndefined)
           return void 0;
       }
       if (identity.isDocument(value) && !_replacer)
-        return value.toString(options);
-      return new Document.Document(value, _replacer, options).toString(options);
+        return value.toString(options2);
+      return new Document.Document(value, _replacer, options2).toString(options2);
     }
     exports.parse = parse3;
     exports.parseAllDocuments = parseAllDocuments;
@@ -7367,7 +7367,7 @@ var require_dist = __commonJS({
 
 // src/ctl/main.ts
 import { homedir as homedir4 } from "node:os";
-import path8 from "node:path";
+import path9 from "node:path";
 import { parseArgs } from "node:util";
 
 // src/shared/admin.ts
@@ -7618,11 +7618,11 @@ function parseAdminAction(value) {
     case "set-description":
       return { kind: "set-description", description: text2("description", 0, 255) };
     case "set-photo": {
-      const path9 = text2("path", 1, 4096);
-      if (!path9.startsWith("/")) {
+      const path10 = text2("path", 1, 4096);
+      if (!path10.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
-      return { kind: "set-photo", path: path9 };
+      return { kind: "set-photo", path: path10 };
     }
     case "set-permissions":
       return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
@@ -7980,8 +7980,8 @@ function parseWidgetAction(value) {
   const record = value;
   switch (record.kind) {
     case "create": {
-      const path9 = record.layoutPath;
-      if (typeof path9 !== "string" || !path9.startsWith("/") || path9.length > 4096) {
+      const path10 = record.layoutPath;
+      if (typeof path10 !== "string" || !path10.startsWith("/") || path10.length > 4096) {
         throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
       }
       const width = positiveInt(record, "width");
@@ -8012,7 +8012,7 @@ function parseWidgetAction(value) {
       const threadId = positiveInt(record, "threadId");
       return {
         kind: "create",
-        layoutPath: path9,
+        layoutPath: path10,
         ...threadId !== void 0 && { threadId },
         ...width !== void 0 && { width },
         ...height !== void 0 && { height },
@@ -8582,8 +8582,8 @@ function parseConfig(text2, source = "config") {
     projects
   };
 }
-function resolveBot(config, options = {}) {
-  const { projectDir, env = process.env } = options;
+function resolveBot(config, options2 = {}) {
+  const { projectDir, env = process.env } = options2;
   const choose = (name, why) => {
     const bot = config.bots.get(name);
     if (bot === void 0) {
@@ -8624,7 +8624,7 @@ function parseCommands(value, where) {
   }
   return commands;
 }
-function parseCommandEntries(value, where, options = {}) {
+function parseCommandEntries(value, where, options2 = {}) {
   const commands = /* @__PURE__ */ new Map();
   const entries = value === void 0 ? {} : expectMap(value, where);
   for (const [name, spec] of Object.entries(entries)) {
@@ -8649,7 +8649,7 @@ function parseCommandEntries(value, where, options = {}) {
     if (map.ephemeral !== void 0 && typeof map.ephemeral !== "boolean") {
       throw new ConfigError(`${at}.ephemeral must be true or false`);
     }
-    const photo = map.photo === void 0 ? void 0 : checkPhoto(map.photo, `${at}.photo`, options.baseDir);
+    const photo = map.photo === void 0 ? void 0 : checkPhoto(map.photo, `${at}.photo`, options2.baseDir);
     commands.set(name, {
       description: description.trim(),
       ...typeof map.response === "string" && { response: map.response },
@@ -9087,14 +9087,14 @@ function parsePollSpec(value) {
   if (raw.options.length > POLL_LIMITS.options) {
     throw new PollSpecError(`a poll has at most ${POLL_LIMITS.options} options`);
   }
-  const options = raw.options.map(
+  const options2 = raw.options.map(
     (option, index) => text(option, `option ${index + 1}`, 1, POLL_LIMITS.option)
   );
   const type = raw.type ?? "regular";
   if (type !== "regular" && type !== "quiz") {
     throw new PollSpecError("type must be regular or quiz");
   }
-  const spec = { question, options, type };
+  const spec = { question, options: options2, type };
   for (const key of ["chatId", "threadId"]) {
     if (raw[key] !== void 0) {
       if (typeof raw[key] !== "number" || !Number.isSafeInteger(raw[key])) {
@@ -9132,7 +9132,7 @@ function parsePollSpec(value) {
   }
   if (raw.correctOptions !== void 0) {
     if (!Array.isArray(raw.correctOptions) || raw.correctOptions.length === 0 || !raw.correctOptions.every(
-      (index) => Number.isSafeInteger(index) && index >= 0 && index < options.length
+      (index) => Number.isSafeInteger(index) && index >= 0 && index < options2.length
     )) {
       throw new PollSpecError("correct options must be indexes of the options (0-based)");
     }
@@ -9167,7 +9167,7 @@ function parsePollSpec(value) {
   if (spec.notifyVotes === true && spec.anonymous === true) {
     throw new PollSpecError("anonymous polls report totals only, not individual votes");
   }
-  if (options.length < 2 && spec.allowAddingOptions !== true) {
+  if (options2.length < 2 && spec.allowAddingOptions !== true) {
     throw new PollSpecError("a poll needs at least 2 options, unless voters may add options");
   }
   return spec;
@@ -9507,23 +9507,62 @@ var SidecarConnection = class _SidecarConnection {
 // src/shared/doctor.ts
 import { constants } from "node:fs";
 import { access, lstat, readdir, readFile as readFile2, stat as stat2 } from "node:fs/promises";
-import path3 from "node:path";
+import path4 from "node:path";
+
+// src/shared/scope.ts
+import { existsSync } from "node:fs";
+import path2 from "node:path";
+var SCOPE_PREFIX = "teleclaude-sidecar-";
+function escapeUnitName(text2) {
+  let out = "";
+  const bytes2 = Buffer.from(text2, "utf8");
+  for (let i = 0; i < bytes2.length; i++) {
+    const byte = bytes2[i];
+    const char = String.fromCharCode(byte);
+    if (/[A-Za-z0-9:_]/.test(char) || char === "." && i > 0) {
+      out += char;
+    } else if (char === "/") {
+      out += "-";
+    } else {
+      out += `\\x${byte.toString(16).padStart(2, "0")}`;
+    }
+  }
+  return out;
+}
+function sidecarScopeUnit(bot) {
+  return `${SCOPE_PREFIX}${escapeUnitName(bot)}.scope`;
+}
+var realHost = () => ({
+  platform: process.platform,
+  env: process.env,
+  exists: existsSync
+});
+function canUseScope(host = realHost()) {
+  if (host.platform !== "linux" || !host.exists("/run/systemd/system")) {
+    return false;
+  }
+  if (host.env.DBUS_SESSION_BUS_ADDRESS) {
+    return true;
+  }
+  const runtime = host.env.XDG_RUNTIME_DIR;
+  return runtime !== void 0 && runtime !== "" && host.exists(path2.join(runtime, "bus"));
+}
 
 // src/shared/version.ts
-import { existsSync, readFileSync } from "node:fs";
-import path2 from "node:path";
+import { existsSync as existsSync2, readFileSync } from "node:fs";
+import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 function readBuild(fromFile = fileURLToPath(import.meta.url)) {
   const root = pluginRoot(fromFile);
-  return root === void 0 ? { version: "unknown" } : buildIn(root, path2.join(root, ".claude-plugin", "plugin.json"));
+  return root === void 0 ? { version: "unknown" } : buildIn(root, path3.join(root, ".claude-plugin", "plugin.json"));
 }
 function pluginRoot(fromFile = fileURLToPath(import.meta.url)) {
-  let dir = path2.dirname(fromFile);
+  let dir = path3.dirname(fromFile);
   for (let level = 0; level < 5; level++) {
-    if (existsSync(path2.join(dir, ".claude-plugin", "plugin.json"))) {
+    if (existsSync2(path3.join(dir, ".claude-plugin", "plugin.json"))) {
       return dir;
     }
-    dir = path2.dirname(dir);
+    dir = path3.dirname(dir);
   }
   return void 0;
 }
@@ -9537,7 +9576,7 @@ function buildIn(root, manifest) {
   } catch {
   }
   try {
-    const release = readFileSync(path2.join(root, "RELEASE"), "utf8");
+    const release = readFileSync(path3.join(root, "RELEASE"), "utf8");
     const match = /built from ([0-9a-f]{7,})/.exec(release);
     if (match !== null) {
       return { version, source: match[1].slice(0, 12) };
@@ -9677,11 +9716,11 @@ function checkNode(version) {
   return { name: "node", status: "pass", detail: `Node.js ${version}` };
 }
 async function checkBuild(root, build) {
-  const dist = path3.join(root, "dist");
+  const dist = path4.join(root, "dist");
   const missing = [];
   let oldest = Number.POSITIVE_INFINITY;
   for (const bundle of BUNDLES) {
-    const info = await stat2(path3.join(dist, bundle)).catch(() => void 0);
+    const info = await stat2(path4.join(dist, bundle)).catch(() => void 0);
     if (info === void 0) {
       missing.push(bundle);
     } else {
@@ -9697,7 +9736,7 @@ async function checkBuild(root, build) {
     };
   }
   if (build.source === void 0) {
-    const newer = await newestMtime(path3.join(root, "src"));
+    const newer = await newestMtime(path4.join(root, "src"));
     if (newer > oldest) {
       return {
         name: "build",
@@ -9714,7 +9753,7 @@ async function newestMtime(dir) {
   const entries = await readdir(dir, { withFileTypes: true, recursive: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.isFile() && entry.name.endsWith(".ts")) {
-      const info = await stat2(path3.join(entry.parentPath, entry.name)).catch(() => void 0);
+      const info = await stat2(path4.join(entry.parentPath, entry.name)).catch(() => void 0);
       newest = Math.max(newest, info?.mtimeMs ?? 0);
     }
   }
@@ -9817,6 +9856,25 @@ async function checkStartupLog(file, now) {
   }
   return { name, status: "pass", detail: `the last session start${version} was ${when}` };
 }
+function checkScope(bot, status, deps) {
+  const name = "sidecar scope";
+  if (status.scope !== void 0) {
+    return { name, status: "pass", bot: bot.name, detail: `runs in ${status.scope}` };
+  }
+  if (!bot.sidecarScope) {
+    return { name, status: "pass", bot: bot.name, detail: "n/a: sidecar.scope is off" };
+  }
+  if (!(deps.canUseScope ?? canUseScope)()) {
+    return { name, status: "pass", bot: bot.name, detail: "n/a: no systemd user session here" };
+  }
+  return {
+    name,
+    status: "warn",
+    bot: bot.name,
+    detail: `started directly, not in ${sidecarScopeUnit(bot.name)}: it dies with the service or terminal that started it`,
+    hint: `/teleclaude restart ${bot.name}, then /teleclaude logs ${bot.name} if it falls back again`
+  };
+}
 async function checkSidecar(bot, deps) {
   let answers;
   try {
@@ -9875,6 +9933,9 @@ async function checkSidecar(bot, deps) {
         hint: `/teleclaude restart ${bot.name}`
       }
     );
+  }
+  if (status !== void 0) {
+    checks.push(checkScope(bot, status, deps));
   }
   if (answers.bot !== void 0) {
     checks.push({
@@ -10007,15 +10068,15 @@ function idList(value) {
   }
   return ids;
 }
-function historyRange(options, now = Date.now()) {
-  const ids = idList(options.ids);
-  const last = positive(options.last, "last");
-  const sinceId = positive(options.sinceId, "since_id");
-  const fromId = positive(options.fromId, "from_id");
-  const toId = positive(options.toId, "to_id");
-  const since = options.since ? options.since : void 0;
-  const until = options.until ? options.until : void 0;
-  const after = options.afterInstruction === true;
+function historyRange(options2, now = Date.now()) {
+  const ids = idList(options2.ids);
+  const last = positive(options2.last, "last");
+  const sinceId = positive(options2.sinceId, "since_id");
+  const fromId = positive(options2.fromId, "from_id");
+  const toId = positive(options2.toId, "to_id");
+  const since = options2.since ? options2.since : void 0;
+  const until = options2.until ? options2.until : void 0;
+  const after = options2.afterInstruction === true;
   const kinds = [
     after,
     ids !== void 0,
@@ -10063,25 +10124,25 @@ function historyRange(options, now = Date.now()) {
 import { createHash } from "node:crypto";
 import { chmod, lstat as lstat2, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 var MAX_SOCKET_PATH = 100;
 function runtimeDir(env = process.env) {
   if (env.XDG_RUNTIME_DIR) {
-    return path4.join(env.XDG_RUNTIME_DIR, "teleclaude");
+    return path5.join(env.XDG_RUNTIME_DIR, "teleclaude");
   }
   const uid = process.getuid?.() ?? "user";
-  return path4.join(tmpdir(), `teleclaude-${uid}`);
+  return path5.join(tmpdir(), `teleclaude-${uid}`);
 }
 function botPaths(bot, dir = runtimeDir()) {
-  let socket = path4.join(dir, `${bot}.sock`);
+  let socket = path5.join(dir, `${bot}.sock`);
   if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
     const digest = createHash("sha256").update(bot).digest("hex").slice(0, 16);
-    socket = path4.join(dir, `${digest}.sock`);
+    socket = path5.join(dir, `${digest}.sock`);
   }
   return {
     socket,
-    lock: path4.join(dir, `${bot}.lock`),
-    log: path4.join(dir, `${bot}.log`)
+    lock: path5.join(dir, `${bot}.lock`),
+    log: path5.join(dir, `${bot}.log`)
   };
 }
 async function ensureRuntimeDir(dir = runtimeDir()) {
@@ -10296,7 +10357,7 @@ function namedBot(config, name) {
 
 // src/shared/telemetry/files.ts
 import { homedir as homedir2 } from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 
 // src/shared/telemetry/otlp.ts
 var SEVERITY = { debug: 5, info: 9, warn: 13, error: 17 };
@@ -10307,10 +10368,10 @@ var BY_SEVERITY = new Map(
 // src/shared/telemetry/files.ts
 function defaultTelemetryDir(env = process.env, platform = process.platform, home = homedir2()) {
   if (platform === "darwin") {
-    return path5.join(home, "Library", "Logs", "teleclaude", "otel");
+    return path6.join(home, "Library", "Logs", "teleclaude", "otel");
   }
-  const base = env.XDG_STATE_HOME || path5.join(home, ".local", "state");
-  return path5.join(base, "teleclaude", "otel");
+  const base = env.XDG_STATE_HOME || path6.join(home, ".local", "state");
+  return path6.join(base, "teleclaude", "otel");
 }
 
 // src/shared/telemetry/metrics.ts
@@ -10354,9 +10415,9 @@ function renderPrometheus(metrics) {
 
 // src/shared/transcription-env.ts
 import { execFile } from "node:child_process";
-import { existsSync as existsSync2 } from "node:fs";
+import { existsSync as existsSync3 } from "node:fs";
 import { mkdir as mkdir2, readdir as readdir2, readFile as readFile6, rm, stat as stat4, writeFile } from "node:fs/promises";
-import path6 from "node:path";
+import path7 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/sidecar/lock.ts
@@ -10367,8 +10428,8 @@ var MAX_ATTEMPTS = 20;
 var Lock = class {
   #path;
   #pid;
-  constructor(path9, pid) {
-    this.#path = path9;
+  constructor(path10, pid) {
+    this.#path = path10;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -10379,11 +10440,11 @@ var Lock = class {
     }
   }
 };
-async function acquireLock(lockPath, options = {}) {
-  const pid = options.pid ?? process.pid;
-  const isAlive = options.isAlive ?? processExists;
-  const isServing = options.isServing ?? (async () => false);
-  const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
+async function acquireLock(lockPath, options2 = {}) {
+  const pid = options2.pid ?? process.pid;
+  const isAlive = options2.isAlive ?? processExists;
+  const isServing = options2.isServing ?? (async () => false);
+  const graceMs = options2.graceMs ?? DEFAULT_GRACE_MS;
   const holderIsLive = async () => {
     const info = await stat3(lockPath).catch(() => void 0);
     if (info === void 0) {
@@ -10509,7 +10570,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile6(path6.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile6(path7.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -10537,7 +10598,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir2(path6.dirname(dir), { recursive: true });
+  await mkdir2(path7.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: async () => true });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -10570,28 +10631,28 @@ async function installEnv(config, deps = {}) {
       await step(`creating the environment in ${dir}`, python, ["-m", "venv", dir]);
       await writeMarker(dir, marker);
     }
-    const bin = path6.join(dir, "bin");
-    await step("installing faster-whisper", path6.join(bin, "pip"), [
+    const bin = path7.join(dir, "bin");
+    await step("installing faster-whisper", path7.join(bin, "pip"), [
       "install",
       "--disable-pip-version-check",
       ...PACKAGES
     ]);
     if (gpu) {
-      await step("installing the CUDA libraries (about 2.5 GB)", path6.join(bin, "pip"), [
+      await step("installing the CUDA libraries (about 2.5 GB)", path7.join(bin, "pip"), [
         "install",
         "--disable-pip-version-check",
         ...GPU_PACKAGES
       ]);
     }
-    await step(`downloading the ${config.model} model`, path6.join(bin, "python"), [
+    await step(`downloading the ${config.model} model`, path7.join(bin, "python"), [
       script,
       "--download-only",
       "--model",
       config.model,
       "--model-dir",
-      path6.join(dir, "models")
+      path7.join(dir, "models")
     ]);
-    const version = await run(path6.join(bin, "python"), [
+    const version = await run(path7.join(bin, "python"), [
       "-c",
       "import faster_whisper; print(faster_whisper.__version__)"
     ]);
@@ -10648,25 +10709,25 @@ async function envStatus(config) {
     state: state.state,
     ...state.state === "managed" && { marker: state.marker },
     ...state.state === "managed" && {
-      modelsBytes: await folderSize(path6.join(config.venv, "models"))
+      modelsBytes: await folderSize(path7.join(config.venv, "models"))
     },
     installing: lock !== void 0
   };
 }
 function transcriberScript(from = import.meta.url) {
-  const here = path6.dirname(fileURLToPath2(from));
+  const here = path7.dirname(fileURLToPath2(from));
   const candidates = [
-    path6.resolve(here, "..", "scripts", "transcribe.py"),
-    path6.resolve(here, "..", "..", "scripts", "transcribe.py")
+    path7.resolve(here, "..", "scripts", "transcribe.py"),
+    path7.resolve(here, "..", "..", "scripts", "transcribe.py")
   ];
-  return candidates.find((file) => existsSync2(file)) ?? candidates[0];
+  return candidates.find((file) => existsSync3(file)) ?? candidates[0];
 }
 async function hasNvidiaGpu(run = runProgram) {
   const result = await run("nvidia-smi", ["-L"]);
   return result.code === 0 && /GPU/.test(result.stdout);
 }
 async function writeMarker(dir, marker) {
-  await writeFile(path6.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+  await writeFile(path7.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
 async function folderSize(dir) {
@@ -10674,7 +10735,7 @@ async function folderSize(dir) {
   const entries = await readdir2(dir, { withFileTypes: true, recursive: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.isFile()) {
-      const info = await stat4(path6.join(entry.parentPath, entry.name)).catch(() => void 0);
+      const info = await stat4(path7.join(entry.parentPath, entry.name)).catch(() => void 0);
       total += info?.size ?? 0;
     }
   }
@@ -10732,7 +10793,7 @@ function readResumable(file, sessionId) {
 
 // src/sidecar/store.ts
 import { homedir as homedir3 } from "node:os";
-import path7 from "node:path";
+import path8 from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
 // src/sidecar/media.ts
@@ -10741,65 +10802,109 @@ var MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 // src/sidecar/store.ts
 function dataDir(env = process.env) {
-  const base = env.XDG_DATA_HOME || path7.join(homedir3(), ".local", "share");
-  return path7.join(base, "teleclaude");
+  const base = env.XDG_DATA_HOME || path8.join(homedir3(), ".local", "share");
+  return path8.join(base, "teleclaude");
 }
 function storePath(bot, dir = dataDir()) {
-  return path7.join(dir, `${bot}.sqlite`);
+  return path8.join(dir, `${bot}.sqlite`);
 }
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 
-// src/ctl/main.ts
-var { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    session: { type: "string" },
-    project: { type: "string" },
-    bot: { type: "string" },
-    mode: { type: "string" },
-    model: { type: "string" },
-    chat: { type: "string" },
-    thread: { type: "string" },
-    "project-file": { type: "string" },
-    "if-unattached": { type: "boolean" },
-    resume: { type: "boolean" },
-    last: { type: "string" },
-    "since-id": { type: "string" },
-    ids: { type: "string" },
-    "after-instruction": { type: "boolean" },
-    unread: { type: "boolean" },
-    kept: { type: "boolean" },
-    pinned: { type: "boolean" },
-    tag: { type: "string" },
-    set: { type: "boolean" },
-    for: { type: "string" },
-    action: { type: "string" },
-    before: { type: "string" },
-    "from-id": { type: "string" },
-    "to-id": { type: "string" },
-    since: { type: "string" },
-    until: { type: "string" },
-    poll: { type: "string" },
-    open: { type: "boolean" },
-    kind: { type: "string" },
-    limit: { type: "string" },
-    message: { type: "string" },
-    retry: { type: "boolean" },
-    dir: { type: "string" },
-    emoji: { type: "string" },
-    "custom-emoji": { type: "string" },
-    "to-user": { type: "string" },
-    "reply-to-ephemeral": { type: "string" },
-    "notify-reactions": { type: "boolean" },
-    silent: { type: "boolean" },
-    buttons: { type: "string" },
-    once: { type: "boolean" },
-    format: { type: "string" },
-    "link-preview": { type: "string" },
-    pin: { type: "boolean" },
-    ephemeral: { type: "string" }
+// src/ctl/args.ts
+var TRUE_VALUES = /* @__PURE__ */ new Set(["true", "yes", "1"]);
+var FALSE_VALUES = /* @__PURE__ */ new Set(["false", "no", "0"]);
+function normaliseFlags(argv, flags) {
+  const out = [];
+  for (const [index, arg] of argv.entries()) {
+    if (arg === "--") {
+      out.push(...argv.slice(index));
+      break;
+    }
+    const match = /^--([^=]+)=(.*)$/s.exec(arg);
+    const name = match?.[1];
+    const value = match?.[2];
+    if (name === void 0 || value === void 0 || !flags.has(name)) {
+      out.push(arg);
+      continue;
+    }
+    const lower = value.toLowerCase();
+    if (TRUE_VALUES.has(lower)) {
+      out.push(`--${name}`);
+    } else if (!FALSE_VALUES.has(lower)) {
+      throw new Error(`--${name} takes true, false, yes, no, 1 or 0, not "${value}"`);
+    }
   }
-});
+  return out;
+}
+
+// src/ctl/main.ts
+var options = {
+  session: { type: "string" },
+  project: { type: "string" },
+  bot: { type: "string" },
+  mode: { type: "string" },
+  model: { type: "string" },
+  chat: { type: "string" },
+  thread: { type: "string" },
+  "project-file": { type: "string" },
+  "if-unattached": { type: "boolean" },
+  resume: { type: "boolean" },
+  last: { type: "string" },
+  "since-id": { type: "string" },
+  ids: { type: "string" },
+  "after-instruction": { type: "boolean" },
+  unread: { type: "boolean" },
+  kept: { type: "boolean" },
+  pinned: { type: "boolean" },
+  tag: { type: "string" },
+  set: { type: "boolean" },
+  for: { type: "string" },
+  action: { type: "string" },
+  before: { type: "string" },
+  "from-id": { type: "string" },
+  "to-id": { type: "string" },
+  since: { type: "string" },
+  until: { type: "string" },
+  poll: { type: "string" },
+  open: { type: "boolean" },
+  kind: { type: "string" },
+  limit: { type: "string" },
+  message: { type: "string" },
+  retry: { type: "boolean" },
+  dir: { type: "string" },
+  emoji: { type: "string" },
+  "custom-emoji": { type: "string" },
+  "to-user": { type: "string" },
+  "reply-to-ephemeral": { type: "string" },
+  "notify-reactions": { type: "boolean" },
+  silent: { type: "boolean" },
+  buttons: { type: "string" },
+  once: { type: "boolean" },
+  format: { type: "string" },
+  "link-preview": { type: "string" },
+  pin: { type: "boolean" },
+  ephemeral: { type: "string" },
+  via: { type: "string" }
+};
+function parseCommandLine() {
+  const flags = new Set(
+    Object.entries(options).filter(([, option]) => option.type === "boolean").map(([name]) => name)
+  );
+  try {
+    return parseArgs({
+      args: normaliseFlags(process.argv.slice(2), flags),
+      allowPositionals: true,
+      options
+    });
+  } catch (error) {
+    process.stdout.write(
+      `${JSON.stringify({ ok: false, error: "bad-arguments", message: error.message })}
+`
+    );
+    process.exit(2);
+  }
+}
+var { values, positionals } = parseCommandLine();
 function keepUntil(value) {
   if (value === void 0) {
     throw new Error("--for is required: a duration such as 30d, forever, or default");
@@ -11167,7 +11272,8 @@ async function request(verb, sessionId) {
         ...ephemeralOptions(),
         ...buttonOptions(),
         ...formatOptions(),
-        ...values.silent === true && { silent: true }
+        ...values.silent === true && { silent: true },
+        ...values.via !== void 0 && { via: values.via }
       };
     }
     case "edit": {
@@ -11359,7 +11465,7 @@ async function doctor() {
     runtimeDir: runtimeDir(),
     dataDir: dataDir(),
     telemetryDir: (bot) => bot.telemetry.dir ?? defaultTelemetryDir(),
-    startupLog: path8.join(homedir4(), ".local", "state", "teleclaude", "plugin-start.log"),
+    startupLog: path9.join(homedir4(), ".local", "state", "teleclaude", "plugin-start.log"),
     ask: askSidecar,
     transcription: (bot) => envStatus(bot.transcribe),
     now: Date.now,
