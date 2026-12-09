@@ -15,6 +15,9 @@ import { parseWidgetsConfig, WidgetError, type WidgetsConfig } from "./widgets.j
  *   my_bot:                 # bot name: letters, digits, _ and -
  *     api-key: "123:ABC…"   # token from BotFather
  *     owner-id: 123456789   # numeric Telegram user ID of the only accepted sender
+ *                           # (left out: setup mode, the bot only tells people their id)
+ * telegram-test:            # optional; bots on Telegram's test server, named test:<name>
+ *   my_bot: { api-key: "…", owner-id: 987654 }
  * default-bot: my_bot       # optional; needed only with several bots
  * retention: 1w             # optional; how long messages are kept (also per bot)
  * stale-after: 10m          # optional; older messages are kept, not acted on (also per bot)
@@ -34,6 +37,37 @@ import { parseWidgetsConfig, WidgetError, type WidgetsConfig } from "./widgets.j
 
 /** Allowed bot names; a name is also used in socket and lock file names. */
 export const BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Which Telegram a bot lives on: the real one, or Telegram's separate test
+ * server (its own accounts, bots and BotFather; nothing shared).
+ */
+export type BotEnvironment = "production" | "test";
+
+/** Config section per environment. */
+const ENVIRONMENT_SECTIONS: readonly [string, BotEnvironment][] = [
+  ["telegram", "production"],
+  ["telegram-test", "test"],
+];
+
+/**
+ * A bot's identity as commands, tools, `projects:` and `default-bot` name it:
+ * `name` on production, `test:name` on the test server. A plain name always
+ * means production.
+ */
+export function canonicalBotName(environment: BotEnvironment, name: string): string {
+  return environment === "test" ? `test:${name}` : name;
+}
+
+/**
+ * The bot's part of file names (socket, lock, logs, store, telemetry):
+ * production keeps its plain name, so nothing moves; test bots get
+ * `test.<name>`. A dot never appears in a bot name, so the two can't collide,
+ * and unlike `:` it is safe in file names on macOS too.
+ */
+export function botFileKey(environment: BotEnvironment, name: string): string {
+  return environment === "test" ? `test.${name}` : name;
+}
 
 const TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
 
@@ -106,9 +140,22 @@ export class Secret {
 }
 
 export interface BotConfig {
+  /** The canonical name: `name` on production, `test:name` on the test server. */
   name: string;
+  /** Which Telegram the bot lives on. */
+  environment: BotEnvironment;
+  /** The name as written in its config section (without `test:`). */
+  configName: string;
+  /** The bot's part of file names; see {@link botFileKey}. */
+  fileKey: string;
   token: Secret;
+  /**
+   * The owner's Telegram user id; 0 in setup mode (no `owner-id` configured),
+   * where nobody is the owner and the bot only tells people their own id.
+   */
   ownerId: number;
+  /** No owner configured yet: the bot answers people with their own id and does nothing else. */
+  setupMode: boolean;
   /** How long received messages are kept, in milliseconds. */
   retentionMs: number;
   /**
@@ -484,6 +531,7 @@ export function parseConfig(text: string, source = "config"): Config {
     root,
     [
       "telegram",
+      "telegram-test",
       "default-bot",
       "projects",
       "retention",
@@ -513,84 +561,105 @@ export function parseConfig(text: string, source = "config"): Config {
       ? DEFAULT_RETENTION_MS
       : parseDuration(root.retention, `${source}: retention`);
 
-  const telegram = expectMap(root.telegram, `${source}: telegram`);
+  if (root.telegram === undefined && root["telegram-test"] === undefined) {
+    throw new ConfigError(`${source}: telegram must configure at least one bot`);
+  }
   const bots = new Map<string, BotConfig>();
-  for (const [name, value] of Object.entries(telegram)) {
-    const where = `${source}: telegram.${name}`;
-    if (!BOT_NAME.test(name)) {
-      throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
+  for (const [section, environment] of ENVIRONMENT_SECTIONS) {
+    if (root[section] === undefined) {
+      continue;
     }
-    const bot = expectMap(value, where);
-    rejectUnknownKeys(
-      bot,
-      [
-        "api-key",
-        "owner-id",
-        "retention",
-        "stale-after",
-        "delegate",
-        "commands",
-        "transcribe",
-        "confirm",
-        "widgets",
-        "telemetry",
-        "pinned-retention",
-        "pins-from",
-        "keep-reaction",
-      ],
-      where,
-    );
-    const token = bot["api-key"];
-    if (typeof token !== "string" || !TOKEN.test(token.trim())) {
-      throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
+    const telegram = expectMap(root[section], `${source}: ${section}`);
+    for (const [name, value] of Object.entries(telegram)) {
+      const where = `${source}: ${section}.${name}`;
+      if (!BOT_NAME.test(name)) {
+        throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
+      }
+      const bot = expectMap(value, where);
+      rejectUnknownKeys(
+        bot,
+        [
+          "api-key",
+          "owner-id",
+          "retention",
+          "stale-after",
+          "delegate",
+          "commands",
+          "transcribe",
+          "confirm",
+          "widgets",
+          "telemetry",
+          "pinned-retention",
+          "pins-from",
+          "keep-reaction",
+        ],
+        where,
+      );
+      const token = bot["api-key"];
+      if (typeof token !== "string" || !TOKEN.test(token.trim())) {
+        throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
+      }
+      // Without owner-id the bot starts in setup mode and tells people their id.
+      const ownerId = bot["owner-id"] ?? 0;
+      if (
+        bot["owner-id"] !== undefined &&
+        (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0)
+      ) {
+        throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
+      }
+      const retentionMs =
+        bot.retention === undefined
+          ? defaultRetentionMs
+          : parseDuration(bot.retention, `${where}: retention`);
+      const delegate =
+        bot.delegate === undefined ? undefined : parseDelegate(bot.delegate, `${where}.delegate`);
+      const pinnedRetentionMs = parsePinnedRetention(
+        bot["pinned-retention"],
+        `${where}: pinned-retention`,
+      );
+      const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
+      const commands = parseCommands(bot.commands, `${where}.commands`);
+      // A bot's own transcribe section replaces the top-level one; `false` turns it off.
+      const transcribe =
+        bot.transcribe === false
+          ? undefined
+          : bot.transcribe === undefined
+            ? defaultTranscribe
+            : parseTranscribe(bot.transcribe, `${where}.transcribe`);
+      const canonical = canonicalBotName(environment, name);
+      bots.set(canonical, {
+        name: canonical,
+        environment,
+        configName: name,
+        fileKey: botFileKey(environment, name),
+        token: new Secret(token.trim()),
+        ownerId: ownerId as number,
+        setupMode: bot["owner-id"] === undefined,
+        retentionMs,
+        staleAfterMs:
+          bot["stale-after"] === undefined
+            ? defaultStaleAfterMs
+            : parseStaleAfter(bot["stale-after"], `${where}: stale-after`),
+        ...(delegate !== undefined && { delegate }),
+        commands,
+        ...(transcribe !== undefined && { transcribe }),
+        confirm:
+          bot.confirm === undefined
+            ? defaultConfirm
+            : parseConfirm(bot.confirm, `${where}: confirm`),
+        ...(bot.widgets !== undefined && {
+          widgets: parseWidgets(bot.widgets, `${where}.widgets`),
+        }),
+        // A bot's own telemetry keys override the top-level ones, key by key.
+        telemetry:
+          bot.telemetry === undefined
+            ? defaultTelemetry
+            : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
+        ...(pinnedRetentionMs !== undefined && { pinnedRetentionMs }),
+        pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
+        ...(keepReaction !== undefined && { keepReaction }),
+      });
     }
-    const ownerId = bot["owner-id"];
-    if (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0) {
-      throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
-    }
-    const retentionMs =
-      bot.retention === undefined
-        ? defaultRetentionMs
-        : parseDuration(bot.retention, `${where}: retention`);
-    const delegate =
-      bot.delegate === undefined ? undefined : parseDelegate(bot.delegate, `${where}.delegate`);
-    const pinnedRetentionMs = parsePinnedRetention(
-      bot["pinned-retention"],
-      `${where}: pinned-retention`,
-    );
-    const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
-    const commands = parseCommands(bot.commands, `${where}.commands`);
-    // A bot's own transcribe section replaces the top-level one; `false` turns it off.
-    const transcribe =
-      bot.transcribe === false
-        ? undefined
-        : bot.transcribe === undefined
-          ? defaultTranscribe
-          : parseTranscribe(bot.transcribe, `${where}.transcribe`);
-    bots.set(name, {
-      name,
-      token: new Secret(token.trim()),
-      ownerId,
-      retentionMs,
-      staleAfterMs:
-        bot["stale-after"] === undefined
-          ? defaultStaleAfterMs
-          : parseStaleAfter(bot["stale-after"], `${where}: stale-after`),
-      ...(delegate !== undefined && { delegate }),
-      commands,
-      ...(transcribe !== undefined && { transcribe }),
-      confirm:
-        bot.confirm === undefined ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
-      ...(bot.widgets !== undefined && { widgets: parseWidgets(bot.widgets, `${where}.widgets`) }),
-      // A bot's own telemetry keys override the top-level ones, key by key.
-      telemetry:
-        bot.telemetry === undefined
-          ? defaultTelemetry
-          : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
-      ...(pinnedRetentionMs !== undefined && { pinnedRetentionMs }),
-      pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
-      ...(keepReaction !== undefined && { keepReaction }),
-    });
   }
   if (bots.size === 0) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);

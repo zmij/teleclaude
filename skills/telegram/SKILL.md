@@ -29,6 +29,11 @@ What reaches you: private messages from the owner and from users granted DM acce
 messages that mention the bot or reply to one of its messages, from the owner or users granted
 group access. Everything else is only stored.
 
+A bot is named by its config name, which the tools' `bot` argument takes: `mybot` for a
+production bot, `test:mybot` for one on Telegram's test server (a separate Telegram; never mix the
+two up). A bot in setup mode (no owner configured yet) only tells people their id; sessions can't
+attach to it.
+
 ## Who sent it
 
 Every sender is shown as `Name (@username, id N, access)`, where access is `owner`, `DM access`,

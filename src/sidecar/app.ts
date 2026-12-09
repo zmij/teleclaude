@@ -131,10 +131,15 @@ async function publishMenus(
       commands: [...configured(true), ...toMenu(forEveryone, true)],
       scope: { type: "all_group_chats" } as const,
     },
-    {
-      commands: [...configured(false), ...toMenu(entries, false)],
-      scope: { type: "chat", chat_id: bot.ownerId } as const,
-    },
+    // No owner yet in setup mode, so no owner's menu either.
+    ...(bot.setupMode
+      ? []
+      : [
+          {
+            commands: [...configured(false), ...toMenu(entries, false)],
+            scope: { type: "chat", chat_id: bot.ownerId } as const,
+          },
+        ]),
   ];
   for (const { commands, scope } of menus) {
     try {
@@ -1259,7 +1264,26 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     return pinned.message_id;
   };
 
+  // Setup mode: when each person last got their id, so a chatty user gets it once a minute.
+  const setupAnswered = new Map<number, number>();
+  const handleSetup = async (message: TgMessage): Promise<void> => {
+    const from = message.from;
+    if (message.chat.type !== "private" || from === undefined || from.is_bot) {
+      return;
+    }
+    events.info("setup.sender", "a message reached the bot in setup mode", { user_id: from.id });
+    const last = setupAnswered.get(from.id);
+    if (last !== undefined && now() - last < SETUP_REPLY_INTERVAL_MS) {
+      return;
+    }
+    setupAnswered.set(from.id, now());
+    await sendText(message.chat.id, setupReply(bot.name, from.id), undefined, "sidecar");
+  };
+
   const handle = async (message: TgMessage): Promise<void> => {
+    if (bot.setupMode) {
+      return handleSetup(message);
+    }
     if (
       message.forward_origin !== undefined &&
       message.chat.type === "private" &&
@@ -1588,6 +1612,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       info: {
         bot: await telegram.describeBot(),
         polling: telegram.polling,
+        ...(bot.setupMode && { setupMode: true }),
+        ...(bot.environment === "test" && { environment: "test" as const }),
         ...(label !== undefined && { attachedLabel: label }),
         ...(server.attachedDelegation !== undefined && { delegation: server.attachedDelegation }),
         transcription: await transcription.state(),
@@ -1793,6 +1819,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const statusExtras = async (): Promise<Partial<StatusResult>> => {
     const activity = telegram.activity;
     return {
+      ...(bot.setupMode && { setupMode: true }),
+      ...(bot.environment === "test" && { environment: "test" as const }),
       version: build.version,
       ...(build.source !== undefined && { source: build.source }),
       startedAt,
@@ -1822,6 +1850,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
 
   const server = new SidecarServer({
+    ...(bot.setupMode && { setupMode: setupModeReason(bot.name) }),
     statusExtras,
     health,
     messenger: {
@@ -1918,7 +1947,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }),
     logs: (query) => {
       const telemetry = bot.telemetry;
-      const file = logFilePath(telemetry.dir ?? defaultTelemetryDir(), bot.name);
+      const file = logFilePath(telemetry.dir ?? defaultTelemetryDir(), bot.fileKey);
       return queryLogs(logFiles(file, telemetry.logFiles), query, { bot: bot.name });
     },
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
@@ -2087,4 +2116,24 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       await server.close();
     },
   };
+}
+
+/** How often a person in setup mode gets their id again. */
+export const SETUP_REPLY_INTERVAL_MS = 60 * 1000;
+
+/** The setup-mode answer: the sender's own id, and where it goes. */
+export function setupReply(botName: string, userId: number): string {
+  return (
+    `Setup mode: your Telegram id is ${userId}.\n` +
+    `Set it as owner-id for the bot ${botName} in ~/.config/teleclaude/config.yaml ` +
+    "(then restart its sidecar). Until then this bot only tells people their id."
+  );
+}
+
+/** Why a session can't act on a bot in setup mode. */
+export function setupModeReason(botName: string): string {
+  return (
+    `${botName} is in setup mode: it has no owner-id yet, so it only tells people their id. ` +
+    "Message the bot privately to learn yours, set it as owner-id in the config, then restart the sidecar."
+  );
 }

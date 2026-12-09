@@ -867,11 +867,17 @@ export type ErrorCode =
   /** A widget action was refused (invalid layout or data, unknown widget) or failed. */
   | "widget-failed"
   /** Keeping messages or managing pins failed, or this sidecar keeps no store. */
-  | "retention-failed";
+  | "retention-failed"
+  /** The bot has no owner configured yet (setup mode): it only tells people their id. */
+  | "setup-mode";
 
 export interface StatusResult {
   registered: boolean;
   attached: boolean;
+  /** No owner-id configured: the bot only tells people their id; sessions can't attach. */
+  setupMode?: boolean;
+  /** Which Telegram the bot lives on, when not production. */
+  environment?: "test";
   /** The sidecar's process id (for /teleclaude restart's report). */
   pid?: number;
   /** Label of the session attached to this bot, if any. */
@@ -955,6 +961,10 @@ export interface GroupInfo extends GroupRef {
 export interface BotInfo {
   bot: BotSettings;
   polling: boolean;
+  /** No owner-id configured: the bot only tells people their id. */
+  setupMode?: boolean;
+  /** Which Telegram the bot lives on, when not production. */
+  environment?: "test";
   attachedLabel?: string;
   /** How the attached session handles messages, when it delegates them. */
   delegation?: Delegation;

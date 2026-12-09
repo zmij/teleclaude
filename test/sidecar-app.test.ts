@@ -399,8 +399,12 @@ describe("sidecar with Telegram, store and sessions", () => {
 
   const bot: BotConfig = {
     name: "test_bot",
+    environment: "production",
+    configName: "test_bot",
+    fileKey: "test_bot",
     token: new Secret("1:fake"),
     ownerId: OWNER,
+    setupMode: false,
     retentionMs: 7 * 24 * 60 * 60 * 1000,
     // Test messages carry a fixed 2023 date: off, except in the backlog tests.
     staleAfterMs: 0,
@@ -717,6 +721,77 @@ describe("sidecar with Telegram, store and sessions", () => {
       await expect(
         request({ type: "transcribe", sessionId: "a", messageId: note.message_id }),
       ).rejects.toThrow(/not set up/);
+    });
+  });
+
+  it("reports a test-server bot as such and works the same otherwise", async () => {
+    await sidecar.stop();
+    sidecar = await startSidecar({
+      bot: { ...bot, name: "test:test_bot", environment: "test", fileKey: "test.test_bot" },
+      telegram,
+      store,
+      socketPath,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      log: () => {},
+    });
+    const events = await attachedSession("t");
+    await telegram.receive({
+      ...dm(OWNER, "hello from the test server"),
+      date: Math.floor(Date.now() / 1000),
+    });
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toMatchObject({ type: "message", text: "hello from the test server" }),
+    );
+    const status = await request({ type: "status", sessionId: "t" });
+    expect(status.status).toMatchObject({ environment: "test", attached: true });
+    expect(status.status?.setupMode).toBeUndefined();
+  });
+
+  describe("setup mode (no owner-id configured)", () => {
+    beforeEach(async () => {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, ownerId: 0, setupMode: true },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    });
+
+    it("tells each person their own id, once a minute, and delivers nothing", async () => {
+      const bridge = await SidecarConnection.connect(socketPath);
+      connections.push(bridge);
+      const events: SessionEvent[] = [];
+      bridge.onEvent((event) => events.push(event));
+      await bridge.request({ type: "register", sessionId: "s", label: "s" });
+
+      await telegram.receive(dm(STRANGER, "hello?"));
+      await telegram.receive(dm(STRANGER, "anyone?"));
+      await telegram.receive(dm(PEN_PAL, "hi"));
+      const replies = telegram.sent.filter((sent) => /Setup mode/.test(sent.text));
+      expect(replies.map((r) => r.chatId)).toEqual([STRANGER, PEN_PAL]);
+      expect(replies[0]?.text).toMatch(new RegExp(`your Telegram id is ${STRANGER}\\.`));
+      expect(replies[0]?.text).toMatch(/owner-id for the bot test_bot/);
+      expect(events.filter((event) => event.type === "message")).toEqual([]);
+    });
+
+    it("refuses attaching and sending, but answers status", async () => {
+      const bridge = await SidecarConnection.connect(socketPath);
+      connections.push(bridge);
+      await bridge.request({ type: "register", sessionId: "s", label: "s" });
+      await expect(bridge.request({ type: "attach", sessionId: "s" })).rejects.toThrow(
+        /setup mode: it has no owner-id yet/,
+      );
+      await expect(
+        bridge.request({ type: "send", sessionId: "s", text: "x", chatId: STRANGER }),
+      ).rejects.toThrow(/setup mode/);
+      const status = await bridge.request({ type: "status", sessionId: "s" });
+      expect(status.status).toMatchObject({ setupMode: true, attached: false });
+      expect(telegram.menus.some((menu) => menu.scope === "chat:0")).toBe(false);
     });
   });
 

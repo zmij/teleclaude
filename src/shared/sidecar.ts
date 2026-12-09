@@ -33,13 +33,18 @@ export async function resolveTarget(
   const config = await loadConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
   await ensureRuntimeDir();
-  return { bot, paths: botPaths(bot.name) };
+  return { bot, paths: botPaths(bot.fileKey) };
 }
 
 /** The configured bot names and the project's default, without anything secret. */
-export async function listBots(
-  projectDir: string | undefined,
-): Promise<{ bots: string[]; default: string | null }> {
+export async function listBots(projectDir: string | undefined): Promise<{
+  bots: string[];
+  default: string | null;
+  /** Bots on Telegram's test server (canonical names). */
+  test: string[];
+  /** Bots with no owner-id yet, which only tell people their id. */
+  setup: string[];
+}> {
   const config = await loadConfig();
   let defaultBot: string | null = null;
   try {
@@ -49,7 +54,13 @@ export async function listBots(
       throw error;
     }
   }
-  return { bots: [...config.bots.keys()], default: defaultBot };
+  const all = [...config.bots.values()];
+  return {
+    bots: all.map((bot) => bot.name),
+    default: defaultBot,
+    test: all.filter((bot) => bot.environment === "test").map((bot) => bot.name),
+    setup: all.filter((bot) => bot.setupMode).map((bot) => bot.name),
+  };
 }
 
 /** A bot's delegation defaults for the plugin: model, mode and instruction text, nothing secret. */
