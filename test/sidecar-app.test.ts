@@ -15,6 +15,7 @@ import type {
   CallbackPress,
   EphemeralSend,
   InlineKeyboard,
+  MembershipUpdate,
   OutgoingMedia,
   PollingEnd,
   ReactionUpdate,
@@ -102,6 +103,28 @@ class FakeTelegram implements TelegramPort {
 
   press(press: CallbackPress) {
     return this.#onCallback?.(press);
+  }
+
+  /** Bot API calls made through callApi (admin actions), and what each method answers. */
+  readonly apiCalls: { method: string; params: Record<string, unknown> }[] = [];
+  apiResults = new Map<string, unknown>();
+  readonly chatPhotos: { chatId: number; path: string }[] = [];
+  /** The bot's status and rights in GROUP, as describeGroup reports them. */
+  groupStatus = "administrator";
+  groupRights = ["can_pin_messages"];
+  #onMembership: ((update: MembershipUpdate) => Promise<void>) | undefined;
+
+  async callApi(method: string, params: Record<string, unknown>) {
+    this.apiCalls.push({ method, params });
+    return this.apiResults.has(method) ? this.apiResults.get(method) : true;
+  }
+
+  async setChatPhoto(chatId: number, path: string) {
+    this.chatPhotos.push({ chatId, path });
+  }
+
+  membership(update: MembershipUpdate) {
+    return this.#onMembership?.(update);
   }
 
   async memberStatus() {
@@ -233,7 +256,9 @@ class FakeTelegram implements TelegramPort {
     onPoll?: (update: PollUpdate) => Promise<void>,
     onReaction?: (update: ReactionUpdate) => Promise<void>,
     onCallback?: (press: CallbackPress) => Promise<void>,
+    onMembership?: (update: MembershipUpdate) => Promise<void>,
   ) {
+    this.#onMembership = onMembership;
     this.#onPoll = onPoll;
     this.#onReaction = onReaction;
     this.#onCallback = onCallback;
@@ -266,8 +291,8 @@ class FakeTelegram implements TelegramPort {
       id: GROUP,
       title: "Team",
       type: "supergroup",
-      status: "administrator",
-      rights: ["can_pin_messages"],
+      status: this.groupStatus,
+      rights: this.groupRights,
       isForum: true,
       joinToSend: false,
       memberPermissions: ["can_send_messages"],
@@ -337,6 +362,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     retentionMs: 7 * 24 * 60 * 60 * 1000,
     // Test messages carry a fixed 2023 date: off, except in the backlog tests.
     staleAfterMs: 0,
+    confirm: "destructive",
     commands: new Map([
       [
         "start",
@@ -2598,5 +2624,278 @@ describe("sidecar with Telegram, store and sessions", () => {
     await request({ type: "resume-polling", sessionId: "a" });
     expect(telegram.starts).toBe(2);
     await vi.waitFor(() => expect(events.at(-1)).toEqual({ type: "polling-resumed" }));
+  });
+
+  describe("admin actions", () => {
+    const CONFIRM_MS = 300;
+    const adminRequest = (action: Record<string, unknown>, chatId = GROUP) =>
+      request({ type: "admin", sessionId: "a", chatId, action } as never);
+    const results = (events: SessionEvent[]) => events.filter((e) => e.type === "admin-result");
+    /** The owner's confirmation message: its id and the Confirm/Cancel callback data. */
+    const confirmation = () => {
+      const entry = [...telegram.keyboards.entries()].find(([, k]) =>
+        k.inline_keyboard[0]?.[0]?.callback_data?.startsWith("a:"),
+      );
+      const [messageId, keyboard] = entry ?? [0, { inline_keyboard: [[]] }];
+      const row = keyboard.inline_keyboard[0] ?? [];
+      return {
+        messageId,
+        yes: row[0]?.callback_data as string,
+        no: row[1]?.callback_data as string,
+      };
+    };
+    const pressAs = (id: string, from: number, messageId: number, data: string): CallbackPress => ({
+      id,
+      from: { id: from, first_name: `user${from}` },
+      message: { message_id: messageId, chat: { id: OWNER } },
+      data,
+    });
+    const member = (id: number, status: string, extra: Record<string, unknown> = {}) => ({
+      status,
+      user: { id, first_name: `user${id}` },
+      ...extra,
+    });
+
+    beforeEach(async () => {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        confirmTimeoutMs: CONFIRM_MS,
+        onIdle: () => {},
+        log: () => {},
+      });
+      // The owner addressed the bot in the group, so sessions may act there.
+      await telegram.receive(inGroup(OWNER, "@test_bot hello"));
+    });
+
+    it("does a harmless action right away and records it", async () => {
+      await attachedSession("a");
+      const reply = await adminRequest({ kind: "pin", messageId: 42, silent: true });
+      expect(reply.admin).toMatchObject({ status: "done" });
+      expect(telegram.apiCalls).toEqual([
+        {
+          method: "pinChatMessage",
+          params: { chat_id: GROUP, message_id: 42, disable_notification: true },
+        },
+      ]);
+    });
+
+    it("refuses when the bot lacks the right", async () => {
+      await attachedSession("a");
+      await expect(adminRequest({ kind: "topic-delete", threadId: 5 })).rejects.toThrow(
+        /lacks the admin right can_delete_messages/,
+      );
+      expect(telegram.apiCalls).toEqual([]);
+    });
+
+    it("refuses when the bot is no administrator, but still reads", async () => {
+      telegram.groupStatus = "member";
+      await attachedSession("a");
+      await expect(adminRequest({ kind: "unpin-all" })).rejects.toThrow(
+        /bot is not an administrator in "Team" \(it is member\)/,
+      );
+      telegram.apiResults.set("getChatMemberCount", 12);
+      const count = await adminRequest({ kind: "member-count" });
+      expect(count.admin).toMatchObject({ status: "done", summary: "12 member(s)" });
+    });
+
+    it("refuses chats sessions may not act in", async () => {
+      await attachedSession("a");
+      await expect(adminRequest({ kind: "pin", messageId: 1 }, -100999)).rejects.toThrow(
+        /sessions may act only/,
+      );
+    });
+
+    it("waits for the owner's confirmation of a destructive action, and only the owner's press counts", async () => {
+      const events = await attachedSession("a");
+      telegram.groupRights = ["can_restrict_members"];
+      const reply = await adminRequest({ kind: "ban", userId: STRANGER });
+      expect(reply.admin).toMatchObject({ status: "pending" });
+      expect(telegram.apiCalls).toEqual([]);
+      expect(telegram.sent.at(-1)?.chatId).toBe(OWNER);
+      expect(telegram.sent.at(-1)?.text).toMatch(/asks to BAN user 1003 from "Team"/);
+
+      const { messageId, yes } = confirmation();
+      await telegram.press(pressAs("c1", STRANGER, messageId, yes));
+      expect(telegram.answered.at(-1)).toEqual({
+        id: "c1",
+        text: "Only the bot's owner can confirm this.",
+      });
+      expect(telegram.apiCalls).toEqual([]);
+
+      await telegram.press(pressAs("c2", OWNER, messageId, yes));
+      expect(telegram.apiCalls).toEqual([
+        { method: "banChatMember", params: { chat_id: GROUP, user_id: STRANGER } },
+      ]);
+      expect(telegram.removedButtons).toContainEqual({ chatId: OWNER, messageId });
+      await vi.waitFor(() => expect(results(events)).toHaveLength(1));
+      expect(results(events)[0]).toMatchObject({ outcome: "done", chatId: GROUP });
+
+      // A second press finds nothing open.
+      await telegram.press(pressAs("c3", OWNER, messageId, yes));
+      expect(telegram.answered.at(-1)).toEqual({
+        id: "c3",
+        text: "This request is no longer open.",
+      });
+      expect(telegram.apiCalls).toHaveLength(1);
+    });
+
+    it("drops a cancelled or unanswered confirmation", async () => {
+      const events = await attachedSession("a");
+      telegram.groupRights = ["can_restrict_members"];
+      await adminRequest({ kind: "ban", userId: STRANGER });
+      const first = confirmation();
+      await telegram.press(pressAs("c1", OWNER, first.messageId, first.no));
+      await vi.waitFor(() => expect(results(events)).toHaveLength(1));
+      expect(results(events)[0]).toMatchObject({ outcome: "cancelled" });
+      telegram.keyboards.clear();
+
+      await adminRequest({
+        kind: "restrict",
+        userId: STRANGER,
+        permissions: { can_send_messages: false },
+      });
+      await vi.waitFor(() => expect(results(events)).toHaveLength(2), { timeout: CONFIRM_MS * 5 });
+      expect(results(events)[1]).toMatchObject({ outcome: "expired" });
+      expect(telegram.apiCalls).toEqual([]);
+    });
+
+    it("acts at once when the bot is configured to run on its own", async () => {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, confirm: "never" },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+      await attachedSession("a");
+      telegram.groupRights = ["can_restrict_members"];
+      const reply = await adminRequest({ kind: "ban", userId: STRANGER, revokeMessages: true });
+      expect(reply.admin).toMatchObject({ status: "done" });
+      expect(telegram.apiCalls[0]).toEqual({
+        method: "banChatMember",
+        params: { chat_id: GROUP, user_id: STRANGER, revoke_messages: true },
+      });
+    });
+
+    it("creates a topic and records it, and creates topics in the owner's chat without admin rights", async () => {
+      await attachedSession("a");
+      telegram.groupRights = ["can_manage_topics"];
+      telegram.apiResults.set("createForumTopic", {
+        message_thread_id: 77,
+        name: "Release 1.0",
+        icon_color: 7322096,
+      });
+      const reply = await adminRequest({
+        kind: "topic-create",
+        name: "Release 1.0",
+        iconColor: 7322096,
+      });
+      expect(reply.admin).toMatchObject({ status: "done", result: { threadId: 77 } });
+      expect(store.topicName(GROUP, 77)).toBe("Release 1.0");
+
+      telegram.apiResults.set("createForumTopic", { message_thread_id: 5, name: "PR 61" });
+      const dm = await adminRequest({ kind: "topic-create", name: "PR 61" }, OWNER);
+      expect(dm.admin).toMatchObject({ status: "done" });
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "createForumTopic",
+        params: { chat_id: OWNER, name: "PR 61" },
+      });
+    });
+
+    it("keeps the bot's membership, tells the owner who added it, and lists the group", async () => {
+      const events = await attachedSession("a");
+      await telegram.membership({
+        kind: "bot",
+        chat: { id: -100555, type: "supergroup", title: "Ops" },
+        from: { id: FRIEND, first_name: "Friend" },
+        old: member(900, "left"),
+        new: member(900, "administrator", { can_pin_messages: true, can_manage_topics: true }),
+        date: 1_700_000_000,
+      });
+      await vi.waitFor(() => expect(events.some((e) => e.type === "bot-membership")).toBe(true));
+      expect(events.find((e) => e.type === "bot-membership")).toMatchObject({
+        chatId: -100555,
+        status: "administrator",
+        oldStatus: "left",
+        rights: ["can_pin_messages", "can_manage_topics"],
+        by: { id: FRIEND, access: "group" },
+      });
+      expect(telegram.sent.at(-1)).toMatchObject({ chatId: OWNER });
+      expect(telegram.sent.at(-1)?.text).toMatch(/added me to "Ops"/);
+      const contacts = await request({
+        type: "contacts",
+        sessionId: "a",
+        kind: "groups",
+        limit: 50,
+      });
+      expect(contacts.contacts?.groups).toContainEqual(
+        expect.objectContaining({
+          id: -100555,
+          title: "Ops",
+          botStatus: "administrator",
+          messages: 0,
+        }),
+      );
+    });
+
+    it("delivers member changes only when watched, and join requests always", async () => {
+      telegram.groupRights = ["can_invite_users"];
+      const events = await attachedSession("a");
+      const change = (id: number) =>
+        telegram.membership({
+          kind: "member",
+          chat: { id: GROUP, type: "supergroup", title: "Team" },
+          from: { id, first_name: `user${id}` },
+          old: member(id, "left"),
+          new: member(id, "member"),
+          date: 1_700_000_000,
+        });
+      await change(2001);
+      expect(events.some((e) => e.type === "member-change")).toBe(false);
+      await adminRequest({ kind: "watch-members" });
+      await change(2002);
+      await vi.waitFor(() => expect(events.some((e) => e.type === "member-change")).toBe(true));
+      const log = await adminRequest({ kind: "member-events", limit: 10 });
+      expect((log.admin as { result?: unknown[] }).result).toHaveLength(2);
+
+      await telegram.membership({
+        kind: "join-request",
+        chat: { id: GROUP, type: "supergroup", title: "Team" },
+        from: { id: 2003, first_name: "Newbie" },
+        bio: "hi",
+        date: 1_700_000_000,
+      });
+      await vi.waitFor(() => expect(events.some((e) => e.type === "join-request")).toBe(true));
+      const approved = await adminRequest({ kind: "join-approve", userId: 2003 });
+      expect(approved.admin).toMatchObject({ status: "done" });
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "approveChatJoinRequest",
+        params: { chat_id: GROUP, user_id: 2003 },
+      });
+    });
+
+    it("validates actions at the boundary", async () => {
+      await attachedSession("a");
+      await expect(adminRequest({ kind: "topic-create", name: "x", iconColor: 1 })).rejects.toThrow(
+        /iconColor must be one of/,
+      );
+      await expect(
+        adminRequest({
+          kind: "delete-messages",
+          messageIds: Array.from({ length: 101 }, (_, i) => i + 1),
+        }),
+      ).rejects.toThrow(/1-100 message ids/);
+      await expect(
+        adminRequest({ kind: "promote", userId: 5, rights: { can_fly: true } }),
+      ).rejects.toThrow(/can_fly is not one of/);
+    });
   });
 });

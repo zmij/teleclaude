@@ -1,5 +1,6 @@
 import { chmod } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
+import type { AdminAction, AdminOutcome } from "../shared/admin.js";
 import type { ButtonPress } from "../shared/buttons.js";
 import type { CommandConfig } from "../shared/config.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
@@ -101,6 +102,8 @@ export interface IncomingMessage {
 export interface SidecarServerOptions {
   /** Presses of the buttons under one of the bot's messages. */
   buttonPresses?: (chatId: number, messageId: number) => ButtonPress[];
+  /** Carries out an admin action; rejects with the reason when refused or failed. */
+  admin?: (chatId: number | undefined, action: AdminAction) => Promise<AdminOutcome>;
   messenger: Messenger;
   /** The owner's private chat: attachment notices go here, and sends default to it. */
   ownerChatId: number;
@@ -686,6 +689,24 @@ export class SidecarServer {
           this.#write(connection, { type: "response", id, ok: true, sent });
         } catch (error) {
           this.#respond(connection, id, "send-failed", error as Error);
+        }
+        return;
+      }
+      case "admin": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.admin;
+        if (run === undefined) {
+          this.#respond(connection, id, "admin-failed", "this sidecar cannot do admin actions");
+          return;
+        }
+        try {
+          const admin = await run(request.chatId, request.action);
+          this.#write(connection, { type: "response", id, ok: true, admin });
+        } catch (error) {
+          this.#respond(connection, id, "admin-failed", error as Error);
         }
         return;
       }

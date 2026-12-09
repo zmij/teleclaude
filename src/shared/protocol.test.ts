@@ -205,6 +205,53 @@ describe("buttons on sends", () => {
   });
 });
 
+describe("admin requests", () => {
+  const admin = (action: unknown, chatId?: number) =>
+    parseRequest({
+      id: 1,
+      type: "admin",
+      sessionId: "s",
+      ...(chatId !== undefined && { chatId }),
+      action,
+    });
+
+  it("validates and normalises actions", () => {
+    expect(admin({ kind: "pin", messageId: 4, silent: true }, -100)).toEqual({
+      id: 1,
+      type: "admin",
+      sessionId: "s",
+      chatId: -100,
+      action: { kind: "pin", messageId: 4, silent: true },
+    });
+    expect(admin({ kind: "delete-messages", messageIds: [3, 3, 4] }).type).toBe("admin");
+    expect(
+      (admin({ kind: "delete-messages", messageIds: [3, 3, 4] }) as { action: unknown }).action,
+    ).toEqual({ kind: "delete-messages", messageIds: [3, 4] });
+    expect(
+      (admin({ kind: "promote", userId: 9, rights: {} }) as { action: unknown }).action,
+    ).toEqual({
+      kind: "promote",
+      userId: 9,
+      rights: {},
+    });
+  });
+
+  it.each([
+    [{ kind: "nuke" }, /unknown action kind/],
+    [{ kind: "topic-create", name: "" }, /name must be a text of 1-128/],
+    [{ kind: "topic-edit" }, /threadId/],
+    [{ kind: "ban" }, /userId/],
+    [{ kind: "set-photo", path: "relative.png" }, /absolute path/],
+    [{ kind: "invite-revoke", link: "http://example.com" }, /t\.me/],
+    [{ kind: "restrict", userId: 5, permissions: { can_send_messages: "no" } }, /true or false/],
+    [{ kind: "promote", userId: 5, rights: {}, customTitle: "boss 🦄" }, /emoji/],
+    [{ kind: "bot-topic-settings" }, /needs hasTopics/],
+    [{ kind: "member-events", limit: 500 }, /at most 200/],
+  ])("refuses %j", (action, error) => {
+    expect(() => admin(action)).toThrow(error);
+  });
+});
+
 describe("topics requests", () => {
   it("take an optional chat and refuse a malformed one", () => {
     expect(parseRequest({ id: 1, type: "topics", sessionId: "s" })).toEqual({

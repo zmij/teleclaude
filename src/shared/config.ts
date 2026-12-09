@@ -16,6 +16,7 @@ import { parse } from "yaml";
  * default-bot: my_bot       # optional; needed only with several bots
  * retention: 1w             # optional; how long messages are kept (also per bot)
  * stale-after: 10m          # optional; older messages are kept, not acted on (also per bot)
+ * confirm: destructive      # optional; which admin actions wait for the owner's OK (also per bot)
  *
  * A bot may also set defaults for delegating its messages (see `DelegateConfig`):
  *     delegate:
@@ -119,6 +120,24 @@ export interface BotConfig {
   commands: ReadonlyMap<string, CommandConfig>;
   /** Voice note transcription, when set up (opt-in). */
   transcribe?: TranscribeConfig;
+  /** Which admin actions a session asks for wait for the owner's confirmation in Telegram. */
+  confirm: ConfirmPolicy;
+}
+
+/**
+ * Admin actions that wait for the owner's confirmation: `destructive` ones
+ * (deleting, banning, restricting, promoting…), `always` every change, or
+ * `never` (the bot acts on its own, for fully autonomous setups).
+ */
+export type ConfirmPolicy = "destructive" | "always" | "never";
+
+export const CONFIRM_POLICIES: readonly ConfirmPolicy[] = ["destructive", "always", "never"];
+
+function parseConfirm(value: unknown, where: string): ConfirmPolicy {
+  if (typeof value !== "string" || !(CONFIRM_POLICIES as readonly string[]).includes(value)) {
+    throw new ConfigError(`${where} must be one of ${CONFIRM_POLICIES.join(", ")}`);
+  }
+  return value as ConfirmPolicy;
 }
 
 /** Where speech-to-text runs: a teleclaude-managed environment, or the user's own command. */
@@ -259,9 +278,11 @@ export function parseConfig(text: string, source = "config"): Config {
   const root = expectMap(raw, source);
   rejectUnknownKeys(
     root,
-    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe"],
+    ["telegram", "default-bot", "projects", "retention", "stale-after", "transcribe", "confirm"],
     source,
   );
+  const defaultConfirm =
+    root.confirm === undefined ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs =
     root["stale-after"] === undefined
       ? DEFAULT_STALE_AFTER_MS
@@ -285,7 +306,16 @@ export function parseConfig(text: string, source = "config"): Config {
     const bot = expectMap(value, where);
     rejectUnknownKeys(
       bot,
-      ["api-key", "owner-id", "retention", "stale-after", "delegate", "commands", "transcribe"],
+      [
+        "api-key",
+        "owner-id",
+        "retention",
+        "stale-after",
+        "delegate",
+        "commands",
+        "transcribe",
+        "confirm",
+      ],
       where,
     );
     const token = bot["api-key"];
@@ -322,6 +352,8 @@ export function parseConfig(text: string, source = "config"): Config {
       ...(delegate !== undefined && { delegate }),
       commands,
       ...(transcribe !== undefined && { transcribe }),
+      confirm:
+        bot.confirm === undefined ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
     });
   }
   if (bots.size === 0) {

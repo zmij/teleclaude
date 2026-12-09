@@ -306,4 +306,21 @@ describe("ctl command line", () => {
       error: "not-running",
     });
   });
+
+  it("reads admin actions as JSON on stdin and checks them before reaching the sidecar", () => {
+    expect(
+      run(["admin", "--session=s", "--chat=-1001"], '{"kind":"pin","messageId":4}').out,
+    ).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["admin", "--session=s"], "not json").out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/admin reads the action as JSON/),
+    });
+    expect(run(["admin", "--session=s"], '{"kind":"ban"}').out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/userId/),
+    });
+  });
 });

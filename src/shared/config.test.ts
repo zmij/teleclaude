@@ -513,3 +513,29 @@ describe("transcribe", () => {
     expect(() => config("transcribe:\n  model: 'a b; rm -rf'")).toThrow(/model name/);
   });
 });
+
+describe("confirm", () => {
+  const config = (top: string, bot = "") =>
+    parseConfig(`${top}
+telegram:
+  a:
+    api-key: "${TOKEN_A}"
+    owner-id: 1
+  b:
+    api-key: "${TOKEN_B}"
+    owner-id: 1
+${bot}`);
+
+  it("defaults to destructive and can be set at the top and per bot", () => {
+    expect(parseConfig(twoBots).bots.get("alpha_bot")?.confirm).toBe("destructive");
+    const parsed = config("confirm: always", "    confirm: never");
+    expect(parsed.bots.get("a")?.confirm).toBe("always");
+    expect(parsed.bots.get("b")?.confirm).toBe("never");
+  });
+
+  it("rejects anything else", () => {
+    expect(() => config("confirm: sometimes")).toThrow(
+      /confirm must be one of destructive, always, never/,
+    );
+  });
+});

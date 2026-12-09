@@ -605,7 +605,7 @@ describe("MessageStore", () => {
         { threadId: 33, closed: false, lastActivity: 1_700_000_000_000 },
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
       check.close();
     });
   });
@@ -684,7 +684,77 @@ describe("MessageStore", () => {
       const { ids } = store.createButtons(OWNER, [[{ text: "A" }]], false);
       expect(ids).toHaveLength(1);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
+      check.close();
+    });
+  });
+
+  describe("admin state", () => {
+    it("keeps the bot's membership, member events, watches and admin actions", () => {
+      store.admin.setMembership({
+        chatId: GROUP,
+        chatType: "supergroup",
+        title: "Team",
+        status: "administrator",
+        rights: ["can_pin_messages"],
+        byId: OWNER,
+        updatedAt: 1000,
+      });
+      expect(store.admin.membership(GROUP)).toMatchObject({ status: "administrator", byId: OWNER });
+      store.admin.setMembership({
+        chatId: GROUP,
+        chatType: "supergroup",
+        status: "left",
+        rights: [],
+        updatedAt: 2000,
+      });
+      expect(store.admin.memberships()).toEqual([]);
+      expect(store.admin.membership(GROUP)?.title).toBe("Team");
+
+      store.admin.recordMemberEvent(GROUP, {
+        kind: "change",
+        user: { id: 7, name: "Ann" },
+        oldStatus: "left",
+        status: "member",
+        at: 10,
+      });
+      store.admin.recordMemberEvent(GROUP, { kind: "join-request", user: { id: 8 }, at: 20 });
+      expect(store.admin.memberEvents(GROUP, 5).map((e) => e.kind)).toEqual([
+        "join-request",
+        "change",
+      ]);
+      expect(store.admin.watchesMembers(GROUP)).toBe(false);
+      store.admin.watchMembers(GROUP);
+      expect(store.admin.watchesMembers(GROUP)).toBe(true);
+      expect(store.admin.unwatchMembers(GROUP)).toBe(true);
+
+      const id = store.admin.recordAction(
+        GROUP,
+        { kind: "unpin-all" },
+        "unpin all",
+        "session x",
+        "pending",
+      );
+      expect(store.admin.pendingActions().map((a) => a.id)).toEqual([id]);
+      expect(store.admin.claimPending(id)).toBe(true);
+      expect(store.admin.claimPending(id)).toBe(false);
+      expect(store.admin.finishAction(id, "done")).toBe(true);
+      expect(store.admin.finishAction(id, "expired")).toBe(false);
+      expect(store.admin.action(id)?.status).toBe("done");
+    });
+
+    it("upgrades a schema 12 store with the admin tables", () => {
+      store.close();
+      const db = new DatabaseSync(file);
+      db.exec(
+        "DROP TABLE bot_membership; DROP TABLE member_events; DROP TABLE member_watches; DROP TABLE admin_actions; PRAGMA user_version = 12;",
+      );
+      db.close();
+      store = MessageStore.open(file);
+      store.admin.watchMembers(GROUP);
+      expect(store.admin.watchesMembers(GROUP)).toBe(true);
+      const check = new DatabaseSync(file, { readOnly: true });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
       check.close();
     });
   });
@@ -712,7 +782,7 @@ describe("MessageStore", () => {
       ["psst", { id: 12, receiverId: OWNER }],
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
     check.close();
   });
 
@@ -737,7 +807,7 @@ describe("MessageStore", () => {
       expect.objectContaining({ persistentId: "opt-b", messageId: 20, text: "about this option" }),
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
     check.close();
   });
 
@@ -760,7 +830,7 @@ describe("MessageStore", () => {
     store.saveTranscript(OWNER, 60, { ok: true, text: "kept" });
     expect(store.mediaFor(OWNER, 60)?.transcript).toEqual({ ok: true, text: "kept" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
     check.close();
   });
 
@@ -773,7 +843,7 @@ describe("MessageStore", () => {
     store.saveCustomEmoji([{ id: "9", emoji: "🔥", format: "video" }]);
     expect(store.customEmoji(["9"]).get("9")?.emoji).toBe("🔥");
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
     check.close();
   });
 
@@ -803,7 +873,7 @@ describe("MessageStore", () => {
     );
     expect(store.unreadCount(OWNER)).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
     check.close();
   });
 
@@ -843,7 +913,7 @@ describe("MessageStore", () => {
     expect(store.mediaFor(OWNER, 11)).toMatchObject({ kind: "document", fileName: "a.pdf" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
     check.close();
     store = MessageStore.open(file);
   });
@@ -1070,7 +1140,7 @@ describe("MessageStore", () => {
         ["answer", null, "sidecar"],
       ]);
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
       check.close();
     });
   });

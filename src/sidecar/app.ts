@@ -15,6 +15,7 @@ import {
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
+import { AdminService } from "./admin.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
@@ -223,6 +224,8 @@ export interface SidecarDeps {
   forwardBurst?: Partial<ForwardBurst>;
   /** How long a backlog must be quiet before it is summarised (tests shorten it). */
   staleSettleMs?: number;
+  /** How long admin actions wait for the owner's confirmation (tests use a short one). */
+  confirmTimeoutMs?: number;
   /** Runs the transcriber, and the command it runs (tests fake both). */
   transcribeRun?: CommandRunner;
   transcribeCommand?: readonly string[];
@@ -1150,12 +1153,39 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
       async (press) => {
         try {
-          await onCallback(press);
+          // Confirmation buttons of admin actions first; every other press as usual.
+          if (!(await admin.onPress(press))) {
+            await onCallback(press);
+          }
         } catch (error) {
           log(`handling a button press failed: ${(error as Error).message}`);
         }
       },
+      async (update) => {
+        try {
+          await admin.onMembership(update);
+        } catch (error) {
+          log(`handling a membership update failed: ${(error as Error).message}`);
+        }
+      },
     );
+
+  const admin = new AdminService({
+    telegram,
+    admin: store.admin,
+    botId: identity.id,
+    ownerId: bot.ownerId,
+    policy: bot.confirm,
+    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    topics: {
+      update: (chatId, threadId, change) => store.updateTopic(chatId, threadId, change),
+      forget: (chatId, threadId) => store.forgetTopic(chatId, threadId),
+    },
+    accessOf,
+    notify: (event) => server.notifyAttached(event),
+    log,
+    ...(deps.confirmTimeoutMs !== undefined && { confirmTimeoutMs: deps.confirmTimeoutMs }),
+  });
 
   const prune = (): void => {
     const removed = store.pruneBefore(Date.now() - bot.retentionMs);
@@ -1236,6 +1266,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
     },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
+    admin: (chatId, action) => admin.request(chatId, action, sessionBy()),
     reactions: {
       react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
       subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),
@@ -1359,6 +1390,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       typing.stopAll();
       recording.stopAll();
       polls.stopAll();
+      admin.stopAll();
       await menus;
       await telegram.stopPolling();
       await server.close();

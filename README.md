@@ -99,6 +99,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
   messages as an unread inbox, history, topics, contacts, granting access.
 - [Delegating routine messages](docs/delegation.md): triage and agent helpers, instructions, the
   project file.
+- [Administering groups and topics](docs/admin.md): what a session can do where the bot is an
+  administrator, and the owner's confirmations (`confirm`).
 - [Polls](docs/polls.md), [Media](docs/media.md), [Reactions](docs/reactions.md); buttons
   under the bot's messages are in [Messages](docs/messages.md#buttons).
 - [Transcribing voice notes](docs/transcription.md) (opt-in).
@@ -118,6 +120,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     owner-id: 123456789 # required: your numeric Telegram user ID
     retention: 2w # optional: overrides the top-level retention for this bot
     stale-after: 30m # optional: overrides the top-level stale-after for this bot
+    confirm: never # optional: overrides the top-level confirm for this bot
     commands: # optional: Telegram commands for the bot's menu (not Claude Code commands)
       start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
       about: { description: "What this is", response: "Our bot.", photo: ~/pics/banner.png } # with a picture
@@ -137,6 +140,7 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
 retention: 1w # optional: how long messages are kept: h, d, w, m (months) or y; default 1w
 
 stale-after: 10m # optional: older messages arriving (a backlog) are kept, not acted on: s, m, h; 0 or off; default 10m
+confirm: destructive # optional: admin actions that wait for your OK in Telegram: destructive (default), always, never; see docs/admin.md
 
 transcribe: # optional: voice transcription (opt-in), see docs/transcription.md
   venv: ~/.local/share/teleclaude/whisper # managed environment (default)
