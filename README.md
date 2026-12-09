@@ -141,6 +141,12 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     quiet-notices: true # optional: attached/detached/disconnected/restarting/offline notes without a sound; default true
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
+    alerts: # optional: tell you in Telegram when the sidecar is in trouble; false turns every alert off; see docs/observability.md#alerts
+      cooldown: 30m # optional: at most one alert of a kind this often: s, m, h; default 30m
+      polling: true # optional: polling stopped (conflict, refused token, error); default true
+      telegram-errors: true # optional: 10 or more Bot API errors in 5 minutes; default true
+      transcription: true # optional: installing voice transcription failed; default true
+      store: true # optional: the message store does not answer; default true
     widgets: # optional: who answers widget requests (session, triage, agent); see docs/widgets.md
       default: { handler: session } # widget types without their own handler
       types: # per widget type (widget_create's type; by default the layout file's name)

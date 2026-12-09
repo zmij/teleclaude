@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SidecarConnection } from "../src/shared/client.js";
 import {
   type BotConfig,
+  DEFAULT_ALERTS,
   DEFAULT_TELEMETRY,
   Secret,
   type TranscribeConfig,
@@ -415,6 +416,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     permissionRelay: false,
     permissionRelayTimeoutMs: 10 * 60 * 1000,
     telemetry: DEFAULT_TELEMETRY,
+    alerts: DEFAULT_ALERTS,
     confirm: "destructive",
     commands: new Map([
       [
@@ -3193,14 +3195,109 @@ describe("sidecar with Telegram, store and sessions", () => {
 
     telegram.fail({ kind: "conflict" });
     await vi.waitFor(() =>
-      expect(events.at(-1)).toEqual({ type: "polling-stopped", reason: "conflict" }),
+      expect(events).toContainEqual({ type: "polling-stopped", reason: "conflict" }),
     );
     expect(telegram.starts).toBe(1); // no automatic retry
     expect((await request({ type: "status", sessionId: "a" })).status?.polling).toBe(false);
 
     await request({ type: "resume-polling", sessionId: "a" });
     expect(telegram.starts).toBe(2);
-    await vi.waitFor(() => expect(events.at(-1)).toEqual({ type: "polling-resumed" }));
+    await vi.waitFor(() => expect(events).toContainEqual({ type: "polling-resumed" }));
+  });
+
+  describe("owner alerts", () => {
+    const ownerTexts = () =>
+      telegram.sent.flatMap((s, i) =>
+        s.chatId === OWNER ? [{ text: s.text, silent: telegram.silent[i] }] : [],
+      );
+
+    async function restartWith(alerts: BotConfig["alerts"], checkMs = 60_000) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, alerts },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        alertCheckIntervalMs: checkMs,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    it("alerts the owner when polling stops, with no session attached, and tells of the recovery", async () => {
+      telegram.fail({ kind: "conflict" });
+      await vi.waitFor(() =>
+        expect(ownerTexts()).toEqual([
+          { text: expect.stringContaining("stopped receiving Telegram messages"), silent: false },
+        ]),
+      );
+      expect(ownerTexts()[0]?.text).toContain("another program polls the same bot");
+
+      await request({ type: "resume-polling", sessionId: "a" });
+      await vi.waitFor(() => expect(ownerTexts()).toHaveLength(2));
+      // Recoveries follow the bot's quiet-notices setting (on in these tests).
+      expect(ownerTexts()[1]).toEqual({
+        text: expect.stringContaining("receives Telegram messages again"),
+        silent: true,
+      });
+    });
+
+    it("tells the attached session it is degraded and recovered", async () => {
+      const events = await attachedSession("a");
+      telegram.fail({ kind: "error", message: "502: Bad Gateway" });
+      await vi.waitFor(() =>
+        expect(events).toContainEqual({
+          type: "degraded",
+          kind: "polling",
+          detail: "502: Bad Gateway",
+        }),
+      );
+      await request({ type: "resume-polling", sessionId: "a" });
+      await vi.waitFor(() =>
+        expect(events).toContainEqual(
+          expect.objectContaining({ type: "degraded", kind: "polling", recovered: true }),
+        ),
+      );
+    });
+
+    it("sends one alert per kind within the cooldown", async () => {
+      telegram.fail({ kind: "conflict" });
+      await vi.waitFor(() => expect(ownerTexts()).toHaveLength(1));
+      await request({ type: "resume-polling", sessionId: "a" });
+      await vi.waitFor(() => expect(ownerTexts()).toHaveLength(2));
+
+      telegram.fail({ kind: "conflict" });
+      await request({ type: "resume-polling", sessionId: "a" });
+      // Within the cooldown: neither a second alert nor a recovery for it.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(ownerTexts()).toHaveLength(2);
+    });
+
+    it("sends nothing for a kind that is turned off, but still tells the session", async () => {
+      await restartWith({ ...DEFAULT_ALERTS, kinds: { ...DEFAULT_ALERTS.kinds, polling: false } });
+      const events = await attachedSession("a");
+      telegram.fail({ kind: "conflict" });
+      await vi.waitFor(() =>
+        expect(events).toContainEqual(expect.objectContaining({ type: "degraded" })),
+      );
+      expect(ownerTexts().filter((s) => s.text.startsWith("⚠️"))).toEqual([]);
+    });
+
+    it("alerts on persistent Telegram errors found by the periodic check, and clears", async () => {
+      await restartWith(DEFAULT_ALERTS, 50);
+      telegram.activity = {
+        recentErrors: 12,
+        lastError: { at: Date.now(), where: "sendMessage", message: "429: Too Many Requests" },
+      };
+      await vi.waitFor(() => expect(ownerTexts()).toHaveLength(1), { timeout: 5000 });
+      expect(ownerTexts()[0]?.text).toContain("12 errors in 5 minutes");
+      expect(ownerTexts()[0]?.text).toContain("429: Too Many Requests");
+
+      telegram.activity = { recentErrors: 0 };
+      await vi.waitFor(() => expect(ownerTexts()).toHaveLength(2), { timeout: 5000 });
+      expect(ownerTexts()[1]?.text).toContain("without errors again");
+    });
   });
 
   describe("admin actions", () => {
