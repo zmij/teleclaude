@@ -10,7 +10,7 @@ import type {
   InputMediaVideo,
   ReactionType,
 } from "grammy/types";
-import type { Secret } from "../shared/config.js";
+import type { BotEnvironment, Secret } from "../shared/config.js";
 import { splitFormatted, type TgEntity } from "../shared/format.js";
 import type { BotSettings, GroupInfo } from "../shared/protocol.js";
 import { type CustomEmojiInfo, customEmojiIdOf, type TgReactionType } from "../shared/reactions.js";
@@ -306,11 +306,20 @@ export class Telegram implements TelegramPort {
   readonly #api: Api;
   readonly #log: (line: string) => void;
   readonly #activity = new ApiActivity();
+  readonly #fetch: typeof fetch;
   #bot: Bot | undefined;
 
-  constructor(token: Secret, log: (line: string) => void) {
+  readonly #environment: BotEnvironment;
+
+  constructor(
+    token: Secret,
+    log: (line: string) => void,
+    options: { environment?: BotEnvironment; fetch?: typeof fetch } = {},
+  ) {
     this.#token = token;
-    this.#api = new Api(token.reveal());
+    this.#environment = options.environment ?? "production";
+    this.#fetch = options.fetch ?? fetch;
+    this.#api = new Api(token.reveal(), clientOptions(this.#environment, options.fetch).client);
     this.#api.config.use(this.#observe);
     this.#log = log;
   }
@@ -368,8 +377,8 @@ export class Telegram implements TelegramPort {
       throw new Error("the file is larger than the 20 MB bots may download");
     }
     // The URL holds the token: it never goes into an error or a log line.
-    const response = await fetch(
-      `https://api.telegram.org/file/bot${this.#token.reveal()}/${file.file_path}`,
+    const response = await this.#fetch(
+      fileDownloadUrl(this.#token.reveal(), file.file_path, this.#environment),
     ).catch(() => {
       throw new Error("could not reach Telegram to download the file");
     });
@@ -732,7 +741,10 @@ export class Telegram implements TelegramPort {
       throw new Error("already polling");
     }
     // A grammY Bot cannot be started twice, so each polling run gets its own.
-    const bot = new Bot(this.#token.reveal());
+    const bot = new Bot(
+      this.#token.reveal(),
+      clientOptions(this.#environment, this.#fetch === fetch ? undefined : this.#fetch),
+    );
     bot.api.config.use(this.#observe);
     bot.use((_ctx, next) => {
       this.#activity.update();
@@ -991,4 +1003,35 @@ function sentId(sent: SentLike, ephemeral: EphemeralSend | undefined): number {
     throw new Error("Telegram returned no ephemeral message id");
   }
   return id;
+}
+
+/**
+ * grammY client options for a bot's environment: the test server's Bot API is
+ * the same host with `/test/` after the token (grammY builds that itself).
+ */
+export function clientOptions(
+  environment: BotEnvironment,
+  customFetch?: typeof fetch,
+): { client: { environment: "prod" | "test"; fetch?: typeof fetch } } {
+  return {
+    client: {
+      environment: environment === "test" ? "test" : "prod",
+      // biome-ignore lint/suspicious/noExplicitAny: grammY types its fetch as node-fetch's; ours is the global one.
+      ...(customFetch !== undefined && { fetch: customFetch as any }),
+    },
+  };
+}
+
+/**
+ * Where a file is downloaded from; it holds the token, so it never goes into
+ * an error or a log line. On the test server, file paths get the same
+ * `test/` prefix as methods.
+ */
+export function fileDownloadUrl(
+  token: string,
+  filePath: string,
+  environment: BotEnvironment,
+): string {
+  const prefix = environment === "test" ? "test/" : "";
+  return `https://api.telegram.org/file/bot${token}/${prefix}${filePath}`;
 }

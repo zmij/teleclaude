@@ -125,7 +125,24 @@ export interface IncomingMessage {
   age?: number;
 }
 
+/** Requests a bot in setup mode still answers: bookkeeping and read-only views. */
+const SETUP_MODE_REQUESTS: ReadonlySet<string> = new Set([
+  "register",
+  "detach",
+  "status",
+  "health",
+  "info",
+  "logs",
+  "shutdown",
+  "commands",
+]);
+
 export interface SidecarServerOptions {
+  /**
+   * Setup mode (no owner configured): sessions can't attach, send or act; the
+   * sidecar only tells people their id. The text says what to configure.
+   */
+  setupMode?: string;
   /** More for status replies: build, uptime, Telegram activity, queues (merged in). */
   statusExtras?: () => Promise<Partial<StatusResult>>;
   /** Answers health requests. */
@@ -372,6 +389,10 @@ export class SidecarServer {
       return;
     }
     const { id, sessionId } = request;
+    if (this.#options.setupMode !== undefined && !SETUP_MODE_REQUESTS.has(request.type)) {
+      this.#respond(connection, id, "setup-mode", this.#options.setupMode);
+      return;
+    }
     switch (request.type) {
       case "register": {
         let effects: Effect[];

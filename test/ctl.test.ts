@@ -40,7 +40,9 @@ describe("ctl command line", () => {
     const config = path.join(dir, "config.yaml");
     await writeFile(
       config,
-      `telegram:\n  "-dash_bot":\n    api-key: "111:${"A".repeat(35)}"\n    owner-id: 1\n`,
+      `telegram:\n  "-dash_bot":\n    api-key: "111:${"A".repeat(35)}"\n    owner-id: 1\n` +
+        `telegram-test:\n  probe:\n    api-key: "222:${"B".repeat(35)}"\n` +
+        `default-bot: "-dash_bot"\n`,
     );
     await chmod(config, 0o600);
     env = { ...process.env, TELECLAUDE_CONFIG: config, XDG_RUNTIME_DIR: dir };
@@ -52,7 +54,13 @@ describe("ctl command line", () => {
   });
 
   it("lists bots without a session", () => {
-    expect(run(["bots"]).out).toEqual({ ok: true, bots: ["-dash_bot"], default: "-dash_bot" });
+    expect(run(["bots"]).out).toEqual({
+      ok: true,
+      bots: ["-dash_bot", "test:probe"],
+      default: "-dash_bot",
+      test: ["test:probe"],
+      setup: ["test:probe"],
+    });
   });
 
   it("accepts a negative group chat id and a bot name starting with a dash", () => {

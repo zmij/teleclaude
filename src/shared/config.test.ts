@@ -58,7 +58,8 @@ projects:
   it.each([
     ["invalid YAML", "telegram: [unclosed", /invalid YAML/],
     ["a non-mapping root", "- just a list", /must be a mapping/],
-    ["no telegram section", "default-bot: x", /telegram must be a mapping/],
+    ["no telegram section", "default-bot: x", /at least one bot/],
+    ["a non-mapping telegram section", "telegram: [a]", /telegram must be a mapping/],
     ["no bots", "telegram: {}", /at least one bot/],
     ["an unknown top-level key", `${twoBots}\nbots: {}`, /unknown key "bots"/],
     [
@@ -72,11 +73,6 @@ projects:
       /bot names may contain only/,
     ],
     ["a malformed token", "telegram:\n  a:\n    api-key: nope\n    owner-id: 1", /api-key must/],
-    [
-      "a missing owner-id",
-      `telegram:\n  a:\n    api-key: "${TOKEN_A}"`,
-      /owner-id must be your numeric/,
-    ],
     [
       "a non-numeric owner-id",
       `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: "@me"`,
@@ -590,5 +586,68 @@ describe("telemetry", () => {
     );
     expect(() => parseConfig(bot("", "telemetry:\n  dir: relative/path\n"))).toThrow(/absolute/);
     expect(() => parseConfig(bot("", "telemetry:\n  metrics: true\n"))).toThrow(ConfigError);
+  });
+});
+
+describe("environments", () => {
+  const both = `
+telegram:
+  mybot: { api-key: "${TOKEN_A}", owner-id: 1001 }
+telegram-test:
+  mybot: { api-key: "${TOKEN_B}", owner-id: 5005 }
+default-bot: test:mybot
+projects:
+  /src/real: mybot
+  /src/experiments: test:mybot
+`;
+
+  it("keeps production names and prefixes test-server bots with test:", () => {
+    const config = parseConfig(both);
+    expect([...config.bots.keys()]).toEqual(["mybot", "test:mybot"]);
+    expect(config.bots.get("mybot")).toMatchObject({
+      name: "mybot",
+      environment: "production",
+      configName: "mybot",
+      fileKey: "mybot",
+      ownerId: 1001,
+      setupMode: false,
+    });
+    expect(config.bots.get("test:mybot")).toMatchObject({
+      name: "test:mybot",
+      environment: "test",
+      configName: "mybot",
+      fileKey: "test.mybot",
+      ownerId: 5005,
+    });
+  });
+
+  it("maps projects and the default bot to canonical names", () => {
+    const config = parseConfig(both);
+    const pick = (projectDir: string | undefined, env: NodeJS.ProcessEnv = {}) =>
+      resolveBot(config, { projectDir, env }).name;
+    expect(pick("/src/real/sub")).toBe("mybot");
+    expect(pick("/src/experiments")).toBe("test:mybot");
+    expect(pick("/elsewhere")).toBe("test:mybot");
+    expect(pick("/src/real", { TELECLAUDE_BOT: "test:mybot" })).toBe("test:mybot");
+    expect(() => pick("/src/real", { TELECLAUDE_BOT: "prod:mybot" })).toThrow(
+      /unknown bot "prod:mybot".*mybot, test:mybot/,
+    );
+  });
+
+  it("allows a config with only test-server bots, and refuses unknown names", () => {
+    const config = parseConfig(`telegram-test:\n  t: { api-key: "${TOKEN_A}", owner-id: 7 }\n`);
+    expect(resolveBot(config, { env: {} }).name).toBe("test:t");
+    expect(() =>
+      parseConfig(`telegram-test:\n  t: { api-key: "${TOKEN_A}", owner-id: 7 }\ndefault-bot: t\n`),
+    ).toThrow(/default-bot/);
+    expect(() => parseConfig("retention: 1w\n")).toThrow(/at least one bot/);
+  });
+
+  it("starts a bot without owner-id in setup mode", () => {
+    const config = parseConfig(`telegram:\n  newbot: { api-key: "${TOKEN_A}" }\n`);
+    expect(config.bots.get("newbot")).toMatchObject({ ownerId: 0, setupMode: true });
+    expect(() =>
+      parseConfig(`telegram:\n  newbot: { api-key: "${TOKEN_A}", owner-id: "me" }\n`),
+    ).toThrow(/owner-id must be/);
   });
 });

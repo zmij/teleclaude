@@ -90,7 +90,7 @@ async function main(): Promise<number> {
   const dir = telemetry.dir ?? defaultTelemetryDir();
   try {
     const file = new RotatingFile({
-      file: logFilePath(dir, bot.name),
+      file: logFilePath(dir, bot.fileKey),
       maxBytes: telemetry.logMaxBytes,
       keep: telemetry.logFiles,
     });
@@ -99,6 +99,7 @@ async function main(): Promise<number> {
       "service.version": pluginVersion(),
       "service.instance.id": `${hostname()}:${process.pid}`,
       "teleclaude.bot": bot.name,
+      "telegram.environment": bot.environment,
       "process.pid": process.pid,
     });
     sinks.push(
@@ -119,7 +120,7 @@ async function main(): Promise<number> {
   logger.info("sidecar.start", "sidecar starting", { version: pluginVersion() });
 
   await ensureRuntimeDir();
-  const paths = botPaths(bot.name);
+  const paths = botPaths(bot.fileKey);
   const lock = await acquireLock(paths.lock, { isServing: () => socketIsServing(paths.socket) });
   if (lock === undefined) {
     logger.info("sidecar.duplicate", "another sidecar serves this bot; exiting");
@@ -129,7 +130,7 @@ async function main(): Promise<number> {
   try {
     // We hold the lock, so whatever socket file is there is stale.
     await rm(paths.socket, { force: true });
-    const store = MessageStore.open(storePath(bot.name));
+    const store = MessageStore.open(storePath(bot.fileKey));
     let shutdown: () => void = () => {};
     const stopped = new Promise<void>((resolve) => {
       shutdown = resolve;
@@ -137,7 +138,9 @@ async function main(): Promise<number> {
 
     const sidecar = await startSidecar({
       bot,
-      telegram: new Telegram(bot.token, logger.child("telegram").line),
+      telegram: new Telegram(bot.token, logger.child("telegram").line, {
+        environment: bot.environment,
+      }),
       store,
       socketPath: paths.socket,
       idleTimeoutMs: idleTimeoutS * 1000,

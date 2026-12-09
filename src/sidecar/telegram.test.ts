@@ -1,12 +1,16 @@
 import { GrammyError, HttpError } from "grammy";
 import { describe, expect, it } from "vitest";
+import { Secret } from "../shared/config.js";
 import {
   classifyPollingError,
+  clientOptions,
   customEmojiInfo,
+  fileDownloadUrl,
   isMissingThread,
   MAX_MESSAGE_LENGTH,
   reactionTypes,
   splitMessage,
+  Telegram,
 } from "./telegram.js";
 
 describe("splitMessage", () => {
@@ -117,5 +121,43 @@ describe("reactions", () => {
       format: "video",
     });
     expect(customEmojiInfo({ emoji: "😛" })).toBeUndefined();
+  });
+});
+
+describe("Telegram environments", () => {
+  const fakeFetch = (urls: string[]) =>
+    (async (input: string | URL | Request) => {
+      urls.push(String(input instanceof Request ? input.url : input));
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          result: { id: 1, is_bot: true, first_name: "b", username: "b_bot" },
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+  it("calls the test server's Bot API for test bots, the production one otherwise", async () => {
+    const urls: string[] = [];
+    await new Telegram(new Secret("1:fake"), () => {}, {
+      environment: "test",
+      fetch: fakeFetch(urls),
+    }).identify();
+    await new Telegram(new Secret("2:fake"), () => {}, { fetch: fakeFetch(urls) }).identify();
+    expect(urls).toEqual([
+      "https://api.telegram.org/bot1:fake/test/getMe",
+      "https://api.telegram.org/bot2:fake/getMe",
+    ]);
+  });
+
+  it("builds file download URLs per environment", () => {
+    expect(fileDownloadUrl("1:t", "photos/a.jpg", "test")).toBe(
+      "https://api.telegram.org/file/bot1:t/test/photos/a.jpg",
+    );
+    expect(fileDownloadUrl("1:t", "photos/a.jpg", "production")).toBe(
+      "https://api.telegram.org/file/bot1:t/photos/a.jpg",
+    );
+    expect(clientOptions("test").client.environment).toBe("test");
+    expect(clientOptions("production").client.environment).toBe("prod");
   });
 });
