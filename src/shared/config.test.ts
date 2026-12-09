@@ -210,6 +210,28 @@ ${text}`).bots.get("a");
     expect(() => bot("    sidecar:\n      detach: true")).toThrow(/unknown key "detach"/);
   });
 
+  it("alerts the owner about every kind, 30 minutes apart, unless alerts says otherwise", () => {
+    const all = { polling: true, "telegram-errors": true, transcription: true, store: true };
+    expect(bot("")?.alerts).toEqual({ kinds: all, cooldownMs: 30 * 60 * 1000 });
+    expect(bot("    alerts: true")?.alerts.kinds).toEqual(all);
+    expect(Object.values(bot("    alerts: false")?.alerts.kinds ?? {})).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    const some = bot("    alerts:\n      cooldown: 2h\n      telegram-errors: false");
+    expect(some?.alerts).toEqual({
+      kinds: { ...all, "telegram-errors": false },
+      cooldownMs: 2 * 60 * 60 * 1000,
+    });
+    expect(() => bot("    alerts:\n      polling: maybe")).toThrow(
+      /alerts\.polling must be true or false/,
+    );
+    expect(() => bot("    alerts:\n      disk: false")).toThrow(/disk/);
+    expect(() => bot("    alerts:\n      cooldown: soon")).toThrow(/alerts\.cooldown/);
+  });
+
   it("relays permission prompts only when permission-relay is on, waiting 10 minutes by default", () => {
     expect(bot("")?.permissionRelay).toBe(false);
     expect(bot("")?.permissionRelayTimeoutMs).toBe(10 * 60 * 1000);

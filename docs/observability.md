@@ -98,6 +98,7 @@ reasons, never chat or user ids, names or content. Outcomes of Bot API calls are
 | `teleclaude.permission.requests`       | counter   |      |                    | Permission prompts put to the owner in Telegram                        |
 | `teleclaude.permission.outcomes`       | counter   |      | `outcome`          | Relayed prompts decided (`allowed`, `denied`, `timed-out`, `closed-*`) |
 | `teleclaude.permission.duration`       | histogram | s    | `outcome`          | From a relayed prompt to its outcome                                   |
+| `teleclaude.alerts`                    | counter   |      | `kind`,`phase`     | Owner alerts (`raised`, `sent`, `suppressed`, `recovered`, `failed`)   |
 | `teleclaude.build.info`                | gauge     |      |                    | Always 1; the resource carries the version                             |
 | `teleclaude.start_time`                | gauge     | s    |                    | When the sidecar started (Unix time)                                   |
 | `teleclaude.polling.active`            | gauge     |      |                    | 1 while polling Telegram                                               |
@@ -179,6 +180,39 @@ subagent's type, the input's length and the timeout) and a `permission.resolved`
 verdict `permission.press_late`; a failed send or edit is a `permission.failed` warning. A call's
 input is never logged, only its length. See [Permission prompts in Telegram](permission-relay.md).
 
+### Alert events
+
+`alert.raised` (a warning) when a condition starts, `alert.cleared` when it ends,
+`alert.suppressed` when its message was held back by the cooldown, and `alert.failed` (a warning)
+when sending it failed; each carries the alert's `kind`. See [Alerts](#alerts).
+
+## Alerts
+
+When the sidecar is in trouble it tells you, the bot's owner, in your private chat with the bot,
+even when no session is attached, and the attached session too (as a toast in Claude Code):
+
+| Kind              | When                                                                                    | Clears when                     |
+| ----------------- | --------------------------------------------------------------------------------------- | ------------------------------- |
+| `polling`         | polling stopped: another program polls the bot, Telegram refused the token, or an error | polling resumes                 |
+| `telegram-errors` | 10 or more Bot API calls failed in the last 5 minutes                                   | no errors in the last 5 minutes |
+| `transcription`   | installing the managed transcription environment failed                                 | transcription is ready          |
+| `store`           | the message store does not answer                                                       | it answers again                |
+
+`polling` is raised the moment polling stops; the others are checked once a minute. An alert
+goes out with a sound, whatever `quiet-notices` says; the "back to normal" message that follows it
+is a quiet notice. At most one alert of a kind goes out per `cooldown` (default 30 minutes): a
+condition that comes back within it is logged and told to the session, but not sent to you again,
+and neither is its recovery. When Telegram refused the token, the alert itself can't be sent; it
+is logged as `alert.failed`, and `/teleclaude doctor` points at the token.
+
+```yaml
+bots:
+  my_bot:
+    alerts: # false turns every alert off
+      cooldown: 1h
+      telegram-errors: false # turn single kinds off
+```
+
 ## Settings
 
 ```yaml
@@ -210,3 +244,10 @@ without loading the whole log into its context:
   session owns, for big extracts; the session reads it piecewise and deletes it.
 
 `/teleclaude logs` shows the last hour's summary and the latest warnings and errors.
+
+## Checking the setup
+
+`/teleclaude doctor` (the `doctor` tool, `ctl doctor` for scripts) checks the config, Node, the
+build, the folders, the plugin's last start and each bot's sidecar, build, `getMe` and
+transcription, with a fix for each problem. See
+[Troubleshooting](troubleshooting.md#the-doctor).

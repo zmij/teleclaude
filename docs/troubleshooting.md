@@ -2,6 +2,8 @@
 
 ## Where to look
 
+- **The doctor:** `/teleclaude doctor` (or asking the session to run its `doctor` tool) checks
+  the whole setup and says how to fix each problem; see [below](#the-doctor).
 - **The sidecar log:** one per bot, `$XDG_RUNTIME_DIR/teleclaude/<bot>.log` on Linux (usually
   `/run/user/<uid>/teleclaude/`), `$TMPDIR/teleclaude-<uid>/<bot>.log` elsewhere, macOS included.
   It never contains the token or message text.
@@ -9,6 +11,27 @@
 - **The bot's settings:** `/teleclaude info`, or `/info` in your private chat.
 - **The plugin's start in each session:** `~/.local/state/teleclaude/plugin-start.log` (see
   below).
+
+## The doctor
+
+`/teleclaude doctor [bot]` runs local checks and prints one line per check, ✓ pass, ! warn or
+✗ fail, with what to do for each warning and failure:
+
+- **config:** the file exists, is closed to other users (`chmod 600`: it holds the tokens) and
+  parses; which bots it configures, and bots still in setup mode (no `owner-id`);
+- **node:** Node.js 24 or newer is the `node` on `PATH`;
+- **build:** `dist/` has its bundles; in a checkout, that they are newer than `src/`;
+- **folders:** the runtime, data and telemetry folders are yours and closed to others, and the
+  telemetry folder is writable;
+- **plugin start:** the last session start recorded in `plugin-start.log`, and whether it failed;
+- **per bot:** whether its sidecar runs, its health (polling, the last update, Telegram errors),
+  whether it runs the installed build (else `/teleclaude restart`), Telegram's `getMe` through
+  it, and its transcription environment.
+
+It starts no sidecar: a bot whose sidecar isn't running is reported as such, and Telegram isn't
+checked for it. It never prints a token. Without a bot name it checks every configured bot. For
+scripts, `node <plugin>/dist/ctl.mjs doctor [--bot=<bot>]` prints the same as one JSON line and
+exits 0 when everything passes, 1 with warnings, 2 with failures.
 
 ## Status and health
 

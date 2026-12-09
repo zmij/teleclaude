@@ -76,6 +76,7 @@ In Claude Code:
 | `/teleclaude undelegate [bot]`                               | Take the bot's messages back                                   |
 | `/teleclaude info [bot]`                                     | The bot's settings, polling, retention and the groups it knows |
 | `/teleclaude logs [bot]`                                     | The sidecar log of the last hour, and its latest warnings      |
+| `/teleclaude doctor [bot]`                                   | Check the setup, with a fix for each problem (every bot)       |
 | `/teleclaude group <id or title> [bot]`                      | The bot's role and admin rights in a group, and its settings   |
 | `/teleclaude transcription status\|install\|uninstall [bot]` | The voice transcription setup                                  |
 | `/teleclaude bots`                                           | List the configured bots (names only) and the default          |
@@ -141,6 +142,12 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     sidecar: { scope: true } # optional: overrides the top-level sidecar section for this bot
+    alerts: # optional: tell you in Telegram when the sidecar is in trouble; false turns every alert off; see docs/observability.md#alerts
+      cooldown: 30m # optional: at most one alert of a kind this often: s, m, h; default 30m
+      polling: true # optional: polling stopped (conflict, refused token, error); default true
+      telegram-errors: true # optional: 10 or more Bot API errors in 5 minutes; default true
+      transcription: true # optional: installing voice transcription failed; default true
+      store: true # optional: the message store does not answer; default true
     widgets: # optional: who answers widget requests (session, triage, agent); see docs/widgets.md
       default: { handler: session } # widget types without their own handler
       types: # per widget type (widget_create's type; by default the layout file's name)

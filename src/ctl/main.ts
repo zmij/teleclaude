@@ -6,6 +6,8 @@
 //        restart, only when the bot's latest attachment is this session's dropped one)
 //   node ctl.mjs health [--session <id>] [--bot <name>]   (exit 0 ok, 1 degraded, 2 down)
 //   node ctl.mjs metrics [--bot <name>] [--format json|prometheus]   (a metrics snapshot)
+//   node ctl.mjs doctor [--bot <name>]   (local checks with fix hints; starts no sidecar;
+//       exit 0 pass, 1 warn, 2 fail)
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--notify-reactions] [--to-user <id> [--reply-to-ephemeral <id>]]
 //       [--buttons <JSON rows> [--once]] [--format plain|markdown|html]
@@ -60,17 +62,22 @@
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
 
+import { homedir } from "node:os";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import { parseAdminAction } from "../shared/admin.js";
 import { type ButtonRows, parseButtons } from "../shared/buttons.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import {
+  type BotConfig,
   DELEGATE_MODES,
   type DelegateMode,
+  defaultConfigPath,
   loadConfig,
   parseDuration,
   resolveBot,
 } from "../shared/config.js";
+import { doctorExitCode, runDoctor, type SidecarAnswers } from "../shared/doctor.js";
 import {
   type LinkPreview,
   parseLinkPreview,
@@ -78,6 +85,7 @@ import {
   type TextFormat,
 } from "../shared/format.js";
 import { historyRange, parseTimePoint } from "../shared/history.js";
+import { botPaths, runtimeDir } from "../shared/paths.js";
 import { parsePermissionAction } from "../shared/permission.js";
 import { pollSpecFromTool } from "../shared/polls.js";
 import { parseProjectFile } from "../shared/project.js";
@@ -92,12 +100,14 @@ import {
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { RestartError, restartSidecar } from "../shared/restart.js";
 import { delegateSettings, listBots, resolveTarget, widgetSettings } from "../shared/sidecar.js";
+import { defaultTelemetryDir } from "../shared/telemetry/files.js";
 import { renderPrometheus } from "../shared/telemetry/metrics.js";
 import { envStatus, installEnv, uninstallEnv } from "../shared/transcription-env.js";
+import { pluginRoot, readBuild } from "../shared/version.js";
 import { parseWidgetAction } from "../shared/widgets.js";
 import { healthExitCode } from "../sidecar/health.js";
 import { readResumable } from "../sidecar/session-store.js";
-import { storePath } from "../sidecar/store.js";
+import { dataDir, storePath } from "../sidecar/store.js";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -625,7 +635,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, health, metrics, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
+        `unknown command "${verb}"; use attach, detach, status, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
       );
   }
 }
@@ -695,8 +705,73 @@ async function resumableBots(sessionId: string): Promise<ResumableBot[]> {
   return found;
 }
 
+/**
+ * A bot's running sidecar, asked for its status, health and bot (getMe);
+ * undefined when none runs. Never starts one.
+ */
+async function askSidecar(bot: BotConfig): Promise<SidecarAnswers | undefined> {
+  let connection: SidecarConnection;
+  try {
+    connection = await SidecarConnection.connect(botPaths(bot.fileKey).socket);
+  } catch {
+    return undefined;
+  }
+  try {
+    const sessionId = values.session || "ctl";
+    const answers: SidecarAnswers = {};
+    const status = await connection.request({ type: "status", sessionId });
+    if (status.status !== undefined) {
+      answers.status = status.status;
+    }
+    try {
+      const health = await connection.request({ type: "health", sessionId });
+      if (health.health !== undefined) {
+        answers.health = health.health;
+      }
+    } catch {
+      // An older sidecar may not report its health: the status still counts.
+    }
+    try {
+      const info = await connection.request({ type: "info", sessionId });
+      if (info.info?.kind === "bot") {
+        answers.bot = info.info.info.bot;
+      }
+    } catch (error) {
+      answers.botError = (error as Error).message;
+    }
+    return answers;
+  } finally {
+    connection.close();
+  }
+}
+
+/** `ctl doctor`: the local checks, as one JSON line; exit 0 pass, 1 warn, 2 fail. */
+async function doctor(): Promise<number> {
+  const uid = process.getuid?.();
+  const report = await runDoctor({
+    configFile: defaultConfigPath(),
+    nodeVersion: process.versions.node,
+    pluginRoot: pluginRoot() ?? process.cwd(),
+    build: readBuild(),
+    runtimeDir: runtimeDir(),
+    dataDir: dataDir(),
+    telemetryDir: (bot) => bot.telemetry.dir ?? defaultTelemetryDir(),
+    startupLog: path.join(homedir(), ".local", "state", "teleclaude", "plugin-start.log"),
+    ask: askSidecar,
+    transcription: (bot) => envStatus(bot.transcribe),
+    now: Date.now,
+    ...(uid !== undefined && { uid }),
+    ...(values.bot && { only: values.bot }),
+  });
+  print({ ok: true, doctor: report });
+  return doctorExitCode(report.status);
+}
+
 async function main(): Promise<number> {
   const [verb = ""] = positionals;
+  if (verb === "doctor") {
+    return doctor();
+  }
   if (verb === "bots") {
     print({ ok: true, ...(await listBots(values.project)) });
     return 0;

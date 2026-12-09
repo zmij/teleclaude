@@ -20,7 +20,11 @@ export type NoticeKind =
   /** Late messages after downtime were kept, not acted on. */
   | "offline-backlog"
   /** Someone wrote while no session is attached: they wait for an answer. */
-  | "no-session";
+  | "no-session"
+  /** The sidecar is in trouble (polling stopped, Telegram errors, ...): the owner must notice. */
+  | "alert"
+  /** The trouble an alert reported is over. */
+  | "alert-recovered";
 
 export interface NoticePolicy {
   /**
@@ -43,6 +47,8 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   restarting: { quiet: true },
   "offline-backlog": { quiet: true },
   "no-session": { quiet: false },
+  alert: { quiet: false },
+  "alert-recovered": { quiet: true },
 };
 
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */

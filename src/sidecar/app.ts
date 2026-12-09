@@ -38,6 +38,12 @@ import type { Span } from "../shared/telemetry/traces.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
 import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
 import { AdminService } from "./admin.js";
+import {
+  ALERT_CHECK_INTERVAL_MS,
+  ALERT_ERROR_THRESHOLD,
+  Alerts,
+  pollingStopDetail,
+} from "./alerts.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { evaluateHealth } from "./health.js";
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
@@ -259,6 +265,8 @@ export interface SidecarDeps {
   transcriptionInstall?: InstallDeps;
   /** How long after-instruction history waits for forwards (tests shorten it). */
   forwardBurst?: Partial<ForwardBurst>;
+  /** How often owner alerts re-check their conditions (tests shorten it). */
+  alertCheckIntervalMs?: number;
   /** How long a backlog must be quiet before it is summarised (tests shorten it). */
   staleSettleMs?: number;
   /** How long admin actions wait for the owner's confirmation (tests use a short one). */
@@ -1610,6 +1618,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       reason,
       ...(end.kind === "error" && { message: end.message }),
     });
+    if (!bot.setupMode) {
+      void alerts.raise("polling", pollingStopDetail(end));
+    }
   };
 
   const describe = async (chatId?: number): Promise<InfoResult> => {
@@ -1890,6 +1901,65 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     });
   };
 
+  const alerts = new Alerts({
+    config: bot.alerts,
+    bot: bot.name,
+    now,
+    send: async (text, notice) => {
+      const messageIds = await telegram.send(bot.ownerId, text, {
+        silent: noticeSilent(notice, bot.quietNotices),
+      });
+      try {
+        recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
+      } catch (error) {
+        // The store may be what the alert is about.
+        log(`recording an alert failed: ${(error as Error).message}`);
+      }
+    },
+    notify: (event) => server.notifyAttached(event),
+    log: (level, event, body, kind) => events[level](event, body, { kind }),
+    count: (kind, phase) => telemetry.alert(kind, phase),
+  });
+
+  /** Re-checks the conditions the sidecar doesn't hear about as they happen. */
+  const checkAlerts = async (): Promise<void> => {
+    if (telegram.polling) {
+      await alerts.clear("polling");
+    }
+    const activity = telegram.activity;
+    if (activity !== undefined) {
+      if (activity.recentErrors >= ALERT_ERROR_THRESHOLD) {
+        const last = activity.lastError?.message;
+        await alerts.raise(
+          "telegram-errors",
+          `${activity.recentErrors} errors in 5 minutes${last === undefined ? "" : `, the last: ${last}`}`,
+        );
+      } else if (activity.recentErrors === 0) {
+        await alerts.clear("telegram-errors");
+      }
+    }
+    if (store.ping()) {
+      await alerts.clear("store");
+    } else {
+      await alerts.raise("store", "the store does not answer");
+    }
+    const state = await transcription.state();
+    if (state.startsWith("failed")) {
+      await alerts.raise("transcription", state.replace(/^failed: /, ""));
+    } else if (state === "ready" || state === "not-configured") {
+      await alerts.clear("transcription");
+    }
+  };
+  let alertTimer: NodeJS.Timeout | undefined;
+  if (!bot.setupMode) {
+    alertTimer = setInterval(() => {
+      checkAlerts().catch((error: unknown) => {
+        log(`checking alerts failed: ${(error as Error).message}`);
+      });
+    }, deps.alertCheckIntervalMs ?? ALERT_CHECK_INTERVAL_MS);
+    alertTimer.unref();
+  }
+
   // An attachment still open from a sidecar that died ended with it: it dropped,
   // so its session may resume once it comes back.
   store.sessions.dropOpen();
@@ -1976,6 +2046,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         startPolling();
         events.info("polling.resumed", "polling resumed on request");
         server.notifyAttached({ type: "polling-resumed" });
+        await alerts.clear("polling");
       },
     },
     describe,
@@ -2148,6 +2219,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     transcription,
     async stop() {
       clearInterval(pruneTimer);
+      clearInterval(alertTimer);
       loopDelay.disable();
       for (const span of adminSpans.values()) {
         span.fail("the sidecar stopped");

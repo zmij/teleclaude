@@ -183,6 +183,16 @@ export type SessionEvent =
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
   | { type: "polling-resumed" }
   /**
+   * The sidecar is in trouble (`recovered`: no longer): the same condition
+   * an owner alert reports, whether or not the alert went out.
+   */
+  | {
+      type: "degraded";
+      kind: "polling" | "telegram-errors" | "transcription" | "store";
+      detail: string;
+      recovered?: boolean;
+    }
+  /**
    * The sidecar is shutting down on request (`/teleclaude restart`), so a
    * session expects the connection to drop and a fresh sidecar after it.
    */
