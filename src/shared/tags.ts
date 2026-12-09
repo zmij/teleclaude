@@ -130,6 +130,10 @@ export function describeTagWatch(watch: TagWatch): string {
         ]
       : []),
     ...(watch.priority !== undefined ? [`priority ${watch.priority}`] : []),
+    // A helper with nothing to answer from passes nearly every message on.
+    ...((watch.to === "triage" || watch.to === "agent") && watch.instructions === undefined
+      ? ["no instructions: passes nearly everything on"]
+      : []),
   ];
   return parts.join(", ");
 }

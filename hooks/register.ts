@@ -1904,7 +1904,11 @@ export const register: Register = (on, options) => {
             to: { type: "string", enum: ["session", "triage", "agent"] },
             instructions: {
               type: "string",
-              description: "For triage and agent: what the helper may handle for this tag.",
+              description:
+                "For triage and agent: what the helper may answer itself for this tag. Without " +
+                "it the helper has nothing to go on and passes nearly everything to you; give " +
+                "it, e.g. 'answer questions about install and config from the README; anything " +
+                "about a bug or a release comes to the session'.",
             },
             model: { type: "string", description: "For triage and agent: the model, e.g. haiku." },
             from: {
@@ -5607,7 +5611,9 @@ function describeWatch(watch: TagWatchInfo): string {
     ...(watch.priority !== undefined ? [`priority ${watch.priority}`] : []),
     ...(watch.instructions !== undefined
       ? [`instructions: ${watch.instructions.slice(0, 80)}`]
-      : []),
+      : watch.to === "triage" || watch.to === "agent"
+        ? ["⚠ no instructions: passes nearly everything on"]
+        : []),
   ].join("; ");
 }
 
@@ -5658,6 +5664,7 @@ async function tagWatch($: EngineInterface, input: Record<string, unknown>): Pro
   }
   const current = tagOverrides.get(bot) ?? [];
   let next: PersistedTagOverride[];
+  let note = "";
   if (action === "reset") {
     next = [];
   } else {
@@ -5686,6 +5693,12 @@ async function tagWatch($: EngineInterface, input: Record<string, unknown>): Pro
           : undefined;
       const instructions = text("instructions") ?? (helper ? base.instructions : undefined);
       const model = text("model") ?? (helper ? base.model : undefined);
+      if (helper && instructions === undefined) {
+        note =
+          `\nNote: #${tag} has no instructions, so its ${to} has nothing to answer from and ` +
+          "passes nearly every message to you. Give instructions (redirect with instructions) " +
+          "saying what it may answer itself.";
+      }
       const retention = text("retention");
       entry = {
         tag,
@@ -5715,7 +5728,7 @@ async function tagWatch($: EngineInterface, input: Record<string, unknown>): Pro
   }
   await rememberAttachments($, (saved) => withTagOverrides(saved, bot, next));
   updateStatus($);
-  return `${describeTags(bot, result.tags)}\n(Changes last while this session is connected; reset goes back to the config.)`;
+  return `${describeTags(bot, result.tags)}\n(Changes last while this session is connected; reset goes back to the config.)${note}`;
 }
 
 // --- Delegation ---------------------------------------------------------

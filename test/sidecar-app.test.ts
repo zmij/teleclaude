@@ -3330,7 +3330,9 @@ describe("sidecar with Telegram, store and sessions", () => {
       });
       const status = await request({ type: "status", sessionId: "a" });
       expect(status.status?.tags?.changed).toBe(true);
-      expect(status.status?.tags?.watches).toContain("#idea → agent (haiku)");
+      expect(status.status?.tags?.watches).toContain(
+        "#idea → agent (haiku), no instructions: passes nearly everything on",
+      );
       // Back to the config.
       const reset = await request({ type: "tags", sessionId: "a", overrides: [] });
       expect(reset.tags?.effective.map((w) => w.tag)).toEqual([

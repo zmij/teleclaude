@@ -158,9 +158,13 @@ describe("a session's changes to the watched tags", () => {
           chats: [1, 2],
           retention: 3 * 24 * 60 * 60 * 1000,
           priority: 2,
+          instructions: "Answer install questions.",
         }),
       ),
     ).toBe("#bug → agent (haiku), from allowed, 2 chats, kept 3d, priority 2");
+    expect(describeTagWatch(watch("question", { to: "triage" }))).toBe(
+      "#question → triage, no instructions: passes nearly everything on",
+    );
     expect(describeTagWatch({ tag: "log", from: "all", retention: "forever" })).toBe(
       "#log (kept only), kept for ever",
     );
