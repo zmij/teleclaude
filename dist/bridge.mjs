@@ -48,7 +48,7 @@ var require_identity = __commonJS({
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
     var isAlias = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS;
     var isDocument = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC;
-    var isMap = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP;
+    var isMap2 = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP;
     var isPair = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR;
     var isScalar = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR;
     var isSeq = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ;
@@ -84,7 +84,7 @@ var require_identity = __commonJS({
     exports.isAlias = isAlias;
     exports.isCollection = isCollection;
     exports.isDocument = isDocument;
-    exports.isMap = isMap;
+    exports.isMap = isMap2;
     exports.isNode = isNode;
     exports.isPair = isPair;
     exports.isScalar = isScalar;
@@ -4196,9 +4196,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = (token) => token && (token.type === "block-map" || token.type === "block-seq");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap = fc.start.source === "{";
-      const fcName = isMap ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
+      const isMap2 = fc.start.source === "{";
+      const fcName = isMap2 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap2 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4234,7 +4234,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap2 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4274,7 +4274,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap && !sep && !props.found) {
+        if (!isMap2 && !sep && !props.found) {
           const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4297,7 +4297,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap && !props.found && ctx.options.strict) {
+            if (!isMap2 && !props.found && ctx.options.strict) {
               if (sep)
                 for (const st of sep) {
                   if (st === valueProps.found)
@@ -4329,7 +4329,7 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap) {
+          if (isMap2) {
             const map = coll;
             if (utilMapIncludes.mapIncludes(ctx, map.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
@@ -4345,7 +4345,7 @@ var require_resolve_flow_collection = __commonJS({
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap ? "}" : "]";
+      const expectedEnd = isMap2 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -7516,22 +7516,18 @@ function isReactionEmoji(emoji) {
 }
 
 // src/shared/widgets.ts
-var WIDGET_HANDLER_MODES = ["off", "triage", "agent"];
+var WIDGET_HANDLER_MODES = ["session", "triage", "agent"];
+var WIDGET_TYPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+function isWidgetType(value) {
+  return typeof value === "string" && WIDGET_TYPE.test(value);
+}
 var WidgetError = class extends Error {
   name = "WidgetError";
 };
-function parseWidgetsConfig(value, where) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new WidgetError(`${where} must be a map (handler, model, instructions)`);
-  }
-  const record = value;
-  const unknown = Object.keys(record).filter(
-    (key) => !["handler", "model", "instructions"].includes(key)
-  );
-  if (unknown.length > 0) {
-    throw new WidgetError(`${where}: unknown key(s): ${unknown.join(", ")}`);
-  }
-  const handler = record.handler ?? "off";
+var HANDLER_KEYS = ["handler", "model", "instructions"];
+function parseHandlerConfig(record, where, fallback) {
+  const given = record.handler ?? fallback;
+  const handler = given === "off" ? "session" : given;
   if (typeof handler !== "string" || !WIDGET_HANDLER_MODES.includes(handler)) {
     throw new WidgetError(`${where}.handler must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
   }
@@ -7546,6 +7542,60 @@ function parseWidgetsConfig(value, where) {
     ...typeof record.model === "string" && { model: record.model.trim() },
     ...typeof record.instructions === "string" && { instructions: record.instructions.trim() }
   };
+}
+function isMap(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function parseWidgetsConfig(value, where) {
+  if (!isMap(value)) {
+    throw new WidgetError(
+      `${where} must be a map (default, types; or handler, model, instructions)`
+    );
+  }
+  const unknown = Object.keys(value).filter(
+    (key) => ![...HANDLER_KEYS, "default", "types"].includes(key)
+  );
+  if (unknown.length > 0) {
+    throw new WidgetError(`${where}: unknown key(s): ${unknown.join(", ")}`);
+  }
+  const legacy = parseHandlerConfig(value, where, "session");
+  let base = legacy;
+  if (value.default !== void 0) {
+    if (!isMap(value.default)) {
+      throw new WidgetError(`${where}.default must be a map (handler, model, instructions)`);
+    }
+    const extra = Object.keys(value.default).filter((key) => !HANDLER_KEYS.includes(key));
+    if (extra.length > 0) {
+      throw new WidgetError(`${where}.default: unknown key(s): ${extra.join(", ")}`);
+    }
+    base = { ...legacy, ...parseHandlerConfig(value.default, `${where}.default`, legacy.handler) };
+  }
+  const types = {};
+  if (value.types !== void 0) {
+    if (!isMap(value.types)) {
+      throw new WidgetError(`${where}.types must be a map of widget types`);
+    }
+    for (const [type, entry] of Object.entries(value.types)) {
+      const at = `${where}.types.${type}`;
+      if (!isWidgetType(type)) {
+        throw new WidgetError(
+          `${at}: a widget type is 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit`
+        );
+      }
+      if (!isMap(entry)) {
+        throw new WidgetError(`${at} must be a map (handler, model, instructions)`);
+      }
+      const extra = Object.keys(entry).filter((key) => !HANDLER_KEYS.includes(key));
+      if (extra.length > 0) {
+        throw new WidgetError(`${at}: unknown key(s): ${extra.join(", ")}`);
+      }
+      if (entry.handler === void 0) {
+        throw new WidgetError(`${at}.handler is required (${WIDGET_HANDLER_MODES.join(", ")})`);
+      }
+      types[type] = parseHandlerConfig(entry, at, void 0);
+    }
+  }
+  return { default: base, types };
 }
 
 // src/shared/config.ts

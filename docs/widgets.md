@@ -25,32 +25,56 @@ Inside the widget, `TelegramWidget.publicData` and `TelegramWidget.chatData` hol
 ## Session tools
 
 - **`widget_create`:** sends a widget from a layout file the session wrote (an absolute path), with
-  optional initial data, size, caption, topic and `inert_data` (see below). The sidecar refuses a layout or data over the
-  limits and says why. Returns the widget's id. Its requests come to the session unless
-  `subscribe: false`.
+  optional initial data, size, caption, topic, `type`, `interactive` and `inert_data` (see below).
+  The sidecar refuses a layout or data over the limits and says why. Returns the widget's id.
 - **`widget_update`:** changes `public_data` and/or `chat_data`. At most one change a second per
   widget is sent; faster changes are queued and the latest one wins.
 - **`widget_answer`:** answers a request by its query id. The answer goes to that widget only and
   doesn't change its data.
 - **`widgets`:** lists the bot's widgets, or removes one (deletes its message), sends one again,
-  subscribes to its requests or unsubscribes.
-- **`widget_handler`:** chooses who answers a bot's widget requests in this session (see below).
+  stops one or resumes it.
+- **`widget_handler`:** chooses who answers the requests of a widget type in this session (see
+  below).
 
-Requests reach the session as messages marked as data, with the viewer's id and access, the
-widget, the request's data and a query id. When the session doesn't answer within about 12
-seconds, the sidecar answers empty, so a widget never hangs. It also answers empty at once for
-viewers without access to the bot, for widgets nobody subscribes to, and when no session is
-attached.
+## Types and interactive widgets
 
-Widgets are kept in the store, so they survive a sidecar restart. Requests go to whichever session
-is attached, so they follow a take-over.
+Every widget has a **type**: the name `widget_create` gave it, or by default its layout file's name
+without the extension (`dashboard.html` → `dashboard`). A type is 1-64 letters, digits, `-`, `_`
+or `.`. The type picks who handles the widget's requests, so several kinds of widget can be in
+flight with different handling.
+
+A widget is **interactive** unless `widget_create` says `interactive: false`. A display-only widget
+is sent with `allow_queries` off, so Telegram doesn't let it send requests at all; that can't be
+changed after sending (neither can the HTML). Its data can still be updated.
+
+## Requests come by themselves
+
+Requests of interactive widgets are pushed to the attached session, like messages: there is
+nothing to subscribe to. The plugin passes each to its type's handler, and what no handler takes
+reaches the session as a message marked as data, with the viewer's id and access, the widget and
+its type, the request's data and a query id. When nobody answers within about 12 seconds, the
+sidecar answers empty, so a widget never hangs. It also answers empty at once for viewers without
+access to the bot, for stopped widgets and when no session is attached.
+
+Requests reach a session only between its turns. A session in the middle of a long turn misses
+Telegram's 15 seconds, which is why handlers exist.
+
+## Ownership and the attach report
+
+Widgets belong to the session that created them, and are kept in the store, so they survive a
+sidecar restart. When a session attaches, it owns every widget in flight from then on (it _takes
+over_ the ones another session created) and gets one message listing them: id, chat, type,
+interactive or display-only, live or stopped, when its data last changed, and whom it was taken
+over from. Nothing is sent when there are none. The session decides what to do with them: keep
+driving them, stop them or remove them.
 
 ## When nobody drives a widget
 
-A widget is _live_ while a session is attached and the widget is subscribed. It goes **inert** when
-nobody drives it: when the attached session detaches and nobody takes over (after a 30-second grace
-period, so a restart or a quick reattach changes nothing), or at once when it is unsubscribed. An
-inert widget:
+A widget is _live_ while a session is attached and the widget isn't stopped. It goes **inert**
+when nobody drives it: when the attached session detaches and nobody takes over (after a 30-second
+grace period, so a restart or a quick reattach changes nothing), or at once when the session stops
+it with `widgets` (`stop`). Stopping is the only opt-out, and it is explicit: there is no
+unsubscribing. It is how a session ends a widget it can no longer delete. An inert widget:
 
 - shows its `inert_data`, if `widget_create` was given one: the sidecar writes it once as the
   widget's `public_data`, so the layout can draw a "closed" state from it (otherwise the last state
@@ -58,36 +82,50 @@ inert widget:
 - has its requests answered empty, within Telegram's 15 seconds (they are still recorded);
 - doesn't send updates: `widget_update` keeps the data and shows it when the widget is live again.
 
-A session that attaches (or subscribes it again) makes it live: the sidecar writes back its kept
-`public_data` and `chat_data`.
+A session that attaches makes the widgets that aren't stopped live again, and `resume` does it for
+a stopped one: the sidecar writes back its kept `public_data` and `chat_data`.
 
-Telegram fixes two things when a widget is sent: its HTML (no method replaces it; for a new
-layout, send a new widget) and whether it may send requests (`allow_queries`, always on for
-teleclaude's widgets, so an inert widget's requests are answered empty rather than switched off).
 Removing a widget deletes its message, which Telegram allows only within 48 hours of sending it;
-after that `remove` refuses and says so.
+after that `remove` refuses and says so (stop it instead).
 
-## Handling requests with a helper
+## Handlers: who answers requests
 
-A busy session doesn't have to answer every tap. Requests can go to:
+A busy session doesn't have to answer every tap. A widget type's requests can go to:
 
-- `off`: the session itself (the default);
+- `session`: the session itself (the default; `off` is the old name and still works);
 - `triage`: a small model answers from instructions, and the ones it can't answer come to the
   session;
-- `agent`: a helper agent with only the widget tools answers and updates the widgets.
+- `agent`: a helper agent with only the widget tools (answer, update, list) answers and updates the
+  widgets; the session stays their owner.
 
-The defaults come from the bot's config, and the session can change them at any time with
-`widget_handler`:
+The bot's config sets a default and handlers per type; a type's missing `model` or `instructions`
+come from the default:
 
 ```yaml
 telegram:
   my_bot:
     widgets:
-      handler: triage # off | triage | agent
-      model: haiku
-      instructions: |
-        The dashboard sends "refresh": answer {"ok":true} and nothing else.
+      default:
+        handler: session # session | triage | agent
+        model: haiku
+      types:
+        dashboard:
+          handler: triage
+          instructions: |
+            The dashboard sends "refresh": answer {"ok":true} and nothing else.
+        quiz:
+          handler: agent
+          model: sonnet
+          instructions: Check the answer against the quiz in chat_data and update the score.
 ```
+
+The older form, `handler`, `model` and `instructions` directly under `widgets:`, still works as the
+default (`default:` wins where both give a key).
+
+The session can change any of it at any time with `widget_handler` (`type`, or no type for the
+default; `mode: config` goes back to the config). Its choice wins over the config: for a type, the
+session's choice for that type, then the config's, then the session's default, then the config's
+default. The choice is remembered in the session's state, so it survives a plugin reload.
 
 ## Example: a status dashboard
 

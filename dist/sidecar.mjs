@@ -48,7 +48,7 @@ var require_identity = __commonJS({
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
     var isAlias = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS;
     var isDocument = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC;
-    var isMap = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP;
+    var isMap2 = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP;
     var isPair = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR;
     var isScalar = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR;
     var isSeq = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ;
@@ -84,7 +84,7 @@ var require_identity = __commonJS({
     exports.isAlias = isAlias;
     exports.isCollection = isCollection;
     exports.isDocument = isDocument;
-    exports.isMap = isMap;
+    exports.isMap = isMap2;
     exports.isNode = isNode;
     exports.isPair = isPair;
     exports.isScalar = isScalar;
@@ -4196,9 +4196,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = (token) => token && (token.type === "block-map" || token.type === "block-seq");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap = fc.start.source === "{";
-      const fcName = isMap ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
+      const isMap2 = fc.start.source === "{";
+      const fcName = isMap2 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap2 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4234,7 +4234,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap2 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4274,7 +4274,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap && !sep && !props.found) {
+        if (!isMap2 && !sep && !props.found) {
           const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4297,7 +4297,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap && !props.found && ctx.options.strict) {
+            if (!isMap2 && !props.found && ctx.options.strict) {
               if (sep)
                 for (const st of sep) {
                   if (st === valueProps.found)
@@ -4329,7 +4329,7 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap) {
+          if (isMap2) {
             const map = coll;
             if (utilMapIncludes.mapIncludes(ctx, map.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
@@ -4345,7 +4345,7 @@ var require_resolve_flow_collection = __commonJS({
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap ? "}" : "]";
+      const expectedEnd = isMap2 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -22510,7 +22510,17 @@ var WIDGET_LIMITS = {
   caption: 1024
 };
 var WIDGET_QUERY_TIMEOUT_MS = 15e3;
-var WIDGET_HANDLER_MODES = ["off", "triage", "agent"];
+var WIDGET_HANDLER_MODES = ["session", "triage", "agent"];
+var WIDGET_TYPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+function isWidgetType(value) {
+  return typeof value === "string" && WIDGET_TYPE.test(value);
+}
+function widgetTypeOf(layoutPath) {
+  const base = layoutPath.split("/").pop() ?? "";
+  const stem = base.includes(".") ? base.slice(0, base.lastIndexOf(".")) : base;
+  const cleaned = stem.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64);
+  return cleaned === "" ? "widget" : cleaned;
+}
 var WidgetError = class extends Error {
   name = "WidgetError";
 };
@@ -22588,8 +22598,13 @@ function parseWidgetAction(value) {
       if (caption !== void 0 && (typeof caption !== "string" || caption.length > WIDGET_LIMITS.caption)) {
         throw new WidgetError(`caption must be text of up to ${WIDGET_LIMITS.caption} characters`);
       }
-      if (record.subscribe !== void 0 && typeof record.subscribe !== "boolean") {
-        throw new WidgetError("subscribe must be true or false");
+      if (record.interactive !== void 0 && typeof record.interactive !== "boolean") {
+        throw new WidgetError("interactive must be true or false");
+      }
+      if (record.type !== void 0 && !isWidgetType(record.type)) {
+        throw new WidgetError(
+          "type must be 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit"
+        );
       }
       const threadId = positiveInt(record, "threadId");
       return {
@@ -22603,7 +22618,8 @@ function parseWidgetAction(value) {
         },
         ...record.chatData !== void 0 && { chatData: checkData("chatData", record.chatData) },
         ...typeof caption === "string" && caption !== "" && { caption },
-        ...typeof record.subscribe === "boolean" && { subscribe: record.subscribe },
+        ...typeof record.type === "string" && { type: record.type },
+        ...typeof record.interactive === "boolean" && { interactive: record.interactive },
         ...record.inertData !== void 0 && {
           inertData: checkData("inertData", record.inertData)
         }
@@ -22623,8 +22639,8 @@ function parseWidgetAction(value) {
         ...record.chatData !== void 0 && { chatData: checkData("chatData", record.chatData) }
       };
     }
-    case "subscribe":
-    case "unsubscribe":
+    case "stop":
+    case "resume":
     case "remove":
     case "resend":
       return { kind: record.kind, widgetId: widgetId(record) };
@@ -22645,22 +22661,14 @@ function parseWidgetAction(value) {
       return { kind: "list" };
     default:
       throw new WidgetError(
-        "kind must be create, update, subscribe, unsubscribe, answer, list, remove or resend"
+        "kind must be create, update, answer, list, remove, resend, stop or resume"
       );
   }
 }
-function parseWidgetsConfig(value, where) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new WidgetError(`${where} must be a map (handler, model, instructions)`);
-  }
-  const record = value;
-  const unknown = Object.keys(record).filter(
-    (key) => !["handler", "model", "instructions"].includes(key)
-  );
-  if (unknown.length > 0) {
-    throw new WidgetError(`${where}: unknown key(s): ${unknown.join(", ")}`);
-  }
-  const handler = record.handler ?? "off";
+var HANDLER_KEYS = ["handler", "model", "instructions"];
+function parseHandlerConfig(record, where, fallback) {
+  const given = record.handler ?? fallback;
+  const handler = given === "off" ? "session" : given;
   if (typeof handler !== "string" || !WIDGET_HANDLER_MODES.includes(handler)) {
     throw new WidgetError(`${where}.handler must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
   }
@@ -22675,6 +22683,60 @@ function parseWidgetsConfig(value, where) {
     ...typeof record.model === "string" && { model: record.model.trim() },
     ...typeof record.instructions === "string" && { instructions: record.instructions.trim() }
   };
+}
+function isMap(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function parseWidgetsConfig(value, where) {
+  if (!isMap(value)) {
+    throw new WidgetError(
+      `${where} must be a map (default, types; or handler, model, instructions)`
+    );
+  }
+  const unknown = Object.keys(value).filter(
+    (key) => ![...HANDLER_KEYS, "default", "types"].includes(key)
+  );
+  if (unknown.length > 0) {
+    throw new WidgetError(`${where}: unknown key(s): ${unknown.join(", ")}`);
+  }
+  const legacy = parseHandlerConfig(value, where, "session");
+  let base = legacy;
+  if (value.default !== void 0) {
+    if (!isMap(value.default)) {
+      throw new WidgetError(`${where}.default must be a map (handler, model, instructions)`);
+    }
+    const extra = Object.keys(value.default).filter((key) => !HANDLER_KEYS.includes(key));
+    if (extra.length > 0) {
+      throw new WidgetError(`${where}.default: unknown key(s): ${extra.join(", ")}`);
+    }
+    base = { ...legacy, ...parseHandlerConfig(value.default, `${where}.default`, legacy.handler) };
+  }
+  const types = {};
+  if (value.types !== void 0) {
+    if (!isMap(value.types)) {
+      throw new WidgetError(`${where}.types must be a map of widget types`);
+    }
+    for (const [type, entry] of Object.entries(value.types)) {
+      const at = `${where}.types.${type}`;
+      if (!isWidgetType(type)) {
+        throw new WidgetError(
+          `${at}: a widget type is 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit`
+        );
+      }
+      if (!isMap(entry)) {
+        throw new WidgetError(`${at} must be a map (handler, model, instructions)`);
+      }
+      const extra = Object.keys(entry).filter((key) => !HANDLER_KEYS.includes(key));
+      if (extra.length > 0) {
+        throw new WidgetError(`${at}: unknown key(s): ${extra.join(", ")}`);
+      }
+      if (entry.handler === void 0) {
+        throw new WidgetError(`${at}.handler is required (${WIDGET_HANDLER_MODES.join(", ")})`);
+      }
+      types[type] = parseHandlerConfig(entry, at, void 0);
+    }
+  }
+  return { default: base, types };
 }
 
 // src/shared/config.ts
@@ -28958,6 +29020,23 @@ var WIDGETS_SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS widgets_by_message ON widgets (chat_id, message_id);
 `;
+function upgradeWidgets(db) {
+  const columns = db.prepare("PRAGMA table_info(widgets)").all();
+  if (columns.some((column) => column.name === "widget_type")) {
+    return;
+  }
+  db.exec(`
+    ALTER TABLE widgets ADD COLUMN widget_type TEXT NOT NULL DEFAULT 'widget';
+    ALTER TABLE widgets ADD COLUMN interactive INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE widgets ADD COLUMN owner TEXT;
+    UPDATE widgets SET owner = created_by;
+  `);
+  const rows = db.prepare("SELECT id, layout_path FROM widgets").all();
+  const setType = db.prepare("UPDATE widgets SET widget_type = ? WHERE id = ?");
+  for (const row of rows) {
+    setType.run(widgetTypeOf(row.layout_path), row.id);
+  }
+}
 function toWidget(row) {
   return {
     id: row.id,
@@ -28976,8 +29055,11 @@ function toWidget(row) {
     sentAt: row.sent_at,
     publicBytes: Buffer.byteLength(row.public_data, "utf8"),
     chatBytes: Buffer.byteLength(row.chat_data, "utf8"),
-    subscribed: row.subscribed === 1,
+    type: row.widget_type,
+    interactive: row.interactive === 1,
+    stopped: row.subscribed === 0,
     createdBy: row.created_by,
+    owner: row.owner ?? row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...row.last_query_at !== null && { lastQueryAt: row.last_query_at }
@@ -28995,9 +29077,9 @@ var WidgetStore = class {
   add(widget) {
     const result = this.#db.prepare(
       `INSERT INTO widgets (chat_id, thread_id, message_id, layout_path, html, width, height, caption,
-                              public_data, chat_data, inert_data, sent_at, subscribed, created_by,
-                              created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                              public_data, chat_data, inert_data, sent_at, widget_type, interactive,
+                              owner, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       widget.chatId,
       widget.threadId ?? null,
@@ -29011,7 +29093,9 @@ var WidgetStore = class {
       widget.chatData,
       widget.inertData ?? null,
       widget.sentAt,
-      widget.subscribed ? 1 : 0,
+      widget.type,
+      widget.interactive ? 1 : 0,
+      widget.createdBy,
       widget.createdBy,
       widget.createdAt,
       widget.updatedAt
@@ -29045,8 +29129,13 @@ var WidgetStore = class {
       this.#db.prepare("UPDATE widgets SET chat_data = ?, updated_at = ? WHERE id = ?").run(data.chatData, at, id);
     }
   }
-  setSubscribed(id, subscribed) {
-    this.#db.prepare("UPDATE widgets SET subscribed = ? WHERE id = ?").run(subscribed ? 1 : 0, id);
+  /** A stopped widget stays inert while a session is attached, until resumed. */
+  setStopped(id, stopped) {
+    this.#db.prepare("UPDATE widgets SET subscribed = ? WHERE id = ?").run(stopped ? 0 : 1, id);
+  }
+  /** The session that owns the widget from now on (after a take-over). */
+  setOwner(id, owner) {
+    this.#db.prepare("UPDATE widgets SET owner = ? WHERE id = ?").run(owner, id);
   }
   /** After a resend: the widget lives in a new message. */
   moveTo(id, messageId, at) {
@@ -29071,7 +29160,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path7.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 16;
+var SCHEMA_VERSION = 17;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -29412,6 +29501,7 @@ var MessageStore = class _MessageStore {
         ALTER TABLE messages ADD COLUMN pin_source TEXT;
       `);
     }
+    upgradeWidgets(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -32281,6 +32371,7 @@ import { readFile as readFile4, stat as stat8 } from "node:fs/promises";
 var WIDGET_AUTO_ANSWER_MS = 12e3;
 var WIDGET_UPDATE_INTERVAL_MS = 1e3;
 var WIDGET_INERT_AFTER_MS = 3e4;
+var WIDGET_REPORT_LIMIT = 50;
 var DELETE_WINDOW_MS = 48 * 60 * 60 * 1e3;
 var WidgetService = class {
   #deps;
@@ -32288,37 +32379,67 @@ var WidgetService = class {
   #pending = /* @__PURE__ */ new Map();
   #updates = /* @__PURE__ */ new Map();
   #lastSent = /* @__PURE__ */ new Map();
-  /** Whether a session is attached to drive widgets. */
-  #driver = false;
+  /** The attached session (`session <label>`) driving widgets, if any. */
+  #driver;
   #inertTimer;
   #stopped = false;
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
-    this.setDriver(false);
+    this.setDriver(void 0);
   }
   /**
-   * The attached session came or went. Coming back makes subscribed widgets
-   * live again at once; going away makes them inert after a grace period.
+   * The attached session (`session <label>`) came or went. One that attaches
+   * owns every widget from then on (taking over the others'), makes those not
+   * stopped live again at once and is sent a report of them; when none is
+   * attached, widgets go inert after a grace period.
    */
-  setDriver(present) {
+  setDriver(session) {
     clearTimeout(this.#inertTimer);
     this.#inertTimer = void 0;
     if (this.#stopped) {
       return;
     }
-    if (present) {
-      this.#driver = true;
-      for (const widget of this.#deps.store.list()) {
-        if (widget.subscribed) {
+    if (session !== void 0) {
+      this.#driver = session;
+      const widgets = this.#deps.store.list();
+      const entries = [];
+      for (const widget of widgets) {
+        const previous = widget.owner;
+        if (previous !== session) {
+          this.#deps.store.setOwner(widget.id, session);
+          this.#deps.log(`widget ${widget.id}: taken over by the attached session`);
+        }
+        if (!widget.stopped) {
           void this.#makeLive(widget);
         }
+        entries.push({
+          id: widget.id,
+          chatId: widget.chatId,
+          ...widget.threadId !== void 0 && { threadId: widget.threadId },
+          messageId: widget.messageId,
+          type: widget.type,
+          interactive: widget.interactive,
+          state: widget.stopped ? "inert" : "live",
+          stopped: widget.stopped,
+          updatedAt: widget.updatedAt,
+          ...widget.lastQueryAt !== void 0 && { lastQueryAt: widget.lastQueryAt },
+          ...previous !== session && { takenOverFrom: previous }
+        });
+      }
+      if (entries.length > 0) {
+        const listed = entries.slice(0, WIDGET_REPORT_LIMIT);
+        this.#deps.notify({
+          type: "widgets-report",
+          widgets: listed,
+          ...entries.length > listed.length && { more: entries.length - listed.length }
+        });
       }
       return;
     }
     this.#inertTimer = setTimeout(() => {
       this.#inertTimer = void 0;
-      this.#driver = false;
+      this.#driver = void 0;
       try {
         for (const widget of this.#deps.store.list()) {
           void this.#makeInert(widget);
@@ -32335,19 +32456,19 @@ var WidgetService = class {
         return this.#create(chatId, action, createdBy);
       case "update":
         return this.#update(this.#widget(action.widgetId), action);
-      case "subscribe":
-      case "unsubscribe": {
+      case "stop":
+      case "resume": {
         const widget = this.#widget(action.widgetId);
-        const subscribe = action.kind === "subscribe";
-        this.#deps.store.setSubscribed(widget.id, subscribe);
+        const resume = action.kind === "resume";
+        this.#deps.store.setStopped(widget.id, !resume);
         const current = this.#widget(widget.id);
-        if (subscribe && this.#driver) {
+        if (resume && this.#driver !== void 0) {
           await this.#makeLive(current);
-        } else if (!subscribe) {
+        } else if (!resume) {
           await this.#makeInert(current);
         }
         return {
-          summary: subscribe ? `widget ${widget.id} is live: its requests come to the session` : `widget ${widget.id} is inert: it shows its inert data, and its requests are answered empty`,
+          summary: resume ? `widget ${widget.id} is live again${widget.interactive ? ": its requests come to the session" : ""}` : `widget ${widget.id} is stopped: it shows its inert data${widget.interactive ? ", and its requests are answered empty" : ""}, until resumed`,
           widget: widgetInfo(this.#widget(widget.id))
         };
       }
@@ -32372,7 +32493,7 @@ var WidgetService = class {
     if (widget !== void 0) {
       this.#deps.store.touchQuery(widget.id, now);
     }
-    if (widget === void 0 || widget.inert || !this.#driver || !widget.subscribed || !allowed) {
+    if (widget === void 0 || !widget.interactive || widget.inert || widget.stopped || this.#driver === void 0 || !allowed) {
       await this.#answerQuietly(query.id, void 0);
       return;
     }
@@ -32399,6 +32520,7 @@ var WidgetService = class {
     const delivered = this.#deps.notify({
       type: "widget-query",
       widgetId: widget.id,
+      widgetType: widget.type,
       chatId: widget.chatId,
       messageId: widget.messageId,
       queryId: query.id,
@@ -32439,6 +32561,7 @@ var WidgetService = class {
     }
     const html = await readLayout(action.layoutPath);
     const sizes = checkLayout(html);
+    const interactive = action.interactive ?? true;
     const sent = await this.#sendWidget({
       chat_id: chatId,
       ...action.threadId !== void 0 && { message_thread_id: action.threadId },
@@ -32448,7 +32571,8 @@ var WidgetService = class {
       ...action.publicData !== void 0 && { public_data: action.publicData },
       ...action.chatData !== void 0 && { chat_data: action.chatData },
       ...action.caption !== void 0 && { caption: action.caption },
-      allow_queries: true
+      // Telegram doesn't let this change after sending.
+      allow_queries: interactive
     });
     if (typeof sent?.message_id !== "number") {
       throw new WidgetError("Telegram did not return the widget's message");
@@ -32467,18 +32591,16 @@ var WidgetService = class {
       chatData: action.chatData ?? "",
       ...action.inertData !== void 0 && { inertData: action.inertData },
       sentAt: now,
-      subscribed: action.subscribe ?? true,
+      type: action.type ?? widgetTypeOf(action.layoutPath),
+      interactive,
       createdBy,
       createdAt: now,
       updatedAt: now
     });
     this.#lastSent.set(id, now);
-    if (action.subscribe === false) {
-      await this.#makeInert(this.#widget(id));
-    }
     const widget = this.#widget(id);
     return {
-      summary: `sent widget ${id} (message #${sent.message_id}; ${sizes.bytes} bytes, ${sizes.compressed} compressed)`,
+      summary: `sent widget ${id} of type ${widget.type} (message #${sent.message_id}; ${sizes.bytes} bytes, ${sizes.compressed} compressed)${interactive ? "" : "; display-only: it sends no requests"}`,
       widget: widgetInfo(widget)
     };
   }
@@ -32486,7 +32608,7 @@ var WidgetService = class {
     if (widget.inert) {
       this.#deps.store.setData(widget.id, action, this.#now());
       return {
-        summary: `widget ${widget.id} is inert (unsubscribed, or no session drove it): the data is kept and shown when it is live again`,
+        summary: `widget ${widget.id} is inert (stopped, or no session drove it): the data is kept and shown when it is live again`,
         widget: widgetInfo(this.#widget(widget.id))
       };
     }
@@ -32565,7 +32687,7 @@ var WidgetService = class {
   async #remove(widget) {
     if (this.#now() - widget.sentAt >= DELETE_WINDOW_MS) {
       throw new WidgetError(
-        `widget ${widget.id} was sent ${new Date(widget.sentAt).toISOString().slice(0, 16).replace("T", " ")} UTC, and Telegram lets bots delete messages only within 48 hours of sending them: it stays (inert while nobody drives it); unsubscribe it to make it inert now`
+        `widget ${widget.id} was sent ${new Date(widget.sentAt).toISOString().slice(0, 16).replace("T", " ")} UTC, and Telegram lets bots delete messages only within 48 hours of sending them: it stays (inert while nobody drives it); stop it to make it inert now`
       );
     }
     try {
@@ -32610,7 +32732,7 @@ var WidgetService = class {
       ...widget.publicData !== "" && { public_data: widget.publicData },
       ...widget.chatData !== "" && { chat_data: widget.chatData },
       ...widget.caption !== void 0 && { caption: widget.caption },
-      allow_queries: true
+      allow_queries: widget.interactive
     });
     if (typeof sent?.message_id !== "number") {
       throw new WidgetError("Telegram did not return the widget's message");
@@ -34218,7 +34340,7 @@ async function startSidecar(deps) {
         };
       }
     },
-    onAttachedChange: (label) => widgets.setDriver(label !== void 0),
+    onAttachedChange: (label) => widgets.setDriver(label === void 0 ? void 0 : `session ${label}`),
     onCommandsChange: (project2) => {
       log2(`menu: ${Object.keys(project2).length} command(s) from the attached session's project`);
       updateMenus();
