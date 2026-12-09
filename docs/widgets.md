@@ -125,7 +125,9 @@ default (`default:` wins where both give a key).
 The session can change any of it at any time with `widget_handler` (`type`, or no type for the
 default; `mode: config` goes back to the config). Its choice wins over the config: for a type, the
 session's choice for that type, then the config's, then the session's default, then the config's
-default. The choice is remembered in the session's state, so it survives a plugin reload.
+default. The choice is remembered in the session's state, so it survives a plugin reload, and in
+the bot's store, so it comes back when the session resumes its attachment after it restarted (a
+disconnect or a take-over drops it).
 
 ## Example: a status dashboard
 

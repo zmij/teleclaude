@@ -29,7 +29,7 @@ import {
   senderName,
   type TgMessage,
 } from "./routing.js";
-import { SESSIONS_SCHEMA, SessionStore } from "./session-store.js";
+import { SESSION_SETTINGS_SCHEMA, SESSIONS_SCHEMA, SessionStore } from "./session-store.js";
 import type { InlineKeyboard } from "./telegram.js";
 import { upgradeWidgets, WIDGETS_SCHEMA, WidgetStore } from "./widget-store.js";
 
@@ -51,7 +51,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 19;
+const SCHEMA_VERSION = 20;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -642,6 +642,7 @@ export class MessageStore {
     upgradeWidgets(db); // 16 → 17: widget types, interactive, owners
     db.exec(SESSIONS_SCHEMA); // 17 → 18: attached sessions and how each attachment ended
     upgradeTags(db); // 18 → 19: the hashtags of each message
+    db.exec(SESSION_SETTINGS_SCHEMA); // 19 → 20: the attached session's runtime settings
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

@@ -347,6 +347,8 @@ interface CtlResult {
   ok: boolean;
   /** `ctl tags`: the watched hashtags (config, this session's changes, in force). */
   tags?: TagsReport;
+  /** `ctl attach --resume`: the runtime settings the session recorded (see recordSettings). */
+  settings?: unknown;
   /** `ctl resumable`: bots whose latest attachment is this session's and dropped. */
   resumable?: { bot: string; label: string; droppedAt?: number }[];
   /** The permission relay: off for the bot, the owner asked, or where a request stands. */
@@ -1865,7 +1867,7 @@ export const register: Register = (on, options) => {
           "you). Requests reach you only between turns, while Telegram waits about 12 s, so a " +
           "handler is the way to answer while you work. config drops this session's choice. " +
           "Defaults come from the bot's config (widgets: default, types); the choice is " +
-          "remembered across plugin reloads.",
+          "remembered across plugin reloads and session restarts.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1894,7 +1896,7 @@ export const register: Register = (on, options) => {
           "session (to you), triage (a small model answers from instructions, the rest come to " +
           "you) or agent (a helper agent answers what its instructions allow); reset drops this " +
           "session's changes. Changes override the bot's config (tags:) while this session is " +
-          "connected and are remembered across plugin reloads. Tagged messages keep their " +
+          "connected and are remembered across plugin reloads and session restarts. Tagged messages keep their " +
           "sender's trust: only the access tag decides what is an instruction.",
         inputSchema: {
           type: "object",
@@ -4642,12 +4644,40 @@ async function rememberAttachments(
 ): Promise<void> {
   for (let attempt = 0; attempt < 5; attempt++) {
     const held = await $.state.get(ATTACHMENTS);
-    const written = await $.state.set(ATTACHMENTS, change(readAttachments(held.value)), {
-      ifVersion: held.version,
-    });
+    const before = readAttachments(held.value);
+    const after = change(before);
+    const written = await $.state.set(ATTACHMENTS, after, { ifVersion: held.version });
     if (written.isSet) {
+      // $.state is lost when the session itself restarts: the bots' stores keep
+      // a copy, given back when the session resumes its attachment.
+      for (const [bot, entry] of Object.entries(after.bots)) {
+        if (JSON.stringify(entry) !== JSON.stringify(before.bots[bot])) {
+          void recordSettings($, bot, entry);
+        }
+      }
       return;
     }
+  }
+}
+
+/**
+ * Records a bot's settings for this session (watched-tag changes, delegation,
+ * widget handlers) in the bot's store, so a resume after the session restarts
+ * gets them back. The sidecar keeps them only while the session may resume:
+ * a deliberate disconnect or another session attaching clears them.
+ */
+async function recordSettings($: EngineInterface, bot: string, entry: PersistedBot): Promise<void> {
+  const result = await ctl($, ["settings"], bot, JSON.stringify(entry));
+  // Not attached (any more), or no sidecar: nothing to resume, nothing to keep.
+  if (
+    !result.ok &&
+    result.error !== "not-attached" &&
+    result.error !== "not-registered" &&
+    result.error !== "not-running"
+  ) {
+    $.ui.toast(
+      `teleclaude: could not record this session's settings for ${bot}, so a restart of the session will lose them (${result.message ?? result.error ?? "unknown error"})`,
+    );
   }
 }
 
@@ -4800,9 +4830,13 @@ async function resumeBot($: EngineInterface, bot: string): Promise<void> {
     return;
   }
   state.resumedAt = Date.now();
-  await rememberAttachments($, (saved) => withBot(saved, bot));
+  // What the session had changed comes back from the bot's store.
+  const entry =
+    readAttachments({ version: 1, bots: { [bot]: result.settings ?? {} } }).bots[bot] ?? {};
+  await rememberAttachments($, (saved) => ({ version: 1, bots: { ...saved.bots, [bot]: entry } }));
+  const note = await applySettings($, bot, entry);
   updateStatus($);
-  $.ui.toast(`teleclaude: reconnected to ${bot} after this session restarted`);
+  $.ui.toast(`teleclaude: reconnected to ${bot} after this session restarted${note}`);
 }
 
 /**
@@ -4834,6 +4868,20 @@ async function restoreBot($: EngineInterface, bot: string, entry: PersistedBot):
     );
     return;
   }
+  const note = await applySettings($, bot, entry);
+  $.ui.toast(`teleclaude: reconnected to ${bot} after a plugin reload${note}`);
+}
+
+/**
+ * Applies a bot's remembered settings after attaching again (a plugin reload,
+ * or a resume after the session restarted): its widget handlers, watched-tag
+ * changes and delegation. Returns a note for the toast when something failed.
+ */
+async function applySettings(
+  $: EngineInterface,
+  bot: string,
+  entry: PersistedBot,
+): Promise<string> {
   let note = "";
   restoreWidgetHandlers(bot, entry.widgetHandlers);
   if (entry.tagOverrides !== undefined) {
@@ -4849,7 +4897,7 @@ async function restoreBot($: EngineInterface, bot: string, entry: PersistedBot):
       note = `, but its delegation could not be restored (${text.slice("teleclaude: ".length)})`;
     }
   }
-  $.ui.toast(`teleclaude: reconnected to ${bot} after a plugin reload${note}`);
+  return note;
 }
 
 async function reattach($: EngineInterface, bot: string): Promise<void> {

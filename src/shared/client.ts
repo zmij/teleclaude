@@ -45,6 +45,7 @@ export interface Reply {
   health?: HealthReport;
   metrics?: MetricData[];
   tags?: TagsResult;
+  settings?: Record<string, unknown>;
   info?: InfoResult;
   history?: HistoryResult;
   count?: HistoryCount;
@@ -154,6 +155,7 @@ export class SidecarConnection {
         ...(message.health !== undefined && { health: message.health }),
         ...(message.metrics !== undefined && { metrics: message.metrics }),
         ...(message.tags !== undefined && { tags: message.tags }),
+        ...(message.settings !== undefined && { settings: message.settings }),
         ...(message.info !== undefined && { info: message.info }),
         ...(message.history !== undefined && { history: message.history }),
         ...(message.count !== undefined && { count: message.count }),

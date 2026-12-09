@@ -78,7 +78,9 @@ The main session can change the watched tags with the `tag_watch` tool: `list` s
 watches a tag (or replaces its settings), `remove` stops watching one, `redirect` sends a watched
 tag to another target (with new instructions or model), and `reset` goes back to the config.
 Changes override the config, tag by tag, while the session is connected; the plugin remembers them
-across reloads and sends them again after a sidecar restart. `/teleclaude status` lists the watched
+across reloads and sends them again after a sidecar restart, and the bot's store keeps a copy, so
+a session that resumes its attachment after it restarted gets them back. A disconnect, another
+session taking the bot over, or `reset` drops them. `/teleclaude status` lists the watched
 tags in force and says when the connected session changed them.
 
 ## What counts as a hashtag

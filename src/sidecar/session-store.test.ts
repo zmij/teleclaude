@@ -98,7 +98,58 @@ describe("SessionStore", () => {
     store.sessions.attached("s1", "a", undefined, 1000);
     expect(store.sessions.latest()).toMatchObject({ sessionId: "s1" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 19 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 20 });
+    check.close();
+  });
+
+  it("keeps a session's settings while it may resume them", () => {
+    store.sessions.attached("s1", "a", undefined, 1000);
+    store.sessions.saveSettings("s1", '{"tagOverrides":[{"tag":"bug"}]}');
+    store.sessions.saveSettings("s1", '{"delegation":{"mode":"triage"}}');
+    expect(store.sessions.settings("s1")).toBe('{"delegation":{"mode":"triage"}}');
+    store.close();
+    store = MessageStore.open(file);
+    store.sessions.dropOpen(2500);
+    expect(store.sessions.settings("s1")).toBe('{"delegation":{"mode":"triage"}}');
+    // Resuming keeps them.
+    store.sessions.attached("s1", "a", undefined, 3000);
+    expect(store.sessions.settings("s1")).toBe('{"delegation":{"mode":"triage"}}');
+  });
+
+  it("clears a session's settings on a deliberate detach", () => {
+    store.sessions.attached("s1", "a", undefined, 1000);
+    store.sessions.saveSettings("s1", "{}");
+    store.sessions.ended("s1", "disconnected", 2000);
+    expect(store.sessions.settings("s1")).toBeUndefined();
+  });
+
+  it("clears the settings of the other sessions when one attaches", () => {
+    store.sessions.attached("s1", "a", undefined, 1000);
+    store.sessions.saveSettings("s1", "{}");
+    store.sessions.attached("s2", "b", "s1", 2000);
+    expect(store.sessions.settings("s1")).toBeUndefined();
+    // A dropped attachment that another session attached after cannot resume either.
+    store.sessions.saveSettings("s2", "{}");
+    store.sessions.ended("s2", "dropped", 3000);
+    store.sessions.attached("s3", "c", undefined, 4000);
+    expect(store.sessions.settings("s2")).toBeUndefined();
+  });
+
+  it("upgrades a schema 19 store with the session settings table", () => {
+    store.sessions.attached("s1", "a", undefined, 1000);
+    store.sessions.ended("s1", "dropped", 2000);
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE session_settings; PRAGMA user_version = 19;");
+    db.close();
+
+    store = MessageStore.open(file);
+    expect(store.sessions.resumable("s1")).toBe(true);
+    expect(store.sessions.settings("s1")).toBeUndefined();
+    store.sessions.saveSettings("s1", "{}");
+    expect(store.sessions.settings("s1")).toBe("{}");
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 20 });
     check.close();
   });
 

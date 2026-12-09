@@ -104,6 +104,27 @@ describe("parseRequest", () => {
   });
 });
 
+describe("settings requests", () => {
+  it("take a JSON object of bounded size", () => {
+    const settings = { delegation: { mode: "triage" } };
+    expect(parseRequest({ id: 1, type: "settings", sessionId: "s", settings })).toEqual({
+      id: 1,
+      type: "settings",
+      sessionId: "s",
+      settings,
+    });
+    for (const bad of [undefined, null, [], "x"]) {
+      expect(() =>
+        parseRequest({ id: 1, type: "settings", sessionId: "s", settings: bad }),
+      ).toThrow(ProtocolError);
+    }
+    const huge = { text: "x".repeat(70_000) };
+    expect(() => parseRequest({ id: 1, type: "settings", sessionId: "s", settings: huge })).toThrow(
+      /at most/,
+    );
+  });
+});
+
 describe("ephemeral sends", () => {
   it("takes a user to send to, and the ephemeral message a reply answers", () => {
     expect(

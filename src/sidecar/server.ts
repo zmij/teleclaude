@@ -294,6 +294,9 @@ export interface SessionRecorder {
   attached(sessionId: string, label: string, takenOverFrom?: string): void;
   ended(sessionId: string, end: SessionEnd): void;
   resumable(sessionId: string): boolean;
+  /** Records the session's runtime settings (JSON), kept while it may resume. */
+  saveSettings(sessionId: string, settings: string): void;
+  settings(sessionId: string): string | undefined;
 }
 
 /** Reply when nobody can receive a forwarded message. */
@@ -603,7 +606,14 @@ export class SidecarServer {
             this.#log(`session ${sessionId} resumed its attachment`);
           }
         }
-        this.#write(connection, { type: "response", id, ok: true });
+        // A resumed attachment gets back what the session had changed.
+        const settings = resume ? this.#recordedSettings(sessionId) : undefined;
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          ...(settings !== undefined && { settings }),
+        });
         await this.#apply(result.effects);
         return;
       }
@@ -697,6 +707,26 @@ export class SidecarServer {
           ok: true,
           tags: { config, overrides, effective: applyTagOverrides(config, overrides) },
         });
+        return;
+      }
+      case "settings": {
+        if (this.#attachments.attached?.sessionId !== sessionId) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the attached session records settings",
+          );
+          return;
+        }
+        try {
+          this.#options.sessions?.saveSettings(sessionId, JSON.stringify(request.settings));
+        } catch (error) {
+          this.#log(`recording a session's settings failed: ${(error as Error).message}`);
+          this.#respond(connection, id, "settings-failed", "could not record the settings");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "commands": {
@@ -1348,6 +1378,23 @@ export class SidecarServer {
       this.#options.sessions?.attached(sessionId, label, takenOverFrom);
     } catch (error) {
       this.#log(`recording an attachment failed: ${(error as Error).message}`);
+    }
+  }
+
+  /** The session's recorded settings, if any and readable; a store that fails is logged. */
+  #recordedSettings(sessionId: string): Record<string, unknown> | undefined {
+    try {
+      const text = this.#options.sessions?.settings(sessionId);
+      if (text === undefined) {
+        return undefined;
+      }
+      const value: unknown = JSON.parse(text);
+      return value !== null && typeof value === "object" && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : undefined;
+    } catch (error) {
+      this.#log(`reading a session's settings failed: ${(error as Error).message}`);
+      return undefined;
     }
   }
 
