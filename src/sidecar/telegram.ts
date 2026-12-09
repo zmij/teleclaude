@@ -11,6 +11,7 @@ import type {
   ReactionType,
 } from "grammy/types";
 import type { Secret } from "../shared/config.js";
+import { splitFormatted, type TgEntity } from "../shared/format.js";
 import type { BotSettings, GroupInfo } from "../shared/protocol.js";
 import { type CustomEmojiInfo, customEmojiIdOf, type TgReactionType } from "../shared/reactions.js";
 import { MAX_DOWNLOAD_BYTES, type SendKind } from "./media.js";
@@ -36,6 +37,13 @@ export interface EphemeralSend {
   receiverId: number;
   /** The ephemeral message it answers; Telegram allows that only within 15 s of it. */
   replyTo?: number | undefined;
+}
+
+/** How a text is shown: Telegram entities (formatting) and link preview options. */
+export interface SendFormatting {
+  entities?: TgEntity[] | undefined;
+  /** Telegram's LinkPreviewOptions. */
+  linkPreview?: Record<string, unknown> | undefined;
 }
 
 /** Buttons under a message, as Telegram takes them (`InlineKeyboardMarkup`). */
@@ -139,6 +147,8 @@ export interface SendMediaOptions {
   ephemeral?: EphemeralSend | undefined;
   /** Buttons under the message (single files only: albums take none). */
   replyMarkup?: InlineKeyboard | undefined;
+  /** Formatting of the caption. */
+  captionEntities?: TgEntity[] | undefined;
 }
 
 /**
@@ -187,6 +197,7 @@ export interface TelegramPort {
     threadId?: number,
     ephemeral?: EphemeralSend,
     replyMarkup?: InlineKeyboard,
+    formatting?: SendFormatting,
   ): Promise<number[]>;
   /** Answers a button press (stops its spinner), with a short notice when `text` is given. */
   answerCallback(callbackId: string, text?: string): Promise<void>;
@@ -389,6 +400,11 @@ export class Telegram implements TelegramPort {
     const input = new InputFile(file.path);
     const common = {
       ...(options.caption !== undefined && { caption: options.caption }),
+      ...(options.captionEntities !== undefined &&
+        options.captionEntities.length > 0 && {
+          // grammY's MessageEntity is a union of literal types; ours are checked by format.ts.
+          caption_entities: options.captionEntities as never,
+        }),
       ...(threadId !== undefined && { message_thread_id: threadId }),
       ...(options.silent === true && { disable_notification: true }),
       ...ephemeralParams(options.ephemeral),
@@ -425,6 +441,9 @@ export class Telegram implements TelegramPort {
         type: file.kind,
         media: new InputFile(file.path),
         ...(index === 0 && options.caption !== undefined && { caption: options.caption }),
+        ...(index === 0 &&
+          options.captionEntities !== undefined &&
+          options.captionEntities.length > 0 && { caption_entities: options.captionEntities }),
         ...(options.spoiler === true &&
           (file.kind === "photo" || file.kind === "video") && { has_spoiler: true }),
       };
@@ -491,12 +510,17 @@ export class Telegram implements TelegramPort {
     threadId?: number,
     ephemeral?: EphemeralSend,
     replyMarkup?: InlineKeyboard,
+    formatting?: SendFormatting,
   ): Promise<number[]> {
     let thread = threadId;
     const ids: number[] = [];
     let first = true;
-    const parts = splitMessage(text);
-    for (const [index, part] of parts.entries()) {
+    // Entities are cut at the same places as the text, so every part stays valid.
+    const parts = splitFormatted(
+      { text, entities: formatting?.entities ?? [] },
+      MAX_MESSAGE_LENGTH,
+    );
+    for (const [index, { text: part, entities }] of parts.entries()) {
       // Only the first part answers the message an ephemeral reply is for.
       const target =
         ephemeral === undefined || first ? ephemeral : { receiverId: ephemeral.receiverId };
@@ -506,7 +530,14 @@ export class Telegram implements TelegramPort {
         replyMarkup !== undefined && index === parts.length - 1
           ? { reply_markup: replyMarkup }
           : {};
-      const extra = { ...ephemeralParams(target), ...markup };
+      const extra = {
+        ...ephemeralParams(target),
+        ...markup,
+        ...(entities.length > 0 && { entities: entities as never }),
+        ...(formatting?.linkPreview !== undefined && {
+          link_preview_options: formatting.linkPreview as never,
+        }),
+      };
       try {
         const sent = await this.#api.sendMessage(chatId, part, {
           ...(thread !== undefined && { message_thread_id: thread }),

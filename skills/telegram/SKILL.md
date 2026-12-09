@@ -56,7 +56,14 @@ who has no access status.
 ## Answering
 
 - `send` answers the chat (and thread) of the latest message by default; pass `chat_id` and
-  `thread_id` for another permitted chat. Plain text; long texts are split.
+  `thread_id` for another permitted chat. Plain text by default; long texts are split.
+- Formatting: `format: "markdown"` (**bold**, _italic_, `code`, fenced code, [links](https://…),
+  > quotes, ~~strike~~, ||spoiler||) or `"html"` (Telegram's tags). Use it for structure, not
+  decoration. If it isn't valid the text goes out plain and the result says so.
+  `link_preview: false` hides link previews; `pin: true` pins the message.
+- Prefer one progress message updated with `edit` over many sends; `unsend` deletes the bot's own
+  messages (never anyone else's; in groups only within 48 hours). History keeps edited and
+  deleted texts.
 - You may only send to the owner's private chat and to chats where an allowed user addressed the
   bot.
 - Reactions: the bot puts 👀 on each message delivered to you and turns it into 👌 once you answer
@@ -107,7 +114,8 @@ messages and tells you what to do with them ("summarise these", "apply the comme
 ## Buttons
 
 `send` and `send_media` (one file) take `buttons`: rows of `{"text","label"}` callback buttons
-(the label comes back to you; `toast` shows the presser a short notice),
+(the label comes back to you; `toast` shows the presser a short notice; `reply` sends whoever
+presses it a private message only they see),
 `{"text","url"}` links and `{"text","copy"}` copy buttons. `once: true` removes them after the
 first press. A press by the owner or someone with access arrives as a message
 (`Telegram button press … pressed "Yes" (label: …)`): a choice, with the presser's access tag,

@@ -4,7 +4,12 @@
 //   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>] [--bot <name>]
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--notify-reactions] [--to-user <id> [--reply-to-ephemeral <id>]]
-//       [--buttons <JSON rows> [--once]]  < text
+//       [--buttons <JSON rows> [--once]] [--format plain|markdown|html]
+//       [--link-preview false|true|<JSON {url,above,large}>] [--pin]  < text
+//   node ctl.mjs edit --session <id> [--bot <name>] [--chat <id>]
+//       < {"messageId":42 | "ephemeralId":7, "text"|"caption":"…", "format":"markdown",
+//          "buttons":[[…]] | "removeButtons":true, "linkPreview":false}   (the bot's own messages only)
+//   node ctl.mjs delete-own --session <id> [--bot <name>] [--chat <id>] (--ids 42,43 | --ephemeral <id>)
 //       (--to-user: ephemeral in a group, only that user sees it; --buttons: [[{"text":"Yes","label":"yes"}]])
 //   node ctl.mjs button-presses --session <id> [--bot <name>] [--chat <id>] --message <id>
 //   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍 | --custom-emoji <id>]
@@ -41,6 +46,12 @@ import { parseAdminAction } from "../shared/admin.js";
 import { type ButtonRows, parseButtons } from "../shared/buttons.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import { DELEGATE_MODES, type DelegateMode, loadConfig, resolveBot } from "../shared/config.js";
+import {
+  type LinkPreview,
+  parseLinkPreview,
+  TEXT_FORMATS,
+  type TextFormat,
+} from "../shared/format.js";
 import { historyRange } from "../shared/history.js";
 import { pollSpecFromTool } from "../shared/polls.js";
 import { parseProjectFile } from "../shared/project.js";
@@ -85,6 +96,10 @@ const { values, positionals } = parseArgs({
     "notify-reactions": { type: "boolean" },
     buttons: { type: "string" },
     once: { type: "boolean" },
+    format: { type: "string" },
+    "link-preview": { type: "string" },
+    pin: { type: "boolean" },
+    ephemeral: { type: "string" },
   },
 });
 
@@ -98,6 +113,30 @@ async function readStdin(): Promise<string> {
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+/** `--format`, `--link-preview` and `--pin`, checked again by the sidecar. */
+function formatOptions(): { format?: TextFormat; linkPreview?: LinkPreview; pin?: true } {
+  const format = values.format;
+  if (format !== undefined && !TEXT_FORMATS.includes(format as TextFormat)) {
+    throw new Error(`--format must be one of ${TEXT_FORMATS.join(", ")}`);
+  }
+  let linkPreview: LinkPreview | undefined;
+  const preview = values["link-preview"];
+  if (preview !== undefined) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(preview);
+    } catch {
+      throw new Error('--link-preview must be false, true or JSON such as {"large":true}');
+    }
+    linkPreview = parseLinkPreview(parsed);
+  }
+  return {
+    ...(format !== undefined && { format: format as TextFormat }),
+    ...(linkPreview !== undefined && { linkPreview }),
+    ...(values.pin === true && { pin: true }),
+  };
 }
 
 /** `--buttons` (JSON rows) and `--once`, checked here and again by the sidecar. */
@@ -340,6 +379,41 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values["notify-reactions"] === true && { notifyReactions: true }),
         ...ephemeralOptions(),
         ...buttonOptions(),
+        ...formatOptions(),
+      };
+    }
+    case "edit": {
+      let body: unknown;
+      try {
+        body = JSON.parse(await readStdin());
+      } catch {
+        throw new Error('edit reads a JSON object on stdin, such as {"messageId":42,"text":"…"}');
+      }
+      if (body === null || typeof body !== "object" || Array.isArray(body)) {
+        throw new Error("edit reads a JSON object on stdin");
+      }
+      const chatId = integer("chat", values.chat);
+      // The sidecar validates the fields.
+      return {
+        ...(body as Record<string, unknown>),
+        type: "edit",
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+      } as RequestBody;
+    }
+    case "delete-own": {
+      const chatId = integer("chat", values.chat);
+      const ephemeralId = integer("ephemeral", values.ephemeral);
+      const ids =
+        values.ids === undefined
+          ? undefined
+          : values.ids.split(",").map((id) => integer("ids", id.trim()) as number);
+      return {
+        type: "delete-own",
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        ...(ids !== undefined && { messageIds: ids }),
+        ...(ephemeralId !== undefined && { ephemeralId }),
       };
     }
     case "admin": {
@@ -374,7 +448,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
       );
   }
 }

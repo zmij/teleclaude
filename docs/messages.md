@@ -21,6 +21,9 @@ Messages reach the session between turns, never in the middle of one.
 - Claude answers in the chat, and the thread or forum topic, the message came from.
 - Sessions can send only to your private chat and to chats where an allowed user has addressed the
   bot.
+- Answers are plain text unless Claude asks for formatting (see [Formatting, link previews and
+pinning](#formatting-link-previews-and-pinning)), and Claude can edit or delete what the bot
+  sent (see [Editing and deleting the bot's messages](#editing-and-deleting-the-bots-messages)).
 - While Claude works on a message, the chat shows the bot "typing…" until an answer goes to that
   chat, for at most five minutes. The bot also puts 👀 on the message and turns it into 👌 once
   Claude answers (see [Reactions](reactions.md)).
@@ -126,10 +129,51 @@ choices: "Deploy now? Yes / No", "Which branch?", a link to a pull request, or a
   an old copy are answered "This was already answered."
 - **In history:** history shows a message's buttons and who pressed them, and `button_presses`
   lists the presses of one message.
-- **Ephemeral messages** can carry buttons too.
+- **Ephemeral messages** can carry buttons too, and `once` takes them off an ephemeral message as
+  well.
+- **A private reply:** a callback button can carry `reply`, a message sent privately to whoever
+  presses it, shown only to them, in a group or a private chat (Bot API 10.4). Only presses by
+  people with access get it; it is recorded like the bot's other messages.
 
 Buttons suit a quick choice from the person Claude is talking to; a [poll](polls.md) suits
 collecting several people's votes.
+
+## Formatting, link previews and pinning
+
+Claude's texts and captions are plain unless it asks for a format (`format` on `send`,
+`send_media` and `edit`):
+
+- **`markdown`:** a small, common subset: `**bold**`, `*italic*` or `_italic_`, `~~strike~~`,
+  `||spoiler||`, `` `code` ``, fenced code blocks (with a language), `[links](https://…)` and
+  `> ` quoted lines. A backslash keeps the next character literal, and markers without a partner
+  stay as they are, so `snake_case` or `2*3` are safe.
+- **`html`:** Telegram's own tags: `b`, `strong`, `i`, `em`, `u`, `ins`, `s`, `strike`, `del`,
+  `tg-spoiler`, `span class="tg-spoiler"`, `a href`, `code`, `pre` (with
+  `<code class="language-…">`) and `blockquote`, with the usual `&lt;` and `&amp;`. Anything else
+  is refused.
+- **Never broken:** the sidecar turns the text into plain text plus Telegram's formatting entities
+  itself, so a stray character can't make Telegram refuse the message. Long texts are split into
+  several messages with the formatting cut at the same places. If the formatting isn't valid, or
+  Telegram refuses it anyway, the text goes out plain and the result tells Claude why.
+- **Link previews:** `link_preview: false` hides the preview of the first link;
+  `{"url": "https://…", "above": true, "large": true}` previews another link, above the text, or
+  large.
+- **Pinning:** `pin: true` on `send` pins the (first) message. In groups the bot needs the pin
+  right; ephemeral messages can't be pinned. The result says whether it worked.
+
+## Editing and deleting the bot's messages
+
+Claude can change only messages the bot sent, never anyone else's; the sidecar checks its own
+record of what it sent.
+
+- **`edit`:** a new text (or caption, for a file), new buttons or none (`remove_buttons`), with
+  the same `format` and `link_preview` options. Ephemeral messages are edited by their ephemeral
+  id. A typical use is one progress message updated as work goes on, instead of many messages.
+- **`unsend`:** deletes the bot's messages by id (up to 100), or one ephemeral message. In groups
+  Telegram deletes messages only within 48 hours. With `confirm: always` in the config, deleting
+  waits for your confirmation like other admin actions.
+- **History keeps the record:** an edited message shows its latest text, marked edited, and the
+  store keeps every earlier text; a deleted message stays in history, marked deleted.
 
 ## The bot's own commands
 

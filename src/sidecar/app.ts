@@ -1,8 +1,21 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import type { BotConfig, CommandConfig } from "../shared/config.js";
+import {
+  FormatError,
+  type Formatted,
+  formatText,
+  isEntityError,
+  linkPreviewOptions,
+  stripHtml,
+  type TextFormat,
+  type TgEntity,
+} from "../shared/format.js";
 import type {
   ButtonsOption,
+  FormattingOption,
+  OwnMessageOutcome,
+  OwnMessageRef,
   SenderAccess,
   SendOutcome,
   TranscribeRequest,
@@ -499,6 +512,290 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     const messageIds = await sendText(chatId, text, threadId, by, buttons);
     return { messageIds, ...(fallback !== undefined && chatId < 0 && { fallback }) };
+  };
+
+  /** Formats a text as asked; plain, with the reason, when the formatting is not valid. */
+  const formatFor = (
+    text: string,
+    format: TextFormat | undefined,
+  ): { formatted: Formatted; fallback?: string } => {
+    try {
+      const formatted = formatText(text, format);
+      if (formatted.dropped !== undefined && formatted.dropped.length > 0) {
+        return {
+          formatted: { text: formatted.text, entities: formatted.entities },
+          fallback: `left out what Telegram does not support (${formatted.dropped.join(", ")}), keeping its text; the rest is formatted`,
+        };
+      }
+      return { formatted };
+    } catch (error) {
+      if (error instanceof FormatError) {
+        // Never show raw markup: broken HTML loses its tags, not its words.
+        const plain = format === "html" ? stripHtml(text) : text;
+        return {
+          formatted: { text: plain, entities: [] },
+          fallback: `the ${format} formatting is not valid (${error.message}): sent without formatting`,
+        };
+      }
+      throw error;
+    }
+  };
+
+  /** Runs a call with entities, and again without them when Telegram refuses them. */
+  const withEntities = async <T>(
+    entities: readonly TgEntity[],
+    run: (entities: TgEntity[] | undefined) => Promise<T>,
+    onFallback: (reason: string) => void,
+  ): Promise<T> => {
+    if (entities.length === 0) {
+      return run(undefined);
+    }
+    try {
+      return await run([...entities]);
+    } catch (error) {
+      if (!isEntityError(error)) {
+        throw error;
+      }
+      onFallback(
+        `Telegram refused the formatting (${(error as Error).message}): sent as plain text`,
+      );
+      return run(undefined);
+    }
+  };
+
+  /**
+   * A session's text: formatted and with a link preview as asked, with
+   * buttons, ephemeral to one user when asked and allowed (else public, with
+   * the reason), and pinned when asked.
+   */
+  const sendStyled = async (
+    chatId: number,
+    text: string,
+    threadId: number | undefined,
+    by: string,
+    extras: (ButtonsOption & FormattingOption) | undefined,
+    target?: { toUserId: number; replyToEphemeral?: number | undefined },
+  ): Promise<SendOutcome> => {
+    const styled = formatFor(text, extras?.format);
+    let formatFallback = styled.fallback;
+    const linkPreview = linkPreviewOptions(extras?.linkPreview);
+    const sendWith = (ephemeral: EphemeralSend | undefined): Promise<number[]> =>
+      withButtons(chatId, extras, ephemeral !== undefined, (keyboard) =>
+        withEntities(
+          styled.formatted.entities,
+          (entities) =>
+            telegram.send(chatId, styled.formatted.text, threadId, ephemeral, keyboard, {
+              entities,
+              linkPreview,
+            }),
+          (reason) => {
+            formatFallback = reason;
+          },
+        ),
+      );
+    let outcome: SendOutcome | undefined;
+    let fallback: string | undefined;
+    if (target !== undefined) {
+      const plan = await planEphemeral(chatId, target);
+      if ("ephemeral" in plan) {
+        try {
+          const ephemeralIds = await sendWith(plan.ephemeral);
+          store.recordSent({
+            chatId,
+            threadId,
+            messageIds: ephemeralIds,
+            text: styled.formatted.text,
+            by,
+            ephemeralTo: target.toUserId,
+          });
+          outcome = { messageIds: [], ephemeralIds };
+        } catch (error) {
+          fallback = `Telegram refused the ephemeral message (${(error as Error).message}): sent publicly instead`;
+        }
+      } else {
+        fallback = plan.fallback;
+      }
+    }
+    if (outcome === undefined) {
+      const messageIds = await sendWith(undefined);
+      store.recordSent({ chatId, threadId, messageIds, text: styled.formatted.text, by });
+      outcome = { messageIds, ...(fallback !== undefined && chatId < 0 && { fallback }) };
+    }
+    if (formatFallback !== undefined) {
+      outcome.formatFallback = formatFallback;
+    }
+    if (extras?.pin === true) {
+      const first = outcome.messageIds[0];
+      if (first === undefined) {
+        outcome.pinFailed = "an ephemeral message cannot be pinned";
+      } else {
+        try {
+          await telegram.callApi("pinChatMessage", {
+            chat_id: chatId,
+            message_id: first,
+            disable_notification: true,
+          });
+          outcome.pinned = true;
+        } catch (error) {
+          outcome.pinFailed = (error as Error).message;
+        }
+      }
+    }
+    return outcome;
+  };
+
+  /** One of the bot's own messages in a chat, or an error saying it is not one. */
+  const ownOrFail = (chatId: number, ref: OwnMessageRef) => {
+    const key =
+      ref.messageId !== undefined
+        ? { messageId: ref.messageId }
+        : { ephemeralId: ref.ephemeralId as number };
+    const own = store.ownMessage(chatId, key);
+    const name = ref.messageId !== undefined ? `#${ref.messageId}` : `#e${ref.ephemeralId}`;
+    if (own === undefined) {
+      throw new Error(
+        `${name} is not a message this bot sent in chat ${chatId}: only the bot's own messages can be changed`,
+      );
+    }
+    if (own.deleted) {
+      throw new Error(`${name} was deleted`);
+    }
+    return { own, name };
+  };
+
+  /** Edits one of the bot's own messages: its text or caption, and its buttons. */
+  const editOwn = async (
+    chatId: number,
+    request: OwnMessageRef & {
+      text?: string;
+      caption?: string;
+      removeButtons?: boolean;
+      format?: TextFormat;
+      linkPreview?: FormattingOption["linkPreview"];
+    } & ButtonsOption,
+  ): Promise<OwnMessageOutcome> => {
+    const { own, name } = ownOrFail(chatId, request);
+    const ephemeral = own.ephemeralId !== undefined;
+    const target = ephemeral
+      ? {
+          chat_id: chatId,
+          receiver_user_id: own.receiverId,
+          ephemeral_message_id: own.ephemeralId,
+        }
+      : { chat_id: chatId, message_id: own.messageId };
+    const source = request.text ?? request.caption;
+    const styled = source === undefined ? undefined : formatFor(source, request.format);
+    let formatFallback = styled?.fallback;
+    if (request.text !== undefined && (styled?.formatted.text.length ?? 0) > 4096) {
+      throw new Error("the new text is longer than one Telegram message (4096 characters)");
+    }
+    let created: { keyboard: InlineKeyboard; ids: number[] } | undefined;
+    if (request.buttons !== undefined) {
+      created = store.createButtons(chatId, request.buttons, false);
+    }
+    const markup =
+      created !== undefined
+        ? { reply_markup: created.keyboard }
+        : request.removeButtons === true
+          ? { reply_markup: { inline_keyboard: [] } }
+          : {};
+    const preview = linkPreviewOptions(request.linkPreview);
+    const method = (kind: "Text" | "Caption" | "ReplyMarkup"): string =>
+      ephemeral ? `editEphemeralMessage${kind}` : `editMessage${kind}`;
+    try {
+      await withEntities(
+        styled?.formatted.entities ?? [],
+        async (entities) => {
+          try {
+            if (request.text !== undefined) {
+              await telegram.callApi(method("Text"), {
+                ...target,
+                text: styled?.formatted.text,
+                ...(entities !== undefined && { entities }),
+                ...(preview !== undefined && { link_preview_options: preview }),
+                ...markup,
+              });
+            } else if (request.caption !== undefined) {
+              await telegram.callApi(method("Caption"), {
+                ...target,
+                caption: styled?.formatted.text,
+                ...(entities !== undefined && { caption_entities: entities }),
+                ...markup,
+              });
+            } else {
+              await telegram.callApi(method("ReplyMarkup"), {
+                ...target,
+                ...(created !== undefined
+                  ? { reply_markup: created.keyboard }
+                  : { reply_markup: { inline_keyboard: [] } }),
+              });
+            }
+          } catch (error) {
+            // Telegram refuses an edit that changes nothing; that is no failure.
+            if (!/message is not modified/i.test((error as Error).message)) {
+              throw error;
+            }
+          }
+        },
+        (reason) => {
+          formatFallback = reason;
+        },
+      );
+    } catch (error) {
+      if (created !== undefined) {
+        store.discardButtons(created.ids);
+      }
+      throw error;
+    }
+    const messageKey = ephemeral ? (own.ephemeralId as number) : own.messageId;
+    if (created !== undefined || request.removeButtons === true) {
+      store.markButtonsRemoved(chatId, messageKey, ephemeral);
+    }
+    if (created !== undefined) {
+      store.attachButtons(created.ids, messageKey, ephemeral);
+    }
+    store.recordEdit(own, styled?.formatted.text, sessionBy());
+    const changed = [
+      request.text !== undefined && "text",
+      request.caption !== undefined && "caption",
+      created !== undefined && "buttons",
+      request.removeButtons === true && "buttons removed",
+    ].filter(Boolean);
+    return {
+      summary: `edited ${name} (${changed.join(", ")})`,
+      ...(formatFallback !== undefined && { formatFallback }),
+    };
+  };
+
+  /** Deletes some of the bot's own messages; the store keeps their text. */
+  const deleteOwn = async (
+    chatId: number,
+    request: { messageIds?: number[]; ephemeralId?: number },
+  ): Promise<OwnMessageOutcome> => {
+    if (request.ephemeralId !== undefined) {
+      const { own, name } = ownOrFail(chatId, { ephemeralId: request.ephemeralId });
+      await telegram.callApi("deleteEphemeralMessage", {
+        chat_id: chatId,
+        receiver_user_id: own.receiverId,
+        ephemeral_message_id: own.ephemeralId,
+      });
+      store.markDeleted([own.row]);
+      return { summary: `deleted ${name}` };
+    }
+    const ids = request.messageIds ?? [];
+    const owns = ids.map((messageId) => ownOrFail(chatId, { messageId }).own);
+    if (bot.confirm === "always") {
+      // The owner asked to confirm everything: the admin delete waits for their OK.
+      const outcome = await admin.request(
+        chatId,
+        { kind: "delete-messages", messageIds: ids },
+        sessionBy(),
+      );
+      return { summary: outcome.summary };
+    }
+    await telegram.callApi("deleteMessages", { chat_id: chatId, message_ids: ids });
+    store.markDeleted(owns.map((own) => own.row));
+    return { summary: `deleted ${ids.map((id) => `#${id}`).join(", ")}` };
   };
 
   /**
@@ -1027,21 +1324,53 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       await answer(BUTTON_ALREADY_ANSWERED);
       return;
     }
+    const threadOfPress = message.is_topic_message === true ? message.message_thread_id : undefined;
+    if (button.privateReply !== undefined) {
+      // Shown only to the person who pressed (Bot API 10.4), in any chat but
+      // channel direct messages; sent before the press is answered, which
+      // Telegram still requires.
+      try {
+        const sent = (await telegram.callApi("sendMessage", {
+          chat_id: message.chat.id,
+          text: button.privateReply,
+          ...(threadOfPress !== undefined && { message_thread_id: threadOfPress }),
+          ephemeral_message_parameters: { callback_query_id: press.id },
+        })) as { ephemeral_message_id?: number } | undefined;
+        if (typeof sent?.ephemeral_message_id === "number") {
+          store.recordSent({
+            chatId: message.chat.id,
+            threadId: threadOfPress,
+            messageIds: [sent.ephemeral_message_id],
+            text: button.privateReply,
+            by: "sidecar",
+            ephemeralTo: press.from.id,
+          });
+        }
+      } catch (error) {
+        log(`a private reply to a button press failed: ${(error as Error).message}`);
+      }
+    }
     await answer(button.toast);
     store.recordPress(button, pressUser(press.from), true);
     let removed = false;
     if (button.once) {
       // Later presses are only answered, whether or not Telegram lets the buttons go.
       store.markButtonsRemoved(message.chat.id, messageId, ephemeral);
-      if (!ephemeral) {
-        try {
+      try {
+        if (ephemeral) {
+          // Only the receiver sees an ephemeral message, so the presser is its receiver.
+          await telegram.callApi("editEphemeralMessageReplyMarkup", {
+            chat_id: message.chat.id,
+            receiver_user_id: press.from.id,
+            ephemeral_message_id: messageId,
+            reply_markup: { inline_keyboard: [] },
+          });
+        } else {
           await telegram.removeButtons(message.chat.id, messageId);
-          removed = true;
-        } catch (error) {
-          log(
-            `removing the buttons under message ${messageId} failed: ${(error as Error).message}`,
-          );
         }
+        removed = true;
+      } catch (error) {
+        log(`removing the buttons under message ${messageId} failed: ${(error as Error).message}`);
       }
     }
     const threadId = message.is_topic_message === true ? message.message_thread_id : undefined;
@@ -1250,6 +1579,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         await answered(chatId);
         return messageIds;
       },
+      sendStyled: async (chatId, text, threadId, extras, target) => {
+        const sent = await sendStyled(chatId, text, threadId, sessionBy(), extras, target);
+        // A session's answer ends "typing…" and marks the instructions answered.
+        await answered(chatId);
+        return sent;
+      },
       sendEphemeral: async (chatId, text, threadId, target, from = "session", buttons) => {
         const sent = await sendEphemeralText(
           chatId,
@@ -1264,6 +1599,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         }
         return sent;
       },
+    },
+    ownMessages: {
+      edit: (chatId, request) => editOwn(chatId, request),
+      delete: (chatId, request) => deleteOwn(chatId, request),
     },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
     admin: (chatId, action) => admin.request(chatId, action, sessionBy()),
@@ -1305,7 +1644,22 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       transcribeNote(request.chatId, request.messageId, request.retry === true),
     media: {
       download: (request) => downloadMedia(store, telegram, request),
-      send: async (request) => {
+      send: async (original) => {
+        // A formatted caption goes out as plain text plus entities.
+        const captioned =
+          original.caption === undefined ? undefined : formatFor(original.caption, original.format);
+        let formatFallback = captioned?.fallback;
+        const request =
+          captioned === undefined ? original : { ...original, caption: captioned.formatted.text };
+        const entities = captioned?.formatted.entities ?? [];
+        const send = (ephemeral: EphemeralSend | undefined, keyboard: InlineKeyboard | undefined) =>
+          withEntities(
+            entities,
+            (captionEntities) => sendMedia(telegram, request, ephemeral, keyboard, captionEntities),
+            (reason) => {
+              formatFallback = reason;
+            },
+          );
         const count = request.files.length;
         const text = `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`;
         let fallback: string | undefined;
@@ -1320,7 +1674,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           if ("ephemeral" in plan) {
             try {
               const ephemeralIds = await withButtons(request.chatId, request, true, (keyboard) =>
-                sendMedia(telegram, request, plan.ephemeral, keyboard),
+                send(plan.ephemeral, keyboard),
               );
               store.recordSent({
                 chatId: request.chatId,
@@ -1331,7 +1685,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
                 ephemeralTo: request.toUserId,
               });
               await answered(request.chatId);
-              return { messageIds: [], ephemeralIds };
+              return {
+                messageIds: [],
+                ephemeralIds,
+                ...(formatFallback !== undefined && { formatFallback }),
+              };
             } catch (error) {
               fallback = `Telegram refused the ephemeral message (${(error as Error).message}): sent publicly instead`;
             }
@@ -1340,7 +1698,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           }
         }
         const messageIds = await withButtons(request.chatId, request, false, (keyboard) =>
-          sendMedia(telegram, request, undefined, keyboard),
+          send(undefined, keyboard),
         );
         store.recordSent({
           chatId: request.chatId,
@@ -1354,6 +1712,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         return {
           messageIds,
           ...(fallback !== undefined && request.chatId < 0 && { fallback }),
+          ...(formatFallback !== undefined && { formatFallback }),
         };
       },
     },

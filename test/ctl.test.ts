@@ -323,4 +323,35 @@ describe("ctl command line", () => {
       message: expect.stringMatching(/userId/),
     });
   });
+
+  it("checks formatting, edit and delete-own arguments before reaching the sidecar", () => {
+    expect(
+      run(["send", "--session=s", "--format=markdown", "--link-preview=false", "--pin"], "**x**")
+        .out,
+    ).toMatchObject({ ok: false, error: "not-running" });
+    expect(run(["send", "--session=s", "--format=rtf"], "x").out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/--format must be one of/),
+    });
+    expect(run(["send", "--session=s", "--link-preview=maybe"], "x").out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/--link-preview/),
+    });
+    expect(run(["edit", "--session=s"], '{"messageId":4,"text":"new"}').out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["edit", "--session=s"], "not json").out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/edit reads a JSON object/),
+    });
+    expect(run(["delete-own", "--session=s", "--ids=4,5"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["delete-own", "--session=s", "--ids=4,x"]).out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/--ids/),
+    });
+  });
 });
