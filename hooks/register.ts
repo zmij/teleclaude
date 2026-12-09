@@ -3423,17 +3423,17 @@ function permissionPreview(tool: string, input: unknown): string {
     : preview;
 }
 
-/** The bot to relay through: the one of the latest Telegram message if attached, else any attached. */
-function relayBot(): string | undefined {
-  if (lastChat !== undefined && bots.get(lastChat.bot)?.attached === true) {
-    return lastChat.bot;
-  }
-  for (const [bot, state] of bots) {
-    if (state.attached) {
-      return bot;
-    }
-  }
-  return undefined;
+/**
+ * The bots to try relaying through, in order: the one of the latest Telegram
+ * message first, then the other attached ones. The first whose sidecar
+ * answers `asked` takes the prompt; one with `permission-relay` off declines.
+ */
+function relayBots(): string[] {
+  const attached = [...bots].filter(([, state]) => state.attached).map(([bot]) => bot);
+  const latest = lastChat?.bot;
+  return latest !== undefined && attached.includes(latest)
+    ? [latest, ...attached.filter((bot) => bot !== latest)]
+    : attached;
 }
 
 /**
@@ -3452,29 +3452,34 @@ async function relayPermission(
   if (!NOT_TELECLAUDE.test(tool)) {
     return undefined;
   }
-  const bot = relayBot();
-  if (bot === undefined) {
+  const candidates = relayBots();
+  if (candidates.length === 0) {
     return undefined;
   }
   const key = callKey(tool, input);
   const watch = { settled: false };
   watchedCalls.set(key, [...(watchedCalls.get(key) ?? []), watch]);
   try {
-    const asked = await ctl(
-      $,
-      ["permission"],
-      bot,
-      JSON.stringify({
-        kind: "ask",
-        tool,
-        preview: permissionPreview(tool, input),
-        ...(agent !== undefined && agent !== "" && { agent: agent.slice(0, 100) }),
-      }),
-    );
-    if (!asked.ok || asked.permission?.kind !== "asked") {
+    const ask = JSON.stringify({
+      kind: "ask",
+      tool,
+      preview: permissionPreview(tool, input),
+      ...(agent !== undefined && agent !== "" && { agent: agent.slice(0, 100) }),
+    });
+    // The first attached bot with the relay on takes it; the others decline
+    // with `off` (or fail), and the next one is tried.
+    let chosen: { bot: string; requestId: number } | undefined;
+    for (const candidate of candidates) {
+      const asked = await ctl($, ["permission"], candidate, ask);
+      if (asked.ok && asked.permission?.kind === "asked") {
+        chosen = { bot: candidate, requestId: asked.permission.requestId };
+        break;
+      }
+    }
+    if (chosen === undefined) {
       return undefined;
     }
-    const requestId = asked.permission.requestId;
+    const { bot, requestId } = chosen;
     const close = async (reason: "app" | "cancelled" | "ended"): Promise<void> => {
       await ctl($, ["permission"], bot, JSON.stringify({ kind: "close", requestId, reason }));
     };
