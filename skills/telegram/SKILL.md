@@ -66,6 +66,9 @@ who has no access status.
   > quotes, ~~strike~~, ||spoiler||) or `"html"` (Telegram's tags). Use it for structure, not
   decoration. If it isn't valid the text goes out plain and the result says so.
   `link_preview: false` hides link previews; `pin: true` pins the message.
+- `silent: true` sends without a notification sound (on `send`, `reply`, `send_media`, `poll`,
+  `widget_create`): use it for progress pings and status updates nobody needs to hear right away;
+  leave it off for answers and questions the person is waiting for.
 - Prefer one progress message updated with `edit` over many sends; `unsend` deletes the bot's own
   messages (never anyone else's; in groups only within 48 hours). History keeps edited and
   deleted texts.

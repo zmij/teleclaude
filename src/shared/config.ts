@@ -181,6 +181,11 @@ export interface BotConfig {
   pinsFrom: PinsFrom;
   /** A reaction emoji that marks a message to keep forever (opt-in; owner and allowed users only). */
   keepReaction?: string;
+  /**
+   * The sidecar's lifecycle notices (attached, detached, disconnected,
+   * restarting, the offline backlog) go without a sound (`quiet-notices`, default true).
+   */
+  quietNotices: boolean;
 }
 
 /** Whose pins count (`pins-from`). */
@@ -592,9 +597,14 @@ export function parseConfig(text: string, source = "config"): Config {
           "pinned-retention",
           "pins-from",
           "keep-reaction",
+          "quiet-notices",
         ],
         where,
       );
+      const quietNotices = bot["quiet-notices"] ?? true;
+      if (typeof quietNotices !== "boolean") {
+        throw new ConfigError(`${where}: quiet-notices must be true or false`);
+      }
       const token = bot["api-key"];
       if (typeof token !== "string" || !TOKEN.test(token.trim())) {
         throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
@@ -658,6 +668,7 @@ export function parseConfig(text: string, source = "config"): Config {
         ...(pinnedRetentionMs !== undefined && { pinnedRetentionMs }),
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...(keepReaction !== undefined && { keepReaction }),
+        quietNotices,
       });
     }
   }

@@ -53,6 +53,8 @@ export function classifyApiError(code: number | undefined): ApiOutcome {
 const DURATION_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
 /** Seconds between a message being sent and the sidecar receiving it. */
 const LAG_BUCKETS = [0.5, 1, 2, 5, 15, 60, 300, 1800];
+/** Seconds from a widget request to its answer (Telegram waits 15 s). */
+const WIDGET_ANSWER_BUCKETS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 12, 15];
 /** Seconds a transcription takes. */
 const TRANSCRIPTION_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 300];
 
@@ -105,6 +107,9 @@ export class SidecarTelemetry {
   readonly #pruned: Counter;
   readonly #kept: Counter;
   readonly #pins: Counter;
+  readonly #widgetQueries: Counter;
+  readonly #widgetAnswers: Counter;
+  readonly #widgetAnswerDuration: Histogram;
 
   constructor(options: SidecarTelemetryOptions = {}) {
     this.#now = options.now ?? Date.now;
@@ -221,6 +226,26 @@ export class SidecarTelemetry {
       description: "Pins recorded, by how the bot learned of them",
       unit: "{pin}",
     });
+
+    // Widgets.
+    this.#widgetQueries = r.counter({
+      name: "teleclaude.widget.queries",
+      description: "Widget requests, by route (session, or why they were answered empty at once)",
+      unit: "{request}",
+    });
+    this.#widgetAnswers = r.counter({
+      name: "teleclaude.widget.answers",
+      description: "Widget requests answered, by who answered (a handler, or auto-empty)",
+      unit: "{request}",
+    });
+    this.#widgetAnswerDuration = r.histogram(
+      {
+        name: "teleclaude.widget.answer.duration",
+        description: "Time from a widget request to its answer, by who answered",
+        unit: "s",
+      },
+      WIDGET_ANSWER_BUCKETS,
+    );
 
     // Gauges, read at snapshot time.
     const o = () => this.#observations;
@@ -394,6 +419,15 @@ export class SidecarTelemetry {
     if (count > 0) {
       this.#kept.add(count, { reason });
     }
+  }
+
+  widgetQuery(route: string): void {
+    this.#widgetQueries.add(1, { route });
+  }
+
+  widgetAnswer(by: string, seconds: number): void {
+    this.#widgetAnswers.add(1, { by });
+    this.#widgetAnswerDuration.record(seconds, { by });
   }
 
   pinRecorded(source: "service" | "chat" | "bot"): void {

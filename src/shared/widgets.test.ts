@@ -96,6 +96,39 @@ describe("parseWidgetAction", () => {
       parseWidgetAction({ kind: "create", layoutPath: "/w", interactive: "no" }),
     ).toThrow(/interactive must be/);
   });
+
+  it("reads silent, who answered, and handler reports", () => {
+    expect(parseWidgetAction({ kind: "create", layoutPath: "/w", silent: true })).toEqual({
+      kind: "create",
+      layoutPath: "/w",
+      silent: true,
+    });
+    expect(() => parseWidgetAction({ kind: "create", layoutPath: "/w", silent: 1 })).toThrow(
+      /silent must be/,
+    );
+    expect(parseWidgetAction({ kind: "answer", queryId: "q", by: "agent" })).toEqual({
+      kind: "answer",
+      queryId: "q",
+      by: "agent",
+    });
+    expect(() => parseWidgetAction({ kind: "answer", queryId: "q", by: "robot" })).toThrow(
+      /by must be one of/,
+    );
+    expect(
+      parseWidgetAction({ kind: "handler", type: "*", handler: "triage", model: "haiku" }),
+    ).toEqual({ kind: "handler", type: "*", handler: "triage", model: "haiku" });
+    expect(parseWidgetAction({ kind: "handler", type: "dashboard", handler: "config" })).toEqual({
+      kind: "handler",
+      type: "dashboard",
+      handler: "config",
+    });
+    expect(() => parseWidgetAction({ kind: "handler", type: "a b", handler: "session" })).toThrow(
+      /type must be/,
+    );
+    expect(() => parseWidgetAction({ kind: "handler", type: "x", handler: "off" })).toThrow(
+      /handler must be/,
+    );
+  });
 });
 
 describe("parseWidgetsConfig", () => {

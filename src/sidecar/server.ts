@@ -12,6 +12,7 @@ import {
   type ContactsKind,
   type ContactsResult,
   type Delegation,
+  type DeliveryOption,
   type DownloadRequest,
   type DownloadResult,
   type ErrorCode,
@@ -45,6 +46,7 @@ import type { MetricData } from "../shared/telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "../shared/telemetry/query.js";
 import type { WidgetAction, WidgetOutcome } from "../shared/widgets.js";
 import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
+import { type NoticeKind, noticeSilent } from "./notices.js";
 import type { SidecarTelemetry } from "./telemetry.js";
 
 /** Which stored messages a history or history-count request asks for. */
@@ -94,7 +96,7 @@ export interface Messenger {
     text: string,
     threadId: number | undefined,
     from: "session" | "sidecar",
-    buttons?: ButtonsOption,
+    extras?: ButtonsOption & DeliveryOption,
   ): Promise<number[]>;
   /**
    * A session's ephemeral send in a group: ephemeral when Telegram allows it,
@@ -106,7 +108,7 @@ export interface Messenger {
     threadId: number | undefined,
     target: { toUserId: number; replyToEphemeral?: number | undefined },
     from?: "session" | "sidecar",
-    buttons?: ButtonsOption,
+    extras?: ButtonsOption & DeliveryOption,
   ): Promise<SendOutcome>;
   /**
    * A session's send with everything it may ask for: formatting, a link
@@ -116,7 +118,7 @@ export interface Messenger {
     chatId: number,
     text: string,
     threadId: number | undefined,
-    extras: ButtonsOption & FormattingOption,
+    extras: ButtonsOption & FormattingOption & DeliveryOption,
     target?: { toUserId: number; replyToEphemeral?: number | undefined },
   ): Promise<SendOutcome>;
 }
@@ -197,6 +199,8 @@ export interface SidecarServerOptions {
   ownMessages?: OwnMessages;
   /** The owner's private chat: attachment notices go here, and sends default to it. */
   ownerChatId: number;
+  /** Lifecycle notices go without a sound (the bot's `quiet-notices`; default true). */
+  quietNotices?: boolean;
   /** Whether sessions may send to a chat. */
   canSendTo: (chatId: number) => boolean;
   polling?: PollingControl;
@@ -331,7 +335,7 @@ export class SidecarServer {
         }
         return false;
       }
-      await this.#sendTo(message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
+      await this.#notice("no-session", message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
       return false;
     }
     this.#write(attached.connection, { type: "event", event: { type: "message", ...message } });
@@ -611,7 +615,11 @@ export class SidecarServer {
             event: { type: "restarting", by },
           });
         }
-        await this.#sendTo(this.#options.ownerChatId, `Restarting (requested by ${by}).`);
+        await this.#notice(
+          "restarting",
+          this.#options.ownerChatId,
+          `Restarting (requested by ${by}).`,
+        );
         onShutdown(by);
         return;
       }
@@ -1055,13 +1063,17 @@ export class SidecarServer {
         let sent: SendOutcome;
         try {
           const messenger = this.#options.messenger;
+          const extras = {
+            ...buttonsOf(request),
+            ...(request.silent === true && { silent: true }),
+          };
           if (messenger.sendStyled !== undefined) {
             sent = await messenger.sendStyled(
               chatId,
               request.text,
               request.threadId,
               {
-                ...buttonsOf(request),
+                ...extras,
                 ...(request.format !== undefined && { format: request.format }),
                 ...(request.linkPreview !== undefined && { linkPreview: request.linkPreview }),
                 ...(request.pin === true && { pin: true }),
@@ -1077,7 +1089,7 @@ export class SidecarServer {
               request.threadId,
               { toUserId: request.toUserId, replyToEphemeral: request.replyToEphemeral },
               "session",
-              buttonsOf(request),
+              extras,
             );
           } else {
             sent = {
@@ -1086,7 +1098,7 @@ export class SidecarServer {
                 request.text,
                 request.threadId,
                 "session",
-                buttonsOf(request),
+                extras,
               ),
             };
           }
@@ -1186,14 +1198,22 @@ export class SidecarServer {
       if (effect.kind === "session") {
         this.#write(effect.connection, { type: "event", event: effect.event });
       } else {
-        await this.#sendTo(this.#options.ownerChatId, effect.text);
+        await this.#notice(effect.notice, this.#options.ownerChatId, effect.text);
       }
     }
   }
 
-  async #sendTo(chatId: number, text: string, threadId?: number): Promise<void> {
+  /** Sends one of the sidecar's own notices, as loudly as NOTICE_POLICY and `quiet-notices` say. */
+  async #notice(kind: NoticeKind, chatId: number, text: string, threadId?: number): Promise<void> {
+    const silent = noticeSilent(kind, this.#options.quietNotices ?? true);
     try {
-      await this.#options.messenger.send(chatId, text, threadId, "sidecar");
+      await this.#options.messenger.send(
+        chatId,
+        text,
+        threadId,
+        "sidecar",
+        silent ? { silent: true } : undefined,
+      );
     } catch (error) {
       this.#log(`sending a notice to chat ${chatId} failed: ${(error as Error).message}`);
     }

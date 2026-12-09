@@ -29,6 +29,7 @@ import type {
   ReactionUpdate,
   SendFormatting,
   SendMediaOptions,
+  SendOptions,
   TelegramPort,
   TgWidgetQuery,
 } from "../src/sidecar/telegram.js";
@@ -89,15 +90,15 @@ class FakeTelegram implements TelegramPort {
   refuseEntities = false;
   /** Formatting each send carried, in order. */
   readonly formatting: (SendFormatting | undefined)[] = [];
+  /** Whether each send went without a sound (disable_notification), in the order of `sent`. */
+  readonly silent: boolean[] = [];
 
-  async send(
-    chatId: number,
-    text: string,
-    threadId?: number,
-    ephemeral?: EphemeralSend,
-    replyMarkup?: InlineKeyboard,
-    formatting?: SendFormatting,
-  ) {
+  async send(chatId: number, text: string, options: SendOptions = {}) {
+    const { threadId, ephemeral, replyMarkup } = options;
+    const formatting =
+      "entities" in options || "linkPreview" in options
+        ? { entities: options.entities, linkPreview: options.linkPreview }
+        : undefined;
     if (ephemeral !== undefined && this.refuseEphemeral) {
       throw new Error("Bad Request: EPHEMERAL_MESSAGE_FORBIDDEN");
     }
@@ -105,6 +106,7 @@ class FakeTelegram implements TelegramPort {
       throw new Error("Bad Request: can't parse entities: unsupported start tag");
     }
     this.formatting.push(formatting);
+    this.silent.push(options.silent === true);
     this.sent.push({
       chatId,
       text,
@@ -409,6 +411,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     // Test messages carry a fixed 2023 date: off, except in the backlog tests.
     staleAfterMs: 0,
     pinsFrom: "allowed",
+    quietNotices: true,
     telemetry: DEFAULT_TELEMETRY,
     confirm: "destructive",
     commands: new Map([
@@ -500,6 +503,99 @@ describe("sidecar with Telegram, store and sessions", () => {
     await sidecar.stop();
     store.close();
     await rm(dir, { recursive: true, force: true });
+  });
+
+  describe("how loudly the sidecar's own notices go", () => {
+    let shutdowns: string[];
+
+    async function restartWith(quietNotices: boolean) {
+      await sidecar.stop();
+      shutdowns = [];
+      sidecar = await startSidecar({
+        bot: { ...bot, quietNotices },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        onShutdown: (by) => shutdowns.push(by),
+        log: () => {},
+      });
+    }
+
+    /** What the owner was told, with whether it made a sound, in order. */
+    const ownerNotices = () =>
+      telegram.sent
+        .map((sent, index) => ({ ...sent, silent: telegram.silent[index] }))
+        .filter((sent) => sent.chatId === OWNER)
+        .map(({ text, silent }) => ({ text, silent }));
+
+    /** A session's whole life: attach, take-over, detach, disconnect, restart. */
+    async function lifecycle(): Promise<void> {
+      await attachedSession("a");
+      const b = await SidecarConnection.connect(socketPath);
+      await b.request({ type: "register", sessionId: "b", label: "b" });
+      await b.request({ type: "attach", sessionId: "b" });
+      await b.request({ type: "detach", sessionId: "b" });
+      await b.request({ type: "attach", sessionId: "b" });
+      b.close();
+      await vi.waitFor(() =>
+        expect(ownerNotices().map((notice) => notice.text)).toContain("b disconnected."),
+      );
+      await attachedSession("c");
+      await request({ type: "shutdown", sessionId: "c" });
+      expect(shutdowns).toEqual(["c"]);
+    }
+
+    it("sends lifecycle notices silently by default", async () => {
+      await restartWith(true);
+      await lifecycle();
+      expect(ownerNotices()).toEqual([
+        { text: "Attached to a.", silent: true },
+        { text: "Attached to b.", silent: true },
+        { text: "b detached.", silent: true },
+        { text: "Attached to b.", silent: true },
+        { text: "b disconnected.", silent: true },
+        { text: "Attached to c.", silent: true },
+        { text: "Restarting (requested by c).", silent: true },
+      ]);
+    });
+
+    it("sends them with a sound when quiet-notices is off", async () => {
+      await restartWith(false);
+      await lifecycle();
+      expect(ownerNotices().map((notice) => notice.silent)).toEqual(Array(7).fill(false));
+    });
+
+    it("keeps the sound on answers people wait for", async () => {
+      await restartWith(true);
+      // Nobody attached: the person is told so, audibly.
+      await telegram.receive(dm(OWNER, "anyone there?"));
+      await vi.waitFor(() =>
+        expect(ownerNotices()).toContainEqual({ text: NO_SESSION_REPLY, silent: false }),
+      );
+      // A stranger's refusal answers their own message.
+      await telegram.receive(dm(STRANGER, "let me in"));
+      await vi.waitFor(() => expect(telegram.sent.at(-1)?.text).toBe(REFUSAL));
+      expect(telegram.silent.at(-1)).toBe(false);
+    });
+
+    it("sends a session's text silently only when it asks", async () => {
+      await attachedSession("a");
+      await request({ type: "send", sessionId: "a", text: "still building…", silent: true });
+      expect(telegram.sent.at(-1)?.text).toBe("still building…");
+      expect(telegram.silent.at(-1)).toBe(true);
+      await request({ type: "send", sessionId: "a", text: "done", format: "markdown" });
+      expect(telegram.silent.at(-1)).toBe(false);
+      await request({
+        type: "send",
+        sessionId: "a",
+        text: "**styled** and quiet",
+        format: "markdown",
+        silent: true,
+      });
+      expect(telegram.silent.at(-1)).toBe(true);
+    });
   });
 
   describe("transcription", () => {
@@ -1940,6 +2036,8 @@ describe("sidecar with Telegram, store and sessions", () => {
         },
       ]);
       expect(telegram.sent.at(-1)).toMatchObject({ chatId: OWNER, text: staleNotice(3) });
+      // Informational, and the person wrote long ago: no sound.
+      expect(telegram.silent.at(-1)).toBe(true);
       // Not acted on: no "seen" reaction, no typing.
       expect(telegram.reactions).toEqual([]);
       expect(telegram.typing).toEqual([]);
@@ -3195,6 +3293,8 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(telegram.apiCalls).toEqual([]);
       expect(telegram.sent.at(-1)?.chatId).toBe(OWNER);
       expect(telegram.sent.at(-1)?.text).toMatch(/asks to BAN user 1003 from "Team"/);
+      // The owner must act before the timeout: never silent.
+      expect(telegram.silent.at(-1)).toBe(false);
 
       const { messageId, yes } = confirmation();
       await telegram.press(pressAs("c1", STRANGER, messageId, yes));

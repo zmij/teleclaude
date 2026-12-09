@@ -242,13 +242,16 @@ export class AdminService {
       `Confirm within ${Math.round(this.#timeout() / 60000)} minutes, or it is dropped.`;
     let messageId: number | undefined;
     try {
-      [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text, undefined, undefined, {
-        inline_keyboard: [
-          [
-            { text: "✅ Confirm", callback_data: `a:${id}:y` },
-            { text: "✖ Cancel", callback_data: `a:${id}:n` },
+      // Always audible: the owner has to act before the timeout.
+      [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text, {
+        replyMarkup: {
+          inline_keyboard: [
+            [
+              { text: "✅ Confirm", callback_data: `a:${id}:y` },
+              { text: "✖ Cancel", callback_data: `a:${id}:n` },
+            ],
           ],
-        ],
+        },
       });
     } catch (error) {
       this.#deps.admin.finishAction(

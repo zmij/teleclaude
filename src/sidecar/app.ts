@@ -14,6 +14,7 @@ import {
 } from "../shared/format.js";
 import type {
   ButtonsOption,
+  DeliveryOption,
   FormattingOption,
   HealthReport,
   OwnMessageOutcome,
@@ -41,6 +42,7 @@ import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { evaluateHealth } from "./health.js";
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
+import { noticeSilent } from "./notices.js";
 import { PollManager } from "./polls.js";
 import {
   BOT_COMMANDS,
@@ -468,10 +470,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     text: string,
     threadId: number | undefined,
     by: string,
-    buttons?: ButtonsOption,
+    extras?: ButtonsOption & DeliveryOption,
   ): Promise<number[]> => {
-    const messageIds = await withButtons(chatId, buttons, false, (keyboard) =>
-      telegram.send(chatId, text, threadId, undefined, keyboard),
+    const messageIds = await withButtons(chatId, extras, false, (keyboard) =>
+      telegram.send(chatId, text, {
+        threadId,
+        replyMarkup: keyboard,
+        silent: extras?.silent,
+      }),
     );
     recordSent({ chatId, threadId, messageIds, text, by });
     return messageIds;
@@ -539,14 +545,19 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     threadId: number | undefined,
     target: { toUserId: number; replyToEphemeral?: number | undefined },
     by: string,
-    buttons?: ButtonsOption,
+    extras?: ButtonsOption & DeliveryOption,
   ): Promise<SendOutcome> => {
     const plan = await planEphemeral(chatId, target);
     let fallback = "fallback" in plan ? plan.fallback : undefined;
     if ("ephemeral" in plan) {
       try {
-        const ephemeralIds = await withButtons(chatId, buttons, true, (keyboard) =>
-          telegram.send(chatId, text, threadId, plan.ephemeral, keyboard),
+        const ephemeralIds = await withButtons(chatId, extras, true, (keyboard) =>
+          telegram.send(chatId, text, {
+            threadId,
+            ephemeral: plan.ephemeral,
+            replyMarkup: keyboard,
+            silent: extras?.silent,
+          }),
         );
         recordSent({
           chatId,
@@ -561,7 +572,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         fallback = `Telegram refused the ephemeral message (${(error as Error).message}): sent publicly instead`;
       }
     }
-    const messageIds = await sendText(chatId, text, threadId, by, buttons);
+    const messageIds = await sendText(chatId, text, threadId, by, extras);
     return { messageIds, ...(fallback !== undefined && chatId < 0 && { fallback }) };
   };
 
@@ -624,7 +635,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     text: string,
     threadId: number | undefined,
     by: string,
-    extras: (ButtonsOption & FormattingOption) | undefined,
+    extras: (ButtonsOption & FormattingOption & DeliveryOption) | undefined,
     target?: { toUserId: number; replyToEphemeral?: number | undefined },
   ): Promise<SendOutcome> => {
     const styled = formatFor(text, extras?.format);
@@ -635,9 +646,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         withEntities(
           styled.formatted.entities,
           (entities) =>
-            telegram.send(chatId, styled.formatted.text, threadId, ephemeral, keyboard, {
+            telegram.send(chatId, styled.formatted.text, {
+              threadId,
+              ephemeral,
+              replyMarkup: keyboard,
               entities,
               linkPreview,
+              silent: extras?.silent,
             }),
           (reason) => {
             formatFallback = reason;
@@ -1177,7 +1192,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       newest: Math.max(...times),
       ids: forwards.filter((message) => !isEphemeral(message)).map((m) => m.message_id),
     });
-    await sendText(chatId, staleNotice(forwards.length), threadId, "sidecar");
+    await sendText(chatId, staleNotice(forwards.length), threadId, "sidecar", {
+      silent: noticeSilent("offline-backlog", bot.quietNotices),
+    });
   };
 
   /** Whether a pin by this user counts (`pins-from`). */
@@ -1729,6 +1746,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return true;
     },
     log,
+    events: events.child("widgets"),
+    metrics: {
+      query: (route) => telemetry.widgetQuery(route),
+      answer: (by, seconds) => telemetry.widgetAnswer(by, seconds),
+    },
     ...(deps.widgetTiming !== undefined && deps.widgetTiming),
   });
 
@@ -1854,12 +1876,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     statusExtras,
     health,
     messenger: {
-      send: async (chatId, text, threadId, from, buttons) => {
+      send: async (chatId, text, threadId, from, extras) => {
         if (from === "sidecar") {
-          return sendText(chatId, text, threadId, "sidecar", buttons);
+          return sendText(chatId, text, threadId, "sidecar", extras);
         }
         // A session's answer ends "typing…" and marks the instructions answered.
-        const messageIds = await sendText(chatId, text, threadId, sessionBy(), buttons);
+        const messageIds = await sendText(chatId, text, threadId, sessionBy(), extras);
         await answered(chatId);
         return messageIds;
       },
@@ -1869,14 +1891,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         await answered(chatId);
         return sent;
       },
-      sendEphemeral: async (chatId, text, threadId, target, from = "session", buttons) => {
+      sendEphemeral: async (chatId, text, threadId, target, from = "session", extras) => {
         const sent = await sendEphemeralText(
           chatId,
           text,
           threadId,
           target,
           from === "sidecar" ? "sidecar" : sessionBy(),
-          buttons,
+          extras,
         );
         if (from === "session") {
           await answered(chatId);
@@ -1920,6 +1942,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       unsubscribe: (chatId, messageId) => store.unsubscribeReactions(chatId, messageId),
     },
     ownerChatId: bot.ownerId,
+    quietNotices: bot.quietNotices,
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
     polling: {
       get active() {

@@ -340,7 +340,8 @@ export type Request =
       notifyReactions?: boolean;
     } & EphemeralTarget &
       ButtonsOption &
-      FormattingOption)
+      FormattingOption &
+      DeliveryOption)
   /** Resumes polling after it stopped (for example after a conflict). */
   | { id: number; type: "resume-polling"; sessionId: string }
   /**
@@ -592,6 +593,12 @@ export interface OwnMessageOutcome {
   summary: string;
   /** Set when formatting could not be used and the text went out plain. */
   formatFallback?: string;
+}
+
+/** How loudly a message arrives. */
+export interface DeliveryOption {
+  /** Without a notification sound (Telegram's disable_notification). */
+  silent?: boolean;
 }
 
 export interface ButtonsOption {
@@ -1370,6 +1377,7 @@ export function parseRequest(value: unknown): Request {
         ...ephemeralTarget(record),
         ...buttonsOption(record),
         ...formattingOption(record),
+        ...deliveryOption(record),
       };
     }
     case "edit": {
@@ -1595,6 +1603,13 @@ function buttonsOption(record: Record<string, unknown>): ButtonsOption {
     throw new ProtocolError((error as Error).message);
   }
   return { buttons, ...(record.once === true && { once: true }) };
+}
+
+function deliveryOption(record: Record<string, unknown>): DeliveryOption {
+  if (record.silent !== undefined && typeof record.silent !== "boolean") {
+    throw new ProtocolError("silent must be true or false");
+  }
+  return record.silent === true ? { silent: true } : {};
 }
 
 function formattingOption(record: Record<string, unknown>): FormattingOption {

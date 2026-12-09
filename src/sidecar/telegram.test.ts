@@ -124,6 +124,35 @@ describe("reactions", () => {
   });
 });
 
+describe("Telegram.send", () => {
+  it("sends every part silently when asked, the thread fallback too", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    let next = 100;
+    const fetchFake = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      bodies.push(body);
+      const json =
+        body.message_thread_id === 9
+          ? { ok: false, error_code: 400, description: "Bad Request: message thread not found" }
+          : { ok: true, result: { message_id: next++, date: 0, chat: { id: 1, type: "private" } } };
+      return new Response(JSON.stringify(json), {
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    const telegram = new Telegram(new Secret("1:fake"), () => {}, { fetch: fetchFake });
+    const text = `${"a".repeat(MAX_MESSAGE_LENGTH)}\nmore`;
+
+    await telegram.send(1, text, { threadId: 9, silent: true });
+    // The first part fails for the thread and goes to the chat; the second follows it there.
+    expect(bodies.map((body) => body.message_thread_id)).toEqual([9, undefined, undefined]);
+    expect(bodies.every((body) => body.disable_notification === true)).toBe(true);
+
+    bodies.length = 0;
+    await telegram.send(1, "loud");
+    expect(bodies[0]).not.toHaveProperty("disable_notification");
+  });
+});
+
 describe("Telegram environments", () => {
   const fakeFetch = (urls: string[]) =>
     (async (input: string | URL | Request) => {

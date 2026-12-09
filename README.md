@@ -134,6 +134,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     pinned-retention: forever # optional: how long pinned messages are kept (a duration or forever); default forever
     pins-from: allowed # optional: whose pins count: owner, allowed (people with access) or anyone; default allowed
     keep-reaction: off # optional: a reaction emoji (or true for ✍) that keeps a message for ever; default off
+    quiet-notices: true # optional: attached/detached/disconnected/restarting/offline notes without a sound; default true
     widgets: # optional: who answers widget requests (session, triage, agent); see docs/widgets.md
       default: { handler: session } # widget types without their own handler
       types: # per widget type (widget_create's type; by default the layout file's name)

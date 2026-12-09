@@ -26,7 +26,7 @@ describe("Attachments", () => {
       ok: true,
       effects: [
         { kind: "session", connection: A, event: { type: "attached" } },
-        { kind: "owner", text: "Attached to project-a." },
+        { kind: "owner", notice: "attached", text: "Attached to project-a." },
       ],
     });
     expect(registry.attached?.sessionId).toBe("session-a");
@@ -48,7 +48,7 @@ describe("Attachments", () => {
         event: { type: "detached", reason: "taken-over", by: "project-b" },
       },
       { kind: "session", connection: B, event: { type: "attached" } },
-      { kind: "owner", text: "Attached to project-b." },
+      { kind: "owner", notice: "attached", text: "Attached to project-b." },
     ]);
     expect(registry.status("session-a").attached).toBe(false);
     expect(registry.status("session-b").attached).toBe(true);
@@ -69,7 +69,7 @@ describe("Attachments", () => {
       ok: true,
       effects: [
         { kind: "session", connection: A, event: { type: "attached" } },
-        { kind: "owner", text: "Attached to project-a (reconnected)." },
+        { kind: "owner", notice: "reattached", text: "Attached to project-a (reconnected)." },
       ],
     });
     // Already attached: still a no-op.
@@ -108,7 +108,7 @@ describe("Attachments", () => {
     registry.attach("session-a");
     expect(registry.detach("session-a")).toEqual([
       { kind: "session", connection: A, event: { type: "detached", reason: "requested" } },
-      { kind: "owner", text: "project-a detached." },
+      { kind: "owner", notice: "detached", text: "project-a detached." },
     ]);
     expect(registry.attached).toBeUndefined();
     expect(registry.canSend("session-a")).toBe(false);
@@ -116,7 +116,9 @@ describe("Attachments", () => {
 
   it("clears attachment when the attached session's connection closes", () => {
     registry.attach("session-a");
-    expect(registry.unregister(A)).toEqual([{ kind: "owner", text: "project-a disconnected." }]);
+    expect(registry.unregister(A)).toEqual([
+      { kind: "owner", notice: "disconnected", text: "project-a disconnected." },
+    ]);
     expect(registry.attached).toBeUndefined();
     expect(registry.status("session-a")).toEqual({ registered: false, attached: false });
   });
@@ -142,7 +144,7 @@ describe("Attachments", () => {
 
     expect(effects).toEqual([
       { kind: "session", connection: A, event: { type: "detached", reason: "replaced" } },
-      { kind: "owner", text: "project-a disconnected." },
+      { kind: "owner", notice: "disconnected", text: "project-a disconnected." },
     ]);
     expect(registry.attached).toBeUndefined();
     expect(registry.size).toBe(2);

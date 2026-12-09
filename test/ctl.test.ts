@@ -86,6 +86,13 @@ describe("ctl command line", () => {
     });
   });
 
+  it("takes --silent for send", () => {
+    expect(run(["send", "--session=s", "--silent"], "quiet").out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+  });
+
   it("restarts without a session, reporting when nothing was running", () => {
     expect(run(["restart", "--bot=-dash_bot"]).out).toEqual({
       ok: true,
