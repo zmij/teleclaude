@@ -240,7 +240,7 @@ export class WidgetService {
     }
     const html = await readLayout(action.layoutPath);
     const sizes = checkLayout(html);
-    const sent = (await this.#deps.callApi("sendWidget", {
+    const sent = (await this.#sendWidget({
       chat_id: chatId,
       ...(action.threadId !== undefined && { message_thread_id: action.threadId }),
       html,
@@ -398,8 +398,24 @@ export class WidgetService {
     return { summary: `removed widget ${widget.id}` };
   }
 
+  /** sendWidget, with Telegram's refusals turned into reasons a session can act on. */
+  async #sendWidget(params: Record<string, unknown>): Promise<unknown> {
+    try {
+      return await this.#deps.callApi("sendWidget", params);
+    } catch (error) {
+      const text = (error as Error).message;
+      if (text.includes("INPUT_MEDIA_WIDGET_NOT_ALLOWED")) {
+        throw new WidgetError(
+          "Telegram hasn't enabled widgets for this bot or chat yet (they are rolling out in steps; " +
+            "in production only private chats with the bot): send an ordinary message instead",
+        );
+      }
+      throw error;
+    }
+  }
+
   async #resend(widget: StoredWidget): Promise<WidgetOutcome> {
-    const sent = (await this.#deps.callApi("sendWidget", {
+    const sent = (await this.#sendWidget({
       chat_id: widget.chatId,
       ...(widget.threadId !== undefined && { message_thread_id: widget.threadId }),
       html: widget.html,

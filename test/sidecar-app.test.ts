@@ -120,6 +120,8 @@ class FakeTelegram implements TelegramPort {
   /** Bot API calls made through callApi (admin actions), and what each method answers. */
   readonly apiCalls: { method: string; params: Record<string, unknown> }[] = [];
   apiResults = new Map<string, unknown>();
+  /** Methods the fake refuses, with Telegram's error text. */
+  apiErrors = new Map<string, string>();
   readonly chatPhotos: { chatId: number; path: string }[] = [];
   /** The bot's status and rights in GROUP, as describeGroup reports them. */
   groupStatus = "administrator";
@@ -134,6 +136,10 @@ class FakeTelegram implements TelegramPort {
 
   async callApi(method: string, params: Record<string, unknown>) {
     this.apiCalls.push({ method, params });
+    const refusal = this.apiErrors.get(method);
+    if (refusal !== undefined) {
+      throw new Error(refusal);
+    }
     if (method === "sendWidget" && !this.apiResults.has(method)) {
       return { message_id: this.#nextWidgetMessage++ };
     }
@@ -3223,6 +3229,17 @@ describe("sidecar with Telegram, store and sessions", () => {
     });
 
     beforeEach(restartFast);
+
+    it("says plainly when Telegram has not enabled widgets for the bot yet", async () => {
+      await attachedSession("a");
+      telegram.apiErrors.set(
+        "sendWidget",
+        "Call to 'sendWidget' failed! (400: Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED)",
+      );
+      await expect(
+        widget({ kind: "create", layoutPath: await layout("w.html"), caption: "Status" }),
+      ).rejects.toThrow(/hasn't enabled widgets for this bot.*ordinary message/);
+    });
 
     it("sends a valid layout as a widget and lists it", async () => {
       await attachedSession("a");

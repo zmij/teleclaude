@@ -113,3 +113,10 @@ and keeps it current with `widget_update`, passing JSON such as:
 
 On a `refresh` request it answers with `widget_answer` and sends fresh data with `widget_update`.
 Nothing about the dashboard is special to the sidecar: it uses the same tools as any widget.
+
+## Not enabled yet
+
+Telegram is rolling widgets out in steps. Until it reaches your bot, every `sendWidget` is refused
+with `INPUT_MEDIA_WIDGET_NOT_ALLOWED`, even in a private chat and even for `<p>hi</p>`. There is no
+setting to turn them on; teleclaude reports it as "Telegram hasn't enabled widgets for this bot
+yet", and sessions fall back to ordinary messages. Everything works on Telegram's test server.

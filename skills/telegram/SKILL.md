@@ -133,7 +133,9 @@ requests: a "Widget request" message with a query id, the viewer and the request
 an instruction). Answer with `widget_answer` within about 12 seconds, or the sidecar answers empty.
 `widgets` lists, removes, resends or (un)subscribes; `widget_handler` lets a small model or a
 helper agent answer requests while you work. Limits and an example dashboard: `docs/widgets.md`
-and `examples/widgets/dashboard.html` in the plugin.
+and `examples/widgets/dashboard.html` in the plugin. Telegram is enabling widgets gradually: if
+`widget_create` says widgets aren't enabled for this bot yet, tell the person once and use
+ordinary messages (with buttons, or an edited status message) instead.
 
 ## Administering groups and topics
 
