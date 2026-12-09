@@ -58,6 +58,8 @@ export type WidgetAction =
        * public_data); opaque, at most 1024 bytes. Without it, the last state stays.
        */
       inertData?: string;
+      /** Send it without a notification sound. */
+      silent?: boolean;
     }
   | { kind: "update"; widgetId: number; publicData?: string; chatData?: string }
   /**
@@ -65,7 +67,14 @@ export type WidgetAction =
    * empty) even while a session is attached; resume undoes it.
    */
   | { kind: "stop" | "resume"; widgetId: number }
-  | { kind: "answer"; queryId: string; data?: string }
+  /** `by`: who in the session answered (its handler), for the logs. */
+  | { kind: "answer"; queryId: string; data?: string; by?: WidgetHandlerMode }
+  /**
+   * The session changed who handles a widget type's requests ("*": types
+   * without their own; "config": back to the bot's config). Only logged: the
+   * session routes requests itself.
+   */
+  | { kind: "handler"; type: string; handler: WidgetHandlerMode | "config"; model?: string }
   | { kind: "list" }
   | { kind: "remove" | "resend"; widgetId: number };
 
@@ -194,6 +203,10 @@ export const DEFAULT_WIDGETS_CONFIG: WidgetsConfig = {
 
 /** A widget type: letters, digits, '-', '_' and '.', starting with a letter or digit. */
 const WIDGET_TYPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+function isHandlerMode(value: unknown): value is WidgetHandlerMode {
+  return typeof value === "string" && (WIDGET_HANDLER_MODES as readonly string[]).includes(value);
+}
 
 export function isWidgetType(value: unknown): value is string {
   return typeof value === "string" && WIDGET_TYPE.test(value);
@@ -327,6 +340,9 @@ export function parseWidgetAction(value: unknown): WidgetAction {
       if (record.interactive !== undefined && typeof record.interactive !== "boolean") {
         throw new WidgetError("interactive must be true or false");
       }
+      if (record.silent !== undefined && typeof record.silent !== "boolean") {
+        throw new WidgetError("silent must be true or false");
+      }
       if (record.type !== undefined && !isWidgetType(record.type)) {
         throw new WidgetError(
           "type must be 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit",
@@ -349,6 +365,7 @@ export function parseWidgetAction(value: unknown): WidgetAction {
         ...(record.inertData !== undefined && {
           inertData: checkData("inertData", record.inertData),
         }),
+        ...(record.silent === true && { silent: true }),
       };
     }
     case "update": {
@@ -375,19 +392,48 @@ export function parseWidgetAction(value: unknown): WidgetAction {
       if (typeof queryId !== "string" || queryId === "" || queryId.length > 256) {
         throw new WidgetError("queryId is required: the id of the widget's request");
       }
+      if (record.by !== undefined && !isHandlerMode(record.by)) {
+        throw new WidgetError(`by must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
+      }
       return {
         kind: "answer",
         queryId,
         ...(record.data !== undefined && {
           data: checkData("data", record.data, WIDGET_LIMITS.answer),
         }),
+        ...(isHandlerMode(record.by) && { by: record.by }),
+      };
+    }
+    case "handler": {
+      const type = record.type;
+      if (type !== "*" && !isWidgetType(type)) {
+        throw new WidgetError("type must be a widget type, or * for types without their own");
+      }
+      const handler = record.handler;
+      if (handler !== "config" && !isHandlerMode(handler)) {
+        throw new WidgetError(
+          `handler must be one of ${WIDGET_HANDLER_MODES.join(", ")} or config`,
+        );
+      }
+      const model = record.model;
+      if (
+        model !== undefined &&
+        (typeof model !== "string" || model === "" || model.length > 128)
+      ) {
+        throw new WidgetError("model must be a model name");
+      }
+      return {
+        kind: "handler",
+        type: type as string,
+        handler,
+        ...(typeof model === "string" && { model }),
       };
     }
     case "list":
       return { kind: "list" };
     default:
       throw new WidgetError(
-        "kind must be create, update, answer, list, remove, resend, stop or resume",
+        "kind must be create, update, answer, handler, list, remove, resend, stop or resume",
       );
   }
 }

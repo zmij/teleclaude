@@ -1,4 +1,5 @@
 import type { DetachReason, SessionEvent } from "../shared/protocol.js";
+import type { NoticeKind } from "./notices.js";
 
 /**
  * Session registry and exclusive attachment: the sidecar's sole authority over
@@ -15,7 +16,8 @@ export type ConnectionId = number;
 
 export type Effect =
   | { kind: "session"; connection: ConnectionId; event: SessionEvent }
-  | { kind: "owner"; text: string };
+  /** A notice for the owner; `notice` picks how it is sent (see NOTICE_POLICY). */
+  | { kind: "owner"; notice: NoticeKind; text: string };
 
 export interface Registration {
   connection: ConnectionId;
@@ -96,13 +98,9 @@ export class Attachments {
     this.#attached = connection;
     effects.push(
       { kind: "session", connection, event: { type: "attached" } },
-      {
-        kind: "owner",
-        text:
-          options.ifUnattached === true
-            ? `Attached to ${label} (reconnected).`
-            : `Attached to ${label}.`,
-      },
+      options.ifUnattached === true
+        ? { kind: "owner", notice: "reattached", text: `Attached to ${label} (reconnected).` }
+        : { kind: "owner", notice: "attached", text: `Attached to ${label}.` },
     );
     return { ok: true, effects };
   }
@@ -116,7 +114,7 @@ export class Attachments {
     this.#attached = undefined;
     return [
       this.#detachedEvent(connection, "requested"),
-      { kind: "owner", text: `${this.#label(connection)} detached.` },
+      { kind: "owner", notice: "detached", text: `${this.#label(connection)} detached.` },
     ];
   }
 
@@ -173,7 +171,11 @@ export class Attachments {
       if (reason !== undefined) {
         effects.push(this.#detachedEvent(connection, reason));
       }
-      effects.push({ kind: "owner", text: `${registration.label} disconnected.` });
+      effects.push({
+        kind: "owner",
+        notice: "disconnected",
+        text: `${registration.label} disconnected.`,
+      });
     }
     this.#byConnection.delete(connection);
     if (this.#bySession.get(registration.sessionId) === connection) {

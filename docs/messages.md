@@ -27,6 +27,23 @@ pinning](#formatting-link-previews-and-pinning)), and Claude can edit or delete 
 - While Claude works on a message, the chat shows the bot "typing…" until an answer goes to that
   chat, for at most five minutes. The bot also puts 👀 on the message and turns it into 👌 once
   Claude answers (see [Reactions](reactions.md)).
+- **Silent messages:** `silent: true` on `send` (and `reply`, `send_media`, `poll`,
+  `widget_create`) sends without a notification sound. The message still arrives, with its banner
+  and unread badge; only the sound and vibration go. Useful for progress pings nobody needs to hear.
+
+## The bot's own notices
+
+The sidecar tells you, in your private chat, when a session attaches ("Attached to …", or
+"(reconnected)" after a restart), detaches, disconnects, and when the sidecar restarts on request;
+it also notes an offline backlog in the chat it came from (see below). These go **silently** by
+default: they are housekeeping you caused or can do nothing about, and a restart alone used to buzz
+once for "Restarting" and again for every session that reattached. Set `quiet-notices: false` on
+the bot to hear them again.
+
+These keep their sound, whatever the setting: an admin action waiting for your confirmation, an
+admin action that failed, someone else adding the bot to a group, and every direct answer to a
+person (no session attached, the refusal to strangers, setup mode, command answers and button
+replies).
 
 ## Messages that arrive late
 

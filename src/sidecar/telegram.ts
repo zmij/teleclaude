@@ -48,6 +48,18 @@ export interface SendFormatting {
   linkPreview?: Record<string, unknown> | undefined;
 }
 
+/** How a text is sent: where, to whom, with which buttons and formatting, and how loudly. */
+export interface SendOptions extends SendFormatting {
+  /** Thread or forum topic; the chat itself when the thread is gone. */
+  threadId?: number | undefined;
+  /** Ephemeral to one user (with the ephemeral message it answers). */
+  ephemeral?: EphemeralSend | undefined;
+  /** Buttons, under the last part. */
+  replyMarkup?: InlineKeyboard | undefined;
+  /** Without a notification sound (Telegram's disable_notification), on every part. */
+  silent?: boolean | undefined;
+}
+
 /** Buttons under a message, as Telegram takes them (`InlineKeyboardMarkup`). */
 export interface InlineKeyboard {
   inline_keyboard: {
@@ -212,14 +224,7 @@ export interface TelegramPort {
    * Sends a text (split when longer than Telegram allows); returns the sent
    * message ids, or with `ephemeral` their ephemeral message ids.
    */
-  send(
-    chatId: number,
-    text: string,
-    threadId?: number,
-    ephemeral?: EphemeralSend,
-    replyMarkup?: InlineKeyboard,
-    formatting?: SendFormatting,
-  ): Promise<number[]>;
+  send(chatId: number, text: string, options?: SendOptions): Promise<number[]>;
   /** Answers a button press (stops its spinner), with a short notice when `text` is given. */
   answerCallback(callbackId: string, text?: string): Promise<void>;
   /** Removes the buttons under a public message the bot sent. */
@@ -599,22 +604,13 @@ export class Telegram implements TelegramPort {
     }
   }
 
-  async send(
-    chatId: number,
-    text: string,
-    threadId?: number,
-    ephemeral?: EphemeralSend,
-    replyMarkup?: InlineKeyboard,
-    formatting?: SendFormatting,
-  ): Promise<number[]> {
-    let thread = threadId;
+  async send(chatId: number, text: string, options: SendOptions = {}): Promise<number[]> {
+    const { ephemeral, replyMarkup } = options;
+    let thread = options.threadId;
     const ids: number[] = [];
     let first = true;
     // Entities are cut at the same places as the text, so every part stays valid.
-    const parts = splitFormatted(
-      { text, entities: formatting?.entities ?? [] },
-      MAX_MESSAGE_LENGTH,
-    );
+    const parts = splitFormatted({ text, entities: options.entities ?? [] }, MAX_MESSAGE_LENGTH);
     for (const [index, { text: part, entities }] of parts.entries()) {
       // Only the first part answers the message an ephemeral reply is for.
       const target =
@@ -629,9 +625,10 @@ export class Telegram implements TelegramPort {
         ...ephemeralParams(target),
         ...markup,
         ...(entities.length > 0 && { entities: entities as never }),
-        ...(formatting?.linkPreview !== undefined && {
-          link_preview_options: formatting.linkPreview as never,
+        ...(options.linkPreview !== undefined && {
+          link_preview_options: options.linkPreview as never,
         }),
+        ...(options.silent === true && { disable_notification: true }),
       };
       try {
         const sent = await this.#api.sendMessage(chatId, part, {

@@ -494,6 +494,18 @@ describe("formatting and own-message requests", () => {
     expect(() => parseRequest({ ...base, type: "send", text: "x", pin: "yes" })).toThrow(/pin/);
   });
 
+  it("accepts silent on send, drops the false default and checks its type", () => {
+    expect(parseRequest({ ...base, type: "send", text: "x", silent: true })).toMatchObject({
+      silent: true,
+    });
+    expect(parseRequest({ ...base, type: "send", text: "x", silent: false })).not.toHaveProperty(
+      "silent",
+    );
+    expect(() => parseRequest({ ...base, type: "send", text: "x", silent: "yes" })).toThrow(
+      /silent must be true or false/,
+    );
+  });
+
   it("validates edits of the bot's own messages", () => {
     expect(
       parseRequest({ ...base, type: "edit", messageId: 5, text: "new", format: "html" }),

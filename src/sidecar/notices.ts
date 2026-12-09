@@ -1,0 +1,51 @@
+/**
+ * The sidecar's own messages (notices it sends on its own, not a session's
+ * text) and whether each makes a sound. One table, so the policy lives in one
+ * place and call sites only name the kind.
+ *
+ * Silent (Telegram's `disable_notification`) still delivers the message, the
+ * banner and the unread badge; it only drops the sound and vibration.
+ */
+export type NoticeKind =
+  /** A session attached (by request, or taking the bot over). */
+  | "attached"
+  /** A session attached again after a sidecar restart. */
+  | "reattached"
+  /** The attached session detached on purpose. */
+  | "detached"
+  /** The attached session's connection closed (it ended or crashed). */
+  | "disconnected"
+  /** The sidecar is restarting on request. */
+  | "restarting"
+  /** Late messages after downtime were kept, not acted on. */
+  | "offline-backlog"
+  /** Someone wrote while no session is attached: they wait for an answer. */
+  | "no-session";
+
+export interface NoticePolicy {
+  /**
+   * Sent silently while the bot's `quiet-notices` is on (the default):
+   * housekeeping the owner caused or can do nothing about.
+   */
+  quiet: boolean;
+}
+
+/**
+ * Lifecycle chatter goes quietly; anything a person waits for, or must act
+ * on, keeps its sound. Admin confirmations, admin failures and "added me to a
+ * group" are always audible and never pass through here.
+ */
+export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
+  attached: { quiet: true },
+  reattached: { quiet: true },
+  detached: { quiet: true },
+  disconnected: { quiet: true },
+  restarting: { quiet: true },
+  "offline-backlog": { quiet: true },
+  "no-session": { quiet: false },
+};
+
+/** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */
+export function noticeSilent(kind: NoticeKind, quietNotices: boolean): boolean {
+  return quietNotices && NOTICE_POLICY[kind].quiet;
+}

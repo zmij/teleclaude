@@ -1,11 +1,13 @@
 import { readFile, stat } from "node:fs/promises";
 import type { SenderRef } from "../shared/protocol.js";
+import { Logger } from "../shared/telemetry/logger.js";
 import {
   checkLayout,
   WIDGET_LIMITS,
   WIDGET_QUERY_TIMEOUT_MS,
   type WidgetAction,
   WidgetError,
+  type WidgetHandlerMode,
   type WidgetOutcome,
   type WidgetQueryEvent,
   type WidgetReportEntry,
@@ -43,14 +45,42 @@ export interface WidgetServiceDeps {
   /** Delivers an event to the attached session (false when none is attached). */
   notify: (event: WidgetQueryEvent | WidgetsReportEvent) => boolean;
   log: (line: string) => void;
+  /** Structured events (ids, kinds, sizes and timings; never the data itself). */
+  events?: Logger;
+  /** Counts requests by route and answers by who answered (metrics). */
+  metrics?: WidgetMetrics;
   now?: () => number;
   autoAnswerMs?: number;
   updateIntervalMs?: number;
   inertAfterMs?: number;
 }
 
+/**
+ * Where a widget's request went: to the attached session (whose handler
+ * answers it), or answered empty at once, and why.
+ */
+export type WidgetQueryRoute =
+  | "session"
+  | "unknown-widget"
+  | "display-only"
+  | "inert"
+  | "stopped"
+  | "no-driver"
+  | "not-allowed"
+  | "undelivered";
+
+/** Who answered a request: the session's handler, or the sidecar on its own (empty). */
+export type WidgetAnswerer = WidgetHandlerMode | "unknown" | "auto-empty";
+
+export interface WidgetMetrics {
+  query(route: WidgetQueryRoute): void;
+  answer(by: WidgetAnswerer, seconds: number): void;
+}
+
 interface PendingQuery {
   widgetId: number;
+  widgetType: string;
+  receivedAt: number;
   timer: NodeJS.Timeout;
 }
 
@@ -79,10 +109,14 @@ export class WidgetService {
   #driver: string | undefined;
   #inertTimer: NodeJS.Timeout | undefined;
   #stopped = false;
+  readonly #events: Logger;
 
   constructor(deps: WidgetServiceDeps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    // Without a structured logger, events still reach the plain log.
+    this.#events =
+      deps.events ?? new Logger({ level: "info", sinks: [(record) => deps.log(record.body)] });
     // Until a session attaches, nobody drives the stored widgets: after the
     // grace period they go inert (a restart that reattaches in time changes nothing).
     this.setDriver(undefined);
@@ -108,7 +142,12 @@ export class WidgetService {
         const previous = widget.owner;
         if (previous !== session) {
           this.#deps.store.setOwner(widget.id, session);
-          this.#deps.log(`widget ${widget.id}: taken over by the attached session`);
+          this.#events.info("widget.taken_over", "the attached session took over a widget", {
+            widget_id: widget.id,
+            widget_type: widget.type,
+            owner: session,
+            previous_owner: previous,
+          });
         }
         if (!widget.stopped) {
           void this.#makeLive(widget);
@@ -162,6 +201,11 @@ export class WidgetService {
         const widget = this.#widget(action.widgetId);
         const resume = action.kind === "resume";
         this.#deps.store.setStopped(widget.id, !resume);
+        this.#events.info(
+          resume ? "widget.resumed" : "widget.stopped",
+          resume ? "a widget was resumed" : "a widget was stopped",
+          { widget_id: widget.id, widget_type: widget.type, by: createdBy },
+        );
         const current = this.#widget(widget.id);
         if (resume && this.#driver !== undefined) {
           await this.#makeLive(current);
@@ -176,7 +220,19 @@ export class WidgetService {
         };
       }
       case "answer":
-        return this.#answer(action.queryId, action.data);
+        return this.#answer(action.queryId, action.data, action.by);
+      case "handler": {
+        const types = action.type === "*" ? "types without their own" : `type ${action.type}`;
+        this.#events.info("widget.handler", "a session changed a widget type's handler", {
+          widget_type: action.type,
+          handler: action.handler,
+          ...(action.model !== undefined && { model: action.model }),
+          by: createdBy,
+        });
+        return {
+          summary: `noted: requests of widgets of ${types} ${action.handler === "config" ? "follow the bot's config" : `go to ${action.handler}`}`,
+        };
+      }
       case "list": {
         const widgets = this.#deps.store.list().map(widgetInfo);
         return { summary: `${widgets.length} widget(s)`, widgets };
@@ -204,14 +260,41 @@ export class WidgetService {
       // Requests are recorded whether or not anyone answers them.
       this.#deps.store.touchQuery(widget.id, now);
     }
-    if (
-      widget === undefined ||
-      !widget.interactive ||
-      widget.inert ||
-      widget.stopped ||
-      this.#driver === undefined ||
-      !allowed
-    ) {
+    const route: WidgetQueryRoute =
+      widget === undefined
+        ? "unknown-widget"
+        : !widget.interactive
+          ? "display-only"
+          : widget.stopped
+            ? "stopped"
+            : widget.inert
+              ? "inert"
+              : this.#driver === undefined
+                ? "no-driver"
+                : !allowed
+                  ? "not-allowed"
+                  : "session";
+    const queryAttributes = {
+      ...(widget !== undefined && { widget_id: widget.id, widget_type: widget.type }),
+      ...(query.chat !== undefined && { chat_id: query.chat.id }),
+      ...(query.message_id !== undefined && { message_id: query.message_id }),
+      user_id: query.from.id,
+      ...(query.from.username !== undefined && { username: query.from.username }),
+      query_id: query.id,
+      data_bytes: Buffer.byteLength(query.data ?? ""),
+    };
+    const routed = (to: WidgetQueryRoute): void => {
+      this.#deps.metrics?.query(to);
+      this.#events.info(
+        "widget.query",
+        to === "session"
+          ? "a widget request went to the attached session"
+          : `a widget request was answered empty (${to})`,
+        { ...queryAttributes, route: to, ...(to === "session" && { session: this.#driver }) },
+      );
+    };
+    if (widget === undefined || route !== "session") {
+      routed(route);
       await this.#answerQuietly(query.id, undefined);
       return;
     }
@@ -221,12 +304,28 @@ export class WidgetService {
     );
     const timer = setTimeout(() => {
       if (!this.#stopped && this.#pending.delete(query.id)) {
-        this.#deps.log(`widget ${widget.id}: nobody answered a request in time; answered empty`);
+        const seconds = (this.#now() - now) / 1000;
+        this.#deps.metrics?.answer("auto-empty", seconds);
+        this.#events.info(
+          "widget.auto_answered",
+          "nobody answered a widget request in time; answered empty",
+          {
+            widget_id: widget.id,
+            widget_type: widget.type,
+            query_id: query.id,
+            latency_ms: Math.round(seconds * 1000),
+          },
+        );
         void this.#answerQuietly(query.id, undefined);
       }
     }, autoAnswerMs);
     timer.unref();
-    this.#pending.set(query.id, { widgetId: widget.id, timer });
+    this.#pending.set(query.id, {
+      widgetId: widget.id,
+      widgetType: widget.type,
+      receivedAt: now,
+      timer,
+    });
     const name = [query.from.first_name, query.from.last_name].filter(Boolean).join(" ");
     const tag = this.#deps.senderAccess?.(query.from.id);
     const user: SenderRef = {
@@ -246,6 +345,7 @@ export class WidgetService {
       user,
       deadline: now + autoAnswerMs,
     });
+    routed(delivered ? "session" : "undelivered");
     if (!delivered) {
       this.#settle(query.id);
       await this.#answerQuietly(query.id, undefined);
@@ -298,6 +398,7 @@ export class WidgetService {
       ...(action.caption !== undefined && { caption: action.caption }),
       // Telegram doesn't let this change after sending.
       allow_queries: interactive,
+      ...(action.silent === true && { disable_notification: true }),
     })) as { message_id?: number };
     if (typeof sent?.message_id !== "number") {
       throw new WidgetError("Telegram did not return the widget's message");
@@ -324,6 +425,17 @@ export class WidgetService {
     });
     this.#lastSent.set(id, now);
     const widget = this.#widget(id);
+    this.#events.info("widget.created", "sent a widget", {
+      widget_id: id,
+      widget_type: widget.type,
+      chat_id: chatId,
+      ...(action.threadId !== undefined && { thread_id: action.threadId }),
+      message_id: sent.message_id,
+      interactive,
+      html_bytes: sizes.bytes,
+      silent: action.silent === true,
+      by: createdBy,
+    });
     return {
       summary:
         `sent widget ${id} of type ${widget.type} (message #${sent.message_id}; ${sizes.bytes} bytes, ` +
@@ -366,9 +478,7 @@ export class WidgetService {
           this.#updates.delete(widget.id);
           if (queued !== undefined) {
             void this.#send(widget.id, queued).catch((error: unknown) =>
-              this.#deps.log(
-                `widget ${widget.id}: a queued update failed: ${(error as Error).message}`,
-              ),
+              this.#failed("update", widget, error),
             );
           }
         },
@@ -382,10 +492,29 @@ export class WidgetService {
         queued: true,
       };
     }
-    return this.#send(widget.id, merged).then(() => ({
-      summary: `updated widget ${widget.id}`,
-      widget: widgetInfo(this.#widget(widget.id)),
-    }));
+    return this.#send(widget.id, merged).then(
+      () => ({
+        summary: `updated widget ${widget.id}`,
+        widget: widgetInfo(this.#widget(widget.id)),
+      }),
+      (error: unknown) => {
+        this.#failed("update", widget, error);
+        throw error;
+      },
+    );
+  }
+
+  /** A Telegram call for a widget failed: a warning with the method's role and the error. */
+  #failed(
+    operation: "send" | "update" | "answer" | "delete" | "inert" | "live",
+    widget: Pick<StoredWidget, "id" | "type"> | undefined,
+    error: unknown,
+  ): void {
+    this.#events.warn("widget.failed", `a widget ${operation} failed`, {
+      operation,
+      ...(widget !== undefined && { widget_id: widget.id, widget_type: widget.type }),
+      error: (error as Error).message,
+    });
   }
 
   async #send(id: number, data: { publicData?: string; chatData?: string }): Promise<void> {
@@ -402,19 +531,50 @@ export class WidgetService {
     const now = this.#now();
     this.#lastSent.set(id, now);
     this.#deps.store.setData(id, data, now);
+    // Updates can come every second: one event each only at debug.
+    this.#events.debug("widget.updated", "sent a widget's new data", {
+      widget_id: id,
+      widget_type: widget.type,
+      ...(data.publicData !== undefined && { public_bytes: Buffer.byteLength(data.publicData) }),
+      ...(data.chatData !== undefined && { chat_bytes: Buffer.byteLength(data.chatData) }),
+    });
   }
 
-  async #answer(queryId: string, data: string | undefined): Promise<WidgetOutcome> {
+  async #answer(
+    queryId: string,
+    data: string | undefined,
+    by: WidgetHandlerMode | undefined,
+  ): Promise<WidgetOutcome> {
     const pending = this.#pending.get(queryId);
     if (pending === undefined) {
+      this.#events.info("widget.answer_late", "an answer came for no open widget request", {
+        query_id: queryId,
+        answered_by: by ?? "unknown",
+      });
       throw new WidgetError(
         "no open request with that id: it was answered already, or the sidecar answered it empty after about 12 s",
       );
     }
     this.#settle(queryId);
-    await this.#deps.callApi("answerWidgetQuery", {
-      widget_query_id: queryId,
-      ...(data !== undefined && { data }),
+    const widget = { id: pending.widgetId, type: pending.widgetType };
+    try {
+      await this.#deps.callApi("answerWidgetQuery", {
+        widget_query_id: queryId,
+        ...(data !== undefined && { data }),
+      });
+    } catch (error) {
+      this.#failed("answer", widget, error);
+      throw error;
+    }
+    const seconds = (this.#now() - pending.receivedAt) / 1000;
+    this.#deps.metrics?.answer(by ?? "unknown", seconds);
+    this.#events.info("widget.answered", "a widget request was answered", {
+      widget_id: pending.widgetId,
+      widget_type: pending.widgetType,
+      query_id: queryId,
+      answered_by: by ?? "unknown",
+      latency_ms: Math.round(seconds * 1000),
+      data_bytes: Buffer.byteLength(data ?? ""),
     });
     return { summary: `answered the request to widget ${pending.widgetId}` };
   }
@@ -433,11 +593,15 @@ export class WidgetService {
         message_id: widget.messageId,
       });
     } catch (error) {
-      this.#deps.log(
-        `widget ${widget.id}: deleting its message failed: ${(error as Error).message}`,
-      );
+      this.#failed("delete", widget, error);
     }
     this.#deps.store.remove(widget.id, this.#now());
+    this.#events.info("widget.removed", "removed a widget", {
+      widget_id: widget.id,
+      widget_type: widget.type,
+      chat_id: widget.chatId,
+      message_id: widget.messageId,
+    });
     const pending = this.#updates.get(widget.id);
     if (pending !== undefined) {
       clearTimeout(pending.timer);
@@ -451,6 +615,11 @@ export class WidgetService {
     try {
       return await this.#deps.callApi("sendWidget", params);
     } catch (error) {
+      this.#events.warn("widget.failed", "sending a widget failed", {
+        operation: "send",
+        chat_id: params.chat_id as number,
+        error: (error as Error).message,
+      });
       const text = (error as Error).message;
       if (text.includes("INPUT_MEDIA_WIDGET_NOT_ALLOWED")) {
         throw new WidgetError(
@@ -480,6 +649,13 @@ export class WidgetService {
     const now = this.#now();
     this.#deps.store.moveTo(widget.id, sent.message_id, now);
     this.#lastSent.set(widget.id, now);
+    this.#events.info("widget.resent", "sent a widget again", {
+      widget_id: widget.id,
+      widget_type: widget.type,
+      chat_id: widget.chatId,
+      message_id: sent.message_id,
+      previous_message_id: widget.messageId,
+    });
     return {
       summary: `sent widget ${widget.id} again (message #${sent.message_id})`,
       widget: widgetInfo(this.#widget(widget.id)),
@@ -507,12 +683,14 @@ export class WidgetService {
           public_data: widget.inertData,
         });
       } catch (error) {
-        this.#deps.log(
-          `widget ${widget.id}: showing its inert data failed: ${(error as Error).message}`,
-        );
+        this.#failed("inert", widget, error);
       }
     }
-    this.#deps.log(`widget ${widget.id} is inert: nobody drives it`);
+    this.#events.info("widget.inert", "a widget went inert", {
+      widget_id: widget.id,
+      widget_type: widget.type,
+      reason: widget.stopped ? "stopped" : "no-driver",
+    });
   }
 
   /** A driver is back: restore the widget's data (including changes kept while inert). */
@@ -530,8 +708,13 @@ export class WidgetService {
       });
       this.#lastSent.set(widget.id, this.#now());
     } catch (error) {
-      this.#deps.log(`widget ${widget.id}: restoring its data failed: ${(error as Error).message}`);
+      this.#failed("live", widget, error);
     }
+    this.#events.info("widget.live", "a widget is live again", {
+      widget_id: widget.id,
+      widget_type: widget.type,
+      ...(this.#driver !== undefined && { session: this.#driver }),
+    });
   }
 
   #settle(queryId: string): void {
@@ -549,7 +732,7 @@ export class WidgetService {
         ...(data !== undefined && { data }),
       });
     } catch (error) {
-      this.#deps.log(`answering a widget request failed: ${(error as Error).message}`);
+      this.#failed("answer", undefined, error);
     }
   }
 }
