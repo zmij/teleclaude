@@ -76,6 +76,7 @@ async function deps(overrides: Partial<DoctorDeps> = {}): Promise<DoctorDeps> {
     ask: async () => undefined,
     transcription: async () => ({ kind: "not-configured" }),
     now: () => NOW,
+    canUseScope: () => false,
     ...overrides,
   };
 }
@@ -248,6 +249,51 @@ describe("doctor", () => {
       status: "pass",
       detail: "getMe: @my_bot (id 99)",
     });
+  });
+
+  it("says which systemd scope each running sidecar is in, warning about a direct start", async () => {
+    const status = (scope?: string): SidecarAnswers => ({
+      status: {
+        registered: false,
+        attached: false,
+        polling: true,
+        ...(scope !== undefined && { scope }),
+      },
+    });
+    const scoped = await runDoctor(
+      await deps({ only: "mybot", ask: async () => status("teleclaude-sidecar-mybot.scope") }),
+    );
+    expect(check(scoped, "sidecar scope", "mybot")).toMatchObject({
+      status: "pass",
+      detail: "runs in teleclaude-sidecar-mybot.scope",
+    });
+    const direct = await runDoctor(
+      await deps({ only: "mybot", ask: async () => status(), canUseScope: () => true }),
+    );
+    expect(check(direct, "sidecar scope", "mybot")).toMatchObject({
+      status: "warn",
+      detail: expect.stringMatching(/^started directly, not in teleclaude-sidecar-mybot\.scope/),
+      hint: expect.stringMatching(/\/teleclaude restart mybot/),
+    });
+    const noSystemd = await runDoctor(await deps({ only: "mybot", ask: async () => status() }));
+    expect(check(noSystemd, "sidecar scope", "mybot")).toMatchObject({
+      status: "pass",
+      detail: "n/a: no systemd user session here",
+    });
+    const off = await runDoctor(
+      await deps({
+        only: "mybot",
+        configFile: await writeConfig(`${CONFIG}sidecar:\n  scope: false\n`),
+        ask: async () => status(),
+        canUseScope: () => true,
+      }),
+    );
+    expect(check(off, "sidecar scope", "mybot")).toMatchObject({
+      status: "pass",
+      detail: "n/a: sidecar.scope is off",
+    });
+    const idle = await runDoctor(await deps({ only: "mybot" }));
+    expect(idle.checks.some((entry) => entry.name === "sidecar scope")).toBe(false);
   });
 
   it("fails a refused token with a hint, and never prints it", async () => {

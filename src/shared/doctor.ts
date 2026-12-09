@@ -3,6 +3,7 @@ import { access, lstat, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { type BotConfig, type Config, loadConfig } from "./config.js";
 import type { BotSettings, HealthReport, StatusResult } from "./protocol.js";
+import { canUseScope, sidecarScopeUnit } from "./scope.js";
 import type { EnvStatus } from "./transcription-env.js";
 import { type BuildInfo, buildLabel } from "./version.js";
 
@@ -78,6 +79,8 @@ export interface DoctorDeps {
   uid?: number;
   /** Only this bot (canonical name), else all of them. */
   only?: string;
+  /** Whether a systemd user scope can be created here (default: {@link canUseScope}). */
+  canUseScope?: () => boolean;
 }
 
 const RANK: Record<DoctorStatus, number> = { pass: 0, warn: 1, fail: 2 };
@@ -376,6 +379,31 @@ async function checkStartupLog(file: string, now: number): Promise<DoctorCheck> 
   return { name, status: "pass", detail: `the last session start${version} was ${when}` };
 }
 
+/**
+ * Where the running sidecar lives: its own systemd scope, a direct start
+ * although a scope was possible (systemd-run failed, so restarting the
+ * service that started it would kill it), or no scope by design.
+ */
+function checkScope(bot: BotConfig, status: StatusResult, deps: DoctorDeps): DoctorCheck {
+  const name = "sidecar scope";
+  if (status.scope !== undefined) {
+    return { name, status: "pass", bot: bot.name, detail: `runs in ${status.scope}` };
+  }
+  if (!bot.sidecarScope) {
+    return { name, status: "pass", bot: bot.name, detail: "n/a: sidecar.scope is off" };
+  }
+  if (!(deps.canUseScope ?? canUseScope)()) {
+    return { name, status: "pass", bot: bot.name, detail: "n/a: no systemd user session here" };
+  }
+  return {
+    name,
+    status: "warn",
+    bot: bot.name,
+    detail: `started directly, not in ${sidecarScopeUnit(bot.name)}: it dies with the service or terminal that started it`,
+    hint: `/teleclaude restart ${bot.name}, then /teleclaude logs ${bot.name} if it falls back again`,
+  };
+}
+
 async function checkSidecar(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck[]> {
   let answers: SidecarAnswers | undefined;
   try {
@@ -446,6 +474,9 @@ async function checkSidecar(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChe
             hint: `/teleclaude restart ${bot.name}`,
           },
     );
+  }
+  if (status !== undefined) {
+    checks.push(checkScope(bot, status, deps));
   }
   if (answers.bot !== undefined) {
     checks.push({
