@@ -412,6 +412,8 @@ describe("sidecar with Telegram, store and sessions", () => {
     staleAfterMs: 0,
     pinsFrom: "allowed",
     quietNotices: true,
+    permissionRelay: false,
+    permissionRelayTimeoutMs: 10 * 60 * 1000,
     telemetry: DEFAULT_TELEMETRY,
     confirm: "destructive",
     commands: new Map([
@@ -4183,6 +4185,120 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(deleted.pins).toEqual({ action: "delete", changed: 1 });
       expect(store.hasMessage(GROUP, b.message_id)).toBe(false);
       expect(telegram.apiCalls.map((call) => call.method)).not.toContain("unpinChatMessage");
+    });
+  });
+
+  describe("permission relay", () => {
+    const permission = (action: Record<string, unknown>, sessionId = "a") =>
+      request({ type: "permission", sessionId, action } as never);
+    const ask = (sessionId = "a") =>
+      permission({ kind: "ask", tool: "Bash", preview: "git push origin main" }, sessionId);
+    /** The relay's question: its message id and the Allow/Deny callback data. */
+    const question = () => {
+      const entry = [...telegram.keyboards.entries()].find(([, k]) =>
+        k.inline_keyboard[0]?.[0]?.callback_data?.startsWith("p:"),
+      );
+      const [messageId, keyboard] = entry ?? [0, { inline_keyboard: [[]] }];
+      const row = keyboard.inline_keyboard[0] ?? [];
+      return {
+        messageId,
+        allow: row[0]?.callback_data as string,
+        deny: row[1]?.callback_data as string,
+      };
+    };
+    const pressAs = (id: string, from: number, messageId: number, data: string): CallbackPress => ({
+      id,
+      from: { id: from, first_name: `user${from}` },
+      message: { message_id: messageId, chat: { id: OWNER } },
+      data,
+    });
+    const edits = () => telegram.apiCalls.filter((call) => call.method === "editMessageText");
+
+    async function restartWithRelay(timeoutMs = 60_000): Promise<void> {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, permissionRelay: true, permissionRelayTimeoutMs: timeoutMs },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    it("asks nobody while the bot's permission-relay is off", async () => {
+      await attachedSession("a");
+      expect((await ask()).permission).toEqual({
+        kind: "off",
+        reason: "permission-relay is off for this bot",
+      });
+      expect(question().messageId).toBe(0);
+    });
+
+    it("takes requests from the attached session only", async () => {
+      await restartWithRelay();
+      await attachedSession("a");
+      await expect(ask("someone-else")).rejects.toMatchObject({ code: "not-attached" });
+    });
+
+    it("asks the owner; the owner's press reaches the waiting hook and the verdict replaces the question", async () => {
+      await restartWithRelay();
+      await attachedSession("a");
+      const asked = await ask();
+      expect(asked.permission).toEqual({ kind: "asked", requestId: 1, timeoutMs: 60_000 });
+      expect(telegram.sent.at(-1)).toMatchObject({ chatId: OWNER });
+      expect(telegram.sent.at(-1)?.text).toMatch(/^🔐 a: Bash\ngit push origin main\n/);
+      // The owner is asked to act: never silent.
+      expect(telegram.silent.at(-1)).toBe(false);
+
+      const waiting = permission({ kind: "wait", requestId: 1, waitMs: 20_000 });
+      const { messageId, allow } = question();
+      await telegram.press(pressAs("p1", STRANGER, messageId, allow));
+      expect(telegram.answered.at(-1)).toEqual({
+        id: "p1",
+        text: "Only the bot's owner can answer this.",
+      });
+      await telegram.press(pressAs("p2", OWNER, messageId, allow));
+      expect((await waiting).permission).toEqual({ kind: "state", requestId: 1, state: "allowed" });
+      expect(edits()).toHaveLength(1);
+      expect(edits()[0]?.params).toMatchObject({
+        chat_id: OWNER,
+        message_id: messageId,
+        text: "✅ Allowed from Telegram\na: Bash\ngit push origin main",
+        reply_markup: { inline_keyboard: [] },
+      });
+
+      await telegram.press(pressAs("p3", OWNER, messageId, question().deny));
+      expect(telegram.answered.at(-1)).toEqual({ id: "p3", text: "Already decided." });
+      expect(edits()).toHaveLength(1);
+    });
+
+    it("closes a request the app answered first, and one whose session detached", async () => {
+      await restartWithRelay();
+      await attachedSession("a");
+      await ask();
+      expect(
+        (await permission({ kind: "close", requestId: 1, reason: "app" })).permission,
+      ).toMatchObject({ state: "closed" });
+      expect(String(edits()[0]?.params.text)).toBe(
+        "Answered in the app\na: Bash\ngit push origin main",
+      );
+
+      await ask();
+      await request({ type: "detach", sessionId: "a" });
+      await vi.waitFor(() => expect(edits()).toHaveLength(2));
+      expect(String(edits()[1]?.params.text)).toMatch(/^No longer waiting: the session detached/);
+      expect(edits()[1]?.params.reply_markup).toEqual({ inline_keyboard: [] });
+    });
+
+    it("times out by itself, and says so", async () => {
+      await restartWithRelay(300);
+      await attachedSession("a");
+      await ask();
+      const waited = await permission({ kind: "wait", requestId: 1, waitMs: 5000 });
+      expect(waited.permission).toMatchObject({ state: "timed-out" });
+      expect(String(edits()[0]?.params.text)).toMatch(/^⌛ Timed out; answer in the app\n/);
     });
   });
 });

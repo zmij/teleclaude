@@ -5,6 +5,7 @@ import type { AdminAction, AdminOutcome } from "../shared/admin.js";
 import type { ButtonPress } from "../shared/buttons.js";
 import type { CommandConfig } from "../shared/config.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
+import type { PermissionAction, PermissionOutcome } from "../shared/permission.js";
 import type { PollSpec, PollState, PollSummary } from "../shared/polls.js";
 import {
   type ButtonsOption,
@@ -194,6 +195,12 @@ export interface SidecarServerOptions {
   metrics?: () => MetricData[];
   /** Widget actions; chatId is the chat for create (default: the owner's chat). */
   widgets?: (chatId: number, action: WidgetAction) => Promise<WidgetOutcome>;
+  /** The permission relay: asks the owner about a permission prompt, waits on it, closes it. */
+  permission?: (
+    sessionId: string,
+    label: string,
+    action: PermissionAction,
+  ) => Promise<PermissionOutcome>;
   messenger: Messenger;
   /** Edits and deletes of the bot's own messages. */
   ownMessages?: OwnMessages;
@@ -255,8 +262,11 @@ export interface SidecarServerOptions {
   };
   /** Called when the attached session's project commands change (on attach, detach, update). */
   onCommandsChange?: (commands: Record<string, CommandConfig>) => void;
-  /** Called when the attached session changes: its label, or undefined when none is attached. */
-  onAttachedChange?: (label: string | undefined) => void;
+  /**
+   * Called when the attached session changes: its label and session id, or
+   * undefined when none is attached.
+   */
+  onAttachedChange?: (label: string | undefined, sessionId: string | undefined) => void;
 }
 
 /** Reply when nobody can receive a forwarded message. */
@@ -384,7 +394,7 @@ export class SidecarServer {
     const attached = this.#attachments.attached?.sessionId;
     if (attached !== this.#reportedAttached) {
       this.#reportedAttached = attached;
-      this.#options.onAttachedChange?.(this.attachedLabel);
+      this.#options.onAttachedChange?.(this.attachedLabel, attached);
     }
     const commands = this.attachedCommands;
     const key = JSON.stringify(commands);
@@ -1023,6 +1033,30 @@ export class SidecarServer {
           this.#write(connection, { type: "response", id, ok: true, widget });
         } catch (error) {
           this.#respond(connection, id, "widget-failed", error as Error);
+        }
+        return;
+      }
+      case "permission": {
+        const attached = this.#attachments.attached;
+        if (attached === undefined || attached.sessionId !== sessionId) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.permission;
+        if (run === undefined) {
+          this.#respond(
+            connection,
+            id,
+            "permission-failed",
+            "this sidecar has no permission relay",
+          );
+          return;
+        }
+        try {
+          const permission = await run(sessionId, attached.label, request.action);
+          this.#write(connection, { type: "response", id, ok: true, permission });
+        } catch (error) {
+          this.#respond(connection, id, "permission-failed", error as Error);
         }
         return;
       }

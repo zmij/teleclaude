@@ -8,6 +8,12 @@ import { type ButtonPress, type ButtonRows, parseButtons } from "./buttons.js";
 import { type CommandConfig, parseCommandEntries } from "./config.js";
 import { type LinkPreview, parseLinkPreview, TEXT_FORMATS, type TextFormat } from "./format.js";
 import {
+  type PermissionAction,
+  PermissionActionError,
+  type PermissionOutcome,
+  parsePermissionAction,
+} from "./permission.js";
+import {
   type PollCloseReason,
   type PollSpec,
   PollSpecError,
@@ -328,6 +334,12 @@ export type Request =
    * list, remove, resend); attached session only, chats it may send to.
    */
   | { id: number; type: "widget"; sessionId: string; chatId?: number; action: WidgetAction }
+  /**
+   * The permission relay: asks the bot's owner about one of Claude Code's own
+   * permission prompts, waits on the answer, or closes the request; attached
+   * session only, and only when the bot's `permission-relay` is on.
+   */
+  | { id: number; type: "permission"; sessionId: string; action: PermissionAction }
   /** Sends to `chatId` (in `threadId`, if given), or to the owner's private chat when omitted. */
   | ({
       id: number;
@@ -879,6 +891,8 @@ export type ErrorCode =
   | "admin-failed"
   /** A widget action was refused (invalid layout or data, unknown widget) or failed. */
   | "widget-failed"
+  /** The permission relay could not ask the owner. */
+  | "permission-failed"
   /** Keeping messages or managing pins failed, or this sidecar keeps no store. */
   | "retention-failed"
   /** The bot has no owner configured yet (setup mode): it only tells people their id. */
@@ -917,6 +931,8 @@ export interface StatusResult {
   transcriptionQueue?: number;
   openPolls?: number;
   pendingConfirmations?: number;
+  /** The bot puts permission prompts to the owner (`permission-relay`). */
+  permissionRelay?: boolean;
   /** IPC connections (bridges and ctl) and registered sessions. */
   connections?: number;
   sessions?: number;
@@ -1027,6 +1043,7 @@ export type Response =
       admin?: AdminOutcome;
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
+      permission?: PermissionOutcome;
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
@@ -1460,6 +1477,16 @@ export function parseRequest(value: unknown): Request {
         return { id, type, sessionId, ...(chatId !== undefined && { chatId }), action };
       } catch (error) {
         if (error instanceof WidgetError) {
+          throw new ProtocolError(error.message);
+        }
+        throw error;
+      }
+    }
+    case "permission": {
+      try {
+        return { id, type, sessionId, action: parsePermissionAction(record.action) };
+      } catch (error) {
+        if (error instanceof PermissionActionError) {
           throw new ProtocolError(error.message);
         }
         throw error;

@@ -37,6 +37,9 @@
 //   node ctl.mjs widget --session <id> [--bot <name>] [--chat <id>]  < widget action (JSON, such as
 //       {"kind":"create","layoutPath":"/abs/w.html","publicData":"{}"}; see src/shared/widgets.ts)
 //   node ctl.mjs widget-settings [--project <dir>] [--bot <name>]   (who handles widget requests)
+//   node ctl.mjs permission --session <id> [--bot <name>]  < relay action (JSON: {"kind":"ask","tool":"Bash",
+//       "preview":"git push"} | {"kind":"wait","requestId":3,"waitMs":5000} |
+//       {"kind":"close","requestId":3,"reason":"app"}; see src/shared/permission.ts)
 //   node ctl.mjs poll-close|poll-results --session <id> [--bot <name>] --poll <id>
 //   node ctl.mjs polls --session <id> [--bot <name>] [--open]
 //   node ctl.mjs contacts --session <id> [--bot <name>] [--kind users|groups|all] [--limit N]
@@ -71,6 +74,7 @@ import {
   type TextFormat,
 } from "../shared/format.js";
 import { historyRange, parseTimePoint } from "../shared/history.js";
+import { parsePermissionAction } from "../shared/permission.js";
 import { pollSpecFromTool } from "../shared/polls.js";
 import { parseProjectFile } from "../shared/project.js";
 import {
@@ -585,6 +589,17 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(chatId !== undefined && { chatId }),
         action: parseWidgetAction(action),
       };
+    }
+    case "permission": {
+      let action: unknown;
+      try {
+        action = JSON.parse(await readStdin());
+      } catch {
+        throw new Error(
+          'permission reads the action as JSON on stdin, such as {"kind":"wait","requestId":3,"waitMs":5000}',
+        );
+      }
+      return { type: "permission", sessionId, action: parsePermissionAction(action) };
     }
     case "button-presses": {
       const messageId = integer("message", values.message);
