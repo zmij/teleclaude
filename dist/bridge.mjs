@@ -7528,8 +7528,26 @@ var DEFAULT_TELEMETRY = {
   logLevel: "info",
   includeNames: false,
   logMaxBytes: 5 * 1024 * 1024,
-  logFiles: 3
+  logFiles: 3,
+  metrics: true,
+  metricsIntervalMs: 3e4,
+  traces: false
 };
+function parseInterval(value, where) {
+  let seconds;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    seconds = value;
+  } else if (typeof value === "string") {
+    const match = /^\s*(\d+)\s*(s|sec|min)?\s*$/i.exec(value);
+    if (match !== null) {
+      seconds = Number(match[1]) * ((match[2] ?? "s").toLowerCase() === "min" ? 60 : 1);
+    }
+  }
+  if (seconds === void 0 || seconds < 5 || seconds > 3600) {
+    throw new ConfigError(`${where} must be an interval from 5s to 60min, such as 30s or 2min`);
+  }
+  return Math.round(seconds * 1e3);
+}
 var LOG_LEVELS = ["debug", "info", "warn", "error"];
 function parseSize(value, where) {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 64 * 1024) {
@@ -7548,7 +7566,20 @@ function parseSize(value, where) {
 }
 function parseTelemetry(value, base, where) {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["dir", "log-level", "include-names", "log-max-size", "log-files"], where);
+  rejectUnknownKeys(
+    map,
+    [
+      "dir",
+      "log-level",
+      "include-names",
+      "log-max-size",
+      "log-files",
+      "metrics",
+      "metrics-interval",
+      "traces"
+    ],
+    where
+  );
   const out = { ...base };
   if (map.dir !== void 0) {
     if (typeof map.dir !== "string" || map.dir.trim() === "") {
@@ -7581,6 +7612,17 @@ function parseTelemetry(value, base, where) {
       throw new ConfigError(`${where}.log-files must be a whole number from 0 to 20`);
     }
     out.logFiles = files;
+  }
+  for (const key of ["metrics", "traces"]) {
+    if (map[key] !== void 0) {
+      if (typeof map[key] !== "boolean") {
+        throw new ConfigError(`${where}.${key} must be true or false`);
+      }
+      out[key] = map[key];
+    }
+  }
+  if (map["metrics-interval"] !== void 0) {
+    out.metricsIntervalMs = parseInterval(map["metrics-interval"], `${where}.metrics-interval`);
   }
   return out;
 }
@@ -8087,6 +8129,7 @@ var SidecarConnection = class _SidecarConnection {
       pending.resolve({
         ...message.status !== void 0 && { status: message.status },
         ...message.health !== void 0 && { health: message.health },
+        ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },

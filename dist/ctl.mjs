@@ -8044,8 +8044,26 @@ var DEFAULT_TELEMETRY = {
   logLevel: "info",
   includeNames: false,
   logMaxBytes: 5 * 1024 * 1024,
-  logFiles: 3
+  logFiles: 3,
+  metrics: true,
+  metricsIntervalMs: 3e4,
+  traces: false
 };
+function parseInterval(value, where) {
+  let seconds;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    seconds = value;
+  } else if (typeof value === "string") {
+    const match = /^\s*(\d+)\s*(s|sec|min)?\s*$/i.exec(value);
+    if (match !== null) {
+      seconds = Number(match[1]) * ((match[2] ?? "s").toLowerCase() === "min" ? 60 : 1);
+    }
+  }
+  if (seconds === void 0 || seconds < 5 || seconds > 3600) {
+    throw new ConfigError(`${where} must be an interval from 5s to 60min, such as 30s or 2min`);
+  }
+  return Math.round(seconds * 1e3);
+}
 var LOG_LEVELS = ["debug", "info", "warn", "error"];
 function parseSize(value, where) {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 64 * 1024) {
@@ -8064,7 +8082,20 @@ function parseSize(value, where) {
 }
 function parseTelemetry(value, base, where) {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["dir", "log-level", "include-names", "log-max-size", "log-files"], where);
+  rejectUnknownKeys(
+    map,
+    [
+      "dir",
+      "log-level",
+      "include-names",
+      "log-max-size",
+      "log-files",
+      "metrics",
+      "metrics-interval",
+      "traces"
+    ],
+    where
+  );
   const out = { ...base };
   if (map.dir !== void 0) {
     if (typeof map.dir !== "string" || map.dir.trim() === "") {
@@ -8097,6 +8128,17 @@ function parseTelemetry(value, base, where) {
       throw new ConfigError(`${where}.log-files must be a whole number from 0 to 20`);
     }
     out.logFiles = files;
+  }
+  for (const key of ["metrics", "traces"]) {
+    if (map[key] !== void 0) {
+      if (typeof map[key] !== "boolean") {
+        throw new ConfigError(`${where}.${key} must be true or false`);
+      }
+      out[key] = map[key];
+    }
+  }
+  if (map["metrics-interval"] !== void 0) {
+    out.metricsIntervalMs = parseInterval(map["metrics-interval"], `${where}.metrics-interval`);
   }
   return out;
 }
@@ -8949,6 +8991,7 @@ var SidecarConnection = class _SidecarConnection {
       pending.resolve({
         ...message.status !== void 0 && { status: message.status },
         ...message.health !== void 0 && { health: message.health },
+        ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },
@@ -9309,6 +9352,51 @@ function namedBot(config, name) {
     );
   }
   return bot;
+}
+
+// src/shared/telemetry/otlp.ts
+var SEVERITY = { debug: 5, info: 9, warn: 13, error: 17 };
+var BY_SEVERITY = new Map(
+  Object.entries(SEVERITY).map(([level, n]) => [n, level])
+);
+
+// src/shared/telemetry/metrics.ts
+function promName(name) {
+  return name.replace(/[^a-zA-Z0-9_:]/g, "_");
+}
+function promLabels(attributes, extra) {
+  const pairs = Object.entries(attributes).map(
+    ([key, value]) => `${promName(key)}="${String(value).replace(/["\\\n]/g, "\\$&")}"`
+  );
+  if (extra !== void 0) {
+    pairs.push(`${extra[0]}="${extra[1]}"`);
+  }
+  return pairs.length === 0 ? "" : `{${pairs.join(",")}}`;
+}
+function renderPrometheus(metrics) {
+  const lines = [];
+  for (const metric of metrics) {
+    const name = promName(metric.name);
+    const type = metric.kind === "histogram" ? "histogram" : metric.kind === "counter" ? "counter" : "gauge";
+    const full = metric.kind === "counter" ? `${name}_total` : name;
+    lines.push(`# HELP ${full} ${metric.description}`, `# TYPE ${full} ${type}`);
+    for (const point of metric.points) {
+      if (point.histogram !== void 0) {
+        let cumulative = 0;
+        point.histogram.bucketCounts.forEach((count, index) => {
+          cumulative += count;
+          const le = index < (metric.bounds?.length ?? 0) ? String(metric.bounds?.[index]) : "+Inf";
+          lines.push(`${name}_bucket${promLabels(point.attributes, ["le", le])} ${cumulative}`);
+        });
+        lines.push(`${name}_sum${promLabels(point.attributes)} ${point.histogram.sum}`);
+        lines.push(`${name}_count${promLabels(point.attributes)} ${point.histogram.count}`);
+      } else {
+        lines.push(`${full}${promLabels(point.attributes)} ${point.value ?? 0}`);
+      }
+    }
+  }
+  return `${lines.join("\n")}
+`;
 }
 
 // src/shared/transcription-env.ts
@@ -9775,6 +9863,11 @@ async function request(verb, sessionId) {
     case "status":
     case "health":
       return { type: verb, sessionId };
+    case "metrics":
+      if (values.format !== void 0 && !["json", "prometheus"].includes(values.format)) {
+        throw new Error("--format must be json or prometheus");
+      }
+      return { type: verb, sessionId };
     case "resume":
       return { type: "resume-polling", sessionId };
     case "delegation": {
@@ -10054,7 +10147,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, health, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, health, metrics, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`
       );
   }
 }
@@ -10123,7 +10216,7 @@ async function main() {
     print({ ok: true, ...await delegateSettings(values.project, values.bot, projectFile) });
     return 0;
   }
-  const sessionId = values.session || (verb === "health" ? "ctl" : void 0);
+  const sessionId = values.session || (verb === "health" || verb === "metrics" ? "ctl" : void 0);
   if (!sessionId) {
     throw new Error("--session is required");
   }
@@ -10158,6 +10251,10 @@ async function main() {
   }
   try {
     const reply = await connection.request(body);
+    if (body.type === "metrics" && values.format === "prometheus") {
+      process.stdout.write(renderPrometheus(reply.metrics ?? []));
+      return 0;
+    }
     print({
       ok: true,
       bot: target.bot.name,

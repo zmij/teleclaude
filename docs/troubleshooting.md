@@ -122,3 +122,14 @@ Besides the runtime log (crashes and warnings as text), the sidecar writes struc
 OpenTelemetry logs to `~/.local/state/teleclaude/otel/<bot>.logs.jsonl` (macOS:
 `~/Library/Logs/teleclaude/otel/`). A session can read them with the `logs` tool, and
 `/teleclaude logs` shows the last hour at a glance. See [Observability](observability.md).
+
+## Metrics
+
+`node <plugin>/dist/ctl.mjs metrics --bot=<bot> --format=prometheus` prints the sidecar's
+counters and gauges for a quick look: Bot API calls by method and outcome
+(`teleclaude_telegram_requests_total`), 429s and the `retry_after` they asked for, why polling
+stopped, IPC requests by type and error code, how late updates arrive, queue sizes and memory.
+Without `--format` it prints the same as one JSON line. The sidecar also writes them every 30
+seconds to `<bot>.metrics.jsonl` next to its logs; with `telemetry.traces: true` it records
+spans for each update and request in `<bot>.traces.jsonl`. See
+[Observability](observability.md#metrics).

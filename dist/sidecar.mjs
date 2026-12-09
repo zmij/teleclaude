@@ -22367,7 +22367,7 @@ var require_mod2 = __commonJS({
 });
 
 // src/sidecar/main.ts
-import { readFileSync as readFileSync2 } from "node:fs";
+import { readFileSync as readFileSync2, statSync as statSync3 } from "node:fs";
 import { rm as rm4 } from "node:fs/promises";
 import { hostname } from "node:os";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -22637,8 +22637,26 @@ var DEFAULT_TELEMETRY = {
   logLevel: "info",
   includeNames: false,
   logMaxBytes: 5 * 1024 * 1024,
-  logFiles: 3
+  logFiles: 3,
+  metrics: true,
+  metricsIntervalMs: 3e4,
+  traces: false
 };
+function parseInterval(value, where) {
+  let seconds;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    seconds = value;
+  } else if (typeof value === "string") {
+    const match = /^\s*(\d+)\s*(s|sec|min)?\s*$/i.exec(value);
+    if (match !== null) {
+      seconds = Number(match[1]) * ((match[2] ?? "s").toLowerCase() === "min" ? 60 : 1);
+    }
+  }
+  if (seconds === void 0 || seconds < 5 || seconds > 3600) {
+    throw new ConfigError(`${where} must be an interval from 5s to 60min, such as 30s or 2min`);
+  }
+  return Math.round(seconds * 1e3);
+}
 var LOG_LEVELS = ["debug", "info", "warn", "error"];
 function parseSize(value, where) {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 64 * 1024) {
@@ -22657,7 +22675,20 @@ function parseSize(value, where) {
 }
 function parseTelemetry(value, base, where) {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["dir", "log-level", "include-names", "log-max-size", "log-files"], where);
+  rejectUnknownKeys(
+    map,
+    [
+      "dir",
+      "log-level",
+      "include-names",
+      "log-max-size",
+      "log-files",
+      "metrics",
+      "metrics-interval",
+      "traces"
+    ],
+    where
+  );
   const out = { ...base };
   if (map.dir !== void 0) {
     if (typeof map.dir !== "string" || map.dir.trim() === "") {
@@ -22690,6 +22721,17 @@ function parseTelemetry(value, base, where) {
       throw new ConfigError(`${where}.log-files must be a whole number from 0 to 20`);
     }
     out.logFiles = files;
+  }
+  for (const key of ["metrics", "traces"]) {
+    if (map[key] !== void 0) {
+      if (typeof map[key] !== "boolean") {
+        throw new ConfigError(`${where}.${key} must be true or false`);
+      }
+      out[key] = map[key];
+    }
+  }
+  if (map["metrics-interval"] !== void 0) {
+    out.metricsIntervalMs = parseInterval(map["metrics-interval"], `${where}.metrics-interval`);
   }
   return out;
 }
@@ -23138,7 +23180,7 @@ function keyValues(attributes) {
   return Object.entries(attributes).filter((entry) => entry[1] !== void 0).map(([key, value]) => ({ key, value: anyValue(value) }));
 }
 function encodeLogLine(record, resource, scope) {
-  const nanos = `${BigInt(Math.round(record.time)) * 1000000n}`;
+  const nanos3 = `${BigInt(Math.round(record.time)) * 1000000n}`;
   return JSON.stringify({
     resourceLogs: [
       {
@@ -23151,8 +23193,8 @@ function encodeLogLine(record, resource, scope) {
             },
             logRecords: [
               {
-                timeUnixNano: nanos,
-                observedTimeUnixNano: nanos,
+                timeUnixNano: nanos3,
+                observedTimeUnixNano: nanos3,
                 severityNumber: SEVERITY[record.level],
                 severityText: record.level.toUpperCase(),
                 body: { stringValue: record.body },
@@ -23204,9 +23246,9 @@ function decodeLogLine(line) {
   for (const kv of record.attributes ?? []) {
     attributes[kv.key] = plainValue(kv.value);
   }
-  const nanos = String(record.timeUnixNano ?? "0");
+  const nanos3 = String(record.timeUnixNano ?? "0");
   return {
-    time: Number(BigInt(nanos) / 1000000n),
+    time: Number(BigInt(nanos3) / 1000000n),
     level: BY_SEVERITY.get(Number(record.severityNumber)) ?? "info",
     body: String(record.body?.stringValue ?? ""),
     ...typeof record.eventName === "string" && { event: record.eventName },
@@ -23224,6 +23266,12 @@ function defaultTelemetryDir(env = process.env, platform = process.platform, hom
 }
 function logFilePath(dir, bot) {
   return path3.join(dir, `${bot}.logs.jsonl`);
+}
+function metricsFilePath(dir, bot) {
+  return path3.join(dir, `${bot}.metrics.jsonl`);
+}
+function tracesFilePath(dir, bot) {
+  return path3.join(dir, `${bot}.traces.jsonl`);
 }
 function ensurePrivateDir(dir) {
   mkdirSync(dir, { recursive: true, mode: 448 });
@@ -23425,10 +23473,171 @@ function parseLevel(value) {
   return value !== void 0 && LEVELS.includes(value) ? value : void 0;
 }
 
+// src/shared/telemetry/traces.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
+var SPAN_KIND = { internal: 1, server: 2, client: 3, producer: 4, consumer: 5 };
+var NOOP = {
+  traceId: "",
+  spanId: "",
+  recording: false,
+  setAttribute() {
+  },
+  setAttributes() {
+  },
+  fail() {
+  },
+  end() {
+  }
+};
+var Tracer = class {
+  #options;
+  #current = new AsyncLocalStorage();
+  constructor(options) {
+    this.#options = options;
+  }
+  get enabled() {
+    return this.#options.enabled;
+  }
+  /** The span current in this async call chain, if any. */
+  get current() {
+    return this.#options.enabled ? this.#current.getStore() : void 0;
+  }
+  start(name, options = {}) {
+    if (!this.#options.enabled) {
+      return NOOP;
+    }
+    const parent = options.parent === void 0 ? this.#current.getStore() : options.parent;
+    const recordingParent = parent !== null && parent?.recording === true ? parent : void 0;
+    return new RecordingSpan(
+      name,
+      options.kind ?? "internal",
+      recordingParent?.traceId ?? randomBytes(16).toString("hex"),
+      recordingParent?.spanId,
+      options.attributes ?? {},
+      this.#options
+    );
+  }
+  /** Runs `fn` with `span` as the current span. */
+  run(span, fn) {
+    return span.recording ? this.#current.run(span, fn) : fn();
+  }
+  /**
+   * Runs `fn` inside a new span that ends when it settles, failed when it
+   * throws. Disabled, it is a plain call.
+   */
+  async withSpan(name, options, fn) {
+    if (!this.#options.enabled) {
+      return fn(NOOP);
+    }
+    const span = this.start(name, options);
+    try {
+      return await this.#current.run(span, () => fn(span));
+    } catch (error) {
+      span.fail(error.message ?? String(error));
+      throw error;
+    } finally {
+      span.end();
+    }
+  }
+};
+var RecordingSpan = class {
+  constructor(name, kind, traceId, parentSpanId, attributes, options) {
+    this.name = name;
+    this.kind = kind;
+    this.traceId = traceId;
+    this.parentSpanId = parentSpanId;
+    this.options = options;
+    this.#attributes = { ...attributes };
+    this.#start = (options.now ?? Date.now)();
+  }
+  name;
+  kind;
+  traceId;
+  parentSpanId;
+  options;
+  recording = true;
+  spanId = randomBytes(8).toString("hex");
+  #attributes;
+  #start;
+  #error;
+  #ended = false;
+  setAttribute(key, value) {
+    this.#attributes[key] = value;
+  }
+  setAttributes(attributes) {
+    Object.assign(this.#attributes, attributes);
+  }
+  fail(message) {
+    this.#error = message.slice(0, 300);
+  }
+  end() {
+    if (this.#ended) {
+      return;
+    }
+    this.#ended = true;
+    const redact = this.options.redact ?? ((text2) => text2);
+    const attributes = {};
+    for (const [key, value] of Object.entries(this.#attributes)) {
+      if (value !== void 0) {
+        attributes[key] = typeof value === "string" ? redact(value) : value;
+      }
+    }
+    try {
+      this.options.sink?.({
+        traceId: this.traceId,
+        spanId: this.spanId,
+        ...this.parentSpanId !== void 0 && { parentSpanId: this.parentSpanId },
+        name: this.name,
+        kind: this.kind,
+        start: this.#start,
+        end: (this.options.now ?? Date.now)(),
+        attributes,
+        ...this.#error !== void 0 && { error: redact(this.#error) }
+      });
+    } catch {
+    }
+  }
+};
+function nanos(ms) {
+  return `${BigInt(Math.round(ms)) * 1000000n}`;
+}
+function encodeSpanLine(span, resource, scope) {
+  return JSON.stringify({
+    resourceSpans: [
+      {
+        resource: { attributes: keyValues(resource) },
+        scopeSpans: [
+          {
+            scope: {
+              name: scope.name,
+              ...scope.version !== void 0 && { version: scope.version }
+            },
+            spans: [
+              {
+                traceId: span.traceId,
+                spanId: span.spanId,
+                ...span.parentSpanId !== void 0 && { parentSpanId: span.parentSpanId },
+                name: span.name,
+                kind: SPAN_KIND[span.kind],
+                startTimeUnixNano: nanos(span.start),
+                endTimeUnixNano: nanos(span.end),
+                attributes: keyValues(span.attributes),
+                // STATUS_CODE_UNSET = 0, OK = 1, ERROR = 2.
+                status: span.error === void 0 ? { code: 0 } : { code: 2, message: span.error }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  });
+}
+
 // src/sidecar/app.ts
 import { stat as stat9 } from "node:fs/promises";
 import path9 from "node:path";
-import { monitorEventLoopDelay } from "node:perf_hooks";
+import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
 
 // src/shared/format.ts
 var TEXT_FORMATS = ["plain", "markdown", "html"];
@@ -24747,6 +24956,7 @@ function parseRequest(value) {
     case "detach":
     case "status":
     case "health":
+    case "metrics":
     case "resume-polling":
     case "shutdown":
       return { id, type, sessionId };
@@ -27061,6 +27271,7 @@ function toSender(user) {
 }
 
 // src/sidecar/server.ts
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { chmod as chmod2 } from "node:fs/promises";
 import { createServer } from "node:net";
 
@@ -27258,6 +27469,8 @@ var NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 var SidecarServer = class {
   #attachments = new Attachments();
   #connections = /* @__PURE__ */ new Map();
+  /** The outcome of the request being handled, for metrics (ok, or the error code). */
+  #requestContext = new AsyncLocalStorage2();
   /** How each registered session handles messages, when it delegates them. */
   #delegations = /* @__PURE__ */ new Map();
   /** The Telegram commands each registered session's project adds. */
@@ -27299,6 +27512,7 @@ var SidecarServer = class {
   async deliverMessage(message) {
     const attached = this.#attachments.attached;
     if (attached === void 0) {
+      this.#options.telemetry?.sessionEvent("message", false);
       const messenger = this.#options.messenger;
       if (message.ephemeral !== void 0 && messenger.sendEphemeral !== void 0) {
         try {
@@ -27325,7 +27539,17 @@ var SidecarServer = class {
     const attached = this.#attachments.attached;
     if (attached !== void 0) {
       this.#write(attached.connection, { type: "event", event });
+    } else {
+      this.#options.telemetry?.sessionEvent(event.type, false);
     }
+  }
+  /** Open IPC connections (bridges and ctl), for metrics. */
+  get connectionCount() {
+    return this.#connections.size;
+  }
+  /** Whether a session is attached, for metrics. */
+  get isAttached() {
+    return this.#attachments.attached !== void 0;
   }
   /** Label of the attached session, if any. */
   get attachedLabel() {
@@ -27392,7 +27616,30 @@ var SidecarServer = class {
     });
   }
   async #handle(connection, value) {
-    await this.#handleRequest(connection, value);
+    const telemetry = this.#options.telemetry;
+    if (telemetry === void 0) {
+      await this.#handleRequest(connection, value);
+      this.#checkCommands();
+      return;
+    }
+    let type = "invalid";
+    try {
+      type = parseRequest(value).type;
+    } catch {
+    }
+    const context = { outcome: "ok" };
+    const started = performance.now();
+    await telemetry.tracer.withSpan(
+      `ipc ${type}`,
+      { kind: "server", parent: null, attributes: { "ipc.request.type": type } },
+      (span) => this.#requestContext.run(context, async () => {
+        await this.#handleRequest(connection, value);
+        if (context.outcome !== "ok") {
+          span.fail(context.outcome);
+        }
+      })
+    );
+    telemetry.ipcRequest(type, context.outcome, (performance.now() - started) / 1e3);
     this.#checkCommands();
   }
   async #handleRequest(connection, value) {
@@ -27475,6 +27722,15 @@ var SidecarServer = class {
           return;
         }
         this.#write(connection, { type: "response", id, ok: true, health: await health() });
+        return;
+      }
+      case "metrics": {
+        const metrics = this.#options.metrics;
+        if (metrics === void 0) {
+          this.#respond(connection, id, "bad-request", "this sidecar does not report metrics");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true, metrics: metrics() });
         return;
       }
       case "delegation": {
@@ -28016,11 +28272,18 @@ var SidecarServer = class {
     }
   }
   #respond(connection, id, error, cause) {
+    const context = this.#requestContext.getStore();
+    if (context !== void 0) {
+      context.outcome = error;
+    }
     const message = typeof cause === "string" ? cause : cause.message;
     const response = { type: "response", id, ok: false, error, message };
     this.#write(connection, response);
   }
   #write(connection, message) {
+    if (message.type === "event") {
+      this.#options.telemetry?.sessionEvent(message.event.type, true);
+    }
     const socket = this.#connections.get(connection);
     if (socket !== void 0 && !socket.destroyed) {
       socket.write(encode(message));
@@ -28052,6 +28315,570 @@ import { createWriteStream } from "node:fs";
 import { rename, rm } from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+
+// src/sidecar/telemetry.ts
+import { monitorEventLoopDelay } from "node:perf_hooks";
+
+// src/shared/telemetry/metrics.ts
+function seriesKey(attributes) {
+  return JSON.stringify(
+    Object.entries(attributes).filter(([, value]) => value !== void 0).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  );
+}
+function plain(attributes) {
+  const out = {};
+  for (const [key, value] of Object.entries(attributes)) {
+    if (value !== void 0) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+var Instrument = class {
+  constructor(definition, kind) {
+    this.definition = definition;
+    this.kind = kind;
+  }
+  definition;
+  kind;
+};
+var Counter = class extends Instrument {
+  #series = /* @__PURE__ */ new Map();
+  add(value = 1, attributes = {}) {
+    if (this.kind === "counter" && value < 0) {
+      return;
+    }
+    const key = seriesKey(attributes);
+    const series = this.#series.get(key);
+    if (series === void 0) {
+      this.#series.set(key, { attributes: plain(attributes), value });
+    } else {
+      series.value += value;
+    }
+  }
+  collect() {
+    return {
+      ...this.#meta(),
+      points: [...this.#series.values()].map(({ attributes, value }) => ({ attributes, value }))
+    };
+  }
+  #meta() {
+    const { name, description, unit } = this.definition;
+    return { name, description, unit: unit ?? "1", kind: this.kind };
+  }
+};
+var ObservableGauge = class extends Instrument {
+  #observe;
+  constructor(definition, observe) {
+    super(definition, "gauge");
+    this.#observe = observe;
+  }
+  collect() {
+    const { name, description, unit } = this.definition;
+    let points = [];
+    try {
+      const observed = this.#observe();
+      if (typeof observed === "number" && Number.isFinite(observed)) {
+        points = [{ attributes: {}, value: observed }];
+      } else if (Array.isArray(observed)) {
+        points = observed.filter((point) => Number.isFinite(point.value)).map((point) => ({ attributes: plain(point.attributes), value: point.value }));
+      }
+    } catch {
+    }
+    return { name, description, unit: unit ?? "1", kind: "gauge", points };
+  }
+};
+var Histogram = class extends Instrument {
+  #bounds;
+  #series = /* @__PURE__ */ new Map();
+  constructor(definition, bounds) {
+    super(definition, "histogram");
+    this.#bounds = [...bounds].sort((a, b) => a - b);
+  }
+  get bounds() {
+    return this.#bounds;
+  }
+  record(value, attributes = {}) {
+    if (!Number.isFinite(value)) {
+      return;
+    }
+    const key = seriesKey(attributes);
+    let series = this.#series.get(key);
+    if (series === void 0) {
+      series = {
+        attributes: plain(attributes),
+        counts: new Array(this.#bounds.length + 1).fill(0),
+        count: 0,
+        sum: 0,
+        min: value,
+        max: value
+      };
+      this.#series.set(key, series);
+    }
+    let index = this.#bounds.findIndex((bound) => value <= bound);
+    if (index === -1) {
+      index = this.#bounds.length;
+    }
+    series.counts[index] = series.counts[index] + 1;
+    series.count += 1;
+    series.sum += value;
+    series.min = Math.min(series.min, value);
+    series.max = Math.max(series.max, value);
+  }
+  collect() {
+    const { name, description, unit } = this.definition;
+    return {
+      name,
+      description,
+      unit: unit ?? "1",
+      kind: "histogram",
+      bounds: this.#bounds,
+      points: [...this.#series.values()].map((series) => ({
+        attributes: series.attributes,
+        histogram: {
+          count: series.count,
+          sum: series.sum,
+          bucketCounts: [...series.counts],
+          min: series.min,
+          max: series.max
+        }
+      }))
+    };
+  }
+};
+var MetricsRegistry = class {
+  #instruments = /* @__PURE__ */ new Map();
+  counter(definition) {
+    return this.#add(new Counter(definition, "counter"));
+  }
+  upDown(definition) {
+    return this.#add(new Counter(definition, "updown"));
+  }
+  gauge(definition, observe) {
+    return this.#add(new ObservableGauge(definition, observe));
+  }
+  histogram(definition, bounds) {
+    return this.#add(new Histogram(definition, bounds));
+  }
+  /** Every metric's current values (series with no data are left out). */
+  collect() {
+    return [...this.#instruments.values()].map((instrument) => instrument.collect()).filter((metric) => metric.points.length > 0);
+  }
+  #add(instrument) {
+    const name = instrument.definition.name;
+    if (this.#instruments.has(name)) {
+      throw new Error(`metric ${name} is defined twice`);
+    }
+    this.#instruments.set(name, instrument);
+    return instrument;
+  }
+};
+var CUMULATIVE = 2;
+function nanos2(ms) {
+  return `${BigInt(Math.round(ms)) * 1000000n}`;
+}
+function encodeMetricsLine(metrics, resource, scope, startedAt, now) {
+  const start = nanos2(startedAt);
+  const time = nanos2(now);
+  const encoded = metrics.map((metric) => {
+    const base = { name: metric.name, description: metric.description, unit: metric.unit };
+    if (metric.kind === "histogram") {
+      return {
+        ...base,
+        histogram: {
+          aggregationTemporality: CUMULATIVE,
+          dataPoints: metric.points.map((point) => {
+            const h = point.histogram;
+            return {
+              attributes: keyValues(point.attributes),
+              startTimeUnixNano: start,
+              timeUnixNano: time,
+              count: String(h.count),
+              sum: h.sum,
+              bucketCounts: h.bucketCounts.map(String),
+              explicitBounds: [...metric.bounds ?? []],
+              ...h.min !== void 0 && { min: h.min },
+              ...h.max !== void 0 && { max: h.max }
+            };
+          })
+        }
+      };
+    }
+    const dataPoints = metric.points.map((point) => ({
+      attributes: keyValues(point.attributes),
+      ...metric.kind !== "gauge" && { startTimeUnixNano: start },
+      timeUnixNano: time,
+      ...numberValue(point.value ?? 0)
+    }));
+    if (metric.kind === "gauge") {
+      return { ...base, gauge: { dataPoints } };
+    }
+    return {
+      ...base,
+      sum: {
+        aggregationTemporality: CUMULATIVE,
+        isMonotonic: metric.kind === "counter",
+        dataPoints
+      }
+    };
+  });
+  return JSON.stringify({
+    resourceMetrics: [
+      {
+        resource: { attributes: keyValues(resource) },
+        scopeMetrics: [
+          {
+            scope: {
+              name: scope.name,
+              ...scope.version !== void 0 && { version: scope.version }
+            },
+            metrics: encoded
+          }
+        ]
+      }
+    ]
+  });
+}
+function numberValue(value) {
+  return Number.isSafeInteger(value) ? { asInt: String(value) } : { asDouble: value };
+}
+
+// src/sidecar/telemetry.ts
+function classifyApiError(code) {
+  switch (code) {
+    case 400:
+      return "bad_request";
+    case 401:
+    case 403:
+      return "forbidden";
+    case 404:
+      return "not_found";
+    case 409:
+      return "conflict";
+    case 429:
+      return "rate_limited";
+    default:
+      return code !== void 0 && code >= 500 ? "server" : "error";
+  }
+}
+var DURATION_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
+var LAG_BUCKETS = [0.5, 1, 2, 5, 15, 60, 300, 1800];
+var TRANSCRIPTION_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 300];
+var SidecarTelemetry = class {
+  registry = new MetricsRegistry();
+  tracer;
+  startedAt;
+  #now;
+  #observations = {};
+  #loopDelay = monitorEventLoopDelay({ resolution: 20 });
+  #timer;
+  #apiRequests;
+  #apiDuration;
+  #rateLimited;
+  #retryAfter;
+  #pollingStops;
+  #updates;
+  #updateLag;
+  #routed;
+  #backlogHeld;
+  #sent;
+  #sessionEvents;
+  #unattachedEvents;
+  #ipcRequests;
+  #ipcDuration;
+  #transcriptions;
+  #transcriptionDuration;
+  #pruned;
+  constructor(options = {}) {
+    this.#now = options.now ?? Date.now;
+    this.startedAt = this.#now();
+    this.tracer = options.tracer ?? new Tracer({ enabled: false });
+    this.#loopDelay.enable();
+    const r = this.registry;
+    this.#apiRequests = r.counter({
+      name: "teleclaude.telegram.requests",
+      description: "Bot API calls, by method and outcome",
+      unit: "{request}"
+    });
+    this.#apiDuration = r.histogram(
+      {
+        name: "teleclaude.telegram.request.duration",
+        description: "Bot API call duration (getUpdates excluded: it long-polls)",
+        unit: "s"
+      },
+      DURATION_BUCKETS
+    );
+    this.#rateLimited = r.counter({
+      name: "teleclaude.telegram.rate_limited",
+      description: "Bot API calls refused with 429 Too Many Requests",
+      unit: "{request}"
+    });
+    this.#retryAfter = r.counter({
+      name: "teleclaude.telegram.retry_after",
+      description: "Total retry_after Telegram asked for on 429 refusals",
+      unit: "s"
+    });
+    this.#pollingStops = r.counter({
+      name: "teleclaude.polling.stops",
+      description: "Times polling stopped, by reason",
+      unit: "{stop}"
+    });
+    this.#updates = r.counter({
+      name: "teleclaude.updates",
+      description: "Telegram updates received, by type",
+      unit: "{update}"
+    });
+    this.#updateLag = r.histogram(
+      {
+        name: "teleclaude.update.lag",
+        description: "Time from a message being sent to the sidecar receiving it",
+        unit: "s"
+      },
+      LAG_BUCKETS
+    );
+    this.#routed = r.counter({
+      name: "teleclaude.messages.routed",
+      description: "Received messages, by what routing did with them",
+      unit: "{message}"
+    });
+    this.#backlogHeld = r.counter({
+      name: "teleclaude.backlog.held",
+      description: "Late messages kept but not delivered (offline backlog)",
+      unit: "{message}"
+    });
+    this.#sent = r.counter({
+      name: "teleclaude.messages.sent",
+      description: "Messages the bot sent, by who sent them (session or sidecar)",
+      unit: "{message}"
+    });
+    this.#sessionEvents = r.counter({
+      name: "teleclaude.session.events",
+      description: "Events pushed to sessions, by type",
+      unit: "{event}"
+    });
+    this.#unattachedEvents = r.counter({
+      name: "teleclaude.session.events.unattached",
+      description: "Events for the attached session while none was attached",
+      unit: "{event}"
+    });
+    this.#ipcRequests = r.counter({
+      name: "teleclaude.ipc.requests",
+      description: "IPC requests, by type and outcome (ok or the error code)",
+      unit: "{request}"
+    });
+    this.#ipcDuration = r.histogram(
+      { name: "teleclaude.ipc.request.duration", description: "IPC request duration", unit: "s" },
+      DURATION_BUCKETS
+    );
+    this.#transcriptions = r.counter({
+      name: "teleclaude.transcriptions",
+      description: "Transcriptions run, by outcome",
+      unit: "{transcription}"
+    });
+    this.#transcriptionDuration = r.histogram(
+      { name: "teleclaude.transcription.duration", description: "Transcription time", unit: "s" },
+      TRANSCRIPTION_BUCKETS
+    );
+    this.#pruned = r.counter({
+      name: "teleclaude.store.pruned",
+      description: "Messages deleted past the retention period",
+      unit: "{message}"
+    });
+    const o = () => this.#observations;
+    const seconds = (ms) => ms === void 0 ? void 0 : ms / 1e3;
+    r.gauge(
+      { name: "teleclaude.build.info", description: "Always 1; the resource carries the version" },
+      () => 1
+    );
+    r.gauge(
+      {
+        name: "teleclaude.start_time",
+        description: "When the sidecar started (Unix time)",
+        unit: "s"
+      },
+      () => this.startedAt / 1e3
+    );
+    r.gauge({ name: "teleclaude.polling.active", description: "1 while polling Telegram" }, () => {
+      const active = o().pollingActive;
+      return active === void 0 ? void 0 : active() ? 1 : 0;
+    });
+    r.gauge(
+      {
+        name: "teleclaude.polling.last_ok",
+        description: "When getUpdates last succeeded (Unix time)",
+        unit: "s"
+      },
+      () => seconds(o().lastPollOkAt?.())
+    );
+    r.gauge(
+      {
+        name: "teleclaude.update.last",
+        description: "When the last update arrived (Unix time)",
+        unit: "s"
+      },
+      () => seconds(o().lastUpdateAt?.())
+    );
+    r.gauge(
+      {
+        name: "teleclaude.ipc.connections",
+        description: "Open IPC connections",
+        unit: "{connection}"
+      },
+      () => o().ipcConnections?.()
+    );
+    r.gauge(
+      { name: "teleclaude.ipc.sessions", description: "Registered sessions", unit: "{session}" },
+      () => o().ipcSessions?.()
+    );
+    r.gauge(
+      { name: "teleclaude.ipc.attached", description: "1 while a session is attached" },
+      () => {
+        const attached = o().ipcAttached;
+        return attached === void 0 ? void 0 : attached() ? 1 : 0;
+      }
+    );
+    r.gauge(
+      {
+        name: "teleclaude.transcription.queue",
+        description: "Voice notes waiting to be transcribed",
+        unit: "{transcription}"
+      },
+      () => o().transcriptionQueue?.()
+    );
+    r.gauge(
+      { name: "teleclaude.polls.open", description: "Open polls", unit: "{poll}" },
+      () => o().pollsOpen?.()
+    );
+    r.gauge(
+      {
+        name: "teleclaude.admin.pending",
+        description: "Admin actions waiting for the owner's confirmation",
+        unit: "{action}"
+      },
+      () => o().adminPending?.()
+    );
+    r.gauge(
+      { name: "teleclaude.widgets", description: "Widgets in flight", unit: "{widget}" },
+      () => o().widgets?.()
+    );
+    r.gauge(
+      {
+        name: "teleclaude.typing.active",
+        description: "Chats showing the bot typing",
+        unit: "{chat}"
+      },
+      () => o().typingActive?.()
+    );
+    r.gauge(
+      { name: "teleclaude.store.size", description: "The store's database file", unit: "By" },
+      () => o().storeBytes?.()
+    );
+    r.gauge(
+      { name: "teleclaude.process.memory.rss", description: "Resident memory", unit: "By" },
+      () => process.memoryUsage().rss
+    );
+    r.gauge(
+      {
+        name: "teleclaude.event_loop.delay",
+        description: "Event-loop delay, p99 since the previous snapshot",
+        unit: "s"
+      },
+      () => {
+        const p99 = this.#loopDelay.percentile(99) / 1e9;
+        this.#loopDelay.reset();
+        return Number.isFinite(p99) && p99 > 0 ? p99 : void 0;
+      }
+    );
+  }
+  /** Where the gauges read from (the app sets these once its parts exist). */
+  observe(observations) {
+    this.#observations = { ...this.#observations, ...observations };
+  }
+  apiCall(method, outcome, seconds, retryAfter) {
+    this.#apiRequests.add(1, { method, outcome });
+    if (seconds !== void 0 && method !== "getUpdates") {
+      this.#apiDuration.record(seconds, { method });
+    }
+    if (outcome === "rate_limited") {
+      this.#rateLimited.add(1, { method });
+      if (retryAfter !== void 0 && retryAfter > 0) {
+        this.#retryAfter.add(retryAfter);
+      }
+    }
+  }
+  pollingStopped(reason) {
+    this.#pollingStops.add(1, { reason });
+  }
+  update(type, lagSeconds) {
+    this.#updates.add(1, { type });
+    if (lagSeconds !== void 0 && lagSeconds >= 0) {
+      this.#updateLag.record(lagSeconds);
+    }
+  }
+  routed(action) {
+    this.#routed.add(1, { action });
+  }
+  backlogHeld(count) {
+    this.#backlogHeld.add(count);
+  }
+  sent(by, count) {
+    if (count > 0) {
+      this.#sent.add(count, { by });
+    }
+  }
+  sessionEvent(type, delivered) {
+    if (delivered) {
+      this.#sessionEvents.add(1, { type });
+    } else {
+      this.#unattachedEvents.add(1, { type });
+    }
+  }
+  ipcRequest(type, outcome, seconds) {
+    this.#ipcRequests.add(1, { type, outcome });
+    this.#ipcDuration.record(seconds, { type });
+  }
+  transcription(outcome, seconds) {
+    this.#transcriptions.add(1, { outcome });
+    this.#transcriptionDuration.record(seconds);
+  }
+  pruned(count) {
+    if (count > 0) {
+      this.#pruned.add(count);
+    }
+  }
+  snapshot() {
+    return this.registry.collect();
+  }
+  /** Appends a metrics snapshot to `write` every `intervalMs` (and once at stop). */
+  startWriting(write, resource, scope, intervalMs) {
+    this.stopWriting();
+    const flush = () => {
+      try {
+        write(encodeMetricsLine(this.snapshot(), resource, scope, this.startedAt, this.#now()));
+      } catch {
+      }
+    };
+    this.#timer = setInterval(flush, intervalMs);
+    this.#timer.unref();
+    this.#flush = flush;
+  }
+  #flush;
+  /** Stops writing snapshots, writing a last one first. */
+  stopWriting() {
+    if (this.#timer !== void 0) {
+      clearInterval(this.#timer);
+      this.#timer = void 0;
+      this.#flush?.();
+    }
+    this.#flush = void 0;
+  }
+  close() {
+    this.stopWriting();
+    this.#loopDelay.disable();
+  }
+};
+
+// src/sidecar/telegram.ts
 var MAX_MESSAGE_LENGTH = 4096;
 var EPHEMERAL_REPLY_WINDOW_MS = 15e3;
 var Telegram = class {
@@ -28059,12 +28886,14 @@ var Telegram = class {
   #api;
   #log;
   #activity = new ApiActivity();
+  #telemetry;
   #bot;
-  constructor(token, log2) {
+  constructor(token, log2, telemetry) {
     this.#token = token;
     this.#api = new import_grammy.Api(token.reveal());
     this.#api.config.use(this.#observe);
     this.#log = log2;
+    this.#telemetry = telemetry;
   }
   get activity() {
     return this.#activity.snapshot();
@@ -28075,21 +28904,38 @@ var Telegram = class {
    * description only; payloads are never looked at).
    */
   #observe = async (prev, method, payload, signal) => {
+    const telemetry = this.#telemetry;
+    const traced = telemetry?.tracer.enabled === true && method !== "getUpdates";
+    const span = traced ? telemetry.tracer.start(`telegram ${method}`, {
+      kind: "client",
+      attributes: { "telegram.method": method }
+    }) : void 0;
+    const started = performance.now();
+    const elapsed = () => (performance.now() - started) / 1e3;
     try {
       const result = await prev(method, payload, signal);
       if (result.ok) {
         if (method === "getUpdates") {
           this.#activity.pollOk();
         }
+        telemetry?.apiCall(method, "ok", elapsed());
       } else {
         this.#activity.error(method, `${result.error_code}: ${result.description}`);
+        const outcome = classifyApiError(result.error_code);
+        telemetry?.apiCall(method, outcome, elapsed(), result.parameters?.retry_after);
+        span?.setAttribute("telegram.error_code", result.error_code);
+        span?.fail(`${result.error_code}: ${result.description}`);
       }
       return result;
     } catch (error) {
       if (!signal?.aborted) {
         this.#activity.error(method, describeError(error));
+        telemetry?.apiCall(method, "network", elapsed());
+        span?.fail(describeError(error));
       }
       throw error;
+    } finally {
+      span?.end();
     }
   };
   async identify() {
@@ -28383,9 +29229,21 @@ var Telegram = class {
     }
     const bot = new import_grammy.Bot(this.#token.reveal());
     bot.api.config.use(this.#observe);
-    bot.use((_ctx, next) => {
+    bot.use((ctx, next) => {
       this.#activity.update();
-      return next();
+      const telemetry = this.#telemetry;
+      if (telemetry === void 0) {
+        return next();
+      }
+      const update = ctx.update;
+      const type = Object.keys(update).find((key) => key !== "update_id") ?? "unknown";
+      const date = update[type]?.date;
+      telemetry.update(type, typeof date === "number" ? Date.now() / 1e3 - date : void 0);
+      return telemetry.tracer.withSpan(
+        "telegram update",
+        { kind: "consumer", parent: null, attributes: { "telegram.update.type": type } },
+        () => next()
+      );
     });
     if (onWidgetQuery !== void 0) {
       bot.use((ctx, next) => {
@@ -29787,11 +30645,17 @@ function topicLink(chatId, threadId, botUsername) {
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
   const { bot, telegram, store, log: log2 } = deps;
+  const telemetry = deps.telemetry ?? new SidecarTelemetry();
+  const adminSpans = /* @__PURE__ */ new Map();
+  const recordSent = (sent) => {
+    store.recordSent(sent);
+    telemetry.sent(sent.by === "sidecar" ? "sidecar" : "session", sent.messageIds.length);
+  };
   const events = deps.logger ?? new Logger({ level: "debug", sinks: [(record) => log2(record.body)] });
   const now = deps.now ?? Date.now;
   const startedAt = now();
   const build = deps.build ?? readBuild();
-  const loopDelay = monitorEventLoopDelay({ resolution: 20 });
+  const loopDelay = monitorEventLoopDelay2({ resolution: 20 });
   loopDelay.enable();
   const identity = await telegram.identify();
   events.info("telegram.identity", "connected to Telegram", { bot_id: identity.id });
@@ -29847,12 +30711,19 @@ async function startSidecar(deps) {
       threadId,
       media.kind === "video_note" ? "record_video_note" : "record_voice"
     );
+    const started = performance.now();
     try {
-      const text2 = await transcriber.transcribe(media);
+      const text2 = await telemetry.tracer.withSpan(
+        "transcribe",
+        { attributes: { chat_id: chatId, message_id: messageId, "media.kind": media.kind } },
+        () => transcriber.transcribe(media)
+      );
+      telemetry.transcription("ok", (performance.now() - started) / 1e3);
       store.saveTranscript(chatId, messageId, { ok: true, text: text2 });
       return result(text2, false);
     } catch (error) {
       if (error instanceof TranscribeError && error.ran) {
+        telemetry.transcription("failed", (performance.now() - started) / 1e3);
         store.saveTranscript(chatId, messageId, { ok: false, error: error.message });
       }
       throw error;
@@ -29904,7 +30775,7 @@ async function startSidecar(deps) {
       false,
       (keyboard) => telegram.send(chatId, text2, threadId, void 0, keyboard)
     );
-    store.recordSent({ chatId, threadId, messageIds, text: text2, by });
+    recordSent({ chatId, threadId, messageIds, text: text2, by });
     return messageIds;
   };
   const adminStatus = /* @__PURE__ */ new Map();
@@ -29949,7 +30820,7 @@ async function startSidecar(deps) {
           true,
           (keyboard) => telegram.send(chatId, text2, threadId, plan.ephemeral, keyboard)
         );
-        store.recordSent({
+        recordSent({
           chatId,
           threadId,
           messageIds: ephemeralIds,
@@ -29977,9 +30848,9 @@ async function startSidecar(deps) {
       return { formatted };
     } catch (error) {
       if (error instanceof FormatError) {
-        const plain = format === "html" ? stripHtml(text2) : text2;
+        const plain2 = format === "html" ? stripHtml(text2) : text2;
         return {
-          formatted: { text: plain, entities: [] },
+          formatted: { text: plain2, entities: [] },
           fallback: `the ${format} formatting is not valid (${error.message}): sent without formatting`
         };
       }
@@ -30028,7 +30899,7 @@ async function startSidecar(deps) {
       if ("ephemeral" in plan) {
         try {
           const ephemeralIds = await sendWith(plan.ephemeral);
-          store.recordSent({
+          recordSent({
             chatId,
             threadId,
             messageIds: ephemeralIds,
@@ -30046,7 +30917,7 @@ async function startSidecar(deps) {
     }
     if (outcome === void 0) {
       const messageIds = await sendWith(void 0);
-      store.recordSent({ chatId, threadId, messageIds, text: styled.formatted.text, by });
+      recordSent({ chatId, threadId, messageIds, text: styled.formatted.text, by });
       outcome = { messageIds, ...fallback !== void 0 && chatId < 0 && { fallback } };
     }
     if (formatFallback !== void 0) {
@@ -30282,7 +31153,7 @@ async function startSidecar(deps) {
       ephemeralTo = void 0;
       sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId });
     }
-    store.recordSent({
+    recordSent({
       chatId,
       threadId,
       messageIds: [sent],
@@ -30443,8 +31314,10 @@ async function startSidecar(deps) {
     const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
     const recorded = stale && decision.action === "forward" ? { action: "stale" } : decision;
     store.record(message, recorded);
+    telemetry.routed(recorded.action);
     if (stale && (decision.action === "forward" || decision.action === "command" || decision.action === "respond" || decision.action === "refuse")) {
       holdStale(message, decision);
+      telemetry.backlogHeld(1);
       return;
     }
     if (decision.action === "ignore" && message.chat.type !== "private") {
@@ -30604,7 +31477,7 @@ async function startSidecar(deps) {
           ephemeral_message_parameters: { callback_query_id: press.id }
         });
         if (typeof sent?.ephemeral_message_id === "number") {
-          store.recordSent({
+          recordSent({
             chatId: message.chat.id,
             threadId: threadOfPress,
             messageIds: [sent.ephemeral_message_id],
@@ -30659,6 +31532,7 @@ async function startSidecar(deps) {
       return;
     }
     const reason = end.kind;
+    telemetry.pollingStopped(reason);
     events.warn("polling.stopped", "polling stopped", {
       reason,
       ...end.kind === "error" && { error: end.message }
@@ -30708,7 +31582,7 @@ async function startSidecar(deps) {
       // A poll is the session asking in the chat: recorded, and an answer there.
       sendPoll: async (args) => {
         const sent = await telegram.sendPoll(args);
-        store.recordSent({
+        recordSent({
           chatId: args.chat_id,
           threadId: args.message_thread_id,
           messageIds: [sent.messageId],
@@ -30723,7 +31597,20 @@ async function startSidecar(deps) {
     store: store.polls,
     isAllowed,
     accessOf,
-    notify: (event) => server.notifyAttached(event),
+    notify: (event) => {
+      if (event.type === "admin-result") {
+        const span = adminSpans.get(event.actionId);
+        if (span !== void 0) {
+          adminSpans.delete(event.actionId);
+          span.setAttribute("admin.outcome", event.outcome);
+          if (event.outcome !== "done") {
+            span.fail(event.outcome);
+          }
+          span.end();
+        }
+      }
+      server.notifyAttached(event);
+    },
     log: log2
   });
   const startPolling = () => telegram.startPolling(
@@ -30801,6 +31688,7 @@ async function startSidecar(deps) {
   });
   const prune = () => {
     const removed = store.pruneBefore(Date.now() - bot.retentionMs);
+    telemetry.pruned(removed);
     if (removed > 0) {
       events.info("store.pruned", "deleted messages past the retention period", { count: removed });
     }
@@ -30908,7 +31796,30 @@ async function startSidecar(deps) {
       delete: (chatId, request) => deleteOwn(chatId, request)
     },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
-    admin: (chatId, action) => admin.request(chatId, action, sessionBy()),
+    admin: async (chatId, action) => {
+      const span = telemetry.tracer.start(`admin ${action.kind}`, {
+        attributes: { "admin.kind": action.kind, ...chatId !== void 0 && { chat_id: chatId } }
+      });
+      try {
+        const outcome = await telemetry.tracer.run(
+          span,
+          () => admin.request(chatId, action, sessionBy())
+        );
+        if (outcome.status === "pending" && outcome.actionId !== void 0 && span.recording) {
+          span.setAttribute("admin.confirmation", true);
+          adminSpans.set(outcome.actionId, span);
+        } else {
+          span.end();
+        }
+        return outcome;
+      } catch (error) {
+        span.fail(error.message);
+        span.end();
+        throw error;
+      }
+    },
+    telemetry,
+    metrics: () => telemetry.snapshot(),
     widgets: (chatId, action) => widgets.run(chatId, action, sessionBy()),
     reactions: {
       react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
@@ -30942,9 +31853,9 @@ async function startSidecar(deps) {
       })
     }),
     logs: (query) => {
-      const telemetry = bot.telemetry;
-      const file = logFilePath(telemetry.dir ?? defaultTelemetryDir(), bot.name);
-      return queryLogs(logFiles(file, telemetry.logFiles), query, { bot: bot.name });
+      const telemetry2 = bot.telemetry;
+      const file = logFilePath(telemetry2.dir ?? defaultTelemetryDir(), bot.name);
+      return queryLogs(logFiles(file, telemetry2.logFiles), query, { bot: bot.name });
     },
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
     history: readHistory,
@@ -30983,7 +31894,7 @@ async function startSidecar(deps) {
                 true,
                 (keyboard) => send(plan.ephemeral, keyboard)
               );
-              store.recordSent({
+              recordSent({
                 chatId: request.chatId,
                 threadId: request.threadId,
                 messageIds: ephemeralIds,
@@ -31010,7 +31921,7 @@ async function startSidecar(deps) {
           false,
           (keyboard) => send(void 0, keyboard)
         );
-        store.recordSent({
+        recordSent({
           chatId: request.chatId,
           threadId: request.threadId,
           messageIds,
@@ -31036,6 +31947,19 @@ async function startSidecar(deps) {
     ...deps.onShutdown !== void 0 && { onShutdown: deps.onShutdown },
     log: log2
   });
+  telemetry.observe({
+    pollingActive: () => telegram.polling,
+    lastPollOkAt: () => telegram.activity?.lastPollOkAt,
+    lastUpdateAt: () => telegram.activity?.lastUpdateAt,
+    ipcConnections: () => server.connectionCount,
+    ipcSessions: () => server.sessions,
+    ipcAttached: () => server.isAttached,
+    transcriptionQueue: () => transcriber.queued,
+    pollsOpen: () => polls.list(true).length,
+    adminPending: () => store.admin.pendingActions().length,
+    widgets: () => store.widgets.list().length,
+    typingActive: () => typing.activeChats
+  });
   await server.listen(deps.socketPath);
   updateMenus();
   await menus;
@@ -31050,6 +31974,11 @@ async function startSidecar(deps) {
     async stop() {
       clearInterval(pruneTimer);
       loopDelay.disable();
+      for (const span of adminSpans.values()) {
+        span.fail("the sidecar stopped");
+        span.end();
+      }
+      adminSpans.clear();
       for (const backlog of backlogs.values()) {
         clearTimeout(backlog.timer);
       }
@@ -32781,27 +33710,28 @@ async function main() {
   const telemetry = bot.telemetry;
   const sinks = [textSink((line) => process.stderr.write(line), prefix, "warn")];
   const dir = telemetry.dir ?? defaultTelemetryDir();
-  try {
-    const file = new RotatingFile({
-      file: logFilePath(dir, bot.name),
-      maxBytes: telemetry.logMaxBytes,
-      keep: telemetry.logFiles
-    });
-    const resource = resourceAttributes({
-      "service.name": "teleclaude-sidecar",
-      "service.version": pluginVersion(),
-      "service.instance.id": `${hostname()}:${process.pid}`,
-      "teleclaude.bot": bot.name,
-      "process.pid": process.pid
-    });
-    sinks.push(
-      otlpFileSink(file, resource, { name: "teleclaude.sidecar", version: pluginVersion() })
-    );
-  } catch (error) {
-    process.stderr.write(
-      `${(/* @__PURE__ */ new Date()).toISOString()} ${prefix} warn: no telemetry file in ${dir}: ${error.message}
+  const resource = resourceAttributes({
+    "service.name": "teleclaude-sidecar",
+    "service.version": pluginVersion(),
+    "service.instance.id": `${hostname()}:${process.pid}`,
+    "teleclaude.bot": bot.name,
+    "process.pid": process.pid
+  });
+  const scope = { name: "teleclaude.sidecar", version: pluginVersion() };
+  const otlpFile = (file) => {
+    try {
+      return new RotatingFile({ file, maxBytes: telemetry.logMaxBytes, keep: telemetry.logFiles });
+    } catch (error) {
+      process.stderr.write(
+        `${(/* @__PURE__ */ new Date()).toISOString()} ${prefix} warn: no telemetry file ${file}: ${error.message}
 `
-    );
+      );
+      return void 0;
+    }
+  };
+  const logFile = otlpFile(logFilePath(dir, bot.name));
+  if (logFile !== void 0) {
+    sinks.push(otlpFileSink(logFile, resource, scope));
   }
   logger = new Logger({
     level: parseLevel(process.env.TELECLAUDE_LOG_LEVEL) ?? telemetry.logLevel,
@@ -32811,6 +33741,37 @@ async function main() {
   }).child("sidecar");
   log = logger.line;
   logger.info("sidecar.start", "sidecar starting", { version: pluginVersion() });
+  const tracesFile = telemetry.traces ? otlpFile(tracesFilePath(dir, bot.name)) : void 0;
+  const redactor = logger;
+  const metrics = new SidecarTelemetry({
+    tracer: new Tracer({
+      enabled: tracesFile !== void 0,
+      redact: (text2) => redactor.redact(text2),
+      ...tracesFile !== void 0 && {
+        sink: (span) => tracesFile.append(encodeSpanLine(span, resource, scope))
+      }
+    })
+  });
+  metrics.observe({
+    storeBytes: () => {
+      try {
+        return statSync3(storePath(bot.name)).size;
+      } catch {
+        return void 0;
+      }
+    }
+  });
+  if (telemetry.metrics) {
+    const metricsFile = otlpFile(metricsFilePath(dir, bot.name));
+    if (metricsFile !== void 0) {
+      metrics.startWriting(
+        (line) => metricsFile.append(line),
+        resource,
+        scope,
+        telemetry.metricsIntervalMs
+      );
+    }
+  }
   await ensureRuntimeDir();
   const paths = botPaths(bot.name);
   const lock = await acquireLock(paths.lock, { isServing: () => socketIsServing(paths.socket) });
@@ -32828,7 +33789,8 @@ async function main() {
     });
     const sidecar = await startSidecar({
       bot,
-      telegram: new Telegram(bot.token, logger.child("telegram").line),
+      telegram: new Telegram(bot.token, logger.child("telegram").line, metrics),
+      telemetry: metrics,
       store,
       socketPath: paths.socket,
       idleTimeoutMs: idleTimeoutS * 1e3,
@@ -32848,6 +33810,7 @@ async function main() {
     process.once("SIGINT", () => shutdown());
     await stopped;
     await sidecar.stop();
+    metrics.close();
     store.close();
     await rm4(paths.socket, { force: true });
     return 0;

@@ -1,6 +1,7 @@
 # Observability
 
-The sidecar writes its logs as **OpenTelemetry** data in local files. teleclaude never sends
+The sidecar writes its logs, metrics and (when turned on) traces as **OpenTelemetry** data in
+local files. teleclaude never sends
 telemetry anywhere: collecting it and shipping it to a log or metrics store is up to you, for
 example with an OpenTelemetry Collector.
 
@@ -9,11 +10,13 @@ example with an OpenTelemetry Collector.
 | What                          | Where                                                                                                                               |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Logs (OTLP/JSON)              | `~/.local/state/teleclaude/otel/<bot>.logs.jsonl` (or `$XDG_STATE_HOME/teleclaude/otel/`); macOS: `~/Library/Logs/teleclaude/otel/` |
+| Metrics (OTLP/JSON)           | `<bot>.metrics.jsonl` in the same folder, a snapshot every `metrics-interval`                                                       |
+| Traces (OTLP/JSON)            | `<bot>.traces.jsonl` in the same folder, only with `traces: true`                                                                   |
 | Rotated copies                | the same name with `.1`, `.2`, … (`.1` is the newest)                                                                               |
 | Crashes and warnings, as text | the runtime log, `$XDG_RUNTIME_DIR/teleclaude/<bot>.log` (as before)                                                                |
 
-The folder is private (0700) and the files are 0600. Logs rotate by size (default 5 MiB, keeping
-3 old files), so they never grow without bound.
+The folder is private (0700) and the files are 0600. All three rotate by size with the same
+settings (default 5 MiB, keeping 3 old files), so they never grow without bound.
 
 Each line is one OTLP/JSON `ExportLogsServiceRequest` with a single log record, following the
 OTLP specification's JSON mapping: lowerCamelCase keys, timestamps (`timeUnixNano`) as decimal
@@ -30,17 +33,108 @@ receiver. A minimal config:
 
 ```yaml
 receivers:
-  otlpjsonfile:
+  otlpjsonfile/logs:
     include: ["/home/you/.local/state/teleclaude/otel/*.logs.jsonl"]
     start_at: end
+  otlpjsonfile/metrics:
+    include: ["/home/you/.local/state/teleclaude/otel/*.metrics.jsonl"]
+    start_at: end
+  otlpjsonfile/traces:
+    include: ["/home/you/.local/state/teleclaude/otel/*.traces.jsonl"]
+    start_at: end
 exporters:
-  debug: {} # replace with your log store's exporter
+  debug: {} # replace with your stores' exporters (e.g. otlphttp, prometheusremotewrite)
 service:
   pipelines:
     logs:
-      receivers: [otlpjsonfile]
+      receivers: [otlpjsonfile/logs]
+      exporters: [debug]
+    metrics:
+      receivers: [otlpjsonfile/metrics]
+      exporters: [debug]
+    traces:
+      receivers: [otlpjsonfile/traces]
       exporters: [debug]
 ```
+
+Each file needs its own receiver: a receiver yields one signal per pipeline, and a metrics line
+read into a logs pipeline is dropped.
+
+## Metrics
+
+Every `metrics-interval` (default 30 s) the sidecar appends one line to `<bot>.metrics.jsonl`:
+an OTLP/JSON `ExportMetricsServiceRequest` holding every metric, with the same resource as the
+logs. Sums and histograms are **cumulative** since the sidecar started (`startTimeUnixNano`), so
+a missed or rotated-away line loses nothing but resolution; a restart starts them from zero.
+A last snapshot is written when the sidecar stops.
+
+Attributes are kept few and bounded: method names, update and event types, outcomes and
+reasons, never chat or user ids, names or content. Outcomes of Bot API calls are `ok`,
+`bad_request` (400), `forbidden` (401, 403), `not_found` (404), `conflict` (409),
+`rate_limited` (429), `server` (5xx), `error` (anything else) and `network` (no answer).
+
+| Metric                                 | Type      | Unit | Attributes         | What                                                           |
+| -------------------------------------- | --------- | ---- | ------------------ | -------------------------------------------------------------- |
+| `teleclaude.telegram.requests`         | counter   |      | `method`,`outcome` | Bot API calls                                                  |
+| `teleclaude.telegram.request.duration` | histogram | s    | `method`           | Bot API call time (not `getUpdates`, which long-polls)         |
+| `teleclaude.telegram.rate_limited`     | counter   |      | `method`           | Calls refused with 429                                         |
+| `teleclaude.telegram.retry_after`      | counter   | s    |                    | Total `retry_after` Telegram asked for                         |
+| `teleclaude.polling.stops`             | counter   |      | `reason`           | Times polling stopped (`conflict`, `unauthorized`, `error`)    |
+| `teleclaude.updates`                   | counter   |      | `type`             | Updates received (`message`, `callback_query`, ...)            |
+| `teleclaude.update.lag`                | histogram | s    |                    | From a message being sent to the sidecar receiving it          |
+| `teleclaude.messages.routed`           | counter   |      | `action`           | What routing did (`forward`, `ignore`, `refuse`, `stale`, ...) |
+| `teleclaude.backlog.held`              | counter   |      |                    | Late messages kept but not delivered                           |
+| `teleclaude.messages.sent`             | counter   |      | `by`               | Messages the bot sent (`session` or `sidecar`)                 |
+| `teleclaude.session.events`            | counter   |      | `type`             | Events pushed to sessions                                      |
+| `teleclaude.session.events.unattached` | counter   |      | `type`             | Events for the attached session while none was                 |
+| `teleclaude.ipc.requests`              | counter   |      | `type`,`outcome`   | IPC requests (`outcome` is `ok` or the error code)             |
+| `teleclaude.ipc.request.duration`      | histogram | s    | `type`             | IPC request time                                               |
+| `teleclaude.transcriptions`            | counter   |      | `outcome`          | Transcriptions run (`ok`, `failed`)                            |
+| `teleclaude.transcription.duration`    | histogram | s    |                    | Transcription time                                             |
+| `teleclaude.store.pruned`              | counter   |      |                    | Messages deleted past the retention period                     |
+| `teleclaude.build.info`                | gauge     |      |                    | Always 1; the resource carries the version                     |
+| `teleclaude.start_time`                | gauge     | s    |                    | When the sidecar started (Unix time)                           |
+| `teleclaude.polling.active`            | gauge     |      |                    | 1 while polling Telegram                                       |
+| `teleclaude.polling.last_ok`           | gauge     | s    |                    | When `getUpdates` last succeeded (Unix time)                   |
+| `teleclaude.update.last`               | gauge     | s    |                    | When the last update arrived (Unix time)                       |
+| `teleclaude.ipc.connections`           | gauge     |      |                    | Open IPC connections                                           |
+| `teleclaude.ipc.sessions`              | gauge     |      |                    | Registered sessions                                            |
+| `teleclaude.ipc.attached`              | gauge     |      |                    | 1 while a session is attached                                  |
+| `teleclaude.transcription.queue`       | gauge     |      |                    | Voice notes waiting to be transcribed                          |
+| `teleclaude.polls.open`                | gauge     |      |                    | Open polls                                                     |
+| `teleclaude.admin.pending`             | gauge     |      |                    | Admin actions waiting for the owner's confirmation             |
+| `teleclaude.widgets`                   | gauge     |      |                    | Widgets in flight                                              |
+| `teleclaude.typing.active`             | gauge     |      |                    | Chats showing the bot typing                                   |
+| `teleclaude.store.size`                | gauge     | By   |                    | The store's database file                                      |
+| `teleclaude.process.memory.rss`        | gauge     | By   |                    | Resident memory                                                |
+| `teleclaude.event_loop.delay`          | gauge     | s    |                    | Event-loop delay, p99 since the previous snapshot              |
+
+A metric with nothing recorded yet is left out of the snapshot.
+
+### A quick look without a Collector
+
+`node dist/ctl.mjs metrics [--bot=<name>]` prints the current values as one JSON line, and
+`--format=prometheus` prints them in the Prometheus text format for reading (dots become
+underscores, counters end in `_total`). It is read-only and needs no session; the sidecar does
+not listen on any port.
+
+## Traces
+
+Traces are **off** by default; `traces: true` turns them on. Off, no span is created and no
+file is opened, so they cost nothing. On, each span is one line of `<bot>.traces.jsonl`, an
+OTLP/JSON `ExportTraceServiceRequest`, written when the span ends.
+
+| Span                | Kind     | Parent                                                      |
+| ------------------- | -------- | ----------------------------------------------------------- |
+| `telegram update`   | consumer | starts a trace for each update received                     |
+| `ipc <type>`        | server   | starts a trace for each request from a session or `ctl`     |
+| `telegram <method>` | client   | the update or request that made the call (not `getUpdates`) |
+| `transcribe`        | internal | the request or update that asked for it                     |
+| `admin <kind>`      | internal | the request; it ends when the owner confirms or cancels     |
+
+A failed span has status error and a short message (an error code or a redacted error).
+Spans follow the same rule as the logs: ids, method names, types and codes, never message
+content, and token-shaped text is redacted.
 
 ## What is logged
 
@@ -62,7 +156,10 @@ telemetry: # top level; a bot can override any key under its own telemetry:
   log-level: info # debug, info, warn, error (or TELECLAUDE_LOG_LEVEL)
   include-names: false # log people's display names
   log-max-size: 5MiB # rotate past this size
-  log-files: 3 # rotated files kept besides the current one
+  log-files: 3 # rotated files kept besides the current one (logs, metrics and traces)
+  metrics: true # false: no metrics file (ctl metrics still answers)
+  metrics-interval: 30s # how often a snapshot is written: 5s to 60min
+  traces: false # true: write spans to <bot>.traces.jsonl
 ```
 
 ## Reading the logs from a session
