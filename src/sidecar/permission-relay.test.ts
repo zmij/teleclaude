@@ -111,7 +111,7 @@ describe("PermissionRelay", () => {
     expect(telegram.sent).toEqual([]);
   });
 
-  it("asks the owner, audibly, with Allow and Deny buttons and the input as preformatted data", async () => {
+  it("asks the owner, audibly, with Allow and Deny buttons and the input collapsed, as data", async () => {
     make();
     const outcome = await ask("rm -rf <b>build</b>");
     expect(outcome).toEqual({ kind: "asked", requestId: 1, timeoutMs: 60_000 });
@@ -120,10 +120,10 @@ describe("PermissionRelay", () => {
     expect(question?.chatId).toBe(OWNER);
     expect(question?.options.silent).toBeUndefined();
     expect(question?.text).toContain("🔐 teleclaude (1234abcd): Bash");
-    // The input is data: in a pre block as given, never parsed as markup.
-    expect(under(question?.text ?? "", question?.options.entities ?? [], "pre")).toBe(
-      "rm -rf <b>build</b>",
-    );
+    // The input is data: in a collapsed quote as given, never parsed as markup.
+    expect(
+      under(question?.text ?? "", question?.options.entities ?? [], "expandable_blockquote"),
+    ).toBe("rm -rf <b>build</b>");
     const { allow, deny } = telegram.buttons();
     expect(allow).toMatch(/^p:1:[A-Za-z0-9_-]{8}:y$/);
     expect(deny).toMatch(/^p:1:[A-Za-z0-9_-]{8}:n$/);
@@ -144,7 +144,8 @@ describe("PermissionRelay", () => {
     });
     const [question] = telegram.sent;
     expect(question?.text).toContain("proj (1) (subagent Explore): Write");
-    const shown = under(question?.text ?? "", question?.options.entities ?? [], "pre") ?? "";
+    const shown =
+      under(question?.text ?? "", question?.options.entities ?? [], "expandable_blockquote") ?? "";
     expect(shown).toHaveLength(PREVIEW_SHOWN);
     expect(shown.endsWith("…")).toBe(true);
   });
@@ -170,7 +171,9 @@ describe("PermissionRelay", () => {
       "✅ Allowed from Telegram",
       "teleclaude (1234abcd): Bash",
     ]);
-    expect(under(text, edit?.params.entities as TgEntity[], "pre")).toBe("git push origin main");
+    expect(under(text, edit?.params.entities as TgEntity[], "expandable_blockquote")).toBe(
+      "git push origin main",
+    );
     expect(metrics.resolved).toEqual([{ outcome: "allowed", seconds: expect.any(Number) }]);
     expect(records.find((r) => r.event === "permission.resolved")?.attributes).toMatchObject({
       request_id: 1,
