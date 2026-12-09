@@ -97,6 +97,7 @@ async function main(): Promise<number> {
     "service.version": pluginVersion(),
     "service.instance.id": `${hostname()}:${process.pid}`,
     "teleclaude.bot": bot.name,
+    "telegram.environment": bot.environment,
     "process.pid": process.pid,
   });
   const scope = { name: "teleclaude.sidecar", version: pluginVersion() };
@@ -111,7 +112,7 @@ async function main(): Promise<number> {
       return undefined;
     }
   };
-  const logFile = otlpFile(logFilePath(dir, bot.name));
+  const logFile = otlpFile(logFilePath(dir, bot.fileKey));
   if (logFile !== undefined) {
     sinks.push(otlpFileSink(logFile, resource, scope));
   }
@@ -125,7 +126,7 @@ async function main(): Promise<number> {
   logger.info("sidecar.start", "sidecar starting", { version: pluginVersion() });
 
   // Metrics snapshots and (when enabled) spans, each to its own OTLP file.
-  const tracesFile = telemetry.traces ? otlpFile(tracesFilePath(dir, bot.name)) : undefined;
+  const tracesFile = telemetry.traces ? otlpFile(tracesFilePath(dir, bot.fileKey)) : undefined;
   const redactor = logger;
   const metrics = new SidecarTelemetry({
     tracer: new Tracer({
@@ -139,14 +140,14 @@ async function main(): Promise<number> {
   metrics.observe({
     storeBytes: () => {
       try {
-        return statSync(storePath(bot.name)).size;
+        return statSync(storePath(bot.fileKey)).size;
       } catch {
         return undefined;
       }
     },
   });
   if (telemetry.metrics) {
-    const metricsFile = otlpFile(metricsFilePath(dir, bot.name));
+    const metricsFile = otlpFile(metricsFilePath(dir, bot.fileKey));
     if (metricsFile !== undefined) {
       metrics.startWriting(
         (line) => metricsFile.append(line),
@@ -158,7 +159,7 @@ async function main(): Promise<number> {
   }
 
   await ensureRuntimeDir();
-  const paths = botPaths(bot.name);
+  const paths = botPaths(bot.fileKey);
   const lock = await acquireLock(paths.lock, { isServing: () => socketIsServing(paths.socket) });
   if (lock === undefined) {
     logger.info("sidecar.duplicate", "another sidecar serves this bot; exiting");
@@ -168,7 +169,7 @@ async function main(): Promise<number> {
   try {
     // We hold the lock, so whatever socket file is there is stale.
     await rm(paths.socket, { force: true });
-    const store = MessageStore.open(storePath(bot.name));
+    const store = MessageStore.open(storePath(bot.fileKey));
     let shutdown: () => void = () => {};
     const stopped = new Promise<void>((resolve) => {
       shutdown = resolve;
@@ -176,7 +177,10 @@ async function main(): Promise<number> {
 
     const sidecar = await startSidecar({
       bot,
-      telegram: new Telegram(bot.token, logger.child("telegram").line, metrics),
+      telegram: new Telegram(bot.token, logger.child("telegram").line, {
+        environment: bot.environment,
+        telemetry: metrics,
+      }),
       telemetry: metrics,
       store,
       socketPath: paths.socket,

@@ -50,7 +50,7 @@ default-bot: alpha
 
   it("lists bot names and the default, and nothing secret", async () => {
     const listing = await listBots(undefined);
-    expect(listing).toEqual({ bots: ["alpha", "beta"], default: "alpha" });
+    expect(listing).toEqual({ bots: ["alpha", "beta"], default: "alpha", test: [], setup: [] });
     expect(JSON.stringify(listing)).not.toContain(TOKEN(1));
   });
 
@@ -125,6 +125,11 @@ default-bot: alpha
     api-key: "${TOKEN(2)}"
     owner-id: 1
 `);
-    expect(await listBots(undefined)).toEqual({ bots: ["alpha", "beta"], default: null });
+    expect(await listBots(undefined)).toEqual({
+      bots: ["alpha", "beta"],
+      default: null,
+      test: [],
+      setup: [],
+    });
   });
 });

@@ -47,8 +47,11 @@ Requirements: Claude Code with mods (plugin hooks modules) enabled, Node.js 24 o
    telegram:
      my_bot:
        api-key: "123456789:AA..." # the token BotFather gave you
-       owner-id: 123456789 # your numeric Telegram user ID (ask @userinfobot)
+       owner-id: 123456789 # your numeric Telegram user ID (leave it out at first: see below)
    ```
+
+   Don't know your id? Leave `owner-id` out: the bot starts in **setup mode** and answers anyone
+   who writes to it with their own id and nothing else. Put yours in, then restart the sidecar.
 
 3. **Connect:** start Claude Code in your project and run `/teleclaude connect`. Write to your bot.
    In a remote-controlled session where the app does not list `/teleclaude`, ask the session to
@@ -109,6 +112,7 @@ Your own Telegram commands come from `commands` in the config and from the proje
   answers; a status dashboard example.
 - [Transcribing voice notes](docs/transcription.md) (opt-in).
 - [Running Claude Code as a service](docs/running-as-a-service.md).
+- [Telegram's test server](docs/test-server.md): test accounts and bots, `telegram-test`, setup mode.
 - [Observability](docs/observability.md): the sidecar's OpenTelemetry log files, what they may
   contain, collecting them, and the `logs` tool for sessions.
 - [Troubleshooting](docs/troubleshooting.md).
@@ -123,7 +127,7 @@ otherwise. Unknown keys are refused, so typos do not go unnoticed.
 telegram: # one entry per bot; the name: letters, digits, _ and -
   my_bot:
     api-key: "123456789:AA..." # required: the bot token
-    owner-id: 123456789 # required: your numeric Telegram user ID
+    owner-id: 123456789 # your numeric Telegram user ID; left out: setup mode (tells people their id)
     retention: 2w # optional: overrides the top-level retention for this bot
     stale-after: 30m # optional: overrides the top-level stale-after for this bot
     confirm: never # optional: overrides the top-level confirm for this bot
@@ -140,8 +144,12 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       instructions: ~/.config/teleclaude/agents/my_bot.md # what the helpers may handle
     # transcribe: false # optional: no transcription for this bot, or a section of its own
 
+telegram-test: # optional: bots on Telegram's test server, named test:<name>; see docs/test-server.md
+  my_bot: { api-key: "…", owner-id: 987654 } # may share a name with a production bot
+
 projects: # optional: which bot a project uses (a folder covers everything below it)
   ~/src/side-project: my_bot
+  ~/src/experiments: test:my_bot
 
 default-bot: my_bot # optional: the bot for projects not listed (not needed with one bot)
 
@@ -175,6 +183,11 @@ telemetry: # optional: the sidecar's OpenTelemetry files (never sent anywhere), 
 
 - **Which bot a session uses:** the `TELECLAUDE_BOT` environment variable, then the most specific
   entry under `projects`, then `default-bot`, then the only bot when just one is configured.
+- **Bot names:** a production bot is named as in its section (`my_bot`); a test-server bot is
+  `test:my_bot` everywhere (commands, tools, `projects`, `default-bot`, `TELECLAUDE_BOT`). A plain
+  name always means production.
+- **Setup mode:** a bot without `owner-id` only answers private messages with the sender's own id;
+  sessions can't attach until you set `owner-id` and restart its sidecar.
 - `/start` is always in the bot's menu; without a `response` it goes to the session. teleclaude's
   own commands (`help`, `status`, `allow`, `revoke`, `users`, `info`) cannot be redefined.
 - `photo:` adds a picture to a command's answer (jpg, png or webp, up to 10 MB; an absolute path or
