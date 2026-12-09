@@ -8769,6 +8769,7 @@ var SidecarConnection = class _SidecarConnection {
     if (message.ok) {
       pending.resolve({
         ...message.status !== void 0 && { status: message.status },
+        ...message.health !== void 0 && { health: message.health },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },
@@ -9462,6 +9463,15 @@ function lastLines(text2) {
   return text2.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
 }
 
+// src/sidecar/health.ts
+var LONG_POLL_SECONDS = 30;
+var HEARTBEAT_STALE_MS = (2 * LONG_POLL_SECONDS + 15) * 1e3;
+var ERROR_WINDOW_MS = 5 * 60 * 1e3;
+var RANK = { ok: 0, degraded: 1, down: 2 };
+function healthExitCode(status) {
+  return RANK[status];
+}
+
 // src/ctl/main.ts
 var { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -9583,6 +9593,7 @@ async function request(verb, sessionId) {
       };
     case "detach":
     case "status":
+    case "health":
       return { type: verb, sessionId };
     case "resume":
       return { type: "resume-polling", sessionId };
@@ -9845,7 +9856,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`
+        `unknown command "${verb}"; use attach, detach, status, health, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`
       );
   }
 }
@@ -9914,7 +9925,7 @@ async function main() {
     print({ ok: true, ...await delegateSettings(values.project, values.bot, projectFile) });
     return 0;
   }
-  const sessionId = values.session;
+  const sessionId = values.session || (verb === "health" ? "ctl" : void 0);
   if (!sessionId) {
     throw new Error("--session is required");
   }
@@ -9927,6 +9938,18 @@ async function main() {
     if (verb === "status") {
       print({ ok: true, bot: target.bot.name, running: false });
       return 0;
+    }
+    if (verb === "health") {
+      print({
+        ok: true,
+        bot: target.bot.name,
+        running: false,
+        health: {
+          status: "down",
+          checks: [{ name: "sidecar", status: "down", detail: "no sidecar is running" }]
+        }
+      });
+      return healthExitCode("down");
     }
     print({
       ok: false,
@@ -9944,7 +9967,7 @@ async function main() {
       ...reply,
       ...body.type === "commands" && { commands: Object.keys(body.commands) }
     });
-    return 0;
+    return reply.health === void 0 ? 0 : healthExitCode(reply.health.status);
   } catch (error) {
     if (error instanceof SidecarError) {
       print({ ok: false, error: error.code, message: error.message });

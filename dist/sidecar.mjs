@@ -112,17 +112,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path8) {
-      const ctrl = callVisitor(key, node, visitor, path8);
+    function visit_(key, node, visitor, path9) {
+      const ctrl = callVisitor(key, node, visitor, path9);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path8, ctrl);
-        return visit_(key, ctrl, visitor, path8);
+        replaceNode(key, path9, ctrl);
+        return visit_(key, ctrl, visitor, path9);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path8 = Object.freeze(path8.concat(node));
+          path9 = Object.freeze(path9.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path8);
+            const ci = visit_(i, node.items[i], visitor, path9);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -133,13 +133,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path8 = Object.freeze(path8.concat(node));
-          const ck = visit_("key", node.key, visitor, path8);
+          path9 = Object.freeze(path9.concat(node));
+          const ck = visit_("key", node.key, visitor, path9);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path8);
+          const cv = visit_("value", node.value, visitor, path9);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -160,17 +160,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path8) {
-      const ctrl = await callVisitor(key, node, visitor, path8);
+    async function visitAsync_(key, node, visitor, path9) {
+      const ctrl = await callVisitor(key, node, visitor, path9);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path8, ctrl);
-        return visitAsync_(key, ctrl, visitor, path8);
+        replaceNode(key, path9, ctrl);
+        return visitAsync_(key, ctrl, visitor, path9);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path8 = Object.freeze(path8.concat(node));
+          path9 = Object.freeze(path9.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path8);
+            const ci = await visitAsync_(i, node.items[i], visitor, path9);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -181,13 +181,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path8 = Object.freeze(path8.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path8);
+          path9 = Object.freeze(path9.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path9);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path8);
+          const cv = await visitAsync_("value", node.value, visitor, path9);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -214,23 +214,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node, visitor, path8) {
+    function callVisitor(key, node, visitor, path9) {
       if (typeof visitor === "function")
-        return visitor(key, node, path8);
+        return visitor(key, node, path9);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path8);
+        return visitor.Map?.(key, node, path9);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path8);
+        return visitor.Seq?.(key, node, path9);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path8);
+        return visitor.Pair?.(key, node, path9);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path8);
+        return visitor.Scalar?.(key, node, path9);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path8);
+        return visitor.Alias?.(key, node, path9);
       return void 0;
     }
-    function replaceNode(key, path8, node) {
-      const parent = path8[path8.length - 1];
+    function replaceNode(key, path9, node) {
+      const parent = path9[path9.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -842,10 +842,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path8, value) {
+    function collectionFromPath(schema, path9, value) {
       let v = value;
-      for (let i = path8.length - 1; i >= 0; --i) {
-        const k = path8[i];
+      for (let i = path9.length - 1; i >= 0; --i) {
+        const k = path9[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -864,7 +864,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path8) => path8 == null || typeof path8 === "object" && !!path8[Symbol.iterator]().next().done;
+    var isEmptyPath = (path9) => path9 == null || typeof path9 === "object" && !!path9[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -894,11 +894,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path8, value) {
-        if (isEmptyPath(path8))
+      addIn(path9, value) {
+        if (isEmptyPath(path9))
           this.add(value);
         else {
-          const [key, ...rest] = path8;
+          const [key, ...rest] = path9;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -912,8 +912,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path8) {
-        const [key, ...rest] = path8;
+      deleteIn(path9) {
+        const [key, ...rest] = path9;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -927,8 +927,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path8, keepScalar) {
-        const [key, ...rest] = path8;
+      getIn(path9, keepScalar) {
+        const [key, ...rest] = path9;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -946,8 +946,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path8) {
-        const [key, ...rest] = path8;
+      hasIn(path9) {
+        const [key, ...rest] = path9;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -957,8 +957,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path8, value) {
-        const [key, ...rest] = path8;
+      setIn(path9, value) {
+        const [key, ...rest] = path9;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3473,9 +3473,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path8, value) {
+      addIn(path9, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path8, value);
+          this.contents.addIn(path9, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3550,14 +3550,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path8) {
-        if (Collection.isEmptyPath(path8)) {
+      deleteIn(path9) {
+        if (Collection.isEmptyPath(path9)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path8) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path9) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3572,10 +3572,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path8, keepScalar) {
-        if (Collection.isEmptyPath(path8))
+      getIn(path9, keepScalar) {
+        if (Collection.isEmptyPath(path9))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path8, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path9, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3586,10 +3586,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path8) {
-        if (Collection.isEmptyPath(path8))
+      hasIn(path9) {
+        if (Collection.isEmptyPath(path9))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path8) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path9) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3606,13 +3606,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path8, value) {
-        if (Collection.isEmptyPath(path8)) {
+      setIn(path9, value) {
+        if (Collection.isEmptyPath(path9)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path8), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path9), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path8, value);
+          this.contents.setIn(path9, value);
         }
       }
       /**
@@ -5573,9 +5573,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path8) => {
+    visit.itemAtPath = (cst, path9) => {
       let item = cst;
-      for (const [field2, index] of path8) {
+      for (const [field2, index] of path9) {
         const tok = item?.[field2];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5584,23 +5584,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path8) => {
-      const parent = visit.itemAtPath(cst, path8.slice(0, -1));
-      const field2 = path8[path8.length - 1][0];
+    visit.parentCollection = (cst, path9) => {
+      const parent = visit.itemAtPath(cst, path9.slice(0, -1));
+      const field2 = path9[path9.length - 1][0];
       const coll = parent?.[field2];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path8, item, visitor) {
-      let ctrl = visitor(item, path8);
+    function _visit(path9, item, visitor) {
+      let ctrl = visitor(item, path9);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field2 of ["key", "value"]) {
         const token = item[field2];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path8.concat([[field2, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path9.concat([[field2, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5611,10 +5611,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field2 === "key")
-            ctrl = ctrl(item, path8);
+            ctrl = ctrl(item, path9);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path8) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path9) : ctrl;
     }
     exports.visit = visit;
   }
@@ -13496,14 +13496,14 @@ var require_url_state_machine = __commonJS({
       return url.replace(/\u0009|\u000A|\u000D/g, "");
     }
     function shortenPath(url) {
-      const path8 = url.path;
-      if (path8.length === 0) {
+      const path9 = url.path;
+      if (path9.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path8.length === 1 && isNormalizedWindowsDriveLetter(path8[0])) {
+      if (url.scheme === "file" && path9.length === 1 && isNormalizedWindowsDriveLetter(path9[0])) {
         return;
       }
-      path8.pop();
+      path9.pop();
     }
     function includesCredentials(url) {
       return url.username !== "" || url.password !== "";
@@ -22458,8 +22458,8 @@ function parseWidgetAction(value) {
   const record = value;
   switch (record.kind) {
     case "create": {
-      const path8 = record.layoutPath;
-      if (typeof path8 !== "string" || !path8.startsWith("/") || path8.length > 4096) {
+      const path9 = record.layoutPath;
+      if (typeof path9 !== "string" || !path9.startsWith("/") || path9.length > 4096) {
         throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
       }
       const width = positiveInt(record, "width");
@@ -22482,7 +22482,7 @@ function parseWidgetAction(value) {
       const threadId = positiveInt(record, "threadId");
       return {
         kind: "create",
-        layoutPath: path8,
+        layoutPath: path9,
         ...threadId !== void 0 && { threadId },
         ...width !== void 0 && { width },
         ...height !== void 0 && { height },
@@ -23029,7 +23029,8 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
 
 // src/sidecar/app.ts
 import { stat as stat8 } from "node:fs/promises";
-import path6 from "node:path";
+import path7 from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 
 // src/shared/format.ts
 var TEXT_FORMATS = ["plain", "markdown", "html"];
@@ -23909,11 +23910,11 @@ function parseAdminAction(value) {
     case "set-description":
       return { kind: "set-description", description: text2("description", 0, 255) };
     case "set-photo": {
-      const path8 = text2("path", 1, 4096);
-      if (!path8.startsWith("/")) {
+      const path9 = text2("path", 1, 4096);
+      if (!path9.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
-      return { kind: "set-photo", path: path8 };
+      return { kind: "set-photo", path: path9 };
     }
     case "set-permissions":
       return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
@@ -24347,6 +24348,7 @@ function parseRequest(value) {
     }
     case "detach":
     case "status":
+    case "health":
     case "resume-polling":
     case "shutdown":
       return { id, type, sessionId };
@@ -24814,6 +24816,44 @@ function field(record, name, maxLength) {
   return value;
 }
 
+// src/shared/version.ts
+import { existsSync, readFileSync } from "node:fs";
+import path3 from "node:path";
+import { fileURLToPath } from "node:url";
+function readBuild(fromFile2 = fileURLToPath(import.meta.url)) {
+  let dir = path3.dirname(fromFile2);
+  for (let level = 0; level < 5; level++) {
+    const manifest = path3.join(dir, ".claude-plugin", "plugin.json");
+    if (existsSync(manifest)) {
+      return buildIn(dir, manifest);
+    }
+    dir = path3.dirname(dir);
+  }
+  return { version: "unknown" };
+}
+function buildIn(root, manifest) {
+  let version = "unknown";
+  try {
+    const parsed = JSON.parse(readFileSync(manifest, "utf8"));
+    if (typeof parsed.version === "string") {
+      version = parsed.version;
+    }
+  } catch {
+  }
+  try {
+    const release = readFileSync(path3.join(root, "RELEASE"), "utf8");
+    const match = /built from ([0-9a-f]{7,})/.exec(release);
+    if (match !== null) {
+      return { version, source: match[1].slice(0, 12) };
+    }
+  } catch {
+  }
+  return { version };
+}
+function buildLabel(build) {
+  return build.source === void 0 ? build.version : `${build.version} (${build.source})`;
+}
+
 // src/sidecar/admin.ts
 import { stat as stat2 } from "node:fs/promises";
 
@@ -24986,8 +25026,8 @@ var EXTENSION_KINDS = {
   ogg: "voice",
   oga: "voice"
 };
-function kindForPath(path8) {
-  const extension = /\.([a-z0-9]+)$/i.exec(path8)?.[1]?.toLowerCase() ?? "";
+function kindForPath(path9) {
+  const extension = /\.([a-z0-9]+)$/i.exec(path9)?.[1]?.toLowerCase() ?? "";
   return EXTENSION_KINDS[extension] ?? "document";
 }
 function albumProblem(kinds) {
@@ -25627,6 +25667,111 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
   }
 };
 
+// src/sidecar/health.ts
+var LONG_POLL_SECONDS = 30;
+var HEARTBEAT_STALE_MS = (2 * LONG_POLL_SECONDS + 15) * 1e3;
+var ERROR_WINDOW_MS = 5 * 60 * 1e3;
+var ERROR_THRESHOLD = 5;
+var EVENT_LOOP_DELAY_LIMIT_MS = 1e3;
+var ApiActivity = class {
+  #now;
+  #lastPollOkAt;
+  #lastUpdateAt;
+  #lastError;
+  #errorTimes = [];
+  constructor(now = Date.now) {
+    this.#now = now;
+  }
+  pollOk() {
+    this.#lastPollOkAt = this.#now();
+  }
+  update() {
+    this.#lastUpdateAt = this.#now();
+  }
+  error(where, message) {
+    const at = this.#now();
+    this.#lastError = { at, where, message: message.slice(0, 300) };
+    this.#errorTimes.push(at);
+    this.#prune(at);
+  }
+  snapshot() {
+    const now = this.#now();
+    this.#prune(now);
+    return {
+      ...this.#lastPollOkAt !== void 0 && { lastPollOkAt: this.#lastPollOkAt },
+      ...this.#lastUpdateAt !== void 0 && { lastUpdateAt: this.#lastUpdateAt },
+      ...this.#lastError !== void 0 && { lastError: this.#lastError },
+      recentErrors: this.#errorTimes.length
+    };
+  }
+  #prune(now) {
+    const from = now - ERROR_WINDOW_MS;
+    while (this.#errorTimes.length > 0 && this.#errorTimes[0] < from) {
+      this.#errorTimes.shift();
+    }
+  }
+};
+var RANK = { ok: 0, degraded: 1, down: 2 };
+function evaluateHealth(input) {
+  const checks = [];
+  const add = (name, status2, detail) => checks.push({ name, status: status2, detail });
+  add(
+    "polling",
+    input.polling ? "ok" : "down",
+    input.polling ? "receiving Telegram updates" : "not polling Telegram"
+  );
+  if (input.polling) {
+    const since = input.activity.lastPollOkAt ?? input.startedAt;
+    const age = input.now - since;
+    add(
+      "heartbeat",
+      age > HEARTBEAT_STALE_MS ? "degraded" : "ok",
+      input.activity.lastPollOkAt === void 0 ? `no successful poll yet (${ago(age)} since start)` : `last successful poll ${ago(age)} ago`
+    );
+  }
+  const errors = input.activity.recentErrors;
+  const last = input.activity.lastError;
+  add(
+    "telegram-errors",
+    errors >= ERROR_THRESHOLD ? "degraded" : "ok",
+    errors === 0 ? "no Telegram errors in the last 5 minutes" : `${errors} Telegram error(s) in the last 5 minutes` + (last !== void 0 ? `; last: ${last.where}: ${last.message}` : "")
+  );
+  add(
+    "store",
+    input.storeOk ? "ok" : "down",
+    input.storeOk ? "the store answers" : "the store does not answer"
+  );
+  if (input.transcription !== void 0 && input.transcription !== "not-configured") {
+    const failed = input.transcription.startsWith("failed");
+    add("transcription", failed ? "degraded" : "ok", input.transcription);
+  }
+  if (input.eventLoopDelayMs !== void 0) {
+    const slow = input.eventLoopDelayMs > EVENT_LOOP_DELAY_LIMIT_MS;
+    add(
+      "event-loop",
+      slow ? "degraded" : "ok",
+      `event-loop delay ${Math.round(input.eventLoopDelayMs)} ms (p99)`
+    );
+  }
+  const status = checks.reduce(
+    (worst, check) => RANK[check.status] > RANK[worst] ? check.status : worst,
+    "ok"
+  );
+  return { status, checks };
+}
+function ago(ms) {
+  const seconds = Math.max(0, Math.round(ms / 1e3));
+  if (seconds < 90) {
+    return `${seconds}s`;
+  }
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 90) {
+    return `${minutes}m`;
+  }
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
+}
+
 // src/sidecar/commands.ts
 var INFO_MAX_GROUPS = 10;
 var RECENT_FORWARD_MS = 10 * 60 * 1e3;
@@ -25643,14 +25788,16 @@ async function answerCommand(command, args, message, context) {
     case "help":
       return helpText(message.from?.id === context.ownerId);
     case "status": {
+      const running = context.build !== void 0 && message.from?.id === context.ownerId ? `
+teleclaude ${context.build.label}, up ${ago(context.build.uptimeMs)}` : "";
       const voice = context.transcription === void 0 || context.transcription === "not-configured" ? "" : `
 Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : context.transcription}`;
       if (context.attachedLabel === void 0) {
-        return `No Claude session is connected.${voice}`;
+        return `No Claude session is connected.${voice}${running}`;
       }
       const delegation = context.delegation;
       const delegated = delegation === void 0 ? "" : ` (delegating: ${delegation.mode}${delegation.model ? `, ${delegation.model}` : ""})`;
-      return `Connected to Claude session: ${context.attachedLabel}${delegated}${voice}`;
+      return `Connected to Claude session: ${context.attachedLabel}${delegated}${voice}${running}`;
     }
     case "users":
       return listUsers(context.store);
@@ -25823,7 +25970,7 @@ function describeScope(scope) {
 
 // src/sidecar/media-service.ts
 import { lstat as lstat2, stat as stat3 } from "node:fs/promises";
-import path3 from "node:path";
+import path4 from "node:path";
 async function downloadMedia(store, telegram, request) {
   if (request.messageId === 0) {
     throw new Error("the media of an ephemeral message cannot be downloaded");
@@ -25840,14 +25987,14 @@ async function downloadMedia(store, telegram, request) {
       `the file is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
     );
   }
-  if (!path3.isAbsolute(request.dir)) {
+  if (!path4.isAbsolute(request.dir)) {
     throw new Error("dir must be an absolute path");
   }
   const info2 = await stat3(request.dir).catch(() => void 0);
   if (info2 === void 0 || !info2.isDirectory()) {
     throw new Error(`${request.dir} is not a directory`);
   }
-  const destination = path3.join(
+  const destination = path4.join(
     request.dir,
     downloadName(request.chatId, request.messageId, media)
   );
@@ -25865,7 +26012,7 @@ async function downloadMedia(store, telegram, request) {
 async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntities) {
   const files = [];
   for (const file of request.files) {
-    if (!path3.isAbsolute(file.path)) {
+    if (!path4.isAbsolute(file.path)) {
       throw new Error(`${file.path}: paths must be absolute`);
     }
     const info2 = await stat3(file.path).catch(() => void 0);
@@ -26599,18 +26746,31 @@ var SidecarServer = class {
       case "status": {
         const polling = this.#options.polling;
         const transcription = await this.#options.transcription?.();
+        const extras = await this.#options.statusExtras?.() ?? {};
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
           status: {
+            ...extras,
             ...this.#attachments.status(sessionId),
             pid: process.pid,
             ...polling !== void 0 && { polling: polling.active },
             ...this.attachedDelegation !== void 0 && { delegation: this.attachedDelegation },
-            ...transcription !== void 0 && { transcription }
+            ...transcription !== void 0 && { transcription },
+            connections: this.#connections.size,
+            sessions: this.#attachments.size
           }
         });
+        return;
+      }
+      case "health": {
+        const health = this.#options.health;
+        if (health === void 0) {
+          this.#respond(connection, id, "bad-request", "this sidecar does not report its health");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true, health: await health() });
         return;
       }
       case "delegation": {
@@ -27167,12 +27327,40 @@ var Telegram = class {
   #token;
   #api;
   #log;
+  #activity = new ApiActivity();
   #bot;
   constructor(token, log2) {
     this.#token = token;
     this.#api = new import_grammy.Api(token.reveal());
+    this.#api.config.use(this.#observe);
     this.#log = log2;
   }
+  get activity() {
+    return this.#activity.snapshot();
+  }
+  /**
+   * Records every Bot API call's outcome: a successful getUpdates is the
+   * polling heartbeat, a failure is the last error (method and Telegram's
+   * description only; payloads are never looked at).
+   */
+  #observe = async (prev, method, payload, signal) => {
+    try {
+      const result = await prev(method, payload, signal);
+      if (result.ok) {
+        if (method === "getUpdates") {
+          this.#activity.pollOk();
+        }
+      } else {
+        this.#activity.error(method, `${result.error_code}: ${result.description}`);
+      }
+      return result;
+    } catch (error) {
+      if (!signal?.aborted) {
+        this.#activity.error(method, describeError(error));
+      }
+      throw error;
+    }
+  };
   async identify() {
     const me = await this.#api.getMe();
     if (!me.username) {
@@ -27444,8 +27632,8 @@ var Telegram = class {
     }
     return call.call(this.#api.raw, params);
   }
-  async setChatPhoto(chatId, path8) {
-    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path8));
+  async setChatPhoto(chatId, path9) {
+    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path9));
   }
   async setCommands(commands, scope) {
     const list = commands.map(({ command, description, ephemeral }) => ({
@@ -27463,6 +27651,11 @@ var Telegram = class {
       throw new Error("already polling");
     }
     const bot = new import_grammy.Bot(this.#token.reveal());
+    bot.api.config.use(this.#observe);
+    bot.use((_ctx, next) => {
+      this.#activity.update();
+      return next();
+    });
     if (onWidgetQuery !== void 0) {
       bot.use((ctx, next) => {
         const query = ctx.update.widget_query;
@@ -27635,14 +27828,14 @@ function sentId(sent, ephemeral) {
 import { execFile as execFile2 } from "node:child_process";
 import { mkdtemp, rm as rm3 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 
 // src/shared/transcription-env.ts
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync as existsSync2 } from "node:fs";
 import { mkdir as mkdir2, readdir, readFile as readFile3, rm as rm2, stat as stat5, writeFile } from "node:fs/promises";
-import path4 from "node:path";
-import { fileURLToPath } from "node:url";
+import path5 from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/sidecar/lock.ts
 import { open, readFile as readFile2, stat as stat4, unlink } from "node:fs/promises";
@@ -27653,8 +27846,8 @@ var MAX_ATTEMPTS = 20;
 var Lock = class {
   #path;
   #pid;
-  constructor(path8, pid) {
-    this.#path = path8;
+  constructor(path9, pid) {
+    this.#path = path9;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -27808,7 +28001,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile3(path4.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile3(path5.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -27836,7 +28029,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir2(path4.dirname(dir), { recursive: true });
+  await mkdir2(path5.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: async () => true });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -27869,28 +28062,28 @@ async function installEnv(config, deps = {}) {
       await step(`creating the environment in ${dir}`, python, ["-m", "venv", dir]);
       await writeMarker(dir, marker);
     }
-    const bin = path4.join(dir, "bin");
-    await step("installing faster-whisper", path4.join(bin, "pip"), [
+    const bin = path5.join(dir, "bin");
+    await step("installing faster-whisper", path5.join(bin, "pip"), [
       "install",
       "--disable-pip-version-check",
       ...PACKAGES
     ]);
     if (gpu) {
-      await step("installing the CUDA libraries (about 2.5 GB)", path4.join(bin, "pip"), [
+      await step("installing the CUDA libraries (about 2.5 GB)", path5.join(bin, "pip"), [
         "install",
         "--disable-pip-version-check",
         ...GPU_PACKAGES
       ]);
     }
-    await step(`downloading the ${config.model} model`, path4.join(bin, "python"), [
+    await step(`downloading the ${config.model} model`, path5.join(bin, "python"), [
       script,
       "--download-only",
       "--model",
       config.model,
       "--model-dir",
-      path4.join(dir, "models")
+      path5.join(dir, "models")
     ]);
-    const version = await run(path4.join(bin, "python"), [
+    const version = await run(path5.join(bin, "python"), [
       "-c",
       "import faster_whisper; print(faster_whisper.__version__)"
     ]);
@@ -27916,31 +28109,31 @@ function transcribeCommand(config, script = transcriberScript()) {
     return [...config.command];
   }
   return [
-    path4.join(config.venv, "bin", "python"),
+    path5.join(config.venv, "bin", "python"),
     script,
     "--model",
     config.model,
     "--model-dir",
-    path4.join(config.venv, "models"),
+    path5.join(config.venv, "models"),
     ...config.device !== "auto" ? ["--device", config.device] : [],
     ...config.language !== void 0 ? ["--language", config.language] : [],
     "{input}"
   ];
 }
 function transcriberScript(from = import.meta.url) {
-  const here = path4.dirname(fileURLToPath(from));
+  const here = path5.dirname(fileURLToPath2(from));
   const candidates = [
-    path4.resolve(here, "..", "scripts", "transcribe.py"),
-    path4.resolve(here, "..", "..", "scripts", "transcribe.py")
+    path5.resolve(here, "..", "scripts", "transcribe.py"),
+    path5.resolve(here, "..", "..", "scripts", "transcribe.py")
   ];
-  return candidates.find((file) => existsSync(file)) ?? candidates[0];
+  return candidates.find((file) => existsSync2(file)) ?? candidates[0];
 }
 async function hasNvidiaGpu(run = runProgram) {
   const result = await run("nvidia-smi", ["-L"]);
   return result.code === 0 && /GPU/.test(result.stdout);
 }
 async function writeMarker(dir, marker) {
-  await writeFile(path4.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+  await writeFile(path5.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
 function lastLines(text2) {
@@ -28041,9 +28234,9 @@ var Transcriber = class {
         `the note is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
       );
     }
-    const dir = await mkdtemp(path5.join(tmpdir2(), "teleclaude-transcribe-"));
+    const dir = await mkdtemp(path6.join(tmpdir2(), "teleclaude-transcribe-"));
     try {
-      const input = path5.join(dir, `note.${extensionFor(media)}`);
+      const input = path6.join(dir, `note.${extensionFor(media)}`);
       await this.#options.download(media.fileId, input);
       const [program, ...args] = (this.#options.command ?? transcribeCommand(config)).map(
         (arg) => arg.replaceAll("{input}", input)
@@ -28765,22 +28958,22 @@ var WidgetService = class {
     }
   }
 };
-async function readLayout(path8) {
+async function readLayout(path9) {
   let info2;
   try {
-    info2 = await stat7(path8);
+    info2 = await stat7(path9);
   } catch (error) {
-    throw new WidgetError(`cannot read the layout ${path8}: ${error.message}`);
+    throw new WidgetError(`cannot read the layout ${path9}: ${error.message}`);
   }
   if (!info2.isFile()) {
-    throw new WidgetError(`${path8} is not a file`);
+    throw new WidgetError(`${path9} is not a file`);
   }
   if (info2.size > WIDGET_LIMITS.html) {
     throw new WidgetError(
       `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
     );
   }
-  const bytes2 = await readFile4(path8);
+  const bytes2 = await readFile4(path9);
   const text2 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text2;
 }
@@ -28863,6 +29056,11 @@ function topicLink(chatId, threadId, botUsername) {
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
   const { bot, telegram, store, log: log2 } = deps;
+  const now = deps.now ?? Date.now;
+  const startedAt = now();
+  const build = deps.build ?? readBuild();
+  const loopDelay = monitorEventLoopDelay({ resolution: 20 });
+  loopDelay.enable();
   const identity = await telegram.identify();
   log2(`telegram bot @${identity.username} (${identity.id})`);
   const commands = () => mergeCommands(bot.commands, server.attachedCommands);
@@ -29333,7 +29531,7 @@ async function startSidecar(deps) {
         log2(`answering an ephemeral command publicly: ${plan.fallback}`);
       }
     }
-    const describe3 = `[photo ${path6.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
+    const describe3 = `[photo ${path7.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
     let sent;
     try {
       sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId, ephemeral });
@@ -29433,7 +29631,8 @@ async function startSidecar(deps) {
       delegation: server.attachedDelegation,
       recentForward: recent,
       describe: describe2,
-      transcription: await transcription.state()
+      transcription: await transcription.state(),
+      build: { label: buildLabel(build), uptimeMs: now() - startedAt }
     });
     await answerIn(message, reply);
   };
@@ -29590,15 +29789,15 @@ async function startSidecar(deps) {
       return;
     }
     const old = update.old.map(reactionText);
-    const now = update.new.map(reactionText);
-    const lookup = lookUpCustomEmoji([...old, ...now]);
+    const now2 = update.new.map(reactionText);
+    const lookup = lookUpCustomEmoji([...old, ...now2]);
     store.recordReaction({
       chatId: update.chatId,
       messageId: update.messageId,
       user: update.user,
       actor: update.actor,
       old,
-      new: now,
+      new: now2,
       at
     });
     if (store.reactionsSubscribed(update.chatId, update.messageId)) {
@@ -29623,7 +29822,7 @@ async function startSidecar(deps) {
         ...update.actor !== void 0 && { actor: update.actor },
         allowed: update.user !== void 0 && isAllowed(update.user.id),
         old: old.map((text2) => store.describeReaction(text2)),
-        new: now.map((text2) => store.describeReaction(text2))
+        new: now2.map((text2) => store.describeReaction(text2))
       });
     }
   };
@@ -29869,16 +30068,16 @@ async function startSidecar(deps) {
   const awaitBurst = async (chatId, threadId) => {
     for (; ; ) {
       const { lastAt, instructionAt } = store.activity(chatId, threadId);
-      const now = Date.now();
+      const now2 = Date.now();
       if (instructionAt === void 0 || lastAt === void 0) {
         return;
       }
       const deadline = instructionAt + burst.maxMs;
       const quietAt = lastAt + burst.quietMs;
-      if (now >= deadline || now >= quietAt) {
+      if (now2 >= deadline || now2 >= quietAt) {
         return;
       }
-      await sleep(Math.min(quietAt, deadline) - now);
+      await sleep(Math.min(quietAt, deadline) - now2);
     }
   };
   const readHistory = async (query) => {
@@ -29898,7 +30097,38 @@ async function startSidecar(deps) {
     }
     return page;
   };
+  const statusExtras = async () => {
+    const activity = telegram.activity;
+    return {
+      version: build.version,
+      ...build.source !== void 0 && { source: build.source },
+      startedAt,
+      ...activity?.lastUpdateAt !== void 0 && { lastUpdateAt: activity.lastUpdateAt },
+      ...activity?.lastPollOkAt !== void 0 && { lastPollOkAt: activity.lastPollOkAt },
+      ...activity?.lastError !== void 0 && { lastError: activity.lastError },
+      ...activity !== void 0 && { recentErrors: activity.recentErrors },
+      transcriptionQueue: transcriber.queued,
+      openPolls: polls.list(true).length,
+      pendingConfirmations: store.admin.pendingActions().length
+    };
+  };
+  const health = async () => {
+    const p99 = loopDelay.percentile(99) / 1e6;
+    loopDelay.reset();
+    const transcriptionState = await transcription.state();
+    return evaluateHealth({
+      now: now(),
+      startedAt,
+      polling: telegram.polling,
+      activity: telegram.activity ?? { recentErrors: 0 },
+      storeOk: store.ping(),
+      ...transcriptionState !== void 0 && { transcription: transcriptionState },
+      ...Number.isFinite(p99) && p99 > 0 && { eventLoopDelayMs: p99 }
+    });
+  };
   const server = new SidecarServer({
+    statusExtras,
+    health,
     messenger: {
       send: async (chatId, text2, threadId, from, buttons) => {
         if (from === "sidecar") {
@@ -30069,6 +30299,7 @@ async function startSidecar(deps) {
     transcription,
     async stop() {
       clearInterval(pruneTimer);
+      loopDelay.disable();
       for (const backlog of backlogs.values()) {
         clearTimeout(backlog.timer);
       }
@@ -30088,7 +30319,7 @@ async function startSidecar(deps) {
 // src/sidecar/store.ts
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import path7 from "node:path";
+import path8 from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 // src/sidecar/admin-store.ts
@@ -30461,11 +30692,11 @@ function toSummary(row) {
 
 // src/sidecar/store.ts
 function dataDir(env = process.env) {
-  const base = env.XDG_DATA_HOME || path7.join(homedir2(), ".local", "share");
-  return path7.join(base, "teleclaude");
+  const base = env.XDG_DATA_HOME || path8.join(homedir2(), ".local", "share");
+  return path8.join(base, "teleclaude");
 }
 function storePath(bot, dir = dataDir()) {
-  return path7.join(dir, `${bot}.sqlite`);
+  return path8.join(dir, `${bot}.sqlite`);
 }
 var SCHEMA_VERSION = 15;
 var MEDIA_SCHEMA = `
@@ -30701,7 +30932,7 @@ var MessageStore = class _MessageStore {
   }
   /** Opens (creating if needed) a store file in a directory only this user can enter. */
   static open(file) {
-    const dir = path7.dirname(file);
+    const dir = path8.dirname(file);
     mkdirSync(dir, { recursive: true, mode: 448 });
     const info2 = lstatSync(dir);
     if (!info2.isDirectory()) {
@@ -31738,6 +31969,14 @@ var MessageStore = class _MessageStore {
       dmUsers: new Set(grants.filter((g) => g.dm).map((g) => g.userId)),
       groupUsers: new Set(grants.filter((g) => g.group).map((g) => g.userId))
     };
+  }
+  /** Whether the database answers a trivial query (for health checks). */
+  ping() {
+    try {
+      return this.#db.prepare("SELECT 1 AS one").get() !== void 0;
+    } catch {
+      return false;
+    }
   }
   close() {
     this.#db.close();

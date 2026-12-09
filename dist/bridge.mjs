@@ -8013,6 +8013,7 @@ var SidecarConnection = class _SidecarConnection {
     if (message.ok) {
       pending.resolve({
         ...message.status !== void 0 && { status: message.status },
+        ...message.health !== void 0 && { health: message.health },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },

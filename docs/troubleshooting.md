@@ -10,6 +10,35 @@
 - **The plugin's start in each session:** `~/.local/state/teleclaude/plugin-start.log` (see
   below).
 
+## Status and health
+
+`/teleclaude status` (or asking the session for the status) shows, besides the attached session
+and polling:
+
+- the sidecar's build (plugin version and, for a release, its source commit) and uptime;
+- when the last Telegram update arrived, and the last Telegram API error (the method and
+  Telegram's description, never message content);
+- what is waiting: voice notes queued for transcription, open polls, admin actions waiting for
+  the owner's confirmation;
+- any health checks that are not ok;
+- **"This sidecar runs build X, not this plugin's Y; run /teleclaude restart"** when the running
+  sidecar was started by an older (or newer) build than the plugin you now have, typically right
+  after `claude plugin update`. A sidecar keeps the build it started with until it restarts.
+
+The owner's Telegram `/status` also shows the build and uptime.
+
+For scripts, `node <plugin>/dist/ctl.mjs health --bot=<bot>` prints a JSON report of named checks
+and exits 0 (ok), 1 (degraded) or 2 (down; also when no sidecar runs):
+
+| Check                        | Fails when                                                             |
+| ---------------------------- | ---------------------------------------------------------------------- |
+| `polling` (down)             | the sidecar isn't polling Telegram (stopped by a conflict or an error) |
+| `heartbeat` (degraded)       | no successful poll for over 75 seconds                                 |
+| `telegram-errors` (degraded) | 5 or more Telegram API errors in the last 5 minutes                    |
+| `store` (down)               | the message store doesn't answer                                       |
+| `transcription` (degraded)   | transcription is configured but failed                                 |
+| `event-loop` (degraded)      | the sidecar's event loop lags over a second (p99)                      |
+
 ## Common problems
 
 - **"No sidecar is running" or messages stop arriving.** The session is not attached. After a
