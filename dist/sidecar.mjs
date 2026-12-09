@@ -25217,11 +25217,20 @@ function parseRequest(value) {
     case "register":
       return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
     case "attach": {
-      const ifUnattached = record.ifUnattached;
+      const { ifUnattached, resume } = record;
       if (ifUnattached !== void 0 && typeof ifUnattached !== "boolean") {
         throw new ProtocolError("ifUnattached must be a boolean");
       }
-      return { id, type, sessionId, ...ifUnattached === true && { ifUnattached } };
+      if (resume !== void 0 && typeof resume !== "boolean") {
+        throw new ProtocolError("resume must be a boolean");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...ifUnattached === true && { ifUnattached },
+        ...resume === true && { resume }
+      };
     }
     case "detach":
     case "status":
@@ -28189,6 +28198,10 @@ var SidecarServer = class {
   async close() {
     clearTimeout(this.#idleTimer);
     this.#idleTimer = void 0;
+    const attached = this.#attachments.attached;
+    if (attached !== void 0) {
+      this.#recordEnd(attached.sessionId, "dropped");
+    }
     for (const socket of this.#connections.values()) {
       socket.destroy();
     }
@@ -28292,6 +28305,9 @@ var SidecarServer = class {
     socket.on("close", () => {
       this.#connections.delete(connection);
       const sessionId = this.#attachments.registration(connection)?.sessionId;
+      if (sessionId !== void 0 && this.#attachments.attached?.connection === connection) {
+        this.#recordEnd(sessionId, "dropped");
+      }
       void this.#apply(this.#attachments.unregister(connection));
       if (sessionId !== void 0 && !this.#attachments.status(sessionId).registered) {
         this.#delegations.delete(sessionId);
@@ -28346,7 +28362,11 @@ var SidecarServer = class {
       case "register": {
         let effects;
         try {
+          const wasAttached = this.#attachments.attached?.sessionId === sessionId;
           effects = this.#attachments.register(connection, sessionId, request.label);
+          if (wasAttached) {
+            this.#recordEnd(sessionId, "dropped");
+          }
         } catch (error) {
           this.#respond(connection, id, "bad-request", error);
           return;
@@ -28358,10 +28378,26 @@ var SidecarServer = class {
         return;
       }
       case "attach": {
+        const resume = request.resume === true;
+        const already = this.#attachments.attached?.sessionId === sessionId;
+        if (resume && !already && this.#options.sessions?.resumable(sessionId) !== true) {
+          this.#log(`resume refused for session ${sessionId}: not its dropped attachment`);
+          this.#respond(
+            connection,
+            id,
+            "not-resumable",
+            "this bot's latest attachment is not this session's, or it ended on purpose"
+          );
+          return;
+        }
+        const previous = this.#attachments.attached;
         const result = this.#attachments.attach(sessionId, {
-          ...request.ifUnattached === true && { ifUnattached: true }
+          ...(request.ifUnattached === true || resume) && { ifUnattached: true }
         });
         if (!result.ok) {
+          if (resume) {
+            this.#log(`resume refused for session ${sessionId}: another session is attached`);
+          }
           if (result.error === "taken") {
             this.#respond(
               connection,
@@ -28374,12 +28410,22 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }
+        if (result.effects.length > 0) {
+          const label = this.#attachments.bySession(sessionId)?.label ?? sessionId;
+          this.#recordAttached(sessionId, label, previous?.sessionId);
+          if (resume) {
+            this.#log(`session ${sessionId} resumed its attachment`);
+          }
+        }
         this.#write(connection, { type: "response", id, ok: true });
         await this.#apply(result.effects);
         return;
       }
       case "detach": {
         const effects = this.#attachments.detach(sessionId);
+        if (effects.length > 0) {
+          this.#recordEnd(sessionId, "disconnected");
+        }
         this.#write(connection, { type: "response", id, ok: true });
         await this.#apply(effects);
         return;
@@ -29066,6 +29112,22 @@ var SidecarServer = class {
       }
     }
   }
+  /** Records an attachment; a store that fails is logged, never fails the attach. */
+  #recordAttached(sessionId, label, takenOverFrom) {
+    try {
+      this.#options.sessions?.attached(sessionId, label, takenOverFrom);
+    } catch (error) {
+      this.#log(`recording an attachment failed: ${error.message}`);
+    }
+  }
+  /** Records how an attachment ended; a store that fails is logged. */
+  #recordEnd(sessionId, end) {
+    try {
+      this.#options.sessions?.ended(sessionId, end);
+    } catch (error) {
+      this.#log(`recording the end of an attachment failed: ${error.message}`);
+    }
+  }
   async #apply(effects) {
     for (const effect of effects) {
       if (effect.kind === "session") {
@@ -29132,7 +29194,7 @@ function buttonsOf(request) {
 import { chmodSync as chmodSync2, closeSync, lstatSync as lstatSync2, mkdirSync as mkdirSync2, openSync } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import path7 from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
 // src/sidecar/admin-store.ts
 var ADMIN_SCHEMA = `
@@ -29502,6 +29564,87 @@ function toSummary(row) {
   };
 }
 
+// src/sidecar/session-store.ts
+import { DatabaseSync } from "node:sqlite";
+var SESSIONS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS sessions (
+    session_id  TEXT    PRIMARY KEY,
+    label       TEXT    NOT NULL,
+    attached_at INTEGER NOT NULL,
+    ended       TEXT,                 -- NULL while attached; disconnected, taken-over, dropped
+    ended_at    INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS sessions_by_attached ON sessions (attached_at);
+`;
+var KEPT_SESSIONS = 50;
+function toRecord(row) {
+  return {
+    sessionId: row.session_id,
+    label: row.label,
+    attachedAt: row.attached_at,
+    ...row.ended !== null && { ended: row.ended },
+    ...row.ended_at !== null && { endedAt: row.ended_at }
+  };
+}
+var LATEST = `SELECT session_id, label, attached_at, ended, ended_at FROM sessions
+                ORDER BY attached_at DESC, rowid DESC LIMIT 1`;
+function isResumable(latest, sessionId) {
+  return latest !== void 0 && latest.sessionId === sessionId && latest.ended === "dropped";
+}
+var SessionStore = class {
+  #upsert;
+  #end;
+  #endOpen;
+  #latest;
+  #prune;
+  constructor(db) {
+    this.#upsert = db.prepare(`
+      INSERT INTO sessions (session_id, label, attached_at, ended, ended_at)
+      VALUES (?, ?, ?, NULL, NULL)
+      ON CONFLICT (session_id) DO UPDATE SET
+        label = excluded.label, attached_at = excluded.attached_at, ended = NULL, ended_at = NULL
+    `);
+    this.#end = db.prepare(
+      "UPDATE sessions SET ended = ?, ended_at = ? WHERE session_id = ? AND ended IS NULL"
+    );
+    this.#endOpen = db.prepare("UPDATE sessions SET ended = ?, ended_at = ? WHERE ended IS NULL");
+    this.#latest = db.prepare(LATEST);
+    this.#prune = db.prepare(`
+      DELETE FROM sessions WHERE session_id NOT IN
+        (SELECT session_id FROM sessions ORDER BY attached_at DESC, rowid DESC LIMIT ?)
+    `);
+  }
+  /**
+   * A session attached: its row opens (again), and any other open row ends
+   * `taken-over` (a takeover) or `dropped` (left open by a sidecar that died).
+   */
+  attached(sessionId, label, takenOverFrom, at = Date.now()) {
+    if (takenOverFrom !== void 0 && takenOverFrom !== sessionId) {
+      this.#end.run("taken-over", at, takenOverFrom);
+    }
+    this.#endOpen.run("dropped", at);
+    this.#upsert.run(sessionId, label, at);
+    this.#prune.run(KEPT_SESSIONS);
+  }
+  /** A session's attachment ended (only an open one; a later end never rewrites it). */
+  ended(sessionId, end, at = Date.now()) {
+    this.#end.run(end, at, sessionId);
+  }
+  /** Ends whatever is still open as `dropped`: on start-up, after a sidecar that died. */
+  dropOpen(at = Date.now()) {
+    this.#endOpen.run("dropped", at);
+  }
+  /** The latest attachment, if any session ever attached. */
+  latest() {
+    const row = this.#latest.get();
+    return row === void 0 ? void 0 : toRecord(row);
+  }
+  /** Whether this session may attach again by itself (see {@link isResumable}). */
+  resumable(sessionId) {
+    return isResumable(this.latest(), sessionId);
+  }
+};
+
 // src/sidecar/widget-store.ts
 var WIDGETS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS widgets (
@@ -29668,7 +29811,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path7.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 17;
+var SCHEMA_VERSION = 18;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -29883,6 +30026,8 @@ var MessageStore = class _MessageStore {
   admin;
   /** Widgets the bot sent (session-driven). */
   widgets;
+  /** The sessions attached to the bot, and how each attachment ended. */
+  sessions;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -29892,6 +30037,7 @@ var MessageStore = class _MessageStore {
     this.polls = new PollStore(db);
     this.admin = new AdminStore(db);
     this.widgets = new WidgetStore(db);
+    this.sessions = new SessionStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -29924,7 +30070,7 @@ var MessageStore = class _MessageStore {
     }
     closeSync(openSync(file, "a", 384));
     chmodSync2(file, 384);
-    const db = new DatabaseSync(file);
+    const db = new DatabaseSync2(file);
     db.exec("PRAGMA busy_timeout = 5000");
     const { user_version: version } = db.prepare("PRAGMA user_version").get();
     if (version > SCHEMA_VERSION) {
@@ -30010,6 +30156,7 @@ var MessageStore = class _MessageStore {
       `);
     }
     upgradeWidgets(db);
+    db.exec(SESSIONS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -34876,8 +35023,10 @@ async function startSidecar(deps) {
       ...Number.isFinite(p99) && p99 > 0 && { eventLoopDelayMs: p99 }
     });
   };
+  store.sessions.dropOpen();
   const server = new SidecarServer({
     ...bot.setupMode && { setupMode: setupModeReason(bot.name) },
+    sessions: store.sessions,
     statusExtras,
     health,
     messenger: {

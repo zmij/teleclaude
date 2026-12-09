@@ -325,6 +325,8 @@ type LogsReply =
 
 interface CtlResult {
   ok: boolean;
+  /** `ctl resumable`: bots whose latest attachment is this session's and dropped. */
+  resumable?: { bot: string; label: string; droppedAt?: number }[];
   /** The permission relay: off for the bot, the owner asked, or where a request stands. */
   permission?:
     | { kind: "off"; reason: string }
@@ -540,6 +542,8 @@ interface BotState {
   polling: boolean;
   /** Set while /teleclaude restart runs: it attaches by itself, so no automatic re-attach. */
   restarting?: boolean;
+  /** When this session attached again by itself after it restarted (ms). */
+  resumedAt?: number;
 }
 
 const COMMAND = "teleclaude";
@@ -3725,6 +3729,7 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       return;
     case "detached":
       state.attached = false;
+      state.resumedAt = undefined;
       updateStatus($);
       if (event.reason === "requested" || event.reason === "taken-over") {
         void rememberAttachments($, (saved) => withoutBot(saved, bot));
@@ -4554,9 +4559,56 @@ async function appendStartupLog(
 
 async function restoreAttachments($: EngineInterface): Promise<void> {
   const { value } = await $.state.get(ATTACHMENTS);
-  for (const [bot, entry] of Object.entries(readAttachments(value).bots)) {
+  const restored = readAttachments(value).bots;
+  for (const [bot, entry] of Object.entries(restored)) {
     void restoreBot($, bot, entry);
   }
+  // A restart of the session itself loses $.state: the bots' stores remember
+  // which attachments dropped with it. Resume those not restored above.
+  const listed = await ctl($, ["resumable"]);
+  if (!listed.ok) {
+    return;
+  }
+  for (const { bot } of listed.resumable ?? []) {
+    if (restored[bot] === undefined) {
+      void resumeBot($, bot);
+    }
+  }
+}
+
+/**
+ * After the session restarted: starts the bot's bridge and attaches again,
+ * unless the sidecar says the attachment is no longer this session's to take
+ * (someone detached it on purpose, or another session took over meanwhile).
+ */
+async function resumeBot($: EngineInterface, bot: string): Promise<void> {
+  const state = stateOf(bot);
+  if (!state.bridgeStarted) {
+    state.bridgeStarted = true;
+    void superviseBridge($, bot);
+  }
+  if (!(await waitForBridge($, state))) {
+    $.ui.toast(
+      `teleclaude: could not reconnect to ${bot} after this session restarted (its bridge did not come up); run /teleclaude connect ${bot}`,
+    );
+    return;
+  }
+  await sendProjectCommands($, bot);
+  const result = await ctl($, ["attach", "--resume"], bot);
+  if (!result.ok) {
+    if (result.error === "taken" || result.error === "not-resumable") {
+      $.ui.toast(`teleclaude: ${bot} moved on while this session restarted; not reconnecting`);
+      return;
+    }
+    $.ui.toast(
+      `teleclaude: could not reconnect to ${bot} after this session restarted (${result.message ?? result.error ?? "unknown error"}); run /teleclaude connect ${bot}`,
+    );
+    return;
+  }
+  state.resumedAt = Date.now();
+  await rememberAttachments($, (saved) => withBot(saved, bot));
+  updateStatus($);
+  $.ui.toast(`teleclaude: reconnected to ${bot} after this session restarted`);
 }
 
 /**
@@ -4688,6 +4740,7 @@ async function connectBot($: EngineInterface, bot: string): Promise<string> {
   if (!result.ok) {
     return failure(result);
   }
+  state.resumedAt = undefined;
   await rememberAttachments($, (saved) => withBot(saved, bot));
   return [`Connected to Telegram bot ${result.bot}.`, commands].filter(Boolean).join("\n");
 }
@@ -5064,7 +5117,12 @@ function describeStatus(
     lines.push(`Waiting: ${queues.join(", ")}.`);
   }
   if (status?.attached) {
-    lines.push("This session is connected.");
+    const resumedAt = result.bot === undefined ? undefined : bots.get(result.bot)?.resumedAt;
+    lines.push(
+      resumedAt === undefined
+        ? "This session is connected."
+        : `This session is connected (reconnected by itself ${shortAge(now - resumedAt)} ago, after it restarted).`,
+    );
   } else {
     lines.push(
       status?.attachedLabel

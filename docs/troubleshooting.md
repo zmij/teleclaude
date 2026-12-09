@@ -45,10 +45,14 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no sidecar runs):
   sidecar restart or a plugin reload (a plugin update, or editing the plugin during development) a
   session that was attached attaches again by itself ("reconnected to … after a sidecar restart" or
   "… after a plugin reload", and the bot says "Attached to … (reconnected)."), with its project
-  commands and delegation, unless another session attached in the meantime. The session remembers
-  its bots in Claude Code's session state, so this covers that session only, not a new one. A
-  disconnect or a take-over leaves it detached: run `/teleclaude connect`. A sidecar with no
-  sessions exits after 15 minutes and starts again on the next connect.
+  commands and delegation, unless another session attached in the meantime. The same goes for a
+  restart of the session itself (Claude Code restarted, or a remote-control service): each bot's
+  store records which session was attached last and how that ended, and a session whose
+  attachment only dropped attaches again when it starts ("reconnected to … after this session
+  restarted"), however long ago that was. This covers that session only, not a new one. A
+  disconnect or a take-over leaves it detached for good: run `/teleclaude connect` (any session can
+  always take a bot over). A sidecar with no sessions exits after 15 minutes and starts again on
+  the next connect.
 - **After updating teleclaude, or when the sidecar misbehaves:** `/teleclaude restart [bot]`. It
   asks the running sidecar to stop (the bot tells you "Restarting (requested by …)."), or stops it
   by signal if it does not answer, starts a fresh one with the current build and attaches this
