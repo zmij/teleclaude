@@ -66,7 +66,7 @@
 
 import { homedir } from "node:os";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { type ParseArgsConfig, parseArgs } from "node:util";
 import { parseAdminAction } from "../shared/admin.js";
 import { type ButtonRows, parseButtons } from "../shared/buttons.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
@@ -110,57 +110,81 @@ import { parseWidgetAction } from "../shared/widgets.js";
 import { healthExitCode } from "../sidecar/health.js";
 import { readResumable } from "../sidecar/session-store.js";
 import { dataDir, storePath } from "../sidecar/store.js";
+import { normaliseFlags } from "./args.js";
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    session: { type: "string" },
-    project: { type: "string" },
-    bot: { type: "string" },
-    mode: { type: "string" },
-    model: { type: "string" },
-    chat: { type: "string" },
-    thread: { type: "string" },
-    "project-file": { type: "string" },
-    "if-unattached": { type: "boolean" },
-    resume: { type: "boolean" },
-    last: { type: "string" },
-    "since-id": { type: "string" },
-    ids: { type: "string" },
-    "after-instruction": { type: "boolean" },
-    unread: { type: "boolean" },
-    kept: { type: "boolean" },
-    pinned: { type: "boolean" },
-    tag: { type: "string" },
-    set: { type: "boolean" },
-    for: { type: "string" },
-    action: { type: "string" },
-    before: { type: "string" },
-    "from-id": { type: "string" },
-    "to-id": { type: "string" },
-    since: { type: "string" },
-    until: { type: "string" },
-    poll: { type: "string" },
-    open: { type: "boolean" },
-    kind: { type: "string" },
-    limit: { type: "string" },
-    message: { type: "string" },
-    retry: { type: "boolean" },
-    dir: { type: "string" },
-    emoji: { type: "string" },
-    "custom-emoji": { type: "string" },
-    "to-user": { type: "string" },
-    "reply-to-ephemeral": { type: "string" },
-    "notify-reactions": { type: "boolean" },
-    silent: { type: "boolean" },
-    buttons: { type: "string" },
-    once: { type: "boolean" },
-    format: { type: "string" },
-    "link-preview": { type: "string" },
-    pin: { type: "boolean" },
-    ephemeral: { type: "string" },
-  },
-});
+const options = {
+  session: { type: "string" },
+  project: { type: "string" },
+  bot: { type: "string" },
+  mode: { type: "string" },
+  model: { type: "string" },
+  chat: { type: "string" },
+  thread: { type: "string" },
+  "project-file": { type: "string" },
+  "if-unattached": { type: "boolean" },
+  resume: { type: "boolean" },
+  last: { type: "string" },
+  "since-id": { type: "string" },
+  ids: { type: "string" },
+  "after-instruction": { type: "boolean" },
+  unread: { type: "boolean" },
+  kept: { type: "boolean" },
+  pinned: { type: "boolean" },
+  tag: { type: "string" },
+  set: { type: "boolean" },
+  for: { type: "string" },
+  action: { type: "string" },
+  before: { type: "string" },
+  "from-id": { type: "string" },
+  "to-id": { type: "string" },
+  since: { type: "string" },
+  until: { type: "string" },
+  poll: { type: "string" },
+  open: { type: "boolean" },
+  kind: { type: "string" },
+  limit: { type: "string" },
+  message: { type: "string" },
+  retry: { type: "boolean" },
+  dir: { type: "string" },
+  emoji: { type: "string" },
+  "custom-emoji": { type: "string" },
+  "to-user": { type: "string" },
+  "reply-to-ephemeral": { type: "string" },
+  "notify-reactions": { type: "boolean" },
+  silent: { type: "boolean" },
+  buttons: { type: "string" },
+  once: { type: "boolean" },
+  format: { type: "string" },
+  "link-preview": { type: "string" },
+  pin: { type: "boolean" },
+  ephemeral: { type: "string" },
+} as const satisfies ParseArgsConfig["options"];
+
+/**
+ * The command line, with yes/no options also taken as --flag=yes/no/true/false/1/0.
+ * A bad option is reported as the usual JSON line, not a stack trace.
+ */
+function parseCommandLine() {
+  const flags = new Set(
+    Object.entries(options)
+      .filter(([, option]) => option.type === "boolean")
+      .map(([name]) => name),
+  );
+  try {
+    return parseArgs({
+      args: normaliseFlags(process.argv.slice(2), flags),
+      allowPositionals: true,
+      options,
+    });
+  } catch (error) {
+    process.stdout.write(
+      `${JSON.stringify({ ok: false, error: "bad-arguments", message: (error as Error).message })}\n`,
+    );
+    process.exit(2);
+  }
+}
+
+const { values, positionals } = parseCommandLine();
 
 /** `--for`: a duration such as 30d, 2w, 6m (months) or 1y; forever; or default. */
 function keepUntil(value: string | undefined): KeepUntil {

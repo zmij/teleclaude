@@ -115,6 +115,26 @@ describe("ctl command line", () => {
     });
   });
 
+  it("takes yes/no options as --flag=value and reports bad values as JSON", () => {
+    for (const value of ["yes", "true", "1", "no", "false", "0", "YES"]) {
+      expect(run(["send", "--session=s", `--silent=${value}`], "quiet").out).toMatchObject({
+        ok: false,
+        error: "not-running",
+      });
+    }
+    const bad = run(["send", "--session=s", "--silent=maybe"], "quiet");
+    expect(bad.code).toBe(2);
+    expect(bad.out).toEqual({
+      ok: false,
+      error: "bad-arguments",
+      message: '--silent takes true, false, yes, no, 1 or 0, not "maybe"',
+    });
+    expect(run(["bots", "--no-such-option"]).out).toMatchObject({
+      ok: false,
+      error: "bad-arguments",
+    });
+  });
+
   it("restarts without a session, reporting when nothing was running", () => {
     expect(run(["restart", "--bot=-dash_bot"]).out).toEqual({
       ok: true,
