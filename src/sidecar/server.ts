@@ -34,6 +34,7 @@ import {
   type TranscribeResult,
 } from "../shared/protocol.js";
 import { customReaction } from "../shared/reactions.js";
+import type { WidgetAction, WidgetOutcome } from "../shared/widgets.js";
 import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
 
 /** Which stored messages a history or history-count request asks for. */
@@ -126,6 +127,8 @@ export interface SidecarServerOptions {
   buttonPresses?: (chatId: number, messageId: number) => ButtonPress[];
   /** Carries out an admin action; rejects with the reason when refused or failed. */
   admin?: (chatId: number | undefined, action: AdminAction) => Promise<AdminOutcome>;
+  /** Widget actions; chatId is the chat for create (default: the owner's chat). */
+  widgets?: (chatId: number, action: WidgetAction) => Promise<WidgetOutcome>;
   messenger: Messenger;
   /** Edits and deletes of the bot's own messages. */
   ownMessages?: OwnMessages;
@@ -181,6 +184,8 @@ export interface SidecarServerOptions {
   };
   /** Called when the attached session's project commands change (on attach, detach, update). */
   onCommandsChange?: (commands: Record<string, CommandConfig>) => void;
+  /** Called when the attached session changes: its label, or undefined when none is attached. */
+  onAttachedChange?: (label: string | undefined) => void;
 }
 
 /** Reply when nobody can receive a forwarded message. */
@@ -201,6 +206,8 @@ export class SidecarServer {
   readonly #commands = new Map<string, Record<string, CommandConfig>>();
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
   #reportedCommands = "{}";
+  /** The attached session {@link SidecarServerOptions.onAttachedChange} last reported. */
+  #reportedAttached: string | undefined;
   readonly #options: SidecarServerOptions;
   readonly #server: Server;
   #nextConnection = 1;
@@ -288,6 +295,11 @@ export class SidecarServer {
 
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
   #checkCommands(): void {
+    const attached = this.#attachments.attached?.sessionId;
+    if (attached !== this.#reportedAttached) {
+      this.#reportedAttached = attached;
+      this.#options.onAttachedChange?.(this.attachedLabel);
+    }
     const commands = this.attachedCommands;
     const key = JSON.stringify(commands);
     if (key !== this.#reportedCommands) {
@@ -731,6 +743,24 @@ export class SidecarServer {
           this.#write(connection, { type: "response", id, ok: true, admin });
         } catch (error) {
           this.#respond(connection, id, "admin-failed", error as Error);
+        }
+        return;
+      }
+      case "widget": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.widgets;
+        if (run === undefined) {
+          this.#respond(connection, id, "widget-failed", "this sidecar cannot send widgets");
+          return;
+        }
+        try {
+          const widget = await run(request.chatId ?? this.#options.ownerChatId, request.action);
+          this.#write(connection, { type: "response", id, ok: true, widget });
+        } catch (error) {
+          this.#respond(connection, id, "widget-failed", error as Error);
         }
         return;
       }

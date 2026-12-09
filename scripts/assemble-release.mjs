@@ -23,6 +23,7 @@ const COPIES = [
   "LICENSE",
   "docs",
   "skills",
+  "examples",
   "scripts/transcribe.py",
 ];
 

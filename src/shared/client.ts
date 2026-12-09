@@ -19,6 +19,7 @@ import {
   type TopicsResult,
   type TranscribeResult,
 } from "./protocol.js";
+import type { WidgetOutcome } from "./widgets.js";
 
 /** A request the sidecar refused. */
 export class SidecarError extends Error {
@@ -46,6 +47,7 @@ export interface Reply {
   topics?: TopicsResult;
   presses?: ButtonPress[];
   admin?: AdminOutcome;
+  widget?: WidgetOutcome;
   own?: OwnMessageOutcome;
 }
 
@@ -147,6 +149,7 @@ export class SidecarConnection {
         ...(message.topics !== undefined && { topics: message.topics }),
         ...(message.presses !== undefined && { presses: message.presses }),
         ...(message.admin !== undefined && { admin: message.admin }),
+        ...(message.widget !== undefined && { widget: message.widget }),
         ...(message.own !== undefined && { own: message.own }),
       });
     } else {

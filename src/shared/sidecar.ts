@@ -13,6 +13,7 @@ import {
 import { connectOrStart } from "./launcher.js";
 import { type BotPaths, botPaths, ensureRuntimeDir } from "./paths.js";
 import { parseProjectFile } from "./project.js";
+import type { WidgetsConfig } from "./widgets.js";
 
 /**
  * How the plugin side (bridge and ctl) finds a bot's sidecar: the bot named
@@ -69,6 +70,16 @@ export interface DelegateSettings {
 
 /** Instruction files larger than this are refused (they go into prompts). */
 const MAX_INSTRUCTIONS_BYTES = 64 * 1024;
+
+/** The bot's defaults for handling widget requests (who answers them). */
+export async function widgetSettings(
+  projectDir: string | undefined,
+  botName?: string | undefined,
+): Promise<{ bot: string; widgets: WidgetsConfig }> {
+  const config = await loadConfig();
+  const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
+  return { bot: bot.name, widgets: bot.widgets ?? { handler: "off" } };
+}
 
 export async function delegateSettings(
   projectDir: string | undefined,

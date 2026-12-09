@@ -26,6 +26,9 @@
 //   node ctl.mjs poll --session <id> [--bot <name>]  < poll tool input (JSON)
 //   node ctl.mjs admin --session <id> [--bot <name>] [--chat <id>]  < admin action (JSON, such as
 //       {"kind":"pin","messageId":42}; see src/shared/admin.ts)
+//   node ctl.mjs widget --session <id> [--bot <name>] [--chat <id>]  < widget action (JSON, such as
+//       {"kind":"create","layoutPath":"/abs/w.html","publicData":"{}"}; see src/shared/widgets.ts)
+//   node ctl.mjs widget-settings [--project <dir>] [--bot <name>]   (who handles widget requests)
 //   node ctl.mjs poll-close|poll-results --session <id> [--bot <name>] --poll <id>
 //   node ctl.mjs polls --session <id> [--bot <name>] [--open]
 //   node ctl.mjs contacts --session <id> [--bot <name>] [--kind users|groups|all] [--limit N]
@@ -58,8 +61,9 @@ import { parseProjectFile } from "../shared/project.js";
 import type { RequestBody } from "../shared/protocol.js";
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { RestartError, restartSidecar } from "../shared/restart.js";
-import { delegateSettings, listBots, resolveTarget } from "../shared/sidecar.js";
+import { delegateSettings, listBots, resolveTarget, widgetSettings } from "../shared/sidecar.js";
 import { envStatus, installEnv, uninstallEnv } from "../shared/transcription-env.js";
+import { parseWidgetAction } from "../shared/widgets.js";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -433,6 +437,23 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         action: parseAdminAction(action),
       };
     }
+    case "widget": {
+      let action: unknown;
+      try {
+        action = JSON.parse(await readStdin());
+      } catch {
+        throw new Error(
+          'widget reads the action as JSON on stdin, such as {"kind":"create","layoutPath":"/tmp/w.html"}',
+        );
+      }
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "widget",
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        action: parseWidgetAction(action),
+      };
+    }
     case "button-presses": {
       const messageId = integer("message", values.message);
       if (messageId === undefined) {
@@ -448,7 +469,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, delegation, commands, delegate-settings or bots`,
+        `unknown command "${verb}"; use attach, detach, status, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings or bots`,
       );
   }
 }
@@ -516,6 +537,10 @@ async function main(): Promise<number> {
       }
       throw error;
     }
+  }
+  if (verb === "widget-settings") {
+    print({ ok: true, ...(await widgetSettings(values.project, values.bot)) });
+    return 0;
   }
   if (verb === "delegate-settings") {
     const projectFile =

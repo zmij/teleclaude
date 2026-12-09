@@ -16,6 +16,13 @@ import {
   parsePollSpec,
 } from "./polls.js";
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
+import {
+  parseWidgetAction,
+  type WidgetAction,
+  WidgetError,
+  type WidgetOutcome,
+  type WidgetQueryEvent,
+} from "./widgets.js";
 /**
  * Messages exchanged between the sidecar and its clients over the IPC socket,
  * one JSON value per line (see `ndjson.ts`).
@@ -222,6 +229,8 @@ export type SessionEvent =
       /** Whether the buttons were removed after this press (sent with `once`). */
       removed?: boolean;
     }
+  /** A request from a widget the session subscribed to; answer within the deadline. Data. */
+  | WidgetQueryEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
   | {
       type: "admin-result";
@@ -302,6 +311,11 @@ export type Request =
    * session only, chats it may send to, and the owner's confirmation per the bot's policy.
    */
   | { id: number; type: "admin"; sessionId: string; chatId?: number; action: AdminAction }
+  /**
+   * A widget action (create from a layout file, update, subscribe, answer,
+   * list, remove, resend); attached session only, chats it may send to.
+   */
+  | { id: number; type: "widget"; sessionId: string; chatId?: number; action: WidgetAction }
   /** Sends to `chatId` (in `threadId`, if given), or to the owner's private chat when omitted. */
   | ({
       id: number;
@@ -760,7 +774,9 @@ export type ErrorCode =
   /** Transcription is not set up or not ready, or the transcriber failed. */
   | "transcribe-failed"
   /** An admin action was refused (missing right, not an administrator) or failed. */
-  | "admin-failed";
+  | "admin-failed"
+  /** A widget action was refused (invalid layout or data, unknown widget) or failed. */
+  | "widget-failed";
 
 export interface StatusResult {
   registered: boolean;
@@ -850,6 +866,7 @@ export type Response =
       presses?: ButtonPress[];
       admin?: AdminOutcome;
       own?: OwnMessageOutcome;
+      widget?: WidgetOutcome;
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
@@ -1187,6 +1204,18 @@ export function parseRequest(value: unknown): Request {
         ...(ids !== undefined && { messageIds: [...new Set(ids as number[])] }),
         ...(ephemeralId !== undefined && { ephemeralId }),
       };
+    }
+    case "widget": {
+      const chatId = optionalInteger(record, "chatId");
+      try {
+        const action = parseWidgetAction(record.action);
+        return { id, type, sessionId, ...(chatId !== undefined && { chatId }), action };
+      } catch (error) {
+        if (error instanceof WidgetError) {
+          throw new ProtocolError(error.message);
+        }
+        throw error;
+      }
     }
     case "admin": {
       const chatId = optionalInteger(record, "chatId");

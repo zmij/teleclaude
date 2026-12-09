@@ -157,6 +157,25 @@ export interface SendMediaOptions {
  * them only when asked for, in groups only to administrators, and never for
  * reactions set by bots.
  */
+/** A request from a widget (Bot API 10.4 `widget_query`); grammY's types predate it. */
+export interface TgWidgetQuery {
+  id: string;
+  from: {
+    id: number;
+    is_bot?: boolean;
+    first_name?: string;
+    last_name?: string;
+    username?: string;
+  };
+  chat?: { id: number; type: string; title?: string };
+  message_id?: number;
+  inline_message_id?: string;
+  /** Data of the query, 1-64 bytes. */
+  data: string;
+  type?: { type: string };
+  widget_id?: string;
+}
+
 export type ReactionUpdate =
   | {
       kind: "change";
@@ -253,6 +272,7 @@ export interface TelegramPort {
     onReaction?: (update: ReactionUpdate) => Promise<void>,
     onCallback?: (press: CallbackPress) => Promise<void>,
     onMembership?: (update: MembershipUpdate) => Promise<void>,
+    onWidgetQuery?: (query: TgWidgetQuery) => Promise<void>,
   ): void;
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
@@ -667,12 +687,20 @@ export class Telegram implements TelegramPort {
     onReaction?: (update: ReactionUpdate) => Promise<void>,
     onCallback?: (press: CallbackPress) => Promise<void>,
     onMembership?: (update: MembershipUpdate) => Promise<void>,
+    onWidgetQuery?: (query: TgWidgetQuery) => Promise<void>,
   ): void {
     if (this.#bot !== undefined) {
       throw new Error("already polling");
     }
     // A grammY Bot cannot be started twice, so each polling run gets its own.
     const bot = new Bot(this.#token.reveal());
+    if (onWidgetQuery !== undefined) {
+      // grammY's filters don't know widget_query (Bot API 10.4): read it off the raw update.
+      bot.use((ctx, next) => {
+        const query = (ctx.update as { widget_query?: TgWidgetQuery }).widget_query;
+        return query === undefined ? next() : onWidgetQuery(query);
+      });
+    }
     bot.on("message", (ctx) => onMessage(ctx.message));
     if (onPoll !== undefined) {
       bot.on("poll_answer", (ctx) => onPoll({ kind: "answer", answer: ctx.pollAnswer }));
@@ -778,6 +806,8 @@ export class Telegram implements TelegramPort {
           "my_chat_member",
           "chat_member",
           "chat_join_request",
+          // Requests from widgets (Bot API 10.4); grammY's update list predates it.
+          "widget_query" as "message",
         ],
       })
       .then(
