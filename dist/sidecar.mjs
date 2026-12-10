@@ -37025,6 +37025,129 @@ var SidecarTelemetry = class {
   }
 };
 
+// src/sidecar/unrecognised.ts
+function describeUpdate(raw) {
+  const type = Object.keys(raw).find((key) => key !== "update_id") ?? "unknown";
+  const chatId = chatIdOf(raw[type]);
+  return { type, ...chatId !== void 0 && { chatId } };
+}
+function chatIdOf(payload) {
+  if (typeof payload !== "object" || payload === null) {
+    return void 0;
+  }
+  const { chat, message } = payload;
+  const id = chat?.id;
+  if (typeof id === "number") {
+    return id;
+  }
+  return message === void 0 ? void 0 : chatIdOf(message);
+}
+var CONTENT = /* @__PURE__ */ new Set([
+  "text",
+  "caption",
+  "photo",
+  "document",
+  "video",
+  "audio",
+  "voice",
+  "animation",
+  "sticker",
+  "video_note"
+]);
+var SERVICE = /* @__PURE__ */ new Set([
+  "pinned_message",
+  "forum_topic_created",
+  "forum_topic_edited",
+  "forum_topic_closed",
+  "forum_topic_reopened",
+  "general_forum_topic_hidden",
+  "general_forum_topic_unhidden",
+  "boost_added",
+  // Joins and leaves come as chat_member updates too.
+  "new_chat_members",
+  "left_chat_member"
+]);
+var METADATA = /* @__PURE__ */ new Set([
+  "message_id",
+  "message_thread_id",
+  "direct_messages_topic",
+  "from",
+  "sender_chat",
+  "sender_boost_count",
+  "sender_business_bot",
+  "sender_tag",
+  "date",
+  "business_connection_id",
+  "chat",
+  "forward_origin",
+  "is_topic_message",
+  "is_automatic_forward",
+  "reply_to_message",
+  "external_reply",
+  "quote",
+  "reply_to_story",
+  "reply_to_checklist_task_id",
+  "reply_to_poll_option_id",
+  "via_bot",
+  "edit_date",
+  "has_protected_content",
+  "is_from_offline",
+  "is_paid_post",
+  "media_group_id",
+  "author_signature",
+  "paid_star_count",
+  "entities",
+  "caption_entities",
+  "link_preview_options",
+  "effect_id",
+  "show_caption_above_media",
+  "has_media_spoiler",
+  "reply_markup",
+  "ephemeral_message_id",
+  "receiver_user"
+]);
+function unrecognisedMessage(message) {
+  const fields = Object.keys(message).filter((key) => message[key] !== void 0).sort();
+  if (fields.some((field2) => CONTENT.has(field2) || SERVICE.has(field2))) {
+    return void 0;
+  }
+  const unknown = fields.filter((field2) => !METADATA.has(field2));
+  return { kind: unknown.length > 0 ? unknown.join(",") : "none", fields };
+}
+var OncePerKind = class {
+  #window;
+  #seen = /* @__PURE__ */ new Map();
+  /** `windowMs`: how long a kind is held back after it is let through. */
+  constructor(windowMs) {
+    this.#window = windowMs;
+  }
+  /**
+   * Whether to log this kind now: the number held back since it was last let through
+   * (0 the first time), or undefined to hold it back.
+   */
+  admit(kind, now) {
+    const seen = this.#seen.get(kind);
+    if (seen !== void 0 && now < seen.until) {
+      seen.held++;
+      return void 0;
+    }
+    if (seen === void 0 && this.#seen.size >= MAX_KINDS) {
+      this.#forgetExpired(now);
+    }
+    this.#seen.set(kind, { until: now + this.#window, held: 0 });
+    return seen?.held ?? 0;
+  }
+  #forgetExpired(now) {
+    for (const [kind, seen] of this.#seen) {
+      if (now >= seen.until) {
+        this.#seen.delete(kind);
+      }
+    }
+  }
+};
+var MAX_KINDS = 256;
+var UNRECOGNISED_WINDOW_MS = 60 * 60 * 1e3;
+
 // src/sidecar/telegram.ts
 var MAX_MESSAGE_LENGTH = 4096;
 function displayName(user) {
@@ -37443,7 +37566,7 @@ var Telegram = class {
   get polling() {
     return this.#bot?.isRunning() ?? false;
   }
-  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost) {
+  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost, onUnrecognised) {
     if (this.#bot !== void 0) {
       throw new Error("already polling");
     }
@@ -37570,6 +37693,11 @@ var Telegram = class {
           ...link !== void 0 && { link },
           date: r.date
         });
+      });
+    }
+    if (onUnrecognised !== void 0) {
+      bot.use((ctx) => {
+        onUnrecognised(describeUpdate(ctx.update));
       });
     }
     bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
@@ -40126,11 +40254,33 @@ async function startSidecar(deps) {
     const moved = reply === void 0 ? void 0 : store.movedTo(message.chat.id, reply.message_id);
     return reply === void 0 || moved === void 0 ? message : { ...message, reply_to_message: { ...reply, message_id: moved.newId } };
   };
+  const unrecognised = new OncePerKind(UNRECOGNISED_WINDOW_MS);
+  const noteUnrecognised = (message) => {
+    const found = unrecognisedMessage(message);
+    if (found === void 0) {
+      return;
+    }
+    const held = unrecognised.admit(`message:${found.kind}`, now());
+    if (held !== void 0) {
+      events.info(
+        "telegram.message.unrecognised",
+        `a message with no content read: ${found.kind}`,
+        {
+          message_kind: found.kind,
+          fields: found.fields.join(","),
+          chat_id: message.chat.id,
+          message_id: message.message_id,
+          ...held > 0 && { held_back: held }
+        }
+      );
+    }
+  };
   const handle2 = async (received) => {
     if (bot.setupMode) {
       return handleSetup(received);
     }
     membership.observe(received.chat.id);
+    noteUnrecognised(received);
     const message = await moveTagged(withMovedReply(received));
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
@@ -40575,6 +40725,20 @@ async function startSidecar(deps) {
         await boosts.onBoost(update);
       } catch (error) {
         log2(`handling a boost update failed: ${error.message}`);
+      }
+    },
+    (update) => {
+      const held = unrecognised.admit(`update:${update.type}`, now());
+      if (held !== void 0) {
+        events.info(
+          "telegram.update.unrecognised",
+          `an update no handler takes: ${update.type}`,
+          {
+            update_type: update.type,
+            chat_id: update.chatId,
+            ...held > 0 && { held_back: held }
+          }
+        );
       }
     }
   );
