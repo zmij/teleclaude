@@ -86,10 +86,12 @@ describe("MessageStore", () => {
     store.record(at(1), { action: "forward", text: "x" }, 1000);
     store.record(at(2), { action: "ignore", reason: "not-addressed" }, 1000);
     store.record(at(3), { action: "stale" }, 1000);
+    store.record(at(4), { action: "tagged" }, 1000);
     expect(store.wasAddressed(GROUP, 1)).toBe(true);
     expect(store.wasAddressed(GROUP, 2)).toBe(false);
     expect(store.wasAddressed(GROUP, 3)).toBe(true);
-    expect(store.wasAddressed(GROUP, 4)).toBe(false);
+    expect(store.wasAddressed(GROUP, 4)).toBe(true);
+    expect(store.wasAddressed(GROUP, 5)).toBe(false);
     expect(store.wasAddressed(-100999, 1)).toBe(false);
   });
 

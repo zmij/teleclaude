@@ -1660,7 +1660,20 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       peerGuard.human(message.chat.id);
     }
     const decision = stale ? routed : guardPeer(message, routed, tagged);
-    const recorded: Route = stale && decision.action === "forward" ? { action: "stale" } : decision;
+    // Not addressed to the bot, but it carries a watched tag: delivered for the tag.
+    const forTag =
+      decision.action === "ignore" &&
+      TAG_DISPATCH_REASONS.has(decision.reason) &&
+      message.chat.type !== "private" &&
+      message.chat.type !== "channel" &&
+      !stale &&
+      tagged.dispatch !== undefined;
+    const recorded: Route =
+      stale && decision.action === "forward"
+        ? { action: "stale" }
+        : forTag
+          ? { action: "tagged" }
+          : decision;
     const row = store.record(message, recorded, undefined, tags);
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
@@ -1692,16 +1705,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         entities,
       });
     }
-    if (
-      decision.action === "ignore" &&
-      TAG_DISPATCH_REASONS.has(decision.reason) &&
-      message.chat.type !== "private" &&
-      message.chat.type !== "channel" &&
-      !stale &&
-      tagged.dispatch !== undefined
-    ) {
-      // Not addressed to the bot, but it carries a watched tag: delivered for
-      // the tag only, quietly (no reaction, no "typing…", no notice when no
+    if (forTag) {
+      // Delivered for the tag only, quietly (no reaction, no "typing…", no notice when no
       // session is attached).
       const forwardedFrom =
         message.forward_origin !== undefined ? originName(message.forward_origin) : undefined;
