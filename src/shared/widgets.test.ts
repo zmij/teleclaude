@@ -106,76 +106,91 @@ describe("parseWidgetAction", () => {
     expect(() => parseWidgetAction({ kind: "create", layoutPath: "/w", silent: 1 })).toThrow(
       /silent must be/,
     );
-    expect(parseWidgetAction({ kind: "answer", queryId: "q", by: "agent" })).toEqual({
+    expect(parseWidgetAction({ kind: "answer", queryId: "q", by: "delegate" })).toEqual({
       kind: "answer",
       queryId: "q",
-      by: "agent",
+      by: "delegate",
     });
     expect(() => parseWidgetAction({ kind: "answer", queryId: "q", by: "robot" })).toThrow(
       /by must be one of/,
     );
     expect(
-      parseWidgetAction({ kind: "handler", type: "*", handler: "triage", model: "haiku" }),
-    ).toEqual({ kind: "handler", type: "*", handler: "triage", model: "haiku" });
-    expect(parseWidgetAction({ kind: "handler", type: "dashboard", handler: "config" })).toEqual({
+      parseWidgetAction({ kind: "handler", type: "*", route: "triage", model: "haiku" }),
+    ).toEqual({ kind: "handler", type: "*", route: "triage", model: "haiku" });
+    expect(parseWidgetAction({ kind: "handler", type: "dashboard", route: "config" })).toEqual({
       kind: "handler",
       type: "dashboard",
-      handler: "config",
+      route: "config",
     });
-    expect(() => parseWidgetAction({ kind: "handler", type: "a b", handler: "session" })).toThrow(
+    expect(() => parseWidgetAction({ kind: "handler", type: "a b", route: "agent" })).toThrow(
       /type must be/,
     );
-    expect(() => parseWidgetAction({ kind: "handler", type: "x", handler: "off" })).toThrow(
-      /handler must be/,
+    expect(() => parseWidgetAction({ kind: "handler", type: "x", route: "session" })).toThrow(
+      /route must be/,
     );
   });
 });
 
 describe("parseWidgetsConfig", () => {
-  it("reads the handler defaults and refuses unknown keys or modes", () => {
+  it("reads the default handler's route and refuses unknown keys, routes and old names", () => {
     expect(
-      parseWidgetsConfig({ handler: "triage", model: "haiku", instructions: " Be brief. " }, "w"),
+      parseWidgetsConfig(
+        { default: { route: "triage", model: "haiku", instructions: " Be brief. " } },
+        "w",
+      ),
     ).toEqual({
-      default: { handler: "triage", model: "haiku", instructions: "Be brief." },
+      default: { route: "triage", triage: { model: "haiku", instructions: "Be brief." } },
       types: {},
     });
-    expect(parseWidgetsConfig({}, "w")).toEqual({ default: { handler: "session" }, types: {} });
-    expect(parseWidgetsConfig({ handler: "off" }, "w").default.handler).toBe("session");
-    expect(() => parseWidgetsConfig({ handler: "robot" }, "w")).toThrow(/handler must be one of/);
+    expect(parseWidgetsConfig({}, "w")).toEqual({ default: { route: "agent" }, types: {} });
+    expect(() => parseWidgetsConfig({ default: { route: "robot" } }, "w")).toThrow(
+      /route must be one of/,
+    );
+    expect(() => parseWidgetsConfig({ default: { handler: "session" } }, "w")).toThrow(
+      "handler: session is now route: agent",
+    );
+    expect(() => parseWidgetsConfig({ default: { handler: "agent" } }, "w")).toThrow(
+      "handler: agent is now route: delegate",
+    );
+    expect(() => parseWidgetsConfig({ handler: "triage" }, "w")).toThrow(/go under default:/);
+    expect(() => parseWidgetsConfig({ default: { route: "deterministic" } }, "w")).toThrow(
+      /not allowed here/,
+    );
     expect(() => parseWidgetsConfig({ colour: "red" }, "w")).toThrow(/unknown key/);
   });
 
-  it("reads per-type handlers over a default, the older keys as a fallback", () => {
+  it("reads per-type handlers over a default, each route with its own definition", () => {
     const config = parseWidgetsConfig(
       {
-        handler: "triage",
-        model: "haiku",
-        instructions: "Old default.",
-        default: { handler: "agent", instructions: "New default." },
+        default: {
+          route: "delegate",
+          delegate: { instructions: "New default.", model: "sonnet" },
+          triage: { instructions: "Sort.", model: "haiku" },
+        },
         types: {
-          clock: { handler: "triage", instructions: "Answer with the time." },
-          board: { handler: "session" },
+          clock: { route: "triage", instructions: "Answer with the time." },
+          board: { route: "agent" },
         },
       },
       "w",
     );
     expect(config.default).toEqual({
-      handler: "agent",
-      model: "haiku",
-      instructions: "New default.",
+      route: "delegate",
+      delegate: { instructions: "New default.", model: "sonnet" },
+      triage: { instructions: "Sort.", model: "haiku" },
     });
     expect(widgetHandlerFor(config, "clock")).toEqual({
-      handler: "triage",
-      model: "haiku",
-      instructions: "Answer with the time.",
+      route: "triage",
+      triage: { instructions: "Answer with the time." },
+      delegate: { instructions: "New default.", model: "sonnet" },
     });
-    expect(widgetHandlerFor(config, "board").handler).toBe("session");
+    expect(widgetHandlerFor(config, "board").route).toBe("agent");
     expect(widgetHandlerFor(config, "other")).toEqual(config.default);
-    expect(() => parseWidgetsConfig({ types: { "a b": { handler: "agent" } } }, "w")).toThrow(
+    expect(() => parseWidgetsConfig({ types: { "a b": { route: "agent" } } }, "w")).toThrow(
       /widget type/,
     );
     expect(() => parseWidgetsConfig({ types: { a: { model: "haiku" } } }, "w")).toThrow(
-      /handler is required/,
+      /route is required/,
     );
     expect(() => parseWidgetsConfig({ default: { colour: 1 } }, "w")).toThrow(/unknown key/);
   });

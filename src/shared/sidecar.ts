@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { SidecarConnection } from "./client.js";
 import {
@@ -65,18 +64,24 @@ export async function listBots(projectDir: string | undefined): Promise<{
   };
 }
 
-/** A bot's delegation defaults for the plugin: model, mode and instruction text, nothing secret. */
-export interface DelegateSettings {
-  bot: string;
+/** One helper's settings for the plugin: its model, and its instructions when any. */
+export interface HelperSettings {
   model: string;
-  mode: DelegateMode;
-  /** Whether the config sets delegation defaults for this bot. */
-  configured: boolean;
   /**
-   * The instructions: the bot's configured instruction file, then the
+   * The instructions: the bot's configured ones for this helper, then the
    * project file's (as the plugin read it), each when present.
    */
   instructions?: string;
+}
+
+/** A bot's delegation defaults for the plugin: mode, and each helper's model and instructions; nothing secret. */
+export interface DelegateSettings {
+  bot: string;
+  mode: DelegateMode;
+  /** Whether the config sets delegation defaults for this bot. */
+  configured: boolean;
+  triage: HelperSettings;
+  delegate: HelperSettings;
   /** Where the instructions came from, for display. */
   instructionSources: string[];
 }
@@ -101,50 +106,48 @@ export async function delegateSettings(
 ): Promise<DelegateSettings> {
   const config = await loadConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
-  const delegate = bot.delegate;
-  const parts: string[] = [];
+  const delegation = bot.delegate;
   const sources: string[] = [];
-  if (delegate?.instructionsFile !== undefined) {
-    // A configured file must be readable: a typo should not go unnoticed.
-    parts.push(await readInstructions(delegate.instructionsFile));
-    sources.push(delegate.instructionsFile);
-  }
+  let project: string | undefined;
   if (projectFile !== undefined) {
     const { instructions } = parseProjectFile(projectFile.text, projectFile.where, projectDir);
-    if (instructions !== undefined) {
-      parts.push(instructions);
-      sources.push(projectFile.where);
+    if (instructions !== undefined && instructions.trim() !== "") {
+      project = instructions.trim();
     }
   }
-  const instructions = parts
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .join("\n\n");
+  const helper = (name: "triage" | "delegate"): HelperSettings => {
+    const own = delegation?.[name];
+    const configured = own?.instructions !== undefined ? cleanInstructions(own.instructions) : "";
+    if (configured !== "") {
+      sources.push(`the bot's config (delegation.${name})`);
+    }
+    const instructions = [configured, project ?? ""].filter(Boolean).join("\n\n");
+    if (Buffer.byteLength(instructions) > MAX_INSTRUCTIONS_BYTES) {
+      throw new ConfigError(`the ${name} instructions are larger than 64 KiB`);
+    }
+    return {
+      model: own?.model ?? DEFAULT_DELEGATE_MODEL,
+      ...(instructions !== "" && { instructions }),
+    };
+  };
+  const triage = helper("triage");
+  const delegate = helper("delegate");
+  if (project !== undefined && projectFile !== undefined) {
+    sources.push(projectFile.where);
+  }
   return {
     bot: bot.name,
-    model: delegate?.model ?? DEFAULT_DELEGATE_MODEL,
-    mode: delegate?.mode ?? "agent",
-    configured: delegate !== undefined,
-    ...(instructions !== "" && { instructions }),
+    mode: delegation?.mode ?? "delegate",
+    configured: delegation !== undefined,
+    triage,
+    delegate,
     instructionSources: sources,
   };
 }
 
-/** Reads the configured instruction file. */
-async function readInstructions(file: string): Promise<string> {
-  let text: string;
-  try {
-    text = await readFile(file, "utf8");
-  } catch (error) {
-    throw new ConfigError(
-      `cannot read the delegate instructions ${file}: ${(error as Error).message}`,
-    );
-  }
-  if (Buffer.byteLength(text) > MAX_INSTRUCTIONS_BYTES) {
-    throw new ConfigError(`${file} is larger than 64 KiB`);
-  }
-  // HTML comments are notes for people, not instructions for the model.
-  return text.replace(/<!--[\s\S]*?-->/g, "");
+/** HTML comments are notes for people, not instructions for the model. */
+function cleanInstructions(text: string): string {
+  return text.replace(/<!--[\s\S]*?-->/g, "").trim();
 }
 
 function namedBot(config: Config, name: string): BotConfig {

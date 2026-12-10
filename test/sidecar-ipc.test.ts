@@ -377,10 +377,10 @@ describe("sidecar IPC with several sessions", () => {
   it("records the attached session's delegation for status, until it closes", async () => {
     const a = await session("a");
     await ctl({ type: "attach", sessionId: "a" });
-    await ctl({ type: "delegation", sessionId: "a", mode: "agent+triage", model: "haiku" });
+    await ctl({ type: "delegation", sessionId: "a", mode: "delegate+triage", model: "haiku" });
 
     expect((await ctl({ type: "status", sessionId: "x" })).status?.delegation).toEqual({
-      mode: "agent+triage",
+      mode: "delegate+triage",
       model: "haiku",
     });
     await ctl({ type: "delegation", sessionId: "a", mode: "off" });
@@ -397,7 +397,7 @@ describe("sidecar IPC with several sessions", () => {
 
   it("refuses delegation for a session without a bridge", async () => {
     await expect(
-      ctl({ type: "delegation", sessionId: "ghost", mode: "agent" }),
+      ctl({ type: "delegation", sessionId: "ghost", mode: "delegate" }),
     ).rejects.toMatchObject({
       code: "not-registered",
     });
@@ -556,8 +556,8 @@ describe("sidecar IPC: resuming after a session restarts", () => {
   });
 
   const SETTINGS = {
-    tagOverrides: [{ tag: "bug", watch: { to: "triage" } }],
-    delegation: { mode: "agent", model: "haiku" },
+    tagOverrides: [{ tag: "bug", watch: { route: "triage" } }],
+    delegation: { mode: "delegate", model: "haiku" },
   };
 
   it("gives a resumed session back the settings it recorded", async () => {

@@ -20,7 +20,7 @@ describe("parseRequest", () => {
     { id: 5, type: "send", sessionId: "s", text: "hello\nthere" },
     { id: 6, type: "send", sessionId: "s", text: "to a group", chatId: -100123 },
     { id: 7, type: "resume-polling", sessionId: "s" },
-    { id: 9, type: "delegation", sessionId: "s", mode: "agent+triage", model: "haiku" },
+    { id: 9, type: "delegation", sessionId: "s", mode: "delegate+triage", model: "haiku" },
     { id: 10, type: "delegation", sessionId: "s", mode: "off" },
     { id: 8, type: "send", sessionId: "s", text: "in a thread", chatId: 5, threadId: 42 },
   ])("accepts $type", (request) => {
@@ -954,7 +954,7 @@ describe("keep and pins requests", () => {
     expect(tags()).toEqual({ id: 1, type: "tags", sessionId: "s" });
     expect(
       tags([
-        { tag: "#Bug", watch: { to: "agent", model: "haiku", retention: "3d" } },
+        { tag: "#Bug", watch: { route: "delegate", model: "haiku", retention: "3d" } },
         { tag: "log" },
       ]),
     ).toMatchObject({
@@ -963,7 +963,7 @@ describe("keep and pins requests", () => {
           tag: "bug",
           watch: {
             tag: "bug",
-            to: "agent",
+            route: "delegate",
             model: "haiku",
             from: "all",
             retention: 3 * 24 * 60 * 60 * 1000,
@@ -976,8 +976,8 @@ describe("keep and pins requests", () => {
     expect(() => tags("bug")).toThrow(/overrides must be a list/);
     expect(() => tags([{ tag: "bad tag" }])).toThrow(/needs a tag/);
     expect(() => tags([{ tag: "a" }, { tag: "A" }])).toThrow(/changed twice/);
-    expect(() => tags([{ tag: "a", watch: { to: "inbox" } }])).toThrow(/to must be one of/);
-    expect(() => tags([{ tag: "a", watch: { instructions: "x" } }])).toThrow(/applies only/);
+    expect(() => tags([{ tag: "a", watch: { route: "inbox" } }])).toThrow(/route must be one of/);
+    expect(() => tags([{ tag: "a", watch: { instructions: "x" } }])).toThrow(/needs route/);
   });
 
   it("checks the pins actions and what they need", () => {

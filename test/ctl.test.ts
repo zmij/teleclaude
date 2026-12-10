@@ -217,7 +217,7 @@ describe("ctl command line", () => {
     });
     expect(run(["delegate-settings", where], "Be brief.\n").out).toMatchObject({
       ok: true,
-      instructions: "Be brief.",
+      delegate: { instructions: "Be brief." },
       instructionSources: ["/p/.claude/teleclaude.md"],
     });
   });
@@ -474,7 +474,7 @@ describe("ctl command line", () => {
     });
     expect(run(["widget-settings"]).out).toMatchObject({
       ok: true,
-      widgets: { default: { handler: "session" }, types: {} },
+      widgets: { default: { route: "agent" }, types: {} },
     });
   });
 

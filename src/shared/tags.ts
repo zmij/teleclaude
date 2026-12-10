@@ -3,9 +3,9 @@
  * where a tagged message goes, and how long it is kept.
  */
 
-/** Where a tagged message goes: the attached session, a triage model or a background agent. */
-export type TagTarget = "session" | "triage" | "agent";
-export const TAG_TARGETS: readonly TagTarget[] = ["session", "triage", "agent"];
+/** Where a tagged message goes, in the shared route vocabulary: the main session (agent), a helper sub-agent (delegate) or a small model (triage). */
+export type TagRoute = "agent" | "delegate" | "triage";
+export const TAG_ROUTES: readonly TagRoute[] = ["agent", "delegate", "triage"];
 
 /** Whose tagged messages are dispatched: anyone's, or only people with access. */
 export type TagFrom = "allowed" | "all";
@@ -15,10 +15,10 @@ export interface TagWatch {
   /** The tag, lowercase and without `#`. */
   tag: string;
   /** Where tagged messages go; without it they are only kept (and noted). */
-  to?: TagTarget;
-  /** For triage and agent targets: what the helper may handle. */
+  route?: TagRoute;
+  /** For the triage and delegate routes: what the helper may handle. */
   instructions?: string;
-  /** For triage and agent targets: the helper's model. */
+  /** For the triage and delegate routes: the helper's model. */
   model?: string;
   /** Whose messages are dispatched (default `all`: everyone's, as data unless they have access). */
   from: TagFrom;
@@ -28,6 +28,35 @@ export interface TagWatch {
   retention?: number | "forever";
   /** When a message carries several watched tags, the highest priority wins (default 0). */
   priority?: number;
+  /**
+   * Where strangers' tagged messages go instead (config only): a triage model,
+   * or nowhere (`route` unset: only kept). Never the main session.
+   */
+  stranger?: TagStrangerRoute;
+  /** What the sidecar itself does with a tagged message (config only; see TagActions). */
+  actions?: TagActions;
+}
+
+/** A tag's route for strangers: triage, or none (kept only). */
+export interface TagStrangerRoute {
+  route?: "triage";
+  instructions?: string;
+  model?: string;
+}
+
+/** How the sender of a moved message is told where it went. */
+export type MovedNote = "ephemeral" | "public" | "none";
+export const MOVED_NOTES: readonly MovedNote[] = ["ephemeral", "public", "none"];
+
+/**
+ * Actions the owner grants a tag in the config: the sidecar runs them itself,
+ * without a model and without the admin confirmation, on messages carrying the tag.
+ */
+export interface TagActions {
+  /** Forward a tagged message posted elsewhere in the group into this forum topic, and delete the original. */
+  moveToTopic: number;
+  /** How the sender is told (default ephemeral: only they see it). */
+  movedNote: MovedNote;
 }
 
 /** Hashtags are letters, digits and underscores; Telegram ends one at any other character. */
@@ -99,7 +128,13 @@ export function applyTagOverrides(
     if (change === undefined) {
       watches.push(watch);
     } else if (change.watch !== undefined) {
-      watches.push(change.watch);
+      // A session changes where tagged messages go, never what only the
+      // config grants: the strangers' route and the sidecar's actions stay.
+      watches.push({
+        ...change.watch,
+        ...(watch.stranger !== undefined && { stranger: watch.stranger }),
+        ...(watch.actions !== undefined && { actions: watch.actions }),
+      });
     }
   }
   const configured = new Set(config.map((watch) => watch.tag));
@@ -111,13 +146,13 @@ export function applyTagOverrides(
   return watches;
 }
 
-/** "#bug → agent (haiku), from allowed, 2 chats, kept 90d, priority 2": one line per watch. */
+/** "#bug → delegate (haiku), from allowed, 2 chats, kept 90d, priority 2": one line per watch. */
 export function describeTagWatch(watch: TagWatch): string {
   const day = 24 * 60 * 60 * 1000;
   const parts = [
-    watch.to === undefined
+    watch.route === undefined
       ? `#${watch.tag} (kept only)`
-      : `#${watch.tag} → ${watch.to}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
+      : `#${watch.tag} → ${watch.route}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
     ...(watch.from === "allowed" ? ["from allowed"] : []),
     ...(watch.chats !== undefined
       ? [`${watch.chats.length} chat${watch.chats.length === 1 ? "" : "s"}`]
@@ -130,8 +165,14 @@ export function describeTagWatch(watch: TagWatch): string {
         ]
       : []),
     ...(watch.priority !== undefined ? [`priority ${watch.priority}`] : []),
+    ...(watch.stranger !== undefined ? [`strangers → ${watch.stranger.route ?? "kept only"}`] : []),
+    ...(watch.actions !== undefined
+      ? [
+          `moved to topic ${watch.actions.moveToTopic}${watch.actions.movedNote === "none" ? "" : ` (${watch.actions.movedNote} note)`}`,
+        ]
+      : []),
     // A helper with nothing to answer from passes nearly every message on.
-    ...((watch.to === "triage" || watch.to === "agent") && watch.instructions === undefined
+    ...((watch.route === "triage" || watch.route === "delegate") && watch.instructions === undefined
       ? ["no instructions: passes nearly everything on"]
       : []),
   ];

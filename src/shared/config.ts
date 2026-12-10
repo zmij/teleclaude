@@ -5,13 +5,28 @@ import path from "node:path";
 import { inspect } from "node:util";
 import { parse } from "yaml";
 import { isReactionEmoji } from "./reactions.js";
-import { parseRouteSpec, ROUTE_SPEC_KEYS, RouteError, type RouteSpec } from "./routes.js";
 import {
+  type LooseRouteSpec,
+  looseRouteDefinition,
+  type PartialRouteDefinition,
+  parseLooseRouteSpec,
+  parseRouteSpec,
+  ROUTE_SPEC_KEYS,
+  type Route,
+  RouteError,
+  type RouteSpec,
+  type RouteSpecOptions,
+} from "./routes.js";
+import {
+  MOVED_NOTES,
+  type MovedNote,
   normalizeTag,
   TAG_FROM,
-  TAG_TARGETS,
+  TAG_ROUTES,
+  type TagActions,
   type TagFrom,
-  type TagTarget,
+  type TagRoute,
+  type TagStrangerRoute,
   type TagWatch,
 } from "./tags.js";
 import {
@@ -47,10 +62,10 @@ import { parseWidgetsConfig, WidgetError, type WidgetsConfig } from "./widgets.j
  * confirm: destructive      # optional; which admin actions wait for the owner's OK (also per bot)
  *
  * A bot may also set defaults for delegating its messages (see `DelegateConfig`):
- *     delegate:
- *       model: haiku
- *       instructions: ~/.config/teleclaude/agents/my_bot.md
- *       mode: agent+triage
+ *     delegation:
+ *       mode: delegate+triage
+ *       delegate: { instructions-file: ~/.config/teleclaude/agents/my_bot.md, model: haiku }
+ *       triage: { instructions: Answer greetings and pings., model: haiku }
  * projects:                 # optional; which bot a project (and its worktrees) uses
  *   ~/src/some-project: my_bot
  * ```
@@ -191,7 +206,7 @@ export interface BotConfig {
    * the bot was offline) are stored but not acted on; 0 turns that off.
    */
   staleAfterMs: number;
-  /** Defaults for delegating the bot's messages, if configured. */
+  /** Defaults for delegating the bot's messages (`delegation:`), if configured. */
   delegate?: DelegateConfig;
   /** Telegram commands for the bot's menu, by name (without the slash). */
   commands: ReadonlyMap<string, CommandConfig>;
@@ -404,9 +419,9 @@ function parseKeepReaction(value: unknown, where: string): string | undefined {
 }
 
 /** The `widgets:` section, with config errors reported as such. */
-function parseWidgets(value: unknown, where: string): WidgetsConfig {
+function parseWidgets(value: unknown, where: string, baseDir: string | undefined): WidgetsConfig {
   try {
-    return parseWidgetsConfig(value, where);
+    return parseWidgetsConfig(value, where, (file, at) => readInstructionsFile(file, at, baseDir));
   } catch (error) {
     if (error instanceof WidgetError) {
       throw new ConfigError(error.message);
@@ -639,18 +654,34 @@ export const RESERVED_COMMANDS: readonly string[] = [
 
 const DEFAULT_START_DESCRIPTION = "Start talking to the bot";
 
-/** How a session may hand a bot's routine messages to cheaper helpers. */
-export type DelegateMode = "off" | "triage" | "agent" | "agent+triage";
+/**
+ * How a session may hand a bot's routine messages to cheaper helpers, in the
+ * shared route vocabulary: `triage` (a small model answers routine messages),
+ * `delegate` (a helper sub-agent), `delegate+triage` (triage screens, the
+ * delegate answers routine messages), or `off` (all to the main session).
+ */
+export type DelegateMode = "off" | "triage" | "delegate" | "delegate+triage";
 
-export const DELEGATE_MODES: readonly DelegateMode[] = ["off", "triage", "agent", "agent+triage"];
+export const DELEGATE_MODES: readonly DelegateMode[] = [
+  "off",
+  "triage",
+  "delegate",
+  "delegate+triage",
+];
+
+/** The old names of the modes, for the error that names the new one. */
+const OLD_DELEGATE_MODES: Record<string, DelegateMode> = {
+  agent: "delegate",
+  "agent+triage": "delegate+triage",
+};
 
 export interface DelegateConfig {
-  /** Model for the delegate agent and the triage step (an alias such as `haiku`, or an id). */
-  model: string;
   /** Mode used when delegation is switched on without naming one. */
   mode: DelegateMode;
-  /** File with instructions on what may be handled without the main session. */
-  instructionsFile?: string;
+  /** The triage helper's definition (instructions, model); each part optional. */
+  triage?: PartialRouteDefinition;
+  /** The delegate helper's definition (instructions, model); each part optional. */
+  delegate?: PartialRouteDefinition;
 }
 
 export const DEFAULT_DELEGATE_MODEL = "haiku";
@@ -858,6 +889,11 @@ export function parseConfig(
       // Relative paths in a key from the settings file resolve against its folder.
       const baseOf = (key: string): string | undefined =>
         settings.keys.has(key) ? settings.dir : undefined;
+      if (bot.delegate !== undefined) {
+        throw new ConfigError(
+          `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`,
+        );
+      }
       rejectUnknownKeys(
         bot,
         [
@@ -865,7 +901,7 @@ export function parseConfig(
           "owner-id",
           "retention",
           "stale-after",
-          "delegate",
+          "delegation",
           "commands",
           "transcribe",
           "confirm",
@@ -937,9 +973,9 @@ export function parseConfig(
           ? defaultRetentionMs
           : parseDuration(bot.retention, `${where}: retention`);
       const delegate =
-        bot.delegate === undefined
+        bot.delegation === undefined
           ? undefined
-          : parseDelegate(bot.delegate, `${where}.delegate`, baseOf("delegate"));
+          : parseDelegate(bot.delegation, `${where}.delegation`, baseOf("delegation"));
       const pinnedRetentionMs = parsePinnedRetention(
         bot["pinned-retention"],
         `${where}: pinned-retention`,
@@ -981,7 +1017,7 @@ export function parseConfig(
             ? defaultConfirm
             : parseConfirm(bot.confirm, `${where}: confirm`),
         ...(bot.widgets !== undefined && {
-          widgets: parseWidgets(bot.widgets, `${where}.widgets`),
+          widgets: parseWidgets(bot.widgets, `${where}.widgets`, baseOf("widgets")),
         }),
         // A bot's own telemetry keys override the top-level ones, key by key.
         telemetry:
@@ -1184,29 +1220,50 @@ function checkPhoto(value: unknown, where: string, baseDir: string | undefined):
   return file;
 }
 
+/**
+ * A bot's `delegation:`: `mode`, and the `triage:` and `delegate:` helpers'
+ * definitions (instructions or instructions-file, and model), each optional.
+ */
 function parseDelegate(value: unknown, where: string, baseDir: string | undefined): DelegateConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["model", "mode", "instructions"], where);
-  const model = map.model ?? DEFAULT_DELEGATE_MODEL;
-  if (typeof model !== "string" || model.trim() === "") {
-    throw new ConfigError(`${where}.model must be a model name such as haiku`);
+  if (map.model !== undefined) {
+    throw new ConfigError(
+      `${where}.model is now a model per helper: ${where}.delegate.model and ${where}.triage.model`,
+    );
   }
-  const mode = map.mode ?? "agent";
+  if (map.instructions !== undefined) {
+    throw new ConfigError(
+      `${where}.instructions is now an instructions-file per helper: ${where}.delegate.instructions-file and ${where}.triage.instructions-file`,
+    );
+  }
+  rejectUnknownKeys(map, ["mode", "triage", "delegate"], where);
+  const mode = map.mode ?? "delegate";
+  if (typeof mode === "string" && OLD_DELEGATE_MODES[mode] !== undefined) {
+    throw new ConfigError(`${where}: mode: ${mode} is now mode: ${OLD_DELEGATE_MODES[mode]}`);
+  }
   if (typeof mode !== "string" || !DELEGATE_MODES.includes(mode as DelegateMode)) {
     throw new ConfigError(`${where}.mode must be one of ${DELEGATE_MODES.join(", ")}`);
   }
-  let instructionsFile: string | undefined;
-  if (map.instructions !== undefined) {
-    if (typeof map.instructions !== "string" || map.instructions === "") {
-      throw new ConfigError(`${where}.instructions must be the path of a file`);
+  const definitions: { triage?: PartialRouteDefinition; delegate?: PartialRouteDefinition } = {};
+  for (const helper of ["triage", "delegate"] as const) {
+    const given = map[helper];
+    if (given === undefined || given === null) {
+      continue;
     }
-    instructionsFile = resolvePath(map.instructions, `${where}.instructions`, baseDir);
+    const at = `${where}.${helper}`;
+    const definition = expectMap(given, at);
+    rejectUnknownKeys(definition, ["instructions", "instructions-file", "model"], at);
+    const spec = looseRouteSpecOf({ ...definition, route: helper }, at, {
+      allowed: [helper],
+      default: helper,
+      readInstructions: (file, fileAt) => readInstructionsFile(file, fileAt, baseDir),
+    });
+    const parsed = spec[helper];
+    if (parsed !== undefined) {
+      definitions[helper] = parsed;
+    }
   }
-  return {
-    model: model.trim(),
-    mode: mode as DelegateMode,
-    ...(instructionsFile !== undefined && { instructionsFile }),
-  };
+  return { mode: mode as DelegateMode, ...definitions };
 }
 
 function expectMap(value: unknown, where: string): Record<string, unknown> {
@@ -1250,12 +1307,21 @@ export function parseShortDuration(value: unknown, where: string): number {
   return amount * unit;
 }
 
-const TAG_KEYS = ["to", "instructions", "model", "from", "chats", "retention", "priority"];
+const TAG_KEYS = ["route", "instructions", "model", "from", "chats", "retention", "priority"];
+/** Keys only the owner's files may set: never a session's tag_watch request. */
+const TAG_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger", "actions"];
+
+/** The old `to:` values, for the error that names their route. */
+const OLD_TAG_TARGETS: Record<string, TagRoute> = {
+  session: "agent",
+  agent: "delegate",
+  triage: "triage",
+};
 
 /**
- * A bot's `tags:`: hashtag (with or without `#`) → `{ to, instructions, model,
- * from, chats, retention, priority }`, every key optional. Kept in config order,
- * which breaks ties between tags of the same priority.
+ * A bot's `tags:`: hashtag (with or without `#`) → `{ route, instructions,
+ * model, from, chats, retention, priority, stranger, actions }`, every key
+ * optional. Kept in config order, which breaks ties between tags of the same priority.
  */
 export function parseTags(
   value: unknown,
@@ -1283,60 +1349,68 @@ export function parseTags(
   return watches;
 }
 
-/** One watch's settings, from the config or from a session's tag_watch request. */
+/**
+ * One watch's settings, from the config or from a session's tag_watch request.
+ *
+ * Where tagged messages go is `route:` in the shared vocabulary (`agent`: the
+ * main session, `delegate`: a helper sub-agent, `triage`: a small model);
+ * without it they are only kept. A helper route may leave out its definition
+ * (the plugin's default instructions apply). `stranger:` and `actions:` come
+ * only from the owner's files.
+ */
 export function parseTagWatch(
   tag: string,
   value: unknown,
   where: string,
   options: TagWatchOptions = {},
 ): TagWatch {
-  const map = { ...expectMap(value, where) };
+  const map = expectMap(value, where);
+  if (map.to !== undefined) {
+    const route = typeof map.to === "string" ? OLD_TAG_TARGETS[map.to] : undefined;
+    throw new ConfigError(
+      route !== undefined
+        ? `${where}: to: ${map.to} is now route: ${route}`
+        : `${where}: to: is now route: (agent, delegate or triage)`,
+    );
+  }
   rejectUnknownKeys(
     map,
-    options.files === true ? [...TAG_KEYS, "instructions-file"] : TAG_KEYS,
+    options.files === true ? [...TAG_KEYS, ...TAG_FILE_KEYS] : TAG_KEYS,
     where,
   );
-  if (map["instructions-file"] !== undefined) {
-    if (map.instructions !== undefined) {
-      throw new ConfigError(`${where}: set instructions or instructions-file, not both`);
-    }
-    const file = resolvePath(
-      map["instructions-file"],
-      `${where}.instructions-file`,
-      options.baseDir,
-    );
-    let text: string;
+  const readInstructions = (file: unknown, at: string): string => {
+    const resolved = resolvePath(file, at, options.baseDir);
     try {
-      text = readFileSync(file, "utf8");
+      return readFileSync(resolved, "utf8");
     } catch (error) {
-      throw new ConfigError(
-        `${where}.instructions-file: cannot read ${file}: ${(error as Error).message}`,
-      );
+      throw new ConfigError(`${at}: cannot read ${resolved}: ${(error as Error).message}`);
     }
-    if (text.trim() === "") {
-      throw new ConfigError(`${where}.instructions-file: ${file} is empty`);
-    }
-    map.instructions = text;
-  }
+  };
   const watch: TagWatch = { tag, from: "all" };
-  if (map.to !== undefined) {
-    if (typeof map.to !== "string" || !(TAG_TARGETS as readonly string[]).includes(map.to)) {
-      throw new ConfigError(`${where}.to must be one of ${TAG_TARGETS.join(", ")}`);
+  if (map.route !== undefined) {
+    const spec = looseRouteSpecOf(map, where, {
+      allowed: TAG_ROUTES,
+      default: "agent",
+      refused: {
+        deterministic: "a tag has no fixed answer; leave route out to only keep tagged messages",
+      },
+      readInstructions,
+    });
+    watch.route = spec.route;
+    const definition = looseRouteDefinition(spec);
+    if (definition?.instructions !== undefined) {
+      watch.instructions = definition.instructions;
     }
-    watch.to = map.to as TagTarget;
-  }
-  for (const key of ["instructions", "model"] as const) {
-    const text = map[key];
-    if (text === undefined) {
-      continue;
+    if (definition?.model !== undefined) {
+      watch.model = definition.model;
     }
-    if (typeof text !== "string" || text.trim() === "") {
-      throw new ConfigError(`${where}.${key} must be a non-empty string`);
+  } else {
+    const given = ["instructions", "instructions-file", "model", "triage", "delegate"].find(
+      (key) => map[key] !== undefined,
+    );
+    if (given !== undefined) {
+      throw new ConfigError(`${where}.${given} needs route: triage or route: delegate`);
     }
-    if (watch.to !== "triage" && watch.to !== "agent") {
-      throw new ConfigError(`${where}.${key} applies only to: to: triage or to: agent`);
-    }
-    watch[key] = text.trim();
   }
   if (map.from !== undefined) {
     if (typeof map.from !== "string" || !(TAG_FROM as readonly string[]).includes(map.from)) {
@@ -1364,7 +1438,98 @@ export function parseTagWatch(
     }
     watch.priority = map.priority;
   }
+  if (map.stranger !== undefined) {
+    watch.stranger = parseTagStranger(map.stranger, `${where}.stranger`, readInstructions);
+  }
+  if (map.actions !== undefined) {
+    if (watch.chats === undefined) {
+      throw new ConfigError(
+        `${where}.actions needs chats: a topic id belongs to a group, so list the group`,
+      );
+    }
+    watch.actions = parseTagActions(map.actions, `${where}.actions`);
+  }
   return watch;
+}
+
+/** The route keys of a config map. */
+function routeKeysOf(map: Record<string, unknown>): Record<string, unknown> {
+  const spec: Record<string, unknown> = {};
+  for (const key of ROUTE_SPEC_KEYS) {
+    if (map[key] !== undefined) {
+      spec[key] = map[key];
+    }
+  }
+  return spec;
+}
+
+/** Runs a route parser, turning its RouteError into a ConfigError. */
+function asConfigError<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+}
+
+/** The route keys of a config map, parsed with the shared vocabulary; helpers have default instructions (see parseLooseRouteSpec). */
+function looseRouteSpecOf<R extends Route>(
+  map: Record<string, unknown>,
+  where: string,
+  options: RouteSpecOptions<R>,
+): LooseRouteSpec<R> {
+  return asConfigError(() => parseLooseRouteSpec(routeKeysOf(map), where, options));
+}
+
+/** A tag's `stranger:`: `off` (only kept), or a route that may only be triage. */
+function parseTagStranger(
+  value: unknown,
+  where: string,
+  readInstructions: (file: unknown, at: string) => string,
+): TagStrangerRoute {
+  if (value === "off") {
+    return {};
+  }
+  const map = expectMap(value, where);
+  if (map.to !== undefined) {
+    throw new ConfigError(`${where}: to: is now route: (only triage for strangers)`);
+  }
+  rejectUnknownKeys(map, [...ROUTE_SPEC_KEYS], where);
+  const spec = looseRouteSpecOf(map, where, {
+    allowed: ["triage"] as const,
+    default: "triage",
+    refused: {
+      agent: "strangers never reach the main session",
+      delegate:
+        "not yet for strangers: their helper would need narrower tools than the delegate has",
+      deterministic: "a tag has no fixed answer; use stranger: off to only keep the messages",
+    },
+    readInstructions,
+  });
+  const definition = looseRouteDefinition(spec);
+  return {
+    route: "triage",
+    ...(definition?.instructions !== undefined && { instructions: definition.instructions }),
+    ...(definition?.model !== undefined && { model: definition.model }),
+  };
+}
+
+/** A tag's `actions:` (config only): `move-to-topic` and `moved-note`. */
+function parseTagActions(value: unknown, where: string): TagActions {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["move-to-topic", "moved-note"], where);
+  const topic = map["move-to-topic"];
+  if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0) {
+    throw new ConfigError(`${where}.move-to-topic must be a forum topic's thread id`);
+  }
+  const note = map["moved-note"] ?? "ephemeral";
+  if (typeof note !== "string" || !(MOVED_NOTES as readonly string[]).includes(note)) {
+    throw new ConfigError(`${where}.moved-note must be one of ${MOVED_NOTES.join(", ")}`);
+  }
+  return { moveToTopic: topic, movedNote: note as MovedNote };
 }
 
 /**
@@ -1463,8 +1628,15 @@ function parseStrangerRules(
   where: string,
 ): StrangerRules {
   const route = map.route ?? fallback.route;
-  if (route === "triage" || route === "agent") {
-    throw new ConfigError(`${where}.route: ${route} is not supported yet; use refuse or ignore`);
+  if (route === "agent") {
+    throw new ConfigError(
+      `${where}.route: agent is not allowed (strangers never reach the main session); use refuse or ignore`,
+    );
+  }
+  if (route === "triage" || route === "delegate" || route === "deterministic") {
+    throw new ConfigError(
+      `${where}.route: ${route} is not supported here yet; use refuse (a fixed answer) or ignore, or a tag's stranger: route (triage)`,
+    );
   }
   if (!STRANGER_ROUTES.includes(route as StrangerRoute)) {
     throw new ConfigError(`${where}.route must be refuse or ignore`);

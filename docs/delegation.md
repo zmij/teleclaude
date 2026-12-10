@@ -4,31 +4,78 @@ While a session works on something else, it can let cheaper helpers handle a bot
 messages: `/teleclaude delegate [bot] [mode]` (or Claude itself, through its `delegate` tool), and
 `/teleclaude undelegate [bot]` to take them back.
 
-| Mode           | Where messages go                                                                          |
-| -------------- | ------------------------------------------------------------------------------------------ |
-| `off`          | the main session (default)                                                                 |
-| `triage`       | a small model answers routine messages itself; the rest go to the main session             |
-| `agent`        | a background agent answers what its instructions allow and escalates the rest              |
-| `agent+triage` | the small model screens first: routine messages to the agent, the rest to the main session |
+| Mode              | Where messages go                                                                             |
+| ----------------- | --------------------------------------------------------------------------------------------- |
+| `off`             | the main session (default)                                                                    |
+| `triage`          | a small model answers routine messages itself; the rest go to the main session                |
+| `delegate`        | a background helper agent answers what its instructions allow and escalates the rest          |
+| `delegate+triage` | the small model screens first: routine messages to the delegate, the rest to the main session |
 
-- **The helpers' model** defaults to `haiku` (`delegate.model` in the config, or the tool's
-  `model`).
-- **What they may do:** the agent can reply, read history and bot info, react, run polls and
+- **Each helper has its own definition:** the triage model and the delegate each take a `model`
+  (default `haiku`) and instructions, under `delegation: triage:` and `delegation: delegate:` in the
+  config. The tool's `model` replaces both for the session.
+- **What they may do:** the delegate can reply, read history and bot info, react, run polls and
   transcribe voice notes; it cannot touch files or run commands. Media reaches it as a description.
-  Triage leaves media, forwards and replies that need history to the agent or the main session.
-- **Escalation:** the agent passes on what it cannot handle by messaging the main session directly
-  (Claude Code's own agent messaging), quoting the original message. `escalation: tool` routes this
-  through teleclaude instead, for setups where agents cannot message the main session.
-- If the agent stops or fails, messages come back to the main session.
-- Poll results and subscribed reactions go to the agent while delegation is on.
+  Triage leaves media, forwards and replies that need history to the delegate or the main session.
+- **Escalation:** the delegate passes on what it cannot handle by messaging the main session
+  directly (Claude Code's own agent messaging), quoting the original message. `escalation: tool`
+  routes this through teleclaude instead, for setups where agents cannot message the main session.
+- If the delegate stops or fails, messages come back to the main session.
+- Poll results and subscribed reactions go to the delegate while delegation is on.
+
+## Configuration
+
+```yaml
+telegram:
+  my_bot:
+    delegation:
+      mode: delegate+triage # the mode /teleclaude delegate uses when none is named; default delegate
+      triage:
+        instructions: Answer greetings and pings; everything else is not routine.
+        model: haiku
+      delegate:
+        instructions-file: ~/.config/teleclaude/agents/my_bot.md # or instructions: ...
+        model: sonnet
+```
+
+Each definition takes `instructions` or `instructions-file`, and `model`; all are optional.
+
+## Routes
+
+Every routing setting in teleclaude uses one vocabulary for where something goes:
+
+| Route           | Meaning                                                   |
+| --------------- | --------------------------------------------------------- |
+| `agent`         | the main session (the Claude Code session attached)       |
+| `delegate`      | a helper sub-agent, with its own instructions and model   |
+| `triage`        | a small, cheap model, with its own instructions and model |
+| `deterministic` | no model: the configured answer as written                |
+
+It is used by [tags](tags.md) (`route:`), [widget handlers](widgets.md) (`route:`), delegation modes
+(above), [welcomes](welcome.md), and strangers' tag routes. Where a setting takes `triage` or
+`delegate`, each may have its own definition under `triage:` / `delegate:`, so switching `route`
+alone picks the right one. Not every setting takes every route: people without access never reach
+`agent`. The older names are configuration errors that name their replacement:
+
+| Old                                             | New                                                                  |
+| ----------------------------------------------- | -------------------------------------------------------------------- |
+| bot key `delegate:`                             | `delegation:`                                                        |
+| `delegate: mode: agent` / `agent+triage`        | `delegation: mode: delegate` / `delegate+triage`                     |
+| `delegate: model:`                              | `delegation: triage: model:` and `delegation: delegate: model:`      |
+| `delegate: instructions:` (a file)              | `delegation: <helper>: instructions-file:`                           |
+| tag `to: session` / `agent` / `triage`          | `route: agent` / `delegate` / `triage`                               |
+| widgets `handler: session` / `agent` / `triage` | `route: agent` / `delegate` / `triage`, under `default:` or `types:` |
+
+A session's stored settings (delegation, widget handlers, tag changes) are upgraded to the new
+names by themselves.
 
 ## Instructions
 
 What the helpers may handle comes from, combined:
 
-1. the bot's `delegate.instructions` file in the config;
-2. the [project file](#the-project-file);
-3. anything the session adds when delegating.
+1. the helper's own instructions in the config (`delegation: triage:` or `delegate:`);
+2. the [project file](#the-project-file), for both helpers;
+3. anything the session adds when delegating, for both helpers.
 
 All of these are optional. The session can replace the first two with its own instructions (the
 `delegate` tool's `replace_instructions`), along with choosing the mode, model and escalation.
@@ -86,12 +133,13 @@ my-bot-settings/            # a git repository
 # my-bot-settings/my_bot.yaml
 owner-id: 123456789
 retention: 2w
-delegate:
-  mode: agent
-  instructions: agents/helpers.md # relative to this file
+delegation:
+  mode: delegate
+  delegate:
+    instructions-file: agents/helpers.md # relative to this file
 tags:
   idea:
-    to: agent
+    route: delegate
     instructions-file: agents/ideas.md
     chats: [-1001234567890]
 ```
@@ -100,8 +148,9 @@ tags:
   be set in `config.yaml` or in the settings file, not both, so nothing is overridden by surprise.
 - Relative paths in the settings file resolve against its own folder; in `config.yaml`, paths stay
   absolute or `~/…`, and a relative `settings:` resolves against `config.yaml`'s folder.
-- A tag's `instructions-file` is read into the tag's instructions when the sidecar starts. Only
-  `config.yaml` and settings files may name one; a session's `tag_watch` request cannot.
+- An `instructions-file` (a tag's, a widget handler's, a delegation helper's) is read when the
+  sidecar starts. Only `config.yaml` and settings files may name one; a session's `tag_watch`
+  request cannot.
 - The sidecar reads the files when it starts: after changing them, restart it
   (`/teleclaude restart`). A mistake in them stops the sidecar with an error naming the file, as a
   mistake in `config.yaml` does.

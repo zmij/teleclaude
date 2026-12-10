@@ -394,8 +394,11 @@ strangers:
       route: ignore # silent in this group
 ```
 
-Answering strangers through a helper model (`route: triage` or `agent`) is planned; for now the
-route is `refuse` or `ignore`.
+`refuse` and `ignore` are outcomes, not [routes](delegation.md#routes): strangers never reach the
+main session, so `route: agent` is refused, and answering them through a helper here
+(`triage`, `delegate`, `deterministic`) is not offered yet. A watched hashtag can give strangers'
+tagged messages a triage helper of their own: see [Hashtag watch](tags.md#people-without-access).
+The same `rate-per-hour` limits how often that helper answers each person.
 
 ## Topics
 

@@ -108,9 +108,9 @@ describe("answerCommand", () => {
     expect(await run("status")).toBe("No Claude session is connected.");
     context.attachedLabel = "project (abc)";
     expect(await run("status")).toBe("Connected to Claude session: project (abc)");
-    context.delegation = { mode: "agent+triage", model: "haiku" };
+    context.delegation = { mode: "delegate+triage", model: "haiku" };
     expect(await run("status")).toBe(
-      "Connected to Claude session: project (abc) (delegating: agent+triage, haiku)",
+      "Connected to Claude session: project (abc) (delegating: delegate+triage, haiku)",
     );
   });
 

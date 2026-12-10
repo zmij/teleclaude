@@ -1,5 +1,5 @@
 import type { TagDelivery } from "../shared/protocol.js";
-import { byPriority, normalizeTag, type TagWatch } from "../shared/tags.js";
+import { byPriority, normalizeTag, type TagStrangerRoute, type TagWatch } from "../shared/tags.js";
 import type { TgMessage } from "./routing.js";
 
 /**
@@ -39,6 +39,8 @@ export interface TagMatch {
   dispatch?: TagWatch;
   /** The other watched tags the message carries, for the note. */
   others: string[];
+  /** The sender is a stranger: a helper may answer, the session never sees it. */
+  stranger?: boolean;
 }
 
 /**
@@ -64,18 +66,39 @@ export function matchTags(
     (watch) =>
       tags.includes(watch.tag) && (watch.chats === undefined || watch.chats.includes(chatId)),
   );
-  const primary = matched.find((watch) => watch.to !== undefined);
-  const dispatch =
-    primary === undefined ||
-    (primary.from === "allowed" && !allowed) ||
-    (primary.to === "session" && stranger)
-      ? undefined
-      : primary;
+  const primary = matched.find(
+    (watch) => watch.route !== undefined || (stranger && watch.stranger?.route !== undefined),
+  );
+  let dispatch: TagWatch | undefined;
+  if (primary !== undefined && !(primary.from === "allowed" && !allowed)) {
+    if (!stranger) {
+      dispatch = primary.route !== undefined ? primary : undefined;
+    } else if (primary.stranger !== undefined) {
+      // The tag's own route for strangers: triage, or only kept.
+      dispatch =
+        primary.stranger.route === undefined ? undefined : strangerWatch(primary, primary.stranger);
+    } else if (primary.route === "triage") {
+      // Never the main session, and never a delegate that can pass it on to the session.
+      dispatch = primary;
+    }
+  }
   const lead = dispatch ?? primary ?? matched[0];
   return {
     matched,
     ...(dispatch !== undefined && { dispatch }),
     others: matched.filter((watch) => watch !== lead).map((watch) => watch.tag),
+    ...(stranger && { stranger: true }),
+  };
+}
+
+/** A watch as it applies to a stranger: the tag's strangers' route in place of its own. */
+function strangerWatch(watch: TagWatch, route: TagStrangerRoute): TagWatch {
+  const { instructions: _instructions, model: _model, ...rest } = watch;
+  return {
+    ...rest,
+    ...(route.route !== undefined && { route: route.route }),
+    ...(route.instructions !== undefined && { instructions: route.instructions }),
+    ...(route.model !== undefined && { model: route.model }),
   };
 }
 
@@ -116,11 +139,12 @@ export function tagDelivery(
   const dispatch = match.dispatch;
   return {
     name: lead.tag,
-    ...(dispatch?.to !== undefined && { to: dispatch.to }),
+    ...(dispatch?.route !== undefined && { route: dispatch.route }),
     ...(dispatch?.instructions !== undefined && { instructions: dispatch.instructions }),
     ...(dispatch?.model !== undefined && { model: dispatch.model }),
     ...(match.others.length > 0 && { others: match.others }),
     addressed,
     ...(forwardedFrom !== undefined && { forwardedFrom }),
+    ...(match.stranger === true && { noSession: true }),
   };
 }

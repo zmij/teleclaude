@@ -64,27 +64,27 @@ default-bot: alpha
   beta:
     api-key: "${TOKEN(2)}"
     owner-id: 1
-    delegate:
-      model: sonnet
+    delegation:
       mode: triage
-      instructions: ${instructions}
+      triage: { model: sonnet, instructions-file: ${instructions} }
 default-bot: alpha
 `);
     const beta = await delegateSettings(undefined, "beta");
     expect(beta).toEqual({
       bot: "beta",
-      model: "sonnet",
       mode: "triage",
       configured: true,
-      instructions: "Answer status questions yourself.",
-      instructionSources: [instructions],
+      triage: { model: "sonnet", instructions: "Answer status questions yourself." },
+      delegate: { model: "haiku" },
+      instructionSources: ["the bot's config (delegation.triage)"],
     });
     expect(JSON.stringify(beta)).not.toContain(TOKEN(2));
     expect(await delegateSettings(undefined)).toEqual({
       bot: "alpha",
-      model: "haiku",
-      mode: "agent",
+      mode: "delegate",
       configured: false,
+      triage: { model: "haiku" },
+      delegate: { model: "haiku" },
       instructionSources: [],
     });
 
@@ -94,13 +94,16 @@ default-bot: alpha
       "---\ncommands:\n  deploy: {description: Deploy}\n---\n" +
       "<!-- a note for people, not the model -->\nRelease dates are on the wiki.\n";
     expect(await delegateSettings(undefined, "beta", { text, where })).toMatchObject({
-      instructions: "Answer status questions yourself.\n\nRelease dates are on the wiki.",
-      instructionSources: [instructions, where],
+      triage: {
+        instructions: "Answer status questions yourself.\n\nRelease dates are on the wiki.",
+      },
+      delegate: { instructions: "Release dates are on the wiki." },
+      instructionSources: ["the bot's config (delegation.triage)", where],
     });
     expect(
       (await delegateSettings(undefined, "beta", { text: "<!-- notes only -->", where }))
         .instructionSources,
-    ).toEqual([instructions]);
+    ).toEqual(["the bot's config (delegation.triage)"]);
   });
 
   it("reports an unreadable instructions file", async () => {
@@ -108,11 +111,11 @@ default-bot: alpha
   alpha:
     api-key: "${TOKEN(1)}"
     owner-id: 1
-    delegate:
-      instructions: ${path.join(dir, "missing.md")}
+    delegation:
+      delegate: { instructions-file: ${path.join(dir, "missing.md")} }
 `);
     await expect(delegateSettings(undefined)).rejects.toThrow(
-      /cannot read the delegate instructions/,
+      /delegation\.delegate\.instructions-file: cannot read/,
     );
   });
 

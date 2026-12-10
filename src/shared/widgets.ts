@@ -1,5 +1,12 @@
 import { deflateSync } from "node:zlib";
 import type { SenderRef } from "./protocol.js";
+import {
+  type LooseRouteSpec,
+  type PartialRouteDefinition,
+  parseLooseRouteSpec,
+  ROUTE_SPEC_KEYS,
+  RouteError,
+} from "./routes.js";
 
 /**
  * Session-driven widgets (Bot API 10.4): a session writes an HTML layout to a
@@ -67,14 +74,14 @@ export type WidgetAction =
    * empty) even while a session is attached; resume undoes it.
    */
   | { kind: "stop" | "resume"; widgetId: number }
-  /** `by`: who in the session answered (its handler), for the logs. */
-  | { kind: "answer"; queryId: string; data?: string; by?: WidgetHandlerMode }
+  /** `by`: who in the session answered (its handler's route), for the logs. */
+  | { kind: "answer"; queryId: string; data?: string; by?: WidgetRoute }
   /**
    * The session changed who handles a widget type's requests ("*": types
    * without their own; "config": back to the bot's config). Only logged: the
    * session routes requests itself.
    */
-  | { kind: "handler"; type: string; handler: WidgetHandlerMode | "config"; model?: string }
+  | { kind: "handler"; type: string; route: WidgetRoute | "config"; model?: string }
   | { kind: "list" }
   | { kind: "remove" | "resend"; widgetId: number };
 
@@ -172,24 +179,28 @@ export interface WidgetsReportEvent {
 }
 
 /**
- * Who handles widget requests: the session itself, a small model, or a
- * helper agent. "off" is the old name of "session", still accepted.
+ * Who handles widget requests, in the shared route vocabulary: the main
+ * session (agent), a small model (triage), or a helper sub-agent (delegate).
  */
-export type WidgetHandlerMode = "session" | "triage" | "agent";
+export type WidgetRoute = "agent" | "triage" | "delegate";
 
-export const WIDGET_HANDLER_MODES: readonly WidgetHandlerMode[] = ["session", "triage", "agent"];
+export const WIDGET_ROUTES: readonly WidgetRoute[] = ["agent", "triage", "delegate"];
 
-/** One handler's settings (for the default, or one widget type). */
+/**
+ * One handler's settings (for the default, or one widget type): its route,
+ * and the definitions of its helpers, each optional (the plugin has default
+ * instructions). Both may be defined, so a session that switches the route
+ * (widget_handler) gets that route's own definition.
+ */
 export interface WidgetHandlerConfig {
-  handler: WidgetHandlerMode;
-  model?: string;
-  /** Instructions for the handler (how to answer requests). */
-  instructions?: string;
+  route: WidgetRoute;
+  triage?: PartialRouteDefinition;
+  delegate?: PartialRouteDefinition;
 }
 
 /**
  * The `widgets:` section of a bot's config: who handles widget requests, by
- * default and per widget type. A type's missing keys come from the default.
+ * default and per widget type. A type's missing definitions come from the default.
  */
 export interface WidgetsConfig {
   default: WidgetHandlerConfig;
@@ -197,15 +208,15 @@ export interface WidgetsConfig {
 }
 
 export const DEFAULT_WIDGETS_CONFIG: WidgetsConfig = {
-  default: { handler: "session" },
+  default: { route: "agent" },
   types: {},
 };
 
 /** A widget type: letters, digits, '-', '_' and '.', starting with a letter or digit. */
 const WIDGET_TYPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-function isHandlerMode(value: unknown): value is WidgetHandlerMode {
-  return typeof value === "string" && (WIDGET_HANDLER_MODES as readonly string[]).includes(value);
+function isWidgetRoute(value: unknown): value is WidgetRoute {
+  return typeof value === "string" && (WIDGET_ROUTES as readonly string[]).includes(value);
 }
 
 export function isWidgetType(value: unknown): value is string {
@@ -223,18 +234,18 @@ export function widgetTypeOf(layoutPath: string): string {
   return cleaned === "" ? "widget" : cleaned;
 }
 
-/** The handler settings for a widget type: the type's, filled in from the default. */
+/** The handler settings for a widget type: the type's, its definitions filled in from the default. */
 export function widgetHandlerFor(config: WidgetsConfig, type: string): WidgetHandlerConfig {
   const own = config.types[type];
   if (own === undefined) {
     return config.default;
   }
-  const model = own.model ?? config.default.model;
-  const instructions = own.instructions ?? config.default.instructions;
+  const triage = own.triage ?? config.default.triage;
+  const delegate = own.delegate ?? config.default.delegate;
   return {
-    handler: own.handler,
-    ...(model !== undefined && { model }),
-    ...(instructions !== undefined && { instructions }),
+    route: own.route,
+    ...(triage !== undefined && { triage }),
+    ...(delegate !== undefined && { delegate }),
   };
 }
 
@@ -392,8 +403,8 @@ export function parseWidgetAction(value: unknown): WidgetAction {
       if (typeof queryId !== "string" || queryId === "" || queryId.length > 256) {
         throw new WidgetError("queryId is required: the id of the widget's request");
       }
-      if (record.by !== undefined && !isHandlerMode(record.by)) {
-        throw new WidgetError(`by must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
+      if (record.by !== undefined && !isWidgetRoute(record.by)) {
+        throw new WidgetError(`by must be one of ${WIDGET_ROUTES.join(", ")}`);
       }
       return {
         kind: "answer",
@@ -401,7 +412,7 @@ export function parseWidgetAction(value: unknown): WidgetAction {
         ...(record.data !== undefined && {
           data: checkData("data", record.data, WIDGET_LIMITS.answer),
         }),
-        ...(isHandlerMode(record.by) && { by: record.by }),
+        ...(isWidgetRoute(record.by) && { by: record.by }),
       };
     }
     case "handler": {
@@ -409,11 +420,9 @@ export function parseWidgetAction(value: unknown): WidgetAction {
       if (type !== "*" && !isWidgetType(type)) {
         throw new WidgetError("type must be a widget type, or * for types without their own");
       }
-      const handler = record.handler;
-      if (handler !== "config" && !isHandlerMode(handler)) {
-        throw new WidgetError(
-          `handler must be one of ${WIDGET_HANDLER_MODES.join(", ")} or config`,
-        );
+      const route = record.route;
+      if (route !== "config" && !isWidgetRoute(route)) {
+        throw new WidgetError(`route must be one of ${WIDGET_ROUTES.join(", ")} or config`);
       }
       const model = record.model;
       if (
@@ -425,7 +434,7 @@ export function parseWidgetAction(value: unknown): WidgetAction {
       return {
         kind: "handler",
         type: type as string,
-        handler,
+        route,
         ...(typeof model === "string" && { model }),
       };
     }
@@ -438,32 +447,57 @@ export function parseWidgetAction(value: unknown): WidgetAction {
   }
 }
 
-const HANDLER_KEYS = ["handler", "model", "instructions"];
+/** The keys of one handler's settings. */
+const HANDLER_KEYS: readonly string[] = ROUTE_SPEC_KEYS;
 
-/** One handler's settings; `fallback` fills in the handler when it is not given. */
+/** The old names of the routes, for the error that names the new one. */
+const OLD_HANDLERS: Record<string, WidgetRoute> = {
+  session: "agent",
+  off: "agent",
+  agent: "delegate",
+  triage: "triage",
+};
+
+/** Reads an instructions file (the config resolves the path against its folder). */
+export type InstructionsReader = (value: unknown, where: string) => string;
+
+/** One handler's settings; without `route`, `fallback`. */
 function parseHandlerConfig(
   record: Record<string, unknown>,
   where: string,
-  fallback: WidgetHandlerMode | undefined,
+  fallback: WidgetRoute,
+  readInstructions: InstructionsReader,
 ): WidgetHandlerConfig {
-  const given = record.handler ?? fallback;
-  const handler = given === "off" ? "session" : given;
-  if (
-    typeof handler !== "string" ||
-    !(WIDGET_HANDLER_MODES as readonly string[]).includes(handler)
-  ) {
-    throw new WidgetError(`${where}.handler must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
+  if (record.handler !== undefined) {
+    const route = typeof record.handler === "string" ? OLD_HANDLERS[record.handler] : undefined;
+    throw new WidgetError(
+      route !== undefined
+        ? `${where}: handler: ${record.handler} is now route: ${route}`
+        : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`,
+    );
   }
-  for (const key of ["model", "instructions"] as const) {
-    const v = record[key];
-    if (v !== undefined && (typeof v !== "string" || v.trim() === "")) {
-      throw new WidgetError(`${where}.${key} must be non-empty text`);
+  const extra = Object.keys(record).filter((key) => !HANDLER_KEYS.includes(key));
+  if (extra.length > 0) {
+    throw new WidgetError(`${where}: unknown key(s): ${extra.join(", ")}`);
+  }
+  let spec: LooseRouteSpec<WidgetRoute>;
+  try {
+    spec = parseLooseRouteSpec(record, where, {
+      allowed: WIDGET_ROUTES,
+      default: fallback,
+      refused: { deterministic: "a widget's requests need an answer made for them" },
+      readInstructions,
+    });
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new WidgetError(error.message);
     }
+    throw error;
   }
   return {
-    handler: handler as WidgetHandlerMode,
-    ...(typeof record.model === "string" && { model: record.model.trim() }),
-    ...(typeof record.instructions === "string" && { instructions: record.instructions.trim() }),
+    route: spec.route,
+    ...(spec.triage !== undefined && { triage: spec.triage }),
+    ...(spec.delegate !== undefined && { delegate: spec.delegate }),
   };
 }
 
@@ -471,35 +505,38 @@ function isMap(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+const noInstructionFiles: InstructionsReader = (_value, where) => {
+  throw new WidgetError(`${where}: instruction files need a config file to resolve them against`);
+};
+
 /**
  * Validates the `widgets:` section of a bot's config: `default:` and
- * `types: { <type>: ... }`, each with handler, model and instructions. The
- * older top-level handler, model and instructions still work, as the default
- * (`default:` wins where both give a key).
+ * `types: { <type>: ... }`, each a route spec (route, triage:, delegate:, or
+ * the flat instructions / instructions-file and model of its route).
  */
-export function parseWidgetsConfig(value: unknown, where: string): WidgetsConfig {
+export function parseWidgetsConfig(
+  value: unknown,
+  where: string,
+  readInstructions: InstructionsReader = noInstructionFiles,
+): WidgetsConfig {
   if (!isMap(value)) {
+    throw new WidgetError(`${where} must be a map (default, types)`);
+  }
+  const unknown = Object.keys(value).filter((key) => !["default", "types"].includes(key));
+  if (unknown.length > 0) {
+    const old = unknown.find((key) => ["handler", "model", "instructions"].includes(key));
     throw new WidgetError(
-      `${where} must be a map (default, types; or handler, model, instructions)`,
+      old !== undefined
+        ? `${where}.${old}: the default handler's settings go under default: (with route: instead of handler:)`
+        : `${where}: unknown key(s): ${unknown.join(", ")}`,
     );
   }
-  const unknown = Object.keys(value).filter(
-    (key) => ![...HANDLER_KEYS, "default", "types"].includes(key),
-  );
-  if (unknown.length > 0) {
-    throw new WidgetError(`${where}: unknown key(s): ${unknown.join(", ")}`);
-  }
-  const legacy = parseHandlerConfig(value, where, "session");
-  let base = legacy;
+  let base: WidgetHandlerConfig = DEFAULT_WIDGETS_CONFIG.default;
   if (value.default !== undefined) {
     if (!isMap(value.default)) {
-      throw new WidgetError(`${where}.default must be a map (handler, model, instructions)`);
+      throw new WidgetError(`${where}.default must be a map (route, triage, delegate, ...)`);
     }
-    const extra = Object.keys(value.default).filter((key) => !HANDLER_KEYS.includes(key));
-    if (extra.length > 0) {
-      throw new WidgetError(`${where}.default: unknown key(s): ${extra.join(", ")}`);
-    }
-    base = { ...legacy, ...parseHandlerConfig(value.default, `${where}.default`, legacy.handler) };
+    base = parseHandlerConfig(value.default, `${where}.default`, "agent", readInstructions);
   }
   const types: Record<string, WidgetHandlerConfig> = {};
   if (value.types !== undefined) {
@@ -514,16 +551,12 @@ export function parseWidgetsConfig(value: unknown, where: string): WidgetsConfig
         );
       }
       if (!isMap(entry)) {
-        throw new WidgetError(`${at} must be a map (handler, model, instructions)`);
+        throw new WidgetError(`${at} must be a map (route, triage, delegate, ...)`);
       }
-      const extra = Object.keys(entry).filter((key) => !HANDLER_KEYS.includes(key));
-      if (extra.length > 0) {
-        throw new WidgetError(`${at}: unknown key(s): ${extra.join(", ")}`);
+      if (entry.route === undefined && entry.handler === undefined) {
+        throw new WidgetError(`${at}.route is required (${WIDGET_ROUTES.join(", ")})`);
       }
-      if (entry.handler === undefined) {
-        throw new WidgetError(`${at}.handler is required (${WIDGET_HANDLER_MODES.join(", ")})`);
-      }
-      types[type] = parseHandlerConfig(entry, at, undefined);
+      types[type] = parseHandlerConfig(entry, at, base.route, readInstructions);
     }
   }
   return { default: base, types };

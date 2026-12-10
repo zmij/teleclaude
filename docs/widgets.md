@@ -90,40 +90,45 @@ after that `remove` refuses and says so (stop it instead).
 
 ## Handlers: who answers requests
 
-A busy session doesn't have to answer every tap. A widget type's requests can go to:
+A busy session doesn't have to answer every tap. A widget type's requests go to a `route`, in the
+[shared vocabulary](delegation.md#routes):
 
-- `session`: the session itself (the default; `off` is the old name and still works);
+- `agent`: the main session itself (the default);
 - `triage`: a small model answers from instructions, and the ones it can't answer come to the
   session;
-- `agent`: a helper agent with only the widget tools (answer, update, list) answers and updates the
-  widgets; the session stays their owner.
+- `delegate`: a helper agent with only the widget tools (answer, update, list) answers and updates
+  the widgets; the session stays their owner.
 
-The bot's config sets a default and handlers per type; a type's missing `model` or `instructions`
-come from the default:
+The bot's config sets a default and handlers per type. Each takes `route`, and the definition of
+its helper: the flat `instructions` (or `instructions-file`) and `model` for the chosen route, or a
+`triage:` and a `delegate:` block each, so that switching the route picks the right one. A type's
+missing definition comes from the default's for the same route:
 
 ```yaml
 telegram:
   my_bot:
     widgets:
       default:
-        handler: session # session | triage | agent
-        model: haiku
+        route: agent # agent | triage | delegate
+        triage: { model: haiku, instructions: Answer "ping" with {"pong":true}. }
       types:
         dashboard:
-          handler: triage
+          route: triage
           instructions: |
             The dashboard sends "refresh": answer {"ok":true} and nothing else.
         quiz:
-          handler: agent
+          route: delegate
           model: sonnet
           instructions: Check the answer against the quiz in chat_data and update the score.
 ```
 
-The older form, `handler`, `model` and `instructions` directly under `widgets:`, still works as the
-default (`default:` wins where both give a key).
+`handler:` (`session`, `triage`, `agent`) is the old name of `route:` and a configuration error that
+names the new value (`handler: session is now route: agent`, `handler: agent is now route:
+delegate`); so are `handler`, `model` and `instructions` directly under `widgets:` (they go under
+`default:`).
 
-The session can change any of it at any time with `widget_handler` (`type`, or no type for the
-default; `mode: config` goes back to the config). Its choice wins over the config: for a type, the
+The session can change any of it at any time with `widget_handler` (`route`, and `type`, or no type
+for the default; `route: config` goes back to the config). Its choice wins over the config: for a type, the
 session's choice for that type, then the config's, then the session's default, then the config's
 default. The choice is remembered in the session's state, so it survives a plugin reload, and in
 the bot's store, so it comes back when the session resumes its attachment after it restarted (a

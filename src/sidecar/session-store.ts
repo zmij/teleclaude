@@ -38,6 +38,90 @@ export const SESSION_SETTINGS_SCHEMA = `
   );
 `;
 
+/**
+ * Names from before the shared route vocabulary (schema 25 and earlier), as
+ * the plugin stored them in a session's settings, and their new names.
+ */
+const RENAMED_DELEGATION_MODES: Record<string, string> = {
+  agent: "delegate",
+  "agent+triage": "delegate+triage",
+};
+const RENAMED_WIDGET_HANDLERS: Record<string, string> = {
+  session: "agent",
+  off: "agent",
+  agent: "delegate",
+  triage: "triage",
+};
+const RENAMED_TAG_TARGETS: Record<string, string> = {
+  session: "agent",
+  agent: "delegate",
+  triage: "triage",
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * A session's stored settings (the plugin's entry for the bot: delegation,
+ * widgetHandlers, tagOverrides) with the old route names replaced by the
+ * shared vocabulary: delegation modes agent → delegate, agent+triage →
+ * delegate+triage; a widget handler's `mode` (session, triage, agent) becomes
+ * its `route` (agent, triage, delegate); a tag change's `to` (session, triage,
+ * agent) becomes its `route` (agent, triage, delegate). Anything else is kept
+ * as it is; text that is not a JSON object comes back unchanged.
+ */
+export function renameRouteSettings(text: string): string {
+  let settings: unknown;
+  try {
+    settings = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  if (!isRecord(settings)) {
+    return text;
+  }
+  const delegation = settings.delegation;
+  if (isRecord(delegation) && typeof delegation.mode === "string") {
+    delegation.mode = RENAMED_DELEGATION_MODES[delegation.mode] ?? delegation.mode;
+  }
+  const handlers = settings.widgetHandlers;
+  if (isRecord(handlers)) {
+    for (const handler of Object.values(handlers)) {
+      if (isRecord(handler) && typeof handler.mode === "string" && handler.route === undefined) {
+        handler.route = RENAMED_WIDGET_HANDLERS[handler.mode] ?? handler.mode;
+        delete handler.mode;
+      }
+    }
+  }
+  const overrides = settings.tagOverrides;
+  if (Array.isArray(overrides)) {
+    for (const override of overrides) {
+      const watch = isRecord(override) ? override.watch : undefined;
+      if (isRecord(watch) && typeof watch.to === "string" && watch.route === undefined) {
+        watch.route = RENAMED_TAG_TARGETS[watch.to] ?? watch.to;
+        delete watch.to;
+      }
+    }
+  }
+  return JSON.stringify(settings);
+}
+
+/** 25 → 26: rewrites every stored session's settings with the shared route names. */
+export function upgradeSessionSettings(db: DatabaseSync): void {
+  const rows = db.prepare("SELECT session_id, settings FROM session_settings").all() as {
+    session_id: string;
+    settings: string;
+  }[];
+  const update = db.prepare("UPDATE session_settings SET settings = ? WHERE session_id = ?");
+  for (const row of rows) {
+    const renamed = renameRouteSettings(row.settings);
+    if (renamed !== row.settings) {
+      update.run(renamed, row.session_id);
+    }
+  }
+}
+
 /** How an attachment ended. */
 export type SessionEnd = "disconnected" | "taken-over" | "dropped";
 

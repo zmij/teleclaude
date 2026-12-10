@@ -10,7 +10,7 @@
 
 /** How a session delegated a bot's messages, as it asked for it. */
 export interface PersistedDelegation {
-  mode: "triage" | "agent" | "agent+triage";
+  mode: "triage" | "delegate" | "delegate+triage";
   model?: string;
   instructions?: string;
   replaceInstructions?: boolean;
@@ -19,7 +19,7 @@ export interface PersistedDelegation {
 
 /** Who answers one widget type's requests, as the session chose it (widget_handler). */
 export interface PersistedWidgetHandler {
-  mode: "session" | "triage" | "agent";
+  route: "agent" | "triage" | "delegate";
   model?: string;
   instructions?: string;
 }
@@ -31,7 +31,7 @@ export interface PersistedWidgetHandler {
 export interface PersistedTagOverride {
   tag: string;
   watch?: {
-    to?: "session" | "triage" | "agent";
+    route?: "agent" | "delegate" | "triage";
     instructions?: string;
     model?: string;
     from?: "allowed" | "all";
@@ -59,7 +59,26 @@ export interface PersistedAttachments {
 
 export const NO_ATTACHMENTS: PersistedAttachments = { version: 1, bots: {} };
 
-const MODES = ["triage", "agent", "agent+triage"];
+const MODES = ["triage", "delegate", "delegate+triage"];
+
+/**
+ * Names from before the shared route vocabulary (teleclaude 0.1.76 and
+ * earlier), as a session may still hold them: read as their new names.
+ */
+const OLD_DELEGATE_MODES: Record<string, string> = {
+  agent: "delegate",
+  "agent+triage": "delegate+triage",
+};
+const OLD_WIDGET_MODES: Record<string, string> = {
+  session: "agent",
+  off: "agent",
+  agent: "delegate",
+};
+const OLD_TAG_TARGETS: Record<string, string | undefined> = {
+  session: "agent",
+  agent: "delegate",
+  triage: "triage",
+};
 
 /**
  * Reads a stored value of any age or shape: anything that is not this
@@ -91,7 +110,7 @@ export function readAttachments(value: unknown): PersistedAttachments {
 }
 
 const WIDGET_TYPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const WIDGET_MODES = ["session", "triage", "agent"];
+const WIDGET_ROUTES = ["agent", "triage", "delegate"];
 
 function readWidgetHandlers(value: unknown): Record<string, PersistedWidgetHandler> | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -106,11 +125,13 @@ function readWidgetHandlers(value: unknown): Record<string, PersistedWidgetHandl
       continue;
     }
     const h = entry as Record<string, unknown>;
-    if (typeof h.mode !== "string" || !WIDGET_MODES.includes(h.mode)) {
+    const route =
+      h.route ?? (typeof h.mode === "string" ? (OLD_WIDGET_MODES[h.mode] ?? h.mode) : undefined);
+    if (typeof route !== "string" || !WIDGET_ROUTES.includes(route)) {
       continue;
     }
     handlers[type] = {
-      mode: h.mode as PersistedWidgetHandler["mode"],
+      route: route as PersistedWidgetHandler["route"],
       ...(typeof h.model === "string" && h.model !== "" && { model: h.model }),
       ...(typeof h.instructions === "string" &&
         h.instructions !== "" && { instructions: h.instructions }),
@@ -137,11 +158,23 @@ function readTagOverrides(value: unknown): PersistedTagOverride[] | undefined {
     }
     overrides.push(
       watch !== null && typeof watch === "object" && !Array.isArray(watch)
-        ? { tag, watch: watch as NonNullable<PersistedTagOverride["watch"]> }
+        ? { tag, watch: renamedWatch(watch as Record<string, unknown>) }
         : { tag },
     );
   }
   return overrides.length === 0 ? undefined : overrides;
+}
+
+type PersistedWatch = NonNullable<PersistedTagOverride["watch"]>;
+
+/** A stored tag change in config form, with an old `to:` read as its `route:`. */
+function renamedWatch(watch: Record<string, unknown>): PersistedWatch {
+  const { to, ...rest } = watch;
+  const route = typeof to === "string" ? OLD_TAG_TARGETS[to] : undefined;
+  if (rest.route === undefined && route !== undefined) {
+    rest.route = route;
+  }
+  return rest as PersistedWatch;
 }
 
 function readDelegation(value: unknown): PersistedDelegation | undefined {
@@ -149,11 +182,12 @@ function readDelegation(value: unknown): PersistedDelegation | undefined {
     return undefined;
   }
   const d = value as Record<string, unknown>;
-  if (typeof d.mode !== "string" || !MODES.includes(d.mode)) {
+  const mode = typeof d.mode === "string" ? (OLD_DELEGATE_MODES[d.mode] ?? d.mode) : undefined;
+  if (mode === undefined || !MODES.includes(mode)) {
     return undefined;
   }
   return {
-    mode: d.mode as PersistedDelegation["mode"],
+    mode: mode as PersistedDelegation["mode"],
     ...(typeof d.model === "string" && d.model !== "" && { model: d.model }),
     ...(typeof d.instructions === "string" &&
       d.instructions !== "" && {
