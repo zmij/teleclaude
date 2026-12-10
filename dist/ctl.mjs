@@ -7683,6 +7683,13 @@ function defined(key, value) {
 }
 
 // src/shared/buttons.ts
+var BUTTON_WHO = ["owner", "access"];
+function parseButtonWho(value, what = "who") {
+  if (typeof value !== "string" || !BUTTON_WHO.includes(value)) {
+    throw new Error(`${what} must be ${BUTTON_WHO.join(" or ")}`);
+  }
+  return value;
+}
 var BUTTON_LIMITS = {
   /** Buttons in one row. */
   perRow: 8,
@@ -7723,7 +7730,7 @@ function parseButton(value, where) {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value;
-  const known = ["text", "label", "toast", "reply", "url", "copy"];
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
@@ -7734,8 +7741,8 @@ function parseButton(value, where) {
     throw new Error(`${where}: a button is a link (url) or a copy button (copy), not both`);
   }
   if (button.url !== void 0) {
-    if (button.label !== void 0 || button.toast !== void 0 || button.reply !== void 0) {
-      throw new Error(`${where}: label, toast and reply are for callback buttons, not links`);
+    if (callbackOnly(button)) {
+      throw new Error(`${where}: label, toast, reply and who are for callback buttons, not links`);
     }
     const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
@@ -7744,9 +7751,9 @@ function parseButton(value, where) {
     return { text: text2, url };
   }
   if (button.copy !== void 0) {
-    if (button.label !== void 0 || button.toast !== void 0 || button.reply !== void 0) {
+    if (callbackOnly(button)) {
       throw new Error(
-        `${where}: label, toast and reply are for callback buttons, not copy buttons`
+        `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
       );
     }
     return { text: text2, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
@@ -7754,12 +7761,17 @@ function parseButton(value, where) {
   const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
   const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
   const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
+  const who = button.who === void 0 ? void 0 : parseButtonWho(button.who, `${where} who`);
   return {
     text: text2,
     ...label !== void 0 && { label },
     ...toast !== void 0 && { toast },
-    ...reply !== void 0 && { reply }
+    ...reply !== void 0 && { reply },
+    ...who !== void 0 && { who }
   };
+}
+function callbackOnly(button) {
+  return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);
 }
 function textField(value, what, max) {
   if (typeof value !== "string" || value.trim() === "" || value.length > max) {
@@ -12092,6 +12104,7 @@ var options = {
   ephemeral: { type: "string" },
   via: { type: "string" },
   target: { type: "string" },
+  // access: whose access; send: whose button presses count.
   who: { type: "string" },
   scope: { type: "string" },
   "from-chat": { type: "string" },
@@ -12174,15 +12187,23 @@ function buttonOptions() {
     if (values.once === true) {
       throw new Error("--once needs --buttons");
     }
+    if (values.who !== void 0) {
+      throw new Error("--who needs --buttons");
+    }
     return {};
   }
+  const who = values.who === void 0 ? void 0 : parseButtonWho(values.who, "--who");
   let buttons;
   try {
     buttons = JSON.parse(values.buttons);
   } catch {
     throw new Error('--buttons must be JSON: rows of buttons, such as [[{"text":"Yes"}]]');
   }
-  return { buttons: parseButtons(buttons), ...values.once === true && { once: true } };
+  return {
+    buttons: parseButtons(buttons),
+    ...values.once === true && { once: true },
+    ...who !== void 0 && { who }
+  };
 }
 function ephemeralOptions() {
   const toUserId = integer("to-user", values["to-user"]);

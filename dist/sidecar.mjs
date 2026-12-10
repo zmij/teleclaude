@@ -26295,6 +26295,13 @@ function defined(key, value) {
 }
 
 // src/shared/buttons.ts
+var BUTTON_WHO = ["owner", "access"];
+function parseButtonWho(value, what = "who") {
+  if (typeof value !== "string" || !BUTTON_WHO.includes(value)) {
+    throw new Error(`${what} must be ${BUTTON_WHO.join(" or ")}`);
+  }
+  return value;
+}
 var BUTTON_LIMITS = {
   /** Buttons in one row. */
   perRow: 8,
@@ -26335,7 +26342,7 @@ function parseButton(value, where) {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value;
-  const known = ["text", "label", "toast", "reply", "url", "copy"];
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
@@ -26346,8 +26353,8 @@ function parseButton(value, where) {
     throw new Error(`${where}: a button is a link (url) or a copy button (copy), not both`);
   }
   if (button.url !== void 0) {
-    if (button.label !== void 0 || button.toast !== void 0 || button.reply !== void 0) {
-      throw new Error(`${where}: label, toast and reply are for callback buttons, not links`);
+    if (callbackOnly(button)) {
+      throw new Error(`${where}: label, toast, reply and who are for callback buttons, not links`);
     }
     const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
@@ -26356,9 +26363,9 @@ function parseButton(value, where) {
     return { text: text2, url };
   }
   if (button.copy !== void 0) {
-    if (button.label !== void 0 || button.toast !== void 0 || button.reply !== void 0) {
+    if (callbackOnly(button)) {
       throw new Error(
-        `${where}: label, toast and reply are for callback buttons, not copy buttons`
+        `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
       );
     }
     return { text: text2, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
@@ -26366,12 +26373,17 @@ function parseButton(value, where) {
   const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
   const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
   const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
+  const who2 = button.who === void 0 ? void 0 : parseButtonWho(button.who, `${where} who`);
   return {
     text: text2,
     ...label !== void 0 && { label },
     ...toast !== void 0 && { toast },
-    ...reply !== void 0 && { reply }
+    ...reply !== void 0 && { reply },
+    ...who2 !== void 0 && { who: who2 }
   };
+}
+function callbackOnly(button) {
+  return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);
 }
 function textField(value, what, max) {
   if (typeof value !== "string" || value.trim() === "" || value.length > max) {
@@ -27564,15 +27576,24 @@ function buttonsOption(record) {
     if (record.once === true) {
       throw new ProtocolError("once needs buttons");
     }
+    if (record.who !== void 0) {
+      throw new ProtocolError("who needs buttons");
+    }
     return {};
   }
   let buttons;
+  let who2;
   try {
     buttons = parseButtons(record.buttons);
+    who2 = record.who === void 0 ? void 0 : parseButtonWho(record.who);
   } catch (error) {
     throw new ProtocolError(error.message);
   }
-  return { buttons, ...record.once === true && { once: true } };
+  return {
+    buttons,
+    ...record.once === true && { once: true },
+    ...who2 !== void 0 && { who: who2 }
+  };
 }
 function deliveryOption(record) {
   if (record.silent !== void 0 && typeof record.silent !== "boolean") {
@@ -33606,7 +33627,11 @@ function meterSpanAttributes(meter) {
   };
 }
 function buttonsOf(request) {
-  return request.buttons === void 0 ? void 0 : { buttons: request.buttons, ...request.once === true && { once: true } };
+  return request.buttons === void 0 ? void 0 : {
+    buttons: request.buttons,
+    ...request.once === true && { once: true },
+    ...request.who !== void 0 && { who: request.who }
+  };
 }
 
 // src/sidecar/status-message.ts
@@ -35029,7 +35054,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path9.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 29;
+var SCHEMA_VERSION = 30;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -35474,6 +35499,13 @@ var MessageStore = class _MessageStore {
       db.exec("ALTER TABLE member_events ADD COLUMN source TEXT");
     }
     db.exec(GUARD_SCHEMA);
+    const whoColumns = db.prepare("PRAGMA table_info(buttons)").all();
+    if (!whoColumns.some((column) => column.name === "who")) {
+      db.exec(`
+        ALTER TABLE buttons ADD COLUMN who TEXT;
+        ALTER TABLE button_presses ADD COLUMN refused TEXT;
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -35740,11 +35772,11 @@ var MessageStore = class _MessageStore {
    * keyboard for them: callback buttons carry `b:<id>`, never the label.
    * The ids are attached to the message once it is sent ({@link attachButtons}).
    */
-  createButtons(chatId, rows, once, at = Date.now()) {
+  createButtons(chatId, rows, once, at = Date.now(), who2 = "access") {
     const insert = this.#db.prepare(
       `INSERT INTO buttons (chat_id, position, kind, text, label, toast, private_reply, once,
-                            created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                            who, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     const ids = [];
     const keyboard = rows.map(
@@ -35753,6 +35785,7 @@ var MessageStore = class _MessageStore {
         const label = isCallbackButton(button) ? button.label ?? button.text : null;
         const toast = isCallbackButton(button) ? button.toast ?? null : null;
         const reply = isCallbackButton(button) ? button.reply ?? null : null;
+        const buttonWho = isCallbackButton(button) ? button.who ?? who2 : "access";
         const result = insert.run(
           chatId,
           r * 100 + c,
@@ -35762,6 +35795,7 @@ var MessageStore = class _MessageStore {
           toast,
           reply,
           once ? 1 : 0,
+          buttonWho === "owner" ? "owner" : null,
           at
         );
         const id = Number(result.lastInsertRowid);
@@ -35805,7 +35839,7 @@ var MessageStore = class _MessageStore {
     }
     const row = this.#db.prepare(
       `SELECT id, chat_id, message_id, ephemeral, text, label, toast, private_reply, once,
-                removed_at
+                who, removed_at
          FROM buttons WHERE id = ? AND kind = 'callback'`
     ).get(Number(match[1]));
     if (row === void 0 || row.chat_id !== chatId || row.message_id !== messageId || row.ephemeral === 1 !== ephemeral) {
@@ -35821,6 +35855,7 @@ var MessageStore = class _MessageStore {
       ...row.toast !== null && { toast: row.toast },
       ...row.private_reply !== null && { privateReply: row.private_reply },
       once: row.once === 1,
+      ownerOnly: row.who === "owner",
       removed: row.removed_at !== null
     };
   }
@@ -35888,10 +35923,10 @@ var MessageStore = class _MessageStore {
     }
   }
   /** Records a press of a callback button. */
-  recordPress(button, user, allowed, at = Date.now()) {
+  recordPress(button, user, allowed, at = Date.now(), refused) {
     this.#db.prepare(
-      `INSERT INTO button_presses (button_id, chat_id, message_id, user_id, user_name, username, allowed, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO button_presses (button_id, chat_id, message_id, user_id, user_name, username, allowed, refused, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       button.id,
       button.chatId,
@@ -35900,6 +35935,7 @@ var MessageStore = class _MessageStore {
       user.name ?? null,
       user.username ?? null,
       allowed ? 1 : 0,
+      refused ?? null,
       at
     );
   }
@@ -35926,7 +35962,7 @@ var MessageStore = class _MessageStore {
   /** Presses of the buttons under a message, oldest first. */
   buttonPresses(chatId, messageId) {
     const rows = this.#db.prepare(
-      `SELECT b.text, b.label, p.user_id, p.user_name, p.username, p.allowed, p.at
+      `SELECT b.text, b.label, p.user_id, p.user_name, p.username, p.allowed, p.refused, p.at
          FROM button_presses p JOIN buttons b ON b.id = p.button_id
          WHERE p.chat_id = ? AND p.message_id = ? ORDER BY p.id`
     ).all(chatId, messageId);
@@ -35939,6 +35975,7 @@ var MessageStore = class _MessageStore {
         ...row.username !== null && { username: row.username }
       },
       allowed: row.allowed === 1,
+      ...row.refused === "owner-only" && { refused: "owner-only" },
       at: row.at
     }));
   }
@@ -39913,6 +39950,7 @@ function recentJoins(events) {
   });
 }
 var BUTTON_NOT_ALLOWED = "Only people allowed to use this bot can press these buttons.";
+var BUTTON_OWNER_ONLY = "Only the bot's owner can do this.";
 var BUTTON_ALREADY_ANSWERED = "This was already answered.";
 function pressUser(from) {
   const name = [from.first_name, from.last_name].filter(Boolean).join(" ");
@@ -40135,7 +40173,13 @@ async function startSidecar(deps) {
     if (options?.buttons === void 0) {
       return send(void 0);
     }
-    const { keyboard, ids } = store.createButtons(chatId, options.buttons, options.once === true);
+    const { keyboard, ids } = store.createButtons(
+      chatId,
+      options.buttons,
+      options.once === true,
+      Date.now(),
+      options.who
+    );
     let messageIds;
     try {
       messageIds = await send(keyboard);
@@ -40411,7 +40455,7 @@ async function startSidecar(deps) {
     }
     let created;
     if (request.buttons !== void 0) {
-      created = store.createButtons(chatId, request.buttons, false);
+      created = store.createButtons(chatId, request.buttons, false, Date.now(), request.who);
     }
     const markup = created !== void 0 ? { reply_markup: created.keyboard } : request.removeButtons === true ? { reply_markup: { inline_keyboard: [] } } : {};
     const preview = linkPreviewOptions(request.linkPreview);
@@ -41376,6 +41420,11 @@ async function startSidecar(deps) {
     if (!allowed) {
       await answer(BUTTON_NOT_ALLOWED);
       store.recordPress(button, pressUser(press.from), false);
+      return;
+    }
+    if (button.ownerOnly && press.from.id !== bot.ownerId) {
+      await answer(BUTTON_OWNER_ONLY);
+      store.recordPress(button, pressUser(press.from), true, Date.now(), "owner-only");
       return;
     }
     if (button.removed) {

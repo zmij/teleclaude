@@ -249,6 +249,11 @@ choices: "Deploy now? Yes / No", "Which branch?", a link to a pull request, or a
   notice if Claude set one. Presses by you and by people with access reach Claude as data: who
   pressed which button. Presses by anyone else are recorded and answered ("Only people allowed
   to use this bot can press these buttons."), but never reach Claude.
+- **Owner-only buttons (`who`):** with `who: owner` on the message (`send`, `send_media`, `edit`)
+  or on one button, only your presses count. Anyone else, even with access, is answered "Only
+  the bot's owner can do this."; their press is recorded (`button_presses` marks it) but never
+  reaches Claude, and it doesn't use up `once`. A button's own `who` overrides the message's, so
+  `who: access` on one button opens just that one to everyone with access.
 - **`once`:** removes the buttons after the first press by someone with access. Later presses on
   an old copy are answered "This was already answered."
 - **In history:** history shows a message's buttons and who pressed them, and `button_presses`
