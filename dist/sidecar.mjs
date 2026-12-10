@@ -25438,8 +25438,14 @@ function parseRequest(value) {
     case "health":
     case "metrics":
     case "resume-polling":
-    case "shutdown":
       return { id, type, sessionId };
+    case "shutdown": {
+      const reason = record.reason;
+      if (reason !== void 0 && (typeof reason !== "string" || reason.length > 200)) {
+        throw new ProtocolError("reason must be a short string");
+      }
+      return { id, type, sessionId, ...reason !== void 0 && { reason } };
+    }
     case "delegation": {
       const mode = record.mode;
       if (typeof mode !== "string" || !DELEGATION_MODES.includes(mode)) {
@@ -28968,20 +28974,21 @@ var SidecarServer = class {
           return;
         }
         const by = this.#attachments.bySession(sessionId)?.label ?? "teleclaude ctl";
-        this.#log(`shutting down, requested by ${by}`);
+        const reason = request.reason;
+        this.#log(`shutting down, requested by ${by}${reason === void 0 ? "" : `: ${reason}`}`);
         this.#write(connection, { type: "response", id, ok: true });
         for (const registration of this.#attachments.registrations()) {
           this.#write(registration.connection, {
             type: "event",
-            event: { type: "restarting", by }
+            event: { type: "restarting", by, ...reason !== void 0 && { reason } }
           });
         }
         await this.#notice(
           "restarting",
           this.#options.ownerChatId,
-          `Restarting (requested by ${by}).`
+          reason === void 0 ? `Restarting (requested by ${by}).` : `Restarting: ${reason} (requested by ${by}).`
         );
-        onShutdown(by);
+        onShutdown(by, reason);
         return;
       }
       case "resume-polling": {
@@ -35723,6 +35730,7 @@ async function startSidecar(deps) {
       transcriptionQueue: transcriber.queued,
       openPolls: polls.list(true).length,
       pendingConfirmations: store.admin.pendingActions().length,
+      ...permissions.pending > 0 && { pendingPermissions: permissions.pending },
       ...bot.permissionRelay && { permissionRelay: true },
       ...deps.scope !== void 0 && { scope: deps.scope }
     };
@@ -36236,8 +36244,11 @@ async function main() {
         logger.info("sidecar.idle", "no sessions; exiting");
         shutdown();
       },
-      onShutdown: (by) => {
-        logger.info("sidecar.shutdown", "restart requested; exiting", { by });
+      onShutdown: (by, reason) => {
+        logger.info("sidecar.shutdown", "restart requested; exiting", {
+          by,
+          ...reason !== void 0 && { reason }
+        });
         shutdown();
       },
       log: logger.child("app").line,

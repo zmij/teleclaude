@@ -9591,6 +9591,69 @@ function buildLabel(build) {
   return build.source === void 0 ? build.version : `${build.version} (${build.source})`;
 }
 
+// src/shared/upgrade.ts
+function compareVersions(a, b) {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  if (left === void 0 || right === void 0) {
+    return void 0;
+  }
+  for (let i = 0; i < 3; i++) {
+    const diff = left.core[i] - right.core[i];
+    if (diff !== 0) {
+      return Math.sign(diff);
+    }
+  }
+  return comparePrerelease(left.pre, right.pre);
+}
+function parseVersion(text2) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
+    text2.trim()
+  );
+  if (match === null) {
+    return void 0;
+  }
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    pre: match[4] === void 0 ? [] : match[4].split(".")
+  };
+}
+function comparePrerelease(a, b) {
+  if (a.length === 0 || b.length === 0) {
+    return Math.sign(b.length - a.length);
+  }
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x === y) {
+      continue;
+    }
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    if (xNum && yNum) {
+      return Math.sign(Number(x) - Number(y));
+    }
+    if (xNum !== yNum) {
+      return xNum ? -1 : 1;
+    }
+    return x < y ? -1 : 1;
+  }
+  return Math.sign(a.length - b.length);
+}
+function shouldUpgrade(own, status, ownInstalledAt) {
+  if (status.version === void 0) {
+    return false;
+  }
+  const order = compareVersions(own.version, status.version);
+  if (order === void 0 || order < 0) {
+    return false;
+  }
+  if (order > 0) {
+    return true;
+  }
+  return own.source !== status.source && ownInstalledAt !== void 0 && status.startedAt !== void 0 && status.startedAt < ownInstalledAt;
+}
+
 // src/shared/doctor.ts
 var REQUIRED_NODE_MAJOR = 24;
 var BUNDLES = ["sidecar.mjs", "bridge.mjs", "ctl.mjs"];
@@ -9932,7 +9995,7 @@ async function checkSidecar(bot, deps) {
         status: "warn",
         bot: bot.name,
         detail: `runs ${running}, not the installed ${installed}`,
-        hint: `/teleclaude restart ${bot.name}`
+        hint: shouldUpgrade(deps.build, status) ? `fixes itself the next time a session on ${installed} connects to it; or /teleclaude restart ${bot.name} now` : `/teleclaude restart ${bot.name}`
       }
     );
   }
@@ -10235,7 +10298,11 @@ async function restartSidecar(target, deps) {
   try {
     const connection = await connect2(target.socket);
     try {
-      await connection.request({ type: "shutdown", sessionId: deps.sessionId });
+      await connection.request({
+        type: "shutdown",
+        sessionId: deps.sessionId,
+        ...deps.reason !== void 0 && { reason: deps.reason }
+      });
     } finally {
       connection.close();
     }

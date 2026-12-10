@@ -11,7 +11,29 @@ export function olderBuildHint(
   if (sidecar === undefined || plugin === undefined || sidecar === plugin) {
     return undefined;
   }
+  if (olderVersion(sidecar, plugin)) {
+    return `This sidecar runs build ${sidecar}, older than this plugin's ${plugin}; it updates itself the next time a session on this build connects (or now: /teleclaude restart).`;
+  }
   return `This sidecar runs build ${sidecar}, not this plugin's ${plugin}; run /teleclaude restart to switch.`;
+}
+
+/** Whether build label `a` ("0.1.57 (abc)") has a lower x.y.z version than `b` (prereleases aside). */
+function olderVersion(a: string, b: string): boolean {
+  const parse = (label: string): number[] | undefined => {
+    const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(label.trim());
+    return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
+  };
+  const left = parse(a);
+  const right = parse(b);
+  if (left === undefined || right === undefined) {
+    return false;
+  }
+  for (let i = 0; i < 3; i++) {
+    if (left[i] !== right[i]) {
+      return (left[i] as number) < (right[i] as number);
+    }
+  }
+  return false;
 }
 
 /** A short duration: 42s, 5m, 3h, 2d. */
