@@ -24,6 +24,8 @@ export type RestartOutcome =
 export interface RestartDeps {
   /** Who asks, for the sidecar's notice (a session id, or "ctl"). */
   sessionId: string;
+  /** Why, for the sidecar's notice and log ("updating to 0.1.59"). */
+  reason?: string;
   /** How long to wait for the sidecar to exit, each time. */
   timeoutMs?: number;
   connect?: (socket: string) => Promise<SidecarConnection>;
@@ -67,7 +69,11 @@ export async function restartSidecar(
   try {
     const connection = await connect(target.socket);
     try {
-      await connection.request({ type: "shutdown", sessionId: deps.sessionId });
+      await connection.request({
+        type: "shutdown",
+        sessionId: deps.sessionId,
+        ...(deps.reason !== undefined && { reason: deps.reason }),
+      });
     } finally {
       connection.close();
     }

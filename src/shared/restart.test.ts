@@ -57,6 +57,18 @@ describe("restartSidecar", () => {
     expect(killed).toEqual([]);
   });
 
+  it("passes the reason on to the sidecar", async () => {
+    await writeFile(lock, "4242\n");
+    alive.add(4242);
+    const requests: unknown[] = [];
+    await restartSidecar(target, {
+      ...base,
+      reason: "updating to 0.1.59",
+      connect: answering(requests),
+    });
+    expect(requests).toEqual([{ type: "shutdown", sessionId: "s1", reason: "updating to 0.1.59" }]);
+  });
+
   it("signals the process the lock names when the sidecar does not answer", async () => {
     await writeFile(lock, "4242\n");
     alive.add(4242);

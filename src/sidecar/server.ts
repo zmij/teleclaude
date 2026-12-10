@@ -238,7 +238,7 @@ export interface SidecarServerOptions {
    * restart`), after the reply and notices went out; without it the request
    * is refused.
    */
-  onShutdown?: (requestedBy: string) => void;
+  onShutdown?: (requestedBy: string, reason?: string) => void;
   /** Diagnostic log; never receives message contents or secrets. */
   log?: (line: string) => void;
   /** Downloads and sends media; requests are checked for attachment and chat first. */
@@ -759,21 +759,24 @@ export class SidecarServer {
           return;
         }
         const by = this.#attachments.bySession(sessionId)?.label ?? "teleclaude ctl";
-        this.#log(`shutting down, requested by ${by}`);
+        const reason = request.reason;
+        this.#log(`shutting down, requested by ${by}${reason === undefined ? "" : `: ${reason}`}`);
         this.#write(connection, { type: "response", id, ok: true });
         // Sessions expect the drop and a fresh sidecar, rather than a crash.
         for (const registration of this.#attachments.registrations()) {
           this.#write(registration.connection, {
             type: "event",
-            event: { type: "restarting", by },
+            event: { type: "restarting", by, ...(reason !== undefined && { reason }) },
           });
         }
         await this.#notice(
           "restarting",
           this.#options.ownerChatId,
-          `Restarting (requested by ${by}).`,
+          reason === undefined
+            ? `Restarting (requested by ${by}).`
+            : `Restarting: ${reason} (requested by ${by}).`,
         );
-        onShutdown(by);
+        onShutdown(by, reason);
         return;
       }
       case "resume-polling": {

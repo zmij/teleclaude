@@ -273,7 +273,7 @@ export interface SidecarDeps {
   /** Called when the sidecar has been idle long enough to exit. */
   onIdle: () => void;
   /** Called when a session or ctl asks the sidecar to stop (`/teleclaude restart`). */
-  onShutdown?: (requestedBy: string) => void;
+  onShutdown?: (requestedBy: string, reason?: string) => void;
   log: (line: string) => void;
   /** Structured events (OpenTelemetry log records); without it they go to `log` as text. */
   logger?: Logger;
@@ -2001,6 +2001,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       transcriptionQueue: transcriber.queued,
       openPolls: polls.list(true).length,
       pendingConfirmations: store.admin.pendingActions().length,
+      ...(permissions.pending > 0 && { pendingPermissions: permissions.pending }),
       ...(bot.permissionRelay && { permissionRelay: true }),
       ...(deps.scope !== undefined && { scope: deps.scope }),
     };

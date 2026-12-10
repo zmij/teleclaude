@@ -285,6 +285,19 @@ describe("sidecar IPC with several sessions", () => {
     await vi.waitFor(() => expect(shutdowns).toEqual(["project-b", "teleclaude ctl"]));
   });
 
+  it("says why when a newer build replaces it", async () => {
+    const a = await session("a");
+    await ctl({ type: "shutdown", sessionId: "a", reason: "updating to 0.1.59" });
+    await vi.waitFor(() =>
+      expect(a.events).toContainEqual({
+        type: "restarting",
+        by: "project-a",
+        reason: "updating to 0.1.59",
+      }),
+    );
+    expect(owner.sent.at(-1)).toBe("Restarting: updating to 0.1.59 (requested by project-a).");
+  });
+
   it("rejects malformed requests without dropping the connection", async () => {
     const connection = await SidecarConnection.connect(socketPath);
     open.push(connection);

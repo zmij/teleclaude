@@ -2,10 +2,24 @@
 // session. Writes one JSON value per line to stdout (see BridgeOutput).
 //
 //   node bridge.mjs --session <id> --label <label> [--project <dir>] [--bot <name>]
+import { statSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { SidecarConnection } from "../shared/client.js";
 import { encode } from "../shared/ndjson.js";
-import { connectOrStartSidecar, resolveTarget } from "../shared/sidecar.js";
+import { restartSidecar } from "../shared/restart.js";
+import { connectOrStartSidecar, resolveTarget, sidecarScript } from "../shared/sidecar.js";
+import { SidecarUpgrader } from "../shared/upgrade.js";
+import { readBuild } from "../shared/version.js";
 import { type BridgeOutput, runBridge } from "./bridge.js";
+
+/** When this build was installed: the sidecar script's mtime, if it can be read. */
+function installedAt(script: string): { ownInstalledAt?: number } {
+  try {
+    return { ownInstalledAt: statSync(script).mtimeMs };
+  } catch {
+    return {};
+  }
+}
 
 const { values } = parseArgs({
   options: {
@@ -40,14 +54,48 @@ async function main(): Promise<number> {
     }
   }, 2000).unref();
 
+  // A sidecar on an older build than this bridge is replaced by this build.
+  const upgrader = new SidecarUpgrader({
+    own: readBuild(),
+    ...installedAt(sidecarScript()),
+    status: async () => {
+      const connection = await SidecarConnection.connect(target.paths.socket);
+      try {
+        const reply = await connection.request({ type: "status", sessionId });
+        if (reply.status === undefined) {
+          throw new Error("the sidecar sent no status");
+        }
+        return reply.status;
+      } finally {
+        connection.close();
+      }
+    },
+    restart: async (reason) => {
+      await restartSidecar(target.paths, { sessionId, reason });
+    },
+    log: (line) => process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}\n`),
+  });
+
   await runBridge({
     bot: target.bot.name,
     sessionId,
     label: values.label || sessionId,
-    connect: () => connectOrStartSidecar(target),
+    connect: async () => {
+      const connection = await connectOrStartSidecar(target);
+      const outcome = await upgrader.check().catch((error: unknown) => {
+        connection.close();
+        throw error;
+      });
+      if (outcome !== "restarted") {
+        return connection;
+      }
+      connection.close();
+      return connectOrStartSidecar(target);
+    },
     emit,
     signal: controller.signal,
   });
+  upgrader.stop();
   return 0;
 }
 

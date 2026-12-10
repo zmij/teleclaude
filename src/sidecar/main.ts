@@ -202,8 +202,11 @@ async function main(): Promise<number> {
         logger.info("sidecar.idle", "no sessions; exiting");
         shutdown();
       },
-      onShutdown: (by) => {
-        logger.info("sidecar.shutdown", "restart requested; exiting", { by });
+      onShutdown: (by, reason) => {
+        logger.info("sidecar.shutdown", "restart requested; exiting", {
+          by,
+          ...(reason !== undefined && { reason }),
+        });
         shutdown();
       },
       log: logger.child("app").line,
