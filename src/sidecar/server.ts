@@ -3,6 +3,7 @@ import { chmod } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import type { AdminAction, AdminOutcome } from "../shared/admin.js";
 import type { ButtonPress } from "../shared/buttons.js";
+import { CHAT_ACTION_DEFAULT_MS, type ChatAction } from "../shared/chat-actions.js";
 import type { CommandConfig } from "../shared/config.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import type { PermissionAction, PermissionOutcome } from "../shared/permission.js";
@@ -338,6 +339,15 @@ export interface SidecarServerOptions {
     react(chatId: number, messageId: number, reaction: string | undefined): Promise<void>;
     subscribe(chatId: number, messageId?: number): void;
     unsubscribe(chatId: number, messageId?: number): number;
+  };
+  /**
+   * The chat status ("typing…", "sending a photo…") the session asks for. It
+   * shares the sidecar's own "typing…": one status per chat and thread, the
+   * latest wins, and the bot's next message there ends it.
+   */
+  chatActions?: {
+    start(chatId: number, threadId: number | undefined, action: ChatAction, ms: number): void;
+    stop(chatId: number, threadId: number | undefined): void;
   };
   /** Called when the attached session's project commands change (on attach, detach, update). */
   onCommandsChange?: (commands: Record<string, CommandConfig>) => void;
@@ -1576,6 +1586,39 @@ export class SidecarServer {
         } catch (error) {
           this.#respond(connection, id, "send-failed", error as Error);
         }
+        return;
+      }
+      case "chat-action": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
+          );
+          return;
+        }
+        const chatActions = this.#options.chatActions;
+        if (chatActions === undefined) {
+          this.#respond(connection, id, "send-failed", "this sidecar cannot show chat actions");
+          return;
+        }
+        if (request.stop === true || request.action === undefined) {
+          chatActions.stop(chatId, request.threadId);
+        } else {
+          chatActions.start(
+            chatId,
+            request.threadId,
+            request.action,
+            request.durationMs ?? CHAT_ACTION_DEFAULT_MS,
+          );
+        }
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "react":

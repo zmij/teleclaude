@@ -5,6 +5,7 @@ import {
   parseAdminAction,
 } from "./admin.js";
 import { type ButtonPress, type ButtonRows, parseButtons } from "./buttons.js";
+import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, type ChatAction, isChatAction } from "./chat-actions.js";
 import { type CommandConfig, parseCommandEntries, parseTagWatch } from "./config.js";
 import { type LinkPreview, parseLinkPreview, TEXT_FORMATS, type TextFormat } from "./format.js";
 import {
@@ -639,6 +640,21 @@ type RequestKind =
       messageId: number;
       emoji?: string;
       customEmojiId?: string;
+    }
+  /**
+   * Shows a chat action ("typing…", "sending a photo…", …) in a chat and
+   * thread until the bot sends there, the session stops it, or `durationMs`
+   * passes; with `stop`, ends whatever status the sidecar shows there.
+   */
+  | {
+      id: number;
+      type: "chat-action";
+      sessionId: string;
+      chatId?: number;
+      threadId?: number;
+      action?: ChatAction;
+      durationMs?: number;
+      stop?: true;
     }
   /**
    * Tell the session about reactions to one message, or to every message in a
@@ -1895,6 +1911,40 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         messageId,
         ...(typeof emoji === "string" && { emoji }),
         ...(typeof customEmojiId === "string" && { customEmojiId }),
+      };
+    }
+    case "chat-action": {
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      if (record.stop !== undefined && typeof record.stop !== "boolean") {
+        throw new ProtocolError("stop must be true or false");
+      }
+      const stop = record.stop === true;
+      const action = record.action;
+      if (action !== undefined && !isChatAction(action)) {
+        throw new ProtocolError(`action must be one of ${CHAT_ACTIONS.join(", ")}`);
+      }
+      if (!stop && action === undefined) {
+        throw new ProtocolError("action is required (or stop)");
+      }
+      if (stop && action !== undefined) {
+        throw new ProtocolError("give an action or stop, not both");
+      }
+      const durationMs = optionalInteger(record, "durationMs");
+      if (durationMs !== undefined && (durationMs < 1000 || durationMs > CHAT_ACTION_MAX_MS)) {
+        throw new ProtocolError(
+          `durationMs must be between 1000 and ${CHAT_ACTION_MAX_MS} (${CHAT_ACTION_MAX_MS / 60000} minutes)`,
+        );
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+        ...(action !== undefined && { action }),
+        ...(durationMs !== undefined && !stop && { durationMs }),
+        ...(stop && { stop: true as const }),
       };
     }
     case "reactions-subscribe":

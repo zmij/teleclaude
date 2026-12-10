@@ -32,6 +32,14 @@ pinning](#formatting-link-previews-and-pinning)), and Claude can edit or delete 
 - While Claude works on a message, the chat shows the bot "typing…" until an answer goes to that
   chat, for at most five minutes. The bot also puts 👀 on the message and turns it into 👌 once
   Claude answers (see [Reactions](reactions.md)).
+- **Other statuses:** Claude can show any of Telegram's chat actions with the `chat_action` tool:
+  `typing`, `upload_photo`, `record_video`, `upload_video`, `record_voice`, `upload_voice`,
+  `upload_document`, `choose_sticker`, `find_location`, `record_video_note` and
+  `upload_video_note` (for example "sending a photo…" before a slow upload). It shares the
+  automatic "typing…": a chat (and thread) shows one status at a time and the latest wins, so a
+  message arriving there turns it back into "typing…". The status lasts until the bot sends in
+  that chat, Claude stops it (`stop`), or `seconds` pass (default 60, at most 300). The same
+  checks as `send` apply: only the attached session, only chats it may send to.
 - **Silent messages:** `silent: true` on `send` (and `reply`, `send_media`, `poll`,
   `widget_create`) sends without a notification sound. The message still arrives, with its banner
   and unread badge; only the sound and vibration go. Useful for progress pings nobody needs to hear.

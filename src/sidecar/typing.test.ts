@@ -73,3 +73,34 @@ describe("TypingIndicator", () => {
     failing.stopAll();
   });
 });
+
+describe("TypingIndicator with other chat actions", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("shows the action asked for, for its own time limit, and the latest replaces it", () => {
+    vi.useFakeTimers();
+    const calls: [number, number | undefined, string | undefined][] = [];
+    const typing = new TypingIndicator(
+      async (chatId, threadId, action) => {
+        calls.push([chatId, threadId, action]);
+      },
+      { timeoutMs: 60_000 },
+    );
+    typing.start(1, 7, "upload_photo", 10_000);
+    expect(calls).toEqual([[1, 7, "upload_photo"]]);
+    vi.advanceTimersByTime(TYPING_INTERVAL_MS);
+    expect(calls.at(-1)).toEqual([1, 7, "upload_photo"]);
+
+    // A message arriving there turns it back into "typing…".
+    typing.start(1, 7);
+    expect(calls.at(-1)).toEqual([1, 7, "typing"]);
+    expect(typing.activeChats).toBe(1);
+
+    typing.start(2, undefined, "choose_sticker", 10_000);
+    vi.advanceTimersByTime(10_000);
+    expect(typing.activeChats).toBe(1); // chat 2's own limit passed; chat 1 still typing
+    typing.stopAll();
+  });
+});

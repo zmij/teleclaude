@@ -32,6 +32,8 @@
 //   node ctl.mjs button-presses --session <id> [--bot <name>] [--chat <id>] --message <id>
 //   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍 | --custom-emoji <id>]
 //       (no --emoji clears the bot's reaction)
+//   node ctl.mjs chat-action --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
+//       (--action typing|upload_photo|… [--seconds 60] | --stop)   (ends on the bot's next message there)
 //   node ctl.mjs reactions-subscribe|reactions-unsubscribe --session <id> [--bot <name>] [--chat <id>]
 //       [--message <id>]   (no --message: every message in the chat)
 //   node ctl.mjs info --session <id> [--project <dir>] [--bot <name>] [--chat <id>]
@@ -87,6 +89,7 @@ import path from "node:path";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import { parseAdminAction } from "../shared/admin.js";
 import { type ButtonRows, parseButtons } from "../shared/buttons.js";
+import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, isChatAction } from "../shared/chat-actions.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import {
   type BotConfig,
@@ -195,6 +198,8 @@ const options = {
   welcome: { type: "string" },
   by: { type: "string" },
   photo: { type: "string" },
+  seconds: { type: "string" },
+  stop: { type: "boolean" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -658,6 +663,31 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
           values["custom-emoji"] !== "" && { customEmojiId: values["custom-emoji"] }),
       };
     }
+    case "chat-action": {
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      const stop = values.stop === true;
+      const action = values.action;
+      if (stop && action !== undefined) {
+        throw new Error("give --action or --stop, not both");
+      }
+      if (!stop && !isChatAction(action)) {
+        throw new Error(`--action must be one of ${CHAT_ACTIONS.join(", ")} (or --stop)`);
+      }
+      const seconds = integer("seconds", values.seconds);
+      const maxSeconds = CHAT_ACTION_MAX_MS / 1000;
+      if (seconds !== undefined && (seconds < 1 || seconds > maxSeconds)) {
+        throw new Error(`--seconds must be between 1 and ${maxSeconds}`);
+      }
+      return {
+        type: "chat-action",
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+        ...(stop || !isChatAction(action) ? { stop: true as const } : { action }),
+        ...(seconds !== undefined && !stop && { durationMs: seconds * 1000 }),
+      };
+    }
     case "reactions-subscribe":
     case "reactions-unsubscribe": {
       const chatId = integer("chat", values.chat);
@@ -838,7 +868,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
+        `unknown command "${verb}"; use attach, detach, status, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
       );
   }
 }

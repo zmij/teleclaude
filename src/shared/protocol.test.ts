@@ -586,6 +586,50 @@ describe("history ranges", () => {
   });
 });
 
+describe("chat actions", () => {
+  it("accepts one of Telegram's chat actions, with a duration, or stop", () => {
+    expect(
+      parseRequest({
+        id: 1,
+        type: "chat-action",
+        sessionId: "s",
+        chatId: 5,
+        threadId: 3,
+        action: "upload_photo",
+        durationMs: 30_000,
+      }),
+    ).toEqual({
+      id: 1,
+      type: "chat-action",
+      sessionId: "s",
+      chatId: 5,
+      threadId: 3,
+      action: "upload_photo",
+      durationMs: 30_000,
+    });
+    expect(parseRequest({ id: 2, type: "chat-action", sessionId: "s", stop: true })).toEqual({
+      id: 2,
+      type: "chat-action",
+      sessionId: "s",
+      stop: true,
+    });
+  });
+
+  it("refuses unknown actions, missing ones, both, and durations out of range", () => {
+    const base = { id: 1, type: "chat-action", sessionId: "s" };
+    expect(() => parseRequest({ ...base, action: "dancing" })).toThrow(/action must be one of/);
+    expect(() => parseRequest(base)).toThrow(/action is required/);
+    expect(() => parseRequest({ ...base, action: "typing", stop: true })).toThrow(/not both/);
+    expect(() => parseRequest({ ...base, action: "typing", durationMs: 500 })).toThrow(
+      /durationMs must be between/,
+    );
+    expect(() => parseRequest({ ...base, action: "typing", durationMs: 600_000 })).toThrow(
+      /durationMs must be between/,
+    );
+    expect(() => parseRequest({ ...base, stop: "yes" })).toThrow(/stop must be true or false/);
+  });
+});
+
 describe("reactions", () => {
   it("accepts react with one of Telegram's emoji, or none to clear", () => {
     expect(

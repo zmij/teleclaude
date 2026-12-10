@@ -364,6 +364,24 @@ describe("ctl command line", () => {
     expect(
       run(["react", "--session=s", "--message=5", "--emoji=👍", "--custom-emoji=1"]).out,
     ).toMatchObject({ ok: false, message: "give --emoji or --custom-emoji, not both" });
+    expect(
+      run(["chat-action", "--session=s", "--action=upload_photo", "--seconds=30"]).out,
+    ).toMatchObject({ ok: false, error: "not-running" });
+    expect(run(["chat-action", "--session=s", "--stop"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["chat-action", "--session=s", "--action=dancing"]).out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/--action must be one of/),
+    });
+    expect(run(["chat-action", "--session=s", "--action=typing", "--stop"]).out).toMatchObject({
+      ok: false,
+      message: "give --action or --stop, not both",
+    });
+    expect(
+      run(["chat-action", "--session=s", "--action=typing", "--seconds=301"]).out,
+    ).toMatchObject({ ok: false, message: "--seconds must be between 1 and 300" });
     expect(run(["reactions-subscribe", "--session=s", "--chat=-100123"]).out).toMatchObject({
       ok: false,
       error: "not-running",

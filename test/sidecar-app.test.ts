@@ -2340,6 +2340,27 @@ describe("sidecar with Telegram, store and sessions", () => {
     expect(telegram.typing).toEqual([{ chatId: PEN_PAL }]);
   });
 
+  it("shows the chat action the attached session asks for, in chats it may send to", async () => {
+    await attachedSession("a");
+    await request({
+      type: "chat-action",
+      sessionId: "a",
+      chatId: OWNER,
+      action: "upload_photo",
+      durationMs: 5000,
+    });
+    expect(telegram.actions).toEqual([{ chatId: OWNER, action: "upload_photo" }]);
+    await request({ type: "chat-action", sessionId: "a", chatId: OWNER, stop: true });
+
+    await expect(
+      request({ type: "chat-action", sessionId: "b", chatId: OWNER, action: "typing" }),
+    ).rejects.toMatchObject({ code: "not-attached" });
+    await expect(
+      request({ type: "chat-action", sessionId: "a", chatId: 424242, action: "typing" }),
+    ).rejects.toMatchObject({ code: "chat-not-allowed" });
+    expect(telegram.actions).toHaveLength(1);
+  });
+
   it("tells the session each sender's id and access, in deliveries and history", async () => {
     const events = await attachedSession("a");
     await telegram.receive(dm(OWNER, "from the owner"));
