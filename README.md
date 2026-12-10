@@ -121,6 +121,9 @@ Your own Telegram commands come from `commands` in the config and from the proje
 - [The guard](docs/guard.md): answer requests to join a group (approve, decline or queue for you)
   by the applicant's standing, from settings or by a small model; answers Telegram's guard queries
   within their 10 seconds.
+- [Watches](docs/watch.md): follow public GitHub repositories (issues and pull requests opened,
+  closed, reopened, merged), polled without a token, and route each event to the session, a
+  helper, or a templated post.
 - [Administering groups and topics](docs/admin.md): what a session can do where the bot is an
   administrator, and the owner's confirmations (`confirm`).
 - [Polls](docs/polls.md), [Media](docs/media.md), [Reactions](docs/reactions.md); buttons
@@ -211,6 +214,17 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
           notify-owner: all # optional: queued (default, with Approve/Decline buttons), all or off
           notify-sound: true # optional: queued-request notices make a sound; default false (silent, as quiet-notices)
           max-per-minute: 5 # optional: triage calls per minute in the group, then the fallback; default 20
+    watch: # optional: follow sources outside Telegram; see docs/watch.md
+      github: # public repositories, polled without a token (all bots together within the budget)
+        interval: 5m # optional: default 5m, at least 1m
+        budget: 50 # optional: requests an hour all bots' polls may use; default 50, at most 60 (GitHub's limit without a token)
+        repos:
+          owner/name: # each: route agent (default), delegate, triage or deterministic, as for tags
+            events: [issue-opened, pr-merged] # optional: issue-/pr- opened, closed, reopened; pr-merged; default all
+            route: deterministic
+            chat: -1001234567890 # where a deterministic post goes (required for it), and where helpers may post
+            topic: 57 # optional
+            text: "{icon} {repo}#{number} {action}: {title}\n{url}" # optional; placeholders in docs/watch.md
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
       max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6

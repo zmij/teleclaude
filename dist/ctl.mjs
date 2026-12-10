@@ -8117,6 +8117,38 @@ function normalizeTag(value) {
   return TAG.test(tag) ? tag : void 0;
 }
 
+// src/shared/watch.ts
+var GITHUB_EVENTS = [
+  "issue-opened",
+  "issue-closed",
+  "issue-reopened",
+  "pr-opened",
+  "pr-closed",
+  "pr-merged",
+  "pr-reopened"
+];
+var DEFAULT_WATCH_INTERVAL_MS = 5 * 60 * 1e3;
+var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
+var GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
+var DEFAULT_GITHUB_BUDGET_PER_HOUR = 50;
+function githubRequestsPerHour(config) {
+  return config.repos.length * (36e5 / config.intervalMs);
+}
+var WATCH_PLACEHOLDERS = [
+  "icon",
+  "repo",
+  "number",
+  "kind",
+  "action",
+  "title",
+  "author",
+  "state",
+  "reason",
+  "labels",
+  "url"
+];
+var DEFAULT_WATCH_TEXT = "{icon} {repo}#{number} {kind} {action}: {title} ({author})\n{url}";
+
 // src/shared/format.ts
 var TEXT_FORMATS = ["plain", "markdown", "html"];
 var SAFE_URL = /^(https?:\/\/|tg:\/\/|mailto:)[^\s]+$/i;
@@ -8862,13 +8894,15 @@ function parseConfig(text2, source = "config", managed, options2 = {}) {
           "strangers",
           "welcome",
           "boosts",
-          "guard"
+          "guard",
+          "watch"
         ],
         where
       );
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const welcome = bot.welcome === void 0 || bot.welcome === null ? void 0 : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
       const guard = bot.guard === void 0 || bot.guard === null ? void 0 : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
+      const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
       const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
@@ -8949,6 +8983,7 @@ function parseConfig(text2, source = "config", managed, options2 = {}) {
         ...welcome !== void 0 && { welcome },
         ...boosts !== void 0 && { boosts },
         ...guard !== void 0 && { guard },
+        ...watch !== void 0 && { watch },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -8956,6 +8991,7 @@ function parseConfig(text2, source = "config", managed, options2 = {}) {
   if (bots.size === 0) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
   }
+  checkGithubBudget(bots, source);
   const defaultBot = root["default-bot"];
   if (defaultBot !== void 0) {
     expectBot(defaultBot, bots, `${source}: default-bot`);
@@ -9849,6 +9885,136 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
     decision,
     ...sources !== void 0 && sources.size > 0 && { sources }
   };
+}
+var WATCH_KEYS = ["github"];
+var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
+var REPO_WATCH_KEYS = ["events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
+var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+function parseWatch(value, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, WATCH_KEYS, where);
+  if (map.github === void 0 || map.github === null) {
+    return {};
+  }
+  return { github: parseGithubWatch(map.github, `${where}.github`, baseDir) };
+}
+function parseGithubWatch(value, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, GITHUB_WATCH_KEYS, where);
+  const intervalMs = map.interval === void 0 ? DEFAULT_WATCH_INTERVAL_MS : parseShortDuration(map.interval, `${where}.interval`);
+  if (intervalMs < MIN_WATCH_INTERVAL_MS) {
+    throw new ConfigError(`${where}.interval must be at least 1m`);
+  }
+  const repos = [];
+  const entries = map.repos === void 0 ? {} : expectMap(map.repos, `${where}.repos`);
+  for (const [name, entry] of Object.entries(entries)) {
+    const at = `${where}.repos.${name}`;
+    if (!REPO_NAME.test(name)) {
+      throw new ConfigError(`${at}: repositories are keyed by owner/name`);
+    }
+    const repo = name.toLowerCase();
+    if (repos.some((watch) => watch.repo === repo)) {
+      throw new ConfigError(`${at}: ${repo} is listed twice`);
+    }
+    repos.push(parseRepoWatch(repo, entry === null ? {} : expectMap(entry, at), at, baseDir));
+  }
+  if (repos.length === 0) {
+    throw new ConfigError(`${where}.repos must list at least one owner/name`);
+  }
+  const budget = map.budget ?? DEFAULT_GITHUB_BUDGET_PER_HOUR;
+  if (typeof budget !== "number" || !Number.isSafeInteger(budget) || budget <= 0 || budget > GITHUB_ANONYMOUS_LIMIT_PER_HOUR) {
+    throw new ConfigError(
+      `${where}.budget must be a number of requests an hour, 1 to ${GITHUB_ANONYMOUS_LIMIT_PER_HOUR} (GitHub's limit without a token)`
+    );
+  }
+  return { intervalMs, budgetPerHour: budget, repos };
+}
+function parseRepoWatch(repo, map, where, baseDir) {
+  rejectUnknownKeys(map, REPO_WATCH_KEYS, where);
+  const spec = asConfigError(
+    () => parseRouteSpec(map, where, {
+      allowed: ["agent", "delegate", "triage", "deterministic"],
+      default: "agent",
+      readInstructions: (v, at) => readInstructionsFile(v, at, baseDir)
+    })
+  );
+  let events = [...GITHUB_EVENTS];
+  if (map.events !== void 0) {
+    if (!Array.isArray(map.events) || map.events.length === 0) {
+      throw new ConfigError(`${where}.events must list events: ${GITHUB_EVENTS.join(", ")}`);
+    }
+    events = [];
+    for (const event of map.events) {
+      if (!GITHUB_EVENTS.includes(event)) {
+        throw new ConfigError(
+          `${where}.events: unknown event ${String(event)}; known: ${GITHUB_EVENTS.join(", ")}`
+        );
+      }
+      if (!events.includes(event)) {
+        events.push(event);
+      }
+    }
+  }
+  const chat = map.chat;
+  if (chat !== void 0 && (typeof chat !== "number" || !Number.isSafeInteger(chat))) {
+    throw new ConfigError(`${where}.chat must be a chat id`);
+  }
+  const topic = map.topic;
+  if (topic !== void 0 && (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0)) {
+    throw new ConfigError(`${where}.topic must be a forum topic's thread id`);
+  }
+  if (topic !== void 0 && chat === void 0) {
+    throw new ConfigError(`${where}.topic needs chat`);
+  }
+  if (spec.route === "deterministic" && chat === void 0) {
+    throw new ConfigError(`${where}: a deterministic watch posts to a chat; set chat`);
+  }
+  if (spec.route !== "deterministic" && (map.text !== void 0 || map.format !== void 0)) {
+    throw new ConfigError(`${where}: text and format apply only to route deterministic`);
+  }
+  const text2 = map.text ?? DEFAULT_WATCH_TEXT;
+  if (typeof text2 !== "string" || text2.trim() === "") {
+    throw new ConfigError(`${where}.text must be a non-empty text`);
+  }
+  const unknown = unknownPlaceholders(text2, WATCH_PLACEHOLDERS);
+  if (unknown.length > 0) {
+    const known = WATCH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+    throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
+  }
+  const format = map.format;
+  if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
+    throw new ConfigError(`${where}.format must be plain, markdown or html`);
+  }
+  return {
+    ...spec,
+    repo,
+    events,
+    ...typeof chat === "number" && { chat },
+    ...typeof topic === "number" && { topic },
+    text: text2.trim(),
+    ...format !== void 0 && { format }
+  };
+}
+function checkGithubBudget(bots, source) {
+  let total = 0;
+  let budget = GITHUB_ANONYMOUS_LIMIT_PER_HOUR;
+  const users = [];
+  for (const bot of bots.values()) {
+    const github = bot.watch?.github;
+    if (github === void 0) {
+      continue;
+    }
+    total += githubRequestsPerHour(github);
+    budget = Math.min(budget, github.budgetPerHour);
+    users.push(
+      `${bot.name}: ${github.repos.length} repo(s) every ${github.intervalMs / 6e4} min`
+    );
+  }
+  if (total > budget) {
+    throw new ConfigError(
+      `${source}: watch.github would make ${Math.ceil(total)} requests an hour (${users.join("; ")}); GitHub allows 60 an hour without a token, shared by every bot on this machine, and the budget is ${budget}: poll fewer repositories or less often, or raise watch.github.budget (at most 60)`
+    );
+  }
 }
 function parseStatusMessage(value, where) {
   if (value === void 0 || value === null || value === true) {

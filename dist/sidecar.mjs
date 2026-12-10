@@ -12674,7 +12674,7 @@ var require_abort_controller = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var eventTargetShim = require_event_target_shim();
-    var AbortSignal = class extends eventTargetShim.EventTarget {
+    var AbortSignal2 = class extends eventTargetShim.EventTarget {
       /**
        * AbortSignal cannot be constructed directly.
        */
@@ -12693,9 +12693,9 @@ var require_abort_controller = __commonJS({
         return aborted;
       }
     };
-    eventTargetShim.defineEventAttribute(AbortSignal.prototype, "abort");
+    eventTargetShim.defineEventAttribute(AbortSignal2.prototype, "abort");
     function createAbortSignal() {
-      const signal = Object.create(AbortSignal.prototype);
+      const signal = Object.create(AbortSignal2.prototype);
       eventTargetShim.EventTarget.call(signal);
       abortedFlags.set(signal, false);
       return signal;
@@ -12708,11 +12708,11 @@ var require_abort_controller = __commonJS({
       signal.dispatchEvent({ type: "abort" });
     }
     var abortedFlags = /* @__PURE__ */ new WeakMap();
-    Object.defineProperties(AbortSignal.prototype, {
+    Object.defineProperties(AbortSignal2.prototype, {
       aborted: { enumerable: true }
     });
     if (typeof Symbol === "function" && typeof Symbol.toStringTag === "symbol") {
-      Object.defineProperty(AbortSignal.prototype, Symbol.toStringTag, {
+      Object.defineProperty(AbortSignal2.prototype, Symbol.toStringTag, {
         configurable: true,
         value: "AbortSignal"
       });
@@ -12756,11 +12756,11 @@ var require_abort_controller = __commonJS({
       });
     }
     exports.AbortController = AbortController;
-    exports.AbortSignal = AbortSignal;
+    exports.AbortSignal = AbortSignal2;
     exports.default = AbortController;
     module.exports = AbortController;
     module.exports.AbortController = module.exports["default"] = AbortController;
-    module.exports.AbortSignal = AbortSignal;
+    module.exports.AbortSignal = AbortSignal2;
   }
 });
 
@@ -22835,6 +22835,73 @@ function describeTagWatch(watch) {
   return parts.join(", ");
 }
 
+// src/shared/watch.ts
+var GITHUB_EVENTS = [
+  "issue-opened",
+  "issue-closed",
+  "issue-reopened",
+  "pr-opened",
+  "pr-closed",
+  "pr-merged",
+  "pr-reopened"
+];
+function githubEventName(kind, action) {
+  return `${kind}-${action}`;
+}
+var DEFAULT_WATCH_INTERVAL_MS = 5 * 60 * 1e3;
+var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
+var GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
+var DEFAULT_GITHUB_BUDGET_PER_HOUR = 50;
+var MAX_QUEUED_WATCH_EVENTS = 100;
+function githubRequestsPerHour(config) {
+  return config.repos.length * (36e5 / config.intervalMs);
+}
+var WATCH_PLACEHOLDERS = [
+  "icon",
+  "repo",
+  "number",
+  "kind",
+  "action",
+  "title",
+  "author",
+  "state",
+  "reason",
+  "labels",
+  "url"
+];
+var DEFAULT_WATCH_TEXT = "{icon} {repo}#{number} {kind} {action}: {title} ({author})\n{url}";
+var ICONS = {
+  "issue-opened": "\u{1F195}",
+  "issue-closed": "\u2705",
+  "issue-reopened": "\u{1F504}",
+  "pr-opened": "\u{1F500}",
+  "pr-closed": "\u{1F6AB}",
+  "pr-merged": "\u{1F7E3}",
+  "pr-reopened": "\u{1F504}"
+};
+function watchValues(event) {
+  const name = githubEventName(event.kind, event.action);
+  const icon = name === "issue-closed" && event.stateReason === "not_planned" ? "\u{1F5D1}" : ICONS[name] ?? "\u2022";
+  return {
+    icon,
+    repo: event.repo,
+    number: String(event.number),
+    kind: event.kind === "pr" ? "PR" : "issue",
+    action: event.action,
+    title: event.title,
+    author: event.author ?? "unknown",
+    state: event.state,
+    reason: event.stateReason?.replaceAll("_", " ") ?? "",
+    labels: event.labels.join(", "),
+    url: event.url
+  };
+}
+function describeRepoWatch(watch, intervalMs) {
+  const where = watch.chat === void 0 ? "" : ` in ${watch.chat}${watch.topic !== void 0 ? ` topic ${watch.topic}` : ""}`;
+  const events = watch.events.length === GITHUB_EVENTS.length ? "all events" : watch.events.join(", ");
+  return `github ${watch.repo} \u2192 ${watch.route}${where}, ${events}, every ${Math.round(intervalMs / 6e4)} min`;
+}
+
 // src/shared/format.ts
 var TEXT_FORMATS = ["plain", "markdown", "html"];
 var FormatError = class extends Error {
@@ -24051,13 +24118,15 @@ function parseConfig(text2, source = "config", managed, options = {}) {
           "strangers",
           "welcome",
           "boosts",
-          "guard"
+          "guard",
+          "watch"
         ],
         where
       );
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const welcome = bot.welcome === void 0 || bot.welcome === null ? void 0 : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
       const guard = bot.guard === void 0 || bot.guard === null ? void 0 : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
+      const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
       const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
@@ -24138,6 +24207,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
         ...welcome !== void 0 && { welcome },
         ...boosts !== void 0 && { boosts },
         ...guard !== void 0 && { guard },
+        ...watch !== void 0 && { watch },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -24145,6 +24215,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
   if (bots.size === 0) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
   }
+  checkGithubBudget(bots, source);
   const defaultBot = root["default-bot"];
   if (defaultBot !== void 0) {
     expectBot(defaultBot, bots, `${source}: default-bot`);
@@ -25003,6 +25074,136 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
     decision,
     ...sources !== void 0 && sources.size > 0 && { sources }
   };
+}
+var WATCH_KEYS = ["github"];
+var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
+var REPO_WATCH_KEYS = ["events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
+var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+function parseWatch(value, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, WATCH_KEYS, where);
+  if (map.github === void 0 || map.github === null) {
+    return {};
+  }
+  return { github: parseGithubWatch(map.github, `${where}.github`, baseDir) };
+}
+function parseGithubWatch(value, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, GITHUB_WATCH_KEYS, where);
+  const intervalMs = map.interval === void 0 ? DEFAULT_WATCH_INTERVAL_MS : parseShortDuration(map.interval, `${where}.interval`);
+  if (intervalMs < MIN_WATCH_INTERVAL_MS) {
+    throw new ConfigError(`${where}.interval must be at least 1m`);
+  }
+  const repos = [];
+  const entries = map.repos === void 0 ? {} : expectMap(map.repos, `${where}.repos`);
+  for (const [name, entry] of Object.entries(entries)) {
+    const at = `${where}.repos.${name}`;
+    if (!REPO_NAME.test(name)) {
+      throw new ConfigError(`${at}: repositories are keyed by owner/name`);
+    }
+    const repo = name.toLowerCase();
+    if (repos.some((watch) => watch.repo === repo)) {
+      throw new ConfigError(`${at}: ${repo} is listed twice`);
+    }
+    repos.push(parseRepoWatch(repo, entry === null ? {} : expectMap(entry, at), at, baseDir));
+  }
+  if (repos.length === 0) {
+    throw new ConfigError(`${where}.repos must list at least one owner/name`);
+  }
+  const budget = map.budget ?? DEFAULT_GITHUB_BUDGET_PER_HOUR;
+  if (typeof budget !== "number" || !Number.isSafeInteger(budget) || budget <= 0 || budget > GITHUB_ANONYMOUS_LIMIT_PER_HOUR) {
+    throw new ConfigError(
+      `${where}.budget must be a number of requests an hour, 1 to ${GITHUB_ANONYMOUS_LIMIT_PER_HOUR} (GitHub's limit without a token)`
+    );
+  }
+  return { intervalMs, budgetPerHour: budget, repos };
+}
+function parseRepoWatch(repo, map, where, baseDir) {
+  rejectUnknownKeys(map, REPO_WATCH_KEYS, where);
+  const spec = asConfigError(
+    () => parseRouteSpec(map, where, {
+      allowed: ["agent", "delegate", "triage", "deterministic"],
+      default: "agent",
+      readInstructions: (v, at) => readInstructionsFile(v, at, baseDir)
+    })
+  );
+  let events = [...GITHUB_EVENTS];
+  if (map.events !== void 0) {
+    if (!Array.isArray(map.events) || map.events.length === 0) {
+      throw new ConfigError(`${where}.events must list events: ${GITHUB_EVENTS.join(", ")}`);
+    }
+    events = [];
+    for (const event of map.events) {
+      if (!GITHUB_EVENTS.includes(event)) {
+        throw new ConfigError(
+          `${where}.events: unknown event ${String(event)}; known: ${GITHUB_EVENTS.join(", ")}`
+        );
+      }
+      if (!events.includes(event)) {
+        events.push(event);
+      }
+    }
+  }
+  const chat = map.chat;
+  if (chat !== void 0 && (typeof chat !== "number" || !Number.isSafeInteger(chat))) {
+    throw new ConfigError(`${where}.chat must be a chat id`);
+  }
+  const topic = map.topic;
+  if (topic !== void 0 && (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0)) {
+    throw new ConfigError(`${where}.topic must be a forum topic's thread id`);
+  }
+  if (topic !== void 0 && chat === void 0) {
+    throw new ConfigError(`${where}.topic needs chat`);
+  }
+  if (spec.route === "deterministic" && chat === void 0) {
+    throw new ConfigError(`${where}: a deterministic watch posts to a chat; set chat`);
+  }
+  if (spec.route !== "deterministic" && (map.text !== void 0 || map.format !== void 0)) {
+    throw new ConfigError(`${where}: text and format apply only to route deterministic`);
+  }
+  const text2 = map.text ?? DEFAULT_WATCH_TEXT;
+  if (typeof text2 !== "string" || text2.trim() === "") {
+    throw new ConfigError(`${where}.text must be a non-empty text`);
+  }
+  const unknown = unknownPlaceholders(text2, WATCH_PLACEHOLDERS);
+  if (unknown.length > 0) {
+    const known = WATCH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+    throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
+  }
+  const format = map.format;
+  if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
+    throw new ConfigError(`${where}.format must be plain, markdown or html`);
+  }
+  return {
+    ...spec,
+    repo,
+    events,
+    ...typeof chat === "number" && { chat },
+    ...typeof topic === "number" && { topic },
+    text: text2.trim(),
+    ...format !== void 0 && { format }
+  };
+}
+function checkGithubBudget(bots, source) {
+  let total = 0;
+  let budget = GITHUB_ANONYMOUS_LIMIT_PER_HOUR;
+  const users = [];
+  for (const bot of bots.values()) {
+    const github = bot.watch?.github;
+    if (github === void 0) {
+      continue;
+    }
+    total += githubRequestsPerHour(github);
+    budget = Math.min(budget, github.budgetPerHour);
+    users.push(
+      `${bot.name}: ${github.repos.length} repo(s) every ${github.intervalMs / 6e4} min`
+    );
+  }
+  if (total > budget) {
+    throw new ConfigError(
+      `${source}: watch.github would make ${Math.ceil(total)} requests an hour (${users.join("; ")}); GitHub allows 60 an hour without a token, shared by every bot on this machine, and the budget is ${budget}: poll fewer repositories or less often, or raise watch.github.budget (at most 60)`
+    );
+  }
 }
 function parseStatusMessage(value, where) {
   if (value === void 0 || value === null || value === true) {
@@ -31358,8 +31559,8 @@ var MembershipLearner = class {
     if (this.#inFlight.has(chatId)) {
       return void 0;
     }
-    const retryAt = this.#retryAt.get(chatId);
-    if (retryAt !== void 0 && this.#now() < retryAt) {
+    const retryAt2 = this.#retryAt.get(chatId);
+    if (retryAt2 !== void 0 && this.#now() < retryAt2) {
       return void 0;
     }
     const lookup = this.#learn(chatId).finally(() => this.#inFlight.delete(chatId));
@@ -34701,6 +34902,165 @@ var SessionStore = class {
   }
 };
 
+// src/sidecar/watch-store.ts
+var WATCH_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS watch_cursors (
+    source       TEXT NOT NULL,
+    target       TEXT NOT NULL,
+    since        TEXT,              -- the source's own cursor (GitHub: an updated_at time)
+    url          TEXT,              -- the last request, and its ETag for a conditional repeat
+    etag         TEXT,
+    baseline_at  INTEGER NOT NULL,  -- ms since epoch: the first look; older items are not news
+    polled_at    INTEGER,           -- the last successful poll
+    dropped      INTEGER NOT NULL DEFAULT 0,  -- queued events dropped for a full queue
+    PRIMARY KEY (source, target)
+  );
+  CREATE TABLE IF NOT EXISTS watch_items (
+    source      TEXT NOT NULL,
+    target      TEXT NOT NULL,
+    item        TEXT NOT NULL,
+    state       TEXT NOT NULL,      -- GitHub: open, closed or merged
+    updated_at  INTEGER NOT NULL,   -- ms since epoch, as the source reports it
+    PRIMARY KEY (source, target, item)
+  );
+  -- Events for a session that came while none was attached, handed over on attach.
+  CREATE TABLE IF NOT EXISTS watch_queue (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    source     TEXT NOT NULL,
+    target     TEXT NOT NULL,
+    event      TEXT NOT NULL,       -- the event as JSON
+    queued_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS watch_queue_target ON watch_queue (source, target, id);
+`;
+var MAX_WATCH_ITEMS = 5e3;
+var WatchStore = class {
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  cursor(source, target) {
+    const row = this.#db.prepare(
+      "SELECT since, url, etag, baseline_at, polled_at FROM watch_cursors WHERE source = ? AND target = ?"
+    ).get(source, target);
+    if (row === void 0) {
+      return void 0;
+    }
+    return {
+      ...row.since !== null && { since: row.since },
+      ...row.url !== null && { url: row.url },
+      ...row.etag !== null && { etag: row.etag },
+      baselineAt: row.baseline_at,
+      ...row.polled_at !== null && { polledAt: row.polled_at }
+    };
+  }
+  setCursor(source, target, cursor) {
+    this.#db.prepare(
+      `INSERT INTO watch_cursors (source, target, since, url, etag, baseline_at, polled_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (source, target) DO UPDATE SET since = excluded.since, url = excluded.url,
+           etag = excluded.etag, baseline_at = excluded.baseline_at, polled_at = excluded.polled_at`
+    ).run(
+      source,
+      target,
+      cursor.since ?? null,
+      cursor.url ?? null,
+      cursor.etag ?? null,
+      cursor.baselineAt,
+      cursor.polledAt ?? null
+    );
+  }
+  /** The states last seen of these items (absent: never seen). */
+  states(source, target, items) {
+    const states = /* @__PURE__ */ new Map();
+    const get = this.#db.prepare(
+      "SELECT state FROM watch_items WHERE source = ? AND target = ? AND item = ?"
+    );
+    for (const item of items) {
+      const row = get.get(source, target, item);
+      if (row !== void 0) {
+        states.set(item, row.state);
+      }
+    }
+    return states;
+  }
+  /** Records items' states, then forgets the oldest beyond MAX_WATCH_ITEMS. */
+  setStates(source, target, items) {
+    if (items.length === 0) {
+      return;
+    }
+    const put = this.#db.prepare(
+      `INSERT INTO watch_items (source, target, item, state, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (source, target, item) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`
+    );
+    for (const { item, state, updatedAt } of items) {
+      put.run(source, target, item, state, updatedAt);
+    }
+    this.#db.prepare(
+      `DELETE FROM watch_items WHERE source = ? AND target = ? AND item NOT IN (
+           SELECT item FROM watch_items WHERE source = ? AND target = ?
+           ORDER BY updated_at DESC LIMIT ?)`
+    ).run(source, target, source, target, MAX_WATCH_ITEMS);
+  }
+  /**
+   * Queues an event for the next session, then drops the oldest beyond `cap`
+   * for this target, counting them. Returns how many were dropped.
+   */
+  enqueue(source, target, event, queuedAt, cap) {
+    this.#db.prepare("INSERT INTO watch_queue (source, target, event, queued_at) VALUES (?, ?, ?, ?)").run(source, target, event, queuedAt);
+    const { changes } = this.#db.prepare(
+      `DELETE FROM watch_queue WHERE source = ? AND target = ? AND id NOT IN (
+           SELECT id FROM watch_queue WHERE source = ? AND target = ? ORDER BY id DESC LIMIT ?)`
+    ).run(source, target, source, target, cap);
+    const dropped = Number(changes);
+    if (dropped > 0) {
+      this.#db.prepare("UPDATE watch_cursors SET dropped = dropped + ? WHERE source = ? AND target = ?").run(dropped, source, target);
+    }
+    return dropped;
+  }
+  /** The queued events, oldest first. */
+  queued(source) {
+    return this.#db.prepare("SELECT id, target, event FROM watch_queue WHERE source = ? ORDER BY id").all(source);
+  }
+  /** Removes queued events once handed over (or no longer wanted). */
+  unqueue(ids) {
+    const remove = this.#db.prepare("DELETE FROM watch_queue WHERE id = ?");
+    for (const id of ids) {
+      remove.run(id);
+    }
+  }
+  /** Per target: events queued now, and how many were ever dropped for a full queue. */
+  queueCounts(source) {
+    const counts = /* @__PURE__ */ new Map();
+    const queued = this.#db.prepare("SELECT target, COUNT(*) AS n FROM watch_queue WHERE source = ? GROUP BY target").all(source);
+    for (const { target, n } of queued) {
+      counts.set(target, { queued: n, dropped: 0 });
+    }
+    const dropped = this.#db.prepare("SELECT target, dropped FROM watch_cursors WHERE source = ? AND dropped > 0").all(source);
+    for (const { target, dropped: n } of dropped) {
+      counts.set(target, { queued: counts.get(target)?.queued ?? 0, dropped: n });
+    }
+    return counts;
+  }
+  /** Forgets targets no longer watched. */
+  forgetOthers(source, targets) {
+    const keep = new Set(targets);
+    const rows = this.#db.prepare("SELECT target FROM watch_cursors WHERE source = ?").all(source);
+    for (const { target } of rows) {
+      if (!keep.has(target)) {
+        this.#db.prepare("DELETE FROM watch_cursors WHERE source = ? AND target = ?").run(source, target);
+        this.#db.prepare("DELETE FROM watch_items WHERE source = ? AND target = ?").run(source, target);
+      }
+    }
+    const queued = this.#db.prepare("SELECT DISTINCT target FROM watch_queue WHERE source = ?").all(source);
+    for (const { target } of queued) {
+      if (!keep.has(target)) {
+        this.#db.prepare("DELETE FROM watch_queue WHERE source = ? AND target = ?").run(source, target);
+      }
+    }
+  }
+};
+
 // src/sidecar/usage-store.ts
 var USAGE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS usage_daily (
@@ -35054,7 +35414,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path9.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 30;
+var SCHEMA_VERSION = 31;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -35349,6 +35709,7 @@ var MessageStore = class _MessageStore {
   boosts;
   /** Join requests the guard answered. */
   guard;
+  watch;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -35363,6 +35724,7 @@ var MessageStore = class _MessageStore {
     this.usage = new UsageStore(db);
     this.boosts = new BoostStore(db);
     this.guard = new GuardStore(db);
+    this.watch = new WatchStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -35506,6 +35868,7 @@ var MessageStore = class _MessageStore {
         ALTER TABLE button_presses ADD COLUMN refused TEXT;
       `);
     }
+    db.exec(WATCH_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -39342,6 +39705,527 @@ function keyOf(chatId, threadId) {
   return threadId === void 0 ? `${chatId}` : `${chatId}:${threadId}`;
 }
 
+// src/sidecar/watch-github.ts
+var GITHUB_API = "https://api.github.com";
+var HTTP_TIMEOUT_MS = 3e4;
+function fetchGet(timeoutMs = HTTP_TIMEOUT_MS) {
+  return async (url, headers) => {
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    return {
+      status: response.status,
+      header: (name) => response.headers.get(name) ?? void 0,
+      json: () => response.json()
+    };
+  };
+}
+var MAX_TITLE = 300;
+function isoTime(value) {
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : void 0;
+}
+function parseGithubItem(value) {
+  if (value === null || typeof value !== "object") {
+    return void 0;
+  }
+  const raw = value;
+  const number = raw.number;
+  const createdAt = isoTime(raw.created_at);
+  const updatedAt = isoTime(raw.updated_at);
+  if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0 || createdAt === void 0 || updatedAt === void 0 || raw.state !== "open" && raw.state !== "closed" || typeof raw.html_url !== "string" || !raw.html_url.startsWith("https://github.com/")) {
+    return void 0;
+  }
+  const pull = raw.pull_request !== null && typeof raw.pull_request === "object" ? raw.pull_request : void 0;
+  const mergedAt = pull !== void 0 ? isoTime(pull.merged_at) : void 0;
+  const user = raw.user !== null && typeof raw.user === "object" ? raw.user : void 0;
+  const labels = Array.isArray(raw.labels) ? raw.labels.map(
+    (label) => label !== null && typeof label === "object" ? label.name : label
+  ).filter((name) => typeof name === "string").slice(0, 20) : [];
+  const closedAt = isoTime(raw.closed_at);
+  const state = raw.state === "open" ? "open" : mergedAt !== void 0 ? "merged" : "closed";
+  return {
+    number,
+    title: typeof raw.title === "string" ? raw.title.slice(0, MAX_TITLE) : "",
+    ...typeof user?.login === "string" && { author: user.login },
+    state,
+    ...typeof raw.state_reason === "string" && { stateReason: raw.state_reason },
+    kind: pull !== void 0 ? "pr" : "issue",
+    labels,
+    url: raw.html_url,
+    createdAt,
+    updatedAt,
+    updated: raw.updated_at,
+    ...closedAt !== void 0 && { closedAt },
+    ...mergedAt !== void 0 && { mergedAt }
+  };
+}
+var HEADERS = {
+  accept: "application/vnd.github+json",
+  "x-github-api-version": "2022-11-28",
+  // GitHub refuses requests without a User-Agent; a generic one, nothing about the user.
+  "user-agent": "teleclaude"
+};
+async function pollGithubRepo(repo, state, http, now, api = GITHUB_API) {
+  const cursor = state.cursor();
+  const base = `${api}/repos/${repo}/issues?state=all&sort=updated&per_page=100`;
+  const url = cursor?.since === void 0 ? `${base}&direction=desc` : `${base}&direction=asc&since=${encodeURIComponent(cursor.since)}`;
+  const headers = { ...HEADERS };
+  if (cursor?.etag !== void 0 && cursor.url === url) {
+    headers["if-none-match"] = cursor.etag;
+  }
+  let response;
+  try {
+    response = await http(url, headers);
+  } catch (error) {
+    return { kind: "error", message: error.message };
+  }
+  if (response.status === 304 && cursor !== void 0) {
+    state.setCursor({ ...cursor, polledAt: now });
+    return { kind: "ok", events: [], notModified: true };
+  }
+  if (response.status === 403 || response.status === 429) {
+    const limited = retryAt(response, now);
+    if (limited !== void 0) {
+      return { kind: "limited", retryAt: limited };
+    }
+    return { kind: "error", message: `GitHub answered ${response.status}` };
+  }
+  if (response.status === 404 || response.status === 410 || response.status === 451) {
+    return { kind: "not-found" };
+  }
+  if (response.status !== 200) {
+    return { kind: "error", message: `GitHub answered ${response.status}` };
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch (error) {
+    return {
+      kind: "error",
+      message: `GitHub sent an unreadable answer: ${error.message}`
+    };
+  }
+  if (!Array.isArray(body)) {
+    return { kind: "error", message: "GitHub sent something other than a list of issues" };
+  }
+  const items = body.map(parseGithubItem).filter((item) => item !== void 0);
+  const etag = response.header("etag");
+  if (cursor?.since === void 0) {
+    const date = Date.parse(response.header("date") ?? "");
+    const serverNow = Number.isFinite(date) ? date : now;
+    const since = new Date(serverNow).toISOString().replace(/\.\d{3}Z$/, "Z");
+    state.setStates(
+      items.map((item) => ({
+        item: String(item.number),
+        state: item.state,
+        updatedAt: item.updatedAt
+      }))
+    );
+    state.setCursor({ since, baselineAt: cursor?.baselineAt ?? serverNow, polledAt: now });
+    return { kind: "ok", events: [], baseline: true };
+  }
+  const previous = state.states(items.map((item) => String(item.number)));
+  const sinceMs = isoTime(cursor.since) ?? cursor.baselineAt;
+  const events = [];
+  let latest = cursor.since;
+  let latestMs = sinceMs;
+  for (const item of items) {
+    events.push(
+      ...changesOf(repo, item, previous.get(String(item.number)), cursor.baselineAt, sinceMs)
+    );
+    if (item.updatedAt > latestMs) {
+      latestMs = item.updatedAt;
+      latest = item.updated;
+    }
+  }
+  state.setStates(
+    items.map((item) => ({
+      item: String(item.number),
+      state: item.state,
+      updatedAt: item.updatedAt
+    }))
+  );
+  state.setCursor({
+    since: latest,
+    // The ETag answers this URL; the next poll asks again with the same cursor only when nothing moved.
+    ...etag !== void 0 && latest === cursor.since && { url, etag },
+    baselineAt: cursor.baselineAt,
+    polledAt: now
+  });
+  return { kind: "ok", events };
+}
+function changesOf(repo, item, before, baselineAt, sinceMs) {
+  const event = (action, at) => ({
+    source: "github",
+    repo,
+    kind: item.kind,
+    action,
+    number: item.number,
+    title: item.title,
+    ...item.author !== void 0 && { author: item.author },
+    state: item.state,
+    ...item.state === "closed" && item.stateReason !== void 0 && { stateReason: item.stateReason },
+    labels: item.labels,
+    url: item.url,
+    at
+  });
+  const ended = () => item.state === "merged" ? event("merged", item.mergedAt ?? item.updatedAt) : event("closed", item.closedAt ?? item.updatedAt);
+  if (before === void 0) {
+    if (item.createdAt >= baselineAt) {
+      return item.state === "open" ? [event("opened", item.createdAt)] : [event("opened", item.createdAt), ended()];
+    }
+    const endedAt = item.mergedAt ?? item.closedAt;
+    return item.state !== "open" && endedAt !== void 0 && endedAt >= sinceMs ? [ended()] : [];
+  }
+  if (before === item.state) {
+    return [];
+  }
+  if (item.state === "open") {
+    return [event("reopened", item.updatedAt)];
+  }
+  return [ended()];
+}
+function retryAt(response, now) {
+  const after = Number(response.header("retry-after"));
+  if (Number.isFinite(after) && after > 0) {
+    return now + after * 1e3;
+  }
+  if (response.header("x-ratelimit-remaining") === "0") {
+    const reset = Number(response.header("x-ratelimit-reset"));
+    return Number.isFinite(reset) && reset > 0 ? Math.max(now, reset * 1e3 + 1e3) : now + 36e5;
+  }
+  return void 0;
+}
+
+// src/sidecar/watch.ts
+var MAX_WATCH_BACKOFF_MS = 60 * 60 * 1e3;
+var NOT_FOUND_RETRY_MS = 60 * 60 * 1e3;
+var WatchService = class {
+  #deps;
+  #now;
+  #runs = /* @__PURE__ */ new Map();
+  #timer;
+  #pausedUntil = 0;
+  #running;
+  #stopped = false;
+  #flushing;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+  }
+  get #github() {
+    return this.#deps.config()?.github;
+  }
+  /** Starts polling, if anything is watched. */
+  start() {
+    const github = this.#github;
+    if (github === void 0) {
+      return;
+    }
+    this.#deps.store.forgetOthers(
+      "github",
+      github.repos.map((watch) => watch.repo)
+    );
+    const first = this.#now() + (this.#deps.startDelayMs ?? 1e4);
+    for (const watch of github.repos) {
+      this.#runs.set(watch.repo, { nextAt: first, failures: 0 });
+    }
+    this.#deps.events.info("watch.started", "watching GitHub repositories", {
+      repos: github.repos.length,
+      interval_ms: github.intervalMs
+    });
+    this.#schedule();
+  }
+  stop() {
+    this.#stopped = true;
+    clearTimeout(this.#timer);
+    this.#timer = void 0;
+  }
+  /** Polls every repository that is due (all of them with `force`); tests call it directly. */
+  async pollDue(force = false) {
+    if (this.#running !== void 0) {
+      return this.#running;
+    }
+    this.#running = this.#pollDue(force).finally(() => {
+      this.#running = void 0;
+    });
+    return this.#running;
+  }
+  async #pollDue(force) {
+    const github = this.#github;
+    if (github === void 0) {
+      return;
+    }
+    for (const watch of github.repos) {
+      const now = this.#now();
+      if (now < this.#pausedUntil) {
+        return;
+      }
+      const run = this.#runs.get(watch.repo) ?? { nextAt: now, failures: 0 };
+      this.#runs.set(watch.repo, run);
+      if (!force && run.nextAt > now) {
+        continue;
+      }
+      await this.#pollRepo(watch, github.intervalMs, run);
+    }
+  }
+  async #pollRepo(watch, intervalMs, run) {
+    const store = this.#deps.store;
+    const repo = watch.repo;
+    const outcome = await pollGithubRepo(
+      repo,
+      {
+        cursor: () => store.cursor("github", repo),
+        setCursor: (cursor) => store.setCursor("github", repo, cursor),
+        states: (items) => store.states("github", repo, items),
+        setStates: (items) => store.setStates("github", repo, items)
+      },
+      this.#deps.http,
+      this.#now(),
+      this.#deps.api ?? GITHUB_API
+    );
+    const now = this.#now();
+    const log2 = this.#deps.events;
+    switch (outcome.kind) {
+      case "ok": {
+        run.failures = 0;
+        run.lastPolledAt = now;
+        run.nextAt = now + intervalMs;
+        delete run.note;
+        if (outcome.baseline === true) {
+          log2.info("watch.baseline", "first look at a repository: earlier changes are not news", {
+            repo
+          });
+        }
+        for (const event of outcome.events) {
+          await this.#route(watch, event);
+        }
+        return;
+      }
+      case "limited":
+        this.#pausedUntil = outcome.retryAt;
+        run.nextAt = outcome.retryAt;
+        run.note = `rate-limited by GitHub until ${new Date(outcome.retryAt).toISOString()}`;
+        log2.warn("watch.rate_limited", "GitHub refused for the rate limit; polls wait", {
+          repo,
+          retry_at: outcome.retryAt
+        });
+        return;
+      case "not-found":
+        run.failures += 1;
+        run.nextAt = now + Math.max(intervalMs, NOT_FOUND_RETRY_MS);
+        run.note = "not found (only public repositories can be watched without a token)";
+        log2.warn("watch.not_found", "a watched repository is missing or private", { repo });
+        return;
+      case "error": {
+        run.failures += 1;
+        const wait = Math.min(intervalMs * 2 ** run.failures, MAX_WATCH_BACKOFF_MS);
+        run.nextAt = now + wait;
+        run.note = `failing: ${outcome.message}`;
+        log2.warn("watch.poll_failed", "polling a repository failed; trying again later", {
+          repo,
+          error: outcome.message,
+          retry_in_ms: wait
+        });
+        return;
+      }
+    }
+  }
+  async #route(watch, event) {
+    if (!this.#wanted(watch, event)) {
+      return;
+    }
+    if (watch.route === "deterministic") {
+      await this.#post(watch, event);
+      return;
+    }
+    const attributes = this.#attributes(watch, event);
+    const log2 = this.#deps.events;
+    if (this.#deps.toSession(this.#sessionEvent(watch, event))) {
+      log2.info("watch.delivered", "handed a watch event to the session", attributes);
+      return;
+    }
+    const dropped = this.#deps.store.enqueue(
+      "github",
+      watch.repo,
+      JSON.stringify(event),
+      this.#now(),
+      MAX_QUEUED_WATCH_EVENTS
+    );
+    log2.info("watch.queued", "no session attached: a watch event is queued for the next", {
+      ...attributes,
+      ...dropped > 0 && { dropped }
+    });
+  }
+  #wanted(watch, event) {
+    return watch.events.includes(githubEventName(event.kind, event.action));
+  }
+  /** Titles and logins are people's text: the log keeps ids and names of events only. */
+  #attributes(watch, event) {
+    return {
+      repo: event.repo,
+      number: event.number,
+      event: githubEventName(event.kind, event.action),
+      route: watch.route
+    };
+  }
+  async #post(watch, event) {
+    if (watch.chat === void 0) {
+      return;
+    }
+    const log2 = this.#deps.events;
+    const attributes = this.#attributes(watch, event);
+    const text2 = renderTemplate(watch.text, watch.format, watchValues(event));
+    try {
+      await this.#deps.post(watch.chat, watch.topic, text2);
+      log2.info("watch.posted", "posted a watch event", attributes);
+    } catch (error) {
+      log2.warn("watch.post_failed", "posting a watch event failed", {
+        ...attributes,
+        error: error.message
+      });
+    }
+  }
+  #sessionEvent(watch, event) {
+    const route2 = watch.route === "deterministic" ? "agent" : watch.route;
+    const definition = route2 === "agent" ? void 0 : watch[route2];
+    return {
+      type: "watch-event",
+      watch: {
+        source: "github",
+        target: watch.repo,
+        route: route2,
+        ...definition !== void 0 && { instructions: definition.instructions },
+        ...definition?.model !== void 0 && { model: definition.model },
+        ...watch.chat !== void 0 && { chatId: watch.chat },
+        ...watch.topic !== void 0 && { threadId: watch.topic }
+      },
+      event
+    };
+  }
+  /**
+   * Hands the events queued while no session was attached to the one that
+   * attached: each to its route as configured now, except those older than
+   * the bot's stale-after, which go to the main session as one summary.
+   */
+  async flushQueue() {
+    if (this.#flushing !== void 0) {
+      return this.#flushing;
+    }
+    this.#flushing = this.#flushQueue().finally(() => {
+      this.#flushing = void 0;
+    });
+    return this.#flushing;
+  }
+  async #flushQueue() {
+    const store = this.#deps.store;
+    const queued = store.queued("github");
+    if (queued.length === 0) {
+      return;
+    }
+    const log2 = this.#deps.events;
+    const watches = new Map((this.#github?.repos ?? []).map((watch) => [watch.repo, watch]));
+    const staleAfterMs = this.#deps.staleAfterMs?.() ?? 0;
+    const now = this.#now();
+    const gone = [];
+    const stale = [];
+    const fresh = [];
+    for (const row of queued) {
+      const watch = watches.get(row.target);
+      let event;
+      try {
+        event = JSON.parse(row.event);
+      } catch {
+        gone.push(row.id);
+        continue;
+      }
+      if (watch === void 0 || !this.#wanted(watch, event)) {
+        gone.push(row.id);
+      } else if (staleAfterMs > 0 && now - event.at > staleAfterMs) {
+        stale.push({ id: row.id, event });
+      } else {
+        fresh.push({ id: row.id, watch, event });
+      }
+    }
+    store.unqueue(gone);
+    if (stale.length > 0) {
+      const delivered = this.#deps.toSession({
+        type: "watch-backlog",
+        events: stale.slice(-MAX_QUEUED_WATCH_EVENTS).map(({ event }) => event),
+        count: stale.length
+      });
+      if (!delivered) {
+        return;
+      }
+      store.unqueue(stale.map(({ id }) => id));
+      log2.info("watch.backlog", "queued watch events past stale-after, summarised", {
+        count: stale.length
+      });
+    }
+    for (const { id, watch, event } of fresh) {
+      if (watch.route === "deterministic") {
+        await this.#post(watch, event);
+      } else if (this.#deps.toSession(this.#sessionEvent(watch, event))) {
+        log2.info("watch.delivered", "handed a queued watch event to the session", {
+          ...this.#attributes(watch, event),
+          queued: "yes"
+        });
+      } else {
+        return;
+      }
+      store.unqueue([id]);
+    }
+  }
+  #schedule() {
+    if (this.#stopped) {
+      return;
+    }
+    clearTimeout(this.#timer);
+    const due = Math.min(...[...this.#runs.values()].map((run) => run.nextAt));
+    if (!Number.isFinite(due)) {
+      return;
+    }
+    const at = Math.max(due, this.#pausedUntil);
+    this.#timer = setTimeout(
+      () => {
+        this.pollDue().catch((error) => {
+          this.#deps.events.warn("watch.poll_failed", "a watch poll failed", {
+            error: error.message
+          });
+        }).finally(() => this.#schedule());
+      },
+      // Every poll sets the next at least an interval (1 min) ahead, so this never spins.
+      Math.max(0, at - this.#now())
+    );
+    this.#timer.unref?.();
+  }
+  /** The watches, one line each, with how each is doing (for status). */
+  describe() {
+    const github = this.#github;
+    if (github === void 0) {
+      return [];
+    }
+    const now = this.#now();
+    const counts = this.#deps.store.queueCounts("github");
+    const lines = github.repos.map((watch) => {
+      const run = this.#runs.get(watch.repo);
+      const polled = run?.lastPolledAt !== void 0 ? `last polled ${Math.max(0, Math.round((now - run.lastPolledAt) / 6e4))} min ago` : "not polled yet";
+      const count = counts.get(watch.repo);
+      const parts = [describeRepoWatch(watch, github.intervalMs), run?.note ?? polled];
+      if (count !== void 0 && count.queued > 0) {
+        parts.push(`${count.queued} queued for the next session`);
+      }
+      if (count !== void 0 && count.dropped > 0) {
+        parts.push(`${count.dropped} dropped (queue full)`);
+      }
+      return parts.join("; ");
+    });
+    return lines;
+  }
+};
+
 // src/sidecar/widgets.ts
 import { readFile as readFile6, stat as stat8 } from "node:fs/promises";
 var WIDGET_AUTO_ANSWER_MS = 12e3;
@@ -40939,7 +41823,7 @@ async function startSidecar(deps) {
     events.info("tag.matched", "a message carries a watched hashtag", {
       chat_id: message.chat.id,
       message_id: message.message_id,
-      tags: tagged.matched.map((watch) => watch.tag),
+      tags: tagged.matched.map((watch2) => watch2.tag),
       target,
       ...retention !== void 0 && { kept_by: retention.tag }
     });
@@ -41093,12 +41977,12 @@ async function startSidecar(deps) {
   const moveWarned = /* @__PURE__ */ new Set();
   const tagMovesIn = (chatId) => {
     const moving = tagWatches().filter(
-      (watch) => watch.actions !== void 0 && (watch.chats === void 0 || watch.chats.includes(chatId))
+      (watch2) => watch2.actions !== void 0 && (watch2.chats === void 0 || watch2.chats.includes(chatId))
     );
     if (moving.length === 0) {
       return void 0;
     }
-    const tags = moving.map((watch) => `#${watch.tag} \u2192 topic ${watch.actions?.moveToTopic}`);
+    const tags = moving.map((watch2) => `#${watch2.tag} \u2192 topic ${watch2.actions?.moveToTopic}`);
     return canDeleteIn(chatId) ? `active (${tags.join(", ")})` : `off: the bot is not an administrator with the delete messages right (${tags.join(", ")})`;
   };
   const canDeleteIn = (chatId) => {
@@ -41114,11 +41998,11 @@ async function startSidecar(deps) {
     if (tags.length === 0) {
       return message;
     }
-    const watch = byPriority(tagWatches()).find(
+    const watch2 = byPriority(tagWatches()).find(
       (candidate) => candidate.actions !== void 0 && tags.includes(candidate.tag) && (candidate.chats === void 0 || candidate.chats.includes(chat.id))
     );
-    const actions = watch?.actions;
-    if (watch === void 0 || actions === void 0) {
+    const actions = watch2?.actions;
+    if (watch2 === void 0 || actions === void 0) {
       return message;
     }
     const target = actions.moveToTopic;
@@ -41130,7 +42014,7 @@ async function startSidecar(deps) {
       if (!moveWarned.has(chat.id)) {
         moveWarned.add(chat.id);
         log2(
-          `tags: not moving #${watch.tag} messages in chat ${chat.id}: the bot is not an administrator with the delete messages right there`
+          `tags: not moving #${watch2.tag} messages in chat ${chat.id}: the bot is not an administrator with the delete messages right there`
         );
       }
       return message;
@@ -41151,7 +42035,7 @@ async function startSidecar(deps) {
       newId = result.message_id;
     } catch (error) {
       log2(
-        `tags: moving #${watch.tag} message ${message.message_id} in chat ${chat.id} failed: ${error.message}`
+        `tags: moving #${watch2.tag} message ${message.message_id} in chat ${chat.id} failed: ${error.message}`
       );
       return message;
     }
@@ -41159,21 +42043,21 @@ async function startSidecar(deps) {
       await telegram.callApi("deleteMessage", { chat_id: chat.id, message_id: message.message_id });
     } catch (error) {
       log2(
-        `tags: forwarded #${watch.tag} message ${message.message_id} in chat ${chat.id}, but deleting the original failed: ${error.message}`
+        `tags: forwarded #${watch2.tag} message ${message.message_id} in chat ${chat.id}, but deleting the original failed: ${error.message}`
       );
     }
-    store.recordMove(chat.id, message.message_id, newId, target, watch.tag);
+    store.recordMove(chat.id, message.message_id, newId, target, watch2.tag);
     events.info("tag.moved", "moved a tagged message into its topic", {
       chat_id: chat.id,
       message_id: message.message_id,
       moved_to: newId,
       thread_id: target,
-      tag: watch.tag
+      tag: watch2.tag
     });
     if (actions.movedNote !== "none") {
       const topic = store.topicName(chat.id, target) ?? "its topic";
       const link = topicLink(chat.id, target, identity.username);
-      const text2 = `Your #${watch.tag} message was moved to ${topic}${link !== void 0 ? `: ${link}/${newId}` : "."}`;
+      const text2 = `Your #${watch2.tag} message was moved to ${topic}${link !== void 0 ? `: ${link}/${newId}` : "."}`;
       const ephemeral = actions.movedNote === "ephemeral" ? { receiverId: from.id } : void 0;
       try {
         const ids = await telegram.send(chat.id, text2, {
@@ -41190,7 +42074,7 @@ async function startSidecar(deps) {
         });
       } catch (error) {
         log2(
-          `tags: telling ${from.id} about the moved #${watch.tag} message failed: ${error.message}`
+          `tags: telling ${from.id} about the moved #${watch2.tag} message failed: ${error.message}`
         );
       }
     }
@@ -41820,6 +42704,30 @@ async function startSidecar(deps) {
     },
     now
   });
+  const watch = new WatchService({
+    config: () => bot.watch,
+    store: store.watch,
+    http: deps.watchHttp ?? fetchGet(),
+    events: events.child("watch"),
+    staleAfterMs: () => bot.staleAfterMs,
+    toSession: (event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    post: async (chatId, threadId, text2) => {
+      const messageIds = await telegram.send(chatId, text2.text, {
+        threadId,
+        entities: text2.entities,
+        silent: true
+      });
+      recordSent({ chatId, threadId, messageIds, text: text2.text, by: "sidecar" });
+    },
+    now,
+    ...deps.watchStartDelayMs !== void 0 && { startDelayMs: deps.watchStartDelayMs }
+  });
   const welcome = new WelcomeService({
     config: () => bot.welcome,
     ownerId: bot.ownerId,
@@ -42027,7 +42935,8 @@ async function startSidecar(deps) {
       pendingConfirmations: store.admin.pendingActions().length,
       ...permissions.pending > 0 && { pendingPermissions: permissions.pending },
       ...bot.permissionRelay && { permissionRelay: true },
-      ...deps.scope !== void 0 && { scope: deps.scope }
+      ...deps.scope !== void 0 && { scope: deps.scope },
+      ...bot.watch?.github !== void 0 && { watches: watch.describe() }
     };
   };
   const health = async () => {
@@ -42433,6 +43342,15 @@ async function startSidecar(deps) {
     onAttachedChange: (label, sessionId) => {
       widgets.setDriver(label === void 0 ? void 0 : `session ${label}`);
       permissions.sessionChanged(sessionId);
+      if (sessionId !== void 0) {
+        setTimeout(() => {
+          watch.flushQueue().catch((error) => {
+            events.warn("watch.flush_failed", "handing queued watch events over failed", {
+              error: error.message
+            });
+          });
+        }, 0).unref();
+      }
     },
     onCommandsChange: (project2) => {
       log2(`menu: ${Object.keys(project2).length} command(s) from the attached session's project`);
@@ -42463,6 +43381,7 @@ async function startSidecar(deps) {
   await menus;
   polls.restore();
   startPolling();
+  watch.start();
   statusBoard?.start(`Sidecar started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
   membership.backfill(store.groupsWithoutMembership()).catch((error) => {
     log2(`learning group memberships failed: ${error.message}`);
@@ -42494,6 +43413,7 @@ async function startSidecar(deps) {
       widgets.stop();
       welcome.stop();
       guard.stop();
+      watch.stop();
       await statusBoard?.close();
       await menus;
       await telegram.stopPolling();
