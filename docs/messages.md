@@ -250,7 +250,8 @@ In your private chat with the bot:
 
 `/revoke` (or `/revoke dm`, `/revoke group`) removes access the same way, and `/users` lists who has
 it. If someone hides their account when forwarded, use their numeric ID instead:
-`/allow dm 123456789`. `/info` shows the bot's settings (privacy mode, groups, threads, bot
+`/allow dm 123456789`, or their `@username` if they wrote where the bot could see it. Other bots
+are allowed as peers instead (`/allow bot @their_bot`): see [Peer bots](peers.md). `/info` shows the bot's settings (privacy mode, groups, threads, bot
 management) and its role and admin rights in each group it has recently seen messages from.
 
 ## Topics

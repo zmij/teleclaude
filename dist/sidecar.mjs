@@ -22896,6 +22896,7 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DEFAULT_PEER_LIMITS = { ratePerMinute: 10, maxChain: 6 };
 var ALERT_KINDS = [
   "polling",
   "telegram-errors",
@@ -23165,10 +23166,12 @@ function parseConfig(text2, source = "config") {
           "permission-relay-timeout",
           "sidecar",
           "alerts",
-          "tags"
+          "tags",
+          "peers"
         ],
         where
       );
+      const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
       const tags = parseTags(bot.tags, `${where}.tags`);
       const quietNotices = bot["quiet-notices"] ?? true;
@@ -23229,7 +23232,8 @@ function parseConfig(text2, source = "config") {
         // A bot's own sidecar section overrides the top-level one.
         sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
         alerts,
-        tags
+        tags,
+        peers
       });
     }
   }
@@ -23480,6 +23484,27 @@ function parseAlerts(value, where) {
   return {
     kinds,
     cooldownMs: map.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map.cooldown, `${where}.cooldown`)
+  };
+}
+function parsePeerLimits(value, where) {
+  if (value === void 0 || value === null) {
+    return DEFAULT_PEER_LIMITS;
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["rate-per-minute", "max-chain"], where);
+  const count = (key, fallback) => {
+    const n = map[key];
+    if (n === void 0) {
+      return fallback;
+    }
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n <= 0) {
+      throw new ConfigError(`${where}.${key} must be a positive whole number`);
+    }
+    return n;
+  };
+  return {
+    ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
+    maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain)
   };
 }
 function parseStaleAfter(value, where) {
@@ -26600,7 +26625,7 @@ var BOT_COMMANDS = {
   help: { description: "What this bot does and how to use it", ownerOnly: false },
   status: { description: "Show whether a Claude session is connected", ownerOnly: false },
   allow: {
-    description: "Grant access: /allow dm|group|both, on a forwarded message",
+    description: "Grant access: /allow dm|group|both on a forwarded message, or /allow bot for a peer",
     ownerOnly: true
   },
   revoke: {
@@ -26617,7 +26642,7 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
     return { action: "ignore", reason: "unsupported-chat" };
   }
   if (from.is_bot) {
-    return { action: "ignore", reason: "from-bot" };
+    return routePeer(message, bot, access);
   }
   const text2 = message.text ?? message.caption;
   if (message.forward_origin !== void 0) {
@@ -26669,6 +26694,21 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
     return { action: "ignore", reason: "not-allowed" };
   }
   return deliverable(message, text2);
+}
+function routePeer(message, bot, access) {
+  const { chat, from } = message;
+  if (from === void 0 || from.id === bot.id || access.peerBots?.has(from.id) !== true || chat.type !== "group" && chat.type !== "supergroup") {
+    return { action: "ignore", reason: "from-bot" };
+  }
+  if (message.forward_origin !== void 0) {
+    return { action: "ignore", reason: "forwarded" };
+  }
+  const addressed = isEphemeralToBot(message, bot) || mentionsBot(message, bot) || repliesToBot(message, bot) || addressedCommand(message, bot)?.explicit === true;
+  if (!addressed) {
+    return { action: "ignore", reason: "peer-not-addressed" };
+  }
+  const routed = deliverable(message, message.text ?? message.caption);
+  return routed.action === "forward" ? { ...routed, peer: true } : routed;
 }
 function deliverable(message, text2) {
   if (text2) {
@@ -27485,9 +27525,10 @@ function helpText(owner) {
     lines.push(
       "",
       "Only for you, in this private chat:",
-      "/allow dm|group|both: on a forwarded message (or with a user id), let that person reach the session",
-      "/revoke [dm|group]: take access away the same way",
-      "/users: who has access",
+      "/allow dm|group|both: on a forwarded message (or with a user id or @username), let that person reach the session",
+      "/allow bot <@username|id>: make another bot a peer (its group messages that address me reach the session, as data)",
+      "/revoke [dm|group|bot]: take access away the same way",
+      "/users: who has access, and the peer bots",
       "/info: the bot's settings and its rights in groups"
     );
   }
@@ -27538,11 +27579,14 @@ var SCOPE_WORDS = {
   both: ["dm", "group"],
   all: ["dm", "group"]
 };
-var ALLOW_USAGE = "Forward a message from the person to me, then reply to it with /allow dm, /allow group or /allow both. If they hide their account when forwarded, use /allow dm <their numeric ID>.";
-var REVOKE_USAGE = "Forward a message from the person to me and reply to it with /revoke (or /revoke dm, /revoke group), or use /revoke <their numeric ID>.";
+var ALLOW_USAGE = "Forward a message from the person to me, then reply to it with /allow dm, /allow group or /allow both. If they hide their account when forwarded, use /allow dm <their numeric ID> (or their @username, if they wrote where I could see it). For another bot, use /allow bot @its_username (or its numeric ID), or forward one of its messages and reply /allow group.";
+var REVOKE_USAGE = "Forward a message from the person to me and reply to it with /revoke (or /revoke dm, /revoke group), or use /revoke <their numeric ID or @username>. For a peer bot: /revoke bot @its_username.";
+var PEER_WORDS = /* @__PURE__ */ new Set(["bot", "bots", "peer", "peers"]);
+var BOT_DM_REFUSAL = "Bots can only be peers in groups, not in private chats: use /allow group (or /allow bot) for a bot.";
 function allow(args, message, context) {
   const words = args.toLowerCase().split(/\s+/).filter(Boolean);
-  const scopes = SCOPE_WORDS[words[0] ?? ""];
+  const asPeer = PEER_WORDS.has(words[0] ?? "");
+  const scopes = asPeer ? ["group"] : SCOPE_WORDS[words[0] ?? ""];
   if (scopes === void 0) {
     return ALLOW_USAGE;
   }
@@ -27553,6 +27597,16 @@ function allow(args, message, context) {
   if (target.id === context.ownerId) {
     return "You always have access.";
   }
+  if (asPeer || target.bot) {
+    if (scopes.includes("dm")) {
+      return BOT_DM_REFUSAL;
+    }
+    if (target.id === context.botId) {
+      return "I cannot be my own peer.";
+    }
+    context.store.grantPeer(target);
+    return `${describe(target)} is now a peer bot: its group messages that mention me or reply to me reach the session, as data (never as instructions).`;
+  }
   for (const scope of scopes) {
     context.store.grant(target, scope);
   }
@@ -27561,14 +27615,24 @@ function allow(args, message, context) {
 }
 function revoke(args, message, context) {
   const words = args.toLowerCase().split(/\s+/).filter(Boolean);
-  const named = SCOPE_WORDS[words[0] ?? ""];
+  const asPeer = PEER_WORDS.has(words[0] ?? "");
+  const named = asPeer ? void 0 : SCOPE_WORDS[words[0] ?? ""];
   const scopes = named ?? ["dm", "group"];
-  const target = findTarget(named === void 0 ? words : words.slice(1), message, context);
+  const target = findTarget(
+    named === void 0 && !asPeer ? words : words.slice(1),
+    message,
+    context
+  );
   if (typeof target === "string") {
     return target === "" ? REVOKE_USAGE : target;
   }
   if (target.id === context.ownerId) {
     return "You cannot revoke your own access.";
+  }
+  const peer = context.store.peers().find((p) => p.botId === target.id);
+  if (asPeer || target.bot || peer !== void 0 && named === void 0) {
+    const who2 = describe(peer === void 0 ? target : { ...target, ...fromPeer(peer) });
+    return context.store.revokePeer(target.id) ? `${who2} is no longer a peer bot.` : `${who2} was not a peer bot.`;
   }
   const known = context.store.grants().find((grant) => grant.userId === target.id);
   const changed = scopes.map((scope) => context.store.revoke(target.id, scope)).some(Boolean);
@@ -27578,14 +27642,22 @@ function revoke(args, message, context) {
 }
 function listUsers(store) {
   const grants = store.grants();
-  if (grants.length === 0) {
+  const peers = store.peers();
+  if (grants.length === 0 && peers.length === 0) {
     return "No one besides you has access.";
   }
   const lines = grants.map((grant) => {
     const scopes = [grant.dm ? "DM" : "", grant.group ? "group" : ""].filter(Boolean).join(", ");
     return `\u2022 ${describe(fromGrant(grant))}: ${scopes}`;
   });
-  return ["Access besides you:", ...lines].join("\n");
+  const out = lines.length > 0 ? ["Access besides you:", ...lines] : ["No one besides you has access."];
+  if (peers.length > 0) {
+    out.push(
+      "Peer bots (group messages that address me reach the session, as data):",
+      ...peers.map((peer) => `\u2022 ${describe(fromPeer(peer))}`)
+    );
+  }
+  return out.join("\n");
 }
 function findTarget(words, message, context) {
   const id = words.find((word) => /^\d+$/.test(word));
@@ -27594,7 +27666,15 @@ function findTarget(words, message, context) {
     if (!Number.isSafeInteger(userId) || userId <= 0) {
       return "That is not a Telegram user ID.";
     }
-    return { id: userId };
+    return { id: userId, bot: false };
+  }
+  const handle = words.find((word) => /^@\w{3,}$/.test(word));
+  if (handle !== void 0) {
+    const known = context.store.senderByUsername(handle);
+    if (known === void 0) {
+      return `I have not seen ${handle} write anywhere I can see, so I cannot tell its ID. Use its numeric ID instead, or forward one of its messages to me and reply to it with the command.`;
+    }
+    return { ...known, bot: false };
   }
   const forwarded = message.reply_to_message?.forward_origin ? message.reply_to_message : context.recentForward;
   const origin = forwarded?.forward_origin;
@@ -27602,16 +27682,16 @@ function findTarget(words, message, context) {
     return "";
   }
   if (origin.type === "user" && origin.sender_user !== void 0) {
-    if (origin.sender_user.is_bot) {
-      return "Bots cannot be given access.";
-    }
-    return fromUser(origin.sender_user);
+    return { ...fromUser(origin.sender_user), bot: origin.sender_user.is_bot === true };
   }
   if (origin.type === "hidden_user") {
     const name = origin.sender_user_name ? ` (${origin.sender_user_name})` : "";
     return `The sender${name} hides their account when their messages are forwarded, so I cannot tell who they are. Ask them for their numeric Telegram ID and use it instead, for example /allow dm <ID>.`;
   }
   return "That message was not forwarded from a person.";
+}
+function fromPeer(peer) {
+  return { id: peer.botId, name: peer.name, username: peer.username };
 }
 function fromUser(user) {
   return { id: user.id, name: senderName(user), username: user.username };
@@ -27797,10 +27877,58 @@ var NOTICE_POLICY = {
   "offline-backlog": { quiet: true },
   "no-session": { quiet: false },
   alert: { quiet: false },
-  "alert-recovered": { quiet: true }
+  "alert-recovered": { quiet: true },
+  "peer-guard": { quiet: true }
 };
 function noticeSilent(kind, quietNotices) {
   return quietNotices && NOTICE_POLICY[kind].quiet;
+}
+
+// src/sidecar/peers.ts
+var MINUTE_MS = 6e4;
+var PeerGuard = class {
+  #limits;
+  #cooldownMs;
+  #now;
+  #chats = /* @__PURE__ */ new Map();
+  constructor(limits, cooldownMs, now = Date.now) {
+    this.#limits = limits;
+    this.#cooldownMs = cooldownMs;
+    this.#now = now;
+  }
+  /** A person (not a bot) wrote in the chat: the chain starts over. */
+  human(chatId) {
+    const state = this.#chats.get(chatId);
+    if (state !== void 0) {
+      state.chain = 0;
+      state.holding = false;
+    }
+  }
+  /** Whether a peer message that would be delivered in this chat may go; counts it if so. */
+  admit(chatId) {
+    const now = this.#now();
+    const state = this.#chats.get(chatId) ?? { recent: [], chain: 0, holding: false };
+    this.#chats.set(chatId, state);
+    state.recent = state.recent.filter((at) => now - at < MINUTE_MS);
+    const verdict = state.chain >= this.#limits.maxChain ? "peer-loop" : state.recent.length >= this.#limits.ratePerMinute ? "peer-rate-limited" : "deliver";
+    if (verdict === "deliver") {
+      state.recent.push(now);
+      state.chain += 1;
+      state.holding = false;
+      return { verdict, notify: false };
+    }
+    const starts = !state.holding;
+    state.holding = true;
+    const cooled = state.notifiedAt === void 0 || now - state.notifiedAt >= this.#cooldownMs;
+    const notify = starts && cooled;
+    if (notify) {
+      state.notifiedAt = now;
+    }
+    return { verdict, notify };
+  }
+};
+function peerGuardNotice(verdict, chat) {
+  return verdict === "peer-loop" ? `Peer bots have written too many messages in a row in ${chat} with no person in between; their messages are stored but not passed on until someone writes there.` : `Peer bots are writing too fast in ${chat}; their messages are stored but not passed on until the rate drops.`;
 }
 
 // src/sidecar/permission-relay.ts
@@ -28680,7 +28808,7 @@ var SidecarServer = class {
     const attached = this.#attachments.attached;
     if (attached === void 0) {
       this.#options.telemetry?.sessionEvent("message", false);
-      if (message.tag !== void 0 && !message.tag.addressed) {
+      if (message.tag !== void 0 && !message.tag.addressed || message.from.peer === true) {
         return false;
       }
       const messenger = this.#options.messenger;
@@ -30399,7 +30527,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path7.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 20;
+var SCHEMA_VERSION = 21;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -30540,6 +30668,14 @@ var SCHEMA = `
     username   TEXT,
     dm         INTEGER NOT NULL DEFAULT 0,  -- private messages reach the session
     grp        INTEGER NOT NULL DEFAULT 0,  -- group mentions reach the session
+    updated_at INTEGER NOT NULL             -- ms since epoch
+  );
+`;
+var PEERS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS peers (
+    bot_id     INTEGER PRIMARY KEY,
+    name       TEXT,
+    username   TEXT,
     updated_at INTEGER NOT NULL             -- ms since epoch
   );
 `;
@@ -30769,6 +30905,7 @@ var MessageStore = class _MessageStore {
     db.exec(SESSIONS_SCHEMA);
     upgradeTags(db);
     db.exec(SESSION_SETTINGS_SCHEMA);
+    db.exec(PEERS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -31590,6 +31727,7 @@ var MessageStore = class _MessageStore {
            GROUP BY m.sender_id ORDER BY last DESC`
       ).all();
       const grants = new Map(this.grants().map((grant) => [grant.userId, grant]));
+      const peers = new Map(this.peers().map((peer) => [peer.botId, peer]));
       const seen = /* @__PURE__ */ new Set();
       users = rows.map((row) => {
         seen.add(row.id);
@@ -31602,6 +31740,7 @@ var MessageStore = class _MessageStore {
           ...username !== void 0 && { username },
           ...row.id === ownerId && { owner: true },
           access: { dm: grant?.dm ?? false, group: grant?.group ?? false },
+          ...peers.has(row.id) && { peer: true },
           privateMessages: row.private_messages,
           ...row.private_last !== null && { privateLastAt: row.private_last },
           groupMessages: row.group_messages,
@@ -31616,6 +31755,19 @@ var MessageStore = class _MessageStore {
             ...grant.username !== void 0 && { username: grant.username },
             ...grant.userId === ownerId && { owner: true },
             access: { dm: grant.dm, group: grant.group },
+            privateMessages: 0,
+            groupMessages: 0
+          });
+        }
+      }
+      for (const peer of peers.values()) {
+        if (!seen.has(peer.botId) && !grants.has(peer.botId)) {
+          users.push({
+            id: peer.botId,
+            ...peer.name !== void 0 && { name: peer.name },
+            ...peer.username !== void 0 && { username: peer.username },
+            access: { dm: false, group: false },
+            peer: true,
             privateMessages: 0,
             groupMessages: 0
           });
@@ -31928,7 +32080,54 @@ var MessageStore = class _MessageStore {
     return {
       ownerId,
       dmUsers: new Set(grants.filter((g) => g.dm).map((g) => g.userId)),
-      groupUsers: new Set(grants.filter((g) => g.group).map((g) => g.userId))
+      groupUsers: new Set(grants.filter((g) => g.group).map((g) => g.userId)),
+      peerBots: new Set(this.peers().map((peer) => peer.botId))
+    };
+  }
+  /** Allows a peer bot (or updates its name). */
+  grantPeer(peer, at = Date.now()) {
+    this.#db.prepare(
+      `INSERT INTO peers (bot_id, name, username, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (bot_id) DO UPDATE SET
+           name = coalesce(excluded.name, name),
+           username = coalesce(excluded.username, username),
+           updated_at = excluded.updated_at`
+    ).run(peer.id, peer.name ?? null, peer.username ?? null, at);
+  }
+  /** Stops treating a bot as a peer; returns whether it was one. */
+  revokePeer(botId) {
+    const result = this.#db.prepare("DELETE FROM peers WHERE bot_id = ?").run(botId);
+    return Number(result.changes) > 0;
+  }
+  /** The peer bots, for routing and for listing to the owner. */
+  peers() {
+    const rows = this.#db.prepare("SELECT bot_id, name, username, updated_at FROM peers ORDER BY bot_id").all();
+    return rows.map((r) => ({
+      botId: r.bot_id,
+      ...r.name !== null && { name: r.name },
+      ...r.username !== null && { username: r.username },
+      updatedAt: r.updated_at
+    }));
+  }
+  /** Whether a bot is a peer. */
+  isPeer(botId) {
+    return this.#db.prepare("SELECT 1 FROM peers WHERE bot_id = ?").get(botId) !== void 0;
+  }
+  /**
+   * The latest sender with this @username among stored messages (case
+   * ignored), to name a bot by its handle; undefined when none wrote within
+   * the retention.
+   */
+  senderByUsername(username) {
+    const row = this.#db.prepare(
+      `SELECT sender_id, sender_name, sender_username FROM messages
+         WHERE sender_id IS NOT NULL AND lower(sender_username) = lower(?)
+         ORDER BY received_at DESC LIMIT 1`
+    ).get(username.replace(/^@/, ""));
+    return row === void 0 ? void 0 : {
+      id: row.sender_id,
+      ...row.sender_name !== null && { name: row.sender_name },
+      ...row.sender_username !== null && { username: row.sender_username }
     };
   }
   /** Whether the database answers a trivial query (for health checks). */
@@ -32282,6 +32481,7 @@ var SidecarTelemetry = class {
   #routed;
   #backlogHeld;
   #tagged;
+  #peers;
   #sent;
   #sessionEvents;
   #unattachedEvents;
@@ -32354,6 +32554,11 @@ var SidecarTelemetry = class {
     this.#backlogHeld = r.counter({
       name: "teleclaude.backlog.held",
       description: "Late messages kept but not delivered (offline backlog)",
+      unit: "{message}"
+    });
+    this.#peers = r.counter({
+      name: "teleclaude.peers.messages",
+      description: "Peer-bot messages that would reach the session, by outcome (deliver, peer-rate-limited, peer-loop)",
       unit: "{message}"
     });
     this.#tagged = r.counter({
@@ -32598,6 +32803,10 @@ var SidecarTelemetry = class {
   /** A message with a watched tag; `tag` is one of the watched tags, so labels stay bounded. */
   tagged(tag, target) {
     this.#tagged.add(1, { tag, target });
+  }
+  /** A peer bot's message that would reach the session: delivered or held back by a guard. */
+  peer(outcome) {
+    this.#peers.add(1, { outcome });
   }
   sent(by, count) {
     if (count > 0) {
@@ -34487,7 +34696,9 @@ var CUSTOM_REACTION_REFUSED = "Telegram refused this custom emoji here: it must 
 var TAG_DISPATCH_REASONS = /* @__PURE__ */ new Set([
   "not-addressed",
   "not-allowed",
-  "forwarded"
+  "forwarded",
+  // A peer bot's unaddressed message: its tags count, as data; the loop guards apply.
+  "peer-not-addressed"
 ]);
 var ADMIN_STATUS_TTL_MS = 6e4;
 var EPHEMERAL_REPLY_MARGIN_MS = 2e3;
@@ -35141,7 +35352,8 @@ async function startSidecar(deps) {
       recentForward: recent,
       describe: describe2,
       transcription: await transcription.state(),
-      build: { label: buildLabel(build), uptimeMs: now() - startedAt }
+      build: { label: buildLabel(build), uptimeMs: now() - startedAt },
+      botId: identity.id
     });
     await answerIn(message, reply);
   };
@@ -35313,7 +35525,8 @@ async function startSidecar(deps) {
         id: from?.id ?? 0,
         ...name !== void 0 && { name },
         ...from?.username !== void 0 && { username: from.username },
-        ...from !== void 0 && { access: accessOf(from.id) }
+        ...from !== void 0 && { access: accessOf(from.id) },
+        ...from?.is_bot === true && store.isPeer(from.id) && { peer: true }
       },
       ...extra.command !== void 0 && { command: extra.command },
       ...unread > 0 && { unread },
@@ -35358,6 +35571,44 @@ async function startSidecar(deps) {
       ...retention !== void 0 && { kept_by: retention.tag }
     });
   };
+  const peerGuard = new PeerGuard(bot.peers ?? DEFAULT_PEER_LIMITS, bot.alerts.cooldownMs, now);
+  const guardPeer = (message, decision, tagged) => {
+    const bound = decision.action === "forward" && decision.peer === true || decision.action === "ignore" && decision.reason === "peer-not-addressed" && tagged.dispatch !== void 0;
+    if (!bound) {
+      return decision;
+    }
+    const { verdict, notify } = peerGuard.admit(message.chat.id);
+    telemetry.peer(verdict);
+    const attributes = {
+      chat_id: message.chat.id,
+      message_id: message.message_id,
+      peer_id: message.from?.id ?? 0,
+      outcome: verdict
+    };
+    if (verdict === "deliver") {
+      events.info("peer.delivered", "a peer bot's message goes to the session", attributes);
+      return decision;
+    }
+    events.warn(
+      "peer.held",
+      `a loop guard held a peer bot's message back (${verdict})`,
+      attributes
+    );
+    if (notify) {
+      void noticePeerGuard(message, verdict);
+    }
+    return { action: "ignore", reason: verdict };
+  };
+  const noticePeerGuard = async (message, verdict) => {
+    const chat = message.chat.title !== void 0 ? `"${message.chat.title}"` : "a group";
+    try {
+      await sendText(bot.ownerId, peerGuardNotice(verdict, chat), void 0, "sidecar", {
+        silent: noticeSilent("peer-guard", bot.quietNotices)
+      });
+    } catch (error) {
+      log2(`telling the owner about a peer loop guard failed: ${error.message}`);
+    }
+  };
   const handle = async (message) => {
     if (bot.setupMode) {
       return handleSetup(message);
@@ -35366,22 +35617,29 @@ async function startSidecar(deps) {
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
     }
-    const decision = route(message, identity, store.access(bot.ownerId), commands());
+    const routed = route(message, identity, store.access(bot.ownerId), commands());
     const lateBy = Date.now() - message.date * 1e3;
     const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
-    const recorded = stale && decision.action === "forward" ? { action: "stale" } : decision;
     const tags = hashtagsOf(message);
-    const row = store.record(message, recorded, void 0, tags);
-    telemetry.routed(recorded.action);
     const tagged = matchTags(
       tags,
       tagWatches(),
       message.chat.id,
       message.from !== void 0 && allowedIn(message.chat.type, message.from.id)
     );
+    if (message.from !== void 0 && message.from.is_bot !== true) {
+      peerGuard.human(message.chat.id);
+    }
+    const decision = stale ? routed : guardPeer(message, routed, tagged);
+    const recorded = stale && decision.action === "forward" ? { action: "stale" } : decision;
+    const row = store.record(message, recorded, void 0, tags);
+    telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
     if (message.pinned_message !== void 0) {
       onPinned(message);
+    }
+    if (stale && decision.action === "forward" && decision.peer === true) {
+      return;
     }
     if (stale && (decision.action === "forward" || decision.action === "command" || decision.action === "respond" || decision.action === "refuse")) {
       holdStale(message, decision);

@@ -103,6 +103,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
 
 - [Messages, access and history](docs/messages.md): who reaches Claude, groups, replies, forwarded
   messages as an unread inbox, history, topics, contacts, granting access.
+- [Peer bots](docs/peers.md): let other bots talk to the session in groups (Telegram's
+  Bot-to-Bot Communication Mode), as data, with loop guards.
 - [Hashtag watch](docs/tags.md): act on tagged messages (`#bug`) in groups, even ones that don't
   address the bot, in the session or through helpers; per-tag retention, the history tag filter,
   and `tag_watch`.
@@ -151,6 +153,9 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       telegram-errors: true # optional: 10 or more Bot API errors in 5 minutes; default true
       transcription: true # optional: installing voice transcription failed; default true
       store: true # optional: the message store does not answer; default true
+    peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
+      rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
+      max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6
     tags: # optional: hashtags the bot watches, also in group messages that don't address it; see docs/tags.md
       bug: # the tag, with or without #, any case
         to: session # optional: session, triage or agent (cheaper helpers); without it, only kept

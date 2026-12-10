@@ -7660,6 +7660,7 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DEFAULT_PEER_LIMITS = { ratePerMinute: 10, maxChain: 6 };
 var ALERT_KINDS = [
   "polling",
   "telegram-errors",
@@ -7929,10 +7930,12 @@ function parseConfig(text, source = "config") {
           "permission-relay-timeout",
           "sidecar",
           "alerts",
-          "tags"
+          "tags",
+          "peers"
         ],
         where
       );
+      const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
       const tags = parseTags(bot.tags, `${where}.tags`);
       const quietNotices = bot["quiet-notices"] ?? true;
@@ -7993,7 +7996,8 @@ function parseConfig(text, source = "config") {
         // A bot's own sidecar section overrides the top-level one.
         sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
         alerts,
-        tags
+        tags,
+        peers
       });
     }
   }
@@ -8279,6 +8283,27 @@ function parseAlerts(value, where) {
   return {
     kinds,
     cooldownMs: map.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map.cooldown, `${where}.cooldown`)
+  };
+}
+function parsePeerLimits(value, where) {
+  if (value === void 0 || value === null) {
+    return DEFAULT_PEER_LIMITS;
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["rate-per-minute", "max-chain"], where);
+  const count = (key, fallback) => {
+    const n = map[key];
+    if (n === void 0) {
+      return fallback;
+    }
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n <= 0) {
+      throw new ConfigError(`${where}.${key} must be a positive whole number`);
+    }
+    return n;
+  };
+  return {
+    ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
+    maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain)
   };
 }
 function parseStaleAfter(value, where) {
