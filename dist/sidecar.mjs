@@ -22367,7 +22367,7 @@ var require_mod2 = __commonJS({
 });
 
 // src/sidecar/main.ts
-import { readFileSync as readFileSync2, statSync as statSync3 } from "node:fs";
+import { readFileSync as readFileSync3, statSync as statSync3 } from "node:fs";
 import { rm as rm5 } from "node:fs/promises";
 import { hostname } from "node:os";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -22375,7 +22375,7 @@ import { parseArgs } from "node:util";
 
 // src/shared/config.ts
 var import_yaml = __toESM(require_dist(), 1);
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -23170,7 +23170,8 @@ function mergeManaged(root, managed, managedBy) {
     root[section] = own;
   }
 }
-function parseConfig(text2, source = "config", managed) {
+function parseConfig(text2, source = "config", managed, options = {}) {
+  const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
     raw = (0, import_yaml.parse)(text2);
@@ -23218,7 +23219,9 @@ function parseConfig(text2, source = "config", managed) {
       if (!BOT_NAME.test(name)) {
         throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
       }
-      const bot = expectMap(value, where);
+      const settings = withSettings(expectMap(value, where), where, source, readSettings);
+      const bot = settings.bot;
+      const baseOf = (key) => settings.keys.has(key) ? settings.dir : void 0;
       rejectUnknownKeys(
         bot,
         [
@@ -23252,7 +23255,10 @@ function parseConfig(text2, source = "config", managed) {
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
-      const tags = parseTags(bot.tags, `${where}.tags`);
+      const tags = parseTags(bot.tags, `${where}.tags`, {
+        baseDir: baseOf("tags"),
+        files: true
+      });
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
@@ -23278,14 +23284,14 @@ function parseConfig(text2, source = "config", managed) {
         throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
       }
       const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
-      const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`);
+      const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`, baseOf("delegate"));
       const pinnedRetentionMs = parsePinnedRetention(
         bot["pinned-retention"],
         `${where}: pinned-retention`
       );
       const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
-      const commands = parseCommands(bot.commands, `${where}.commands`);
-      const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`);
+      const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
+      const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
       const canonical = canonicalBotName(environment, name);
       bots.set(canonical, {
         name: canonical,
@@ -23345,8 +23351,8 @@ function parseConfig(text2, source = "config", managed) {
     projects
   };
 }
-function parseCommands(value, where) {
-  const commands = parseCommandEntries(value, where);
+function parseCommands(value, where, baseDir) {
+  const commands = parseCommandEntries(value, where, { baseDir });
   if (!commands.has("start")) {
     commands.set("start", { description: DEFAULT_START_DESCRIPTION });
   }
@@ -23419,7 +23425,7 @@ function checkPhoto(value, where, baseDir) {
   }
   return file;
 }
-function parseDelegate(value, where) {
+function parseDelegate(value, where, baseDir) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, ["model", "mode", "instructions"], where);
   const model = map.model ?? DEFAULT_DELEGATE_MODEL;
@@ -23435,7 +23441,7 @@ function parseDelegate(value, where) {
     if (typeof map.instructions !== "string" || map.instructions === "") {
       throw new ConfigError(`${where}.instructions must be the path of a file`);
     }
-    instructionsFile = normaliseDir(map.instructions, `${where}.instructions`);
+    instructionsFile = resolvePath(map.instructions, `${where}.instructions`, baseDir);
   }
   return {
     model: model.trim(),
@@ -23478,7 +23484,7 @@ function parseShortDuration(value, where) {
   return amount * unit;
 }
 var TAG_KEYS = ["to", "instructions", "model", "from", "chats", "retention", "priority"];
-function parseTags(value, where) {
+function parseTags(value, where, options = {}) {
   if (value === void 0 || value === null) {
     return [];
   }
@@ -23495,13 +23501,39 @@ function parseTags(value, where) {
       throw new ConfigError(`${at}: #${tag} is configured twice (tags are case-insensitive)`);
     }
     seen.add(tag);
-    watches.push(parseTagWatch(tag, entry ?? {}, at));
+    watches.push(parseTagWatch(tag, entry ?? {}, at, options));
   }
   return watches;
 }
-function parseTagWatch(tag, value, where) {
-  const map = expectMap(value, where);
-  rejectUnknownKeys(map, TAG_KEYS, where);
+function parseTagWatch(tag, value, where, options = {}) {
+  const map = { ...expectMap(value, where) };
+  rejectUnknownKeys(
+    map,
+    options.files === true ? [...TAG_KEYS, "instructions-file"] : TAG_KEYS,
+    where
+  );
+  if (map["instructions-file"] !== void 0) {
+    if (map.instructions !== void 0) {
+      throw new ConfigError(`${where}: set instructions or instructions-file, not both`);
+    }
+    const file = resolvePath(
+      map["instructions-file"],
+      `${where}.instructions-file`,
+      options.baseDir
+    );
+    let text2;
+    try {
+      text2 = readFileSync(file, "utf8");
+    } catch (error) {
+      throw new ConfigError(
+        `${where}.instructions-file: cannot read ${file}: ${error.message}`
+      );
+    }
+    if (text2.trim() === "") {
+      throw new ConfigError(`${where}.instructions-file: ${file} is empty`);
+    }
+    map.instructions = text2;
+  }
   const watch = { tag, from: "all" };
   if (map.to !== void 0) {
     if (typeof map.to !== "string" || !TAG_TARGETS.includes(map.to)) {
@@ -23669,7 +23701,7 @@ function parseStaleAfter(value, where) {
 }
 var MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
 var BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];
-function parseTranscribe(value, where) {
+function parseTranscribe(value, where, baseDir) {
   const map = value === null ? {} : expectMap(value, where);
   rejectUnknownKeys(map, ["command", ...MANAGED_KEYS, ...BEHAVIOUR_KEYS], where);
   const behaviour = {
@@ -23717,7 +23749,7 @@ function parseTranscribe(value, where) {
   }
   return {
     kind: "managed",
-    venv: normaliseDir(venv, `${where}.venv`),
+    venv: resolvePath(venv, `${where}.venv`, baseDir),
     model,
     device,
     gpuLibraries: gpu,
@@ -23738,6 +23770,70 @@ function expectBot(value, bots, where) {
   if (typeof value !== "string" || !bots.has(value)) {
     throw new ConfigError(`${where} must name a bot configured under telegram`);
   }
+}
+function resolvePath(value, where, baseDir) {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new ConfigError(`${where} must be a path`);
+  }
+  const expanded = expandHome(value.trim());
+  if (path.isAbsolute(expanded)) {
+    return path.resolve(expanded);
+  }
+  if (baseDir === void 0) {
+    throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
+  }
+  return path.resolve(baseDir, expanded);
+}
+var SECRET_BOT_KEYS = ["api-key"];
+function readSettingsFile(file) {
+  return readFileSync(file, "utf8");
+}
+function withSettings(entry, where, source, read) {
+  const { settings, ...own } = entry;
+  if (settings === void 0) {
+    return { bot: own, keys: /* @__PURE__ */ new Set() };
+  }
+  const at = `${where}.settings`;
+  if (typeof settings !== "string" || settings.trim() === "") {
+    throw new ConfigError(`${at} must be the path of a settings file`);
+  }
+  const file = resolvePath(
+    settings,
+    at,
+    path.isAbsolute(source) ? path.dirname(source) : void 0
+  );
+  let text2;
+  try {
+    text2 = read(file);
+  } catch (error) {
+    throw new ConfigError(`${at}: cannot read ${file}: ${error.message}`);
+  }
+  let raw;
+  try {
+    raw = (0, import_yaml.parse)(text2);
+  } catch (error) {
+    const line = error.linePos?.[0]?.line;
+    throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
+  }
+  const values2 = raw === null || raw === void 0 ? {} : expectMap(raw, file);
+  for (const key of Object.keys(values2)) {
+    if (SECRET_BOT_KEYS.includes(key)) {
+      throw new ConfigError(`${file}: ${key} may not be in a settings file; keep it in ${source}`);
+    }
+    if (key === "settings") {
+      throw new ConfigError(`${file}: a settings file may not point to another settings file`);
+    }
+    if (Object.hasOwn(own, key)) {
+      throw new ConfigError(
+        `${where}: ${key} is set both in ${source} and in ${file}; keep it in one place`
+      );
+    }
+  }
+  return {
+    bot: { ...own, ...values2 },
+    keys: new Set(Object.keys(values2)),
+    dir: path.dirname(file)
+  };
 }
 function normaliseDir(dir, where) {
   const expanded = dir === "~" || dir.startsWith("~/") ? path.join(homedir(), dir.slice(1)) : dir;
@@ -27034,7 +27130,7 @@ async function queryLogs(files, query, options = { bot: "bot" }) {
 }
 
 // src/shared/version.ts
-import { existsSync as existsSync2, readFileSync } from "node:fs";
+import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
 import path5 from "node:path";
 import { fileURLToPath } from "node:url";
 function readBuild(fromFile2 = fileURLToPath(import.meta.url)) {
@@ -27054,14 +27150,14 @@ function pluginRoot(fromFile2 = fileURLToPath(import.meta.url)) {
 function buildIn(root, manifest) {
   let version = "unknown";
   try {
-    const parsed = JSON.parse(readFileSync(manifest, "utf8"));
+    const parsed = JSON.parse(readFileSync2(manifest, "utf8"));
     if (typeof parsed.version === "string") {
       version = parsed.version;
     }
   } catch {
   }
   try {
-    const release = readFileSync(path5.join(root, "RELEASE"), "utf8");
+    const release = readFileSync2(path5.join(root, "RELEASE"), "utf8");
     const match = /built from ([0-9a-f]{7,})/.exec(release);
     if (match !== null) {
       return { version, source: match[1].slice(0, 12) };
@@ -38859,7 +38955,7 @@ var log = logger.line;
 function pluginVersion() {
   try {
     const manifest = fileURLToPath3(new URL("../.claude-plugin/plugin.json", import.meta.url));
-    const version = JSON.parse(readFileSync2(manifest, "utf8")).version;
+    const version = JSON.parse(readFileSync3(manifest, "utf8")).version;
     return typeof version === "string" ? version : "unknown";
   } catch {
     return "unknown";
@@ -38964,7 +39060,7 @@ async function main() {
     });
     let scope2;
     try {
-      scope2 = ownScope(readFileSync2("/proc/self/cgroup", "utf8"));
+      scope2 = ownScope(readFileSync3("/proc/self/cgroup", "utf8"));
     } catch {
       scope2 = void 0;
     }

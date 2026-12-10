@@ -139,6 +139,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
   my_bot:
     api-key: "123456789:AA..." # required: the bot token
     owner-id: 123456789 # your numeric Telegram user ID; left out: setup mode (tells people their id)
+    settings: ~/src/bot-settings/my_bot.yaml # optional: the bot's other settings in a file of their own (e.g. in a git repository); no api-key there; see "Settings files" below
     retention: 2w # optional: overrides the top-level retention for this bot
     stale-after: 30m # optional: overrides the top-level stale-after for this bot
     confirm: never # optional: overrides the top-level confirm for this bot
@@ -171,6 +172,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       bug: # the tag, with or without #, any case
         to: session # optional: session, triage or agent (cheaper helpers); without it, only kept
         instructions: "Thank the reporter; ask for steps." # optional: for triage and agent
+        instructions-file: agents/bug.md # optional: the instructions read from a file instead (config or settings file only)
         model: haiku # optional: for triage and agent; default haiku
         from: all # optional: all (default; people without access as data) or allowed (only people with access)
         chats: [-1001234567890] # optional: only in these chats; default every chat
@@ -254,6 +256,14 @@ telemetry: # optional: the sidecar's OpenTelemetry files (never sent anywhere), 
   [permission relay](docs/permission-relay.md) needs; the bot's `permission-relay` turns it on for
   that bot. Both are needed.
 - Each bot gets its own sidecar, so several bots can run side by side.
+- **Settings files:** `settings:` points a bot to a YAML file with any of the bot's keys except
+  `api-key` (and `settings`), so they can live in a git repository while the token stays in
+  `config.yaml`. A relative `settings:` path resolves against `config.yaml`'s folder, and relative
+  paths inside the file (`delegate.instructions`, a tag's `instructions-file`, a command's
+  `photo`, `transcribe.venv`) against the settings file's own folder. A key may be set in
+  `config.yaml` or in the settings file, not both. The file needs no `chmod 600`, as it holds no
+  secrets; it is read when the sidecar starts, so restart the sidecar after changing it. See
+  [Delegating](docs/delegation.md#keeping-settings-in-a-repository).
 - **Managed bots:** bots the owner created through a manager bot are written by teleclaude to
   `managed-bots.yaml` next to `config.yaml` (also readable by you only), with `api-key`, `owner-id`
   and `managed-by` per bot, in the same `telegram` / `telegram-test` sections. They work like bots
