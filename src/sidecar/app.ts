@@ -1614,7 +1614,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     ) {
       recentForward = { message, at: Date.now() };
     }
-    const routed = route(message, identity, store.access(bot.ownerId), commands());
+    const routed = route(
+      message,
+      identity,
+      {
+        ...store.access(bot.ownerId),
+        // A reply to a message that reached the session continues the conversation.
+        wasAddressed: (chatId, messageId) => store.wasAddressed(chatId, messageId),
+      },
+      commands(),
+    );
     // A message older than stale-after is a backlog Telegram kept while the
     // bot was offline: stored, but not acted on as if it were new.
     const lateBy = Date.now() - message.date * 1000;
@@ -2328,6 +2337,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
                 disable_notification: true,
               });
             },
+            unpin: async (messageId: number) => {
+              await telegram.callApi("unpinChatMessage", {
+                chat_id: bot.ownerId,
+                message_id: messageId,
+              });
+            },
           }),
           snapshot: async () => {
             const label = server.attachedLabel;
@@ -2362,6 +2377,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             sent: (messageId, text) => store.recordStatusMessage(bot.ownerId, messageId, text),
             edited: (row, text) => store.updateStatusText(row, text),
             retired: (row) => store.retireStatusMessage(row),
+            pinned: (messageId) => {
+              store.markPinned({
+                chatId: bot.ownerId,
+                messageId,
+                at: now(),
+                by: identity.id,
+                byUsername: identity.username,
+                source: "bot",
+              });
+            },
           },
           sendLine: async (text) => {
             const messageIds = await telegram.send(bot.ownerId, text, { silent: true });

@@ -252,7 +252,7 @@ ${text}`).bots.get("a");
     const tenMinutes = 10 * 60 * 1000;
     expect(bot("")?.statusMessage).toEqual({
       enabled: true,
-      pin: false,
+      pin: true,
       disconnectedAfterMs: tenMinutes,
     });
     expect(bot("    status-message: false")?.statusMessage?.enabled).toBe(false);
@@ -261,9 +261,10 @@ ${text}`).bots.get("a");
     ).toEqual({ enabled: true, pin: true, disconnectedAfterMs: 30 * 60 * 1000 });
     expect(bot("    status-message:\n      disconnected-after: off")?.statusMessage).toEqual({
       enabled: true,
-      pin: false,
+      pin: true,
       disconnectedAfterMs: 0,
     });
+    expect(bot("    status-message:\n      pin: false")?.statusMessage?.pin).toBe(false);
     expect(() => bot("    status-message: sometimes")).toThrow(/status-message must be/);
     expect(() => bot("    status-message:\n      pin: maybe")).toThrow(/status-message\.pin/);
     expect(() => bot("    status-message:\n      loud: true")).toThrow(/unknown key "loud"/);

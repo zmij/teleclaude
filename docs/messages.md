@@ -8,7 +8,9 @@ session. This guide covers those rules, forwarded messages, history and access.
 - **Private chats:** messages from you (the `owner-id`) and from users you have granted DM access
   reach the attached session. Anyone else gets a polite refusal.
 - **Groups:** messages that mention the bot (`@your_bot ...`) or reply to one of its messages (any
-  kind of message, voice included), from you or from users you have granted group access.
+  kind of message, voice included), from you or from users you have granted group access. A reply
+  to a message that mentions the bot, or to a message that already reached the session through it,
+  counts too, so a follow-up to a follow-up stays in the conversation without naming the bot again.
   Everything else is only stored. For the bot to see group messages that do not mention it, turn
   off its privacy mode in BotFather (`/setprivacy` → _Disable_).
 - **Watched hashtags:** a group message with a hashtag the bot watches (`tags:`) reaches the
@@ -52,6 +54,11 @@ once, silently, and kept past the bot's retention, so a restarted sidecar finds 
 editing it. If Telegram won't edit it any more (you deleted it, or it is too old), a new one is
 sent silently. `/status` refreshes it.
 
+The status message is pinned (silently) in your chat, so it stays at the top. A message that was
+there before pinning was turned on gets pinned at the next update. When a new one replaces it, the
+old pin is dropped. If Telegram refuses the pin, the sidecar logs it once and stops trying until it
+restarts. `pin: false` leaves it unpinned.
+
 A session that disconnects (its connection dropped, not a deliberate detach) and doesn't come back
 within 10 minutes gets one silent line of its own, so a dead session is still noticed. The same
 goes for a session that was connected when the sidecar restarted and doesn't reconnect.
@@ -60,7 +67,7 @@ goes for a session that was connected when the sidecar restarted and doesn't rec
 telegram:
   my_bot:
     status-message: # true (the default) or false; a map turns it on and tunes it
-      pin: true # pin it (silently) when the bot can; default false
+      pin: false # pin it (silently) in your chat; default true
       disconnected-after: 30m # the "no session" line: s, m, h, or off; default 10m
 ```
 

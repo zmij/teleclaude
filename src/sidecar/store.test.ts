@@ -48,7 +48,12 @@ describe("MessageStore", () => {
     store.recordStatusMessage(1, 50, "status v1", 1000);
     store.recordSent({ chatId: 1, messageIds: [51], text: "something else", by: "sidecar" }, 1000);
     const first = store.statusMessage(1);
-    expect(first).toEqual({ row: expect.any(Number), messageId: 50, text: "status v1" });
+    expect(first).toEqual({
+      row: expect.any(Number),
+      messageId: 50,
+      text: "status v1",
+      pinned: false,
+    });
     store.updateStatusText(first?.row ?? 0, "status v2", 2000);
     expect(store.statusMessage(1)?.text).toBe("status v2");
     // Retention drops the other sidecar message, never the status message.
@@ -60,6 +65,32 @@ describe("MessageStore", () => {
     store.recordStatusMessage(1, 60, "status v3", 3000);
     expect(store.statusMessage(1)?.messageId).toBe(60);
     expect(store.statusMessage(2)).toBeUndefined();
+  });
+
+  it("knows whether the status message is pinned, and forgets the pin when it is retired", () => {
+    store.recordStatusMessage(1, 50, "status", 1000);
+    expect(store.statusMessage(1)?.pinned).toBe(false);
+    store.markPinned({ chatId: 1, messageId: 50, at: 2000, by: 900, source: "bot" });
+    expect(store.statusMessage(1)?.pinned).toBe(true);
+    store.retireStatusMessage(store.statusMessage(1)?.row ?? 0);
+    store.recordStatusMessage(1, 60, "status", 3000);
+    expect(store.statusMessage(1)).toMatchObject({ messageId: 60, pinned: false });
+    expect(store.pins([1])).toEqual([]);
+  });
+
+  it("tells which stored messages addressed the bot, for replies that continue them", () => {
+    const at = (id: number, chatId = GROUP): TgMessage => ({
+      ...message(chatId, "x"),
+      message_id: id,
+    });
+    store.record(at(1), { action: "forward", text: "x" }, 1000);
+    store.record(at(2), { action: "ignore", reason: "not-addressed" }, 1000);
+    store.record(at(3), { action: "stale" }, 1000);
+    expect(store.wasAddressed(GROUP, 1)).toBe(true);
+    expect(store.wasAddressed(GROUP, 2)).toBe(false);
+    expect(store.wasAddressed(GROUP, 3)).toBe(true);
+    expect(store.wasAddressed(GROUP, 4)).toBe(false);
+    expect(store.wasAddressed(-100999, 1)).toBe(false);
   });
 
   const rows = () => {

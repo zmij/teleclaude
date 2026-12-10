@@ -244,7 +244,7 @@ export interface StatusMessageConfig {
 
 export const DEFAULT_STATUS_MESSAGE: StatusMessageConfig = {
   enabled: true,
-  pin: false,
+  pin: true,
   disconnectedAfterMs: 10 * 60 * 1000,
 };
 
@@ -1282,7 +1282,7 @@ function parseStatusMessage(value: unknown, where: string): StatusMessageConfig 
   const after = map["disconnected-after"];
   return {
     enabled: optionalBoolean(map.enabled, `${where}.enabled`) ?? true,
-    pin: optionalBoolean(map.pin, `${where}.pin`) ?? false,
+    pin: optionalBoolean(map.pin, `${where}.pin`) ?? DEFAULT_STATUS_MESSAGE.pin,
     disconnectedAfterMs:
       after === undefined
         ? DEFAULT_STATUS_MESSAGE.disconnectedAfterMs

@@ -1002,17 +1002,26 @@ export class MessageStore {
    * The bot's status message in a chat (#80): the latest message it sent as
    * `status` that isn't known to be deleted.
    */
-  statusMessage(chatId: number): { row: number; messageId: number; text: string } | undefined {
+  statusMessage(
+    chatId: number,
+  ): { row: number; messageId: number; text: string; pinned: boolean } | undefined {
     const row = this.#db
       .prepare(
-        `SELECT id, message_id, text FROM messages
+        `SELECT id, message_id, text, pinned_at FROM messages
          WHERE chat_id = ? AND sent_by = 'status' AND deleted_at IS NULL
          ORDER BY id DESC LIMIT 1`,
       )
-      .get(chatId) as { id: number; message_id: number; text: string | null } | undefined;
+      .get(chatId) as
+      | { id: number; message_id: number; text: string | null; pinned_at: number | null }
+      | undefined;
     return row === undefined
       ? undefined
-      : { row: row.id, messageId: row.message_id, text: row.text ?? "" };
+      : {
+          row: row.id,
+          messageId: row.message_id,
+          text: row.text ?? "",
+          pinned: row.pinned_at !== null,
+        };
   }
 
   /** Records a new status message, kept past the bot's retention so a restart finds it. */
@@ -1031,11 +1040,16 @@ export class MessageStore {
     this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text, at, row);
   }
 
-  /** A status message Telegram no longer lets the bot edit: an ordinary sidecar message again. */
+  /**
+   * A status message Telegram no longer lets the bot edit: an ordinary sidecar
+   * message again, and no longer pinned as far as the store knows.
+   */
   retireStatusMessage(row: number): void {
     this.#db
       .prepare(
-        "UPDATE messages SET sent_by = 'sidecar', keep_until = NULL, keep_reason = NULL WHERE id = ?",
+        `UPDATE messages SET sent_by = 'sidecar', keep_until = NULL, keep_reason = NULL,
+           pinned_at = NULL, pinned_by = NULL, pinned_by_username = NULL, pin_source = NULL
+         WHERE id = ?`,
       )
       .run(row);
   }
@@ -2363,6 +2377,21 @@ export class MessageStore {
       groupUsers: new Set(grants.filter((g) => g.group).map((g) => g.userId)),
       peerBots: new Set(this.peers().map((peer) => peer.botId)),
     };
+  }
+
+  /**
+   * Whether a stored message addressed the bot: delivered to the session, or
+   * held back as a backlog that would have been.
+   */
+  wasAddressed(chatId: number, messageId: number): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ?
+             AND action IN ('forward', 'stale') LIMIT 1`,
+        )
+        .get(chatId, messageId) !== undefined
+    );
   }
 
   /** Allows a peer bot (or updates its name). */

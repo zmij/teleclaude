@@ -146,6 +146,12 @@ export interface Access {
   groupUsers: ReadonlySet<number>;
   /** Peer bots: their group messages that address this bot reach the session, as data. */
   peerBots?: ReadonlySet<number> | undefined;
+  /**
+   * Whether a stored message of a chat reached the session through this bot
+   * (it addressed the bot), so a reply to it continues the conversation.
+   * Absent: only the replied-to message itself is checked.
+   */
+  wasAddressed?: ((chatId: number, messageId: number) => boolean) | undefined;
 }
 
 export type IgnoreReason =
@@ -313,7 +319,7 @@ export function route(
     return deliverable(message, text);
   }
 
-  if (!toBot && !mentionsBot(message, bot) && !repliesToBot(message, bot)) {
+  if (!toBot && !mentionsBot(message, bot) && !repliesToAddressed(message, bot, access)) {
     return { action: "ignore", reason: "not-addressed" };
   }
   if (from.id !== access.ownerId && !access.groupUsers.has(from.id)) {
@@ -342,7 +348,7 @@ function routePeer(message: TgMessage, bot: BotIdentity, access: Access): Route 
   const addressed =
     isEphemeralToBot(message, bot) ||
     mentionsBot(message, bot) ||
-    repliesToBot(message, bot) ||
+    repliesToAddressed(message, bot, access) ||
     addressedCommand(message, bot)?.explicit === true;
   if (!addressed) {
     return { action: "ignore", reason: "peer-not-addressed" };
@@ -416,6 +422,24 @@ export function isEphemeralToBot(message: TgMessage, bot: BotIdentity): boolean 
 export function repliesToBot(message: TgMessage, bot: BotIdentity): boolean {
   const target = replyTarget(message);
   return target !== undefined && target.from?.id === bot.id;
+}
+
+/**
+ * Whether a group message continues a conversation with the bot by replying:
+ * to one of the bot's own messages, to a message that mentions the bot, or to
+ * a message that reached the session through this bot (a follow-up to a
+ * follow-up). Access rules still apply to the replying sender.
+ */
+export function repliesToAddressed(message: TgMessage, bot: BotIdentity, access: Access): boolean {
+  const target = replyTarget(message);
+  if (target === undefined) {
+    return false;
+  }
+  return (
+    target.from?.id === bot.id ||
+    mentionsBot(target, bot) ||
+    access.wasAddressed?.(message.chat.id, target.message_id) === true
+  );
 }
 
 /**
