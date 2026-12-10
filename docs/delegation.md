@@ -60,3 +60,48 @@ instructions). This repository's own [`.claude/teleclaude.md`](../.claude/telecl
 example. To keep the file elsewhere, set the plugin's `projectFile` option (`/config`, or
 `pluginConfigs.teleclaude.options` in Claude Code's settings) to a path relative to the project, or
 an absolute one.
+
+## Keeping settings in a repository
+
+A bot's settings can live in a file of their own, for example in a git repository you share with
+others, while its token stays in your private `config.yaml`:
+
+```yaml
+# ~/.config/teleclaude/config.yaml (chmod 600)
+telegram:
+  my_bot:
+    api-key: "123456789:AA..."
+    settings: ~/src/my-bot-settings/my_bot.yaml
+```
+
+```text
+my-bot-settings/            # a git repository
+├── my_bot.yaml
+└── agents/
+    ├── helpers.md          # what the delegated helpers may handle
+    └── ideas.md            # what the helper for #idea does
+```
+
+```yaml
+# my-bot-settings/my_bot.yaml
+owner-id: 123456789
+retention: 2w
+delegate:
+  mode: agent
+  instructions: agents/helpers.md # relative to this file
+tags:
+  idea:
+    to: agent
+    instructions-file: agents/ideas.md
+    chats: [-1001234567890]
+```
+
+- The settings file takes any of a bot's keys but `api-key` (and `settings`: no chains). A key may
+  be set in `config.yaml` or in the settings file, not both, so nothing is overridden by surprise.
+- Relative paths in the settings file resolve against its own folder; in `config.yaml`, paths stay
+  absolute or `~/…`, and a relative `settings:` resolves against `config.yaml`'s folder.
+- A tag's `instructions-file` is read into the tag's instructions when the sidecar starts. Only
+  `config.yaml` and settings files may name one; a session's `tag_watch` request cannot.
+- The sidecar reads the files when it starts: after changing them, restart it
+  (`/teleclaude restart`). A mistake in them stops the sidecar with an error naming the file, as a
+  mistake in `config.yaml` does.

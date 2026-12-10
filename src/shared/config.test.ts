@@ -11,6 +11,7 @@ import {
   loadConfig,
   parseConfig,
   parseDuration,
+  parseTagWatch,
   resolveBot,
   Secret,
 } from "./config.js";
@@ -687,6 +688,128 @@ describe("loadConfig", () => {
 
   it("reports a missing file", async () => {
     await expect(loadConfig(path.join(dir, "absent.yaml"))).rejects.toThrow(/cannot read/);
+  });
+});
+
+describe("a bot's settings file", () => {
+  let dir: string;
+  let file: string;
+  let repo: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-settings-"));
+    file = path.join(dir, "config.yaml");
+    repo = path.join(dir, "repo");
+    await mkdir(path.join(repo, "agents"), { recursive: true });
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const writeConfig = async (settings: string) => {
+    await writeFile(
+      file,
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    settings: ${settings}\n`,
+    );
+    if (process.platform !== "win32") {
+      await chmod(file, 0o600);
+    }
+  };
+
+  it("loads the bot's settings from a file next to the config, paths relative to it", async () => {
+    await writeConfig("repo/tcldbot.yaml");
+    await writeFile(path.join(repo, "agents", "bot.md"), "Answer greetings.\n");
+    await writeFile(path.join(repo, "agents", "ideas.md"), "Move ideas to the Ideas topic.\n");
+    // Readable by others: it holds no secrets, so that is fine.
+    await writeFile(
+      path.join(repo, "tcldbot.yaml"),
+      [
+        "retention: 2d",
+        "stream-drafts: true",
+        "delegate:",
+        "  instructions: agents/bot.md",
+        "tags:",
+        "  idea:",
+        "    to: agent",
+        "    instructions-file: agents/ideas.md",
+        "",
+      ].join("\n"),
+    );
+    const bot = (await loadConfig(file)).bots.get("a");
+    expect(bot?.token.reveal()).toBe(TOKEN_A);
+    expect(bot?.retentionMs).toBe(2 * 24 * 60 * 60 * 1000);
+    expect(bot?.streamDrafts).toBe(true);
+    expect(bot?.delegate?.instructionsFile).toBe(path.join(repo, "agents", "bot.md"));
+    expect(bot?.tags).toEqual([
+      { tag: "idea", from: "all", to: "agent", instructions: "Move ideas to the Ideas topic." },
+    ]);
+  });
+
+  it("refuses the bot token in the settings file, without showing it", async () => {
+    await writeConfig("repo/tcldbot.yaml");
+    await writeFile(path.join(repo, "tcldbot.yaml"), `api-key: "${TOKEN_B}"\n`);
+    const error = await loadConfig(file).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ConfigError);
+    expect((error as Error).message).toMatch(/api-key may not be in a settings file/);
+    expect((error as Error).message).toContain(path.join(repo, "tcldbot.yaml"));
+    expect((error as Error).message).not.toContain(TOKEN_B);
+  });
+
+  it("refuses a key set both in the config and in the settings file", async () => {
+    await writeFile(
+      file,
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    retention: 1d\n    settings: repo/s.yaml\n`,
+    );
+    await chmod(file, 0o600);
+    await writeFile(path.join(repo, "s.yaml"), "retention: 2d\n");
+    await expect(loadConfig(file)).rejects.toThrow(
+      /retention is set both in .*config\.yaml and in .*s\.yaml/,
+    );
+  });
+
+  it("refuses a settings file pointing to another", async () => {
+    await writeConfig("repo/s.yaml");
+    await writeFile(path.join(repo, "s.yaml"), "settings: other.yaml\n");
+    await expect(loadConfig(file)).rejects.toThrow(/may not point to another settings file/);
+  });
+
+  it("reports a missing settings file with the bot and the path", async () => {
+    await writeConfig("repo/absent.yaml");
+    await expect(loadConfig(file)).rejects.toThrow(
+      /telegram\.a\.settings: cannot read .*absent\.yaml/,
+    );
+  });
+
+  it("accepts an empty settings file, and resolves ~/ in the path", () => {
+    let asked = "";
+    const config = parseConfig(
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    settings: ~/bots/a.yaml\n`,
+      "config",
+      undefined,
+      {
+        readFile: (name) => {
+          asked = name;
+          return "";
+        },
+      },
+    );
+    expect(asked).toBe(path.join(homedir(), "bots", "a.yaml"));
+    expect(config.bots.get("a")?.ownerId).toBe(1);
+  });
+
+  it("never lets a session's tag_watch request name an instructions file", () => {
+    expect(() =>
+      parseTagWatch("idea", { to: "agent", "instructions-file": "/etc/passwd" }, "#idea"),
+    ).toThrow(/instructions-file/);
+  });
+
+  it("keeps the config's own paths absolute-only", () => {
+    expect(() =>
+      parseConfig(
+        `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    delegate:\n      instructions: agents/a.md\n`,
+      ),
+    ).toThrow(/absolute or start with ~\//);
   });
 });
 

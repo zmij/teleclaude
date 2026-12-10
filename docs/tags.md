@@ -25,15 +25,16 @@ telegram:
         retention: forever # not delivered; only kept, and findable by tag
 ```
 
-| Key            | Meaning                                                                                                                    | Default             |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| `to`           | Where tagged messages go: `session`, `triage` or `agent` ([targets](#targets)). Without it, tagged messages are only kept. | none                |
-| `instructions` | For `triage` and `agent`: what the helper may handle for this tag.                                                         | a generic note      |
-| `model`        | For `triage` and `agent`: the helper's model.                                                                              | `haiku`             |
-| `from`         | `all`: everyone's messages, as data unless the sender has access. `allowed`: only people with access.                      | `all`               |
-| `chats`        | Only messages in these chats (numeric ids; see `contacts` or `/teleclaude info`).                                          | every chat          |
-| `retention`    | How long tagged messages are kept: `12h`, `30d`, `2w`, `3m` (months), `1y`, or `forever`.                                  | the bot's retention |
-| `priority`     | Which tag decides when a message carries several: the highest priority, then the first in config order.                    | `0`                 |
+| Key                 | Meaning                                                                                                                                                                            | Default             |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `to`                | Where tagged messages go: `session`, `triage` or `agent` ([targets](#targets)). Without it, tagged messages are only kept.                                                         | none                |
+| `instructions`      | For `triage` and `agent`: what the helper may handle for this tag.                                                                                                                 | a generic note      |
+| `instructions-file` | Instead of `instructions`: a file holding them, read when the sidecar starts; relative to a [settings file](delegation.md#keeping-settings-in-a-repository). Not from `tag_watch`. | none                |
+| `model`             | For `triage` and `agent`: the helper's model.                                                                                                                                      | `haiku`             |
+| `from`              | `all`: everyone's messages, as data unless the sender has access. `allowed`: only people with access.                                                                              | `all`               |
+| `chats`             | Only messages in these chats (numeric ids; see `contacts` or `/teleclaude info`).                                                                                                  | every chat          |
+| `retention`         | How long tagged messages are kept: `12h`, `30d`, `2w`, `3m` (months), `1y`, or `forever`.                                                                                          | the bot's retention |
+| `priority`          | Which tag decides when a message carries several: the highest priority, then the first in config order.                                                                            | `0`                 |
 
 The tag is written with or without `#`, in any case: tags match exactly and case-insensitively
 (`#Bug` and `#bug` are the same tag, `#bugs` is another). An invalid entry is a configuration
