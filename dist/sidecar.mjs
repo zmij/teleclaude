@@ -26239,6 +26239,26 @@ function isCallbackButton(button) {
   return !("url" in button) && !("copy" in button);
 }
 
+// src/shared/chat-actions.ts
+var CHAT_ACTIONS = [
+  "typing",
+  "upload_photo",
+  "record_video",
+  "upload_video",
+  "record_voice",
+  "upload_voice",
+  "upload_document",
+  "choose_sticker",
+  "find_location",
+  "record_video_note",
+  "upload_video_note"
+];
+function isChatAction(value) {
+  return typeof value === "string" && CHAT_ACTIONS.includes(value);
+}
+var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
+var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
+
 // src/shared/permission.ts
 var MAX_TOOL_LENGTH = 200;
 var MAX_PREVIEW_LENGTH = 4e3;
@@ -26898,6 +26918,40 @@ function parseRequestKind(record) {
         messageId,
         ...typeof emoji === "string" && { emoji },
         ...typeof customEmojiId === "string" && { customEmojiId }
+      };
+    }
+    case "chat-action": {
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      if (record.stop !== void 0 && typeof record.stop !== "boolean") {
+        throw new ProtocolError("stop must be true or false");
+      }
+      const stop = record.stop === true;
+      const action = record.action;
+      if (action !== void 0 && !isChatAction(action)) {
+        throw new ProtocolError(`action must be one of ${CHAT_ACTIONS.join(", ")}`);
+      }
+      if (!stop && action === void 0) {
+        throw new ProtocolError("action is required (or stop)");
+      }
+      if (stop && action !== void 0) {
+        throw new ProtocolError("give an action or stop, not both");
+      }
+      const durationMs = optionalInteger(record, "durationMs");
+      if (durationMs !== void 0 && (durationMs < 1e3 || durationMs > CHAT_ACTION_MAX_MS)) {
+        throw new ProtocolError(
+          `durationMs must be between 1000 and ${CHAT_ACTION_MAX_MS} (${CHAT_ACTION_MAX_MS / 6e4} minutes)`
+        );
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        ...threadId !== void 0 && { threadId },
+        ...action !== void 0 && { action },
+        ...durationMs !== void 0 && !stop && { durationMs },
+        ...stop && { stop: true }
       };
     }
     case "reactions-subscribe":
@@ -32648,6 +32702,39 @@ var SidecarServer = class {
         }
         return;
       }
+      case "chat-action": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in"
+          );
+          return;
+        }
+        const chatActions = this.#options.chatActions;
+        if (chatActions === void 0) {
+          this.#respond(connection, id, "send-failed", "this sidecar cannot show chat actions");
+          return;
+        }
+        if (request.stop === true || request.action === void 0) {
+          chatActions.stop(chatId, request.threadId);
+        } else {
+          chatActions.start(
+            chatId,
+            request.threadId,
+            request.action,
+            request.durationMs ?? CHAT_ACTION_DEFAULT_MS
+          );
+        }
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
       case "react":
       case "reactions-subscribe":
       case "reactions-unsubscribe": {
@@ -38342,7 +38429,7 @@ var Transcription = class {
 
 // src/sidecar/typing.ts
 var TYPING_INTERVAL_MS = 4e3;
-var TYPING_TIMEOUT_MS = 5 * 60 * 1e3;
+var TYPING_TIMEOUT_MS = CHAT_ACTION_MAX_MS;
 var TypingIndicator = class {
   #send;
   #timeoutMs;
@@ -38354,18 +38441,21 @@ var TypingIndicator = class {
     this.#log = options.log ?? (() => {
     });
   }
-  /** Starts (or extends) the status in a chat and thread. */
-  start(chatId, threadId, action = "typing") {
+  /**
+   * Starts (or extends) the status in a chat and thread, replacing whatever
+   * status this indicator showed there; `timeoutMs` overrides its time limit.
+   */
+  start(chatId, threadId, action = "typing", timeoutMs = this.#timeoutMs) {
     const key = keyOf(chatId, threadId);
     this.#clear(key);
     const send = () => {
       this.#send(chatId, threadId, action).catch((error) => {
-        this.#log(`showing "typing" in chat ${chatId} failed: ${error.message}`);
+        this.#log(`showing "${action}" in chat ${chatId} failed: ${error.message}`);
       });
     };
     send();
     const interval = setInterval(send, TYPING_INTERVAL_MS);
-    const timeout = setTimeout(() => this.#clear(key), this.#timeoutMs);
+    const timeout = setTimeout(() => this.#clear(key), timeoutMs);
     interval.unref();
     timeout.unref();
     this.#active.set(key, { interval, timeout });
@@ -39142,10 +39232,13 @@ async function startSidecar(deps) {
   };
   let recentForward;
   const transcription = new Transcription(bot.transcribe, log2, deps.transcriptionInstall);
-  const typing = new TypingIndicator((chatId, threadId) => telegram.sendTyping(chatId, threadId), {
-    ...deps.typingTimeoutMs !== void 0 && { timeoutMs: deps.typingTimeoutMs },
-    log: log2
-  });
+  const typing = new TypingIndicator(
+    (chatId, threadId, action) => telegram.sendTyping(chatId, threadId, action),
+    {
+      ...deps.typingTimeoutMs !== void 0 && { timeoutMs: deps.typingTimeoutMs },
+      log: log2
+    }
+  );
   const recording = new TypingIndicator(
     (chatId, threadId, action) => telegram.sendTyping(chatId, threadId, action),
     { log: log2 }
@@ -41255,6 +41348,10 @@ async function startSidecar(deps) {
     metrics: () => telemetry.snapshot(),
     widgets: (chatId, action) => widgets.run(chatId, action, sessionBy()),
     permission: (sessionId, label, action) => permissions.handle(sessionId, label, action),
+    chatActions: {
+      start: (chatId, threadId, action, ms) => typing.start(chatId, threadId, action, ms),
+      stop: (chatId, threadId) => typing.stop(chatId, threadId)
+    },
     reactions: {
       react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
       subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),

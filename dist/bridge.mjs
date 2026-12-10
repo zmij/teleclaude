@@ -7425,6 +7425,10 @@ function parseLine(line) {
   }
 }
 
+// src/shared/chat-actions.ts
+var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
+var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
+
 // src/shared/config.ts
 var import_yaml = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";

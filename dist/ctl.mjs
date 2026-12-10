@@ -7768,6 +7768,26 @@ function textField(value, what, max) {
   return value;
 }
 
+// src/shared/chat-actions.ts
+var CHAT_ACTIONS = [
+  "typing",
+  "upload_photo",
+  "record_video",
+  "upload_video",
+  "record_voice",
+  "upload_voice",
+  "upload_document",
+  "choose_sticker",
+  "find_location",
+  "record_video_note",
+  "upload_video_note"
+];
+function isChatAction(value) {
+  return typeof value === "string" && CHAT_ACTIONS.includes(value);
+}
+var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
+var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
+
 // src/shared/client.ts
 import { connect } from "node:net";
 
@@ -11960,7 +11980,9 @@ var options = {
   range: { type: "string" },
   welcome: { type: "string" },
   by: { type: "string" },
-  photo: { type: "string" }
+  photo: { type: "string" },
+  seconds: { type: "string" },
+  stop: { type: "boolean" }
 };
 function parseCommandLine() {
   const flags = new Set(
@@ -12381,6 +12403,31 @@ async function request(verb, sessionId) {
         ...values["custom-emoji"] !== void 0 && values["custom-emoji"] !== "" && { customEmojiId: values["custom-emoji"] }
       };
     }
+    case "chat-action": {
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      const stop = values.stop === true;
+      const action = values.action;
+      if (stop && action !== void 0) {
+        throw new Error("give --action or --stop, not both");
+      }
+      if (!stop && !isChatAction(action)) {
+        throw new Error(`--action must be one of ${CHAT_ACTIONS.join(", ")} (or --stop)`);
+      }
+      const seconds = integer("seconds", values.seconds);
+      const maxSeconds = CHAT_ACTION_MAX_MS / 1e3;
+      if (seconds !== void 0 && (seconds < 1 || seconds > maxSeconds)) {
+        throw new Error(`--seconds must be between 1 and ${maxSeconds}`);
+      }
+      return {
+        type: "chat-action",
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        ...threadId !== void 0 && { threadId },
+        ...stop || !isChatAction(action) ? { stop: true } : { action },
+        ...seconds !== void 0 && !stop && { durationMs: seconds * 1e3 }
+      };
+    }
     case "reactions-subscribe":
     case "reactions-unsubscribe": {
       const chatId = integer("chat", values.chat);
@@ -12555,7 +12602,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`
+        `unknown command "${verb}"; use attach, detach, status, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`
       );
   }
 }
