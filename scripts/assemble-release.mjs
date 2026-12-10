@@ -4,7 +4,7 @@
 // in .claude-plugin/marketplace.json points at.
 //
 //   node scripts/assemble-release.mjs <out-dir> <version> [<source-sha>]
-import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const [outDir, version, sourceSha = "unknown"] = process.argv.slice(2);
@@ -14,11 +14,14 @@ if (!outDir || !version) {
 }
 
 const BUNDLES = ["sidecar.mjs", "bridge.mjs", "ctl.mjs"];
+// Every module of the mod ships (tests don't): listing them by hand once left
+// one out, and the plugin then refused to load.
+const HOOK_MODULES = (await readdir("hooks"))
+  .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+  .map((name) => `hooks/${name}`);
 const COPIES = [
   "hooks/hooks.json",
-  "hooks/register.ts",
-  "hooks/attachments.ts",
-  "hooks/status-format.ts",
+  ...HOOK_MODULES,
   "types",
   "README.md",
   "LICENSE",
@@ -48,6 +51,24 @@ for (const bundle of BUNDLES) {
 }
 for (const item of COPIES) {
   await cp(item, path.join(outDir, item), { recursive: true });
+}
+// The engine loads the mod's relative imports from the plugin directory: each
+// must be in the release, or the plugin fails to load.
+for (const module of HOOK_MODULES) {
+  const source = await readFile(path.join(outDir, module), "utf8");
+  for (const [, spec] of source.matchAll(
+    /^\s*(?:import|export)\s[^"']*?from\s+["'](\.{1,2}\/[^"']+)["']/gm,
+  )) {
+    const base = path.join(outDir, path.dirname(module), spec);
+    const found = await Promise.any(
+      [base, `${base}.ts`, path.join(base, "index.ts")].map((candidate) =>
+        stat(candidate).then((s) => (s.isFile() ? candidate : Promise.reject())),
+      ),
+    ).catch(() => undefined);
+    if (found === undefined) {
+      throw new Error(`${module} imports "${spec}", which is not in the release`);
+    }
+  }
 }
 await writeFile(
   path.join(outDir, "RELEASE"),
