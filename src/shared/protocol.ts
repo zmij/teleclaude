@@ -31,6 +31,7 @@ import {
 } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "./telemetry/query.js";
+import type { WelcomeOutcome, WelcomeRequestEvent } from "./welcome.js";
 import {
   parseWidgetAction,
   type WidgetAction,
@@ -319,6 +320,12 @@ export type SessionEvent =
    * changed). Never the token: only where teleclaude put it.
    */
   | ManagedBotEvent
+  /**
+   * Someone joined a group and the bot's settings have a helper (triage or
+   * agent) write the welcome. For the helpers only, never the main session;
+   * everything about the joiner is data.
+   */
+  | WelcomeRequestEvent
   /** Someone joined, left or changed status in a chat the session watches. Data. */
   | {
       type: "member-change";
@@ -408,6 +415,20 @@ export type Request =
    * list, reading access and profile changes are immediate.
    */
   | ({ id: number; type: "bots"; sessionId: string } & BotsAsk)
+  /**
+   * A helper's welcome for a join the sidecar handed over (welcome-request):
+   * posted once, where the bot's settings say. `photo` names one of the
+   * pictures the request offered.
+   */
+  | {
+      id: number;
+      type: "welcome-post";
+      sessionId: string;
+      welcomeId: number;
+      text: string;
+      by: "triage" | "delegate";
+      photo?: string;
+    }
   /**
    * A widget action (create from a layout file, update, answer, stop, resume,
    * list, remove, resend); attached session only, chats it may send to.
@@ -1061,6 +1082,8 @@ export type ErrorCode =
   | "widget-failed"
   /** The permission relay could not ask the owner. */
   | "permission-failed"
+  /** A helper's welcome was refused (unknown or expired welcome, not an offered picture) or failed. */
+  | "welcome-failed"
   /** Keeping messages or managing pins failed, or this sidecar keeps no store. */
   | "retention-failed"
   /** The session's runtime settings could not be recorded. */
@@ -1161,6 +1184,8 @@ export interface GroupInfo extends GroupRef {
   joinToSend: boolean;
   /** Default permissions of ordinary members that are switched on. */
   memberPermissions: string[];
+  /** Whether the bot's welcome settings are on in this group, and why not; absent: none. */
+  welcome?: string;
 }
 
 export interface BotInfo {
@@ -1225,6 +1250,7 @@ export type Response =
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
       permission?: PermissionOutcome;
+      welcome?: WelcomeOutcome;
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
@@ -2066,6 +2092,34 @@ export function parseRequest(value: unknown): Request {
     }
     case "bots":
       return { id, type, sessionId, ...parseBotsAsk(record) };
+    case "welcome-post": {
+      const welcomeId = optionalInteger(record, "welcomeId");
+      if (welcomeId === undefined || welcomeId <= 0) {
+        throw new ProtocolError("welcomeId must be the id of a welcome request");
+      }
+      const { text, by, photo } = record;
+      if (typeof text !== "string" || text.trim() === "" || text.length > LIMITS.text) {
+        throw new ProtocolError("text must be a non-empty welcome text");
+      }
+      if (by !== "triage" && by !== "delegate") {
+        throw new ProtocolError("by must be triage or delegate");
+      }
+      if (
+        photo !== undefined &&
+        (typeof photo !== "string" || photo === "" || /[\\/]/.test(photo))
+      ) {
+        throw new ProtocolError("photo must be the file name of one of the offered pictures");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        welcomeId,
+        text,
+        by,
+        ...(photo !== undefined && { photo: photo as string }),
+      };
+    }
     case "button-presses": {
       const chatId = optionalInteger(record, "chatId");
       const messageId = optionalInteger(record, "messageId");

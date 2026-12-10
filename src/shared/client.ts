@@ -28,6 +28,7 @@ import {
 import type { TagsResult } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsResult } from "./telemetry/query.js";
+import type { WelcomeOutcome } from "./welcome.js";
 import type { WidgetOutcome } from "./widgets.js";
 
 /** A request the sidecar refused. */
@@ -68,6 +69,7 @@ export interface Reply {
   widget?: WidgetOutcome;
   own?: OwnMessageOutcome;
   permission?: PermissionOutcome;
+  welcome?: WelcomeOutcome;
 }
 
 /** A connection to a sidecar's IPC socket. */
@@ -180,6 +182,7 @@ export class SidecarConnection {
         ...(message.widget !== undefined && { widget: message.widget }),
         ...(message.own !== undefined && { own: message.own }),
         ...(message.permission !== undefined && { permission: message.permission }),
+        ...(message.welcome !== undefined && { welcome: message.welcome }),
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
