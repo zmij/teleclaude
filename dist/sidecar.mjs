@@ -23509,6 +23509,7 @@ var DEFAULT_ALERTS = {
 };
 var DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1e3;
 var PINS_FROM = ["owner", "allowed", "anyone"];
+var DEFAULT_USAGE_RETENTION_MS = 365 * DAY_MS;
 function parsePinnedRetention(value, where) {
   if (value === void 0 || value === "forever") {
     return void 0;
@@ -23821,6 +23822,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
           "widgets",
           "telemetry",
           "pinned-retention",
+          "usage-retention",
           "pins-from",
           "keep-reaction",
           "quiet-notices",
@@ -23876,6 +23878,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
         bot["pinned-retention"],
         `${where}: pinned-retention`
       );
+      const usageRetentionMs = bot["usage-retention"] === "forever" ? void 0 : bot["usage-retention"] === void 0 ? DEFAULT_USAGE_RETENTION_MS : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
       const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
       const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
       const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
@@ -23900,6 +23903,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
         // A bot's own telemetry keys override the top-level ones, key by key.
         telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
         ...pinnedRetentionMs !== void 0 && { pinnedRetentionMs },
+        ...usageRetentionMs !== void 0 && { usageRetentionMs },
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...keepReaction !== void 0 && { keepReaction },
         quietNotices,
@@ -26071,6 +26075,11 @@ var SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 };
 var MAX_SESSION_COMMANDS = 50;
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
 var DELEGATION_MODES = ["off", "triage", "agent", "agent+triage"];
+var METER_ROUTES = ["agent", "triage", "delegate"];
+var MAX_METER_MODELS = 16;
+var MAX_METER_TOKENS = 1e12;
+var USAGE_RANGES = ["today", "7d", "30d"];
+var USAGE_BYS = ["model", "session", "route", "day"];
 var ACCESS_ACTIONS = ["list", "allow", "revoke"];
 var ACCESS_TARGETS = ["user", "bot"];
 var ACCESS_SCOPES = ["dm", "group", "both"];
@@ -26194,6 +26203,58 @@ function parseRequest(value) {
     throw new ProtocolError("request must be an object");
   }
   const record = value;
+  const request = parseRequestKind(record);
+  if (record.meter === void 0) {
+    if (request.type === "meter") {
+      throw new ProtocolError("a meter request needs meter");
+    }
+    return request;
+  }
+  return { ...request, meter: parseMeter(record.meter) };
+}
+function parseMeter(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError("meter must be an object");
+  }
+  const { route: route2, models } = value;
+  if (typeof route2 !== "string" || !METER_ROUTES.includes(route2)) {
+    throw new ProtocolError(`meter.route must be one of ${METER_ROUTES.join(", ")}`);
+  }
+  if (!Array.isArray(models) || models.length === 0 || models.length > MAX_METER_MODELS) {
+    throw new ProtocolError(`meter.models must list 1 to ${MAX_METER_MODELS} models`);
+  }
+  return {
+    route: route2,
+    models: models.map((entry, index) => parseMeterModel(entry, index))
+  };
+}
+var MODEL_ID = /^[\w.:@/[\]-]{1,128}$/;
+function parseMeterModel(value, index) {
+  const where = `meter.models[${index}]`;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError(`${where} must be an object`);
+  }
+  const record = value;
+  const model = record.model;
+  if (typeof model !== "string" || !MODEL_ID.test(model)) {
+    throw new ProtocolError(`${where}.model must be a model id`);
+  }
+  const count = (name) => {
+    const n = record[name] ?? 0;
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 || n > MAX_METER_TOKENS) {
+      throw new ProtocolError(`${where}.${name} must be a whole number of tokens`);
+    }
+    return n;
+  };
+  return {
+    model,
+    input: count("input"),
+    output: count("output"),
+    cacheRead: count("cacheRead"),
+    cacheWrite: count("cacheWrite")
+  };
+}
+function parseRequestKind(record) {
   const { id, type } = record;
   if (typeof id !== "number" || !Number.isSafeInteger(id)) {
     throw new ProtocolError("request id must be an integer");
@@ -26202,6 +26263,19 @@ function parseRequest(value) {
   switch (type) {
     case "register":
       return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
+    case "meter":
+      return { id, type, sessionId };
+    case "usage": {
+      const range = record.range ?? "today";
+      if (typeof range !== "string" || !USAGE_RANGES.includes(range)) {
+        throw new ProtocolError(`range must be one of ${USAGE_RANGES.join(", ")}`);
+      }
+      const by = record.by ?? "model";
+      if (typeof by !== "string" || !USAGE_BYS.includes(by)) {
+        throw new ProtocolError(`by must be one of ${USAGE_BYS.join(", ")}`);
+      }
+      return { id, type, sessionId, range, by };
+    }
     case "attach": {
       const { ifUnattached, resume } = record;
       if (ifUnattached !== void 0 && typeof ifUnattached !== "boolean") {
@@ -26566,7 +26640,7 @@ function parseRequest(value) {
       const chatId = optionalInteger(record, "chatId");
       const threadId = optionalInteger(record, "threadId");
       const ids = record.messageIds;
-      if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_FORWARD || !ids.every((value2) => Number.isSafeInteger(value2) && value2 > 0)) {
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_FORWARD || !ids.every((value) => Number.isSafeInteger(value) && value > 0)) {
         throw new ProtocolError(
           `messageIds must be a list of 1-${MAX_FORWARD} positive message ids`
         );
@@ -26660,7 +26734,7 @@ function parseRequest(value) {
       if (ids === void 0 === (ephemeralId === void 0)) {
         throw new ProtocolError("give messageIds or ephemeralId");
       }
-      if (ids !== void 0 && (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || !ids.every((value2) => Number.isSafeInteger(value2) && value2 > 0))) {
+      if (ids !== void 0 && (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || !ids.every((value) => Number.isSafeInteger(value) && value > 0))) {
         throw new ProtocolError("messageIds must list 1 to 100 message ids");
       }
       return {
@@ -26709,11 +26783,11 @@ function parseRequest(value) {
     }
     case "access": {
       const { action, target, who: who2, scope } = record;
-      const oneOf = (name, value2, options) => {
-        if (typeof value2 !== "string" || !options.includes(value2)) {
+      const oneOf = (name, value, options) => {
+        if (typeof value !== "string" || !options.includes(value)) {
           throw new ProtocolError(`${name} must be one of ${options.join(", ")}`);
         }
-        return value2;
+        return value;
       };
       const act = oneOf("action", action, ACCESS_ACTIONS);
       const tgt = target === void 0 ? void 0 : oneOf("target", target, ACCESS_TARGETS);
@@ -27221,6 +27295,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.logs !== void 0 && { logs: message.logs },
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
+        ...message.usage !== void 0 && { usage: message.usage },
         ...message.admin !== void 0 && { admin: message.admin },
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },
@@ -27954,7 +28029,11 @@ var BOT_COMMANDS = {
     ownerOnly: true
   },
   users: { description: "List who has access", ownerOnly: true },
-  info: { description: "Show the bot's settings and its rights in groups", ownerOnly: true }
+  info: { description: "Show the bot's settings and its rights in groups", ownerOnly: true },
+  usage: {
+    description: "Tokens sessions spent through the bot: /usage [today|7d|30d] [model|session|route|day]",
+    ownerOnly: true
+  }
 };
 var REFUSAL = "Sorry, this is a private bot; you are not on its list of allowed users.";
 function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
@@ -28733,6 +28812,39 @@ function recoveryText(kind, bot) {
   }
 }
 
+// src/shared/usage.ts
+function shortCount(n) {
+  if (n < 1e3) {
+    return String(n);
+  }
+  if (n < 999500) {
+    return `${trim(n / 1e3)}k`;
+  }
+  if (n < 9995e5) {
+    return `${trim(n / 1e6)}M`;
+  }
+  return `${trim(n / 1e9)}B`;
+}
+function trim(value) {
+  return value >= 100 ? String(Math.round(value)) : value.toFixed(1).replace(/\.0$/, "");
+}
+function usageLine(totals) {
+  const input = totals.input + totals.cacheRead + totals.cacheWrite;
+  const cached = input === 0 ? 0 : Math.round(totals.cacheRead / input * 100);
+  const messages = `${totals.messages} message${totals.messages === 1 ? "" : "s"}`;
+  return `${shortCount(totals.output)} out \xB7 ${shortCount(input)} in (${cached}% cached) \xB7 ${messages}`;
+}
+var RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
+function formatUsage(report) {
+  const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
+  const head = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
+  if (report.rows.length === 0) {
+    return `${head}: nothing metered.`;
+  }
+  const rows = report.rows.map((row) => `\u2022 ${row.key}: ${usageLine(row)}`);
+  return [head, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
+}
+
 // src/sidecar/health.ts
 var LONG_POLL_SECONDS = 30;
 var HEARTBEAT_STALE_MS = (2 * LONG_POLL_SECONDS + 15) * 1e3;
@@ -28873,7 +28985,23 @@ Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : c
       return revoke2(args, message, context);
     case "info":
       return info(context);
+    case "usage":
+      return usageCommand(args, context.store);
   }
+}
+function usageCommand(args, store) {
+  let range = "today";
+  let by = "model";
+  for (const word of args.trim().toLowerCase().split(/\s+/).filter(Boolean)) {
+    if (USAGE_RANGES.includes(word)) {
+      range = word;
+    } else if (USAGE_BYS.includes(word)) {
+      by = word;
+    } else {
+      return `Usage: /usage [${USAGE_RANGES.join("|")}] [${USAGE_BYS.join("|")}]`;
+    }
+  }
+  return formatUsage(store.usage.report(range, by));
 }
 function helpText(owner) {
   const lines = [
@@ -28896,7 +29024,8 @@ function helpText(owner) {
       "/allow bot <@username|id>: make another bot a peer (its group messages that address me reach the session, as data)",
       "/revoke [dm|group|bot]: take access away the same way",
       "/users: who has access, and the peer bots",
-      "/info: the bot's settings and its rights in groups"
+      "/info: the bot's settings and its rights in groups",
+      "/usage [today|7d|30d] [model|session|route|day]: tokens sessions spent through the bot"
     );
   }
   return lines.join("\n");
@@ -30609,15 +30738,18 @@ var SidecarServer = class {
       return;
     }
     let type = "invalid";
+    let usage = {};
     try {
-      type = parseRequest(value).type;
+      const parsed = parseRequest(value);
+      type = parsed.type;
+      usage = meterSpanAttributes(parsed.meter);
     } catch {
     }
     const context = { outcome: "ok" };
     const started = performance.now();
     await telemetry.tracer.withSpan(
       `ipc ${type}`,
-      { kind: "server", parent: null, attributes: { "ipc.request.type": type } },
+      { kind: "server", parent: null, attributes: { "ipc.request.type": type, ...usage } },
       (span) => this.#requestContext.run(context, async () => {
         await this.#handleRequest(connection, value);
         if (context.outcome !== "ok") {
@@ -30638,11 +30770,32 @@ var SidecarServer = class {
       return;
     }
     const { id, sessionId } = request;
+    if (request.meter !== void 0) {
+      const attached = this.#attachments.attached;
+      this.#options.meter?.(
+        sessionId,
+        attached?.sessionId === sessionId ? attached.label : void 0,
+        request.meter,
+        request.type !== "meter"
+      );
+    }
     if (this.#options.setupMode !== void 0 && !SETUP_MODE_REQUESTS.has(request.type)) {
       this.#respond(connection, id, "setup-mode", this.#options.setupMode);
       return;
     }
     switch (request.type) {
+      case "meter":
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      case "usage": {
+        const report = this.#options.usage?.(request.range, request.by);
+        if (report === void 0) {
+          this.#respond(connection, id, "usage-failed", "this sidecar keeps no usage");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true, usage: report });
+        return;
+      }
       case "register": {
         let effects;
         try {
@@ -31706,6 +31859,30 @@ var SidecarServer = class {
     this.#options.log?.(line);
   }
 };
+function meterSpanAttributes(meter) {
+  if (meter === void 0) {
+    return {};
+  }
+  let input = 0;
+  let output = 0;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  for (const model of meter.models) {
+    input += model.input + model.cacheRead + model.cacheWrite;
+    output += model.output;
+    cacheRead += model.cacheRead;
+    cacheWrite += model.cacheWrite;
+  }
+  return {
+    "gen_ai.provider.name": "anthropic",
+    "gen_ai.response.model": meter.models.map((model) => model.model).join(","),
+    "gen_ai.usage.input_tokens": input,
+    "gen_ai.usage.output_tokens": output,
+    "gen_ai.usage.cache_read.input_tokens": cacheRead,
+    "gen_ai.usage.cache_write.input_tokens": cacheWrite,
+    "teleclaude.route": meter.route
+  };
+}
 function buttonsOf(request) {
   return request.buttons === void 0 ? void 0 : { buttons: request.buttons, ...request.once === true && { once: true } };
 }
@@ -32425,7 +32602,9 @@ var SessionStore = class {
   #settings;
   #clearSettings;
   #clearOthersSettings;
+  #label;
   constructor(db) {
+    this.#label = db.prepare("SELECT label FROM sessions WHERE session_id = ?");
     this.#upsert = db.prepare(`
       INSERT INTO sessions (session_id, label, attached_at, ended, ended_at)
       VALUES (?, ?, ?, NULL, NULL)
@@ -32483,6 +32662,11 @@ var SessionStore = class {
     const row = this.#settings.get(sessionId);
     return row?.settings;
   }
+  /** The label a session last attached with, if it ever attached. */
+  label(sessionId) {
+    const row = this.#label.get(sessionId);
+    return row?.label;
+  }
   /** Ends whatever is still open as `dropped`: on start-up, after a sidecar that died. */
   dropOpen(at = Date.now()) {
     this.#endOpen.run("dropped", at);
@@ -32495,6 +32679,128 @@ var SessionStore = class {
   /** Whether this session may attach again by itself (see {@link isResumable}). */
   resumable(sessionId) {
     return isResumable(this.latest(), sessionId);
+  }
+};
+
+// src/sidecar/usage-store.ts
+var USAGE_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS usage_daily (
+    day           TEXT    NOT NULL,     -- UTC, YYYY-MM-DD
+    session_id    TEXT    NOT NULL,
+    session_label TEXT    NOT NULL,
+    model         TEXT    NOT NULL,
+    route         TEXT    NOT NULL,     -- agent, triage, delegate
+    input         INTEGER NOT NULL DEFAULT 0,
+    output        INTEGER NOT NULL DEFAULT 0,
+    cache_read    INTEGER NOT NULL DEFAULT 0,
+    cache_write   INTEGER NOT NULL DEFAULT 0,
+    messages      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, session_id, model, route)
+  );
+`;
+function utcDay(ms) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+var DAY_MS2 = 24 * 60 * 60 * 1e3;
+function rangeStart(range, now) {
+  const days = range === "today" ? 1 : range === "7d" ? 7 : 30;
+  return utcDay(now - (days - 1) * DAY_MS2);
+}
+function mainModel(meter) {
+  let best = meter.models[0];
+  for (const model of meter.models) {
+    if (model.output > best.output) {
+      best = model;
+    }
+  }
+  return best.model;
+}
+var COLUMN = {
+  model: "model",
+  session: "session_label",
+  route: "route",
+  day: "day"
+};
+var UsageStore = class {
+  #db;
+  #add;
+  constructor(db) {
+    this.#db = db;
+    this.#add = db.prepare(`
+      INSERT INTO usage_daily (day, session_id, session_label, model, route,
+                               input, output, cache_read, cache_write, messages)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (day, session_id, model, route) DO UPDATE SET
+        session_label = excluded.session_label,
+        input = input + excluded.input,
+        output = output + excluded.output,
+        cache_read = cache_read + excluded.cache_read,
+        cache_write = cache_write + excluded.cache_write,
+        messages = messages + excluded.messages
+    `);
+  }
+  /**
+   * Adds a meter to its day's roll-up. `message`: the meter came with a
+   * message (a send, edit, poll, ...), counted once, under its main model.
+   */
+  add(meter, session, message, now = Date.now()) {
+    const day = utcDay(now);
+    let unmarked = message ? mainModel(meter) : void 0;
+    for (const model of meter.models) {
+      const counted = model.model === unmarked ? 1 : 0;
+      if (counted === 1) {
+        unmarked = void 0;
+      }
+      this.#add.run(
+        day,
+        session.id,
+        session.label,
+        model.model,
+        meter.route,
+        model.input,
+        model.output,
+        model.cacheRead,
+        model.cacheWrite,
+        counted
+      );
+    }
+  }
+  /** The roll-up over a range, grouped by model, session, route or day. */
+  report(range, by, now = Date.now()) {
+    const from = rangeStart(range, now);
+    const to = utcDay(now);
+    const column = COLUMN[by];
+    const rows = this.#db.prepare(
+      `SELECT ${column} AS key, sum(input) AS input, sum(output) AS output,
+                sum(cache_read) AS cacheRead, sum(cache_write) AS cacheWrite,
+                sum(messages) AS messages
+           FROM usage_daily WHERE day >= ? AND day <= ?
+          GROUP BY ${column}
+          ORDER BY ${by === "day" ? "key" : "output DESC, key"}`
+    ).all(from, to);
+    const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0 };
+    const clean = rows.map((row) => {
+      const out = {
+        key: String(row.key),
+        input: Number(row.input),
+        output: Number(row.output),
+        cacheRead: Number(row.cacheRead),
+        cacheWrite: Number(row.cacheWrite),
+        messages: Number(row.messages)
+      };
+      total.input += out.input;
+      total.output += out.output;
+      total.cacheRead += out.cacheRead;
+      total.cacheWrite += out.cacheWrite;
+      total.messages += out.messages;
+      return out;
+    });
+    return { range, by, from, to, rows: clean, total };
+  }
+  /** Drops roll-ups of days before `before` (ms); returns how many rows went. */
+  pruneBefore(before) {
+    const result = this.#db.prepare("DELETE FROM usage_daily WHERE day < ?").run(utcDay(before));
+    return Number(result.changes);
   }
 };
 
@@ -32729,7 +33035,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path8.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 24;
+var SCHEMA_VERSION = 25;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -33006,6 +33312,8 @@ var MessageStore = class _MessageStore {
   sessions;
   /** Who was welcomed where, and welcome messages still to delete. */
   welcome;
+  /** Daily token roll-ups, as sessions metered them. */
+  usage;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -33017,6 +33325,7 @@ var MessageStore = class _MessageStore {
     this.widgets = new WidgetStore(db);
     this.sessions = new SessionStore(db);
     this.welcome = new WelcomeStore(db);
+    this.usage = new UsageStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -33142,6 +33451,7 @@ var MessageStore = class _MessageStore {
     db.exec(MANAGED_BOTS_SCHEMA);
     db.exec(ACCESS_REQUESTS_SCHEMA);
     db.exec(WELCOME_SCHEMA);
+    db.exec(USAGE_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -35121,6 +35431,8 @@ var SidecarTelemetry = class {
   #permissionOutcomes;
   #permissionDuration;
   #alerts;
+  #tokens;
+  #metered;
   constructor(options = {}) {
     this.#now = options.now ?? Date.now;
     this.startedAt = this.#now();
@@ -35258,6 +35570,18 @@ var SidecarTelemetry = class {
       name: "teleclaude.alerts",
       description: "Owner alerts by kind and phase (raised, sent, suppressed by the cooldown, recovered, failed to send)",
       unit: "{alert}"
+    });
+    const token = (name, description) => r.counter({ name: `gen_ai.client.inference.usage.${name}`, description, unit: "{token}" });
+    this.#tokens = {
+      input: token("input_tokens", "Input (prompt) tokens used, including cached tokens"),
+      output: token("output_tokens", "Output tokens used"),
+      cacheRead: token("cache_read.input_tokens", "Input tokens served from the prompt cache"),
+      cacheWrite: token("cache_write.input_tokens", "Input tokens written to the prompt cache")
+    };
+    this.#metered = r.counter({
+      name: "teleclaude.meters",
+      description: "Requests that carried a meter, by route and whether they made a message",
+      unit: "{request}"
     });
     this.#permissionRequests = r.counter({
       name: "teleclaude.permission.requests",
@@ -35429,6 +35753,35 @@ var SidecarTelemetry = class {
   /** A peer bot's message that would reach the session: delivered or held back by a guard. */
   peer(outcome) {
     this.#peers.add(1, { outcome });
+  }
+  /**
+   * A session's meter: its tokens per model on the GenAI usage counters
+   * (strictly positive measurements only, as the conventions ask), and the
+   * request itself. The modality is `unknown`: usage reports don't split it.
+   */
+  metered(meter, session, message) {
+    this.#metered.add(1, { "teleclaude.route": meter.route, "teleclaude.message": message });
+    for (const model of meter.models) {
+      const attributes = {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": "anthropic",
+        "gen_ai.token.modality": "unknown",
+        "gen_ai.response.model": model.model,
+        "teleclaude.session": session,
+        "teleclaude.route": meter.route
+      };
+      const counts = [
+        [this.#tokens.input, model.input + model.cacheRead + model.cacheWrite],
+        [this.#tokens.output, model.output],
+        [this.#tokens.cacheRead, model.cacheRead],
+        [this.#tokens.cacheWrite, model.cacheWrite]
+      ];
+      for (const [counter, count] of counts) {
+        if (count > 0) {
+          counter.add(count, attributes);
+        }
+      }
+    }
   }
   sent(by, count) {
     if (count > 0) {
@@ -39330,6 +39683,14 @@ async function startSidecar(deps) {
     if (removed > 0) {
       events.info("store.pruned", "deleted messages past the retention period", { count: removed });
     }
+    if (bot.usageRetentionMs !== void 0) {
+      const rollups = store.usage.pruneBefore(now2 - bot.usageRetentionMs);
+      if (rollups > 0) {
+        events.info("store.usage-pruned", "deleted token roll-ups past their retention", {
+          count: rollups
+        });
+      }
+    }
   };
   prune();
   const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
@@ -39590,6 +39951,12 @@ async function startSidecar(deps) {
     forward: (request) => forwardMessages(request),
     ...bot.streamDrafts === true && { draft: (request) => showDraft(request) },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
+    meter: (sessionId, attachedLabel, meter, message) => {
+      const label = attachedLabel ?? store.sessions.label(sessionId) ?? sessionId.slice(0, 8);
+      store.usage.add(meter, { id: sessionId, label }, message);
+      telemetry.metered(meter, label, message);
+    },
+    usage: (range, by) => store.usage.report(range, by),
     bots: (ask) => handleBotsRequest(managed, ask),
     welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
     access: (ask) => handleAccessRequest(

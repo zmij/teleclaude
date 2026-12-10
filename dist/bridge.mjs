@@ -7822,6 +7822,7 @@ var DEFAULT_ALERTS = {
 };
 var DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1e3;
 var PINS_FROM = ["owner", "allowed", "anyone"];
+var DEFAULT_USAGE_RETENTION_MS = 365 * DAY_MS;
 function parsePinnedRetention(value, where) {
   if (value === void 0 || value === "forever") {
     return void 0;
@@ -8134,6 +8135,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
           "widgets",
           "telemetry",
           "pinned-retention",
+          "usage-retention",
           "pins-from",
           "keep-reaction",
           "quiet-notices",
@@ -8189,6 +8191,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
         bot["pinned-retention"],
         `${where}: pinned-retention`
       );
+      const usageRetentionMs = bot["usage-retention"] === "forever" ? void 0 : bot["usage-retention"] === void 0 ? DEFAULT_USAGE_RETENTION_MS : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
       const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
       const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
       const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
@@ -8213,6 +8216,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
         // A bot's own telemetry keys override the top-level ones, key by key.
         telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
         ...pinnedRetentionMs !== void 0 && { pinnedRetentionMs },
+        ...usageRetentionMs !== void 0 && { usageRetentionMs },
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...keepReaction !== void 0 && { keepReaction },
         quietNotices,
@@ -9108,6 +9112,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.logs !== void 0 && { logs: message.logs },
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
+        ...message.usage !== void 0 && { usage: message.usage },
         ...message.admin !== void 0 && { admin: message.admin },
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },

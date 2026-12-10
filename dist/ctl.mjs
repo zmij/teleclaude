@@ -8426,6 +8426,7 @@ var DEFAULT_ALERTS = {
 };
 var DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1e3;
 var PINS_FROM = ["owner", "allowed", "anyone"];
+var DEFAULT_USAGE_RETENTION_MS = 365 * DAY_MS;
 function parsePinnedRetention(value, where) {
   if (value === void 0 || value === "forever") {
     return void 0;
@@ -8738,6 +8739,7 @@ function parseConfig(text2, source = "config", managed, options2 = {}) {
           "widgets",
           "telemetry",
           "pinned-retention",
+          "usage-retention",
           "pins-from",
           "keep-reaction",
           "quiet-notices",
@@ -8793,6 +8795,7 @@ function parseConfig(text2, source = "config", managed, options2 = {}) {
         bot["pinned-retention"],
         `${where}: pinned-retention`
       );
+      const usageRetentionMs = bot["usage-retention"] === "forever" ? void 0 : bot["usage-retention"] === void 0 ? DEFAULT_USAGE_RETENTION_MS : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
       const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
       const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
       const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
@@ -8817,6 +8820,7 @@ function parseConfig(text2, source = "config", managed, options2 = {}) {
         // A bot's own telemetry keys override the top-level ones, key by key.
         telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
         ...pinnedRetentionMs !== void 0 && { pinnedRetentionMs },
+        ...usageRetentionMs !== void 0 && { usageRetentionMs },
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...keepReaction !== void 0 && { keepReaction },
         quietNotices,
@@ -9868,10 +9872,57 @@ var LIMITS = {
 var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
 var MAX_HISTORY_MESSAGES = 200;
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
+var METER_ROUTES = ["agent", "triage", "delegate"];
+var MAX_METER_MODELS = 16;
+var MAX_METER_TOKENS = 1e12;
+var USAGE_RANGES = ["today", "7d", "30d"];
+var USAGE_BYS = ["model", "session", "route", "day"];
 var ProtocolError = class extends Error {
   name = "ProtocolError";
 };
 var MAX_KEEP_MS = 10 * 366 * 24 * 60 * 60 * 1e3;
+function parseMeter(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError("meter must be an object");
+  }
+  const { route, models } = value;
+  if (typeof route !== "string" || !METER_ROUTES.includes(route)) {
+    throw new ProtocolError(`meter.route must be one of ${METER_ROUTES.join(", ")}`);
+  }
+  if (!Array.isArray(models) || models.length === 0 || models.length > MAX_METER_MODELS) {
+    throw new ProtocolError(`meter.models must list 1 to ${MAX_METER_MODELS} models`);
+  }
+  return {
+    route,
+    models: models.map((entry, index) => parseMeterModel(entry, index))
+  };
+}
+var MODEL_ID = /^[\w.:@/[\]-]{1,128}$/;
+function parseMeterModel(value, index) {
+  const where = `meter.models[${index}]`;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError(`${where} must be an object`);
+  }
+  const record = value;
+  const model = record.model;
+  if (typeof model !== "string" || !MODEL_ID.test(model)) {
+    throw new ProtocolError(`${where}.model must be a model id`);
+  }
+  const count = (name) => {
+    const n = record[name] ?? 0;
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 || n > MAX_METER_TOKENS) {
+      throw new ProtocolError(`${where}.${name} must be a whole number of tokens`);
+    }
+    return n;
+  };
+  return {
+    model,
+    input: count("input"),
+    output: count("output"),
+    cacheRead: count("cacheRead"),
+    cacheWrite: count("cacheWrite")
+  };
+}
 function parseServerMessage(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("message must be an object");
@@ -10099,6 +10150,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.logs !== void 0 && { logs: message.logs },
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
+        ...message.usage !== void 0 && { usage: message.usage },
         ...message.admin !== void 0 && { admin: message.admin },
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },
@@ -11434,6 +11486,39 @@ function lastLines(text2) {
   return text2.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
 }
 
+// src/shared/usage.ts
+function shortCount(n) {
+  if (n < 1e3) {
+    return String(n);
+  }
+  if (n < 999500) {
+    return `${trim(n / 1e3)}k`;
+  }
+  if (n < 9995e5) {
+    return `${trim(n / 1e6)}M`;
+  }
+  return `${trim(n / 1e9)}B`;
+}
+function trim(value) {
+  return value >= 100 ? String(Math.round(value)) : value.toFixed(1).replace(/\.0$/, "");
+}
+function usageLine(totals) {
+  const input = totals.input + totals.cacheRead + totals.cacheWrite;
+  const cached = input === 0 ? 0 : Math.round(totals.cacheRead / input * 100);
+  const messages = `${totals.messages} message${totals.messages === 1 ? "" : "s"}`;
+  return `${shortCount(totals.output)} out \xB7 ${shortCount(input)} in (${cached}% cached) \xB7 ${messages}`;
+}
+var RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
+function formatUsage(report) {
+  const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
+  const head = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
+  if (report.rows.length === 0) {
+    return `${head}: nothing metered.`;
+  }
+  const rows = report.rows.map((row) => `\u2022 ${row.key}: ${usageLine(row)}`);
+  return [head, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
+}
+
 // src/sidecar/health.ts
 var LONG_POLL_SECONDS = 30;
 var HEARTBEAT_STALE_MS = (2 * LONG_POLL_SECONDS + 15) * 1e3;
@@ -11488,6 +11573,9 @@ import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 // src/sidecar/media.ts
 var MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
 var MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+// src/sidecar/usage-store.ts
+var DAY_MS2 = 24 * 60 * 60 * 1e3;
 
 // src/sidecar/store.ts
 function dataDir(env = process.env) {
@@ -11581,6 +11669,8 @@ var options = {
   copy: { type: "boolean" },
   protect: { type: "boolean" },
   "draft-id": { type: "string" },
+  meter: { type: "string" },
+  range: { type: "string" },
   welcome: { type: "string" },
   by: { type: "string" },
   photo: { type: "string" }
@@ -11682,8 +11772,36 @@ function integer(name, value) {
 function projectFileName() {
   return values["project-file"] || "the project's teleclaude file";
 }
+function withMeter(body) {
+  if (values.meter === void 0) {
+    return body;
+  }
+  let meter;
+  try {
+    meter = JSON.parse(values.meter);
+  } catch {
+    throw new Error('--meter must be JSON such as {"route":"agent","models":[...]}');
+  }
+  return { ...body, meter: parseMeter(meter) };
+}
 async function request(verb, sessionId) {
   switch (verb) {
+    case "meter":
+      if (values.meter === void 0) {
+        throw new Error("--meter is required");
+      }
+      return { type: "meter", sessionId };
+    case "usage": {
+      const range = values.range ?? "today";
+      const by = values.by ?? "model";
+      if (!USAGE_RANGES.includes(range)) {
+        throw new Error(`--range must be ${USAGE_RANGES.join(", ")}`);
+      }
+      if (!USAGE_BYS.includes(by)) {
+        throw new Error(`--by must be ${USAGE_BYS.join(", ")}`);
+      }
+      return { type: "usage", sessionId, range, by };
+    }
     case "attach":
       return {
         type: "attach",
@@ -12301,11 +12419,11 @@ async function main() {
     print({ ok: true, ...await delegateSettings(values.project, values.bot, projectFile) });
     return 0;
   }
-  const sessionId = values.session || (verb === "health" || verb === "metrics" ? "ctl" : void 0);
+  const sessionId = values.session || (verb === "health" || verb === "metrics" || verb === "usage" ? "ctl" : void 0);
   if (!sessionId) {
     throw new Error("--session is required");
   }
-  const body = await request(verb, sessionId);
+  const body = withMeter(await request(verb, sessionId));
   const target = await resolveTarget(values.project, values.bot);
   let connection;
   try {
@@ -12345,7 +12463,8 @@ async function main() {
       bot: target.bot.name,
       running: true,
       ...reply,
-      ...body.type === "commands" && { commands: Object.keys(body.commands) }
+      ...body.type === "commands" && { commands: Object.keys(body.commands) },
+      ...reply.usage !== void 0 && { usageText: formatUsage(reply.usage) }
     });
     return reply.health === void 0 ? 0 : healthExitCode(reply.health.status);
   } catch (error) {

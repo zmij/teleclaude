@@ -250,6 +250,9 @@ Telegram reports reactions only when the bot is an administrator.
   the bot's welcome messages are on there (they need Telegram's "send welcome messages" admin
   right). Welcomes are posted by the sidecar or its welcome helpers, never by you; joins don't
   reach you (see docs/welcome.md).
+- `usage`: the tokens sessions spent through the bot (`range` today, 7d or 30d; `by` model,
+  session, route or day), when someone asks what the conversations cost. teleclaude measures this
+  from Claude Code's own reports for every message you send; you never report it yourself.
 
 ## Who may reach you: `access`
 
