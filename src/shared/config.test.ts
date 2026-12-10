@@ -192,6 +192,15 @@ ${extra}`).bots.get("a");
     );
   });
 
+  it("streams drafts only when stream-drafts is on", () => {
+    expect(bot("")?.streamDrafts).toBeUndefined();
+    expect(bot("    stream-drafts: false")?.streamDrafts).toBeUndefined();
+    expect(bot("    stream-drafts: true")?.streamDrafts).toBe(true);
+    expect(() => bot("    stream-drafts: yes please")).toThrow(
+      /stream-drafts must be true or false/,
+    );
+  });
+
   it("starts the sidecar in a systemd scope unless sidecar.scope is off, top level or per bot", () => {
     expect(bot("")?.sidecarScope).toBe(true);
     expect(bot("    sidecar:\n      scope: false")?.sidecarScope).toBe(false);

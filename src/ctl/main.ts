@@ -24,6 +24,8 @@
 //   node ctl.mjs forward --session <id> [--bot <name>] [--from-chat <id>] --ids 42,43
 //       [--chat <id>] [--thread <id>] [--copy] [--protect] [--silent]
 //       (--copy: without the "Forwarded from" header; both chats default to the owner's)
+//   node ctl.mjs draft --session <id> [--bot <name>] [--chat <id>] [--thread <id>] --draft-id <n>
+//       (text on stdin; a draft in a private chat, with the bot's stream-drafts on)
 //   node ctl.mjs button-presses --session <id> [--bot <name>] [--chat <id>] --message <id>
 //   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍 | --custom-emoji <id>]
 //       (no --emoji clears the bot's reaction)
@@ -178,6 +180,7 @@ const options = {
   "from-chat": { type: "string" },
   copy: { type: "boolean" },
   protect: { type: "boolean" },
+  "draft-id": { type: "string" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -689,6 +692,24 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.copy === true && { copy: true }),
         ...(values.protect === true && { protect: true }),
         ...(values.silent === true && { silent: true }),
+      };
+    }
+    case "draft": {
+      // The draft text comes on stdin, as send's does.
+      const text = await readStdin();
+      const draftId = integer("draft-id", values["draft-id"]);
+      if (draftId === undefined) {
+        throw new Error("--draft-id is required: a positive number naming the draft");
+      }
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      return {
+        type: "draft",
+        sessionId,
+        draftId,
+        text,
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
       };
     }
     case "admin": {

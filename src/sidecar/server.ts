@@ -149,6 +149,14 @@ export interface ForwardRequest {
   silent: boolean;
 }
 
+/** A draft update for a private chat the caller already checked. */
+export interface DraftRequest {
+  chatId: number;
+  threadId?: number | undefined;
+  draftId: number;
+  text: string;
+}
+
 /** Edits and deletes of the bot's own messages (never anyone else's). */
 export interface OwnMessages {
   edit(chatId: number, request: Extract<Request, { type: "edit" }>): Promise<OwnMessageOutcome>;
@@ -240,6 +248,11 @@ export interface SidecarServerOptions {
    * returns the ids of the messages sent to the target chat.
    */
   forward?: (request: ForwardRequest) => Promise<number[]>;
+  /**
+   * Shows a draft of the session's working text in a private chat
+   * (`sendMessageDraft`); present only when the bot's `stream-drafts` is on.
+   */
+  draft?: (request: DraftRequest) => Promise<void>;
   /** The owner's private chat: attachment notices go here, and sends default to it. */
   ownerChatId: number;
   /** The watched hashtags of the bot's config (`tags:`). */
@@ -1419,6 +1432,50 @@ export class SidecarServer {
           return;
         }
         this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
+        return;
+      }
+      case "draft": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can stream");
+          return;
+        }
+        const draft = this.#options.draft;
+        if (draft === undefined) {
+          this.#respond(
+            connection,
+            id,
+            "disabled",
+            "draft streaming is off for this bot (stream-drafts in its config)",
+          );
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        // Telegram has drafts in private chats only (positive ids).
+        if (chatId <= 0) {
+          this.#respond(connection, id, "chat-not-allowed", "drafts work in private chats only");
+          return;
+        }
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "sessions may send only to the owner and to chats where an allowed user addressed the bot, and groups the bot is in",
+          );
+          return;
+        }
+        try {
+          await draft({
+            chatId,
+            threadId: request.threadId,
+            draftId: request.draftId,
+            text: request.text,
+          });
+        } catch (error) {
+          this.#respond(connection, id, "send-failed", error as Error);
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "edit":
