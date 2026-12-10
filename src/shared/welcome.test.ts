@@ -7,6 +7,8 @@ const values: WelcomeValues = {
   last_name: "Smith",
   username: "@eve",
   group: "Teleclaude Git",
+  added_by: "",
+  link_name: "",
 };
 
 describe("renderWelcome", () => {

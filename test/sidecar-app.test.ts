@@ -4424,6 +4424,38 @@ describe("sidecar with Telegram, store and sessions", () => {
       });
     });
 
+    it("records how people join and lists the latest joins in info", async () => {
+      const joinAs = (id: number, extra: Record<string, unknown>) =>
+        telegram.membership({
+          kind: "member",
+          chat: { id: GROUP, type: "supergroup", title: "Team" },
+          from: { id, first_name: `user${id}` },
+          old: member(id, "left"),
+          new: member(id, "member"),
+          date: 1_700_000_000,
+          ...extra,
+        });
+      await joinAs(3001, {
+        link: { link: "https://t.me/+AbC…", name: "Friends", creator: { id: 77, username: "mod" } },
+      });
+      await joinAs(3002, { from: { id: OWNER, username: "boss" } });
+      await joinAs(3003, {});
+      const events = store.admin.memberEvents(GROUP, 10, true);
+      expect(events.map((e) => [e.user.id, e.source?.kind, e.source?.ownerInvited])).toEqual([
+        [3003, "direct", false],
+        [3002, "added", true],
+        [3001, "link", false],
+      ]);
+      expect(events[2]?.source?.link?.creator).toEqual({ id: 77, username: "mod" });
+      const info = await request({ type: "info", sessionId: "x", chatId: GROUP });
+      const joins = (info.info as { group: { recentJoins?: string[] } }).group.recentJoins;
+      expect(joins).toHaveLength(3);
+      expect(joins?.[1]).toMatch(
+        /^user3002 \(id 3002\), .*: added by @boss, invited by the owner$/,
+      );
+      expect(joins?.[2]).toMatch(/via the link "Friends" \(made by @mod\)$/);
+    });
+
     it("validates actions at the boundary", async () => {
       await attachedSession("a");
       await expect(adminRequest({ kind: "topic-create", name: "x", iconColor: 1 })).rejects.toThrow(

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WelcomeSourceKey } from "../shared/join-source.js";
 import type {
   WelcomeAnswer,
   WelcomeConfig,
@@ -196,6 +197,115 @@ describe("WelcomeService", () => {
     expect(posts.map((p) => p.text?.text)).toEqual(["Boss", "Friend"]);
   });
 
+  describe("by how they joined", () => {
+    const ann = { id: 7, first_name: "Ann <b>", username: "ann" };
+    function added(userId: number, by: { id: number; first_name?: string; username?: string }) {
+      return { ...join(userId), from: by };
+    }
+    function viaLink(userId: number, link: NonNullable<MemberChange["link"]>, extra = {}) {
+      return { ...join(userId), link, ...extra };
+    }
+
+    it("switches a source off, overrides another, and leaves the rest to the level", async () => {
+      config = {
+        groups: new Map([
+          [
+            CHAT,
+            rules({
+              stranger: answer({
+                text: "Hi {name}",
+                sources: new Map<WelcomeSourceKey, WelcomeAnswer | "off">([
+                  ["direct", "off"],
+                  ["added", answer({ text: "{added_by} brought {name}" })],
+                ]),
+              }),
+            }),
+          ],
+        ]),
+      };
+      await service.onMembership(join(STRANGER));
+      await service.onMembership(added(STRANGER + 1, ann));
+      await service.onMembership(viaLink(STRANGER + 2, { name: "Friends" }));
+      expect(posts.map((p) => p.text?.text)).toEqual(["Ann <b> brought Eve", "Hi Eve"]);
+    });
+
+    it("welcomes the owner's guests with their own answer", async () => {
+      config = {
+        groups: new Map([
+          [
+            CHAT,
+            rules({
+              stranger: answer({
+                text: "Hi {name}",
+                sources: new Map<WelcomeSourceKey, WelcomeAnswer | "off">([
+                  ["link", answer({ text: "Joined via {link_name}" })],
+                  ["owner-invited", answer({ text: "A guest of the owner: {name}" })],
+                ]),
+              }),
+            }),
+          ],
+        ]),
+      };
+      await service.onMembership(added(STRANGER, { id: OWNER, first_name: "Boss" }));
+      await service.onMembership(
+        viaLink(STRANGER + 1, { link: "https://t.me/+abc…", creator: { id: OWNER } }),
+      );
+      await service.onMembership(
+        viaLink(STRANGER + 2, { name: "*Friends*", creator: { id: 42, username: "mod" } }),
+      );
+      expect(posts.map((p) => p.text?.text)).toEqual([
+        "A guest of the owner: Eve",
+        "A guest of the owner: Eve",
+        "Joined via *Friends*",
+      ]);
+    });
+
+    it("fills the new placeholders as plain text, even in markdown", async () => {
+      config = {
+        groups: new Map([
+          [
+            CHAT,
+            rules({
+              stranger: answer({ text: "**Hi** {added_by}{link_name}", format: "markdown" }),
+            }),
+          ],
+        ]),
+      };
+      await service.onMembership(
+        added(STRANGER, { id: 9, first_name: "**x** [y](https://e.com)" }),
+      );
+      await service.onMembership(viaLink(STRANGER + 1, { name: "_n_" }));
+      expect(posts.map((p) => p.text)).toEqual([
+        {
+          text: "Hi **x** [y](https://e.com)",
+          entities: [{ type: "bold", offset: 0, length: 2 }],
+        },
+        { text: "Hi _n_", entities: [{ type: "bold", offset: 0, length: 2 }] },
+      ]);
+    });
+
+    it("gives helpers the source and the owner-invited flag", async () => {
+      config = {
+        groups: new Map([
+          [CHAT, rules({ stranger: answer({ route: "triage", triage: { instructions: "x" } }) })],
+        ]),
+      };
+      await service.onMembership(
+        viaLink(
+          STRANGER,
+          { name: "Friends", creator: { id: OWNER, username: "boss" }, approval: true },
+          { viaJoinRequest: true, from: { id: 5, username: "mod" } },
+        ),
+      );
+      expect(helpers[0]?.source).toEqual({
+        kind: "request",
+        by: { id: 5, username: "mod" },
+        link: { name: "Friends", creator: { id: OWNER, username: "boss" }, approval: true },
+        ownerInvited: true,
+      });
+    });
+  });
+
   it("welcomes one join once, and only joins", async () => {
     config = { groups: new Map([[CHAT, rules({ stranger: answer({ text: "Hi" }) })]]) };
     await service.onMembership(join(STRANGER));
@@ -353,6 +463,7 @@ describe("WelcomeService", () => {
           level: "stranger",
           rejoin: true,
           joiner: { id: STRANGER, firstName: "Eve", lastName: "Smith", username: "eve" },
+          source: { kind: "direct", ownerInvited: false },
           instructions: "Be nice.",
           model: "sonnet",
           photos: ["a.png"],

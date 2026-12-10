@@ -23,6 +23,7 @@ import {
   type TextFormat,
   type TgEntity,
 } from "../shared/format.js";
+import { describeJoinSource } from "../shared/join-source.js";
 import { botPaths } from "../shared/paths.js";
 import type {
   ButtonsOption,
@@ -54,6 +55,7 @@ import type { InstallDeps } from "../shared/transcription-env.js";
 import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
 import { applyGrant, handleAccessRequest } from "./access-requests.js";
 import { AdminService } from "./admin.js";
+import type { MemberEvent } from "./admin-store.js";
 import {
   ALERT_CHECK_INTERVAL_MS,
   ALERT_ERROR_THRESHOLD,
@@ -117,8 +119,26 @@ import { SidecarTelemetry } from "./telemetry.js";
 import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
-import { type WelcomePost, WelcomeService } from "./welcome.js";
+import { joinSourceOf, type WelcomePost, WelcomeService } from "./welcome.js";
 import { WidgetService } from "./widgets.js";
+
+/** How many of a group's latest joins `info` shows. */
+const RECENT_JOINS = 5;
+
+/** `info`'s lines for a group's latest joins: who, when, and how they came in. */
+export function recentJoins(events: readonly MemberEvent[]): string[] {
+  return events.flatMap((event) => {
+    if (event.source === undefined) {
+      return [];
+    }
+    const who =
+      event.user.username !== undefined
+        ? `@${event.user.username}`
+        : (event.user.name ?? `user ${event.user.id}`);
+    const when = new Date(event.at).toISOString().slice(0, 16).replace("T", " ");
+    return [`${who} (id ${event.user.id}), ${when} UTC: ${describeJoinSource(event.source)}`];
+  });
+}
 
 /** What someone without access is told when they press a button. */
 export const BUTTON_NOT_ALLOWED = "Only people allowed to use this bot can press these buttons.";
@@ -2267,6 +2287,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         const welcoming = welcome.describe(chatId);
         const moves = tagMovesIn(chatId);
         const boosted = boosts.describe(chatId);
+        const joins = recentJoins(store.admin.memberEvents(chatId, RECENT_JOINS, true));
         return {
           kind: "group",
           group: {
@@ -2274,6 +2295,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             ...(welcoming !== undefined && { welcome: welcoming }),
             ...(moves !== undefined && { tagMoves: moves }),
             ...(boosted !== undefined && { boosts: boosted }),
+            ...(joins.length > 0 && { recentJoins: joins }),
           },
         };
       } catch (error) {
@@ -2384,6 +2406,27 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         }
       },
       async (update) => {
+        const source = joinSourceOf(update, bot.ownerId);
+        if (source !== undefined && update.kind === "member") {
+          const joiner = update.new.user;
+          events.info(
+            "member.join",
+            `someone joined a group ${source.kind === "direct" ? "on their own" : `(${source.kind})`}`,
+            {
+              chat_id: update.chat.id,
+              user_id: joiner.id,
+              username: joiner.username,
+              user_name: events.personName(senderName(joiner)),
+              join_source: source.kind,
+              owner_invited: source.ownerInvited,
+              by_id: source.by?.id,
+              by_username: source.by?.username,
+              link_name: events.personName(source.link?.name),
+              link_creator_id: source.link?.creator?.id,
+              link_creator_username: source.link?.creator?.username,
+            },
+          );
+        }
         try {
           await admin.onMembership(update);
         } catch (error) {

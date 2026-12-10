@@ -13,6 +13,7 @@ import type {
 import { BOOST_SOURCES, type BoostSource } from "../shared/boosts.js";
 import type { BotEnvironment, Secret } from "../shared/config.js";
 import { splitFormatted, type TgEntity } from "../shared/format.js";
+import type { JoinLink, JoinPerson } from "../shared/join-source.js";
 import type { BotSettings, GroupInfo } from "../shared/protocol.js";
 import { type CustomEmojiInfo, customEmojiIdOf, type TgReactionType } from "../shared/reactions.js";
 import { type ActivitySnapshot, ApiActivity } from "./health.js";
@@ -107,6 +108,12 @@ export type MembershipUpdate =
       from: TgChatMember["user"];
       old: TgChatMember;
       new: TgChatMember;
+      /** The invite link they joined through, if any (ChatMemberUpdated.invite_link). */
+      link?: JoinLink;
+      /** They joined after their join request was approved. */
+      viaJoinRequest?: boolean;
+      /** They joined through a chat folder invite link. */
+      viaFolderLink?: boolean;
       date: number;
     }
   | {
@@ -115,8 +122,45 @@ export type MembershipUpdate =
       from: TgChatMember["user"];
       bio?: string;
       inviteLink?: string;
+      /** The invite link's details, when the request came through one. */
+      link?: JoinLink;
       date: number;
     };
+
+/** A display name from Telegram's first and last name. */
+function displayName(user: { first_name?: string; last_name?: string }): string | undefined {
+  const name = [user.first_name, user.last_name]
+    .filter((part) => typeof part === "string" && part !== "")
+    .join(" ");
+  return name === "" ? undefined : name;
+}
+
+/**
+ * Reads a ChatInviteLink at the boundary. Links other administrators made come
+ * shortened (the end replaced by "…"), but their creator is still given.
+ */
+export function parseInviteLink(raw: unknown): JoinLink | undefined {
+  if (typeof raw !== "object" || raw === null) {
+    return undefined;
+  }
+  const r = raw as Record<string, unknown>;
+  const creatorRaw = r.creator as Record<string, unknown> | undefined;
+  let creator: JoinPerson | undefined;
+  if (typeof creatorRaw === "object" && creatorRaw !== null && typeof creatorRaw.id === "number") {
+    const name = displayName(creatorRaw as { first_name?: string; last_name?: string });
+    creator = {
+      id: creatorRaw.id,
+      ...(typeof creatorRaw.username === "string" && { username: creatorRaw.username }),
+      ...(name !== undefined && { name }),
+    };
+  }
+  return {
+    ...(typeof r.invite_link === "string" && { link: r.invite_link }),
+    ...(typeof r.name === "string" && r.name !== "" && { name: r.name }),
+    ...(creator !== undefined && { creator }),
+    ...(typeof r.creates_join_request === "boolean" && { approval: r.creates_join_request }),
+  };
+}
 
 /** A press of a callback button (Bot API `CallbackQuery`, the parts the sidecar reads). */
 export interface CallbackPress {
@@ -969,14 +1013,21 @@ export class Telegram implements TelegramPort {
           from: TgChatMember["user"];
           old_chat_member: TgChatMember;
           new_chat_member: TgChatMember;
+          invite_link?: unknown;
+          via_join_request?: boolean;
+          via_chat_folder_invite_link?: boolean;
           date: number;
         };
+        const link = parseInviteLink(u.invite_link);
         return onMembership({
           kind,
           chat: { id: u.chat.id, type: u.chat.type, ...(u.chat.title && { title: u.chat.title }) },
           from: u.from,
           old: u.old_chat_member,
           new: u.new_chat_member,
+          ...(link !== undefined && { link }),
+          ...(u.via_join_request === true && { viaJoinRequest: true }),
+          ...(u.via_chat_folder_invite_link === true && { viaFolderLink: true }),
           date: u.date,
         });
       };
@@ -990,12 +1041,14 @@ export class Telegram implements TelegramPort {
           invite_link?: { invite_link: string };
           date: number;
         };
+        const link = parseInviteLink(r.invite_link);
         return onMembership({
           kind: "join-request",
           chat: { id: r.chat.id, type: r.chat.type, ...(r.chat.title && { title: r.chat.title }) },
           from: r.from,
           ...(r.bio !== undefined && { bio: r.bio }),
           ...(r.invite_link !== undefined && { inviteLink: r.invite_link.invite_link }),
+          ...(link !== undefined && { link }),
           date: r.date,
         });
       });
