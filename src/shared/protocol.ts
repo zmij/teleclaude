@@ -39,6 +39,7 @@ import {
 } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "./telemetry/query.js";
+import type { WatchSessionEvent } from "./watch.js";
 import type { WelcomeOutcome, WelcomeRequestEvent } from "./welcome.js";
 import {
   parseWidgetAction,
@@ -345,6 +346,11 @@ export type SessionEvent =
    * everything about the applicant is data.
    */
   | GuardRequestEvent
+  /**
+   * Something happened in a watched source (`watch:`, a GitHub repository):
+   * for the main session or a helper, as the watch's route says. Data.
+   */
+  | WatchSessionEvent
   /** Someone joined, left or changed status in a chat the session watches. Data. */
   | {
       type: "member-change";
@@ -1233,6 +1239,8 @@ export interface StatusResult {
   delegation?: Delegation;
   /** The watched hashtags in force, one line each, and whether a session changed them. */
   tags?: { watches: string[]; changed: boolean };
+  /** The bot's watches (`watch:`), one line each, with how each is doing. */
+  watches?: string[];
   /** Voice transcription: not-configured, not-installed, installing, ready, or failed: why. */
   transcription?: string;
   /** The sidecar's build: plugin version, and the release's source commit. */

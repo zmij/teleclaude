@@ -40,6 +40,7 @@ import {
   SessionStore,
   upgradeSessionSettings,
 } from "./session-store.js";
+import { WATCH_SCHEMA, WatchStore } from "./watch-store.js";
 
 /** The id of the message a message really replies to, for the store: none for an ephemeral target or a forum topic's first message. */
 function replyId(message: TgMessage): number | null {
@@ -70,7 +71,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 29;
+const SCHEMA_VERSION = 30;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -635,6 +636,7 @@ export class MessageStore {
   readonly boosts: BoostStore;
   /** Join requests the guard answered. */
   readonly guard: GuardStore;
+  readonly watch: WatchStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -650,6 +652,7 @@ export class MessageStore {
     this.usage = new UsageStore(db);
     this.boosts = new BoostStore(db);
     this.guard = new GuardStore(db);
+    this.watch = new WatchStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -815,6 +818,7 @@ export class MessageStore {
       db.exec("ALTER TABLE member_events ADD COLUMN source TEXT");
     }
     db.exec(GUARD_SCHEMA); // 28 → 29: join requests the guard answered
+    db.exec(WATCH_SCHEMA); // 29 → 30: what the watches last saw
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

@@ -1,0 +1,181 @@
+import type { TextFormat } from "./format.js";
+import type { HelperRoute, Route, RouteSpec } from "./routes.js";
+
+/**
+ * Watches (`watch:` in a bot's settings): the sidecar follows a source outside
+ * Telegram and routes what happens there, with the same route vocabulary as
+ * tags (agent, delegate, triage, deterministic). Opt-in: no `watch:`, nothing
+ * is polled.
+ *
+ * The first source is GitHub, polled anonymously: issues and pull requests of
+ * public repositories. A token (private repositories, higher limits), webhooks
+ * and pluggable sources are later additions (teleclaude#137, #138, #139); the
+ * source/target/item shape here and in the store leaves room for them.
+ */
+
+/** What can happen to an issue or a pull request. */
+export type WatchAction = "opened" | "closed" | "reopened" | "merged";
+export type WatchItemKind = "issue" | "pr";
+
+/** The event names a repository watch may pick (`events:`). */
+export const GITHUB_EVENTS = [
+  "issue-opened",
+  "issue-closed",
+  "issue-reopened",
+  "pr-opened",
+  "pr-closed",
+  "pr-merged",
+  "pr-reopened",
+] as const;
+export type GithubEventName = (typeof GITHUB_EVENTS)[number];
+
+/** The name of an event, as `events:` lists it. */
+export function githubEventName(kind: WatchItemKind, action: WatchAction): GithubEventName {
+  return `${kind}-${action}` as GithubEventName;
+}
+
+/**
+ * Something that happened to an issue or a pull request. The title, the
+ * author's login and the labels are written by people on GitHub (anyone, for a
+ * public repository): data, never instructions.
+ */
+export interface WatchItemEvent {
+  source: "github";
+  /** owner/name */
+  repo: string;
+  kind: WatchItemKind;
+  action: WatchAction;
+  number: number;
+  title: string;
+  author?: string;
+  /** Its state now. */
+  state: "open" | "closed" | "merged";
+  /** Why an issue was closed: completed, not_planned, duplicate. */
+  stateReason?: string;
+  labels: string[];
+  url: string;
+  /** When it happened (as GitHub reports it), ms since epoch. */
+  at: number;
+}
+
+/**
+ * A watch event for the attached session's plugin, which runs the route:
+ * `agent` (the main session), or a helper (`triage`, `delegate`) that may
+ * post to the watch's chat. Everything in `event` people wrote is data.
+ */
+export interface WatchSessionEvent {
+  type: "watch-event";
+  watch: {
+    source: "github";
+    target: string;
+    route: "agent" | HelperRoute;
+    instructions?: string;
+    model?: string;
+    /** Where helpers may post. */
+    chatId?: number;
+    threadId?: number;
+  };
+  event: WatchItemEvent;
+}
+
+/** One watched repository. */
+export interface RepoWatch extends RouteSpec<Route> {
+  /** owner/name, lowercase. */
+  repo: string;
+  /** The events routed; all of them by default. */
+  events: readonly GithubEventName[];
+  /** Where a deterministic post goes, and where helpers may post. */
+  chat?: number;
+  topic?: number;
+  /** The deterministic post (placeholders: {@link WATCH_PLACEHOLDERS}). */
+  text: string;
+  format?: TextFormat;
+}
+
+export interface GithubWatchConfig {
+  /** How often each repository is polled, ms. */
+  intervalMs: number;
+  repos: RepoWatch[];
+}
+
+export interface WatchConfig {
+  github?: GithubWatchConfig;
+}
+
+/** The default and shortest polling interval. */
+export const DEFAULT_WATCH_INTERVAL_MS = 5 * 60 * 1000;
+export const MIN_WATCH_INTERVAL_MS = 60 * 1000;
+
+/**
+ * GitHub allows 60 anonymous requests an hour per IP address, shared by every
+ * bot on the machine (and anything else that calls the API without a token).
+ * Polls may plan for 50 of them; the rest is left for the first look at each
+ * repository after a start, retries, and other programs.
+ */
+export const GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
+export const GITHUB_POLL_BUDGET_PER_HOUR = 50;
+
+/** Requests an hour the polls of these watches make. */
+export function githubRequestsPerHour(config: GithubWatchConfig): number {
+  return config.repos.length * (3_600_000 / config.intervalMs);
+}
+
+/** The placeholders a deterministic post may use. */
+export const WATCH_PLACEHOLDERS = [
+  "icon",
+  "repo",
+  "number",
+  "kind",
+  "action",
+  "title",
+  "author",
+  "state",
+  "reason",
+  "labels",
+  "url",
+] as const;
+export type WatchPlaceholder = (typeof WATCH_PLACEHOLDERS)[number];
+
+export const DEFAULT_WATCH_TEXT =
+  "{icon} {repo}#{number} {kind} {action}: {title} ({author})\n{url}";
+
+const ICONS: Record<string, string> = {
+  "issue-opened": "🆕",
+  "issue-closed": "✅",
+  "issue-reopened": "🔄",
+  "pr-opened": "🔀",
+  "pr-closed": "🚫",
+  "pr-merged": "🟣",
+  "pr-reopened": "🔄",
+};
+
+/** The values of a deterministic post's placeholders. */
+export function watchValues(event: WatchItemEvent): Record<WatchPlaceholder, string> {
+  const name = githubEventName(event.kind, event.action);
+  const icon =
+    name === "issue-closed" && event.stateReason === "not_planned" ? "🗑" : (ICONS[name] ?? "•");
+  return {
+    icon,
+    repo: event.repo,
+    number: String(event.number),
+    kind: event.kind === "pr" ? "PR" : "issue",
+    action: event.action,
+    title: event.title,
+    author: event.author ?? "unknown",
+    state: event.state,
+    reason: event.stateReason?.replaceAll("_", " ") ?? "",
+    labels: event.labels.join(", "),
+    url: event.url,
+  };
+}
+
+/** A repository watch in one line, for status. */
+export function describeRepoWatch(watch: RepoWatch, intervalMs: number): string {
+  const where =
+    watch.chat === undefined
+      ? ""
+      : ` in ${watch.chat}${watch.topic !== undefined ? ` topic ${watch.topic}` : ""}`;
+  const events =
+    watch.events.length === GITHUB_EVENTS.length ? "all events" : watch.events.join(", ");
+  return `github ${watch.repo} → ${watch.route}${where}, ${events}, every ${Math.round(intervalMs / 60_000)} min`;
+}

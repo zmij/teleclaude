@@ -52,6 +52,19 @@ import {
   type TagWatch,
 } from "./tags.js";
 import {
+  DEFAULT_WATCH_INTERVAL_MS,
+  DEFAULT_WATCH_TEXT,
+  GITHUB_EVENTS,
+  GITHUB_POLL_BUDGET_PER_HOUR,
+  type GithubEventName,
+  type GithubWatchConfig,
+  githubRequestsPerHour,
+  MIN_WATCH_INTERVAL_MS,
+  type RepoWatch,
+  WATCH_PLACEHOLDERS,
+  type WatchConfig,
+} from "./watch.js";
+import {
   DEFAULT_WELCOME_MAX_PER_MINUTE,
   MAX_WELCOME_RETENTION_MS,
   unknownPlaceholders,
@@ -315,6 +328,11 @@ export interface BotConfig {
    * or where the bot is an administrator with the "invite users" right.
    */
   guard?: GuardConfig;
+  /**
+   * Watches (`watch:`): sources outside Telegram the sidecar follows, routed
+   * like tags. Opt-in; the first source polls public GitHub repositories.
+   */
+  watch?: WatchConfig;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -958,6 +976,7 @@ export function parseConfig(
           "welcome",
           "boosts",
           "guard",
+          "watch",
         ],
         where,
       );
@@ -970,6 +989,10 @@ export function parseConfig(
         bot.guard === undefined || bot.guard === null
           ? undefined
           : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
+      const watch =
+        bot.watch === undefined || bot.watch === null
+          ? undefined
+          : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
       const boosts =
         bot.boosts === undefined || bot.boosts === null
           ? undefined
@@ -1089,6 +1112,7 @@ export function parseConfig(
         ...(welcome !== undefined && { welcome }),
         ...(boosts !== undefined && { boosts }),
         ...(guard !== undefined && { guard }),
+        ...(watch !== undefined && { watch }),
         ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
       });
     }
@@ -1096,6 +1120,7 @@ export function parseConfig(
   if (bots.size === 0) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
   }
+  checkGithubBudget(bots, source);
 
   const defaultBot = root["default-bot"];
   if (defaultBot !== undefined) {
@@ -2220,6 +2245,161 @@ function parseGuardAnswer(
     decision,
     ...(sources !== undefined && sources.size > 0 && { sources }),
   };
+}
+
+const WATCH_KEYS = ["github"];
+const GITHUB_WATCH_KEYS = ["interval", "repos"];
+const REPO_WATCH_KEYS = ["events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
+const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/**
+ * `watch:`: sources the sidecar follows. `github:` polls public repositories
+ * anonymously: `interval` (default 5m, at least 1m) and `repos:` keyed by
+ * owner/name, each with a route (default agent), the `events` it routes, and
+ * for a deterministic post its `chat`, `topic`, `text` and `format`.
+ */
+function parseWatch(value: unknown, where: string, baseDir: string | undefined): WatchConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, WATCH_KEYS, where);
+  if (map.github === undefined || map.github === null) {
+    return {};
+  }
+  return { github: parseGithubWatch(map.github, `${where}.github`, baseDir) };
+}
+
+function parseGithubWatch(
+  value: unknown,
+  where: string,
+  baseDir: string | undefined,
+): GithubWatchConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, GITHUB_WATCH_KEYS, where);
+  const intervalMs =
+    map.interval === undefined
+      ? DEFAULT_WATCH_INTERVAL_MS
+      : parseShortDuration(map.interval, `${where}.interval`);
+  if (intervalMs < MIN_WATCH_INTERVAL_MS) {
+    throw new ConfigError(`${where}.interval must be at least 1m`);
+  }
+  const repos: RepoWatch[] = [];
+  const entries = map.repos === undefined ? {} : expectMap(map.repos, `${where}.repos`);
+  for (const [name, entry] of Object.entries(entries)) {
+    const at = `${where}.repos.${name}`;
+    if (!REPO_NAME.test(name)) {
+      throw new ConfigError(`${at}: repositories are keyed by owner/name`);
+    }
+    const repo = name.toLowerCase();
+    if (repos.some((watch) => watch.repo === repo)) {
+      throw new ConfigError(`${at}: ${repo} is listed twice`);
+    }
+    repos.push(parseRepoWatch(repo, entry === null ? {} : expectMap(entry, at), at, baseDir));
+  }
+  if (repos.length === 0) {
+    throw new ConfigError(`${where}.repos must list at least one owner/name`);
+  }
+  return { intervalMs, repos };
+}
+
+function parseRepoWatch(
+  repo: string,
+  map: Record<string, unknown>,
+  where: string,
+  baseDir: string | undefined,
+): RepoWatch {
+  rejectUnknownKeys(map, REPO_WATCH_KEYS, where);
+  const spec = asConfigError(() =>
+    parseRouteSpec<Route>(map, where, {
+      allowed: ["agent", "delegate", "triage", "deterministic"],
+      default: "agent",
+      readInstructions: (v, at) => readInstructionsFile(v, at, baseDir),
+    }),
+  );
+  let events: GithubEventName[] = [...GITHUB_EVENTS];
+  if (map.events !== undefined) {
+    if (!Array.isArray(map.events) || map.events.length === 0) {
+      throw new ConfigError(`${where}.events must list events: ${GITHUB_EVENTS.join(", ")}`);
+    }
+    events = [];
+    for (const event of map.events) {
+      if (!(GITHUB_EVENTS as readonly unknown[]).includes(event)) {
+        throw new ConfigError(
+          `${where}.events: unknown event ${String(event)}; known: ${GITHUB_EVENTS.join(", ")}`,
+        );
+      }
+      if (!events.includes(event as GithubEventName)) {
+        events.push(event as GithubEventName);
+      }
+    }
+  }
+  const chat = map.chat;
+  if (chat !== undefined && (typeof chat !== "number" || !Number.isSafeInteger(chat))) {
+    throw new ConfigError(`${where}.chat must be a chat id`);
+  }
+  const topic = map.topic;
+  if (
+    topic !== undefined &&
+    (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0)
+  ) {
+    throw new ConfigError(`${where}.topic must be a forum topic's thread id`);
+  }
+  if (topic !== undefined && chat === undefined) {
+    throw new ConfigError(`${where}.topic needs chat`);
+  }
+  if (spec.route === "deterministic" && chat === undefined) {
+    throw new ConfigError(`${where}: a deterministic watch posts to a chat; set chat`);
+  }
+  if (spec.route !== "deterministic" && (map.text !== undefined || map.format !== undefined)) {
+    throw new ConfigError(`${where}: text and format apply only to route deterministic`);
+  }
+  const text = map.text ?? DEFAULT_WATCH_TEXT;
+  if (typeof text !== "string" || text.trim() === "") {
+    throw new ConfigError(`${where}.text must be a non-empty text`);
+  }
+  const unknown = unknownPlaceholders(text, WATCH_PLACEHOLDERS);
+  if (unknown.length > 0) {
+    const known = WATCH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+    throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
+  }
+  const format = map.format;
+  if (format !== undefined && format !== "plain" && format !== "markdown" && format !== "html") {
+    throw new ConfigError(`${where}.format must be plain, markdown or html`);
+  }
+  return {
+    ...spec,
+    repo,
+    events,
+    ...(typeof chat === "number" && { chat }),
+    ...(typeof topic === "number" && { topic }),
+    text: text.trim(),
+    ...(format !== undefined && { format }),
+  };
+}
+
+/**
+ * Anonymous GitHub requests are limited per IP address, so every bot's polls
+ * count together: the config is refused when they would use more than the
+ * budget (GITHUB_POLL_BUDGET_PER_HOUR of GitHub's 60 an hour).
+ */
+function checkGithubBudget(bots: ReadonlyMap<string, BotConfig>, source: string): void {
+  let total = 0;
+  const users: string[] = [];
+  for (const bot of bots.values()) {
+    const github = bot.watch?.github;
+    if (github === undefined) {
+      continue;
+    }
+    total += githubRequestsPerHour(github);
+    users.push(
+      `${bot.name}: ${github.repos.length} repo(s) every ${github.intervalMs / 60_000} min`,
+    );
+  }
+  if (total > GITHUB_POLL_BUDGET_PER_HOUR) {
+    throw new ConfigError(
+      `${source}: watch.github would make ${Math.ceil(total)} requests an hour (${users.join("; ")}); ` +
+        "GitHub allows 60 an hour without a token, shared by every bot on this machine, so polls " +
+        `may use at most ${GITHUB_POLL_BUDGET_PER_HOUR}: poll fewer repositories or less often`,
+    );
+  }
 }
 
 /** `status-message`: true / false, or a map with `pin` and `disconnected-after` (on when given). */
