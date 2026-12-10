@@ -90,6 +90,7 @@ import {
   NO_SESSION_REPLY,
   SidecarServer,
 } from "./server.js";
+import { StatusBoard } from "./status-message.js";
 import { KEEP_FOREVER, type MessageStore } from "./store.js";
 import { hashtagsOf, matchTags, type TagMatch, tagDelivery, tagRetention } from "./tags.js";
 import {
@@ -309,6 +310,8 @@ export interface SidecarDeps {
   forwardBurst?: Partial<ForwardBurst>;
   /** How often owner alerts re-check their conditions (tests shorten it). */
   alertCheckIntervalMs?: number;
+  /** How long status-message updates are coalesced (ms); tests shorten it. */
+  statusDebounceMs?: number;
   /** How long a backlog must be quiet before it is summarised (tests shorten it). */
   staleSettleMs?: number;
   /** How long admin actions wait for the owner's confirmation (tests use a short one). */
@@ -1199,6 +1202,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       botId: identity.id,
     });
     await answerIn(message, reply);
+    if (decision.command === "status" && message.from?.id === bot.ownerId) {
+      await statusBoard?.refresh();
+    }
   };
 
   /**
@@ -2250,6 +2256,87 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     alertTimer.unref();
   }
 
+  // The owner's status message (#80), edited in place on lifecycle changes.
+  const statusConfig = bot.statusMessage;
+  const statusBoard =
+    statusConfig?.enabled === true && !bot.setupMode
+      ? new StatusBoard({
+          send: async (text) => {
+            const [messageId] = await telegram.send(bot.ownerId, text, { silent: true });
+            if (messageId === undefined) {
+              throw new Error("Telegram returned no message id");
+            }
+            telemetry.sent("sidecar", 1);
+            return messageId;
+          },
+          edit: async (messageId, text) => {
+            await telegram.callApi("editMessageText", {
+              chat_id: bot.ownerId,
+              message_id: messageId,
+              text,
+            });
+          },
+          ...(statusConfig.pin && {
+            pin: async (messageId: number) => {
+              await telegram.callApi("pinChatMessage", {
+                chat_id: bot.ownerId,
+                message_id: messageId,
+                disable_notification: true,
+              });
+            },
+          }),
+          snapshot: async () => {
+            const label = server.attachedLabel;
+            const latest = label === undefined ? undefined : store.sessions.latest();
+            const delegation = server.attachedDelegation;
+            const voice = await transcription.state();
+            return {
+              username: identity.username,
+              build: buildLabel(build),
+              startedAt,
+              polling: telegram.polling,
+              ...(label !== undefined && {
+                session: {
+                  label,
+                  since:
+                    latest !== undefined && latest.ended === undefined
+                      ? latest.attachedAt
+                      : undefined,
+                },
+              }),
+              ...(delegation !== undefined &&
+                delegation.mode !== "off" && {
+                  delegation: `${delegation.mode}${
+                    delegation.model === undefined ? "" : ` (${delegation.model})`
+                  }`,
+                }),
+              transcription: voice,
+            };
+          },
+          store: {
+            current: () => store.statusMessage(bot.ownerId),
+            sent: (messageId, text) => store.recordStatusMessage(bot.ownerId, messageId, text),
+            edited: (row, text) => store.updateStatusText(row, text),
+            retired: (row) => store.retireStatusMessage(row),
+          },
+          sendLine: async (text) => {
+            const messageIds = await telegram.send(bot.ownerId, text, { silent: true });
+            recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
+          },
+          now,
+          disconnectedAfterMs: statusConfig.disconnectedAfterMs,
+          ...(deps.statusDebounceMs !== undefined && { debounceMs: deps.statusDebounceMs }),
+          log: (level, event, body, attributes) => events[level](event, body, attributes),
+        })
+      : undefined;
+  /** The session attached when the previous sidecar stopped, if any: it may still come back. */
+  const droppedAtStart = ((): string | undefined => {
+    const latest = store.sessions.latest();
+    return latest !== undefined && (latest.ended === undefined || latest.ended === "dropped")
+      ? `${latest.label} disconnected (the sidecar restarted).`
+      : undefined;
+  })();
+
   // An attachment still open from a sidecar that died ended with it: it dropped,
   // so its session may resume once it comes back.
   store.sessions.dropOpen();
@@ -2351,6 +2438,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     ownerChatId: bot.ownerId,
     quietNotices: bot.quietNotices,
+    ...(statusBoard !== undefined && { statusBoard }),
     tagWatches: bot.tags,
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
     polling: {
@@ -2524,6 +2612,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   await menus;
   polls.restore();
   startPolling();
+  statusBoard?.start(`Sidecar started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
   // Groups heard from before but never recorded: asked about one at a time, in the background.
   membership.backfill(store.groupsWithoutMembership()).catch((error: unknown) => {
     log(`learning group memberships failed: ${(error as Error).message}`);
@@ -2555,6 +2644,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       admin.stopAll();
       permissions.stopAll();
       widgets.stop();
+      await statusBoard?.close();
       await menus;
       await telegram.stopPolling();
       await server.close();

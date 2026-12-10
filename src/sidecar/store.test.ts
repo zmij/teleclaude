@@ -43,6 +43,25 @@ describe("MessageStore", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it("keeps the status message past retention and finds the latest one", () => {
+    expect(store.statusMessage(1)).toBeUndefined();
+    store.recordStatusMessage(1, 50, "status v1", 1000);
+    store.recordSent({ chatId: 1, messageIds: [51], text: "something else", by: "sidecar" }, 1000);
+    const first = store.statusMessage(1);
+    expect(first).toEqual({ row: expect.any(Number), messageId: 50, text: "status v1" });
+    store.updateStatusText(first?.row ?? 0, "status v2", 2000);
+    expect(store.statusMessage(1)?.text).toBe("status v2");
+    // Retention drops the other sidecar message, never the status message.
+    store.pruneBefore(10_000, { now: 10_000 });
+    expect(store.statusMessage(1)?.messageId).toBe(50);
+    // Retired (Telegram can't edit it any more): a new one takes over.
+    store.retireStatusMessage(first?.row ?? 0);
+    expect(store.statusMessage(1)).toBeUndefined();
+    store.recordStatusMessage(1, 60, "status v3", 3000);
+    expect(store.statusMessage(1)?.messageId).toBe(60);
+    expect(store.statusMessage(2)).toBeUndefined();
+  });
+
   const rows = () => {
     const db = new DatabaseSync(file, { readOnly: true });
     try {

@@ -230,6 +230,14 @@ export interface SidecarServerOptions {
   tagWatches?: readonly TagWatch[];
   /** Lifecycle notices go without a sound (the bot's `quiet-notices`; default true). */
   quietNotices?: boolean;
+  /**
+   * The owner's status message (#80): lifecycle notices it handles update it
+   * instead of being sent as messages of their own.
+   */
+  statusBoard?: {
+    handles: (kind: NoticeKind) => boolean;
+    event: (kind: NoticeKind, text: string) => Promise<void>;
+  };
   /** Whether sessions may send to a chat. */
   canSendTo: (chatId: number) => boolean;
   polling?: PollingControl;
@@ -1473,6 +1481,15 @@ export class SidecarServer {
 
   /** Sends one of the sidecar's own notices, as loudly as NOTICE_POLICY and `quiet-notices` say. */
   async #notice(kind: NoticeKind, chatId: number, text: string, threadId?: number): Promise<void> {
+    const board = this.#options.statusBoard;
+    if (board !== undefined && chatId === this.#options.ownerChatId && board.handles(kind)) {
+      try {
+        await board.event(kind, text);
+      } catch (error) {
+        this.#log(`updating the status message failed: ${(error as Error).message}`);
+      }
+      return;
+    }
     const silent = noticeSilent(kind, this.#options.quietNotices ?? true);
     try {
       await this.#options.messenger.send(

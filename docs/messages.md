@@ -35,7 +35,40 @@ pinning](#formatting-link-previews-and-pinning)), and Claude can edit or delete 
 
 ## The bot's own notices
 
-The sidecar tells you, in your private chat, when a session attaches ("Attached to …", or
+### The status message
+
+Each bot keeps **one status message** in your private chat and edits it whenever something changes,
+instead of sending a message per event. It shows:
+
+- the sidecar's build and when it started;
+- whether it polls Telegram;
+- the connected session and since when, with its delegation mode;
+- voice transcription;
+- the last few lifecycle events, with times: attached, reconnected after a restart, detached,
+  disconnected, restarting (with the reason, such as "updating to 0.1.65").
+
+Edits never notify, so a release no longer leaves a trail of messages per bot. The message is sent
+once, silently, and kept past the bot's retention, so a restarted sidecar finds it and carries on
+editing it. If Telegram won't edit it any more (you deleted it, or it is too old), a new one is
+sent silently. `/status` refreshes it.
+
+A session that disconnects (its connection dropped, not a deliberate detach) and doesn't come back
+within 10 minutes gets one silent line of its own, so a dead session is still noticed. The same
+goes for a session that was connected when the sidecar restarted and doesn't reconnect.
+
+```yaml
+telegram:
+  my_bot:
+    status-message: # true (the default) or false; a map turns it on and tunes it
+      pin: true # pin it (silently) when the bot can; default false
+      disconnected-after: 30m # the "no session" line: s, m, h, or off; default 10m
+```
+
+`status-message: false` sends a message per event again, as described next.
+
+### Per-event notices
+
+With the status message off, the sidecar tells you, in your private chat, when a session attaches ("Attached to …", or
 "(reconnected)" after a restart), detaches, disconnects, and when the sidecar restarts on request;
 it also notes an offline backlog in the chat it came from (see below). These go **silently** by
 default: they are housekeeping you caused or can do nothing about, and a restart alone used to buzz

@@ -72,7 +72,8 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no sidecar runs):
 - **"No sidecar is running" or messages stop arriving.** The session is not attached. After a
   sidecar restart or a plugin reload (a plugin update, or editing the plugin during development) a
   session that was attached attaches again by itself ("reconnected to … after a sidecar restart" or
-  "… after a plugin reload", and the bot says "Attached to … (reconnected)."), with its project
+  "… after a plugin reload", and the bot's [status message](messages.md#the-status-message) notes
+  "Attached to … (reconnected)."), with its project
   commands and delegation, unless another session attached in the meantime. The same goes for a
   restart of the session itself (Claude Code restarted, or a remote-control service): each bot's
   store records which session was attached last and how that ended, and a session whose
@@ -83,7 +84,7 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no sidecar runs):
   always take a bot over). A sidecar with no sessions exits after 15 minutes and starts again on
   the next connect.
 - **After updating teleclaude, or when the sidecar misbehaves:** `/teleclaude restart [bot]`. It
-  asks the running sidecar to stop (the bot tells you "Restarting (requested by …)."), or stops it
+  asks the running sidecar to stop (the status message notes "Restarting (requested by …)."), or stops it
   by signal if it does not answer, starts a fresh one with the current build and attaches this
   session again, with its project commands and delegation. It works after a plugin reload too.
 - **`/teleclaude resume` says the session isn't attached.** Polling is back, but messages go
@@ -134,8 +135,8 @@ other project's bot it happened to start.
 
 A sidecar runs the build it was started with, whichever session started it. When a session on a
 newer build connects to a sidecar on an older one, it replaces it: it asks the sidecar to restart
-(as `/teleclaude restart` does), and starts its own build. The bot says so silently
-("Restarting: updating to 0.1.59 (…) (requested by …)."), sessions connected to it see a
+(as `/teleclaude restart` does), and starts its own build. The bot notes it in its status
+message ("Restarting: updating to 0.1.59 (…) (requested by …)."), sessions connected to it see a
 toast, and the sidecar's log and OpenTelemetry log (`sidecar.shutdown`, with the reason) record
 it. The session that was attached attaches again by itself.
 

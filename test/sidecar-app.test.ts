@@ -619,6 +619,103 @@ describe("sidecar with Telegram, store and sessions", () => {
     });
   });
 
+  describe("the owner's status message", () => {
+    const status = { enabled: true, pin: false, disconnectedAfterMs: 0 };
+    const ownerSent = () =>
+      telegram.sent.flatMap((s, i) =>
+        s.chatId === OWNER ? [{ text: s.text, silent: telegram.silent[i] }] : [],
+      );
+    const edits = () => telegram.apiCalls.filter((call) => call.method === "editMessageText");
+
+    async function restartWith(statusMessage: NonNullable<BotConfig["statusMessage"]>) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, statusMessage },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        statusDebounceMs: 20,
+        onIdle: () => {},
+        onShutdown: () => {},
+        log: () => {},
+      });
+    }
+
+    it("sends one silent status message, and lifecycle notices edit it instead of sending", async () => {
+      await restartWith(status);
+      await vi.waitFor(() => expect(ownerSent()).toHaveLength(1));
+      expect(ownerSent()[0]).toEqual({
+        text: expect.stringContaining("📟 @test_bot status"),
+        silent: true,
+      });
+      await attachedSession("a");
+      await request({ type: "detach", sessionId: "a" });
+      await attachedSession("b");
+      await vi.waitFor(() =>
+        expect(edits().at(-1)?.params.text).toEqual(expect.stringContaining("Attached to b.")),
+      );
+      // No "Attached to …" or "… detached." message of its own.
+      expect(ownerSent()).toHaveLength(1);
+      const last = String(edits().at(-1)?.params.text);
+      expect(last).toContain("Session: b");
+      expect(last).toContain("a detached.");
+    });
+
+    it("finds its message again after a restart and edits it", async () => {
+      await restartWith(status);
+      await vi.waitFor(() => expect(ownerSent()).toHaveLength(1));
+      const before = edits().length;
+      await restartWith(status);
+      await vi.waitFor(() => expect(edits().length).toBeGreaterThan(before));
+      expect(ownerSent()).toHaveLength(1);
+      expect(edits().at(-1)?.params.message_id).toBe(7000);
+      expect(store.statusMessage(OWNER)?.messageId).toBe(7000);
+    });
+
+    it("sends a new one silently when the old one can't be edited any more", async () => {
+      await restartWith(status);
+      await vi.waitFor(() => expect(ownerSent()).toHaveLength(1));
+      telegram.apiErrors.set("editMessageText", "Bad Request: message to edit not found");
+      await attachedSession("a");
+      await vi.waitFor(() => expect(ownerSent()).toHaveLength(2));
+      expect(ownerSent()[1]?.silent).toBe(true);
+      expect(store.statusMessage(OWNER)?.messageId).toBe(7001);
+    });
+
+    it("writes a restart into the message before the sidecar exits", async () => {
+      await restartWith(status);
+      await vi.waitFor(() => expect(ownerSent()).toHaveLength(1));
+      await attachedSession("c");
+      await request({ type: "shutdown", sessionId: "c", reason: "updating to 0.1.99" });
+      expect(edits().at(-1)?.params.text).toEqual(
+        expect.stringContaining("Restarting: updating to 0.1.99 (requested by c)."),
+      );
+      expect(ownerSent()).toHaveLength(1);
+    });
+
+    it("keeps alerts as separate audible messages", async () => {
+      await restartWith(status);
+      await vi.waitFor(() => expect(ownerSent()).toHaveLength(1));
+      telegram.fail({ kind: "conflict" });
+      await vi.waitFor(() =>
+        expect(ownerSent()).toContainEqual({
+          text: expect.stringContaining("stopped receiving Telegram messages"),
+          silent: false,
+        }),
+      );
+    });
+
+    it("sends a message per notice again with status-message off", async () => {
+      await restartWith({ ...status, enabled: false });
+      await attachedSession("a");
+      await vi.waitFor(() =>
+        expect(ownerSent()).toEqual([{ text: "Attached to a.", silent: true }]),
+      );
+      expect(edits()).toHaveLength(0);
+    });
+  });
+
   describe("transcription", () => {
     let runs: { program: string; args: readonly string[]; input: string; existed: boolean }[];
     let answer: (input: string) => CommandResult;
