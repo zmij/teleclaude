@@ -327,8 +327,9 @@ describe("WelcomeService", () => {
             CHAT,
             rules({
               stranger: answer({
-                route: "agent",
-                instructions: "Be nice.",
+                route: "delegate",
+                delegate: { instructions: "Be nice.", model: "sonnet" },
+                triage: { instructions: "Be brief." },
                 text: "Welcome, {first_name}!",
                 photos: ["/p/a.png"],
               }),
@@ -348,11 +349,12 @@ describe("WelcomeService", () => {
           welcomeId: 1,
           chatId: CHAT,
           title: "Teleclaude Git",
-          route: "agent",
+          route: "delegate",
           level: "stranger",
           rejoin: true,
           joiner: { id: STRANGER, firstName: "Eve", lastName: "Smith", username: "eve" },
           instructions: "Be nice.",
+          model: "sonnet",
           photos: ["a.png"],
           deadline: 1_060_000,
         },
@@ -367,20 +369,20 @@ describe("WelcomeService", () => {
 
     it("posts the helper's welcome once, with an offered picture only", async () => {
       await service.onMembership(join(STRANGER));
-      await expect(service.postFromHelper(1, "Hey", "agent", "evil.png")).rejects.toThrow(
+      await expect(service.postFromHelper(1, "Hey", "delegate", "evil.png")).rejects.toThrow(
         /not one of this welcome's pictures/,
       );
-      const outcome = await service.postFromHelper(1, "Hey there", "agent", "a.png");
+      const outcome = await service.postFromHelper(1, "Hey there", "delegate", "a.png");
       expect(outcome.summary).toMatch(/welcomed 3/);
       expect(posts).toEqual([
         {
           chatId: CHAT,
           text: { text: "Hey there", entities: [] },
           photos: ["/p/a.png"],
-          by: "agent",
+          by: "delegate",
         },
       ]);
-      await expect(service.postFromHelper(1, "Again", "agent")).rejects.toThrow(/no welcome 1/);
+      await expect(service.postFromHelper(1, "Again", "delegate")).rejects.toThrow(/no welcome 1/);
       vi.advanceTimersByTime(120_000);
       expect(posts).toHaveLength(1);
     });
@@ -403,7 +405,10 @@ describe("WelcomeService", () => {
       attached = false;
       config = {
         groups: new Map([
-          [CHAT, rules({ stranger: answer({ route: "triage", instructions: "Be nice." }) })],
+          [
+            CHAT,
+            rules({ stranger: answer({ route: "triage", triage: { instructions: "Be nice." } }) }),
+          ],
         ]),
       };
       await service.onMembership(join(STRANGER));

@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { Formatted } from "../shared/format.js";
+import type { HelperRoute } from "../shared/routes.js";
 import {
   renderWelcome,
   type WelcomeAnswer,
@@ -50,7 +51,7 @@ export interface WelcomePost {
   text?: Formatted;
   /** Absolute paths: one picture, or an album. */
   photos: string[];
-  /** Who wrote it, for the store and logs: `sidecar`, `triage` or `agent`. */
+  /** Who wrote it, for the store and logs: `sidecar`, `triage` or `delegate`. */
   by: string;
 }
 
@@ -76,7 +77,7 @@ export interface WelcomeDeps {
   /** Deletes a message; throws when Telegram refuses. */
   deleteMessage: (chatId: number, messageId: number) => Promise<void>;
   /**
-   * Hands a join to the attached session's helpers (triage or agent); false
+   * Hands a join to the attached session's helpers (triage or delegate); false
    * when no session is attached. Never shown to the main session.
    */
   toHelpers: (event: WelcomeRequestEvent) => boolean;
@@ -225,6 +226,7 @@ export class WelcomeService {
       await this.#postFromSettings(answer, values, where, user.id);
       return;
     }
+    const definition = answer[answer.route];
     const welcomeId = this.#nextId++;
     const event: WelcomeRequestEvent = {
       type: "welcome-request",
@@ -235,8 +237,8 @@ export class WelcomeService {
       level,
       rejoin,
       joiner,
-      instructions: answer.instructions ?? "",
-      ...(answer.model !== undefined && { model: answer.model }),
+      instructions: definition?.instructions ?? "",
+      ...(definition?.model !== undefined && { model: definition.model }),
       ...(answer.photos.length > 0 && { photos: answer.photos.map((p) => path.basename(p)) }),
       deadline: now + this.#helperTimeoutMs,
     };
@@ -265,7 +267,7 @@ export class WelcomeService {
   async postFromHelper(
     welcomeId: number,
     text: string,
-    by: "triage" | "agent",
+    by: HelperRoute,
     photo?: string,
   ): Promise<WelcomeOutcome> {
     const pending = this.#pending.get(welcomeId);

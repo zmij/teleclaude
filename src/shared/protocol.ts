@@ -426,7 +426,7 @@ export type Request =
       sessionId: string;
       welcomeId: number;
       text: string;
-      by: "triage" | "agent";
+      by: "triage" | "delegate";
       photo?: string;
     }
   /**
@@ -2101,8 +2101,8 @@ export function parseRequest(value: unknown): Request {
       if (typeof text !== "string" || text.trim() === "" || text.length > LIMITS.text) {
         throw new ProtocolError("text must be a non-empty welcome text");
       }
-      if (by !== "triage" && by !== "agent") {
-        throw new ProtocolError("by must be triage or agent");
+      if (by !== "triage" && by !== "delegate") {
+        throw new ProtocolError("by must be triage or delegate");
       }
       if (
         photo !== undefined &&

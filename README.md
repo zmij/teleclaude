@@ -171,7 +171,11 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       stranger: { text: "Hi {first_name}, welcome to {group}!" } # per standing (owner, allowed, stranger): off, or a welcome; bots are never welcomed
       groups: # optional: per group, by chat id; each key falls back to the ones above
         -1001234567890:
-          allowed: { route: agent, instructions-file: ~/bot/welcome.md, text: "Welcome back!" } # deterministic (default), triage or agent; text is the fallback
+          allowed: {
+              route: delegate,
+              delegate: { instructions-file: ~/bot/welcome.md },
+              text: "Welcome back!",
+            } # deterministic (default), triage or delegate, each with its own definition; text is the fallback
           topic: 12 # optional: forum topic; default General
           visibility: public # optional: public (default) or ephemeral (only the newcomer sees it)
           retention: 1h # optional: delete public welcomes after this (at most 48h); default keep

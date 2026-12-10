@@ -5,6 +5,7 @@ import path from "node:path";
 import { inspect } from "node:util";
 import { parse } from "yaml";
 import { isReactionEmoji } from "./reactions.js";
+import { parseRouteSpec, ROUTE_SPEC_KEYS, RouteError, type RouteSpec } from "./routes.js";
 import {
   normalizeTag,
   TAG_FROM,
@@ -1478,10 +1479,8 @@ const WELCOME_ANSWER_KEYS = [
   "photo",
   "photos",
   "mode",
-  "instructions",
-  "instructions-file",
-  "model",
   "visibility",
+  ...ROUTE_SPEC_KEYS,
 ];
 
 /**
@@ -1627,36 +1626,35 @@ function parseWelcomePhotos(
   });
 }
 
-function parseWelcomeInstructions(
+/** A welcome level's route: deterministic, triage or delegate, never the main session. */
+function parseWelcomeRoute(
   map: Record<string, unknown>,
   where: string,
   baseDir: string | undefined,
-): string | undefined {
-  if (map["instructions-file"] !== undefined && map.instructions !== undefined) {
-    throw new ConfigError(`${where}: set instructions or instructions-file, not both`);
-  }
-  if (map["instructions-file"] !== undefined) {
-    const file = resolvePath(map["instructions-file"], `${where}.instructions-file`, baseDir);
-    let text: string;
-    try {
-      text = readFileSync(file, "utf8");
-    } catch (error) {
-      throw new ConfigError(
-        `${where}.instructions-file: cannot read ${file}: ${(error as Error).message}`,
-      );
+): RouteSpec<WelcomeRoute> {
+  try {
+    return parseRouteSpec(map, where, {
+      allowed: WELCOME_ROUTES,
+      default: "deterministic",
+      refused: { agent: "welcomes never reach the main session; use delegate for a helper agent" },
+      readInstructions: (value, at) => readInstructionsFile(value, at, baseDir),
+    });
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new ConfigError(error.message);
     }
-    if (text.trim() === "") {
-      throw new ConfigError(`${where}.instructions-file: ${file} is empty`);
-    }
-    return text.trim();
+    throw error;
   }
-  if (map.instructions === undefined) {
-    return undefined;
+}
+
+/** Reads an `instructions-file` (resolved like every other config path). */
+function readInstructionsFile(value: unknown, where: string, baseDir: string | undefined): string {
+  const file = resolvePath(value, where, baseDir);
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    throw new ConfigError(`${where}: cannot read ${file}: ${(error as Error).message}`);
   }
-  if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
-    throw new ConfigError(`${where}.instructions must be a non-empty text`);
-  }
-  return map.instructions.trim();
 }
 
 function parseWelcomeAnswer(
@@ -1666,12 +1664,7 @@ function parseWelcomeAnswer(
 ): WelcomeAnswer {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
-  const route = map.route ?? "deterministic";
-  if (typeof route !== "string" || !(WELCOME_ROUTES as readonly string[]).includes(route)) {
-    throw new ConfigError(
-      `${where}.route must be one of ${WELCOME_ROUTES.join(", ")} (or set the level to off)`,
-    );
-  }
+  const spec = parseWelcomeRoute(map, where, baseDir);
   let text: string | undefined;
   if (map.text !== undefined) {
     if (typeof map.text !== "string" || map.text.trim() === "") {
@@ -1696,33 +1689,16 @@ function parseWelcomeAnswer(
   if (mode === "album" && photos.length > 10) {
     throw new ConfigError(`${where}.photos: an album holds at most 10 pictures`);
   }
-  const instructions = parseWelcomeInstructions(map, where, baseDir);
-  let model: string | undefined;
-  if (map.model !== undefined) {
-    if (typeof map.model !== "string" || map.model.trim() === "") {
-      throw new ConfigError(`${where}.model must be a model name`);
-    }
-    model = map.model.trim();
-  }
-  if (route === "deterministic") {
-    if (text === undefined && photos.length === 0) {
-      throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
-    }
-    if (instructions !== undefined || model !== undefined) {
-      throw new ConfigError(`${where}: instructions and model apply only to route triage or agent`);
-    }
-  } else if (instructions === undefined) {
-    throw new ConfigError(`${where}: route ${route} needs instructions or instructions-file`);
+  if (spec.route === "deterministic" && text === undefined && photos.length === 0) {
+    throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
   }
   const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`);
   return {
-    route: route as WelcomeRoute,
+    ...spec,
     ...(text !== undefined && { text }),
     ...(format !== undefined && { format }),
     photos,
     photoMode: mode,
-    ...(instructions !== undefined && { instructions }),
-    ...(model !== undefined && { model }),
     ...(visibility !== undefined && { visibility }),
   };
 }

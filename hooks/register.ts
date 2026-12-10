@@ -179,7 +179,7 @@ type SessionEvent =
       welcomeId: number;
       chatId: number;
       title?: string;
-      route: "triage" | "agent";
+      route: "triage" | "delegate";
       level: "owner" | "allowed" | "stranger";
       rejoin: boolean;
       joiner: { id: number; firstName?: string; lastName?: string; username?: string };
@@ -3619,7 +3619,7 @@ export const register: Register = (on, options) => {
     if (typeof input.welcome_id !== "number" || typeof input.text !== "string") {
       return { deny: "welcome_id and text are required" };
     }
-    const args = ["welcome-post", `--welcome=${input.welcome_id}`, "--by=agent"];
+    const args = ["welcome-post", `--welcome=${input.welcome_id}`, "--by=delegate"];
     if (typeof input.photo === "string" && input.photo !== "") {
       args.push(`--photo=${input.photo}`);
     }

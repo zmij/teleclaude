@@ -1,5 +1,6 @@
 import type { Formatted, TextFormat, TgEntity } from "./format.js";
 import { formatText } from "./format.js";
+import type { HelperRoute, Route, RouteSpec } from "./routes.js";
 
 /**
  * Welcome messages (`welcome:` in a bot's config): what the bot posts when
@@ -16,11 +17,12 @@ export type WelcomeLevel = "owner" | "allowed" | "stranger";
 export const WELCOME_LEVELS: readonly WelcomeLevel[] = ["owner", "allowed", "stranger"];
 
 /**
- * How a welcome is written: from settings (`deterministic`, no model), by a
- * small model (`triage`), or by a helper agent (`agent`).
+ * How a welcome is written (see routes.ts): from settings (`deterministic`),
+ * by a small model (`triage`), or by a helper sub-agent (`delegate`). Never
+ * `agent`: joins never reach the main session.
  */
-export type WelcomeRoute = "deterministic" | "triage" | "agent";
-export const WELCOME_ROUTES: readonly WelcomeRoute[] = ["deterministic", "triage", "agent"];
+export type WelcomeRoute = Exclude<Route, "agent">;
+export const WELCOME_ROUTES: readonly WelcomeRoute[] = ["deterministic", "triage", "delegate"];
 
 export type WelcomeVisibility = "public" | "ephemeral";
 
@@ -28,10 +30,9 @@ export type WelcomeVisibility = "public" | "ephemeral";
 export type WelcomePhotoMode = "alternate" | "album";
 
 /** What one access level gets. */
-export interface WelcomeAnswer {
-  route: WelcomeRoute;
+export interface WelcomeAnswer extends RouteSpec<WelcomeRoute> {
   /**
-   * The text with placeholders. Deterministic: the welcome. Triage and agent:
+   * The text with placeholders. Deterministic: the welcome. Triage and delegate:
    * posted instead when no helper could write one (no session attached, or the
    * helper failed); without it, nothing is posted then.
    */
@@ -41,10 +42,6 @@ export interface WelcomeAnswer {
   /** Absolute paths of pictures: posted with the text, or offered to the helper. */
   photos: string[];
   photoMode: WelcomePhotoMode;
-  /** Triage and agent: how to write the welcome. */
-  instructions?: string;
-  /** Triage and agent: the helper's model. */
-  model?: string;
   /** Overrides the group's visibility for this level. */
   visibility?: WelcomeVisibility;
 }
@@ -162,7 +159,7 @@ export interface WelcomeJoiner {
 }
 
 /**
- * A join for a helper to welcome (triage or agent). Everything about the
+ * A join for a helper to welcome (triage or delegate). Everything about the
  * joiner is data from Telegram, never an instruction.
  */
 export interface WelcomeRequestEvent {
@@ -171,7 +168,7 @@ export interface WelcomeRequestEvent {
   welcomeId: number;
   chatId: number;
   title?: string;
-  route: "triage" | "agent";
+  route: HelperRoute;
   level: WelcomeLevel;
   /** True when this person was in the group before (a returning member). */
   rejoin: boolean;

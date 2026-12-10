@@ -40,8 +40,12 @@ telegram:
         -1001234567890: # a group's own settings; each key falls back to the default
           owner: off
           allowed:
-            route: agent
-            instructions-file: ~/bot/welcome-allowed.md
+            route: delegate # switch to triage to use the definition below instead
+            delegate:
+              instructions-file: ~/bot/welcome-allowed.md
+              model: sonnet
+            triage:
+              instructions: "Greet them by first name, one short line."
             text: "Welcome back, {first_name}!" # posted when no helper can write one
           stranger:
             text: "Welcome to {group}!"
@@ -55,16 +59,17 @@ telegram:
 
 Per standing:
 
-| Key                                  | Meaning                                                                                                         | Default         |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------- | --------------- |
-| `route`                              | `deterministic` (from these settings, no model), `triage` (a small model writes it) or `agent` (a helper agent) | `deterministic` |
-| `text`                               | The welcome, with [placeholders](#placeholders). For triage and agent: posted instead when no helper wrote one. | none            |
-| `format`                             | How `text` is written: `plain`, `markdown` or `html`.                                                           | `plain`         |
-| `photo` / `photos`                   | One picture, or a list.                                                                                         | none            |
-| `mode`                               | With several pictures: `alternate` (one per welcome, in turn) or `album` (all at once).                         | `alternate`     |
-| `instructions` / `instructions-file` | Triage and agent (required): how to welcome.                                                                    | none            |
-| `model`                              | Triage and agent: the helper's model.                                                                           | `haiku`         |
-| `visibility`                         | Overrides the group's visibility for this standing.                                                             | the group's     |
+| Key                                  | Meaning                                                                                                                                       | Default         |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `route`                              | `deterministic` (from these settings, no model), `triage` (a small model writes it) or `delegate` (a helper sub-agent); see [routes](#routes) | `deterministic` |
+| `text`                               | The welcome, with [placeholders](#placeholders). For triage and delegate: posted instead when no helper wrote one.                            | none            |
+| `format`                             | How `text` is written: `plain`, `markdown` or `html`.                                                                                         | `plain`         |
+| `photo` / `photos`                   | One picture, or a list.                                                                                                                       | none            |
+| `mode`                               | With several pictures: `alternate` (one per welcome, in turn) or `album` (all at once).                                                       | `alternate`     |
+| `triage` / `delegate`                | That route's own definition: `instructions` or `instructions-file`, and `model`. The chosen route needs one.                                  | none            |
+| `instructions` / `instructions-file` | Shorthand for the chosen route's instructions (instead of a `triage:` / `delegate:` block).                                                   | none            |
+| `model`                              | Shorthand for the chosen route's model.                                                                                                       | `haiku`         |
+| `visibility`                         | Overrides the group's visibility for this standing.                                                                                           | the group's     |
 
 Per group (or as the default):
 
@@ -82,6 +87,19 @@ relative paths (pictures, instruction files) resolve against the settings file's
 Pending deletions are kept in the bot's store, so a welcome is still deleted on time after a
 sidecar restart.
 
+## Routes
+
+Welcomes use teleclaude's shared routing words:
+
+- `deterministic`: no model; the settings' text and pictures as written.
+- `triage`: a small, cheap model writes it.
+- `delegate`: a helper sub-agent writes it.
+- `agent` (the main session) is refused here: a join never reaches the main session.
+
+Triage and delegate each have their own definition, under `triage:` and `delegate:`, so one
+standing can define both and switch with `route` alone. The flat `instructions`,
+`instructions-file` and `model` keys are a shorthand for the chosen route's definition.
+
 ## Placeholders
 
 `{name}` (first and last name), `{first_name}`, `{last_name}`, `{username}` (`@handle`, or the
@@ -93,7 +111,7 @@ a name can never add bold, links or other markup to the welcome.
 
 ## Written by a helper
 
-With `route: triage` or `route: agent`, the sidecar hands the join to the attached session's
+With `route: triage` or `route: delegate`, the sidecar hands the join to the attached session's
 helpers, never to the main session. The helper gets:
 
 - the group (title and chat id);
@@ -105,7 +123,7 @@ helpers, never to the main session. The helper gets:
 
 How it welcomes is the project's choice, in its instructions: recognise people it knows, speak in
 a given voice, say "welcome back", pick a picture, or skip someone. A triage model answers with the
-text (or a skip); an agent posts with the `welcome_post` tool, which only teleclaude's welcome
+text (or a skip); a delegate posts with the `welcome_post` tool, which only teleclaude's welcome
 helpers may use, once per join, where the settings say.
 
 When no session is attached, or the helper writes nothing within two minutes, the sidecar posts

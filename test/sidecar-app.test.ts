@@ -5859,7 +5859,12 @@ describe("sidecar with Telegram, store and sessions", () => {
           new Map([
             [
               "stranger",
-              { route: "triage", instructions: "Greet them.", photos: [], photoMode: "alternate" },
+              {
+                route: "triage",
+                triage: { instructions: "Greet them." },
+                photos: [],
+                photoMode: "alternate",
+              },
             ],
           ]),
         ),
@@ -5893,7 +5898,7 @@ describe("sidecar with Telegram, store and sessions", () => {
       ).rejects.toThrow(/no welcome/);
       // Only the attached session may post one.
       await expect(
-        request({ type: "welcome-post", sessionId: "b", welcomeId: 99, text: "x", by: "agent" }),
+        request({ type: "welcome-post", sessionId: "b", welcomeId: 99, text: "x", by: "delegate" }),
       ).rejects.toThrow(/attached/);
     });
   });

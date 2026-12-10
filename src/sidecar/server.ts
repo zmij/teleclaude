@@ -233,7 +233,7 @@ export interface SidecarServerOptions {
   welcomePost?: (post: {
     welcomeId: number;
     text: string;
-    by: "triage" | "agent";
+    by: "triage" | "delegate";
     photo?: string;
   }) => Promise<WelcomeOutcome>;
   /** Metrics and spans for requests and session events (tests may leave it out). */

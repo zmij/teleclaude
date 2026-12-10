@@ -650,8 +650,8 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       if (welcomeId === undefined) {
         throw new Error("--welcome is required: the welcome request's id");
       }
-      if (values.by !== "triage" && values.by !== "agent") {
-        throw new Error("--by must be triage or agent");
+      if (values.by !== "triage" && values.by !== "delegate") {
+        throw new Error("--by must be triage or delegate");
       }
       return {
         type: "welcome-post",

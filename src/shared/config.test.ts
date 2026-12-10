@@ -341,8 +341,7 @@ ${text}`).bots.get("a");
             text: "Welcome back!",
             photos: [],
             photoMode: "alternate",
-            instructions: "Greet them by name.",
-            model: "sonnet",
+            triage: { instructions: "Greet them by name.", model: "sonnet" },
           },
         ],
       ]),
@@ -359,14 +358,17 @@ ${text}`).bots.get("a");
       /needs text or a photo/,
     );
     expect(() =>
-      bot("    welcome:\n      stranger:\n        route: agent\n        text: Hi"),
+      bot("    welcome:\n      stranger:\n        route: delegate\n        text: Hi"),
     ).toThrow(/needs instructions/);
+    expect(() =>
+      bot("    welcome:\n      stranger:\n        route: agent\n        instructions: x"),
+    ).toThrow(/agent is not allowed here \(welcomes never reach the main session/);
     expect(() => bot("    welcome:\n      stranger:\n        text: Hi {nick}")).toThrow(
       /unknown placeholder \{nick\}/,
     );
     expect(() =>
       bot("    welcome:\n      stranger:\n        text: Hi\n        instructions: x"),
-    ).toThrow(/apply only to route triage or agent/);
+    ).toThrow(/apply only to route delegate or triage/);
     expect(() => bot("    welcome:\n      retention: 3d")).toThrow(/48 hours/);
     expect(() => bot("    welcome:\n      visibility: loud")).toThrow(/public or ephemeral/);
     expect(() => bot("    welcome:\n      bot:\n        text: Hi")).toThrow(/bot/);
@@ -851,8 +853,12 @@ describe("a bot's settings file", () => {
         "        photos: [welcome/a.png, welcome/b.png]",
         "        mode: album",
         "      allowed:",
-        "        route: agent",
-        "        instructions-file: welcome/allowed.md",
+        "        route: delegate",
+        "        delegate:",
+        "          instructions-file: welcome/allowed.md",
+        "          model: sonnet",
+        "        triage:",
+        "          instructions: Say hi.",
         "        photo: welcome/a.png",
         "",
       ].join("\n"),
@@ -863,8 +869,9 @@ describe("a bot's settings file", () => {
       photoMode: "album",
     });
     expect(rules?.levels.get("allowed")).toMatchObject({
-      route: "agent",
-      instructions: "Greet them warmly.",
+      route: "delegate",
+      delegate: { instructions: "Greet them warmly.", model: "sonnet" },
+      triage: { instructions: "Say hi." },
       photos: [path.join(repo, "welcome", "a.png")],
     });
   });
