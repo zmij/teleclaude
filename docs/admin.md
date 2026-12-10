@@ -60,6 +60,11 @@ The bot now hears about its own membership: when it is added to a group, promote
 removed. The session gets a note, `contacts` lists the group even when nobody has written there,
 and you get a private message when someone else adds the bot to a group.
 
+Telegram reports a membership change only once, and keeps it for a day at most. If the bot was added
+to a group while its sidecar was not running, the sidecar asks Telegram for the bot's status there
+the first time anything arrives from that group (and, at start, for groups it has stored messages
+from), then records it. A failed lookup is tried again ten minutes later at the earliest.
+
 Joins and leaves of other members are recorded while the bot is an administrator
 (`manage_group member_events` reads them); with `watch_members` they also reach the session.
 Join requests (for invite links that need approval) reach the session as data, to approve or

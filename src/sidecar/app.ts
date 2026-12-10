@@ -50,6 +50,7 @@ import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { evaluateHealth } from "./health.js";
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
+import { MembershipLearner } from "./membership.js";
 import { noticeSilent } from "./notices.js";
 import { PermissionRelay } from "./permission-relay.js";
 import { PollManager } from "./polls.js";
@@ -336,6 +337,31 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   loopDelay.enable();
   const identity = await telegram.identify();
   events.info("telegram.identity", "connected to Telegram", { bot_id: identity.id });
+  // Groups the bot was added to while the sidecar was not running have no
+  // membership record; the first update from one asks Telegram.
+  const membership = new MembershipLearner({
+    lookup: (chatId) => telegram.describeGroup(chatId, identity.id),
+    membership: (chatId) => store.admin.membership(chatId),
+    setMembership: (m) => store.admin.setMembership(m),
+    report: (outcome) => {
+      if (outcome.kind === "learned") {
+        events.info("membership.learned", "learned the bot's membership of a group", {
+          chat_id: outcome.chatId,
+          status: outcome.status,
+        });
+      } else {
+        events.warn(
+          "membership.lookup_failed",
+          "looking up the bot's membership of a group failed",
+          {
+            chat_id: outcome.chatId,
+            error: outcome.error,
+          },
+        );
+      }
+    },
+    now,
+  });
 
   const commands = () => mergeCommands(bot.commands, server.attachedCommands);
   // Menu updates run one at a time, so the last change wins.
@@ -1448,6 +1474,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (bot.setupMode) {
       return handleSetup(message);
     }
+    membership.observe(message.chat.id);
     if (
       message.forward_origin !== undefined &&
       message.chat.type === "private" &&
@@ -1555,6 +1582,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   /** Stores reaction updates; tells the session about the ones it subscribed to. */
   const onReaction = async (update: ReactionUpdate): Promise<void> => {
+    membership.observe(update.chatId);
     const at = update.date * 1000;
     if (update.kind === "count") {
       const counts = update.counts.map((count) => ({
@@ -2338,6 +2366,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   await menus;
   polls.restore();
   startPolling();
+  // Groups heard from before but never recorded: asked about one at a time, in the background.
+  membership.backfill(store.groupsWithoutMembership()).catch((error: unknown) => {
+    log(`learning group memberships failed: ${(error as Error).message}`);
+  });
   // Never blocks start-up: a missing environment installs in the background.
   transcription.start().catch((error: unknown) => {
     log(`transcription: ${(error as Error).message}`);

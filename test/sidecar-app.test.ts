@@ -143,6 +143,9 @@ class FakeTelegram implements TelegramPort {
   /** The bot's status and rights in GROUP, as describeGroup reports them. */
   groupStatus = "administrator";
   groupRights = ["can_pin_messages"];
+  /** describeGroup fails (a lookup of the bot's membership that Telegram refuses). */
+  groupLookupFails = false;
+  describeGroupCalls = 0;
   #onMembership: ((update: MembershipUpdate) => Promise<void>) | undefined;
   #onWidgetQuery: ((query: TgWidgetQuery) => Promise<void>) | undefined;
   #nextWidgetMessage = 7000;
@@ -330,7 +333,8 @@ class FakeTelegram implements TelegramPort {
   }
 
   async describeGroup(chatId: number) {
-    if (chatId !== GROUP) {
+    this.describeGroupCalls++;
+    if (chatId !== GROUP || this.groupLookupFails) {
       throw new Error("Bad Request: chat not found");
     }
     return {
@@ -1440,6 +1444,7 @@ describe("sidecar with Telegram, store and sessions", () => {
   });
 
   it("serves history only to the attached session and for chats it may send to", async () => {
+    telegram.groupLookupFails = true; // membership unknown: only addressing opens the group
     await attachedSession("a");
     await telegram.receive(inGroup(OWNER, "chatter", false));
     await expect(
@@ -2316,6 +2321,7 @@ describe("sidecar with Telegram, store and sessions", () => {
   });
 
   it("does not let the session send to a group nobody allowed addressed", async () => {
+    telegram.groupLookupFails = true; // membership unknown: only addressing opens the group
     await attachedSession("a");
     await telegram.receive(inGroup(STRANGER, "@test_bot do my homework"));
     await telegram.receive(inGroup(OWNER, "just chatting", false));
@@ -2323,6 +2329,19 @@ describe("sidecar with Telegram, store and sessions", () => {
     await expect(
       request({ type: "send", sessionId: "a", text: "hi", chatId: GROUP }),
     ).rejects.toMatchObject({ code: "chat-not-allowed" });
+  });
+
+  it("learns the bot's membership of a group from its first message there, once", async () => {
+    await attachedSession("a");
+    // Added while the sidecar was not running: no my_chat_member, no record.
+    await telegram.receive(inGroup(STRANGER, "just chatting", false));
+    await vi.waitFor(() =>
+      expect(
+        request({ type: "send", sessionId: "a", text: "hi", chatId: GROUP }),
+      ).resolves.toBeDefined(),
+    );
+    await telegram.receive(inGroup(STRANGER, "more chatter", false));
+    expect(telegram.describeGroupCalls).toBe(1);
   });
 
   describe("buttons", () => {

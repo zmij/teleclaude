@@ -1234,6 +1234,22 @@ describe("MessageStore", () => {
     expect(store.isGroupMember(OWNER)).toBe(false);
   });
 
+  it("lists groups heard from that have no membership record", () => {
+    expect(store.groupsWithoutMembership()).toEqual([]);
+    store.record(message(GROUP, "chatter"), { action: "ignore", reason: "from-bot" });
+    store.record(message(-100999, "more"), { action: "ignore", reason: "not-addressed" });
+    store.record(message(OWNER, "dm"), { action: "forward", text: "dm" });
+    expect(store.groupsWithoutMembership().sort()).toEqual([GROUP, -100999].sort());
+    store.admin.setMembership({
+      chatId: GROUP,
+      chatType: "group",
+      status: "left",
+      rights: [],
+      updatedAt: 1,
+    });
+    expect(store.groupsWithoutMembership()).toEqual([-100999]);
+  });
+
   it("starts with no grants: only the owner has access", () => {
     expect(store.grants()).toEqual([]);
     expect(store.access(OWNER)).toEqual({
