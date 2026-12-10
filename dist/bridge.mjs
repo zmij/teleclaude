@@ -7513,6 +7513,119 @@ function isReactionEmoji(emoji) {
   return REACTION_EMOJI.includes(emoji);
 }
 
+// src/shared/routes.ts
+var ROUTES = ["agent", "delegate", "triage", "deterministic"];
+var HELPER_ROUTES = ["delegate", "triage"];
+var ROUTE_SPEC_KEYS = [
+  "route",
+  "delegate",
+  "triage",
+  "instructions",
+  "instructions-file",
+  "model"
+];
+var RouteError = class extends Error {
+  name = "RouteError";
+};
+function parseRouteSpec(map, where, options) {
+  const route = map.route ?? options.default;
+  if (typeof route !== "string" || !ROUTES.includes(route)) {
+    throw new RouteError(`${where}.route must be one of ${options.allowed.join(", ")}`);
+  }
+  if (!options.allowed.includes(route)) {
+    const reason = options.refused?.[route];
+    throw new RouteError(
+      `${where}.route: ${route} is not allowed here${reason ? ` (${reason})` : ""}; use ${options.allowed.join(", ")}`
+    );
+  }
+  const spec = { route };
+  for (const helper of HELPER_ROUTES) {
+    if (map[helper] === void 0) {
+      continue;
+    }
+    if (!options.allowed.includes(helper)) {
+      throw new RouteError(`${where}.${helper}: route ${helper} is not allowed here`);
+    }
+    spec[helper] = parseDefinition(map[helper], `${where}.${helper}`, options);
+  }
+  const flat = parseFlatDefinition(map, where, options);
+  if (flat !== void 0) {
+    if (!isHelperRoute(spec.route)) {
+      throw new RouteError(
+        `${where}: instructions and model apply only to route ${HELPER_ROUTES.filter((r) => options.allowed.includes(r)).join(" or ")}`
+      );
+    }
+    if (spec[spec.route] !== void 0) {
+      throw new RouteError(
+        `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat instructions and model`
+      );
+    }
+    spec[spec.route] = flat;
+  }
+  if (isHelperRoute(spec.route) && spec[spec.route] === void 0) {
+    throw new RouteError(
+      `${where}: route ${spec.route} needs instructions (under ${spec.route}:, or instructions / instructions-file)`
+    );
+  }
+  return spec;
+}
+function isHelperRoute(route) {
+  return route === "delegate" || route === "triage";
+}
+function parseDefinition(value, where, options) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new RouteError(
+      `${where} must be a map with instructions or instructions-file, and model`
+    );
+  }
+  const map = value;
+  const unknown = Object.keys(map).filter(
+    (key) => !["instructions", "instructions-file", "model"].includes(key)
+  );
+  if (unknown.length > 0) {
+    throw new RouteError(
+      `${where}: unknown key ${unknown[0]}; known: instructions, instructions-file, model`
+    );
+  }
+  const definition = parseFlatDefinition(map, where, options);
+  if (definition === void 0) {
+    throw new RouteError(`${where} needs instructions or instructions-file`);
+  }
+  return definition;
+}
+function parseFlatDefinition(map, where, options) {
+  if (map["instructions-file"] !== void 0 && map.instructions !== void 0) {
+    throw new RouteError(`${where}: set instructions or instructions-file, not both`);
+  }
+  let instructions;
+  if (map["instructions-file"] !== void 0) {
+    const text = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
+    if (text.trim() === "") {
+      throw new RouteError(`${where}.instructions-file is empty`);
+    }
+    instructions = text.trim();
+  } else if (map.instructions !== void 0) {
+    if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
+      throw new RouteError(`${where}.instructions must be a non-empty text`);
+    }
+    instructions = map.instructions.trim();
+  }
+  let model;
+  if (map.model !== void 0) {
+    if (typeof map.model !== "string" || map.model.trim() === "") {
+      throw new RouteError(`${where}.model must be a model name`);
+    }
+    model = map.model.trim();
+  }
+  if (instructions === void 0) {
+    if (model !== void 0) {
+      throw new RouteError(`${where}.model needs instructions or instructions-file too`);
+    }
+    return void 0;
+  }
+  return { instructions, ...model !== void 0 && { model } };
+}
+
 // src/shared/tags.ts
 var TAG_TARGETS = ["session", "triage", "agent"];
 var TAG_FROM = ["allowed", "all"];
@@ -7520,6 +7633,30 @@ var TAG = /^[\p{L}\p{N}_]{1,64}$/u;
 function normalizeTag(value) {
   const tag = (value.startsWith("#") ? value.slice(1) : value).toLowerCase();
   return TAG.test(tag) ? tag : void 0;
+}
+
+// src/shared/welcome.ts
+var WELCOME_LEVELS = ["owner", "allowed", "stranger"];
+var WELCOME_ROUTES = ["deterministic", "triage", "delegate"];
+var DEFAULT_WELCOME_MAX_PER_MINUTE = 5;
+var MAX_WELCOME_RETENTION_MS = 48 * 60 * 60 * 1e3;
+var WELCOME_PLACEHOLDERS = [
+  "name",
+  "first_name",
+  "last_name",
+  "username",
+  "group"
+];
+var PLACEHOLDER = /\{(\w+)\}/g;
+function unknownPlaceholders(template) {
+  const unknown = /* @__PURE__ */ new Set();
+  for (const match of template.matchAll(PLACEHOLDER)) {
+    const name = match[1];
+    if (!WELCOME_PLACEHOLDERS.includes(name)) {
+      unknown.add(name);
+    }
+  }
+  return [...unknown];
 }
 
 // src/shared/widgets.ts
@@ -8008,11 +8145,13 @@ function parseConfig(text, source = "config", managed, options = {}) {
           "tags",
           "peers",
           "status-message",
-          "strangers"
+          "strangers",
+          "welcome"
         ],
         where
       );
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
+      const welcome = bot.welcome === void 0 || bot.welcome === null ? void 0 : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
@@ -8087,6 +8226,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
         peers,
         statusMessage,
         strangers,
+        ...welcome !== void 0 && { welcome },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -8470,6 +8610,200 @@ function parseStrangerRules(map, fallback, where) {
     ratePerHour: rate
   };
 }
+var WELCOME_RULE_KEYS = ["topic", "visibility", "retention", "max-per-minute"];
+var WELCOME_ANSWER_KEYS = [
+  "route",
+  "text",
+  "format",
+  "photo",
+  "photos",
+  "mode",
+  "visibility",
+  ...ROUTE_SPEC_KEYS
+];
+function parseWelcome(value, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS, "groups"], where);
+  const hasDefault = Object.keys(map).some((key) => key !== "groups");
+  const base = parseWelcomeRules(map, void 0, where, baseDir);
+  const groups = /* @__PURE__ */ new Map();
+  if (map.groups !== void 0 && map.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+      const chatId = Number(key);
+      const at = `${where}.groups.${key}`;
+      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+        throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
+      }
+      const rules = entry === null ? {} : expectMap(entry, at);
+      rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS], at);
+      groups.set(chatId, parseWelcomeRules(rules, hasDefault ? base : void 0, at, baseDir));
+    }
+  }
+  return { ...hasDefault && { default: base }, groups };
+}
+function parseWelcomeRules(map, fallback, where, baseDir) {
+  const levels = new Map(fallback?.levels ?? []);
+  for (const level of WELCOME_LEVELS) {
+    if (!(level in map)) {
+      continue;
+    }
+    const entry = map[level];
+    if (entry === "off" || entry === false || entry === null) {
+      levels.delete(level);
+      continue;
+    }
+    levels.set(level, parseWelcomeAnswer(entry, `${where}.${level}`, baseDir));
+  }
+  let topic = fallback?.topic;
+  if (map.topic !== void 0) {
+    if (typeof map.topic !== "number" || !Number.isSafeInteger(map.topic) || map.topic <= 0) {
+      throw new ConfigError(`${where}.topic must be a forum topic's thread id`);
+    }
+    topic = map.topic;
+  }
+  const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`) ?? fallback?.visibility ?? "public";
+  let retentionMs = fallback?.retentionMs;
+  if (map.retention !== void 0) {
+    retentionMs = parseWelcomeRetention(map.retention, `${where}.retention`);
+  }
+  let maxPerMinute = fallback?.maxPerMinute ?? DEFAULT_WELCOME_MAX_PER_MINUTE;
+  if (map["max-per-minute"] !== void 0) {
+    const max = map["max-per-minute"];
+    if (typeof max !== "number" || !Number.isSafeInteger(max) || max <= 0) {
+      throw new ConfigError(`${where}.max-per-minute must be a positive whole number`);
+    }
+    maxPerMinute = max;
+  }
+  return {
+    levels,
+    ...topic !== void 0 && { topic },
+    visibility,
+    ...retentionMs !== void 0 && { retentionMs },
+    maxPerMinute
+  };
+}
+function parseWelcomeVisibility(value, where) {
+  if (value === void 0) {
+    return void 0;
+  }
+  if (value !== "public" && value !== "ephemeral") {
+    throw new ConfigError(`${where} must be public or ephemeral`);
+  }
+  return value;
+}
+function parseWelcomeRetention(value, where) {
+  if (value === "forever") {
+    return void 0;
+  }
+  let ms;
+  try {
+    ms = parseShortDuration(value, where);
+  } catch {
+    try {
+      ms = parseDuration(value, where);
+    } catch {
+      throw new ConfigError(
+        `${where} must be a duration such as 90s, 10m, 1h or 1d (at most 48h), or forever`
+      );
+    }
+  }
+  if (ms > MAX_WELCOME_RETENTION_MS) {
+    throw new ConfigError(`${where}: Telegram lets bots delete messages for 48 hours at most`);
+  }
+  return ms;
+}
+function parseWelcomePhotos(map, where, baseDir) {
+  if (map.photo !== void 0 && map.photos !== void 0) {
+    throw new ConfigError(`${where}: set photo or photos, not both`);
+  }
+  let list = [];
+  if (map.photo !== void 0) {
+    list = [map.photo];
+  } else if (map.photos !== void 0) {
+    if (!Array.isArray(map.photos) || map.photos.length === 0) {
+      throw new ConfigError(`${where}.photos must be a list of paths`);
+    }
+    list = map.photos;
+  }
+  return list.map((photo, i) => {
+    const at = map.photo !== void 0 ? `${where}.photo` : `${where}.photos[${i}]`;
+    const file = resolvePath(photo, at, baseDir);
+    let ok = false;
+    try {
+      ok = statSync(file).isFile();
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      throw new ConfigError(`${at}: ${file} is not a readable file`);
+    }
+    return file;
+  });
+}
+function parseWelcomeRoute(map, where, baseDir) {
+  try {
+    return parseRouteSpec(map, where, {
+      allowed: WELCOME_ROUTES,
+      default: "deterministic",
+      refused: { agent: "welcomes never reach the main session; use delegate for a helper agent" },
+      readInstructions: (value, at) => readInstructionsFile(value, at, baseDir)
+    });
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+}
+function readInstructionsFile(value, where, baseDir) {
+  const file = resolvePath(value, where, baseDir);
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    throw new ConfigError(`${where}: cannot read ${file}: ${error.message}`);
+  }
+}
+function parseWelcomeAnswer(value, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
+  const spec = parseWelcomeRoute(map, where, baseDir);
+  let text;
+  if (map.text !== void 0) {
+    if (typeof map.text !== "string" || map.text.trim() === "") {
+      throw new ConfigError(`${where}.text must be a non-empty text`);
+    }
+    const unknown = unknownPlaceholders(map.text);
+    if (unknown.length > 0) {
+      const known = WELCOME_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+      throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
+    }
+    text = map.text.trim();
+  }
+  const format = map.format;
+  if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
+    throw new ConfigError(`${where}.format must be plain, markdown or html`);
+  }
+  const photos = parseWelcomePhotos(map, where, baseDir);
+  const mode = map.mode ?? "alternate";
+  if (mode !== "alternate" && mode !== "album") {
+    throw new ConfigError(`${where}.mode must be alternate or album`);
+  }
+  if (mode === "album" && photos.length > 10) {
+    throw new ConfigError(`${where}.photos: an album holds at most 10 pictures`);
+  }
+  if (spec.route === "deterministic" && text === void 0 && photos.length === 0) {
+    throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
+  }
+  const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`);
+  return {
+    ...spec,
+    ...text !== void 0 && { text },
+    ...format !== void 0 && { format },
+    photos,
+    photoMode: mode,
+    ...visibility !== void 0 && { visibility }
+  };
+}
 function parseStatusMessage(value, where) {
   if (value === void 0 || value === null || value === true) {
     return DEFAULT_STATUS_MESSAGE;
@@ -8779,7 +9113,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.bots !== void 0 && { bots: message.bots },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
-        ...message.permission !== void 0 && { permission: message.permission }
+        ...message.permission !== void 0 && { permission: message.permission },
+        ...message.welcome !== void 0 && { welcome: message.welcome }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

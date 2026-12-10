@@ -112,17 +112,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path12) {
-      const ctrl = callVisitor(key, node, visitor, path12);
+    function visit_(key, node, visitor, path13) {
+      const ctrl = callVisitor(key, node, visitor, path13);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path12, ctrl);
-        return visit_(key, ctrl, visitor, path12);
+        replaceNode(key, path13, ctrl);
+        return visit_(key, ctrl, visitor, path13);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path12 = Object.freeze(path12.concat(node));
+          path13 = Object.freeze(path13.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path12);
+            const ci = visit_(i, node.items[i], visitor, path13);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -133,13 +133,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path12 = Object.freeze(path12.concat(node));
-          const ck = visit_("key", node.key, visitor, path12);
+          path13 = Object.freeze(path13.concat(node));
+          const ck = visit_("key", node.key, visitor, path13);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path12);
+          const cv = visit_("value", node.value, visitor, path13);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -160,17 +160,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path12) {
-      const ctrl = await callVisitor(key, node, visitor, path12);
+    async function visitAsync_(key, node, visitor, path13) {
+      const ctrl = await callVisitor(key, node, visitor, path13);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path12, ctrl);
-        return visitAsync_(key, ctrl, visitor, path12);
+        replaceNode(key, path13, ctrl);
+        return visitAsync_(key, ctrl, visitor, path13);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path12 = Object.freeze(path12.concat(node));
+          path13 = Object.freeze(path13.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path12);
+            const ci = await visitAsync_(i, node.items[i], visitor, path13);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -181,13 +181,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path12 = Object.freeze(path12.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path12);
+          path13 = Object.freeze(path13.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path13);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path12);
+          const cv = await visitAsync_("value", node.value, visitor, path13);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -214,23 +214,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node, visitor, path12) {
+    function callVisitor(key, node, visitor, path13) {
       if (typeof visitor === "function")
-        return visitor(key, node, path12);
+        return visitor(key, node, path13);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path12);
+        return visitor.Map?.(key, node, path13);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path12);
+        return visitor.Seq?.(key, node, path13);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path12);
+        return visitor.Pair?.(key, node, path13);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path12);
+        return visitor.Scalar?.(key, node, path13);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path12);
+        return visitor.Alias?.(key, node, path13);
       return void 0;
     }
-    function replaceNode(key, path12, node) {
-      const parent = path12[path12.length - 1];
+    function replaceNode(key, path13, node) {
+      const parent = path13[path13.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -842,10 +842,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path12, value) {
+    function collectionFromPath(schema, path13, value) {
       let v = value;
-      for (let i = path12.length - 1; i >= 0; --i) {
-        const k = path12[i];
+      for (let i = path13.length - 1; i >= 0; --i) {
+        const k = path13[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -864,7 +864,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path12) => path12 == null || typeof path12 === "object" && !!path12[Symbol.iterator]().next().done;
+    var isEmptyPath = (path13) => path13 == null || typeof path13 === "object" && !!path13[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -894,11 +894,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path12, value) {
-        if (isEmptyPath(path12))
+      addIn(path13, value) {
+        if (isEmptyPath(path13))
           this.add(value);
         else {
-          const [key, ...rest] = path12;
+          const [key, ...rest] = path13;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -912,8 +912,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path12) {
-        const [key, ...rest] = path12;
+      deleteIn(path13) {
+        const [key, ...rest] = path13;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -927,8 +927,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path12, keepScalar) {
-        const [key, ...rest] = path12;
+      getIn(path13, keepScalar) {
+        const [key, ...rest] = path13;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -946,8 +946,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path12) {
-        const [key, ...rest] = path12;
+      hasIn(path13) {
+        const [key, ...rest] = path13;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -957,8 +957,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path12, value) {
-        const [key, ...rest] = path12;
+      setIn(path13, value) {
+        const [key, ...rest] = path13;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3473,9 +3473,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path12, value) {
+      addIn(path13, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path12, value);
+          this.contents.addIn(path13, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3550,14 +3550,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path12) {
-        if (Collection.isEmptyPath(path12)) {
+      deleteIn(path13) {
+        if (Collection.isEmptyPath(path13)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path12) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path13) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3572,10 +3572,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path12, keepScalar) {
-        if (Collection.isEmptyPath(path12))
+      getIn(path13, keepScalar) {
+        if (Collection.isEmptyPath(path13))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path12, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path13, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3586,10 +3586,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path12) {
-        if (Collection.isEmptyPath(path12))
+      hasIn(path13) {
+        if (Collection.isEmptyPath(path13))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path12) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path13) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3606,13 +3606,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path12, value) {
-        if (Collection.isEmptyPath(path12)) {
+      setIn(path13, value) {
+        if (Collection.isEmptyPath(path13)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path12), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path13), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path12, value);
+          this.contents.setIn(path13, value);
         }
       }
       /**
@@ -5573,9 +5573,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path12) => {
+    visit.itemAtPath = (cst, path13) => {
       let item = cst;
-      for (const [field2, index] of path12) {
+      for (const [field2, index] of path13) {
         const tok = item?.[field2];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5584,23 +5584,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path12) => {
-      const parent = visit.itemAtPath(cst, path12.slice(0, -1));
-      const field2 = path12[path12.length - 1][0];
+    visit.parentCollection = (cst, path13) => {
+      const parent = visit.itemAtPath(cst, path13.slice(0, -1));
+      const field2 = path13[path13.length - 1][0];
       const coll = parent?.[field2];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path12, item, visitor) {
-      let ctrl = visitor(item, path12);
+    function _visit(path13, item, visitor) {
+      let ctrl = visitor(item, path13);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field2 of ["key", "value"]) {
         const token = item[field2];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path12.concat([[field2, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path13.concat([[field2, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5611,10 +5611,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field2 === "key")
-            ctrl = ctrl(item, path12);
+            ctrl = ctrl(item, path13);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path12) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path13) : ctrl;
     }
     exports.visit = visit;
   }
@@ -13496,14 +13496,14 @@ var require_url_state_machine = __commonJS({
       return url.replace(/\u0009|\u000A|\u000D/g, "");
     }
     function shortenPath(url) {
-      const path12 = url.path;
-      if (path12.length === 0) {
+      const path13 = url.path;
+      if (path13.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path12.length === 1 && isNormalizedWindowsDriveLetter(path12[0])) {
+      if (url.scheme === "file" && path13.length === 1 && isNormalizedWindowsDriveLetter(path13[0])) {
         return;
       }
-      path12.pop();
+      path13.pop();
     }
     function includesCredentials(url) {
       return url.username !== "" || url.password !== "";
@@ -22490,6 +22490,119 @@ function describeReaction(text2, lookup) {
   return `${info2.emoji ?? "?"} (custom${info2.setName !== void 0 ? `, ${info2.setName}` : ""})`;
 }
 
+// src/shared/routes.ts
+var ROUTES = ["agent", "delegate", "triage", "deterministic"];
+var HELPER_ROUTES = ["delegate", "triage"];
+var ROUTE_SPEC_KEYS = [
+  "route",
+  "delegate",
+  "triage",
+  "instructions",
+  "instructions-file",
+  "model"
+];
+var RouteError = class extends Error {
+  name = "RouteError";
+};
+function parseRouteSpec(map, where, options) {
+  const route2 = map.route ?? options.default;
+  if (typeof route2 !== "string" || !ROUTES.includes(route2)) {
+    throw new RouteError(`${where}.route must be one of ${options.allowed.join(", ")}`);
+  }
+  if (!options.allowed.includes(route2)) {
+    const reason = options.refused?.[route2];
+    throw new RouteError(
+      `${where}.route: ${route2} is not allowed here${reason ? ` (${reason})` : ""}; use ${options.allowed.join(", ")}`
+    );
+  }
+  const spec = { route: route2 };
+  for (const helper of HELPER_ROUTES) {
+    if (map[helper] === void 0) {
+      continue;
+    }
+    if (!options.allowed.includes(helper)) {
+      throw new RouteError(`${where}.${helper}: route ${helper} is not allowed here`);
+    }
+    spec[helper] = parseDefinition(map[helper], `${where}.${helper}`, options);
+  }
+  const flat = parseFlatDefinition(map, where, options);
+  if (flat !== void 0) {
+    if (!isHelperRoute(spec.route)) {
+      throw new RouteError(
+        `${where}: instructions and model apply only to route ${HELPER_ROUTES.filter((r) => options.allowed.includes(r)).join(" or ")}`
+      );
+    }
+    if (spec[spec.route] !== void 0) {
+      throw new RouteError(
+        `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat instructions and model`
+      );
+    }
+    spec[spec.route] = flat;
+  }
+  if (isHelperRoute(spec.route) && spec[spec.route] === void 0) {
+    throw new RouteError(
+      `${where}: route ${spec.route} needs instructions (under ${spec.route}:, or instructions / instructions-file)`
+    );
+  }
+  return spec;
+}
+function isHelperRoute(route2) {
+  return route2 === "delegate" || route2 === "triage";
+}
+function parseDefinition(value, where, options) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new RouteError(
+      `${where} must be a map with instructions or instructions-file, and model`
+    );
+  }
+  const map = value;
+  const unknown = Object.keys(map).filter(
+    (key) => !["instructions", "instructions-file", "model"].includes(key)
+  );
+  if (unknown.length > 0) {
+    throw new RouteError(
+      `${where}: unknown key ${unknown[0]}; known: instructions, instructions-file, model`
+    );
+  }
+  const definition = parseFlatDefinition(map, where, options);
+  if (definition === void 0) {
+    throw new RouteError(`${where} needs instructions or instructions-file`);
+  }
+  return definition;
+}
+function parseFlatDefinition(map, where, options) {
+  if (map["instructions-file"] !== void 0 && map.instructions !== void 0) {
+    throw new RouteError(`${where}: set instructions or instructions-file, not both`);
+  }
+  let instructions;
+  if (map["instructions-file"] !== void 0) {
+    const text2 = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
+    if (text2.trim() === "") {
+      throw new RouteError(`${where}.instructions-file is empty`);
+    }
+    instructions = text2.trim();
+  } else if (map.instructions !== void 0) {
+    if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
+      throw new RouteError(`${where}.instructions must be a non-empty text`);
+    }
+    instructions = map.instructions.trim();
+  }
+  let model;
+  if (map.model !== void 0) {
+    if (typeof map.model !== "string" || map.model.trim() === "") {
+      throw new RouteError(`${where}.model must be a model name`);
+    }
+    model = map.model.trim();
+  }
+  if (instructions === void 0) {
+    if (model !== void 0) {
+      throw new RouteError(`${where}.model needs instructions or instructions-file too`);
+    }
+    return void 0;
+  }
+  return { instructions, ...model !== void 0 && { model } };
+}
+
 // src/shared/tags.ts
 var TAG_TARGETS = ["session", "triage", "agent"];
 var TAG_FROM = ["allowed", "all"];
@@ -22548,6 +22661,478 @@ function describeTagWatch(watch) {
     ...(watch.to === "triage" || watch.to === "agent") && watch.instructions === void 0 ? ["no instructions: passes nearly everything on"] : []
   ];
   return parts.join(", ");
+}
+
+// src/shared/format.ts
+var TEXT_FORMATS = ["plain", "markdown", "html"];
+var FormatError = class extends Error {
+  name = "FormatError";
+};
+function formatText(source, format) {
+  switch (format ?? "plain") {
+    case "markdown":
+      return parseMarkdown(source);
+    case "html":
+      return parseHtml(source);
+    default:
+      return { text: source, entities: [] };
+  }
+}
+var SAFE_URL = /^(https?:\/\/|tg:\/\/|mailto:)[^\s]+$/i;
+var MARKERS = [
+  { open: "**", type: "bold" },
+  { open: "~~", type: "strikethrough" },
+  { open: "||", type: "spoiler" },
+  { open: "__", type: "italic" },
+  { open: "*", type: "italic" },
+  { open: "_", type: "italic" }
+];
+var Builder = class {
+  text = "";
+  entities = [];
+  add(type, start, extra = {}) {
+    const length = this.text.length - start;
+    if (length > 0) {
+      this.entities.push({ type, offset: start, length, ...extra });
+    }
+  }
+  result() {
+    const entities = [...this.entities].sort((a, b) => a.offset - b.offset || b.length - a.length);
+    return { text: this.text, entities };
+  }
+};
+function parseMarkdown(source) {
+  const out = new Builder();
+  const lines = source.split("\n");
+  let i = 0;
+  let pending3 = [];
+  const flushText = () => {
+    if (pending3.length > 0) {
+      inline(pending3.join("\n"), out);
+      pending3 = [];
+    }
+  };
+  const newlineBefore = () => {
+    if (out.text !== "" || pending3.length > 0) {
+      out.text += "\n";
+    }
+  };
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = /^```([\w+#.-]*)\s*$/.exec(line);
+    if (fence !== null) {
+      const close = lines.findIndex((l, j) => j > i && /^```\s*$/.test(l));
+      if (close !== -1) {
+        flushText();
+        newlineBefore();
+        const start = out.text.length;
+        out.text += lines.slice(i + 1, close).join("\n");
+        out.add("pre", start, fence[1] ? { language: fence[1] } : {});
+        i = close + 1;
+        continue;
+      }
+    }
+    if (/^> ?/.test(line)) {
+      const quoted = [];
+      while (i < lines.length && /^> ?/.test(lines[i])) {
+        quoted.push(lines[i].replace(/^> ?/, ""));
+        i++;
+      }
+      flushText();
+      newlineBefore();
+      const start = out.text.length;
+      inline(quoted.join("\n"), out);
+      out.add("blockquote", start);
+      continue;
+    }
+    if (pending3.length === 0 && out.text !== "") {
+      out.text += "\n";
+    }
+    pending3.push(line);
+    i++;
+  }
+  flushText();
+  return out.result();
+}
+function inline(source, out) {
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "\\" && i + 1 < source.length) {
+      out.text += source[i + 1];
+      i += 2;
+      continue;
+    }
+    if (char === "`") {
+      const close = source.indexOf("`", i + 1);
+      if (close > i + 1) {
+        const start = out.text.length;
+        out.text += source.slice(i + 1, close);
+        out.add("code", start);
+        i = close + 1;
+        continue;
+      }
+    }
+    if (char === "[") {
+      const link = linkAt(source, i);
+      if (link !== void 0) {
+        const start = out.text.length;
+        inline(link.label, out);
+        out.add("text_link", start, { url: link.url });
+        i = link.end;
+        continue;
+      }
+    }
+    const marker = MARKERS.find((m) => source.startsWith(m.open, i));
+    if (marker !== void 0) {
+      const close = closingMarker(source, i + marker.open.length, marker.open);
+      if (close !== -1) {
+        const start = out.text.length;
+        inline(source.slice(i + marker.open.length, close), out);
+        out.add(marker.type, start);
+        i = close + marker.open.length;
+        continue;
+      }
+    }
+    out.text += char;
+    i++;
+  }
+}
+function closingMarker(source, from, marker) {
+  if (marker === "_" && from >= 2 && /\w/.test(source[from - 2])) {
+    return -1;
+  }
+  if (/\s/.test(source[from] ?? " ")) {
+    return -1;
+  }
+  let at = from;
+  while (true) {
+    let found = source.indexOf(marker, at);
+    if (found === -1) {
+      return -1;
+    }
+    if (marker.length === 2) {
+      while (source[found + marker.length] === marker[0]) {
+        found++;
+      }
+    }
+    if (/\s/.test(source[found - 1] ?? " ")) {
+      at = found + 1;
+      continue;
+    }
+    const escaped = source[found - 1] === "\\";
+    const partOfDouble = marker.length === 1 && (source[found + 1] === marker || found > from && source[found - 1] === marker);
+    if (found > from && !escaped && !partOfDouble) {
+      if (marker === "_" && /\w/.test(source[found + 1] ?? "")) {
+        at = found + 1;
+        continue;
+      }
+      return found;
+    }
+    at = found + 1;
+  }
+}
+function linkAt(source, start) {
+  const middle = source.indexOf("](", start + 1);
+  if (middle === -1 || source.slice(start + 1, middle).includes("\n")) {
+    return void 0;
+  }
+  const close = source.indexOf(")", middle + 2);
+  if (close === -1) {
+    return void 0;
+  }
+  const url = source.slice(middle + 2, close).trim();
+  const label = source.slice(start + 1, middle);
+  if (label === "" || !SAFE_URL.test(url)) {
+    return void 0;
+  }
+  return { label, url, end: close + 1 };
+}
+var SIMPLE_TAGS = {
+  b: "bold",
+  strong: "bold",
+  i: "italic",
+  em: "italic",
+  u: "underline",
+  ins: "underline",
+  s: "strikethrough",
+  strike: "strikethrough",
+  del: "strikethrough",
+  "tg-spoiler": "spoiler",
+  code: "code",
+  pre: "pre",
+  blockquote: "blockquote"
+};
+var NAMED_REFS = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+function parseHtml(source) {
+  const out = new Builder();
+  const stack = [];
+  const dropped = /* @__PURE__ */ new Set();
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "&") {
+      const end2 = source.indexOf(";", i);
+      const ref = end2 === -1 ? void 0 : decodeRef(source.slice(i + 1, end2));
+      if (ref === void 0) {
+        throw new FormatError(`a stray "&" at character ${i + 1}: write &amp;`);
+      }
+      out.text += ref;
+      i = end2 + 1;
+      continue;
+    }
+    if (char !== "<") {
+      out.text += char;
+      i++;
+      continue;
+    }
+    const end = source.indexOf(">", i);
+    if (end === -1) {
+      throw new FormatError(`a stray "<" at character ${i + 1}: write &lt;`);
+    }
+    const tag = source.slice(i + 1, end).trim();
+    i = end + 1;
+    if (tag.startsWith("/")) {
+      const name2 = tag.slice(1).trim().toLowerCase();
+      const open3 = stack.pop();
+      if (open3 === void 0 || open3.name !== name2) {
+        throw new FormatError(`</${name2}> does not close the open tag`);
+      }
+      if (open3.type === "") {
+        continue;
+      }
+      if (!(open3.name === "code" && stack.at(-1)?.name === "pre" && open3.extra.language)) {
+        out.add(open3.type, open3.start, open3.extra);
+      } else {
+        stack.at(-1).extra.language = open3.extra.language;
+      }
+      continue;
+    }
+    const match = /^([a-z][a-z0-9-]*)\s*(.*?)\s*(\/?)$/is.exec(tag);
+    if (match === null) {
+      throw new FormatError(`<${tag}> is not a tag`);
+    }
+    const name = match[1].toLowerCase();
+    if (name === "br") {
+      out.text += "\n";
+      continue;
+    }
+    const attributes = parseAttributes(match[2]);
+    const opened = openTag(name, attributes, out.text.length);
+    if (opened.type === "") {
+      dropped.add(opened.note ?? `<${name}>`);
+      if (match[3] === "/" || VOID_TAGS.has(name)) {
+        continue;
+      }
+    }
+    stack.push(opened);
+  }
+  const unclosed = stack.filter((open3) => open3.type !== "");
+  if (unclosed.length > 0) {
+    throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
+  }
+  const result = out.result();
+  return dropped.size === 0 ? result : { ...result, dropped: [...dropped] };
+}
+var VOID_TAGS = /* @__PURE__ */ new Set(["hr", "img", "input", "meta", "link", "wbr"]);
+function openTag(name, attributes, start) {
+  if (name === "a") {
+    const url = attributes.href ?? "";
+    if (!SAFE_URL.test(url)) {
+      return {
+        name,
+        type: "",
+        start,
+        extra: {},
+        note: "<a> without an https://, http://, tg:// or mailto: link"
+      };
+    }
+    return { name, type: "text_link", start, extra: { url } };
+  }
+  if (name === "span") {
+    if (attributes.class !== "tg-spoiler") {
+      return { name, type: "", start, extra: {}, note: '<span> other than class="tg-spoiler"' };
+    }
+    return { name, type: "spoiler", start, extra: {} };
+  }
+  if (name === "blockquote" && "expandable" in attributes) {
+    return { name, type: "expandable_blockquote", start, extra: {} };
+  }
+  if (name === "code" && attributes.class?.startsWith("language-")) {
+    return { name, type: "code", start, extra: { language: attributes.class.slice(9) } };
+  }
+  const type = SIMPLE_TAGS[name];
+  if (type === void 0) {
+    return { name, type: "", start, extra: {}, note: `<${name}>` };
+  }
+  return { name, type, start, extra: {} };
+}
+function stripHtml(source) {
+  return source.replace(/<br\s*\/?>/gi, "\n").replace(/<\/?[a-z][^<>]*>/gi, "").replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, ref) => decodeRef(ref) ?? whole);
+}
+function parseAttributes(source) {
+  const attributes = {};
+  const pattern = /([a-z-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/gi;
+  for (const match of source.matchAll(pattern)) {
+    const value = match[2] ?? match[3] ?? match[4] ?? "";
+    attributes[match[1].toLowerCase()] = decodeAll(value);
+  }
+  return attributes;
+}
+function decodeRef(ref) {
+  if (ref.startsWith("#x") || ref.startsWith("#X")) {
+    const code = Number.parseInt(ref.slice(2), 16);
+    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
+  }
+  if (ref.startsWith("#")) {
+    const code = Number.parseInt(ref.slice(1), 10);
+    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
+  }
+  return NAMED_REFS[ref];
+}
+function decodeAll(value) {
+  return value.replace(/&([#a-zA-Z0-9]+);/g, (whole, ref) => decodeRef(ref) ?? whole);
+}
+function splitRanges(text2, max) {
+  const ranges = [];
+  let start = 0;
+  while (text2.length - start > max) {
+    const window2 = text2.slice(start, start + max + 1);
+    let cut = window2.lastIndexOf("\n", max);
+    if (cut < max / 2) {
+      cut = window2.lastIndexOf(" ", max);
+    }
+    if (cut < max / 2) {
+      cut = max;
+      const code = text2.charCodeAt(start + cut - 1);
+      if (code >= 55296 && code <= 56319) {
+        cut--;
+      }
+    }
+    ranges.push([start, start + cut]);
+    start += cut;
+    if (text2[start] === "\n" || text2[start] === " ") {
+      start++;
+    }
+  }
+  if (start < text2.length || ranges.length === 0) {
+    ranges.push([start, text2.length]);
+  }
+  return ranges;
+}
+function splitFormatted(formatted, max) {
+  return splitRanges(formatted.text, max).map(([start, end]) => ({
+    text: formatted.text.slice(start, end),
+    entities: formatted.entities.flatMap((entity) => {
+      const from = Math.max(entity.offset, start);
+      const to = Math.min(entity.offset + entity.length, end);
+      return to > from ? [{ ...entity, offset: from - start, length: to - from }] : [];
+    })
+  }));
+}
+function parseLinkPreview(value) {
+  if (value === void 0 || typeof value === "boolean") {
+    return value;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("linkPreview must be true, false or {url?, above?, large?}");
+  }
+  const record = value;
+  const unknown = Object.keys(record).filter((key) => !["url", "above", "large"].includes(key));
+  if (unknown.length > 0) {
+    throw new Error(`linkPreview: unknown field(s) ${unknown.join(", ")}`);
+  }
+  if (record.url !== void 0 && (typeof record.url !== "string" || record.url.length > 2048 || !SAFE_URL.test(record.url))) {
+    throw new Error("linkPreview.url must be an https:// or http:// address");
+  }
+  for (const key of ["above", "large"]) {
+    if (record[key] !== void 0 && typeof record[key] !== "boolean") {
+      throw new Error(`linkPreview.${key} must be true or false`);
+    }
+  }
+  return {
+    ...typeof record.url === "string" && { url: record.url },
+    ...record.above === true && { above: true },
+    ...record.large === true && { large: true }
+  };
+}
+function linkPreviewOptions(preview) {
+  if (preview === void 0 || preview === true) {
+    return void 0;
+  }
+  if (preview === false) {
+    return { is_disabled: true };
+  }
+  return {
+    ...preview.url !== void 0 && { url: preview.url },
+    ...preview.above === true && { show_above_text: true },
+    ...preview.large === true && { prefer_large_media: true }
+  };
+}
+function isEntityError(error) {
+  return /can't parse entities|entit(y|ies)|ENTITY|TEXTURL/i.test(error?.message ?? "");
+}
+
+// src/shared/welcome.ts
+var WELCOME_LEVELS = ["owner", "allowed", "stranger"];
+var WELCOME_ROUTES = ["deterministic", "triage", "delegate"];
+var DEFAULT_WELCOME_MAX_PER_MINUTE = 5;
+var MAX_WELCOME_RETENTION_MS = 48 * 60 * 60 * 1e3;
+function welcomeRules(config, chatId) {
+  return config.groups.get(chatId) ?? config.default;
+}
+function welcomesAnyone(rules) {
+  return rules !== void 0 && rules.levels.size > 0;
+}
+var WELCOME_PLACEHOLDERS = [
+  "name",
+  "first_name",
+  "last_name",
+  "username",
+  "group"
+];
+var PLACEHOLDER = /\{(\w+)\}/g;
+function unknownPlaceholders(template) {
+  const unknown = /* @__PURE__ */ new Set();
+  for (const match of template.matchAll(PLACEHOLDER)) {
+    const name = match[1];
+    if (!WELCOME_PLACEHOLDERS.includes(name)) {
+      unknown.add(name);
+    }
+  }
+  return [...unknown];
+}
+function renderWelcome(template, format, values2) {
+  const order = [];
+  const marked = template.replace(PLACEHOLDER, (whole, name) => {
+    if (!WELCOME_PLACEHOLDERS.includes(name)) {
+      return whole;
+    }
+    order.push(values2[name]);
+    return `\uE000${order.length - 1}\uE001`;
+  });
+  const formatted = formatText(marked, format);
+  let text2 = formatted.text;
+  const entities = formatted.entities.map((entity) => ({ ...entity }));
+  const marker = /(\d+)/;
+  for (; ; ) {
+    const match = marker.exec(text2);
+    if (match === null) {
+      break;
+    }
+    const value = order[Number(match[1])] ?? "";
+    const at = match.index;
+    const delta = value.length - match[0].length;
+    text2 = text2.slice(0, at) + value + text2.slice(at + match[0].length);
+    for (const entity of entities) {
+      if (entity.offset > at) {
+        entity.offset += delta;
+      } else if (entity.offset + entity.length > at) {
+        entity.length += delta;
+      }
+    }
+  }
+  return { text: text2, entities: entities.filter((entity) => entity.length > 0) };
 }
 
 // src/shared/widgets.ts
@@ -22643,8 +23228,8 @@ function parseWidgetAction(value) {
   const record = value;
   switch (record.kind) {
     case "create": {
-      const path12 = record.layoutPath;
-      if (typeof path12 !== "string" || !path12.startsWith("/") || path12.length > 4096) {
+      const path13 = record.layoutPath;
+      if (typeof path13 !== "string" || !path13.startsWith("/") || path13.length > 4096) {
         throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
       }
       const width = positiveInt(record, "width");
@@ -22675,7 +23260,7 @@ function parseWidgetAction(value) {
       const threadId = positiveInt(record, "threadId");
       return {
         kind: "create",
-        layoutPath: path12,
+        layoutPath: path13,
         ...threadId !== void 0 && { threadId },
         ...width !== void 0 && { width },
         ...height !== void 0 && { height },
@@ -23247,11 +23832,13 @@ function parseConfig(text2, source = "config", managed, options = {}) {
           "tags",
           "peers",
           "status-message",
-          "strangers"
+          "strangers",
+          "welcome"
         ],
         where
       );
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
+      const welcome = bot.welcome === void 0 || bot.welcome === null ? void 0 : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
@@ -23326,6 +23913,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
         peers,
         statusMessage,
         strangers,
+        ...welcome !== void 0 && { welcome },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -23672,6 +24260,200 @@ function parseStrangerRules(map, fallback, where) {
     route: route2,
     ...refusal !== void 0 && { refusal: refusal.trim() },
     ratePerHour: rate
+  };
+}
+var WELCOME_RULE_KEYS = ["topic", "visibility", "retention", "max-per-minute"];
+var WELCOME_ANSWER_KEYS = [
+  "route",
+  "text",
+  "format",
+  "photo",
+  "photos",
+  "mode",
+  "visibility",
+  ...ROUTE_SPEC_KEYS
+];
+function parseWelcome(value, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS, "groups"], where);
+  const hasDefault = Object.keys(map).some((key) => key !== "groups");
+  const base = parseWelcomeRules(map, void 0, where, baseDir);
+  const groups = /* @__PURE__ */ new Map();
+  if (map.groups !== void 0 && map.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+      const chatId = Number(key);
+      const at = `${where}.groups.${key}`;
+      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+        throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
+      }
+      const rules = entry === null ? {} : expectMap(entry, at);
+      rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS], at);
+      groups.set(chatId, parseWelcomeRules(rules, hasDefault ? base : void 0, at, baseDir));
+    }
+  }
+  return { ...hasDefault && { default: base }, groups };
+}
+function parseWelcomeRules(map, fallback, where, baseDir) {
+  const levels = new Map(fallback?.levels ?? []);
+  for (const level of WELCOME_LEVELS) {
+    if (!(level in map)) {
+      continue;
+    }
+    const entry = map[level];
+    if (entry === "off" || entry === false || entry === null) {
+      levels.delete(level);
+      continue;
+    }
+    levels.set(level, parseWelcomeAnswer(entry, `${where}.${level}`, baseDir));
+  }
+  let topic = fallback?.topic;
+  if (map.topic !== void 0) {
+    if (typeof map.topic !== "number" || !Number.isSafeInteger(map.topic) || map.topic <= 0) {
+      throw new ConfigError(`${where}.topic must be a forum topic's thread id`);
+    }
+    topic = map.topic;
+  }
+  const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`) ?? fallback?.visibility ?? "public";
+  let retentionMs = fallback?.retentionMs;
+  if (map.retention !== void 0) {
+    retentionMs = parseWelcomeRetention(map.retention, `${where}.retention`);
+  }
+  let maxPerMinute = fallback?.maxPerMinute ?? DEFAULT_WELCOME_MAX_PER_MINUTE;
+  if (map["max-per-minute"] !== void 0) {
+    const max = map["max-per-minute"];
+    if (typeof max !== "number" || !Number.isSafeInteger(max) || max <= 0) {
+      throw new ConfigError(`${where}.max-per-minute must be a positive whole number`);
+    }
+    maxPerMinute = max;
+  }
+  return {
+    levels,
+    ...topic !== void 0 && { topic },
+    visibility,
+    ...retentionMs !== void 0 && { retentionMs },
+    maxPerMinute
+  };
+}
+function parseWelcomeVisibility(value, where) {
+  if (value === void 0) {
+    return void 0;
+  }
+  if (value !== "public" && value !== "ephemeral") {
+    throw new ConfigError(`${where} must be public or ephemeral`);
+  }
+  return value;
+}
+function parseWelcomeRetention(value, where) {
+  if (value === "forever") {
+    return void 0;
+  }
+  let ms;
+  try {
+    ms = parseShortDuration(value, where);
+  } catch {
+    try {
+      ms = parseDuration(value, where);
+    } catch {
+      throw new ConfigError(
+        `${where} must be a duration such as 90s, 10m, 1h or 1d (at most 48h), or forever`
+      );
+    }
+  }
+  if (ms > MAX_WELCOME_RETENTION_MS) {
+    throw new ConfigError(`${where}: Telegram lets bots delete messages for 48 hours at most`);
+  }
+  return ms;
+}
+function parseWelcomePhotos(map, where, baseDir) {
+  if (map.photo !== void 0 && map.photos !== void 0) {
+    throw new ConfigError(`${where}: set photo or photos, not both`);
+  }
+  let list = [];
+  if (map.photo !== void 0) {
+    list = [map.photo];
+  } else if (map.photos !== void 0) {
+    if (!Array.isArray(map.photos) || map.photos.length === 0) {
+      throw new ConfigError(`${where}.photos must be a list of paths`);
+    }
+    list = map.photos;
+  }
+  return list.map((photo, i) => {
+    const at = map.photo !== void 0 ? `${where}.photo` : `${where}.photos[${i}]`;
+    const file = resolvePath(photo, at, baseDir);
+    let ok = false;
+    try {
+      ok = statSync(file).isFile();
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      throw new ConfigError(`${at}: ${file} is not a readable file`);
+    }
+    return file;
+  });
+}
+function parseWelcomeRoute(map, where, baseDir) {
+  try {
+    return parseRouteSpec(map, where, {
+      allowed: WELCOME_ROUTES,
+      default: "deterministic",
+      refused: { agent: "welcomes never reach the main session; use delegate for a helper agent" },
+      readInstructions: (value, at) => readInstructionsFile(value, at, baseDir)
+    });
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+}
+function readInstructionsFile(value, where, baseDir) {
+  const file = resolvePath(value, where, baseDir);
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    throw new ConfigError(`${where}: cannot read ${file}: ${error.message}`);
+  }
+}
+function parseWelcomeAnswer(value, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
+  const spec = parseWelcomeRoute(map, where, baseDir);
+  let text2;
+  if (map.text !== void 0) {
+    if (typeof map.text !== "string" || map.text.trim() === "") {
+      throw new ConfigError(`${where}.text must be a non-empty text`);
+    }
+    const unknown = unknownPlaceholders(map.text);
+    if (unknown.length > 0) {
+      const known = WELCOME_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+      throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
+    }
+    text2 = map.text.trim();
+  }
+  const format = map.format;
+  if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
+    throw new ConfigError(`${where}.format must be plain, markdown or html`);
+  }
+  const photos = parseWelcomePhotos(map, where, baseDir);
+  const mode = map.mode ?? "alternate";
+  if (mode !== "alternate" && mode !== "album") {
+    throw new ConfigError(`${where}.mode must be alternate or album`);
+  }
+  if (mode === "album" && photos.length > 10) {
+    throw new ConfigError(`${where}.photos: an album holds at most 10 pictures`);
+  }
+  if (spec.route === "deterministic" && text2 === void 0 && photos.length === 0) {
+    throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
+  }
+  const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`);
+  return {
+    ...spec,
+    ...text2 !== void 0 && { text: text2 },
+    ...format !== void 0 && { format },
+    photos,
+    photoMode: mode,
+    ...visibility !== void 0 && { visibility }
   };
 }
 function parseStatusMessage(value, where) {
@@ -24403,418 +25185,8 @@ function encodeSpanLine(span, resource, scope) {
 
 // src/sidecar/app.ts
 import { stat as stat9 } from "node:fs/promises";
-import path11 from "node:path";
+import path12 from "node:path";
 import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
-
-// src/shared/format.ts
-var TEXT_FORMATS = ["plain", "markdown", "html"];
-var FormatError = class extends Error {
-  name = "FormatError";
-};
-function formatText(source, format) {
-  switch (format ?? "plain") {
-    case "markdown":
-      return parseMarkdown(source);
-    case "html":
-      return parseHtml(source);
-    default:
-      return { text: source, entities: [] };
-  }
-}
-var SAFE_URL = /^(https?:\/\/|tg:\/\/|mailto:)[^\s]+$/i;
-var MARKERS = [
-  { open: "**", type: "bold" },
-  { open: "~~", type: "strikethrough" },
-  { open: "||", type: "spoiler" },
-  { open: "__", type: "italic" },
-  { open: "*", type: "italic" },
-  { open: "_", type: "italic" }
-];
-var Builder = class {
-  text = "";
-  entities = [];
-  add(type, start, extra = {}) {
-    const length = this.text.length - start;
-    if (length > 0) {
-      this.entities.push({ type, offset: start, length, ...extra });
-    }
-  }
-  result() {
-    const entities = [...this.entities].sort((a, b) => a.offset - b.offset || b.length - a.length);
-    return { text: this.text, entities };
-  }
-};
-function parseMarkdown(source) {
-  const out = new Builder();
-  const lines = source.split("\n");
-  let i = 0;
-  let pending3 = [];
-  const flushText = () => {
-    if (pending3.length > 0) {
-      inline(pending3.join("\n"), out);
-      pending3 = [];
-    }
-  };
-  const newlineBefore = () => {
-    if (out.text !== "" || pending3.length > 0) {
-      out.text += "\n";
-    }
-  };
-  while (i < lines.length) {
-    const line = lines[i];
-    const fence = /^```([\w+#.-]*)\s*$/.exec(line);
-    if (fence !== null) {
-      const close = lines.findIndex((l, j) => j > i && /^```\s*$/.test(l));
-      if (close !== -1) {
-        flushText();
-        newlineBefore();
-        const start = out.text.length;
-        out.text += lines.slice(i + 1, close).join("\n");
-        out.add("pre", start, fence[1] ? { language: fence[1] } : {});
-        i = close + 1;
-        continue;
-      }
-    }
-    if (/^> ?/.test(line)) {
-      const quoted = [];
-      while (i < lines.length && /^> ?/.test(lines[i])) {
-        quoted.push(lines[i].replace(/^> ?/, ""));
-        i++;
-      }
-      flushText();
-      newlineBefore();
-      const start = out.text.length;
-      inline(quoted.join("\n"), out);
-      out.add("blockquote", start);
-      continue;
-    }
-    if (pending3.length === 0 && out.text !== "") {
-      out.text += "\n";
-    }
-    pending3.push(line);
-    i++;
-  }
-  flushText();
-  return out.result();
-}
-function inline(source, out) {
-  let i = 0;
-  while (i < source.length) {
-    const char = source[i];
-    if (char === "\\" && i + 1 < source.length) {
-      out.text += source[i + 1];
-      i += 2;
-      continue;
-    }
-    if (char === "`") {
-      const close = source.indexOf("`", i + 1);
-      if (close > i + 1) {
-        const start = out.text.length;
-        out.text += source.slice(i + 1, close);
-        out.add("code", start);
-        i = close + 1;
-        continue;
-      }
-    }
-    if (char === "[") {
-      const link = linkAt(source, i);
-      if (link !== void 0) {
-        const start = out.text.length;
-        inline(link.label, out);
-        out.add("text_link", start, { url: link.url });
-        i = link.end;
-        continue;
-      }
-    }
-    const marker = MARKERS.find((m) => source.startsWith(m.open, i));
-    if (marker !== void 0) {
-      const close = closingMarker(source, i + marker.open.length, marker.open);
-      if (close !== -1) {
-        const start = out.text.length;
-        inline(source.slice(i + marker.open.length, close), out);
-        out.add(marker.type, start);
-        i = close + marker.open.length;
-        continue;
-      }
-    }
-    out.text += char;
-    i++;
-  }
-}
-function closingMarker(source, from, marker) {
-  if (marker === "_" && from >= 2 && /\w/.test(source[from - 2])) {
-    return -1;
-  }
-  if (/\s/.test(source[from] ?? " ")) {
-    return -1;
-  }
-  let at = from;
-  while (true) {
-    let found = source.indexOf(marker, at);
-    if (found === -1) {
-      return -1;
-    }
-    if (marker.length === 2) {
-      while (source[found + marker.length] === marker[0]) {
-        found++;
-      }
-    }
-    if (/\s/.test(source[found - 1] ?? " ")) {
-      at = found + 1;
-      continue;
-    }
-    const escaped = source[found - 1] === "\\";
-    const partOfDouble = marker.length === 1 && (source[found + 1] === marker || found > from && source[found - 1] === marker);
-    if (found > from && !escaped && !partOfDouble) {
-      if (marker === "_" && /\w/.test(source[found + 1] ?? "")) {
-        at = found + 1;
-        continue;
-      }
-      return found;
-    }
-    at = found + 1;
-  }
-}
-function linkAt(source, start) {
-  const middle = source.indexOf("](", start + 1);
-  if (middle === -1 || source.slice(start + 1, middle).includes("\n")) {
-    return void 0;
-  }
-  const close = source.indexOf(")", middle + 2);
-  if (close === -1) {
-    return void 0;
-  }
-  const url = source.slice(middle + 2, close).trim();
-  const label = source.slice(start + 1, middle);
-  if (label === "" || !SAFE_URL.test(url)) {
-    return void 0;
-  }
-  return { label, url, end: close + 1 };
-}
-var SIMPLE_TAGS = {
-  b: "bold",
-  strong: "bold",
-  i: "italic",
-  em: "italic",
-  u: "underline",
-  ins: "underline",
-  s: "strikethrough",
-  strike: "strikethrough",
-  del: "strikethrough",
-  "tg-spoiler": "spoiler",
-  code: "code",
-  pre: "pre",
-  blockquote: "blockquote"
-};
-var NAMED_REFS = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
-function parseHtml(source) {
-  const out = new Builder();
-  const stack = [];
-  const dropped = /* @__PURE__ */ new Set();
-  let i = 0;
-  while (i < source.length) {
-    const char = source[i];
-    if (char === "&") {
-      const end2 = source.indexOf(";", i);
-      const ref = end2 === -1 ? void 0 : decodeRef(source.slice(i + 1, end2));
-      if (ref === void 0) {
-        throw new FormatError(`a stray "&" at character ${i + 1}: write &amp;`);
-      }
-      out.text += ref;
-      i = end2 + 1;
-      continue;
-    }
-    if (char !== "<") {
-      out.text += char;
-      i++;
-      continue;
-    }
-    const end = source.indexOf(">", i);
-    if (end === -1) {
-      throw new FormatError(`a stray "<" at character ${i + 1}: write &lt;`);
-    }
-    const tag = source.slice(i + 1, end).trim();
-    i = end + 1;
-    if (tag.startsWith("/")) {
-      const name2 = tag.slice(1).trim().toLowerCase();
-      const open3 = stack.pop();
-      if (open3 === void 0 || open3.name !== name2) {
-        throw new FormatError(`</${name2}> does not close the open tag`);
-      }
-      if (open3.type === "") {
-        continue;
-      }
-      if (!(open3.name === "code" && stack.at(-1)?.name === "pre" && open3.extra.language)) {
-        out.add(open3.type, open3.start, open3.extra);
-      } else {
-        stack.at(-1).extra.language = open3.extra.language;
-      }
-      continue;
-    }
-    const match = /^([a-z][a-z0-9-]*)\s*(.*?)\s*(\/?)$/is.exec(tag);
-    if (match === null) {
-      throw new FormatError(`<${tag}> is not a tag`);
-    }
-    const name = match[1].toLowerCase();
-    if (name === "br") {
-      out.text += "\n";
-      continue;
-    }
-    const attributes = parseAttributes(match[2]);
-    const opened = openTag(name, attributes, out.text.length);
-    if (opened.type === "") {
-      dropped.add(opened.note ?? `<${name}>`);
-      if (match[3] === "/" || VOID_TAGS.has(name)) {
-        continue;
-      }
-    }
-    stack.push(opened);
-  }
-  const unclosed = stack.filter((open3) => open3.type !== "");
-  if (unclosed.length > 0) {
-    throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
-  }
-  const result = out.result();
-  return dropped.size === 0 ? result : { ...result, dropped: [...dropped] };
-}
-var VOID_TAGS = /* @__PURE__ */ new Set(["hr", "img", "input", "meta", "link", "wbr"]);
-function openTag(name, attributes, start) {
-  if (name === "a") {
-    const url = attributes.href ?? "";
-    if (!SAFE_URL.test(url)) {
-      return {
-        name,
-        type: "",
-        start,
-        extra: {},
-        note: "<a> without an https://, http://, tg:// or mailto: link"
-      };
-    }
-    return { name, type: "text_link", start, extra: { url } };
-  }
-  if (name === "span") {
-    if (attributes.class !== "tg-spoiler") {
-      return { name, type: "", start, extra: {}, note: '<span> other than class="tg-spoiler"' };
-    }
-    return { name, type: "spoiler", start, extra: {} };
-  }
-  if (name === "blockquote" && "expandable" in attributes) {
-    return { name, type: "expandable_blockquote", start, extra: {} };
-  }
-  if (name === "code" && attributes.class?.startsWith("language-")) {
-    return { name, type: "code", start, extra: { language: attributes.class.slice(9) } };
-  }
-  const type = SIMPLE_TAGS[name];
-  if (type === void 0) {
-    return { name, type: "", start, extra: {}, note: `<${name}>` };
-  }
-  return { name, type, start, extra: {} };
-}
-function stripHtml(source) {
-  return source.replace(/<br\s*\/?>/gi, "\n").replace(/<\/?[a-z][^<>]*>/gi, "").replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, ref) => decodeRef(ref) ?? whole);
-}
-function parseAttributes(source) {
-  const attributes = {};
-  const pattern = /([a-z-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/gi;
-  for (const match of source.matchAll(pattern)) {
-    const value = match[2] ?? match[3] ?? match[4] ?? "";
-    attributes[match[1].toLowerCase()] = decodeAll(value);
-  }
-  return attributes;
-}
-function decodeRef(ref) {
-  if (ref.startsWith("#x") || ref.startsWith("#X")) {
-    const code = Number.parseInt(ref.slice(2), 16);
-    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
-  }
-  if (ref.startsWith("#")) {
-    const code = Number.parseInt(ref.slice(1), 10);
-    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
-  }
-  return NAMED_REFS[ref];
-}
-function decodeAll(value) {
-  return value.replace(/&([#a-zA-Z0-9]+);/g, (whole, ref) => decodeRef(ref) ?? whole);
-}
-function splitRanges(text2, max) {
-  const ranges = [];
-  let start = 0;
-  while (text2.length - start > max) {
-    const window2 = text2.slice(start, start + max + 1);
-    let cut = window2.lastIndexOf("\n", max);
-    if (cut < max / 2) {
-      cut = window2.lastIndexOf(" ", max);
-    }
-    if (cut < max / 2) {
-      cut = max;
-      const code = text2.charCodeAt(start + cut - 1);
-      if (code >= 55296 && code <= 56319) {
-        cut--;
-      }
-    }
-    ranges.push([start, start + cut]);
-    start += cut;
-    if (text2[start] === "\n" || text2[start] === " ") {
-      start++;
-    }
-  }
-  if (start < text2.length || ranges.length === 0) {
-    ranges.push([start, text2.length]);
-  }
-  return ranges;
-}
-function splitFormatted(formatted, max) {
-  return splitRanges(formatted.text, max).map(([start, end]) => ({
-    text: formatted.text.slice(start, end),
-    entities: formatted.entities.flatMap((entity) => {
-      const from = Math.max(entity.offset, start);
-      const to = Math.min(entity.offset + entity.length, end);
-      return to > from ? [{ ...entity, offset: from - start, length: to - from }] : [];
-    })
-  }));
-}
-function parseLinkPreview(value) {
-  if (value === void 0 || typeof value === "boolean") {
-    return value;
-  }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("linkPreview must be true, false or {url?, above?, large?}");
-  }
-  const record = value;
-  const unknown = Object.keys(record).filter((key) => !["url", "above", "large"].includes(key));
-  if (unknown.length > 0) {
-    throw new Error(`linkPreview: unknown field(s) ${unknown.join(", ")}`);
-  }
-  if (record.url !== void 0 && (typeof record.url !== "string" || record.url.length > 2048 || !SAFE_URL.test(record.url))) {
-    throw new Error("linkPreview.url must be an https:// or http:// address");
-  }
-  for (const key of ["above", "large"]) {
-    if (record[key] !== void 0 && typeof record[key] !== "boolean") {
-      throw new Error(`linkPreview.${key} must be true or false`);
-    }
-  }
-  return {
-    ...typeof record.url === "string" && { url: record.url },
-    ...record.above === true && { above: true },
-    ...record.large === true && { large: true }
-  };
-}
-function linkPreviewOptions(preview) {
-  if (preview === void 0 || preview === true) {
-    return void 0;
-  }
-  if (preview === false) {
-    return { is_disabled: true };
-  }
-  return {
-    ...preview.url !== void 0 && { url: preview.url },
-    ...preview.above === true && { show_above_text: true },
-    ...preview.large === true && { prefer_large_media: true }
-  };
-}
-function isEntityError(error) {
-  return /can't parse entities|entit(y|ies)|ENTITY|TEXTURL/i.test(error?.message ?? "");
-}
 
 // src/shared/admin.ts
 var TOPIC_COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047];
@@ -25315,11 +25687,11 @@ function parseAdminAction(value) {
     case "set-description":
       return { kind: "set-description", description: text2("description", 0, 255) };
     case "set-photo": {
-      const path12 = text2("path", 1, 4096);
-      if (!path12.startsWith("/")) {
+      const path13 = text2("path", 1, 4096);
+      if (!path13.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
-      return { kind: "set-photo", path: path12 };
+      return { kind: "set-photo", path: path13 };
     }
     case "set-permissions":
       return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
@@ -26370,6 +26742,31 @@ function parseRequest(value) {
     }
     case "bots":
       return { id, type, sessionId, ...parseBotsAsk(record) };
+    case "welcome-post": {
+      const welcomeId = optionalInteger(record, "welcomeId");
+      if (welcomeId === void 0 || welcomeId <= 0) {
+        throw new ProtocolError("welcomeId must be the id of a welcome request");
+      }
+      const { text: text2, by, photo } = record;
+      if (typeof text2 !== "string" || text2.trim() === "" || text2.length > LIMITS.text) {
+        throw new ProtocolError("text must be a non-empty welcome text");
+      }
+      if (by !== "triage" && by !== "delegate") {
+        throw new ProtocolError("by must be triage or delegate");
+      }
+      if (photo !== void 0 && (typeof photo !== "string" || photo === "" || /[\\/]/.test(photo))) {
+        throw new ProtocolError("photo must be the file name of one of the offered pictures");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        welcomeId,
+        text: text2,
+        by,
+        ...photo !== void 0 && { photo }
+      };
+    }
     case "button-presses": {
       const chatId = optionalInteger(record, "chatId");
       const messageId = optionalInteger(record, "messageId");
@@ -26829,7 +27226,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.bots !== void 0 && { bots: message.bots },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
-        ...message.permission !== void 0 && { permission: message.permission }
+        ...message.permission !== void 0 && { permission: message.permission },
+        ...message.welcome !== void 0 && { welcome: message.welcome }
       });
     } else {
       pending3.reject(new SidecarError(message.error, message.message));
@@ -27512,8 +27910,8 @@ var EXTENSION_KINDS = {
   ogg: "voice",
   oga: "voice"
 };
-function kindForPath(path12) {
-  const extension = /\.([a-z0-9]+)$/i.exec(path12)?.[1]?.toLowerCase() ?? "";
+function kindForPath(path13) {
+  const extension = /\.([a-z0-9]+)$/i.exec(path13)?.[1]?.toLowerCase() ?? "";
   return EXTENSION_KINDS[extension] ?? "document";
 }
 function albumProblem(kinds) {
@@ -30877,6 +31275,29 @@ var SidecarServer = class {
         }
         return;
       }
+      case "welcome-post": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.welcomePost;
+        if (run === void 0) {
+          this.#respond(connection, id, "welcome-failed", "this sidecar posts no welcomes");
+          return;
+        }
+        try {
+          const welcome = await run({
+            welcomeId: request.welcomeId,
+            text: request.text,
+            by: request.by,
+            ...request.photo !== void 0 && { photo: request.photo }
+          });
+          this.#write(connection, { type: "response", id, ok: true, welcome });
+        } catch (error) {
+          this.#respond(connection, id, "welcome-failed", error);
+        }
+        return;
+      }
       case "bots": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
@@ -31677,6 +32098,18 @@ var AdminStore = class {
       event.at
     );
   }
+  /**
+   * Whether the stored member events show this person in the group before
+   * `before` (ms): any change that left them a member, or out of it again.
+   */
+  wasMemberBefore(chatId, userId, before) {
+    return this.#db.prepare(
+      `SELECT 1 FROM member_events WHERE chat_id = ? AND user_id = ? AND kind = 'change'
+             AND at < ? AND (status IN ('member', 'administrator', 'creator', 'restricted')
+               OR old_status IN ('member', 'administrator', 'creator', 'restricted'))
+           LIMIT 1`
+    ).get(chatId, userId, before) !== void 0;
+  }
   /** The latest member events of a chat, newest first. */
   memberEvents(chatId, limit) {
     const rows = this.#db.prepare(
@@ -32065,6 +32498,67 @@ var SessionStore = class {
   }
 };
 
+// src/sidecar/welcome-store.ts
+var WELCOME_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS welcomes (
+    chat_id   INTEGER NOT NULL,
+    user_id   INTEGER NOT NULL,
+    count     INTEGER NOT NULL,
+    first_at  INTEGER NOT NULL,      -- ms since epoch
+    last_at   INTEGER NOT NULL,      -- ms since epoch
+    PRIMARY KEY (chat_id, user_id)
+  );
+  CREATE TABLE IF NOT EXISTS welcome_messages (
+    chat_id    INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    delete_at  INTEGER NOT NULL,     -- ms since epoch
+    PRIMARY KEY (chat_id, message_id)
+  );
+  CREATE INDEX IF NOT EXISTS welcome_messages_due ON welcome_messages (delete_at);
+`;
+var WelcomeStore = class {
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  /** How many times this person was welcomed in this group before (0: never). */
+  welcomedBefore(chatId, userId) {
+    const row = this.#db.prepare("SELECT count FROM welcomes WHERE chat_id = ? AND user_id = ?").get(chatId, userId);
+    return row?.count ?? 0;
+  }
+  /** Counts a welcome of this person in this group. */
+  noteWelcomed(chatId, userId, at = Date.now()) {
+    this.#db.prepare(
+      `INSERT INTO welcomes (chat_id, user_id, count, first_at, last_at) VALUES (?, ?, 1, ?, ?)
+         ON CONFLICT (chat_id, user_id) DO UPDATE SET count = count + 1, last_at = excluded.last_at`
+    ).run(chatId, userId, at, at);
+  }
+  /** A welcome message to delete at `deleteAt`. */
+  scheduleDelete(chatId, messageId, deleteAt) {
+    this.#db.prepare(
+      `INSERT INTO welcome_messages (chat_id, message_id, delete_at) VALUES (?, ?, ?)
+         ON CONFLICT (chat_id, message_id) DO UPDATE SET delete_at = excluded.delete_at`
+    ).run(chatId, messageId, deleteAt);
+  }
+  /** Welcome messages due for deletion by `now`, oldest first. */
+  dueDeletes(now, limit = 50) {
+    const rows = this.#db.prepare(
+      `SELECT chat_id, message_id, delete_at FROM welcome_messages
+         WHERE delete_at <= ? ORDER BY delete_at LIMIT ?`
+    ).all(now, limit);
+    return rows.map((r) => ({ chatId: r.chat_id, messageId: r.message_id, deleteAt: r.delete_at }));
+  }
+  /** When the next welcome is due for deletion, if any. */
+  nextDelete() {
+    const row = this.#db.prepare("SELECT min(delete_at) AS at FROM welcome_messages").get();
+    return row?.at ?? void 0;
+  }
+  /** Forgets a welcome message (deleted, or no longer deletable). */
+  dropDelete(chatId, messageId) {
+    this.#db.prepare("DELETE FROM welcome_messages WHERE chat_id = ? AND message_id = ?").run(chatId, messageId);
+  }
+};
+
 // src/sidecar/widget-store.ts
 var WIDGETS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS widgets (
@@ -32235,7 +32729,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path8.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 23;
+var SCHEMA_VERSION = 24;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -32510,6 +33004,8 @@ var MessageStore = class _MessageStore {
   widgets;
   /** The sessions attached to the bot, and how each attachment ended. */
   sessions;
+  /** Who was welcomed where, and welcome messages still to delete. */
+  welcome;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -32520,6 +33016,7 @@ var MessageStore = class _MessageStore {
     this.admin = new AdminStore(db);
     this.widgets = new WidgetStore(db);
     this.sessions = new SessionStore(db);
+    this.welcome = new WelcomeStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -32644,6 +33141,7 @@ var MessageStore = class _MessageStore {
     db.exec(PEERS_SCHEMA);
     db.exec(MANAGED_BOTS_SCHEMA);
     db.exec(ACCESS_REQUESTS_SCHEMA);
+    db.exec(WELCOME_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -35355,8 +35853,8 @@ var Telegram = class {
     }
     return call.call(this.#api.raw, params);
   }
-  async setChatPhoto(chatId, path12) {
-    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path12));
+  async setChatPhoto(chatId, path13) {
+    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path13));
   }
   async setCommands(commands, scope) {
     const list = commands.map(({ command, description, ephemeral }) => ({
@@ -35610,8 +36108,8 @@ var MAX_ATTEMPTS = 20;
 var Lock = class {
   #path;
   #pid;
-  constructor(path12, pid) {
-    this.#path = path12;
+  constructor(path13, pid) {
+    this.#path = path13;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -36177,6 +36675,356 @@ var TypingIndicator = class {
 };
 function keyOf(chatId, threadId) {
   return threadId === void 0 ? `${chatId}` : `${chatId}:${threadId}`;
+}
+
+// src/sidecar/welcome.ts
+import path11 from "node:path";
+var WELCOME_RIGHT = "can_send_welcome_messages";
+var WELCOME_HELPER_TIMEOUT_MS = 2 * 6e4;
+var DEDUPE_MS = 6e4;
+var IN = /* @__PURE__ */ new Set(["member", "administrator", "creator"]);
+function isJoin(oldMember, newMember) {
+  const inside = (m) => IN.has(m.status) || m.status === "restricted" && m.is_member === true;
+  return !inside(oldMember) && inside(newMember);
+}
+var WelcomeService = class {
+  #deps;
+  #now;
+  #helperTimeoutMs;
+  /** Joins seen lately (chat:user → when), so one join is welcomed once. */
+  #recent = /* @__PURE__ */ new Map();
+  /** Welcomes sent per chat in the last minute (times). */
+  #rate = /* @__PURE__ */ new Map();
+  /** Chats where welcomes are configured but Telegram's right is missing (logged once). */
+  #warned = /* @__PURE__ */ new Set();
+  /** Joins waiting for a helper's welcome, by welcome id. */
+  #pending = /* @__PURE__ */ new Map();
+  /** Turns of `alternate` pictures, per chat. */
+  #turn = /* @__PURE__ */ new Map();
+  #nextId = 1;
+  #deleteTimer;
+  #stopped = false;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+    this.#helperTimeoutMs = deps.helperTimeoutMs ?? WELCOME_HELPER_TIMEOUT_MS;
+  }
+  /** Starts deleting welcomes whose retention ended (also those left from before a restart). */
+  start() {
+    this.#armDeletes();
+  }
+  stop() {
+    this.#stopped = true;
+    if (this.#deleteTimer !== void 0) {
+      clearTimeout(this.#deleteTimer);
+      this.#deleteTimer = void 0;
+    }
+    for (const pending3 of this.#pending.values()) {
+      clearTimeout(pending3.timer);
+    }
+    this.#pending.clear();
+  }
+  /**
+   * Whether welcomes are on in a group, and why not, for `info`: a line for
+   * people, or undefined when the bot has no welcome settings for the group.
+   */
+  describe(chatId) {
+    const config = this.#deps.config();
+    const rules = config === void 0 ? void 0 : welcomeRules(config, chatId);
+    if (!welcomesAnyone(rules)) {
+      return void 0;
+    }
+    const levels = [...rules.levels.keys()].join(", ");
+    return this.#allowed(chatId) ? `active (${levels})` : `configured (${levels}) but off: the bot needs Telegram's "send welcome messages" admin right here`;
+  }
+  /** A membership update: welcomes the person when it is a join that should be welcomed. */
+  async onMembership(update) {
+    if (update.kind !== "member" || update.chat.id >= 0) {
+      return;
+    }
+    const user = update.new.user;
+    if (user.is_bot === true || !isJoin(update.old, update.new)) {
+      return;
+    }
+    const chatId = update.chat.id;
+    const config = this.#deps.config();
+    const rules = config === void 0 ? void 0 : welcomeRules(config, chatId);
+    if (rules === void 0 || !welcomesAnyone(rules)) {
+      return;
+    }
+    if (!this.#allowed(chatId)) {
+      if (!this.#warned.has(chatId)) {
+        this.#warned.add(chatId);
+        this.#deps.log(
+          `welcome: not welcoming in chat ${chatId}: the bot lacks Telegram's ${WELCOME_RIGHT} right there`
+        );
+      }
+      return;
+    }
+    this.#warned.delete(chatId);
+    const level = this.#levelOf(user.id);
+    const answer = rules.levels.get(level);
+    if (answer === void 0) {
+      return;
+    }
+    const now = this.#now();
+    const key = `${chatId}:${user.id}`;
+    const seen = this.#recent.get(key);
+    if (seen !== void 0 && now - seen < DEDUPE_MS) {
+      return;
+    }
+    this.#recent.set(key, now);
+    this.#forgetOld(now);
+    if (!this.#underRate(chatId, rules.maxPerMinute, now)) {
+      this.#deps.log(
+        `welcome: not welcoming a join in chat ${chatId}: over ${rules.maxPerMinute} welcomes a minute`
+      );
+      return;
+    }
+    const joinedAt = update.date * 1e3;
+    const rejoin = this.#deps.store.welcomedBefore(chatId, user.id) > 0 || this.#deps.wasMemberBefore(chatId, user.id, joinedAt);
+    const joiner = {
+      id: user.id,
+      ...user.first_name !== void 0 && { firstName: user.first_name },
+      ...user.last_name !== void 0 && { lastName: user.last_name },
+      ...user.username !== void 0 && { username: user.username }
+    };
+    const values2 = welcomeValues(joiner, update.chat.title);
+    const visibility = answer.visibility ?? rules.visibility;
+    const where = {
+      chatId,
+      ...rules.topic !== void 0 && { threadId: rules.topic },
+      visibility,
+      ...rules.retentionMs !== void 0 && { retentionMs: rules.retentionMs }
+    };
+    if (answer.route === "deterministic") {
+      await this.#postFromSettings(answer, values2, where, user.id);
+      return;
+    }
+    const definition = answer[answer.route];
+    const welcomeId = this.#nextId++;
+    const event = {
+      type: "welcome-request",
+      welcomeId,
+      chatId,
+      ...update.chat.title !== void 0 && { title: update.chat.title },
+      route: answer.route,
+      level,
+      rejoin,
+      joiner,
+      instructions: definition?.instructions ?? "",
+      ...definition?.model !== void 0 && { model: definition.model },
+      ...answer.photos.length > 0 && { photos: answer.photos.map((p) => path11.basename(p)) },
+      deadline: now + this.#helperTimeoutMs
+    };
+    const timer = setTimeout(() => {
+      void this.#fallback(welcomeId, "the helper wrote no welcome in time");
+    }, this.#helperTimeoutMs);
+    timer.unref?.();
+    this.#pending.set(welcomeId, {
+      event,
+      answer,
+      values: values2,
+      ...where.threadId !== void 0 && { threadId: where.threadId },
+      visibility,
+      ...where.retentionMs !== void 0 && { retentionMs: where.retentionMs },
+      timer
+    });
+    if (!this.#deps.toHelpers(event)) {
+      await this.#fallback(welcomeId, "no session is attached to write it");
+    }
+  }
+  /**
+   * A helper's welcome for a pending join: posted once, where the settings
+   * say. `photo` must be the file name of one of the level's pictures.
+   */
+  async postFromHelper(welcomeId, text2, by, photo) {
+    const pending3 = this.#pending.get(welcomeId);
+    if (pending3 === void 0) {
+      throw new Error(`no welcome ${welcomeId} is waiting (already posted, or too late)`);
+    }
+    const trimmed = text2.trim();
+    if (trimmed === "") {
+      throw new Error("the welcome text is empty");
+    }
+    let photos = [];
+    if (photo !== void 0) {
+      const file = pending3.answer.photos.find((p) => path11.basename(p) === photo);
+      if (file === void 0) {
+        throw new Error(`${photo} is not one of this welcome's pictures`);
+      }
+      photos = [file];
+    }
+    this.#pending.delete(welcomeId);
+    clearTimeout(pending3.timer);
+    const chatId = pending3.event.chatId;
+    const userId = pending3.event.joiner.id;
+    const ids = await this.#send(
+      {
+        chatId,
+        ...pending3.threadId !== void 0 && { threadId: pending3.threadId },
+        ...pending3.visibility === "ephemeral" && { ephemeralTo: userId },
+        text: { text: trimmed, entities: [] },
+        photos,
+        by
+      },
+      pending3.retentionMs
+    );
+    this.#deps.store.noteWelcomed(chatId, userId, this.#now());
+    return {
+      summary: `welcomed ${userId} in chat ${chatId} (${ids.length} message${ids.length === 1 ? "" : "s"}${pending3.visibility === "ephemeral" ? ", ephemeral" : ""})`
+    };
+  }
+  /** Waiting welcomes (for tests). */
+  get pendingCount() {
+    return this.#pending.size;
+  }
+  #allowed(chatId) {
+    const membership = this.#deps.membership(chatId);
+    return membership !== void 0 && membership.status === "administrator" && membership.rights.includes(WELCOME_RIGHT);
+  }
+  #levelOf(userId) {
+    if (userId === this.#deps.ownerId) {
+      return "owner";
+    }
+    const access = this.#deps.access();
+    return access.dmUsers.has(userId) || access.groupUsers.has(userId) ? "allowed" : "stranger";
+  }
+  #underRate(chatId, max, now) {
+    const times = (this.#rate.get(chatId) ?? []).filter((t) => now - t < 6e4);
+    if (times.length >= max) {
+      this.#rate.set(chatId, times);
+      return false;
+    }
+    times.push(now);
+    this.#rate.set(chatId, times);
+    return true;
+  }
+  #forgetOld(now) {
+    for (const [key, at] of this.#recent) {
+      if (now - at >= DEDUPE_MS) {
+        this.#recent.delete(key);
+      }
+    }
+  }
+  async #postFromSettings(answer, values2, where, userId) {
+    const text2 = answer.text === void 0 ? void 0 : renderWelcome(answer.text, answer.format, values2);
+    let photos = [];
+    if (answer.photos.length > 0) {
+      if (answer.photoMode === "album" && where.visibility === "public") {
+        photos = answer.photos;
+      } else {
+        const turn = this.#turn.get(where.chatId) ?? 0;
+        this.#turn.set(where.chatId, turn + 1);
+        photos = [answer.photos[turn % answer.photos.length]];
+      }
+    }
+    try {
+      await this.#send(
+        {
+          chatId: where.chatId,
+          ...where.threadId !== void 0 && { threadId: where.threadId },
+          ...where.visibility === "ephemeral" && { ephemeralTo: userId },
+          ...text2 !== void 0 && { text: text2 },
+          photos,
+          by: "sidecar"
+        },
+        where.retentionMs
+      );
+    } catch (error) {
+      this.#deps.log(
+        `welcome: posting in chat ${where.chatId} failed: ${error.message}`
+      );
+      return false;
+    }
+    this.#deps.store.noteWelcomed(where.chatId, userId, this.#now());
+    return true;
+  }
+  /** A helper's welcome didn't come: the level's text from settings instead, if it has one. */
+  async #fallback(welcomeId, why) {
+    const pending3 = this.#pending.get(welcomeId);
+    if (pending3 === void 0) {
+      return;
+    }
+    this.#pending.delete(welcomeId);
+    clearTimeout(pending3.timer);
+    const chatId = pending3.event.chatId;
+    if (this.#stopped) {
+      return;
+    }
+    if (pending3.answer.text === void 0) {
+      this.#deps.log(
+        `welcome: no welcome in chat ${chatId}: ${why}, and no text is set to fall back on`
+      );
+      return;
+    }
+    this.#deps.log(`welcome: posting the settings' text in chat ${chatId}: ${why}`);
+    await this.#postFromSettings(
+      { ...pending3.answer, route: "deterministic" },
+      pending3.values,
+      {
+        chatId,
+        ...pending3.threadId !== void 0 && { threadId: pending3.threadId },
+        visibility: pending3.visibility,
+        ...pending3.retentionMs !== void 0 && { retentionMs: pending3.retentionMs }
+      },
+      pending3.event.joiner.id
+    );
+  }
+  async #send(post, retentionMs) {
+    const ids = await this.#deps.post(post);
+    if (retentionMs !== void 0 && post.ephemeralTo === void 0) {
+      const at = this.#now() + retentionMs;
+      for (const id of ids) {
+        this.#deps.store.scheduleDelete(post.chatId, id, at);
+      }
+      this.#armDeletes();
+    }
+    return ids;
+  }
+  #armDeletes() {
+    if (this.#stopped) {
+      return;
+    }
+    if (this.#deleteTimer !== void 0) {
+      clearTimeout(this.#deleteTimer);
+      this.#deleteTimer = void 0;
+    }
+    const next = this.#deps.store.nextDelete();
+    if (next === void 0) {
+      return;
+    }
+    const delay2 = Math.max(0, next - this.#now());
+    this.#deleteTimer = setTimeout(() => {
+      this.#deleteTimer = void 0;
+      void this.#deleteDue();
+    }, delay2);
+    this.#deleteTimer.unref?.();
+  }
+  async #deleteDue() {
+    const due = this.#deps.store.dueDeletes(this.#now());
+    for (const item of due) {
+      try {
+        await this.#deps.deleteMessage(item.chatId, item.messageId);
+      } catch (error) {
+        this.#deps.log(
+          `welcome: deleting welcome #${item.messageId} in chat ${item.chatId} failed: ${error.message}`
+        );
+      }
+      this.#deps.store.dropDelete(item.chatId, item.messageId);
+    }
+    this.#armDeletes();
+  }
+};
+function welcomeValues(joiner, group) {
+  const name = [joiner.firstName, joiner.lastName].filter((part) => part !== void 0 && part !== "").join(" ") || (joiner.username !== void 0 ? `@${joiner.username}` : `user ${joiner.id}`);
+  return {
+    name,
+    first_name: joiner.firstName ?? name,
+    last_name: joiner.lastName ?? "",
+    username: joiner.username !== void 0 ? `@${joiner.username}` : name,
+    group: group ?? "the group"
+  };
 }
 
 // src/sidecar/widgets.ts
@@ -36754,22 +37602,22 @@ var WidgetService = class {
     }
   }
 };
-async function readLayout(path12) {
+async function readLayout(path13) {
   let info2;
   try {
-    info2 = await stat8(path12);
+    info2 = await stat8(path13);
   } catch (error) {
-    throw new WidgetError(`cannot read the layout ${path12}: ${error.message}`);
+    throw new WidgetError(`cannot read the layout ${path13}: ${error.message}`);
   }
   if (!info2.isFile()) {
-    throw new WidgetError(`${path12} is not a file`);
+    throw new WidgetError(`${path13} is not a file`);
   }
   if (info2.size > WIDGET_LIMITS.html) {
     throw new WidgetError(
       `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
     );
   }
-  const bytes2 = await readFile6(path12);
+  const bytes2 = await readFile6(path13);
   const text2 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text2;
 }
@@ -37433,7 +38281,7 @@ async function startSidecar(deps) {
         log2(`answering an ephemeral command publicly: ${plan.fallback}`);
       }
     }
-    const describe4 = `[photo ${path11.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
+    const describe4 = `[photo ${path12.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
     let sent;
     try {
       sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId, ephemeral });
@@ -38182,7 +39030,12 @@ async function startSidecar(deps) {
     if (chatId !== void 0) {
       const known = store.knownGroups().find((group) => group.id === chatId);
       try {
-        return { kind: "group", group: await telegram.describeGroup(chatId, identity.id) };
+        const group = await telegram.describeGroup(chatId, identity.id);
+        const welcoming = welcome.describe(chatId);
+        return {
+          kind: "group",
+          group: { ...group, ...welcoming !== void 0 && { welcome: welcoming } }
+        };
       } catch (error) {
         return {
           kind: "group",
@@ -38286,6 +39139,11 @@ async function startSidecar(deps) {
       } catch (error) {
         log2(`handling a membership update failed: ${error.message}`);
       }
+      try {
+        await welcome.onMembership(update);
+      } catch (error) {
+        log2(`welcoming a member failed: ${error.message}`);
+      }
     },
     async (query) => {
       try {
@@ -38350,6 +39208,70 @@ async function startSidecar(deps) {
     log: log2,
     ...deps.confirmTimeoutMs !== void 0 && { confirmTimeoutMs: deps.confirmTimeoutMs }
   });
+  const postWelcome = async (post) => {
+    const ephemeral = post.ephemeralTo !== void 0 ? { receiverId: post.ephemeralTo } : void 0;
+    const text2 = post.text;
+    const ids = [];
+    let textSent = false;
+    if (post.photos.length > 0) {
+      const caption = text2 !== void 0 && text2.text.length <= 1024 ? text2 : void 0;
+      ids.push(
+        ...await telegram.sendMedia(
+          post.chatId,
+          post.photos.map((file) => ({ path: file, kind: "photo" })),
+          {
+            ...caption !== void 0 && {
+              caption: caption.text,
+              captionEntities: caption.entities
+            },
+            threadId: post.threadId,
+            ephemeral
+          }
+        )
+      );
+      textSent = caption !== void 0;
+    }
+    if (text2 !== void 0 && !textSent) {
+      ids.push(
+        ...await telegram.send(post.chatId, text2.text, {
+          threadId: post.threadId,
+          entities: text2.entities,
+          ephemeral
+        })
+      );
+    }
+    recordSent({
+      chatId: post.chatId,
+      threadId: post.threadId,
+      messageIds: ids,
+      text: text2?.text ?? "[welcome picture]",
+      by: post.by === "sidecar" ? "sidecar" : `welcome (${post.by})`,
+      ephemeralTo: post.ephemeralTo
+    });
+    return ids;
+  };
+  const welcome = new WelcomeService({
+    config: () => bot.welcome,
+    ownerId: bot.ownerId,
+    access: () => store.access(bot.ownerId),
+    membership: (chatId) => store.admin.membership(chatId),
+    store: store.welcome,
+    wasMemberBefore: (chatId, userId, before) => store.admin.wasMemberBefore(chatId, userId, before),
+    post: postWelcome,
+    deleteMessage: async (chatId, messageId) => {
+      await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: messageId });
+    },
+    toHelpers: (event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    log: log2,
+    now
+  });
+  welcome.start();
   const configFile = deps.configFile ?? defaultConfigPath();
   const managed = {
     store,
@@ -38669,6 +39591,7 @@ async function startSidecar(deps) {
     ...bot.streamDrafts === true && { draft: (request) => showDraft(request) },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
     bots: (ask) => handleBotsRequest(managed, ask),
+    welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
     access: (ask) => handleAccessRequest(
       {
         store,
@@ -38916,6 +39839,7 @@ async function startSidecar(deps) {
       admin.stopAll();
       permissions.stopAll();
       widgets.stop();
+      welcome.stop();
       await statusBoard?.close();
       await menus;
       await telegram.stopPolling();
