@@ -190,6 +190,17 @@ export interface TgWidgetQuery {
   widget_id?: string;
 }
 
+/**
+ * A bot this bot manages was created, or its token or owner changed (Bot API 9.6
+ * `managed_bot`, a ManagedBotUpdated); grammY's types predate it. Never carries
+ * the token: that is fetched with getManagedBotToken.
+ */
+export interface TgManagedBotUpdate {
+  /** Who created the bot (its owner). */
+  user: { id: number; is_bot?: boolean; first_name?: string; username?: string };
+  bot: { id: number; is_bot?: boolean; first_name?: string; username?: string };
+}
+
 export type ReactionUpdate =
   | {
       kind: "change";
@@ -280,6 +291,7 @@ export interface TelegramPort {
     onCallback?: (press: CallbackPress) => Promise<void>,
     onMembership?: (update: MembershipUpdate) => Promise<void>,
     onWidgetQuery?: (query: TgWidgetQuery) => Promise<void>,
+    onManagedBot?: (update: TgManagedBotUpdate) => Promise<void>,
   ): void;
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
@@ -760,6 +772,7 @@ export class Telegram implements TelegramPort {
     onCallback?: (press: CallbackPress) => Promise<void>,
     onMembership?: (update: MembershipUpdate) => Promise<void>,
     onWidgetQuery?: (query: TgWidgetQuery) => Promise<void>,
+    onManagedBot?: (update: TgManagedBotUpdate) => Promise<void>,
   ): void {
     if (this.#bot !== undefined) {
       throw new Error("already polling");
@@ -793,6 +806,13 @@ export class Telegram implements TelegramPort {
       bot.use((ctx, next) => {
         const query = (ctx.update as { widget_query?: TgWidgetQuery }).widget_query;
         return query === undefined ? next() : onWidgetQuery(query);
+      });
+    }
+    if (onManagedBot !== undefined) {
+      // grammY's filters don't know managed_bot (Bot API 9.6): read it off the raw update.
+      bot.use((ctx, next) => {
+        const update = (ctx.update as { managed_bot?: TgManagedBotUpdate }).managed_bot;
+        return update === undefined ? next() : onManagedBot(update);
       });
     }
     bot.on("message", (ctx) => onMessage(ctx.message));
@@ -902,6 +922,8 @@ export class Telegram implements TelegramPort {
           "chat_join_request",
           // Requests from widgets (Bot API 10.4); grammY's update list predates it.
           "widget_query" as "message",
+          // Bots this bot manages: created, new token, new owner (Bot API 9.6).
+          "managed_bot" as "message",
         ],
       })
       .then(
@@ -1047,6 +1069,25 @@ function sentId(sent: SentLike, ephemeral: EphemeralSend | undefined): number {
  * grammY client options for a bot's environment: the test server's Bot API is
  * the same host with `/test/` after the token (grammY builds that itself).
  */
+/**
+ * Calls a Bot API method as another bot (a bot this one manages), with its
+ * token. The method name comes from teleclaude's own code, never from Telegram
+ * or a session; grammY's errors name the method, never the token.
+ */
+export async function callApiAs(
+  token: Secret,
+  environment: BotEnvironment,
+  method: string,
+  params: Record<string, unknown>,
+): Promise<unknown> {
+  const api = new Api(token.reveal(), clientOptions(environment).client);
+  const raw = api.raw as unknown as Record<
+    string,
+    (params: Record<string, unknown>) => Promise<unknown>
+  >;
+  return raw[method]?.call(api.raw, params);
+}
+
 export function clientOptions(
   environment: BotEnvironment,
   customFetch?: typeof fetch,

@@ -51,7 +51,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 21;
+const SCHEMA_VERSION = 22;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -264,6 +264,22 @@ const PEERS_SCHEMA = `
     bot_id     INTEGER PRIMARY KEY,
     name       TEXT,
     username   TEXT,
+    updated_at INTEGER NOT NULL             -- ms since epoch
+  );
+`;
+
+/**
+ * Schema 22: bots this bot manages (Bot Management Mode), created by the owner
+ * through the manager's t.me/newbot link. Never their tokens: those live only in
+ * the managed-bots config file.
+ */
+const MANAGED_BOTS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS managed_bots (
+    bot_id     INTEGER PRIMARY KEY,
+    username   TEXT,
+    name       TEXT,
+    created_by INTEGER,
+    created_at INTEGER NOT NULL,            -- ms since epoch
     updated_at INTEGER NOT NULL             -- ms since epoch
   );
 `;
@@ -483,6 +499,17 @@ export interface AccessGrant {
 }
 
 /** A peer bot the owner allowed: its group messages that address this bot reach the session. */
+/** A bot this bot manages, as the store knows it. */
+export interface ManagedBot {
+  botId: number;
+  username?: string;
+  name?: string;
+  /** Who created it (the owner, for the ones teleclaude accepted). */
+  createdBy?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface PeerGrant {
   botId: number;
   name?: string;
@@ -666,6 +693,7 @@ export class MessageStore {
     upgradeTags(db); // 18 → 19: the hashtags of each message
     db.exec(SESSION_SETTINGS_SCHEMA); // 19 → 20: the attached session's runtime settings
     db.exec(PEERS_SCHEMA); // 20 → 21: peer bots
+    db.exec(MANAGED_BOTS_SCHEMA); // 21 → 22: bots this bot manages
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -2320,6 +2348,48 @@ export class MessageStore {
       botId: r.bot_id,
       ...(r.name !== null && { name: r.name }),
       ...(r.username !== null && { username: r.username }),
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  /** Records a managed bot, or updates its name and username. */
+  recordManagedBot(
+    bot: { botId: number; username?: string; name?: string; createdBy?: number },
+    at = Date.now(),
+  ): void {
+    this.#db
+      .prepare(
+        `INSERT INTO managed_bots (bot_id, username, name, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (bot_id) DO UPDATE SET
+           username = coalesce(excluded.username, username),
+           name = coalesce(excluded.name, name),
+           updated_at = excluded.updated_at`,
+      )
+      .run(bot.botId, bot.username ?? null, bot.name ?? null, bot.createdBy ?? null, at, at);
+  }
+
+  /** The bots this bot manages, oldest first. */
+  managedBots(): ManagedBot[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT bot_id, username, name, created_by, created_at, updated_at FROM managed_bots
+         ORDER BY created_at, bot_id`,
+      )
+      .all() as {
+      bot_id: number;
+      username: string | null;
+      name: string | null;
+      created_by: number | null;
+      created_at: number;
+      updated_at: number;
+    }[];
+    return rows.map((r) => ({
+      botId: r.bot_id,
+      ...(r.username !== null && { username: r.username }),
+      ...(r.name !== null && { name: r.name }),
+      ...(r.created_by !== null && { createdBy: r.created_by }),
+      createdAt: r.created_at,
       updatedAt: r.updated_at,
     }));
   }

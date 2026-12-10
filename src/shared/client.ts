@@ -6,6 +6,7 @@ import type { PermissionOutcome } from "./permission.js";
 import type { PollState, PollSummary } from "./polls.js";
 import {
   type AccessOutcome,
+  type BotsOutcome,
   type ContactsResult,
   type DownloadResult,
   type ErrorCode,
@@ -63,6 +64,7 @@ export interface Reply {
   presses?: ButtonPress[];
   admin?: AdminOutcome;
   access?: AccessOutcome;
+  bots?: BotsOutcome;
   widget?: WidgetOutcome;
   own?: OwnMessageOutcome;
   permission?: PermissionOutcome;
@@ -174,6 +176,7 @@ export class SidecarConnection {
         ...(message.presses !== undefined && { presses: message.presses }),
         ...(message.admin !== undefined && { admin: message.admin }),
         ...(message.access !== undefined && { access: message.access }),
+        ...(message.bots !== undefined && { bots: message.bots }),
         ...(message.widget !== undefined && { widget: message.widget }),
         ...(message.own !== undefined && { own: message.own }),
         ...(message.permission !== undefined && { permission: message.permission }),

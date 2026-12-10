@@ -41,6 +41,11 @@ import { parseWidgetsConfig, WidgetError, type WidgetsConfig } from "./widgets.j
  * ```
  *
  * The file holds bot tokens, so it must be readable by its owner only.
+ *
+ * Bots a manager bot created (Bot Management Mode) are kept apart, in
+ * `managed-bots.yaml` next to it, which teleclaude writes itself: the same
+ * sections, with `api-key`, `owner-id` and `managed-by` per bot. A bot named in
+ * config.yaml wins over a managed one of the same name.
  */
 
 /** Allowed bot names; a name is also used in socket and lock file names. */
@@ -53,7 +58,7 @@ export const BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 export type BotEnvironment = "production" | "test";
 
 /** Config section per environment. */
-const ENVIRONMENT_SECTIONS: readonly [string, BotEnvironment][] = [
+export const ENVIRONMENT_SECTIONS: readonly [string, BotEnvironment][] = [
   ["telegram", "production"],
   ["telegram-test", "test"],
 ];
@@ -77,7 +82,7 @@ export function botFileKey(environment: BotEnvironment, name: string): string {
   return environment === "test" ? `test.${name}` : name;
 }
 
-const TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
+export const TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -217,6 +222,8 @@ export interface BotConfig {
    * store and managed with /allow and /revoke. Defaults when absent.
    */
   peers?: PeerLimits;
+  /** The manager bot that created it, for bots that come from `managed-bots.yaml`. */
+  managedBy?: string;
 }
 
 /** The `peers:` section of a bot: how many peer-bot messages reach the session. */
@@ -569,9 +576,13 @@ export function defaultConfigPath(env: NodeJS.ProcessEnv = process.env): string 
   return path.join(base, "teleclaude", "config.yaml");
 }
 
-/** Reads and validates the config file, refusing one that others can read. */
-export async function loadConfig(file = defaultConfigPath()): Promise<Config> {
-  let text: string;
+/** The file teleclaude writes for bots a manager bot created: next to the config file. */
+export function managedBotsPath(configFile = defaultConfigPath()): string {
+  return path.join(path.dirname(configFile), "managed-bots.yaml");
+}
+
+/** Reads a private file (owner-only), or undefined when it does not exist and may be missing. */
+async function readPrivate(file: string, optional: boolean): Promise<string | undefined> {
   try {
     const info = await stat(file);
     if (process.platform !== "win32" && (info.mode & 0o077) !== 0) {
@@ -579,18 +590,96 @@ export async function loadConfig(file = defaultConfigPath()): Promise<Config> {
         `${file} is accessible by other users; restrict it with: chmod 600 ${file}`,
       );
     }
-    text = await readFile(file, "utf8");
+    return await readFile(file, "utf8");
   } catch (error) {
     if (error instanceof ConfigError) {
       throw error;
     }
+    if (optional && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      return undefined;
+    }
     throw new ConfigError(`cannot read ${file}: ${(error as Error).message}`);
   }
-  return parseConfig(text, file);
 }
 
-/** Parses and validates config text. Error messages never include secret values. */
-export function parseConfig(text: string, source = "config"): Config {
+/**
+ * Reads and validates the config file, refusing one that others can read,
+ * with the bots of `managed-bots.yaml` next to it, if there is one.
+ */
+export async function loadConfig(file = defaultConfigPath()): Promise<Config> {
+  const text = (await readPrivate(file, false)) as string;
+  const managedFile = managedBotsPath(file);
+  const managed = await readPrivate(managedFile, true);
+  return parseConfig(
+    text,
+    file,
+    managed === undefined ? undefined : { text: managed, source: managedFile },
+  );
+}
+
+/**
+ * Adds the bots of a managed-bots file to the config's sections, unless the
+ * config names a bot of the same name; records which manager made each.
+ * Error messages never include secret values (not even YAML excerpts).
+ */
+function mergeManaged(
+  root: Record<string, unknown>,
+  managed: { text: string; source: string },
+  managedBy: Map<string, string>,
+): void {
+  let raw: unknown;
+  try {
+    raw = parse(managed.text);
+  } catch (error) {
+    const line = (error as { linePos?: { line: number }[] }).linePos?.[0]?.line;
+    throw new ConfigError(
+      `${managed.source}: invalid YAML${line === undefined ? "" : ` at line ${line}`}`,
+    );
+  }
+  if (raw === null || raw === undefined) {
+    return;
+  }
+  const file = expectMap(raw, managed.source);
+  rejectUnknownKeys(
+    file,
+    ENVIRONMENT_SECTIONS.map(([section]) => section),
+    managed.source,
+  );
+  for (const [section, environment] of ENVIRONMENT_SECTIONS) {
+    if (file[section] === undefined || file[section] === null) {
+      continue;
+    }
+    const entries = expectMap(file[section], `${managed.source}: ${section}`);
+    const own =
+      root[section] === undefined || root[section] === null
+        ? {}
+        : expectMap(root[section], `${section}`);
+    for (const [name, value] of Object.entries(entries)) {
+      const where = `${managed.source}: ${section}.${name}`;
+      const entry = expectMap(value, where);
+      rejectUnknownKeys(entry, ["api-key", "owner-id", "managed-by"], where);
+      if (Object.hasOwn(own, name)) {
+        continue; // the hand-written entry wins
+      }
+      const { "managed-by": by, ...bot } = entry;
+      own[name] = bot;
+      if (typeof by === "string") {
+        managedBy.set(canonicalBotName(environment, name), by);
+      }
+    }
+    root[section] = own;
+  }
+}
+
+/**
+ * Parses and validates config text, plus a managed-bots file's text if given.
+ * Error messages never include secret values.
+ */
+export function parseConfig(
+  text: string,
+  source = "config",
+  managed?: { text: string; source: string },
+): Config {
   let raw: unknown;
   try {
     raw = parse(text);
@@ -598,6 +687,10 @@ export function parseConfig(text: string, source = "config"): Config {
     throw new ConfigError(`${source}: invalid YAML: ${(error as Error).message}`);
   }
   const root = expectMap(raw, source);
+  const managedBy = new Map<string, string>();
+  if (managed !== undefined) {
+    mergeManaged(root, managed, managedBy);
+  }
   rejectUnknownKeys(
     root,
     [
@@ -768,6 +861,7 @@ export function parseConfig(text: string, source = "config"): Config {
         alerts,
         tags,
         peers,
+        ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
       });
     }
   }
