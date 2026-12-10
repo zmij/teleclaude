@@ -7449,7 +7449,10 @@ var ACTIONS = {
   "watch-members": { read: true, local: true },
   "unwatch-members": { read: true, local: true },
   // Anything in a chat reaches the model as data; a crafted message could ask it to grant access.
-  "grant-access": { noChat: true, local: true, alwaysConfirm: true }
+  "grant-access": { noChat: true, local: true, alwaysConfirm: true },
+  // A new token, or who may use a bot the owner owns: the owner's call, whatever the policy.
+  "managed-token": { noChat: true, local: true, alwaysConfirm: true },
+  "managed-access": { noChat: true, local: true, alwaysConfirm: true }
 };
 var AdminActionError = class extends Error {
   name = "AdminActionError";
@@ -7658,6 +7661,9 @@ function parseAdminAction(value) {
       return { kind: "member-events", ...defined("limit", checkMax(optInt("limit"), 200)) };
     case "grant-access":
       throw new AdminActionError("grant access with the access request, not an admin action");
+    case "managed-token":
+    case "managed-access":
+      throw new AdminActionError("manage bots with the bots request, not an admin action");
   }
 }
 function checkLimit(value) {
@@ -8414,8 +8420,10 @@ function defaultConfigPath(env = process.env) {
   const base = env.XDG_CONFIG_HOME || path.join(homedir(), ".config");
   return path.join(base, "teleclaude", "config.yaml");
 }
-async function loadConfig(file = defaultConfigPath()) {
-  let text2;
+function managedBotsPath(configFile = defaultConfigPath()) {
+  return path.join(path.dirname(configFile), "managed-bots.yaml");
+}
+async function readPrivate(file, optional) {
   try {
     const info = await stat(file);
     if (process.platform !== "win32" && (info.mode & 63) !== 0) {
@@ -8423,16 +8431,69 @@ async function loadConfig(file = defaultConfigPath()) {
         `${file} is accessible by other users; restrict it with: chmod 600 ${file}`
       );
     }
-    text2 = await readFile(file, "utf8");
+    return await readFile(file, "utf8");
   } catch (error) {
     if (error instanceof ConfigError) {
       throw error;
     }
+    if (optional && error.code === "ENOENT") {
+      return void 0;
+    }
     throw new ConfigError(`cannot read ${file}: ${error.message}`);
   }
-  return parseConfig(text2, file);
 }
-function parseConfig(text2, source = "config") {
+async function loadConfig(file = defaultConfigPath()) {
+  const text2 = await readPrivate(file, false);
+  const managedFile = managedBotsPath(file);
+  const managed = await readPrivate(managedFile, true);
+  return parseConfig(
+    text2,
+    file,
+    managed === void 0 ? void 0 : { text: managed, source: managedFile }
+  );
+}
+function mergeManaged(root, managed, managedBy) {
+  let raw;
+  try {
+    raw = (0, import_yaml.parse)(managed.text);
+  } catch (error) {
+    const line = error.linePos?.[0]?.line;
+    throw new ConfigError(
+      `${managed.source}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`
+    );
+  }
+  if (raw === null || raw === void 0) {
+    return;
+  }
+  const file = expectMap(raw, managed.source);
+  rejectUnknownKeys(
+    file,
+    ENVIRONMENT_SECTIONS.map(([section]) => section),
+    managed.source
+  );
+  for (const [section, environment] of ENVIRONMENT_SECTIONS) {
+    if (file[section] === void 0 || file[section] === null) {
+      continue;
+    }
+    const entries = expectMap(file[section], `${managed.source}: ${section}`);
+    const own = root[section] === void 0 || root[section] === null ? {} : expectMap(root[section], `${section}`);
+    for (const [name, value] of Object.entries(entries)) {
+      const where = `${managed.source}: ${section}.${name}`;
+      const entry = expectMap(value, where);
+      rejectUnknownKeys(entry, ["api-key", "owner-id", "managed-by"], where);
+      if (Object.hasOwn(own, name)) {
+        continue;
+      }
+      const { "managed-by": by, ...bot } = entry;
+      own[name] = bot;
+      if (typeof by === "string") {
+        managedBy.set(canonicalBotName(environment, name), by);
+      }
+    }
+    root[section] = own;
+  }
+}
+function parseConfig(text2, source = "config", managed) {
   let raw;
   try {
     raw = (0, import_yaml.parse)(text2);
@@ -8440,6 +8501,10 @@ function parseConfig(text2, source = "config") {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
   const root = expectMap(raw, source);
+  const managedBy = /* @__PURE__ */ new Map();
+  if (managed !== void 0) {
+    mergeManaged(root, managed, managedBy);
+  }
   rejectUnknownKeys(
     root,
     [
@@ -8565,7 +8630,8 @@ function parseConfig(text2, source = "config") {
         sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
         alerts,
         tags,
-        peers
+        peers,
+        ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
   }
@@ -9513,6 +9579,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.admin !== void 0 && { admin: message.admin },
         ...message.access !== void 0 && { access: message.access },
+        ...message.bots !== void 0 && { bots: message.bots },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission }
@@ -11128,6 +11195,18 @@ async function request(verb, sessionId) {
         throw new Error("tags --set reads a JSON list of overrides on stdin");
       }
       return { type: "tags", sessionId, overrides };
+    }
+    case "bots": {
+      let ask;
+      try {
+        ask = JSON.parse(await readStdin());
+      } catch {
+        throw new Error('bots reads a JSON object on stdin, such as {"action":"list"}');
+      }
+      if (ask === null || typeof ask !== "object" || Array.isArray(ask)) {
+        throw new Error('bots reads a JSON object on stdin, such as {"action":"list"}');
+      }
+      return { ...ask, type: "bots", sessionId };
     }
     case "access":
       return {
