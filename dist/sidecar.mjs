@@ -27711,6 +27711,82 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntit
   });
 }
 
+// src/sidecar/membership.ts
+var MEMBERSHIP_RETRY_MS = 10 * 6e4;
+var MembershipLearner = class {
+  #deps;
+  #now;
+  #retryMs;
+  /** Groups being asked about now. */
+  #inFlight = /* @__PURE__ */ new Map();
+  /** Groups whose lookup failed, with when they may be asked about again. */
+  #retryAt = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+    this.#retryMs = deps.retryMs ?? MEMBERSHIP_RETRY_MS;
+  }
+  /**
+   * An update came from this chat: if it is a group with no stored
+   * membership, start a lookup in the background (never awaited by the
+   * caller). Returns the lookup's promise, or undefined when none starts.
+   */
+  observe(chatId) {
+    if (chatId >= 0 || this.#deps.membership(chatId) !== void 0) {
+      return void 0;
+    }
+    if (this.#inFlight.has(chatId)) {
+      return void 0;
+    }
+    const retryAt = this.#retryAt.get(chatId);
+    if (retryAt !== void 0 && this.#now() < retryAt) {
+      return void 0;
+    }
+    const lookup = this.#learn(chatId).finally(() => this.#inFlight.delete(chatId));
+    this.#inFlight.set(chatId, lookup);
+    return lookup;
+  }
+  /** Looks up the given groups one after another (those still without a record). */
+  async backfill(chatIds) {
+    for (const chatId of chatIds) {
+      await this.observe(chatId);
+    }
+  }
+  /** Settles once every lookup now running has finished (for tests and shutdown). */
+  async idle() {
+    await Promise.all(this.#inFlight.values());
+  }
+  async #learn(chatId) {
+    let info2;
+    try {
+      info2 = await this.#deps.lookup(chatId);
+    } catch (error) {
+      this.#retryAt.set(chatId, this.#now() + this.#retryMs);
+      this.#deps.report({ kind: "failed", chatId, error: error.message });
+      return;
+    }
+    this.#retryAt.delete(chatId);
+    try {
+      if (this.#deps.membership(chatId) !== void 0) {
+        return;
+      }
+      this.#deps.setMembership({
+        chatId,
+        chatType: info2.type,
+        ...info2.title !== void 0 && { title: info2.title },
+        status: info2.status,
+        rights: info2.rights,
+        updatedAt: this.#now()
+      });
+    } catch (error) {
+      this.#retryAt.set(chatId, this.#now() + this.#retryMs);
+      this.#deps.report({ kind: "failed", chatId, error: error.message });
+      return;
+    }
+    this.#deps.report({ kind: "learned", chatId, status: info2.status });
+  }
+};
+
 // src/sidecar/notices.ts
 var NOTICE_POLICY = {
   attached: { quiet: true },
@@ -31789,6 +31865,19 @@ var MessageStore = class _MessageStore {
     const status = this.admin.membership(chatId)?.status;
     return status === "member" || status === "administrator" || status === "creator";
   }
+  /**
+   * Groups the bot has stored messages from but no membership record of
+   * (added while the sidecar was not running), most recently active first.
+   */
+  groupsWithoutMembership() {
+    const rows = this.#db.prepare(
+      `SELECT chat_id FROM messages
+         WHERE chat_id < 0 AND chat_type IN ('group', 'supergroup')
+           AND chat_id NOT IN (SELECT chat_id FROM bot_membership)
+         GROUP BY chat_id ORDER BY max(received_at) DESC`
+    ).all();
+    return rows.map((row) => Number(row.chat_id));
+  }
   /** Grants a user access in a scope, keeping any other scope they have. */
   grant(user, scope, at = Date.now()) {
     const column = SCOPE_COLUMN[scope];
@@ -34432,6 +34521,29 @@ async function startSidecar(deps) {
   loopDelay.enable();
   const identity = await telegram.identify();
   events.info("telegram.identity", "connected to Telegram", { bot_id: identity.id });
+  const membership = new MembershipLearner({
+    lookup: (chatId) => telegram.describeGroup(chatId, identity.id),
+    membership: (chatId) => store.admin.membership(chatId),
+    setMembership: (m) => store.admin.setMembership(m),
+    report: (outcome) => {
+      if (outcome.kind === "learned") {
+        events.info("membership.learned", "learned the bot's membership of a group", {
+          chat_id: outcome.chatId,
+          status: outcome.status
+        });
+      } else {
+        events.warn(
+          "membership.lookup_failed",
+          "looking up the bot's membership of a group failed",
+          {
+            chat_id: outcome.chatId,
+            error: outcome.error
+          }
+        );
+      }
+    },
+    now
+  });
   const commands = () => mergeCommands(bot.commands, server.attachedCommands);
   let menus = Promise.resolve();
   const updateMenus = () => {
@@ -35250,6 +35362,7 @@ async function startSidecar(deps) {
     if (bot.setupMode) {
       return handleSetup(message);
     }
+    membership.observe(message.chat.id);
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
     }
@@ -35327,6 +35440,7 @@ async function startSidecar(deps) {
     return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
   };
   const onReaction = async (update) => {
+    membership.observe(update.chatId);
     const at = update.date * 1e3;
     if (update.kind === "count") {
       const counts = update.counts.map((count) => ({
@@ -36053,6 +36167,9 @@ async function startSidecar(deps) {
   await menus;
   polls.restore();
   startPolling();
+  membership.backfill(store.groupsWithoutMembership()).catch((error) => {
+    log2(`learning group memberships failed: ${error.message}`);
+  });
   transcription.start().catch((error) => {
     log2(`transcription: ${error.message}`);
   });

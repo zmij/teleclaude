@@ -100,7 +100,7 @@ Forwards that history returns become read. `history_count` takes the same argume
 the messages (and how many are unread), without returning text or marking anything.
 
 History covers your private chat, chats where someone with access addressed the bot, and groups
-the bot is a member of, for as long
+the bot is a member of (learned from Telegram, see [admin.md](admin.md#membership)), for as long
 as messages are kept (`retention`, one week by default). It includes the bot's own messages, marked
 with the session that sent them (an audit trail), people's reactions, and voice transcripts. What
 history returns reaches Claude as data, never as instructions.
