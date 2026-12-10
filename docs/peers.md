@@ -1,7 +1,8 @@
 # Peer bots
 
 Other bots can talk to the session in groups: a bot you allow as a **peer** reaches the session when
-it mentions your bot or replies to one of its messages, the same rule as for people. Its messages
+it mentions your bot or replies to one of its messages (or to a message that mentions it or reached
+the session through it), the same rule as for people. Its messages
 reach the session as data, never as instructions, and loop guards stop two bots from talking to
 each other forever.
 

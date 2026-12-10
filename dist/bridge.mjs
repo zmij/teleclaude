@@ -7662,7 +7662,7 @@ var Secret = class {
 };
 var DEFAULT_STATUS_MESSAGE = {
   enabled: true,
-  pin: false,
+  pin: true,
   disconnectedAfterMs: 10 * 60 * 1e3
 };
 var DEFAULT_PEER_LIMITS = { ratePerMinute: 10, maxChain: 6 };
@@ -8395,7 +8395,7 @@ function parseStatusMessage(value, where) {
   const after = map["disconnected-after"];
   return {
     enabled: optionalBoolean(map.enabled, `${where}.enabled`) ?? true,
-    pin: optionalBoolean(map.pin, `${where}.pin`) ?? false,
+    pin: optionalBoolean(map.pin, `${where}.pin`) ?? DEFAULT_STATUS_MESSAGE.pin,
     disconnectedAfterMs: after === void 0 ? DEFAULT_STATUS_MESSAGE.disconnectedAfterMs : after === 0 || after === "0" || after === false || after === "off" ? 0 : parseShortDuration(after, `${where}.disconnected-after`)
   };
 }

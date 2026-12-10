@@ -22898,7 +22898,7 @@ var Secret = class {
 };
 var DEFAULT_STATUS_MESSAGE = {
   enabled: true,
-  pin: false,
+  pin: true,
   disconnectedAfterMs: 10 * 60 * 1e3
 };
 var DEFAULT_PEER_LIMITS = { ratePerMinute: 10, maxChain: 6 };
@@ -23596,7 +23596,7 @@ function parseStatusMessage(value, where) {
   const after = map["disconnected-after"];
   return {
     enabled: optionalBoolean(map.enabled, `${where}.enabled`) ?? true,
-    pin: optionalBoolean(map.pin, `${where}.pin`) ?? false,
+    pin: optionalBoolean(map.pin, `${where}.pin`) ?? DEFAULT_STATUS_MESSAGE.pin,
     disconnectedAfterMs: after === void 0 ? DEFAULT_STATUS_MESSAGE.disconnectedAfterMs : after === 0 || after === "0" || after === false || after === "off" ? 0 : parseShortDuration(after, `${where}.disconnected-after`)
   };
 }
@@ -27453,7 +27453,7 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
     }
     return deliverable(message, text2);
   }
-  if (!toBot && !mentionsBot(message, bot) && !repliesToBot(message, bot)) {
+  if (!toBot && !mentionsBot(message, bot) && !repliesToAddressed(message, bot, access)) {
     return { action: "ignore", reason: "not-addressed" };
   }
   if (from.id !== access.ownerId && !access.groupUsers.has(from.id)) {
@@ -27469,7 +27469,7 @@ function routePeer(message, bot, access) {
   if (message.forward_origin !== void 0) {
     return { action: "ignore", reason: "forwarded" };
   }
-  const addressed = isEphemeralToBot(message, bot) || mentionsBot(message, bot) || repliesToBot(message, bot) || addressedCommand(message, bot)?.explicit === true;
+  const addressed = isEphemeralToBot(message, bot) || mentionsBot(message, bot) || repliesToAddressed(message, bot, access) || addressedCommand(message, bot)?.explicit === true;
   if (!addressed) {
     return { action: "ignore", reason: "peer-not-addressed" };
   }
@@ -27507,9 +27507,12 @@ function isEphemeral(message) {
 function isEphemeralToBot(message, bot) {
   return isEphemeral(message) && message.receiver_user?.id === bot.id;
 }
-function repliesToBot(message, bot) {
+function repliesToAddressed(message, bot, access) {
   const target = replyTarget(message);
-  return target !== void 0 && target.from?.id === bot.id;
+  if (target === void 0) {
+    return false;
+  }
+  return target.from?.id === bot.id || mentionsBot(target, bot) || access.wasAddressed?.(message.chat.id, target.message_id) === true;
 }
 function replyTarget(message) {
   const target = message.reply_to_message;
@@ -31190,6 +31193,8 @@ var StatusBoard = class {
   /** Updates run one at a time, so two can't both send a new message. */
   #chain = Promise.resolve();
   #closed = false;
+  /** Pinning failed once (no right, ...): logged, and not tried again until the next start. */
+  #pinFailed = false;
   constructor(deps) {
     this.#deps = deps;
     this.#clock = deps.clock ?? timeOfDay;
@@ -31210,7 +31215,7 @@ var StatusBoard = class {
       this.#recent = recentLinesOf(stored.text);
     }
     this.#push(note);
-    if (dropped !== void 0) {
+    if (dropped !== void 0 && this.#deps.attached?.() !== true) {
       this.#armDisconnected(dropped);
     }
     this.#schedule();
@@ -31275,6 +31280,10 @@ var StatusBoard = class {
     return this.#chain;
   }
   async #write() {
+    await this.#writeText();
+    await this.#ensurePinned();
+  }
+  async #writeText() {
     let text2;
     try {
       text2 = renderStatus(await this.#deps.snapshot(), this.#recent, this.#deps.now(), this.#clock);
@@ -31308,6 +31317,9 @@ var StatusBoard = class {
         return;
       }
       this.#safeStore(() => this.#deps.store.retired(stored.row));
+      if (stored.pinned === true && this.#deps.unpin !== void 0) {
+        await this.#deps.unpin(stored.messageId).catch(() => void 0);
+      }
       await this.#sendNew(text2, "replaced");
       return;
     }
@@ -31333,16 +31345,30 @@ var StatusBoard = class {
       how === "sent" ? "status message sent" : "status message replaced",
       { message_id: messageId }
     );
-    if (this.#deps.pin !== void 0) {
-      try {
-        await this.#deps.pin(messageId);
-      } catch (error) {
-        this.#deps.log("warn", "status.failed", "pinning the status message failed", {
-          message_id: messageId,
-          error: error.message
-        });
-      }
+  }
+  /** Pins the current status message when configured and not yet pinned. */
+  async #ensurePinned() {
+    if (this.#deps.pin === void 0 || this.#pinFailed) {
+      return;
     }
+    const stored = this.#safeCurrent();
+    if (stored === void 0 || stored.pinned === true) {
+      return;
+    }
+    try {
+      await this.#deps.pin(stored.messageId);
+    } catch (error) {
+      this.#pinFailed = true;
+      this.#deps.log("warn", "status.failed", "pinning the status message failed", {
+        message_id: stored.messageId,
+        error: error.message
+      });
+      return;
+    }
+    this.#safeStore(() => this.#deps.store.pinned?.(stored.messageId));
+    this.#deps.log("info", "status.pinned", "status message pinned", {
+      message_id: stored.messageId
+    });
   }
   #armDisconnected(text2) {
     this.#disarmDisconnected();
@@ -31352,6 +31378,9 @@ var StatusBoard = class {
     }
     this.#disconnectedTimer = setTimeout(() => {
       this.#disconnectedTimer = void 0;
+      if (this.#deps.attached?.() === true) {
+        return;
+      }
       const minutes2 = Math.round(after / 6e4);
       const line = `No session connected for ${minutes2 >= 1 ? `${minutes2} min` : `${Math.round(after / 1e3)}s`} (${text2.replace(/\.$/, "")}).`;
       this.#deps.sendLine(line).catch((error) => {
@@ -32654,11 +32683,16 @@ var MessageStore = class _MessageStore {
    */
   statusMessage(chatId) {
     const row = this.#db.prepare(
-      `SELECT id, message_id, text FROM messages
+      `SELECT id, message_id, text, pinned_at FROM messages
          WHERE chat_id = ? AND sent_by = 'status' AND deleted_at IS NULL
          ORDER BY id DESC LIMIT 1`
     ).get(chatId);
-    return row === void 0 ? void 0 : { row: row.id, messageId: row.message_id, text: row.text ?? "" };
+    return row === void 0 ? void 0 : {
+      row: row.id,
+      messageId: row.message_id,
+      text: row.text ?? "",
+      pinned: row.pinned_at !== null
+    };
   }
   /** Records a new status message, kept past the bot's retention so a restart finds it. */
   recordStatusMessage(chatId, messageId, text2, at = Date.now()) {
@@ -32672,10 +32706,15 @@ var MessageStore = class _MessageStore {
   updateStatusText(row, text2, at = Date.now()) {
     this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text2, at, row);
   }
-  /** A status message Telegram no longer lets the bot edit: an ordinary sidecar message again. */
+  /**
+   * A status message Telegram no longer lets the bot edit: an ordinary sidecar
+   * message again, and no longer pinned as far as the store knows.
+   */
   retireStatusMessage(row) {
     this.#db.prepare(
-      "UPDATE messages SET sent_by = 'sidecar', keep_until = NULL, keep_reason = NULL WHERE id = ?"
+      `UPDATE messages SET sent_by = 'sidecar', keep_until = NULL, keep_reason = NULL,
+           pinned_at = NULL, pinned_by = NULL, pinned_by_username = NULL, pin_source = NULL
+         WHERE id = ?`
     ).run(row);
   }
   /**
@@ -33647,6 +33686,16 @@ var MessageStore = class _MessageStore {
       groupUsers: new Set(grants.filter((g) => g.group).map((g) => g.userId)),
       peerBots: new Set(this.peers().map((peer) => peer.botId))
     };
+  }
+  /**
+   * Whether a stored message addressed the bot: delivered to the session, or
+   * held back as a backlog that would have been.
+   */
+  wasAddressed(chatId, messageId) {
+    return this.#db.prepare(
+      `SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ?
+             AND action IN ('forward', 'stale') LIMIT 1`
+    ).get(chatId, messageId) !== void 0;
   }
   /** Allows a peer bot (or updates its name). */
   grantPeer(peer, at = Date.now()) {
@@ -37290,7 +37339,16 @@ async function startSidecar(deps) {
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
     }
-    const routed = route(message, identity, store.access(bot.ownerId), commands());
+    const routed = route(
+      message,
+      identity,
+      {
+        ...store.access(bot.ownerId),
+        // A reply to a message that reached the session continues the conversation.
+        wasAddressed: (chatId, messageId) => store.wasAddressed(chatId, messageId)
+      },
+      commands()
+    );
     const lateBy = Date.now() - message.date * 1e3;
     const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
     const tags = hashtagsOf(message);
@@ -37918,6 +37976,12 @@ async function startSidecar(deps) {
           message_id: messageId,
           disable_notification: true
         });
+      },
+      unpin: async (messageId) => {
+        await telegram.callApi("unpinChatMessage", {
+          chat_id: bot.ownerId,
+          message_id: messageId
+        });
       }
     },
     snapshot: async () => {
@@ -37946,7 +38010,17 @@ async function startSidecar(deps) {
       current: () => store.statusMessage(bot.ownerId),
       sent: (messageId, text2) => store.recordStatusMessage(bot.ownerId, messageId, text2),
       edited: (row, text2) => store.updateStatusText(row, text2),
-      retired: (row) => store.retireStatusMessage(row)
+      retired: (row) => store.retireStatusMessage(row),
+      pinned: (messageId) => {
+        store.markPinned({
+          chatId: bot.ownerId,
+          messageId,
+          at: now(),
+          by: identity.id,
+          byUsername: identity.username,
+          source: "bot"
+        });
+      }
     },
     sendLine: async (text2) => {
       const messageIds = await telegram.send(bot.ownerId, text2, { silent: true });
@@ -37954,6 +38028,7 @@ async function startSidecar(deps) {
     },
     now,
     disconnectedAfterMs: statusConfig.disconnectedAfterMs,
+    attached: () => server.isAttached,
     ...deps.statusDebounceMs !== void 0 && { debounceMs: deps.statusDebounceMs },
     log: (level, event, body, attributes) => events[level](event, body, attributes)
   }) : void 0;
