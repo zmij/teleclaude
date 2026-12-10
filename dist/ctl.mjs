@@ -9251,6 +9251,7 @@ var LIMITS = {
 };
 var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
 var MAX_HISTORY_MESSAGES = 200;
+var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
 var ProtocolError = class extends Error {
   name = "ProtocolError";
 };
@@ -9466,6 +9467,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
+        ...message.settings !== void 0 && { settings: message.settings },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },
@@ -11026,6 +11028,15 @@ async function request(verb, sessionId) {
         throw new Error("tags --set reads a JSON list of overrides on stdin");
       }
       return { type: "tags", sessionId, overrides };
+    }
+    case "settings": {
+      let settings;
+      try {
+        settings = JSON.parse(await readStdin());
+      } catch {
+        throw new Error("settings reads a JSON object on stdin");
+      }
+      return { type: "settings", sessionId, settings };
     }
     case "commands": {
       const project = parseProjectFile(await readStdin(), projectFileName(), values.project);

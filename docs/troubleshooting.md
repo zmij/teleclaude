@@ -74,8 +74,9 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no sidecar runs):
   restart of the session itself (Claude Code restarted, or a remote-control service): each bot's
   store records which session was attached last and how that ended, and a session whose
   attachment only dropped attaches again when it starts ("reconnected to … after this session
-  restarted"), however long ago that was. This covers that session only, not a new one. A
-  disconnect or a take-over leaves it detached for good: run `/teleclaude connect` (any session can
+  restarted"), however long ago that was, with what it had changed while attached (watched tags,
+  delegation, widget handlers), which the store keeps for it. This covers that session only, not a
+  new one. A disconnect or a take-over leaves it detached for good, and drops those changes: run `/teleclaude connect` (any session can
   always take a bot over). A sidecar with no sessions exits after 15 minutes and starts again on
   the next connect.
 - **After updating teleclaude, or when the sidecar misbehaves:** `/teleclaude restart [bot]`. It

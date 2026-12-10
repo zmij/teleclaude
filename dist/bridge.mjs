@@ -8378,6 +8378,7 @@ var LIMITS = {
   label: 256,
   text: 64 * 1024
 };
+var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
 var ProtocolError = class extends Error {
   name = "ProtocolError";
 };
@@ -8487,6 +8488,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
+        ...message.settings !== void 0 && { settings: message.settings },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },

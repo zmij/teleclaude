@@ -25386,6 +25386,7 @@ var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
 var MAX_HISTORY_MESSAGES = 200;
 var SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 };
 var MAX_SESSION_COMMANDS = 50;
+var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
 var DELEGATION_MODES = ["off", "triage", "agent", "agent+triage"];
 var ProtocolError = class extends Error {
   name = "ProtocolError";
@@ -25500,6 +25501,16 @@ function parseRequest(value) {
       } catch (error) {
         throw new ProtocolError(error.message);
       }
+    }
+    case "settings": {
+      const settings = record.settings;
+      if (typeof settings !== "object" || settings === null || Array.isArray(settings)) {
+        throw new ProtocolError("settings must be an object");
+      }
+      if (Buffer.byteLength(JSON.stringify(settings)) > MAX_SESSION_SETTINGS_BYTES) {
+        throw new ProtocolError(`settings must be at most ${MAX_SESSION_SETTINGS_BYTES} bytes`);
+      }
+      return { id, type, sessionId, settings };
     }
     case "info": {
       const chatId = optionalInteger(record, "chatId");
@@ -28805,7 +28816,13 @@ var SidecarServer = class {
             this.#log(`session ${sessionId} resumed its attachment`);
           }
         }
-        this.#write(connection, { type: "response", id, ok: true });
+        const settings = resume ? this.#recordedSettings(sessionId) : void 0;
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          ...settings !== void 0 && { settings }
+        });
         await this.#apply(result.effects);
         return;
       }
@@ -28899,6 +28916,26 @@ var SidecarServer = class {
           ok: true,
           tags: { config, overrides, effective: applyTagOverrides(config, overrides) }
         });
+        return;
+      }
+      case "settings": {
+        if (this.#attachments.attached?.sessionId !== sessionId) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the attached session records settings"
+          );
+          return;
+        }
+        try {
+          this.#options.sessions?.saveSettings(sessionId, JSON.stringify(request.settings));
+        } catch (error) {
+          this.#log(`recording a session's settings failed: ${error.message}`);
+          this.#respond(connection, id, "settings-failed", "could not record the settings");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "commands": {
@@ -29538,6 +29575,20 @@ var SidecarServer = class {
       this.#log(`recording an attachment failed: ${error.message}`);
     }
   }
+  /** The session's recorded settings, if any and readable; a store that fails is logged. */
+  #recordedSettings(sessionId) {
+    try {
+      const text2 = this.#options.sessions?.settings(sessionId);
+      if (text2 === void 0) {
+        return void 0;
+      }
+      const value = JSON.parse(text2);
+      return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+    } catch (error) {
+      this.#log(`reading a session's settings failed: ${error.message}`);
+      return void 0;
+    }
+  }
   /** Records how an attachment ended; a store that fails is logged. */
   #recordEnd(sessionId, end) {
     try {
@@ -29994,6 +30045,13 @@ var SESSIONS_SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS sessions_by_attached ON sessions (attached_at);
 `;
+var SESSION_SETTINGS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS session_settings (
+    session_id TEXT    PRIMARY KEY,
+    settings   TEXT    NOT NULL,     -- JSON object, opaque to the sidecar
+    updated_at INTEGER NOT NULL
+  );
+`;
 var KEPT_SESSIONS = 50;
 function toRecord(row) {
   return {
@@ -30015,6 +30073,10 @@ var SessionStore = class {
   #endOpen;
   #latest;
   #prune;
+  #saveSettings;
+  #settings;
+  #clearSettings;
+  #clearOthersSettings;
   constructor(db) {
     this.#upsert = db.prepare(`
       INSERT INTO sessions (session_id, label, attached_at, ended, ended_at)
@@ -30031,10 +30093,19 @@ var SessionStore = class {
       DELETE FROM sessions WHERE session_id NOT IN
         (SELECT session_id FROM sessions ORDER BY attached_at DESC, rowid DESC LIMIT ?)
     `);
+    this.#saveSettings = db.prepare(`
+      INSERT INTO session_settings (session_id, settings, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT (session_id) DO UPDATE SET
+        settings = excluded.settings, updated_at = excluded.updated_at
+    `);
+    this.#settings = db.prepare("SELECT settings FROM session_settings WHERE session_id = ?");
+    this.#clearSettings = db.prepare("DELETE FROM session_settings WHERE session_id = ?");
+    this.#clearOthersSettings = db.prepare("DELETE FROM session_settings WHERE session_id != ?");
   }
   /**
    * A session attached: its row opens (again), and any other open row ends
    * `taken-over` (a takeover) or `dropped` (left open by a sidecar that died).
+   * No other session can resume after this, so their settings go.
    */
   attached(sessionId, label, takenOverFrom, at = Date.now()) {
     if (takenOverFrom !== void 0 && takenOverFrom !== sessionId) {
@@ -30043,10 +30114,26 @@ var SessionStore = class {
     this.#endOpen.run("dropped", at);
     this.#upsert.run(sessionId, label, at);
     this.#prune.run(KEPT_SESSIONS);
+    this.#clearOthersSettings.run(sessionId);
   }
-  /** A session's attachment ended (only an open one; a later end never rewrites it). */
+  /**
+   * A session's attachment ended (only an open one; a later end never rewrites
+   * it). Its settings are kept only if it dropped, for it to resume them.
+   */
   ended(sessionId, end, at = Date.now()) {
     this.#end.run(end, at, sessionId);
+    if (end !== "dropped") {
+      this.#clearSettings.run(sessionId);
+    }
+  }
+  /** Records the session's runtime settings (a JSON object), replacing what it had. */
+  saveSettings(sessionId, settings, at = Date.now()) {
+    this.#saveSettings.run(sessionId, settings, at);
+  }
+  /** The session's recorded runtime settings (JSON), if any. */
+  settings(sessionId) {
+    const row = this.#settings.get(sessionId);
+    return row?.settings;
   }
   /** Ends whatever is still open as `dropped`: on start-up, after a sidecar that died. */
   dropOpen(at = Date.now()) {
@@ -30229,7 +30316,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path7.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 19;
+var SCHEMA_VERSION = 20;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -30598,6 +30685,7 @@ var MessageStore = class _MessageStore {
     upgradeWidgets(db);
     db.exec(SESSIONS_SCHEMA);
     upgradeTags(db);
+    db.exec(SESSION_SETTINGS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
