@@ -56,6 +56,11 @@ export interface GuardRules {
   /** Which decisions the owner is told about (queued ones with Approve and Decline buttons). */
   notifyOwner: GuardNotify;
   /**
+   * Queued-request notices make a sound (`notify-sound`); by default they go
+   * silently, like the bot's other quiet notices.
+   */
+  notifySound: boolean;
+  /**
    * At most this many requests a minute go to the model in the group; the
    * rest get their standing's `decision` at once (a wave of requests is not
    * a wave of model calls).

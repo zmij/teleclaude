@@ -84,11 +84,15 @@ export interface GuardDeps {
   toHelpers: (event: GuardRequestEvent) => boolean;
   /** Tells the attached session (if any) about the request and the verdict. */
   notifySession: (notice: GuardSessionNotice) => void;
-  /** Sends the owner a notice (with buttons for queued requests); returns its id. */
+  /**
+   * Sends the owner a notice (with buttons for queued requests); returns its
+   * id. `sound` asks for a sound even where quiet notices would be silent.
+   */
   tellOwner: (
     text: string,
     keyboard: InlineKeyboard | undefined,
     queued: boolean,
+    sound: boolean,
   ) => Promise<number>;
   /** Edits the owner's notice; no keyboard removes the buttons. */
   editOwnerMessage: (messageId: number, text: string, keyboard?: InlineKeyboard) => Promise<void>;
@@ -497,6 +501,7 @@ export class GuardService {
         ownerNotice(record, verdict, update, failed, buttons),
         buttons ? keyboardFor(chatId, userId) : undefined,
         status === "queued",
+        status === "queued" && rules?.notifySound === true,
       );
       this.#deps.store.setOwnerMessage(chatId, userId, id);
     } catch (error) {

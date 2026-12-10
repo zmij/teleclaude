@@ -2082,7 +2082,7 @@ function parseWelcomeAnswer(
   };
 }
 
-const GUARD_RULE_KEYS = ["notify-owner", "max-per-minute"];
+const GUARD_RULE_KEYS = ["notify-owner", "notify-sound", "max-per-minute"];
 const GUARD_ANSWER_KEYS = ["decision", "sources", ...ROUTE_SPEC_KEYS];
 
 /**
@@ -2135,6 +2135,13 @@ function parseGuardRules(
       throw new ConfigError(`${where}.notify-owner must be queued, all or off`);
     }
   }
+  let notifySound = fallback?.notifySound ?? false;
+  if (map["notify-sound"] !== undefined) {
+    if (typeof map["notify-sound"] !== "boolean") {
+      throw new ConfigError(`${where}.notify-sound must be true or false`);
+    }
+    notifySound = map["notify-sound"];
+  }
   let maxPerMinute = fallback?.maxPerMinute ?? DEFAULT_GUARD_MAX_PER_MINUTE;
   if (map["max-per-minute"] !== undefined) {
     const max = map["max-per-minute"];
@@ -2143,7 +2150,7 @@ function parseGuardRules(
     }
     maxPerMinute = max;
   }
-  return { levels, notifyOwner, maxPerMinute };
+  return { levels, notifyOwner, notifySound, maxPerMinute };
 }
 
 function parseGuardDecision(value: unknown, where: string): GuardDecision {

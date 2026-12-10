@@ -2700,10 +2700,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         guard: notice.guard,
       });
     },
-    tellOwner: async (text, keyboard, queued) => {
+    tellOwner: async (text, keyboard, queued, sound) => {
       const messageIds = await telegram.send(bot.ownerId, text, {
         ...(keyboard !== undefined && { replyMarkup: keyboard }),
-        silent: noticeSilent(queued ? "join-queued" : "join-decided", bot.quietNotices),
+        silent: !sound && noticeSilent(queued ? "join-queued" : "join-decided", bot.quietNotices),
       });
       recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
       const [id] = messageIds;

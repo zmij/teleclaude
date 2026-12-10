@@ -31,6 +31,7 @@ function rules(
       ]),
     ) as GuardRules["levels"],
     notifyOwner: "queued",
+    notifySound: false,
     maxPerMinute: 20,
     ...extra,
   };
@@ -92,7 +93,13 @@ describe("GuardService", () => {
   let helpers: GuardRequestEvent[];
   let attached: boolean;
   let notices: GuardSessionNotice[];
-  let owner: { id: number; text: string; keyboard?: InlineKeyboard; queued: boolean }[];
+  let owner: {
+    id: number;
+    text: string;
+    keyboard?: InlineKeyboard;
+    queued: boolean;
+    sound: boolean;
+  }[];
   let edits: { messageId: number; text: string }[];
   let pressAnswers: (string | undefined)[];
   let failApprove: string | undefined;
@@ -155,8 +162,8 @@ describe("GuardService", () => {
         return true;
       },
       notifySession: (notice) => notices.push(notice),
-      tellOwner: async (text, keyboard, queued) => {
-        owner.push({ id: nextMessage, text, ...(keyboard && { keyboard }), queued });
+      tellOwner: async (text, keyboard, queued, sound) => {
+        owner.push({ id: nextMessage, text, ...(keyboard && { keyboard }), queued, sound });
         return nextMessage++;
       },
       editOwnerMessage: async (messageId, text) => {
@@ -213,6 +220,25 @@ describe("GuardService", () => {
       `g:${CHAT}:${STRANGER}:d`,
     ]);
     expect(owner[0]?.queued).toBe(true);
+    // Silent unless the group asks for a sound.
+    expect(owner[0]?.sound).toBe(false);
+  });
+
+  it("asks for a sound on queued notices with notify-sound, never on decided ones", async () => {
+    config = {
+      groups: new Map([
+        [CHAT, rules({ stranger: "queue" }, { notifyOwner: "all", notifySound: true })],
+      ]),
+    };
+    await service.onJoinRequest(request(STRANGER));
+    expect(owner[0]).toMatchObject({ queued: true, sound: true });
+    config = {
+      groups: new Map([
+        [CHAT, rules({ stranger: "decline" }, { notifyOwner: "all", notifySound: true })],
+      ]),
+    };
+    await service.onJoinRequest(request(STRANGER + 1));
+    expect(owner[1]).toMatchObject({ queued: false, sound: false });
   });
 
   it("decides from settings by standing, and tells the owner only of queued ones", async () => {
