@@ -212,7 +212,22 @@ export interface BotConfig {
   alerts: AlertsConfig;
   /** Hashtags the bot watches (`tags:`), in config order. */
   tags: readonly TagWatch[];
+  /**
+   * Loop guards for peer bots (`peers:`); which bots are peers is kept in the
+   * store and managed with /allow and /revoke. Defaults when absent.
+   */
+  peers?: PeerLimits;
 }
+
+/** The `peers:` section of a bot: how many peer-bot messages reach the session. */
+export interface PeerLimits {
+  /** At most this many peer messages delivered per chat per minute (`rate-per-minute`). */
+  ratePerMinute: number;
+  /** At most this many delivered in a row in a chat with no person writing (`max-chain`). */
+  maxChain: number;
+}
+
+export const DEFAULT_PEER_LIMITS: PeerLimits = { ratePerMinute: 10, maxChain: 6 };
 
 /** What the sidecar alerts the owner about. */
 export type AlertKind = "polling" | "telegram-errors" | "transcription" | "store";
@@ -657,9 +672,11 @@ export function parseConfig(text: string, source = "config"): Config {
           "sidecar",
           "alerts",
           "tags",
+          "peers",
         ],
         where,
       );
+      const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
       const tags = parseTags(bot.tags, `${where}.tags`);
       const quietNotices = bot["quiet-notices"] ?? true;
@@ -750,6 +767,7 @@ export function parseConfig(text: string, source = "config"): Config {
             : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
         alerts,
         tags,
+        peers,
       });
     }
   }
@@ -1103,6 +1121,29 @@ function parseAlerts(value: unknown, where: string): AlertsConfig {
       map.cooldown === undefined
         ? DEFAULT_ALERTS.cooldownMs
         : parseShortDuration(map.cooldown, `${where}.cooldown`),
+  };
+}
+
+/** A bot's `peers:`: `rate-per-minute` and `max-chain`, positive whole numbers. */
+function parsePeerLimits(value: unknown, where: string): PeerLimits {
+  if (value === undefined || value === null) {
+    return DEFAULT_PEER_LIMITS;
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["rate-per-minute", "max-chain"], where);
+  const count = (key: string, fallback: number): number => {
+    const n = map[key];
+    if (n === undefined) {
+      return fallback;
+    }
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n <= 0) {
+      throw new ConfigError(`${where}.${key} must be a positive whole number`);
+    }
+    return n;
+  };
+  return {
+    ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
+    maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain),
   };
 }
 

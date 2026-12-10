@@ -24,7 +24,9 @@ export type NoticeKind =
   /** The sidecar is in trouble (polling stopped, Telegram errors, ...): the owner must notice. */
   | "alert"
   /** The trouble an alert reported is over. */
-  | "alert-recovered";
+  | "alert-recovered"
+  /** A loop guard started holding peer-bot messages back in a chat. */
+  | "peer-guard";
 
 export interface NoticePolicy {
   /**
@@ -49,6 +51,7 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   "no-session": { quiet: false },
   alert: { quiet: false },
   "alert-recovered": { quiet: true },
+  "peer-guard": { quiet: true },
 };
 
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */

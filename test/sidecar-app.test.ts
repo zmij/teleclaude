@@ -4629,4 +4629,162 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(String(edits()[0]?.params.text)).toMatch(/^⌛ Timed out; answer in the app\n/);
     });
   });
+
+  describe("peer bots", () => {
+    const PEER = 70;
+    async function restartWithPeers(peers: BotConfig["peers"]) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, ...(peers !== undefined && { peers }) },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+    /** A group message from a bot, mentioning @test_bot unless `mention` is false. */
+    const fromBot = (id: number, text: string, mention = true): TgMessage => ({
+      ...inGroup(OWNER, text, mention),
+      from: { id, is_bot: true, first_name: `bot${id}`, username: `bot${id}_bot` },
+    });
+    const messages = (events: SessionEvent[]) => events.filter((e) => e.type === "message");
+    const reasonOf = (messageId: number): unknown => {
+      const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
+      try {
+        return (
+          db
+            .prepare("SELECT reason FROM messages WHERE chat_id = ? AND message_id = ?")
+            .get(GROUP, messageId) as { reason: string | null } | undefined
+        )?.reason;
+      } finally {
+        db.close();
+      }
+    };
+
+    it("delivers a peer's message that addresses the bot, marked as a peer with no access", async () => {
+      store.grantPeer({ id: PEER, username: `bot${PEER}_bot` });
+      const events = await attachedSession("a");
+      await telegram.receive(fromBot(71, "@test_bot from a stranger bot"));
+      const unaddressed = fromBot(PEER, "just chatting", false);
+      await telegram.receive(unaddressed);
+      await telegram.receive(fromBot(PEER, "@test_bot hello peer"));
+      await vi.waitFor(() =>
+        expect(messages(events).at(-1)).toMatchObject({
+          text: "@test_bot hello peer",
+          from: { id: PEER, access: "none", peer: true },
+        }),
+      );
+      expect(messages(events)).toHaveLength(1);
+      expect(reasonOf(unaddressed.message_id)).toBe("peer-not-addressed");
+    });
+
+    it("tells a peer nothing when no session is attached", async () => {
+      store.grantPeer({ id: PEER });
+      const before = telegram.sent.length;
+      await telegram.receive(fromBot(PEER, "@test_bot anyone there?"));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(telegram.sent.slice(before)).toEqual([]);
+    });
+
+    it("stops a chain of peer messages until a person writes, telling the owner quietly once", async () => {
+      await restartWithPeers({ ratePerMinute: 100, maxChain: 2 });
+      store.grantPeer({ id: PEER });
+      const events = await attachedSession("a");
+      const sentBefore = telegram.sent.length;
+      await telegram.receive(fromBot(PEER, "@test_bot one"));
+      await telegram.receive(fromBot(PEER, "@test_bot two"));
+      const third = fromBot(PEER, "@test_bot three");
+      await telegram.receive(third);
+      await telegram.receive(fromBot(PEER, "@test_bot four"));
+      await vi.waitFor(() =>
+        expect(
+          telegram.sent.slice(sentBefore).filter((sent) => sent.chatId === OWNER),
+        ).toHaveLength(1),
+      );
+      const notice = telegram.sent.slice(sentBefore).find((sent) => sent.chatId === OWNER);
+      expect(notice?.text).toMatch(/too many messages in a row in "Team"/);
+      expect(telegram.silent[telegram.sent.indexOf(notice as (typeof telegram.sent)[number])]).toBe(
+        true,
+      );
+      await vi.waitFor(() =>
+        expect(messages(events).map((e) => e.type === "message" && e.text)).toEqual([
+          "@test_bot one",
+          "@test_bot two",
+        ]),
+      );
+      expect(reasonOf(third.message_id)).toBe("peer-loop");
+
+      await telegram.receive(inGroup(FRIEND, "a person speaks", false));
+      await telegram.receive(fromBot(PEER, "@test_bot five"));
+      await vi.waitFor(() =>
+        expect(messages(events).at(-1)).toMatchObject({ text: "@test_bot five" }),
+      );
+    });
+
+    it("holds back peer messages over the rate per minute", async () => {
+      await restartWithPeers({ ratePerMinute: 1, maxChain: 100 });
+      store.grantPeer({ id: PEER });
+      const events = await attachedSession("a");
+      await telegram.receive(fromBot(PEER, "@test_bot first"));
+      const second = fromBot(PEER, "@test_bot second");
+      await telegram.receive(second);
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      expect(reasonOf(second.message_id)).toBe("peer-rate-limited");
+    });
+
+    it("gives a peer nothing that access gives: no commands, no button presses", async () => {
+      store.grantPeer({ id: PEER });
+      const events = await attachedSession("a");
+      const sentBefore = telegram.sent.length;
+      const command: TgMessage = {
+        ...fromBot(PEER, "/users@test_bot", false),
+        entities: [{ type: "bot_command", offset: 0, length: 15 }],
+      };
+      await telegram.receive(command);
+      // Passed on as text (it names the bot), never answered by the sidecar.
+      await vi.waitFor(() =>
+        expect(messages(events).at(-1)).toMatchObject({
+          text: "/users@test_bot",
+          from: { peer: true },
+        }),
+      );
+      expect(messages(events).at(-1)).not.toHaveProperty("command");
+      expect(telegram.sent.slice(sentBefore).filter((sent) => sent.chatId !== GROUP)).toEqual([]);
+
+      const reply = await request({
+        type: "send",
+        sessionId: "a",
+        text: "Pick",
+        chatId: GROUP,
+        buttons: [[{ text: "Go" }]],
+      });
+      const messageId = reply.sent?.messageIds[0] as number;
+      const data = telegram.keyboards
+        .get(messageId)
+        ?.inline_keyboard.flat()
+        .find((entry) => entry.text === "Go")?.callback_data as string;
+      await telegram.press({
+        id: "peer-press",
+        from: { id: PEER, is_bot: true, first_name: "peer" },
+        message: { message_id: messageId, chat: { id: GROUP } },
+        data,
+      });
+      expect(telegram.answered).toEqual([
+        { id: "peer-press", text: "Only people allowed to use this bot can press these buttons." },
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(events.filter((e) => e.type === "button-press")).toEqual([]);
+    });
+
+    it("lists peers among contacts, marked as such", async () => {
+      store.grantPeer({ id: PEER, name: "Peer", username: "peer_bot" });
+      await attachedSession("a");
+      const reply = await request({ type: "contacts", sessionId: "a", kind: "all", limit: 50 });
+      expect(reply.contacts?.users).toContainEqual(
+        expect.objectContaining({ id: PEER, peer: true, access: { dm: false, group: false } }),
+      );
+    });
+  });
 });

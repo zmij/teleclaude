@@ -146,6 +146,86 @@ describe("route: groups", () => {
   });
 });
 
+describe("route: peer bots", () => {
+  const PEER = 70;
+  const OTHER_BOT = 71;
+  const withPeers: Access = { ...access, peerBots: new Set([PEER, bot.id]) };
+  const asBot = (message: TgMessage, id: number): TgMessage => ({
+    ...message,
+    from: { id, is_bot: true, first_name: "B", username: `b${id}` },
+  });
+
+  it("delivers a peer's group message that mentions the bot, as data", () => {
+    expect(route(asBot(mention(OWNER), PEER), bot, withPeers)).toEqual({
+      action: "forward",
+      text: "@test_bot please look",
+      peer: true,
+    });
+  });
+
+  it("delivers a peer's reply to the bot's message", () => {
+    const reply: TgMessage = {
+      ...asBot(group(OWNER, "answer"), PEER),
+      reply_to_message: {
+        message_id: 1,
+        date: 1,
+        chat: { id: -100123, type: "supergroup" },
+        from: { id: bot.id, is_bot: true },
+      },
+    };
+    expect(route(reply, bot, withPeers)).toEqual({ action: "forward", text: "answer", peer: true });
+  });
+
+  it("stores a peer's message that does not address the bot", () => {
+    expect(route(asBot(group(OWNER, "chatter"), PEER), bot, withPeers)).toEqual({
+      action: "ignore",
+      reason: "peer-not-addressed",
+    });
+  });
+
+  it("never runs a peer's command, but passes one naming the bot on as text", () => {
+    const named = asBot(
+      group(OWNER, "/allow@test_bot bot 5", [{ type: "bot_command", offset: 0, length: 15 }]),
+      PEER,
+    );
+    expect(route(named, bot, withPeers)).toEqual({
+      action: "forward",
+      text: "/allow@test_bot bot 5",
+      peer: true,
+    });
+    const bare = asBot(
+      group(OWNER, "/allow bot 5", [{ type: "bot_command", offset: 0, length: 6 }]),
+      PEER,
+    );
+    expect(route(bare, bot, withPeers)).toEqual({ action: "ignore", reason: "peer-not-addressed" });
+  });
+
+  it("ignores bots that are not peers, a peer in a private chat, forwards, and itself", () => {
+    expect(route(asBot(mention(OWNER), OTHER_BOT), bot, withPeers)).toEqual({
+      action: "ignore",
+      reason: "from-bot",
+    });
+    expect(route(asBot(dm(OWNER, "hi"), PEER), bot, withPeers)).toEqual({
+      action: "ignore",
+      reason: "from-bot",
+    });
+    const forwarded: TgMessage = {
+      ...asBot(mention(OWNER), PEER),
+      forward_origin: { type: "user", sender_user: { id: OWNER } },
+    };
+    expect(route(forwarded, bot, withPeers)).toEqual({ action: "ignore", reason: "forwarded" });
+    expect(route(asBot(mention(OWNER), bot.id), bot, withPeers)).toEqual({
+      action: "ignore",
+      reason: "from-bot",
+    });
+    // Without peers, every bot is ignored as before.
+    expect(route(asBot(mention(OWNER), PEER), bot, access)).toEqual({
+      action: "ignore",
+      reason: "from-bot",
+    });
+  });
+});
+
 describe("route: replies to the bot", () => {
   const botMessage: TgMessage = {
     message_id: 10,

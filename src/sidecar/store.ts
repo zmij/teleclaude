@@ -51,7 +51,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 20;
+const SCHEMA_VERSION = 21;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -250,6 +250,20 @@ const SCHEMA = `
     username   TEXT,
     dm         INTEGER NOT NULL DEFAULT 0,  -- private messages reach the session
     grp        INTEGER NOT NULL DEFAULT 0,  -- group mentions reach the session
+    updated_at INTEGER NOT NULL             -- ms since epoch
+  );
+`;
+
+/**
+ * Schema 21: peer bots, other bots whose group messages that address this
+ * bot reach the session (as data). Kept apart from the access table, so a peer gains
+ * nothing that access grants: no commands, buttons, keep reactions or pins.
+ */
+const PEERS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS peers (
+    bot_id     INTEGER PRIMARY KEY,
+    name       TEXT,
+    username   TEXT,
     updated_at INTEGER NOT NULL             -- ms since epoch
   );
 `;
@@ -468,6 +482,14 @@ export interface AccessGrant {
   updatedAt: number;
 }
 
+/** A peer bot the owner allowed: its group messages that address this bot reach the session. */
+export interface PeerGrant {
+  botId: number;
+  name?: string;
+  username?: string;
+  updatedAt: number;
+}
+
 /** Who the grant is for, as far as Telegram told us. */
 export interface Grantee {
   id: number;
@@ -643,6 +665,7 @@ export class MessageStore {
     db.exec(SESSIONS_SCHEMA); // 17 → 18: attached sessions and how each attachment ended
     upgradeTags(db); // 18 → 19: the hashtags of each message
     db.exec(SESSION_SETTINGS_SCHEMA); // 19 → 20: the attached session's runtime settings
+    db.exec(PEERS_SCHEMA); // 20 → 21: peer bots
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -1788,6 +1811,7 @@ export class MessageStore {
         group_last: number | null;
       }[];
       const grants = new Map(this.grants().map((grant) => [grant.userId, grant]));
+      const peers = new Map(this.peers().map((peer) => [peer.botId, peer]));
       const seen = new Set<number>();
       users = rows.map((row) => {
         seen.add(row.id);
@@ -1800,6 +1824,7 @@ export class MessageStore {
           ...(username !== undefined && { username }),
           ...(row.id === ownerId && { owner: true as const }),
           access: { dm: grant?.dm ?? false, group: grant?.group ?? false },
+          ...(peers.has(row.id) && { peer: true as const }),
           privateMessages: row.private_messages,
           ...(row.private_last !== null && { privateLastAt: row.private_last }),
           groupMessages: row.group_messages,
@@ -1815,6 +1840,20 @@ export class MessageStore {
             ...(grant.username !== undefined && { username: grant.username }),
             ...(grant.userId === ownerId && { owner: true as const }),
             access: { dm: grant.dm, group: grant.group },
+            privateMessages: 0,
+            groupMessages: 0,
+          });
+        }
+      }
+      // Peer bots that have not written within retention.
+      for (const peer of peers.values()) {
+        if (!seen.has(peer.botId) && !grants.has(peer.botId)) {
+          users.push({
+            id: peer.botId,
+            ...(peer.name !== undefined && { name: peer.name }),
+            ...(peer.username !== undefined && { username: peer.username }),
+            access: { dm: false, group: false },
+            peer: true,
             privateMessages: 0,
             groupMessages: 0,
           });
@@ -2244,7 +2283,74 @@ export class MessageStore {
       ownerId,
       dmUsers: new Set(grants.filter((g) => g.dm).map((g) => g.userId)),
       groupUsers: new Set(grants.filter((g) => g.group).map((g) => g.userId)),
+      peerBots: new Set(this.peers().map((peer) => peer.botId)),
     };
+  }
+
+  /** Allows a peer bot (or updates its name). */
+  grantPeer(peer: Grantee, at = Date.now()): void {
+    this.#db
+      .prepare(
+        `INSERT INTO peers (bot_id, name, username, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (bot_id) DO UPDATE SET
+           name = coalesce(excluded.name, name),
+           username = coalesce(excluded.username, username),
+           updated_at = excluded.updated_at`,
+      )
+      .run(peer.id, peer.name ?? null, peer.username ?? null, at);
+  }
+
+  /** Stops treating a bot as a peer; returns whether it was one. */
+  revokePeer(botId: number): boolean {
+    const result = this.#db.prepare("DELETE FROM peers WHERE bot_id = ?").run(botId);
+    return Number(result.changes) > 0;
+  }
+
+  /** The peer bots, for routing and for listing to the owner. */
+  peers(): PeerGrant[] {
+    const rows = this.#db
+      .prepare("SELECT bot_id, name, username, updated_at FROM peers ORDER BY bot_id")
+      .all() as {
+      bot_id: number;
+      name: string | null;
+      username: string | null;
+      updated_at: number;
+    }[];
+    return rows.map((r) => ({
+      botId: r.bot_id,
+      ...(r.name !== null && { name: r.name }),
+      ...(r.username !== null && { username: r.username }),
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  /** Whether a bot is a peer. */
+  isPeer(botId: number): boolean {
+    return this.#db.prepare("SELECT 1 FROM peers WHERE bot_id = ?").get(botId) !== undefined;
+  }
+
+  /**
+   * The latest sender with this @username among stored messages (case
+   * ignored), to name a bot by its handle; undefined when none wrote within
+   * the retention.
+   */
+  senderByUsername(username: string): Grantee | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT sender_id, sender_name, sender_username FROM messages
+         WHERE sender_id IS NOT NULL AND lower(sender_username) = lower(?)
+         ORDER BY received_at DESC LIMIT 1`,
+      )
+      .get(username.replace(/^@/, "")) as
+      | { sender_id: number; sender_name: string | null; sender_username: string | null }
+      | undefined;
+    return row === undefined
+      ? undefined
+      : {
+          id: row.sender_id,
+          ...(row.sender_name !== null && { name: row.sender_name }),
+          ...(row.sender_username !== null && { username: row.sender_username }),
+        };
   }
 
   /** Whether the database answers a trivial query (for health checks). */

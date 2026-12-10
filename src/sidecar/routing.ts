@@ -16,7 +16,12 @@
  *   from someone with access they are stored and acknowledged (collected), in
  *   groups only stored; the session reads them through history.
  *
- * Access grants live in the message store and are managed by the owner.
+ * - Bots: ignored, except peer bots the owner allowed. A peer's group message
+ *   that addresses this bot (mention, reply, or a command naming it) goes to
+ *   the session as data, never as a command; the sidecar's loop guards
+ *   (peers.ts) may still hold it back. Private messages from bots are ignored.
+ *
+ * Access grants and peers live in the message store and are managed by the owner.
  *
  * The Telegram shapes below are the subset of the Bot API's `Message` this
  * module reads; grammY's types are structurally compatible.
@@ -137,13 +142,21 @@ export interface Access {
   dmUsers: ReadonlySet<number>;
   /** Users besides the owner whose group mentions reach the session. */
   groupUsers: ReadonlySet<number>;
+  /** Peer bots: their group messages that address this bot reach the session, as data. */
+  peerBots?: ReadonlySet<number> | undefined;
 }
 
 export type IgnoreReason =
   /** A channel post or a message without a sender. */
   | "unsupported-chat"
-  /** Sent by a bot. */
+  /** Sent by a bot that is not a peer (or by any bot in a private chat). */
   | "from-bot"
+  /** A peer bot's group message that does not address this bot. */
+  | "peer-not-addressed"
+  /** Set by the sidecar: a peer bot's message over the per-chat rate limit. */
+  | "peer-rate-limited"
+  /** Set by the sidecar: too many peer messages in a row with no person writing in between. */
+  | "peer-loop"
   /** A group message that does not address this bot. */
   | "not-addressed"
   /** Addressed to the bot from a group by someone not allowed to. */
@@ -160,7 +173,8 @@ export const BOT_COMMANDS = {
   help: { description: "What this bot does and how to use it", ownerOnly: false },
   status: { description: "Show whether a Claude session is connected", ownerOnly: false },
   allow: {
-    description: "Grant access: /allow dm|group|both, on a forwarded message",
+    description:
+      "Grant access: /allow dm|group|both on a forwarded message, or /allow bot for a peer",
     ownerOnly: true,
   },
   revoke: {
@@ -185,7 +199,8 @@ interface AddressedCommand extends UserCommand {
 }
 
 export type Route =
-  | { action: "forward"; text: string; command?: UserCommand }
+  /** `peer`: from a peer bot, delivered as data (never a command). */
+  | { action: "forward"; text: string; command?: UserCommand; peer?: true }
   /** Answered by the sidecar with a configured response. */
   /** Answered by the sidecar with a configured response: text, a picture, or both. */
   | { action: "respond"; text?: string; photo?: string }
@@ -221,7 +236,7 @@ export function route(
     return { action: "ignore", reason: "unsupported-chat" };
   }
   if (from.is_bot) {
-    return { action: "ignore", reason: "from-bot" };
+    return routePeer(message, bot, access);
   }
   const text = message.text ?? message.caption;
 
@@ -303,6 +318,35 @@ export function route(
     return { action: "ignore", reason: "not-allowed" };
   }
   return deliverable(message, text);
+}
+
+/**
+ * A bot's message: only a peer's, in a group, that addresses this bot reaches
+ * the session, as plain text (a command in it is never run).
+ */
+function routePeer(message: TgMessage, bot: BotIdentity, access: Access): Route {
+  const { chat, from } = message;
+  if (
+    from === undefined ||
+    from.id === bot.id ||
+    access.peerBots?.has(from.id) !== true ||
+    (chat.type !== "group" && chat.type !== "supergroup")
+  ) {
+    return { action: "ignore", reason: "from-bot" };
+  }
+  if (message.forward_origin !== undefined) {
+    return { action: "ignore", reason: "forwarded" };
+  }
+  const addressed =
+    isEphemeralToBot(message, bot) ||
+    mentionsBot(message, bot) ||
+    repliesToBot(message, bot) ||
+    addressedCommand(message, bot)?.explicit === true;
+  if (!addressed) {
+    return { action: "ignore", reason: "peer-not-addressed" };
+  }
+  const routed = deliverable(message, message.text ?? message.caption);
+  return routed.action === "forward" ? { ...routed, peer: true } : routed;
 }
 
 /** Text, or media (with or without a caption), goes to the session; anything else has nothing to deliver. */

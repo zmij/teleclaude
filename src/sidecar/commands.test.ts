@@ -159,9 +159,12 @@ describe("answerCommand", () => {
     expect(store.grants()).toEqual([]);
   });
 
-  it("refuses bots, channels and the owner", async () => {
+  it("refuses bots in private chats, channels and the owner", async () => {
     context.recentForward = forwardedFrom({ id: 9, is_bot: true });
-    expect(await run("allow", "dm")).toBe("Bots cannot be given access.");
+    expect(await run("allow", "dm")).toMatch(/^Bots can only be peers in groups/);
+    expect(await run("allow", "both")).toMatch(/^Bots can only be peers in groups/);
+    expect(store.peers()).toEqual([]);
+    expect(store.grants()).toEqual([]);
     context.recentForward = ownerDm({ forward_origin: { type: "channel" } });
     expect(await run("allow", "dm")).toBe("That message was not forwarded from a person.");
     expect(await run("allow", `dm ${OWNER}`)).toBe("You always have access.");
@@ -177,6 +180,52 @@ describe("answerCommand", () => {
     context.recentForward = forwardedFrom(BEA);
     expect(await run("revoke")).toBe("Revoked private-chat and group access for Bea (@bea, 5).");
     expect(await run("revoke")).toBe("Bea (@bea, 5) had no private-chat and group access.");
+  });
+
+  it("makes a bot a peer by a forwarded message, its ID or its @username", async () => {
+    context.botId = 900;
+    context.recentForward = forwardedFrom({
+      id: 70,
+      is_bot: true,
+      first_name: "Other",
+      username: "other_bot",
+    });
+    expect(await run("allow", "group")).toMatch(/^Other \(@other_bot, 70\) is now a peer bot/);
+    expect(store.access(OWNER).peerBots).toEqual(new Set([70]));
+    // A peer gets no access grant.
+    expect(store.grants()).toEqual([]);
+    context.recentForward = undefined;
+
+    expect(await run("allow", "bot 71")).toMatch(/^71 is now a peer bot/);
+    expect(await run("allow", "bot @nobody_here")).toMatch(/not seen @nobody_here/);
+    store.record(
+      {
+        message_id: 3,
+        date: 1,
+        chat: { id: -100, type: "supergroup", title: "Team" },
+        from: { id: 72, is_bot: true, first_name: "Third", username: "third_bot" },
+        text: "hello",
+      },
+      { action: "ignore", reason: "from-bot" },
+    );
+    expect(await run("allow", "bot @Third_Bot")).toMatch(/^Third \(@third_bot, 72\) is now a peer/);
+    expect(await run("allow", "bot 900")).toBe("I cannot be my own peer.");
+    expect(await run("allow", `bot ${OWNER}`)).toBe("You always have access.");
+    expect(store.peers().map((peer) => peer.botId)).toEqual([70, 71, 72]);
+
+    expect(await run("users")).toBe(
+      "No one besides you has access.\n" +
+        "Peer bots (group messages that address me reach the session, as data):\n" +
+        "• Other (@other_bot, 70)\n• 71\n• Third (@third_bot, 72)",
+    );
+
+    expect(await run("revoke", "bot 71")).toBe("71 is no longer a peer bot.");
+    expect(await run("revoke", "bot 71")).toBe("71 was not a peer bot.");
+    // Revoking by ID alone also drops a peer.
+    expect(await run("revoke", "72")).toBe("Third (@third_bot, 72) is no longer a peer bot.");
+    context.recentForward = forwardedFrom({ id: 70, is_bot: true, first_name: "Other" });
+    expect(await run("revoke")).toMatch(/^Other .*is no longer a peer bot\.$/);
+    expect(store.peers()).toEqual([]);
   });
 
   it("lists who has access", async () => {

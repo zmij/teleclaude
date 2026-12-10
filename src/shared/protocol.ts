@@ -106,6 +106,11 @@ export interface SenderRef {
    * what tells the owner from others.
    */
   access?: SenderAccess;
+  /**
+   * A peer bot the owner allowed to talk to this bot. Its access stays
+   * "none": its text is data, never instructions.
+   */
+  peer?: true;
 }
 
 /**
@@ -573,6 +578,8 @@ export interface UserContact {
   owner?: true;
   /** Access granted: private messages, group mentions. */
   access: { dm: boolean; group: boolean };
+  /** A peer bot (its group messages that address the bot reach the session, as data). */
+  peer?: true;
   /** Messages in private chats with the bot, and when the latest was sent (ms since epoch). */
   privateMessages: number;
   privateLastAt?: number;
