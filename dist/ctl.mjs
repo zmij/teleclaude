@@ -7832,6 +7832,10 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
 
+// src/shared/boosts.ts
+var BOOST_THANKS_ROUTES = ["deterministic"];
+var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
+
 // src/shared/reactions.ts
 var REACTION_EMOJI = [
   "\u{1F44D}",
@@ -8104,11 +8108,11 @@ var WELCOME_PLACEHOLDERS = [
   "group"
 ];
 var PLACEHOLDER = /\{(\w+)\}/g;
-function unknownPlaceholders(template) {
+function unknownPlaceholders(template, known = WELCOME_PLACEHOLDERS) {
   const unknown = /* @__PURE__ */ new Set();
   for (const match of template.matchAll(PLACEHOLDER)) {
     const name = match[1];
-    if (!WELCOME_PLACEHOLDERS.includes(name)) {
+    if (!known.includes(name)) {
       unknown.add(name);
     }
   }
@@ -8802,12 +8806,14 @@ function parseConfig(text2, source = "config", managed, options2 = {}) {
           "peers",
           "status-message",
           "strangers",
-          "welcome"
+          "welcome",
+          "boosts"
         ],
         where
       );
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const welcome = bot.welcome === void 0 || bot.welcome === null ? void 0 : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
+      const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
@@ -8885,6 +8891,7 @@ function parseConfig(text2, source = "config", managed, options2 = {}) {
         statusMessage,
         strangers,
         ...welcome !== void 0 && { welcome },
+        ...boosts !== void 0 && { boosts },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -9366,6 +9373,87 @@ function parseStrangerRules(map, fallback, where) {
     route,
     ...refusal !== void 0 && { refusal: refusal.trim() },
     ratePerHour: rate
+  };
+}
+var BOOST_RULE_KEYS = ["thanks", "notify-owner"];
+var BOOST_THANKS_KEYS = ["text", "format", "visibility", "topic", ...ROUTE_SPEC_KEYS];
+function parseBoosts(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...BOOST_RULE_KEYS, "groups"], where);
+  const hasDefault = Object.keys(map).some((key) => key !== "groups");
+  const base = parseBoostRules(map, void 0, where);
+  const groups = /* @__PURE__ */ new Map();
+  if (map.groups !== void 0 && map.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+      const chatId = Number(key);
+      const at = `${where}.groups.${key}`;
+      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+        throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
+      }
+      const rules = entry === null ? {} : expectMap(entry, at);
+      rejectUnknownKeys(rules, BOOST_RULE_KEYS, at);
+      groups.set(chatId, parseBoostRules(rules, hasDefault ? base : void 0, at));
+    }
+  }
+  return { ...hasDefault && { default: base }, groups };
+}
+function parseBoostRules(map, fallback, where) {
+  let thanks = fallback?.thanks;
+  if ("thanks" in map) {
+    const entry = map.thanks;
+    thanks = entry === "off" || entry === false || entry === null ? void 0 : parseBoostThanks(entry, `${where}.thanks`);
+  }
+  let notifyOwner = fallback?.notifyOwner ?? false;
+  if (map["notify-owner"] !== void 0) {
+    if (typeof map["notify-owner"] !== "boolean") {
+      throw new ConfigError(`${where}.notify-owner must be true or false`);
+    }
+    notifyOwner = map["notify-owner"];
+  }
+  return { ...thanks !== void 0 && { thanks }, notifyOwner };
+}
+function parseBoostThanks(value, where) {
+  const map = typeof value === "string" ? { text: value } : expectMap(value, where);
+  rejectUnknownKeys(map, BOOST_THANKS_KEYS, where);
+  const spec = asConfigError(
+    () => parseRouteSpec(map, where, {
+      allowed: BOOST_THANKS_ROUTES,
+      default: "deterministic",
+      refused: {
+        agent: "a booster's name is someone else's text; thanks never reach the main session",
+        triage: "helper-written thanks are not supported yet",
+        delegate: "helper-written thanks are not supported yet"
+      },
+      readInstructions: () => {
+        throw new ConfigError(`${where}: thanks take no instructions`);
+      }
+    })
+  );
+  if (typeof map.text !== "string" || map.text.trim() === "") {
+    throw new ConfigError(`${where}.text must be a non-empty text`);
+  }
+  const unknown = unknownPlaceholders(map.text, BOOST_PLACEHOLDERS);
+  if (unknown.length > 0) {
+    const known = BOOST_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+    throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
+  }
+  const format = map.format;
+  if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
+    throw new ConfigError(`${where}.format must be plain, markdown or html`);
+  }
+  const visibility = map.visibility ?? "ephemeral";
+  if (visibility !== "public" && visibility !== "ephemeral") {
+    throw new ConfigError(`${where}.visibility must be public or ephemeral`);
+  }
+  if (map.topic !== void 0 && (typeof map.topic !== "number" || !Number.isSafeInteger(map.topic) || map.topic <= 0)) {
+    throw new ConfigError(`${where}.topic must be a forum topic's thread id`);
+  }
+  return {
+    ...spec,
+    text: map.text.trim(),
+    ...format !== void 0 && { format },
+    visibility,
+    ...typeof map.topic === "number" && { topic: map.topic }
   };
 }
 var WELCOME_RULE_KEYS = ["topic", "visibility", "retention", "max-per-minute"];

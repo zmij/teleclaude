@@ -22381,6 +22381,14 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
 
+// src/shared/boosts.ts
+var BOOST_THANKS_ROUTES = ["deterministic"];
+function boostRules(config, chatId) {
+  return config?.groups.get(chatId) ?? config?.default;
+}
+var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
+var BOOST_SOURCES = ["premium", "gift_code", "giveaway"];
+
 // src/shared/reactions.ts
 var REACTION_EMOJI = [
   "\u{1F44D}",
@@ -23126,20 +23134,23 @@ var WELCOME_PLACEHOLDERS = [
   "group"
 ];
 var PLACEHOLDER = /\{(\w+)\}/g;
-function unknownPlaceholders(template) {
+function unknownPlaceholders(template, known = WELCOME_PLACEHOLDERS) {
   const unknown = /* @__PURE__ */ new Set();
   for (const match of template.matchAll(PLACEHOLDER)) {
     const name = match[1];
-    if (!WELCOME_PLACEHOLDERS.includes(name)) {
+    if (!known.includes(name)) {
       unknown.add(name);
     }
   }
   return [...unknown];
 }
 function renderWelcome(template, format, values2) {
+  return renderTemplate(template, format, values2);
+}
+function renderTemplate(template, format, values2) {
   const order = [];
   const marked = template.replace(PLACEHOLDER, (whole, name) => {
-    if (!WELCOME_PLACEHOLDERS.includes(name)) {
+    if (!Object.hasOwn(values2, name)) {
       return whole;
     }
     order.push(values2[name]);
@@ -23896,12 +23907,14 @@ function parseConfig(text2, source = "config", managed, options = {}) {
           "peers",
           "status-message",
           "strangers",
-          "welcome"
+          "welcome",
+          "boosts"
         ],
         where
       );
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const welcome = bot.welcome === void 0 || bot.welcome === null ? void 0 : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
+      const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
@@ -23979,6 +23992,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
         statusMessage,
         strangers,
         ...welcome !== void 0 && { welcome },
+        ...boosts !== void 0 && { boosts },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -24425,6 +24439,87 @@ function parseStrangerRules(map, fallback, where) {
     route: route2,
     ...refusal !== void 0 && { refusal: refusal.trim() },
     ratePerHour: rate
+  };
+}
+var BOOST_RULE_KEYS = ["thanks", "notify-owner"];
+var BOOST_THANKS_KEYS = ["text", "format", "visibility", "topic", ...ROUTE_SPEC_KEYS];
+function parseBoosts(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...BOOST_RULE_KEYS, "groups"], where);
+  const hasDefault = Object.keys(map).some((key) => key !== "groups");
+  const base = parseBoostRules(map, void 0, where);
+  const groups = /* @__PURE__ */ new Map();
+  if (map.groups !== void 0 && map.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+      const chatId = Number(key);
+      const at = `${where}.groups.${key}`;
+      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+        throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
+      }
+      const rules = entry === null ? {} : expectMap(entry, at);
+      rejectUnknownKeys(rules, BOOST_RULE_KEYS, at);
+      groups.set(chatId, parseBoostRules(rules, hasDefault ? base : void 0, at));
+    }
+  }
+  return { ...hasDefault && { default: base }, groups };
+}
+function parseBoostRules(map, fallback, where) {
+  let thanks = fallback?.thanks;
+  if ("thanks" in map) {
+    const entry = map.thanks;
+    thanks = entry === "off" || entry === false || entry === null ? void 0 : parseBoostThanks(entry, `${where}.thanks`);
+  }
+  let notifyOwner = fallback?.notifyOwner ?? false;
+  if (map["notify-owner"] !== void 0) {
+    if (typeof map["notify-owner"] !== "boolean") {
+      throw new ConfigError(`${where}.notify-owner must be true or false`);
+    }
+    notifyOwner = map["notify-owner"];
+  }
+  return { ...thanks !== void 0 && { thanks }, notifyOwner };
+}
+function parseBoostThanks(value, where) {
+  const map = typeof value === "string" ? { text: value } : expectMap(value, where);
+  rejectUnknownKeys(map, BOOST_THANKS_KEYS, where);
+  const spec = asConfigError(
+    () => parseRouteSpec(map, where, {
+      allowed: BOOST_THANKS_ROUTES,
+      default: "deterministic",
+      refused: {
+        agent: "a booster's name is someone else's text; thanks never reach the main session",
+        triage: "helper-written thanks are not supported yet",
+        delegate: "helper-written thanks are not supported yet"
+      },
+      readInstructions: () => {
+        throw new ConfigError(`${where}: thanks take no instructions`);
+      }
+    })
+  );
+  if (typeof map.text !== "string" || map.text.trim() === "") {
+    throw new ConfigError(`${where}.text must be a non-empty text`);
+  }
+  const unknown = unknownPlaceholders(map.text, BOOST_PLACEHOLDERS);
+  if (unknown.length > 0) {
+    const known = BOOST_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+    throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
+  }
+  const format = map.format;
+  if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
+    throw new ConfigError(`${where}.format must be plain, markdown or html`);
+  }
+  const visibility = map.visibility ?? "ephemeral";
+  if (visibility !== "public" && visibility !== "ephemeral") {
+    throw new ConfigError(`${where}.visibility must be public or ephemeral`);
+  }
+  if (map.topic !== void 0 && (typeof map.topic !== "number" || !Number.isSafeInteger(map.topic) || map.topic <= 0)) {
+    throw new ConfigError(`${where}.topic must be a forum topic's thread id`);
+  }
+  return {
+    ...spec,
+    text: map.text.trim(),
+    ...format !== void 0 && { format },
+    visibility,
+    ...typeof map.topic === "number" && { topic: map.topic }
   };
 }
 var WELCOME_RULE_KEYS = ["topic", "visibility", "retention", "max-per-minute"];
@@ -28199,6 +28294,9 @@ var BOT_COMMANDS = {
 var REFUSAL = "Sorry, this is a private bot; you are not on its list of allowed users.";
 function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
   const { chat, from } = message;
+  if (message.boost_added !== void 0) {
+    return { action: "ignore", reason: "boost" };
+  }
   if (from === void 0 || chat.type === "channel") {
     return { action: "ignore", reason: "unsupported-chat" };
   }
@@ -28329,6 +28427,13 @@ function textWithLinks(text2, entities) {
     out = `${out.slice(0, end)} (${link.url})${out.slice(end)}`;
   }
   return out;
+}
+function serviceText(message) {
+  if (message.boost_added !== void 0) {
+    const count = message.boost_added.boost_count;
+    return count > 1 ? `[boosted the group \xD7${count}]` : "[boosted the group]";
+  }
+  return void 0;
 }
 function messageText(message) {
   if (message.text !== void 0) {
@@ -28971,6 +29076,145 @@ function recoveryText(kind, bot) {
     case "store":
       return `\u2705 ${bot}: its message store answers again.`;
   }
+}
+
+// src/sidecar/boosts.ts
+var BoostService = class {
+  #deps;
+  #now;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+  }
+  /** A `chat_boost` or `removed_chat_boost` update. */
+  async onBoost(update) {
+    const chatId = update.chat.id;
+    const user = update.user;
+    const who2 = {
+      ...user !== void 0 && { userId: user.id },
+      ...user?.username !== void 0 && { username: user.username }
+    };
+    const attributes = {
+      chat_id: chatId,
+      boost_source: update.source,
+      ...user !== void 0 && { user_id: user.id },
+      ...user?.username !== void 0 && { username: user.username },
+      user_name: this.#deps.events.personName(senderName(user))
+    };
+    if (update.kind === "added") {
+      this.#deps.store.added({
+        chatId,
+        boostId: update.boostId,
+        ...who2,
+        source: update.source,
+        addedAt: update.addedAt * 1e3,
+        expiresAt: update.expiresAt * 1e3
+      });
+    } else {
+      this.#deps.store.removed({
+        chatId,
+        boostId: update.boostId,
+        ...who2,
+        source: update.source,
+        removedAt: update.removedAt * 1e3
+      });
+    }
+    const count = this.#deps.store.active(chatId, this.#now()).length;
+    this.#deps.events.info(
+      update.kind === "added" ? "chat.boost.added" : "chat.boost.removed",
+      update.kind === "added" ? "a group was boosted" : "a group boost was removed",
+      { ...attributes, boosts_active: count }
+    );
+    const rules = boostRules(this.#deps.config(), chatId);
+    if (rules === void 0) {
+      return;
+    }
+    if (rules.notifyOwner) {
+      await this.#notifyOwner(update, count);
+    }
+    if (update.kind === "added") {
+      await this.#thank(rules, update, count);
+    }
+  }
+  /**
+   * The group's "boosted the group" service message: logged; the boost itself
+   * comes (to administrators) as a `chat_boost` update.
+   */
+  onServiceMessage(message) {
+    if (message.boost_added === void 0) {
+      return;
+    }
+    this.#deps.events.info("chat.boost.message", "a group's boost service message", {
+      chat_id: message.chat.id,
+      message_id: message.message_id,
+      boost_count: message.boost_added.boost_count,
+      ...message.from !== void 0 && { user_id: message.from.id },
+      ...message.from?.username !== void 0 && { username: message.from.username },
+      user_name: this.#deps.events.personName(senderName(message.from))
+    });
+  }
+  /** The group's active boosts and boosters, for `info`; undefined when none are known. */
+  describe(chatId) {
+    const now = this.#now();
+    const boosters = this.#deps.store.boosters(chatId, now);
+    const total = boosters.reduce((sum, b) => sum + b.boosts, 0);
+    if (total === 0) {
+      return void 0;
+    }
+    const names = boosters.map((b) => {
+      const name = b.username !== void 0 ? `@${b.username}` : b.userId !== void 0 ? `user ${b.userId}` : "unclaimed giveaway";
+      return b.boosts > 1 ? `${name} \xD7${b.boosts}` : name;
+    });
+    return `${total} active (${names.join(", ")})`;
+  }
+  async #thank(rules, update, count) {
+    const thanks = rules.thanks;
+    const user = update.user;
+    if (thanks === void 0 || user === void 0 || user.is_bot === true) {
+      return;
+    }
+    const values2 = boostValues(user, update.chat.title, count);
+    const text2 = renderTemplate(thanks.text, thanks.format, values2);
+    try {
+      await this.#deps.post({
+        chatId: update.chat.id,
+        ...thanks.topic !== void 0 && { threadId: thanks.topic },
+        ...thanks.visibility === "ephemeral" && { ephemeralTo: user.id },
+        text: text2
+      });
+    } catch (error) {
+      this.#deps.events.warn("chat.boost.thanks_failed", "thanking a booster failed", {
+        chat_id: update.chat.id,
+        user_id: user.id,
+        error: error.message
+      });
+    }
+  }
+  async #notifyOwner(update, count) {
+    const user = update.user;
+    const who2 = user === void 0 ? "An unclaimed giveaway" : user.username !== void 0 ? `@${user.username}` : senderName(user) ?? `User ${user.id}`;
+    const group = update.chat.title ?? `chat ${update.chat.id}`;
+    const source = update.source.replace("_", " ");
+    const text2 = update.kind === "added" ? `\u{1F680} ${who2} boosted "${group}" (${source}). Active boosts: ${count}.` : `${who2}'s boost of "${group}" was removed (${source}). Active boosts: ${count}.`;
+    try {
+      await this.#deps.tellOwner(text2);
+    } catch (error) {
+      this.#deps.events.warn("chat.boost.notice_failed", "telling the owner of a boost failed", {
+        chat_id: update.chat.id,
+        error: error.message
+      });
+    }
+  }
+};
+function boostValues(user, group, count) {
+  const name = [user.first_name, user.last_name].filter((part) => part !== void 0 && part !== "").join(" ") || (user.username !== void 0 ? `@${user.username}` : `user ${user.id}`);
+  return {
+    name,
+    first_name: user.first_name ?? name,
+    username: user.username !== void 0 ? `@${user.username}` : name,
+    group: group ?? "the group",
+    count: String(count)
+  };
 }
 
 // src/shared/usage.ts
@@ -29896,7 +30140,8 @@ var NOTICE_POLICY = {
   "alert-recovered": { quiet: true },
   "peer-guard": { quiet: true },
   "access-changed": { quiet: true },
-  "managed-bot": { quiet: true }
+  "managed-bot": { quiet: true },
+  boost: { quiet: true }
 };
 function noticeSilent(kind, quietNotices) {
   return quietNotices && NOTICE_POLICY[kind].quiet;
@@ -32549,6 +32794,102 @@ function toMembership(row) {
   };
 }
 
+// src/sidecar/boost-store.ts
+var BOOST_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS boosts (
+    chat_id     INTEGER NOT NULL,
+    boost_id    TEXT NOT NULL,
+    user_id     INTEGER,             -- absent for unclaimed giveaways
+    username    TEXT,
+    source      TEXT NOT NULL,       -- premium, gift_code, giveaway (or unknown)
+    added_at    INTEGER,             -- ms since epoch
+    expires_at  INTEGER,             -- ms since epoch
+    removed_at  INTEGER,             -- ms since epoch
+    PRIMARY KEY (chat_id, boost_id)
+  );
+  CREATE INDEX IF NOT EXISTS boosts_by_chat ON boosts (chat_id, expires_at);
+`;
+var BoostStore = class {
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  /** A boost added (or renewed: the same boost id again). */
+  added(boost) {
+    this.#db.prepare(
+      `INSERT INTO boosts (chat_id, boost_id, user_id, username, source, added_at, expires_at, removed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT (chat_id, boost_id) DO UPDATE SET
+           user_id = coalesce(excluded.user_id, user_id),
+           username = coalesce(excluded.username, username),
+           source = excluded.source, added_at = excluded.added_at,
+           expires_at = excluded.expires_at, removed_at = NULL`
+    ).run(
+      boost.chatId,
+      boost.boostId,
+      boost.userId ?? null,
+      boost.username ?? null,
+      boost.source,
+      boost.addedAt,
+      boost.expiresAt
+    );
+  }
+  /** A boost removed; recorded even when its addition was never seen. */
+  removed(boost) {
+    this.#db.prepare(
+      `INSERT INTO boosts (chat_id, boost_id, user_id, username, source, removed_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (chat_id, boost_id) DO UPDATE SET
+           user_id = coalesce(excluded.user_id, user_id),
+           username = coalesce(excluded.username, username),
+           removed_at = excluded.removed_at`
+    ).run(
+      boost.chatId,
+      boost.boostId,
+      boost.userId ?? null,
+      boost.username ?? null,
+      boost.source,
+      boost.removedAt
+    );
+  }
+  /** The group's boosts that are active at `now`: added, not removed, not expired. */
+  active(chatId, now = Date.now()) {
+    const rows = this.#db.prepare(
+      `SELECT * FROM boosts WHERE chat_id = ? AND removed_at IS NULL
+         AND added_at IS NOT NULL AND (expires_at IS NULL OR expires_at > ?)
+         ORDER BY added_at`
+    ).all(chatId, now);
+    return rows.map(toRecord);
+  }
+  /** Who holds the group's active boosts, most boosts first. */
+  boosters(chatId, now = Date.now()) {
+    const byUser = /* @__PURE__ */ new Map();
+    for (const boost of this.active(chatId, now)) {
+      const key = boost.userId === void 0 ? "?" : String(boost.userId);
+      const entry = byUser.get(key) ?? {
+        ...boost.userId !== void 0 && { userId: boost.userId },
+        ...boost.username !== void 0 && { username: boost.username },
+        boosts: 0
+      };
+      entry.boosts += 1;
+      byUser.set(key, entry);
+    }
+    return [...byUser.values()].sort((a, b) => b.boosts - a.boosts);
+  }
+};
+function toRecord(row) {
+  return {
+    chatId: row.chat_id,
+    boostId: row.boost_id,
+    ...row.user_id !== null && { userId: row.user_id },
+    ...row.username !== null && { username: row.username },
+    source: row.source,
+    ...row.added_at !== null && { addedAt: row.added_at },
+    ...row.expires_at !== null && { expiresAt: row.expires_at },
+    ...row.removed_at !== null && { removedAt: row.removed_at }
+  };
+}
+
 // src/sidecar/poll-store.ts
 var POLL_SCHEMA = `
   CREATE TABLE IF NOT EXISTS polls (
@@ -32802,7 +33143,7 @@ function upgradeSessionSettings(db) {
   }
 }
 var KEPT_SESSIONS = 50;
-function toRecord(row) {
+function toRecord2(row) {
   return {
     sessionId: row.session_id,
     label: row.label,
@@ -32898,7 +33239,7 @@ var SessionStore = class {
   /** The latest attachment, if any session ever attached. */
   latest() {
     const row = this.#latest.get();
-    return row === void 0 ? void 0 : toRecord(row);
+    return row === void 0 ? void 0 : toRecord2(row);
   }
   /** Whether this session may attach again by itself (see {@link isResumable}). */
   resumable(sessionId) {
@@ -33259,7 +33600,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path8.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 26;
+var SCHEMA_VERSION = 27;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -33550,6 +33891,8 @@ var MessageStore = class _MessageStore {
   welcome;
   /** Daily token roll-ups, as sessions metered them. */
   usage;
+  /** Boosts of the groups the bot is in. */
+  boosts;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -33562,6 +33905,7 @@ var MessageStore = class _MessageStore {
     this.sessions = new SessionStore(db);
     this.welcome = new WelcomeStore(db);
     this.usage = new UsageStore(db);
+    this.boosts = new BoostStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -33692,6 +34036,7 @@ var MessageStore = class _MessageStore {
     if (version > 0 && version < 26) {
       upgradeSessionSettings(db);
     }
+    db.exec(BOOST_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -33711,7 +34056,7 @@ var MessageStore = class _MessageStore {
       from?.id ?? null,
       from?.username ?? null,
       senderName(from) ?? null,
-      messageText(message) ?? null,
+      messageText(message) ?? serviceText(message) ?? null,
       route2.action,
       route2.action === "ignore" ? route2.reason : null,
       message.is_topic_message ? message.message_thread_id ?? null : null,
@@ -36142,6 +36487,43 @@ var SidecarTelemetry = class {
 // src/sidecar/telegram.ts
 var MAX_MESSAGE_LENGTH = 4096;
 var EPHEMERAL_REPLY_WINDOW_MS = 15e3;
+function parseBoostUpdate(kind, raw) {
+  if (raw === null || typeof raw !== "object") {
+    return void 0;
+  }
+  const u = raw;
+  const chat = u.chat;
+  if (chat === void 0 || typeof chat.id !== "number" || typeof chat.type !== "string") {
+    return void 0;
+  }
+  const boost = kind === "added" ? u.boost : u;
+  if (boost === void 0 || typeof boost.boost_id !== "string") {
+    return void 0;
+  }
+  const rawSource = boost.source;
+  const source = typeof rawSource?.source === "string" && BOOST_SOURCES.includes(rawSource.source) ? rawSource.source : "unknown";
+  const user = rawSource?.user;
+  const base = {
+    chat: {
+      id: chat.id,
+      type: chat.type,
+      ...typeof chat.title === "string" && { title: chat.title }
+    },
+    boostId: boost.boost_id,
+    source,
+    ...user !== void 0 && typeof user.id === "number" && { user }
+  };
+  if (kind === "added") {
+    if (typeof boost.add_date !== "number" || typeof boost.expiration_date !== "number") {
+      return void 0;
+    }
+    return { ...base, kind, addedAt: boost.add_date, expiresAt: boost.expiration_date };
+  }
+  if (typeof u.remove_date !== "number") {
+    return void 0;
+  }
+  return { ...base, kind, removedAt: u.remove_date };
+}
 var Telegram = class {
   #token;
   #api;
@@ -36494,7 +36876,7 @@ var Telegram = class {
   get polling() {
     return this.#bot?.isRunning() ?? false;
   }
-  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot) {
+  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost) {
     if (this.#bot !== void 0) {
       throw new Error("already polling");
     }
@@ -36529,6 +36911,20 @@ var Telegram = class {
       bot.use((ctx, next) => {
         const update = ctx.update.managed_bot;
         return update === void 0 ? next() : onManagedBot(update);
+      });
+    }
+    if (onBoost !== void 0) {
+      bot.use((ctx, next) => {
+        const raw = ctx.update;
+        const update = raw.chat_boost !== void 0 ? parseBoostUpdate("added", raw.chat_boost) : raw.removed_chat_boost !== void 0 ? parseBoostUpdate("removed", raw.removed_chat_boost) : void 0;
+        if (update !== void 0) {
+          return onBoost(update);
+        }
+        if (raw.chat_boost !== void 0 || raw.removed_chat_boost !== void 0) {
+          this.#log("a boost update could not be read; ignored");
+          return;
+        }
+        return next();
       });
     }
     bot.on("message", (ctx) => onMessage(ctx.message));
@@ -36620,7 +37016,10 @@ var Telegram = class {
         // Requests from widgets (Bot API 10.4); grammY's update list predates it.
         "widget_query",
         // Bots this bot manages: created, new token, new owner (Bot API 9.6).
-        "managed_bot"
+        "managed_bot",
+        // Group boosts (administrators only, by name).
+        "chat_boost",
+        "removed_chat_boost"
       ]
     }).then(
       () => ({ kind: "stopped" }),
@@ -39541,6 +39940,9 @@ async function startSidecar(deps) {
     if (message.pinned_message !== void 0) {
       onPinned(message);
     }
+    if (message.boost_added !== void 0) {
+      boosts.onServiceMessage(message);
+    }
     if (stale && decision.action === "forward" && decision.peer === true) {
       return;
     }
@@ -39778,12 +40180,14 @@ async function startSidecar(deps) {
         const group = await telegram.describeGroup(chatId, identity.id);
         const welcoming = welcome.describe(chatId);
         const moves = tagMovesIn(chatId);
+        const boosted = boosts.describe(chatId);
         return {
           kind: "group",
           group: {
             ...group,
             ...welcoming !== void 0 && { welcome: welcoming },
-            ...moves !== void 0 && { tagMoves: moves }
+            ...moves !== void 0 && { tagMoves: moves },
+            ...boosted !== void 0 && { boosts: boosted }
           }
         };
       } catch (error) {
@@ -39908,6 +40312,13 @@ async function startSidecar(deps) {
       } catch (error) {
         log2(`handling a managed bot update failed: ${error.message}`);
       }
+    },
+    async (update) => {
+      try {
+        await boosts.onBoost(update);
+      } catch (error) {
+        log2(`handling a boost update failed: ${error.message}`);
+      }
     }
   );
   const widgets = new WidgetService({
@@ -40000,6 +40411,32 @@ async function startSidecar(deps) {
     });
     return ids;
   };
+  const boosts = new BoostService({
+    config: () => bot.boosts,
+    store: store.boosts,
+    events: events.child("boosts"),
+    post: async (post) => {
+      const messageIds = await telegram.send(post.chatId, post.text.text, {
+        threadId: post.threadId,
+        entities: post.text.entities,
+        ephemeral: post.ephemeralTo !== void 0 ? { receiverId: post.ephemeralTo } : void 0
+      });
+      recordSent({
+        chatId: post.chatId,
+        threadId: post.threadId,
+        messageIds,
+        text: post.text.text,
+        by: "sidecar",
+        ephemeralTo: post.ephemeralTo
+      });
+    },
+    tellOwner: async (text2) => {
+      await sendText(bot.ownerId, text2, void 0, "sidecar", {
+        silent: noticeSilent("boost", bot.quietNotices)
+      });
+    },
+    now
+  });
   const welcome = new WelcomeService({
     config: () => bot.welcome,
     ownerId: bot.ownerId,
