@@ -2993,6 +2993,98 @@ describe("sidecar with Telegram, store and sessions", () => {
       );
     });
 
+    describe("draft streaming", () => {
+      async function restartWithDrafts(): Promise<void> {
+        await sidecar.stop();
+        sidecar = await startSidecar({
+          bot: { ...bot, streamDrafts: true },
+          telegram,
+          store,
+          socketPath,
+          idleTimeoutMs: 60_000,
+          onIdle: () => {},
+          log: () => {},
+        });
+      }
+      const drafts = () => telegram.apiCalls.filter((call) => call.method === "sendMessageDraft");
+
+      it("refuses drafts while the bot's stream-drafts is off", async () => {
+        await attachedSession("a");
+        await expect(
+          request({ type: "draft", sessionId: "a", draftId: 7, text: "working" }),
+        ).rejects.toMatchObject({ code: "disabled" });
+        expect(drafts()).toEqual([]);
+      });
+
+      it("shows the session's working text as a draft in the private chat, storing nothing", async () => {
+        await restartWithDrafts();
+        await attachedSession("a");
+        const before = await request({
+          type: "history",
+          sessionId: "a",
+          chatId: OWNER,
+          range: { kind: "last", count: 50 },
+        });
+        await request({ type: "draft", sessionId: "a", draftId: 7, text: "reading store.ts…" });
+        await request({
+          type: "draft",
+          sessionId: "a",
+          chatId: OWNER,
+          threadId: 4,
+          draftId: 7,
+          text: "reading store.ts… running the tests",
+        });
+        expect(drafts()).toEqual([
+          {
+            method: "sendMessageDraft",
+            params: { chat_id: OWNER, draft_id: 7, text: "reading store.ts…" },
+          },
+          {
+            method: "sendMessageDraft",
+            params: {
+              chat_id: OWNER,
+              draft_id: 7,
+              text: "reading store.ts… running the tests",
+              message_thread_id: 4,
+            },
+          },
+        ]);
+        const after = await request({
+          type: "history",
+          sessionId: "a",
+          chatId: OWNER,
+          range: { kind: "last", count: 50 },
+        });
+        expect(after.history?.messages.length).toBe(before.history?.messages.length);
+      });
+
+      it("streams for the attached session only, into private chats it may send to", async () => {
+        await restartWithDrafts();
+        await attachedSession("a");
+        await expect(
+          request({ type: "draft", sessionId: "b", draftId: 7, text: "x" }),
+        ).rejects.toMatchObject({ code: "not-attached" });
+        // Groups have no drafts in Telegram.
+        await expect(
+          request({ type: "draft", sessionId: "a", chatId: GROUP, draftId: 7, text: "x" }),
+        ).rejects.toThrow(/private chats only/);
+        // A private chat nobody with access opened.
+        await expect(
+          request({ type: "draft", sessionId: "a", chatId: 555_000, draftId: 7, text: "x" }),
+        ).rejects.toThrow(/may send only to/);
+        expect(drafts()).toEqual([]);
+      });
+
+      it("reports Telegram's refusal of a draft", async () => {
+        await restartWithDrafts();
+        await attachedSession("a");
+        telegram.apiErrors.set("sendMessageDraft", "Bad Request: chat not found");
+        await expect(
+          request({ type: "draft", sessionId: "a", draftId: 7, text: "x" }),
+        ).rejects.toMatchObject({ code: "send-failed" });
+      });
+    });
+
     it("deletes the bot's own messages and keeps them in history, marked deleted", async () => {
       await attachedSession("a");
       const sent = await request({ type: "send", sessionId: "a", text: "oops", chatId: OWNER });

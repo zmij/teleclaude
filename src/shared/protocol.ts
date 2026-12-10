@@ -453,6 +453,23 @@ export type Request =
       /** Forbid forwarding and saving what is sent. */
       protect?: boolean;
     } & Pick<DeliveryOption, "silent">)
+  /**
+   * Streams the attached session's working text into a Telegram draft in a
+   * private chat (`sendMessageDraft`), while it works on a message from there.
+   * Only with the bot's `stream-drafts` on; the session's reply replaces it.
+   */
+  | {
+      id: number;
+      type: "draft";
+      sessionId: string;
+      /** A private chat the session may send to; defaults to the owner's. */
+      chatId?: number;
+      threadId?: number;
+      /** Telegram's draft_id: non-zero; updates with the same id animate. */
+      draftId: number;
+      /** At most MAX_DRAFT_TEXT characters; the caller keeps the tail of longer text. */
+      text: string;
+    }
   /** Resumes polling after it stopped (for example after a conflict). */
   | { id: number; type: "resume-polling"; sessionId: string }
   /**
@@ -1014,6 +1031,8 @@ export type ErrorCode =
   | "chat-not-allowed"
   /** Telegram did not accept the message. */
   | "send-failed"
+  /** The feature is off for this bot in its config (such as `stream-drafts`). */
+  | "disabled"
   /** Polling could not be resumed. */
   | "polling-failed"
   /** Telegram could not be asked for the information. */
@@ -1876,6 +1895,34 @@ export function parseRequest(value: unknown): Request {
         ...deliveryOption(record),
       };
     }
+    case "draft": {
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      const draftId = record.draftId;
+      if (
+        typeof draftId !== "number" ||
+        !Number.isSafeInteger(draftId) ||
+        draftId <= 0 ||
+        draftId > MAX_DRAFT_ID
+      ) {
+        throw new ProtocolError("draftId must be a positive 32-bit integer");
+      }
+      if (typeof record.text !== "string" || record.text.trim() === "") {
+        throw new ProtocolError("text must be a non-empty string");
+      }
+      if (record.text.length > MAX_DRAFT_TEXT) {
+        throw new ProtocolError(`text must be at most ${MAX_DRAFT_TEXT} characters`);
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+        draftId,
+        text: record.text,
+      };
+    }
     case "edit": {
       const chatId = optionalInteger(record, "chatId");
       const ref = ownMessageRef(record);
@@ -2155,6 +2202,12 @@ function deliveryOption(record: Record<string, unknown>): DeliveryOption {
 
 /** The longest `via` label a send may carry. */
 const VIA_MAX = 80;
+
+/** The longest draft text (Telegram's sendMessageDraft takes 0-4096 characters). */
+export const MAX_DRAFT_TEXT = 4096;
+
+/** The largest draft id (a positive 32-bit integer). */
+export const MAX_DRAFT_ID = 2 ** 31 - 1;
 
 /** The most messages one forward request may carry (Telegram's forwardMessages limit). */
 export const MAX_FORWARD = 100;

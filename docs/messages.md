@@ -33,6 +33,29 @@ pinning](#formatting-link-previews-and-pinning)), and Claude can edit or delete 
   `widget_create`) sends without a notification sound. The message still arrives, with its banner
   and unread badge; only the sound and vibration go. Useful for progress pings nobody needs to hear.
 
+### Live drafts
+
+With `stream-drafts: true` on a bot, a private chat shows what Claude writes while it works on
+your message, live, as a Telegram draft ("reading store.ts… running the tests… 3 failures,
+fixing…") instead of only "typing…". Claude's answer replaces the draft.
+
+- **Private chats only:** Telegram has drafts only there (`sendMessageDraft` takes "the target
+  private chat"). In groups and for ephemeral messages nothing changes.
+- **What streams:** the text Claude writes between tool calls in the turn that answers your
+  message. Never its thinking, tool calls or their output, and nothing from helper agents.
+- **How often:** at most one update every 1.5 seconds, when a line ends or enough new text came;
+  an unchanged draft is refreshed every 20 seconds while Claude works, since Telegram drops a
+  draft after about 30 seconds.
+- **When it ends:** once Claude answers in Telegram (`send`, `reply`, `send_media`, `poll` or
+  `forward`), the rest of the turn isn't streamed, and Telegram replaces the draft with the
+  answer. If the turn ends without an answer, or you interrupt it, the draft disappears by itself
+  about 30 seconds later.
+- **Nothing is stored:** drafts are not kept in history; the answer is.
+- **Mind what it shows:** working text can contain file paths, code and command names. Turn it
+  on only for bots whose private chats are yours (or people you'd show your terminal to).
+- The setting is read when the sidecar starts: after changing it, restart the sidecar
+  (`/teleclaude restart`); the session picks it up when it reconnects.
+
 ## The bot's own notices
 
 ### The status message

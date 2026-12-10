@@ -87,6 +87,7 @@ import {
   type TgUser,
 } from "./routing.js";
 import {
+  type DraftRequest,
   type ForwardRequest,
   type HistoryLookup,
   type IncomingMessage,
@@ -830,6 +831,25 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
    * Forwards (or copies) messages with Telegram's batch methods and records
    * what was sent in the audit trail, described from the stored originals.
    */
+  /**
+   * A draft of the session's working text in a private chat: ephemeral (about
+   * 30 s unless refreshed), replaced by the session's next message there.
+   * Nothing is stored: the reply that follows is the record.
+   */
+  const showDraft = async (request: DraftRequest): Promise<void> => {
+    await telegram.callApi("sendMessageDraft", {
+      chat_id: request.chatId,
+      draft_id: request.draftId,
+      text: request.text,
+      ...(request.threadId !== undefined && { message_thread_id: request.threadId }),
+    });
+    events.debug("draft.sent", "a draft of the session's working text", {
+      chat_id: request.chatId,
+      draft_id: request.draftId,
+      length: request.text.length,
+    });
+  };
+
   const forwardMessages = async (request: ForwardRequest): Promise<number[]> => {
     const result = await telegram.callApi(request.copy ? "copyMessages" : "forwardMessages", {
       chat_id: request.chatId,
@@ -2432,6 +2452,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       delete: (chatId, request) => deleteOwn(chatId, request),
     },
     forward: (request) => forwardMessages(request),
+    ...(bot.streamDrafts === true && { draft: (request: DraftRequest) => showDraft(request) }),
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
     bots: (ask) => handleBotsRequest(managed, ask),
     access: (ask) =>

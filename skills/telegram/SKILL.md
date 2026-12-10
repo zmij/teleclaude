@@ -105,6 +105,11 @@ who has no access status.
   in that chat. Use `react` for other states (🤔 unsure, 👎 can't do, 👍 done); a reaction you set
   is left alone. A custom emoji (`custom_emoji_id`) works only where it is already on the message.
 - While you work, the chat shows "typing…" until you answer (for at most five minutes).
+- **Live drafts:** when the bot's `stream-drafts` is on and you work on a private-chat message,
+  the text you write between tool calls (never your thinking or tool output) shows in that chat as
+  a live draft until you answer with `send`, which replaces it. So write it as if the person reads
+  along: short notes on what you are doing, no secrets you would not send. Your answer is still
+  the `send`: the draft disappears on its own about 30 seconds after you stop writing.
 - **Ephemeral messages** (marked so, with an ephemeral id instead of a message id) are seen only by
   their sender and the bot. Your answer goes back ephemerally to the sender by default; pass
   `public: true` to answer the whole chat instead (only when that is clearly what the sender

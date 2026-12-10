@@ -784,6 +784,38 @@ describe("formatting and own-message requests", () => {
     );
   });
 
+  it("validates drafts: a positive 32-bit id and non-empty text of at most 4096 characters", () => {
+    expect(
+      parseRequest({
+        ...base,
+        type: "draft",
+        chatId: 7,
+        threadId: 3,
+        draftId: 42,
+        text: "working",
+      }),
+    ).toEqual({ ...base, type: "draft", chatId: 7, threadId: 3, draftId: 42, text: "working" });
+    expect(parseRequest({ ...base, type: "draft", draftId: 1, text: "x" })).toEqual({
+      ...base,
+      type: "draft",
+      draftId: 1,
+      text: "x",
+    });
+    expect(() => parseRequest({ ...base, type: "draft", text: "x" })).toThrow(/draftId/);
+    expect(() => parseRequest({ ...base, type: "draft", draftId: 0, text: "x" })).toThrow(
+      /draftId/,
+    );
+    expect(() => parseRequest({ ...base, type: "draft", draftId: 2 ** 31, text: "x" })).toThrow(
+      /draftId/,
+    );
+    expect(() => parseRequest({ ...base, type: "draft", draftId: 1, text: "  " })).toThrow(
+      /non-empty/,
+    );
+    expect(() =>
+      parseRequest({ ...base, type: "draft", draftId: 1, text: "x".repeat(4097) }),
+    ).toThrow(/at most 4096/);
+  });
+
   it("accepts a private reply on callback buttons only", () => {
     expect(
       parseRequest({
