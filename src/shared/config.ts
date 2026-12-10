@@ -4,6 +4,14 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
 import { parse } from "yaml";
+import {
+  BOOST_PLACEHOLDERS,
+  BOOST_THANKS_ROUTES,
+  type BoostConfig,
+  type BoostRules,
+  type BoostThanks,
+  type BoostThanksRoute,
+} from "./boosts.js";
 import { isReactionEmoji } from "./reactions.js";
 import { parseRouteSpec, ROUTE_SPEC_KEYS, RouteError, type RouteSpec } from "./routes.js";
 import {
@@ -266,6 +274,11 @@ export interface BotConfig {
    * administrator with `can_send_welcome_messages`).
    */
   welcome?: WelcomeConfig;
+  /**
+   * Group boosts (`boosts:`): optional thanks to the booster and notice to the
+   * owner; both off by default. Boosts are recorded either way.
+   */
+  boosts?: BoostConfig;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -886,6 +899,7 @@ export function parseConfig(
           "status-message",
           "strangers",
           "welcome",
+          "boosts",
         ],
         where,
       );
@@ -894,6 +908,10 @@ export function parseConfig(
         bot.welcome === undefined || bot.welcome === null
           ? undefined
           : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
+      const boosts =
+        bot.boosts === undefined || bot.boosts === null
+          ? undefined
+          : parseBoosts(bot.boosts, `${where}.boosts`);
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
@@ -1007,6 +1025,7 @@ export function parseConfig(
         statusMessage,
         strangers,
         ...(welcome !== undefined && { welcome }),
+        ...(boosts !== undefined && { boosts }),
         ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
       });
     }
@@ -1481,6 +1500,113 @@ function parseStrangerRules(
     route: route as StrangerRoute,
     ...(refusal !== undefined && { refusal: (refusal as string).trim() }),
     ratePerHour: rate,
+  };
+}
+
+const BOOST_RULE_KEYS = ["thanks", "notify-owner"];
+const BOOST_THANKS_KEYS = ["text", "format", "visibility", "topic", ...ROUTE_SPEC_KEYS];
+
+/**
+ * `boosts:`: the default rules (`thanks`, `notify-owner` at the top) and
+ * `groups:` by chat id. A group's entry takes each key from itself, else from
+ * the default; `thanks: off` turns a default thanks off for that group.
+ */
+function parseBoosts(value: unknown, where: string): BoostConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...BOOST_RULE_KEYS, "groups"], where);
+  const hasDefault = Object.keys(map).some((key) => key !== "groups");
+  const base = parseBoostRules(map, undefined, where);
+  const groups = new Map<number, BoostRules>();
+  if (map.groups !== undefined && map.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+      const chatId = Number(key);
+      const at = `${where}.groups.${key}`;
+      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+        throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
+      }
+      const rules = entry === null ? {} : expectMap(entry, at);
+      rejectUnknownKeys(rules, BOOST_RULE_KEYS, at);
+      groups.set(chatId, parseBoostRules(rules, hasDefault ? base : undefined, at));
+    }
+  }
+  return { ...(hasDefault && { default: base }), groups };
+}
+
+function parseBoostRules(
+  map: Record<string, unknown>,
+  fallback: BoostRules | undefined,
+  where: string,
+): BoostRules {
+  let thanks = fallback?.thanks;
+  if ("thanks" in map) {
+    const entry = map.thanks;
+    thanks =
+      entry === "off" || entry === false || entry === null
+        ? undefined
+        : parseBoostThanks(entry, `${where}.thanks`);
+  }
+  let notifyOwner = fallback?.notifyOwner ?? false;
+  if (map["notify-owner"] !== undefined) {
+    if (typeof map["notify-owner"] !== "boolean") {
+      throw new ConfigError(`${where}.notify-owner must be true or false`);
+    }
+    notifyOwner = map["notify-owner"];
+  }
+  return { ...(thanks !== undefined && { thanks }), notifyOwner };
+}
+
+function parseBoostThanks(value: unknown, where: string): BoostThanks {
+  const map = typeof value === "string" ? { text: value } : expectMap(value, where);
+  rejectUnknownKeys(map, BOOST_THANKS_KEYS, where);
+  let spec: RouteSpec<BoostThanksRoute>;
+  try {
+    spec = parseRouteSpec(map, where, {
+      allowed: BOOST_THANKS_ROUTES,
+      default: "deterministic",
+      refused: {
+        agent: "a booster's name is someone else's text; thanks never reach the main session",
+        triage: "helper-written thanks are not supported yet",
+        delegate: "helper-written thanks are not supported yet",
+      },
+      readInstructions: () => {
+        throw new ConfigError(`${where}: thanks take no instructions`);
+      },
+    });
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+  if (typeof map.text !== "string" || map.text.trim() === "") {
+    throw new ConfigError(`${where}.text must be a non-empty text`);
+  }
+  const unknown = unknownPlaceholders(map.text, BOOST_PLACEHOLDERS);
+  if (unknown.length > 0) {
+    const known = BOOST_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+    throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
+  }
+  const format = map.format;
+  if (format !== undefined && format !== "plain" && format !== "markdown" && format !== "html") {
+    throw new ConfigError(`${where}.format must be plain, markdown or html`);
+  }
+  // Only the booster sees the thanks by default; public is a choice.
+  const visibility = map.visibility ?? "ephemeral";
+  if (visibility !== "public" && visibility !== "ephemeral") {
+    throw new ConfigError(`${where}.visibility must be public or ephemeral`);
+  }
+  if (
+    map.topic !== undefined &&
+    (typeof map.topic !== "number" || !Number.isSafeInteger(map.topic) || map.topic <= 0)
+  ) {
+    throw new ConfigError(`${where}.topic must be a forum topic's thread id`);
+  }
+  return {
+    ...spec,
+    text: map.text.trim(),
+    ...(format !== undefined && { format }),
+    visibility,
+    ...(typeof map.topic === "number" && { topic: map.topic }),
   };
 }
 

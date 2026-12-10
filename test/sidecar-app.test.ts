@@ -24,6 +24,7 @@ import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
 import { NO_SESSION_REPLY } from "../src/sidecar/server.js";
 import { MessageStore } from "../src/sidecar/store.js";
 import type {
+  BoostUpdate,
   CallbackPress,
   EphemeralSend,
   InlineKeyboard,
@@ -168,6 +169,12 @@ class FakeTelegram implements TelegramPort {
 
   managedBot(update: TgManagedBotUpdate) {
     return this.#onManagedBot?.(update);
+  }
+
+  #onBoost: ((update: BoostUpdate) => Promise<void>) | undefined;
+
+  boost(update: BoostUpdate) {
+    return this.#onBoost?.(update);
   }
 
   async callApi(method: string, params: Record<string, unknown>) {
@@ -322,7 +329,9 @@ class FakeTelegram implements TelegramPort {
     onMembership?: (update: MembershipUpdate) => Promise<void>,
     onWidgetQuery?: (query: TgWidgetQuery) => Promise<void>,
     onManagedBot?: (update: TgManagedBotUpdate) => Promise<void>,
+    onBoost?: (update: BoostUpdate) => Promise<void>,
   ) {
+    this.#onBoost = onBoost;
     this.#onManagedBot = onManagedBot;
     this.#onWidgetQuery = onWidgetQuery;
     this.#onMembership = onMembership;
@@ -5992,6 +6001,92 @@ describe("sidecar with Telegram, store and sessions", () => {
       await expect(
         request({ type: "welcome-post", sessionId: "b", welcomeId: 99, text: "x", by: "delegate" }),
       ).rejects.toThrow(/attached/);
+    });
+  });
+
+  describe("group boosts", () => {
+    const booster = { id: 4001, is_bot: false, first_name: "Ann", username: "ann" };
+    const now = Math.floor(Date.now() / 1000);
+    const boosted = (boostId: string): BoostUpdate => ({
+      kind: "added",
+      chat: { id: GROUP, type: "supergroup", title: "Team" },
+      boostId,
+      source: "premium",
+      user: booster,
+      addedAt: now,
+      expiresAt: now + 30 * 24 * 60 * 60,
+    });
+
+    async function restartWith(boosts: BotConfig["boosts"]) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, ...(boosts !== undefined && { boosts }) },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    it("records boosts and shows them in info, thanking nobody unless configured", async () => {
+      await telegram.boost(boosted("b1"));
+      await telegram.boost(boosted("b2"));
+      expect(telegram.sent).toEqual([]);
+      expect((await request({ type: "info", sessionId: "x", chatId: GROUP })).info).toMatchObject({
+        kind: "group",
+        group: { boosts: "2 active (@ann ×2)" },
+      });
+    });
+
+    it("thanks the booster ephemerally where configured, and tells the owner quietly", async () => {
+      await restartWith({
+        groups: new Map([
+          [
+            GROUP,
+            {
+              thanks: {
+                route: "deterministic",
+                text: "Thanks, {first_name}! {group} has {count}.",
+                visibility: "ephemeral",
+              },
+              notifyOwner: true,
+            },
+          ],
+        ]),
+      });
+      await telegram.boost(boosted("b1"));
+      expect(telegram.sent).toEqual([
+        { chatId: OWNER, text: '🚀 @ann boosted "Team" (premium). Active boosts: 1.' },
+        {
+          chatId: GROUP,
+          text: "Thanks, Ann! Team has 1.",
+          ephemeral: { receiverId: 4001 },
+        },
+      ]);
+      expect(telegram.silent).toEqual([true, false]);
+      expect(storedSent().at(-1)).toMatchObject({
+        text: "Thanks, Ann! Team has 1.",
+        sent_by: "sidecar",
+      });
+    });
+
+    it("stores the boost service message as a boost, not as a message for the session", async () => {
+      await telegram.receive({
+        message_id: 3001,
+        date: now,
+        chat: { id: GROUP, type: "supergroup", title: "Team" },
+        from: booster,
+        boost_added: { boost_count: 1 },
+      });
+      const page = store.history({
+        chatId: GROUP,
+        range: { kind: "last", count: 5 },
+        limit: 5,
+      });
+      expect(page.messages.map((m) => m.text)).toEqual(["[boosted the group]"]);
+      expect(telegram.sent).toEqual([]);
     });
   });
 });

@@ -95,12 +95,15 @@ export type WelcomeValues = Record<WelcomePlaceholder, string>;
 
 const PLACEHOLDER = /\{(\w+)\}/g;
 
-/** Placeholder names in a template that are not known. */
-export function unknownPlaceholders(template: string): string[] {
+/** Placeholder names in a template that are not known (by default: a welcome's). */
+export function unknownPlaceholders(
+  template: string,
+  known: readonly string[] = WELCOME_PLACEHOLDERS,
+): string[] {
   const unknown = new Set<string>();
   for (const match of template.matchAll(PLACEHOLDER)) {
     const name = match[1] as string;
-    if (!(WELCOME_PLACEHOLDERS as readonly string[]).includes(name)) {
+    if (!known.includes(name)) {
       unknown.add(name);
     }
   }
@@ -117,13 +120,26 @@ export function renderWelcome(
   format: TextFormat | undefined,
   values: WelcomeValues,
 ): Formatted {
+  return renderTemplate(template, format, values);
+}
+
+/**
+ * Fills a template's placeholders (the keys of `values`; any other `{name}`
+ * is left as written) and formats it. The values go in after formatting, so
+ * they are always plain text and can never add formatting or links.
+ */
+export function renderTemplate(
+  template: string,
+  format: TextFormat | undefined,
+  values: Readonly<Record<string, string>>,
+): Formatted {
   // Each placeholder becomes a marker that no format reads as markup.
   const order: string[] = [];
   const marked = template.replace(PLACEHOLDER, (whole, name: string) => {
-    if (!(WELCOME_PLACEHOLDERS as readonly string[]).includes(name)) {
+    if (!Object.hasOwn(values, name)) {
       return whole;
     }
-    order.push(values[name as WelcomePlaceholder]);
+    order.push(values[name] as string);
     return `${order.length - 1}`;
   });
   const formatted = formatText(marked, format);

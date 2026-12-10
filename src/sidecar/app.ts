@@ -59,6 +59,7 @@ import {
   Alerts,
   pollingStopDetail,
 } from "./alerts.js";
+import { BoostService } from "./boosts.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { evaluateHealth } from "./health.js";
 import {
@@ -1810,6 +1811,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (message.pinned_message !== undefined) {
       onPinned(message);
     }
+    if (message.boost_added !== undefined) {
+      boosts.onServiceMessage(message);
+    }
     if (stale && decision.action === "forward" && decision.peer === true) {
       // A peer bot's backlog: stored only, never answered later.
       return;
@@ -2093,9 +2097,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       try {
         const group = await telegram.describeGroup(chatId, identity.id);
         const welcoming = welcome.describe(chatId);
+        const boosted = boosts.describe(chatId);
         return {
           kind: "group",
-          group: { ...group, ...(welcoming !== undefined && { welcome: welcoming }) },
+          group: {
+            ...group,
+            ...(welcoming !== undefined && { welcome: welcoming }),
+            ...(boosted !== undefined && { boosts: boosted }),
+          },
         };
       } catch (error) {
         return {
@@ -2230,6 +2239,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           log(`handling a managed bot update failed: ${(error as Error).message}`);
         }
       },
+      async (update) => {
+        try {
+          await boosts.onBoost(update);
+        } catch (error) {
+          log(`handling a boost update failed: ${(error as Error).message}`);
+        }
+      },
     );
 
   const widgets = new WidgetService({
@@ -2327,6 +2343,34 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     });
     return ids;
   };
+  // Group boosts (boosts:): recorded and logged always; thanks and the
+  // owner's notice only where configured.
+  const boosts = new BoostService({
+    config: () => bot.boosts,
+    store: store.boosts,
+    events: events.child("boosts"),
+    post: async (post) => {
+      const messageIds = await telegram.send(post.chatId, post.text.text, {
+        threadId: post.threadId,
+        entities: post.text.entities,
+        ephemeral: post.ephemeralTo !== undefined ? { receiverId: post.ephemeralTo } : undefined,
+      });
+      recordSent({
+        chatId: post.chatId,
+        threadId: post.threadId,
+        messageIds,
+        text: post.text.text,
+        by: "sidecar",
+        ephemeralTo: post.ephemeralTo,
+      });
+    },
+    tellOwner: async (text) => {
+      await sendText(bot.ownerId, text, undefined, "sidecar", {
+        silent: noticeSilent("boost", bot.quietNotices),
+      });
+    },
+    now,
+  });
   const welcome = new WelcomeService({
     config: () => bot.welcome,
     ownerId: bot.ownerId,

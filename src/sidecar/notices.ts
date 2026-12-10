@@ -30,7 +30,9 @@ export type NoticeKind =
   /** A session revoked someone's access or a peer bot. */
   | "access-changed"
   /** A bot the owner created through this manager bot was set up (or got a new token). */
-  | "managed-bot";
+  | "managed-bot"
+  /** A group was boosted, or a boost removed (boosts: notify-owner). */
+  | "boost";
 
 export interface NoticePolicy {
   /**
@@ -58,6 +60,7 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   "peer-guard": { quiet: true },
   "access-changed": { quiet: true },
   "managed-bot": { quiet: true },
+  boost: { quiet: true },
 };
 
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */

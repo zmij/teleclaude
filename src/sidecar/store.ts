@@ -19,6 +19,7 @@ import type {
 import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
 import { hashtagsInText, tagsColumn } from "../shared/tags.js";
 import { ADMIN_SCHEMA, AdminStore } from "./admin-store.js";
+import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import {
@@ -29,6 +30,7 @@ import {
   type Route,
   replyTarget,
   senderName,
+  serviceText,
   type TgMessage,
 } from "./routing.js";
 import { SESSION_SETTINGS_SCHEMA, SESSIONS_SCHEMA, SessionStore } from "./session-store.js";
@@ -62,7 +64,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 25;
+const SCHEMA_VERSION = 26;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -606,6 +608,8 @@ export class MessageStore {
   readonly welcome: WelcomeStore;
   /** Daily token roll-ups, as sessions metered them. */
   readonly usage: UsageStore;
+  /** Boosts of the groups the bot is in. */
+  readonly boosts: BoostStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -619,6 +623,7 @@ export class MessageStore {
     this.sessions = new SessionStore(db);
     this.welcome = new WelcomeStore(db);
     this.usage = new UsageStore(db);
+    this.boosts = new BoostStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -770,6 +775,7 @@ export class MessageStore {
     db.exec(ACCESS_REQUESTS_SCHEMA); // 22 → 23: access requests from people without access
     db.exec(WELCOME_SCHEMA); // 23 → 24: welcomes and welcome messages to delete
     db.exec(USAGE_SCHEMA); // 24 → 25: daily token roll-ups (metering)
+    db.exec(BOOST_SCHEMA); // 25 → 26: group boosts
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -795,7 +801,7 @@ export class MessageStore {
       from?.id ?? null,
       from?.username ?? null,
       senderName(from) ?? null,
-      messageText(message) ?? null,
+      messageText(message) ?? serviceText(message) ?? null,
       route.action,
       route.action === "ignore" ? route.reason : null,
       message.is_topic_message ? (message.message_thread_id ?? null) : null,

@@ -1260,6 +1260,8 @@ export interface GroupInfo extends GroupRef {
   memberPermissions: string[];
   /** Whether the bot's welcome settings are on in this group, and why not; absent: none. */
   welcome?: string;
+  /** The group's active boosts and boosters, as far as the bot has seen; absent: none. */
+  boosts?: string;
 }
 
 export interface BotInfo {

@@ -98,7 +98,7 @@ describe("SessionStore", () => {
     store.sessions.attached("s1", "a", undefined, 1000);
     expect(store.sessions.latest()).toMatchObject({ sessionId: "s1" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 25 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 26 });
     check.close();
   });
 
@@ -149,7 +149,7 @@ describe("SessionStore", () => {
     store.sessions.saveSettings("s1", "{}");
     expect(store.sessions.settings("s1")).toBe("{}");
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 25 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 26 });
     check.close();
   });
 

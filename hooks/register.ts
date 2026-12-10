@@ -611,6 +611,7 @@ interface GroupInfo extends GroupRef {
   memberPermissions: string[];
   /** Whether the bot's welcome settings are on here, and why not. */
   welcome?: string;
+  boosts?: string;
 }
 
 type InfoResult =
@@ -4292,6 +4293,7 @@ function formatInfo(info: InfoResult): string {
     `• Members must join before writing: ${g.joinToSend ? "yes" : "no"}`,
     `• Members may by default: ${words(g.memberPermissions)}`,
     ...(g.welcome !== undefined ? [`• Welcome messages: ${g.welcome}`] : []),
+    ...(g.boosts !== undefined ? [`• Boosts: ${g.boosts}`] : []),
   ].join("\n");
 }
 
