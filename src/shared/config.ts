@@ -1,4 +1,4 @@
-import { type Stats, statSync } from "node:fs";
+import { readFileSync, type Stats, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -671,6 +671,20 @@ async function readPrivate(file: string, optional: boolean): Promise<string | un
   }
 }
 
+/** How parseConfig reads the files a config points to (tests pass their own). */
+export interface ParseOptions {
+  /** Reads a bot's settings file; defaults to reading it from disk. */
+  readFile?: (file: string) => string;
+}
+
+/** How tag watches are read from the config or a bot's settings file. */
+export interface TagWatchOptions {
+  /** Folder that relative `instructions-file` paths resolve against. */
+  baseDir?: string | undefined;
+  /** Whether `instructions-file` is allowed: in the owner's files, never in a session's request. */
+  files?: boolean;
+}
+
 /**
  * Reads and validates the config file, refusing one that others can read,
  * with the bots of `managed-bots.yaml` next to it, if there is one.
@@ -748,7 +762,9 @@ export function parseConfig(
   text: string,
   source = "config",
   managed?: { text: string; source: string },
+  options: ParseOptions = {},
 ): Config {
+  const readSettings = options.readFile ?? readSettingsFile;
   let raw: unknown;
   try {
     raw = parse(text);
@@ -811,7 +827,11 @@ export function parseConfig(
       if (!BOT_NAME.test(name)) {
         throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
       }
-      const bot = expectMap(value, where);
+      const settings = withSettings(expectMap(value, where), where, source, readSettings);
+      const bot = settings.bot;
+      // Relative paths in a key from the settings file resolve against its folder.
+      const baseOf = (key: string): string | undefined =>
+        settings.keys.has(key) ? settings.dir : undefined;
       rejectUnknownKeys(
         bot,
         [
@@ -845,7 +865,10 @@ export function parseConfig(
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
-      const tags = parseTags(bot.tags, `${where}.tags`);
+      const tags = parseTags(bot.tags, `${where}.tags`, {
+        baseDir: baseOf("tags"),
+        files: true,
+      });
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
@@ -882,20 +905,22 @@ export function parseConfig(
           ? defaultRetentionMs
           : parseDuration(bot.retention, `${where}: retention`);
       const delegate =
-        bot.delegate === undefined ? undefined : parseDelegate(bot.delegate, `${where}.delegate`);
+        bot.delegate === undefined
+          ? undefined
+          : parseDelegate(bot.delegate, `${where}.delegate`, baseOf("delegate"));
       const pinnedRetentionMs = parsePinnedRetention(
         bot["pinned-retention"],
         `${where}: pinned-retention`,
       );
       const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
-      const commands = parseCommands(bot.commands, `${where}.commands`);
+      const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
       // A bot's own transcribe section replaces the top-level one; `false` turns it off.
       const transcribe =
         bot.transcribe === false
           ? undefined
           : bot.transcribe === undefined
             ? defaultTranscribe
-            : parseTranscribe(bot.transcribe, `${where}.transcribe`);
+            : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
       const canonical = canonicalBotName(environment, name);
       bots.set(canonical, {
         name: canonical,
@@ -1017,8 +1042,12 @@ export function resolveBot(
   );
 }
 
-function parseCommands(value: unknown, where: string): ReadonlyMap<string, CommandConfig> {
-  const commands = parseCommandEntries(value, where);
+function parseCommands(
+  value: unknown,
+  where: string,
+  baseDir: string | undefined,
+): ReadonlyMap<string, CommandConfig> {
+  const commands = parseCommandEntries(value, where, { baseDir });
   // /start is always in the menu; without a response it goes to the session.
   if (!commands.has("start")) {
     commands.set("start", { description: DEFAULT_START_DESCRIPTION });
@@ -1115,7 +1144,7 @@ function checkPhoto(value: unknown, where: string, baseDir: string | undefined):
   return file;
 }
 
-function parseDelegate(value: unknown, where: string): DelegateConfig {
+function parseDelegate(value: unknown, where: string, baseDir: string | undefined): DelegateConfig {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, ["model", "mode", "instructions"], where);
   const model = map.model ?? DEFAULT_DELEGATE_MODEL;
@@ -1131,7 +1160,7 @@ function parseDelegate(value: unknown, where: string): DelegateConfig {
     if (typeof map.instructions !== "string" || map.instructions === "") {
       throw new ConfigError(`${where}.instructions must be the path of a file`);
     }
-    instructionsFile = normaliseDir(map.instructions, `${where}.instructions`);
+    instructionsFile = resolvePath(map.instructions, `${where}.instructions`, baseDir);
   }
   return {
     model: model.trim(),
@@ -1188,7 +1217,11 @@ const TAG_KEYS = ["to", "instructions", "model", "from", "chats", "retention", "
  * from, chats, retention, priority }`, every key optional. Kept in config order,
  * which breaks ties between tags of the same priority.
  */
-export function parseTags(value: unknown, where: string): TagWatch[] {
+export function parseTags(
+  value: unknown,
+  where: string,
+  options: TagWatchOptions = {},
+): TagWatch[] {
   if (value === undefined || value === null) {
     return [];
   }
@@ -1205,15 +1238,46 @@ export function parseTags(value: unknown, where: string): TagWatch[] {
       throw new ConfigError(`${at}: #${tag} is configured twice (tags are case-insensitive)`);
     }
     seen.add(tag);
-    watches.push(parseTagWatch(tag, entry ?? {}, at));
+    watches.push(parseTagWatch(tag, entry ?? {}, at, options));
   }
   return watches;
 }
 
 /** One watch's settings, from the config or from a session's tag_watch request. */
-export function parseTagWatch(tag: string, value: unknown, where: string): TagWatch {
-  const map = expectMap(value, where);
-  rejectUnknownKeys(map, TAG_KEYS, where);
+export function parseTagWatch(
+  tag: string,
+  value: unknown,
+  where: string,
+  options: TagWatchOptions = {},
+): TagWatch {
+  const map = { ...expectMap(value, where) };
+  rejectUnknownKeys(
+    map,
+    options.files === true ? [...TAG_KEYS, "instructions-file"] : TAG_KEYS,
+    where,
+  );
+  if (map["instructions-file"] !== undefined) {
+    if (map.instructions !== undefined) {
+      throw new ConfigError(`${where}: set instructions or instructions-file, not both`);
+    }
+    const file = resolvePath(
+      map["instructions-file"],
+      `${where}.instructions-file`,
+      options.baseDir,
+    );
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch (error) {
+      throw new ConfigError(
+        `${where}.instructions-file: cannot read ${file}: ${(error as Error).message}`,
+      );
+    }
+    if (text.trim() === "") {
+      throw new ConfigError(`${where}.instructions-file: ${file} is empty`);
+    }
+    map.instructions = text;
+  }
   const watch: TagWatch = { tag, from: "all" };
   if (map.to !== undefined) {
     if (typeof map.to !== "string" || !(TAG_TARGETS as readonly string[]).includes(map.to)) {
@@ -1417,7 +1481,11 @@ function parseStaleAfter(value: unknown, where: string): number {
 const MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
 const BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];
 
-function parseTranscribe(value: unknown, where: string): TranscribeConfig {
+function parseTranscribe(
+  value: unknown,
+  where: string,
+  baseDir?: string | undefined,
+): TranscribeConfig {
   // `transcribe: {}` (or an empty section) means the managed environment with its defaults.
   const map = value === null ? {} : expectMap(value, where);
   rejectUnknownKeys(map, ["command", ...MANAGED_KEYS, ...BEHAVIOUR_KEYS], where);
@@ -1477,7 +1545,7 @@ function parseTranscribe(value: unknown, where: string): TranscribeConfig {
   }
   return {
     kind: "managed",
-    venv: normaliseDir(venv, `${where}.venv`),
+    venv: resolvePath(venv, `${where}.venv`, baseDir),
     model,
     device,
     gpuLibraries: gpu,
@@ -1505,6 +1573,90 @@ function expectBot(
   if (typeof value !== "string" || !bots.has(value)) {
     throw new ConfigError(`${where} must name a bot configured under telegram`);
   }
+}
+
+/**
+ * A path from the config: `~` expanded; relative paths resolve against
+ * `baseDir` (a settings file's folder), and are refused without one.
+ */
+function resolvePath(value: unknown, where: string, baseDir: string | undefined): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new ConfigError(`${where} must be a path`);
+  }
+  const expanded = expandHome(value.trim());
+  if (path.isAbsolute(expanded)) {
+    return path.resolve(expanded);
+  }
+  if (baseDir === undefined) {
+    throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
+  }
+  return path.resolve(baseDir, expanded);
+}
+
+/** Keys a bot's settings file may not hold: secrets stay in the private config file. */
+const SECRET_BOT_KEYS = ["api-key"];
+
+function readSettingsFile(file: string): string {
+  return readFileSync(file, "utf8");
+}
+
+/**
+ * Merges a bot's `settings:` file (its non-secret settings kept elsewhere,
+ * such as in a git repository) into its config entry. A key may be set in only
+ * one of the two; the file may not hold the token or point to another
+ * settings file. Error messages never include the file's contents.
+ */
+function withSettings(
+  entry: Record<string, unknown>,
+  where: string,
+  source: string,
+  read: (file: string) => string,
+): { bot: Record<string, unknown>; keys: ReadonlySet<string>; dir?: string } {
+  const { settings, ...own } = entry;
+  if (settings === undefined) {
+    return { bot: own, keys: new Set() };
+  }
+  const at = `${where}.settings`;
+  if (typeof settings !== "string" || settings.trim() === "") {
+    throw new ConfigError(`${at} must be the path of a settings file`);
+  }
+  const file = resolvePath(
+    settings,
+    at,
+    path.isAbsolute(source) ? path.dirname(source) : undefined,
+  );
+  let text: string;
+  try {
+    text = read(file);
+  } catch (error) {
+    throw new ConfigError(`${at}: cannot read ${file}: ${(error as Error).message}`);
+  }
+  let raw: unknown;
+  try {
+    raw = parse(text);
+  } catch (error) {
+    const line = (error as { linePos?: { line: number }[] }).linePos?.[0]?.line;
+    throw new ConfigError(`${file}: invalid YAML${line === undefined ? "" : ` at line ${line}`}`);
+  }
+  const values = raw === null || raw === undefined ? {} : expectMap(raw, file);
+  for (const key of Object.keys(values)) {
+    if (SECRET_BOT_KEYS.includes(key)) {
+      throw new ConfigError(`${file}: ${key} may not be in a settings file; keep it in ${source}`);
+    }
+    if (key === "settings") {
+      throw new ConfigError(`${file}: a settings file may not point to another settings file`);
+    }
+    if (Object.hasOwn(own, key)) {
+      throw new ConfigError(
+        `${where}: ${key} is set both in ${source} and in ${file}; keep it in one place`,
+      );
+    }
+  }
+  return {
+    bot: { ...own, ...values },
+    keys: new Set(Object.keys(values)),
+    dir: path.dirname(file),
+  };
 }
 
 function normaliseDir(dir: string, where: string): string {
