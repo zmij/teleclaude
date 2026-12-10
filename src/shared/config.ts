@@ -12,6 +12,19 @@ import {
   type BoostThanks,
   type BoostThanksRoute,
 } from "./boosts.js";
+import {
+  DEFAULT_GUARD_MAX_PER_MINUTE,
+  GUARD_DECISIONS,
+  GUARD_ROUTES,
+  GUARD_SOURCE_KEYS,
+  type GuardAnswer,
+  type GuardConfig,
+  type GuardDecision,
+  type GuardNotify,
+  type GuardRoute,
+  type GuardRules,
+  type GuardSourceKey,
+} from "./guard.js";
 import { WELCOME_SOURCE_KEYS, type WelcomeSourceKey } from "./join-source.js";
 import { isReactionEmoji } from "./reactions.js";
 import {
@@ -295,6 +308,13 @@ export interface BotConfig {
    * owner; both off by default. Boosts are recorded either way.
    */
   boosts?: BoostConfig;
+  /**
+   * How the bot answers requests to join a group (`guard:`): approve, decline
+   * or queue, by standing, from settings or by a small model. Telegram's
+   * setting is the king: it applies where the group made the bot its guard,
+   * or where the bot is an administrator with the "invite users" right.
+   */
+  guard?: GuardConfig;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -937,6 +957,7 @@ export function parseConfig(
           "strangers",
           "welcome",
           "boosts",
+          "guard",
         ],
         where,
       );
@@ -945,6 +966,10 @@ export function parseConfig(
         bot.welcome === undefined || bot.welcome === null
           ? undefined
           : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
+      const guard =
+        bot.guard === undefined || bot.guard === null
+          ? undefined
+          : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
       const boosts =
         bot.boosts === undefined || bot.boosts === null
           ? undefined
@@ -1063,6 +1088,7 @@ export function parseConfig(
         strangers,
         ...(welcome !== undefined && { welcome }),
         ...(boosts !== undefined && { boosts }),
+        ...(guard !== undefined && { guard }),
         ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
       });
     }
@@ -2052,6 +2078,139 @@ function parseWelcomeAnswer(
     photos,
     photoMode: mode,
     ...(visibility !== undefined && { visibility }),
+    ...(sources !== undefined && sources.size > 0 && { sources }),
+  };
+}
+
+const GUARD_RULE_KEYS = ["notify-owner", "max-per-minute"];
+const GUARD_ANSWER_KEYS = ["decision", "sources", ...ROUTE_SPEC_KEYS];
+
+/**
+ * `guard:`: the default rules (standings and group settings at the top) and
+ * `groups:` by chat id, as `welcome:`. A standing is a decision (`approve`,
+ * `decline`, `queue`), or a map with `route` (deterministic or triage),
+ * `decision`, the triage definition and `sources:`.
+ */
+function parseGuard(value: unknown, where: string, baseDir: string | undefined): GuardConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS, "groups"], where);
+  const hasDefault = Object.keys(map).some((key) => key !== "groups");
+  const base = parseGuardRules(map, undefined, where, baseDir);
+  const groups = new Map<number, GuardRules>();
+  if (map.groups !== undefined && map.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+      const chatId = Number(key);
+      const at = `${where}.groups.${key}`;
+      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+        throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
+      }
+      const rules = entry === null ? {} : expectMap(entry, at);
+      rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS], at);
+      groups.set(chatId, parseGuardRules(rules, hasDefault ? base : undefined, at, baseDir));
+    }
+  }
+  return { ...(hasDefault && { default: base }), groups };
+}
+
+function parseGuardRules(
+  map: Record<string, unknown>,
+  fallback: GuardRules | undefined,
+  where: string,
+  baseDir: string | undefined,
+): GuardRules {
+  const levels = new Map<WelcomeLevel, GuardAnswer>(fallback?.levels ?? []);
+  for (const level of WELCOME_LEVELS) {
+    if (level in map) {
+      levels.set(level, parseGuardAnswer(map[level], `${where}.${level}`, baseDir));
+    }
+  }
+  let notifyOwner: GuardNotify = fallback?.notifyOwner ?? "queued";
+  const notify = map["notify-owner"];
+  if (notify !== undefined) {
+    if (notify === false || notify === "off") {
+      notifyOwner = "off";
+    } else if (notify === true || notify === "queued" || notify === "all") {
+      notifyOwner = notify === true ? "queued" : notify;
+    } else {
+      throw new ConfigError(`${where}.notify-owner must be queued, all or off`);
+    }
+  }
+  let maxPerMinute = fallback?.maxPerMinute ?? DEFAULT_GUARD_MAX_PER_MINUTE;
+  if (map["max-per-minute"] !== undefined) {
+    const max = map["max-per-minute"];
+    if (typeof max !== "number" || !Number.isSafeInteger(max) || max <= 0) {
+      throw new ConfigError(`${where}.max-per-minute must be a positive whole number`);
+    }
+    maxPerMinute = max;
+  }
+  return { levels, notifyOwner, maxPerMinute };
+}
+
+function parseGuardDecision(value: unknown, where: string): GuardDecision {
+  if (typeof value !== "string" || !(GUARD_DECISIONS as readonly string[]).includes(value)) {
+    throw new ConfigError(`${where} must be one of ${GUARD_DECISIONS.join(", ")}`);
+  }
+  return value as GuardDecision;
+}
+
+/**
+ * A standing's answer: a decision, or a map with the route keys, `decision`
+ * (deterministic: the decision; triage: the fallback, default queue) and
+ * `sources:` (per way in, each a decision or a map of its own).
+ */
+function parseGuardAnswer(
+  value: unknown,
+  where: string,
+  baseDir: string | undefined,
+  nested = false,
+): GuardAnswer {
+  if (typeof value === "string") {
+    return { route: "deterministic", decision: parseGuardDecision(value, where) };
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, GUARD_ANSWER_KEYS, where);
+  let spec: RouteSpec<GuardRoute>;
+  try {
+    spec = parseRouteSpec(map, where, {
+      allowed: GUARD_ROUTES,
+      default: "deterministic",
+      refused: {
+        agent:
+          "join requests are answered within seconds and never reach the main session; use triage",
+        delegate: "a helper agent is too slow for Telegram's 10-second answer; use triage",
+      },
+      readInstructions: (v, at) => readInstructionsFile(v, at, baseDir),
+    });
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+  if (spec.route === "deterministic" && map.decision === undefined) {
+    throw new ConfigError(
+      `${where}: a deterministic guard needs a decision (approve, decline or queue)`,
+    );
+  }
+  const decision =
+    map.decision === undefined ? "queue" : parseGuardDecision(map.decision, `${where}.decision`);
+  let sources: Map<GuardSourceKey, GuardAnswer> | undefined;
+  if (map.sources !== undefined) {
+    if (nested) {
+      throw new ConfigError(`${where}: sources cannot be nested`);
+    }
+    const own = expectMap(map.sources, `${where}.sources`);
+    rejectUnknownKeys(own, [...GUARD_SOURCE_KEYS], `${where}.sources`);
+    sources = new Map();
+    for (const key of GUARD_SOURCE_KEYS) {
+      if (key in own) {
+        sources.set(key, parseGuardAnswer(own[key], `${where}.sources.${key}`, baseDir, true));
+      }
+    }
+  }
+  return {
+    ...spec,
+    decision,
     ...(sources !== undefined && sources.size > 0 && { sources }),
   };
 }

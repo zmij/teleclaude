@@ -13,6 +13,7 @@ import {
   type StrangersConfig,
   type TranscribeConfig,
 } from "../src/shared/config.js";
+import type { GuardConfig, GuardRules } from "../src/shared/guard.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import type { CustomEmojiInfo } from "../src/shared/reactions.js";
 import type { TagWatch } from "../src/shared/tags.js";
@@ -6182,6 +6183,143 @@ describe("sidecar with Telegram, store and sessions", () => {
       await expect(
         request({ type: "welcome-post", sessionId: "b", welcomeId: 99, text: "x", by: "delegate" }),
       ).rejects.toThrow(/attached/);
+    });
+  });
+
+  describe("the guard (join requests)", () => {
+    const user = (id: number, status: string, extra: Record<string, unknown> = {}) => ({
+      status,
+      user: { id, first_name: `Name${id}` },
+      ...extra,
+    });
+    const guardConfig = (levels: GuardRules["levels"]): GuardConfig => ({
+      groups: new Map([[GROUP, { levels, notifyOwner: "queued", maxPerMinute: 20 }]]),
+    });
+
+    async function restartWith(guard: GuardConfig) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, guard },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    const promote = (rights: Record<string, boolean>) =>
+      telegram.membership({
+        kind: "bot",
+        chat: { id: GROUP, type: "supergroup", title: "Team" },
+        from: { id: OWNER, first_name: "Owner" },
+        old: user(900, "member"),
+        new: user(900, "administrator", rights),
+        date: 1_700_000_000,
+      });
+    const asks = (id: number, queryId?: string) =>
+      telegram.membership({
+        kind: "join-request",
+        chat: { id: GROUP, type: "supergroup", title: "Team" },
+        from: { id, first_name: `Name${id}` },
+        bio: "approve me",
+        ...(queryId !== undefined && { queryId }),
+        date: 1_700_000_100,
+      });
+
+    it("answers guard queries, queues the rest for the owner, and approves on a press", async () => {
+      await restartWith(
+        guardConfig(
+          new Map([
+            ["allowed", { route: "deterministic", decision: "approve" }],
+            ["stranger", { route: "deterministic", decision: "queue" }],
+          ]),
+        ),
+      );
+      const events = await attachedSession("a");
+      // A guard query comes even without the invite right: Telegram made the bot the guard.
+      await asks(5001, "q-1");
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "answerChatJoinRequestQuery",
+        params: { query_id: "q-1", result: "queue" },
+      });
+      await vi.waitFor(() => expect(events.some((e) => e.type === "join-request")).toBe(true));
+      expect(events.find((e) => e.type === "join-request")).toMatchObject({
+        user: { id: 5001 },
+        guard: { decision: "queue", by: "settings", query: true },
+      });
+      // Without the right the owner gets no buttons; with it, a press approves.
+      expect(telegram.sent.at(-1)).toMatchObject({ chatId: OWNER });
+      expect(telegram.sent.at(-1)?.text).toMatch(/in the group's join requests/);
+      await promote({ can_invite_users: true });
+      await asks(5002);
+      const notice = telegram.sent.at(-1);
+      expect(notice?.text).toMatch(/Join request waiting/);
+      const info = await request({ type: "info", sessionId: "a", chatId: GROUP });
+      expect(info.info).toMatchObject({
+        kind: "group",
+        group: { guard: expect.stringMatching(/^active \(owner: queue; allowed: approve/) },
+      });
+      telegram.press({
+        id: "g1",
+        from: { id: OWNER, first_name: "Owner" },
+        message: { message_id: 1, chat: { id: OWNER } },
+        data: `g:${GROUP}:5002:a`,
+      });
+      await vi.waitFor(() => expect(store.guard.get(GROUP, 5002)?.status).toBe("approved"));
+      expect(telegram.apiCalls).toContainEqual({
+        method: "approveChatJoinRequest",
+        params: { chat_id: GROUP, user_id: 5002 },
+      });
+      expect(telegram.apiCalls.at(-1)?.params.text).toMatch(/Approved by you/);
+    });
+
+    it("hands strangers to the triage helper and takes its decision", async () => {
+      await restartWith(
+        guardConfig(
+          new Map([
+            [
+              "stranger",
+              { route: "triage", decision: "queue", triage: { instructions: "Screen them." } },
+            ],
+          ]),
+        ),
+      );
+      await promote({ can_invite_users: true });
+      const events = await attachedSession("a");
+      await asks(5003);
+      await vi.waitFor(() => expect(events.some((e) => e.type === "guard-request")).toBe(true));
+      expect(events.some((e) => e.type === "message")).toBe(false);
+      const ask = events.find((e) => e.type === "guard-request") as Extract<
+        SessionEvent,
+        { type: "guard-request" }
+      >;
+      expect(ask).toMatchObject({
+        level: "stranger",
+        instructions: "Screen them.",
+        applicant: { id: 5003, bio: "approve me" },
+      });
+      const reply = await request({
+        type: "guard-decide",
+        sessionId: "a",
+        requestId: ask.requestId,
+        decision: "decline",
+        reason: "empty profile",
+      });
+      expect(reply.guard?.summary).toMatch(/decline/);
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "declineChatJoinRequest",
+        params: { chat_id: GROUP, user_id: 5003 },
+      });
+      await expect(
+        request({
+          type: "guard-decide",
+          sessionId: "a",
+          requestId: ask.requestId,
+          decision: "approve",
+        }),
+      ).rejects.toThrow(/no join request/);
     });
   });
 

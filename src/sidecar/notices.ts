@@ -32,7 +32,11 @@ export type NoticeKind =
   /** A bot the owner created through this manager bot was set up (or got a new token). */
   | "managed-bot"
   /** A group was boosted, or a boost removed (boosts: notify-owner). */
-  | "boost";
+  | "boost"
+  /** The guard queued a join request: the owner is asked to decide. */
+  | "join-queued"
+  /** The guard approved or declined a join request (guard: notify-owner all). */
+  | "join-decided";
 
 export interface NoticePolicy {
   /**
@@ -61,6 +65,8 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   "access-changed": { quiet: true },
   "managed-bot": { quiet: true },
   boost: { quiet: true },
+  "join-queued": { quiet: false },
+  "join-decided": { quiet: true },
 };
 
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */
