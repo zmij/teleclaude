@@ -7990,6 +7990,7 @@ function parseConfig(text, source = "config", managed) {
           "pins-from",
           "keep-reaction",
           "quiet-notices",
+          "stream-drafts",
           "permission-relay",
           "permission-relay-timeout",
           "sidecar",
@@ -8007,6 +8008,10 @@ function parseConfig(text, source = "config", managed) {
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
+      }
+      const streamDrafts = bot["stream-drafts"] ?? false;
+      if (typeof streamDrafts !== "boolean") {
+        throw new ConfigError(`${where}: stream-drafts must be true or false`);
       }
       const permissionRelay = bot["permission-relay"] ?? false;
       if (typeof permissionRelay !== "boolean") {
@@ -8057,6 +8062,7 @@ function parseConfig(text, source = "config", managed) {
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...keepReaction !== void 0 && { keepReaction },
         quietNotices,
+        ...streamDrafts && { streamDrafts: true },
         permissionRelay,
         permissionRelayTimeoutMs,
         // A bot's own sidecar section overrides the top-level one.
@@ -8509,6 +8515,7 @@ function parseServerMessage(value) {
   }
   throw new ProtocolError("unknown message from sidecar");
 }
+var MAX_DRAFT_ID = 2 ** 31 - 1;
 
 // src/shared/client.ts
 var SidecarError = class extends Error {

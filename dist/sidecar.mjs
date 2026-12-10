@@ -23226,6 +23226,7 @@ function parseConfig(text2, source = "config", managed) {
           "pins-from",
           "keep-reaction",
           "quiet-notices",
+          "stream-drafts",
           "permission-relay",
           "permission-relay-timeout",
           "sidecar",
@@ -23243,6 +23244,10 @@ function parseConfig(text2, source = "config", managed) {
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
+      }
+      const streamDrafts = bot["stream-drafts"] ?? false;
+      if (typeof streamDrafts !== "boolean") {
+        throw new ConfigError(`${where}: stream-drafts must be true or false`);
       }
       const permissionRelay = bot["permission-relay"] ?? false;
       if (typeof permissionRelay !== "boolean") {
@@ -23293,6 +23298,7 @@ function parseConfig(text2, source = "config", managed) {
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...keepReaction !== void 0 && { keepReaction },
         quietNotices,
+        ...streamDrafts && { streamDrafts: true },
         permissionRelay,
         permissionRelayTimeoutMs,
         // A bot's own sidecar section overrides the top-level one.
@@ -26055,6 +26061,29 @@ function parseRequest(value) {
         ...deliveryOption(record)
       };
     }
+    case "draft": {
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      const draftId = record.draftId;
+      if (typeof draftId !== "number" || !Number.isSafeInteger(draftId) || draftId <= 0 || draftId > MAX_DRAFT_ID) {
+        throw new ProtocolError("draftId must be a positive 32-bit integer");
+      }
+      if (typeof record.text !== "string" || record.text.trim() === "") {
+        throw new ProtocolError("text must be a non-empty string");
+      }
+      if (record.text.length > MAX_DRAFT_TEXT) {
+        throw new ProtocolError(`text must be at most ${MAX_DRAFT_TEXT} characters`);
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...chatId !== void 0 && { chatId },
+        ...threadId !== void 0 && { threadId },
+        draftId,
+        text: record.text
+      };
+    }
     case "edit": {
       const chatId = optionalInteger(record, "chatId");
       const ref = ownMessageRef(record);
@@ -26305,6 +26334,8 @@ function deliveryOption(record) {
   return record.silent === true ? { silent: true } : {};
 }
 var VIA_MAX = 80;
+var MAX_DRAFT_TEXT = 4096;
+var MAX_DRAFT_ID = 2 ** 31 - 1;
 var MAX_FORWARD = 100;
 function viaOption(record) {
   const via = record.via;
@@ -30880,6 +30911,49 @@ var SidecarServer = class {
           return;
         }
         this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
+        return;
+      }
+      case "draft": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can stream");
+          return;
+        }
+        const draft = this.#options.draft;
+        if (draft === void 0) {
+          this.#respond(
+            connection,
+            id,
+            "disabled",
+            "draft streaming is off for this bot (stream-drafts in its config)"
+          );
+          return;
+        }
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (chatId <= 0) {
+          this.#respond(connection, id, "chat-not-allowed", "drafts work in private chats only");
+          return;
+        }
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "sessions may send only to the owner and to chats where an allowed user addressed the bot, and groups the bot is in"
+          );
+          return;
+        }
+        try {
+          await draft({
+            chatId,
+            threadId: request.threadId,
+            draftId: request.draftId,
+            text: request.text
+          });
+        } catch (error) {
+          this.#respond(connection, id, "send-failed", error);
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "edit":
@@ -36623,6 +36697,19 @@ async function startSidecar(deps) {
     }
     return { own, name };
   };
+  const showDraft = async (request) => {
+    await telegram.callApi("sendMessageDraft", {
+      chat_id: request.chatId,
+      draft_id: request.draftId,
+      text: request.text,
+      ...request.threadId !== void 0 && { message_thread_id: request.threadId }
+    });
+    events.debug("draft.sent", "a draft of the session's working text", {
+      chat_id: request.chatId,
+      draft_id: request.draftId,
+      length: request.text.length
+    });
+  };
   const forwardMessages = async (request) => {
     const result = await telegram.callApi(request.copy ? "copyMessages" : "forwardMessages", {
       chat_id: request.chatId,
@@ -37921,6 +38008,7 @@ async function startSidecar(deps) {
       delete: (chatId, request) => deleteOwn(chatId, request)
     },
     forward: (request) => forwardMessages(request),
+    ...bot.streamDrafts === true && { draft: (request) => showDraft(request) },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
     bots: (ask) => handleBotsRequest(managed, ask),
     access: (ask) => handleAccessRequest(

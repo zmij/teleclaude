@@ -8564,6 +8564,7 @@ function parseConfig(text2, source = "config", managed) {
           "pins-from",
           "keep-reaction",
           "quiet-notices",
+          "stream-drafts",
           "permission-relay",
           "permission-relay-timeout",
           "sidecar",
@@ -8581,6 +8582,10 @@ function parseConfig(text2, source = "config", managed) {
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
+      }
+      const streamDrafts = bot["stream-drafts"] ?? false;
+      if (typeof streamDrafts !== "boolean") {
+        throw new ConfigError(`${where}: stream-drafts must be true or false`);
       }
       const permissionRelay = bot["permission-relay"] ?? false;
       if (typeof permissionRelay !== "boolean") {
@@ -8631,6 +8636,7 @@ function parseConfig(text2, source = "config", managed) {
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...keepReaction !== void 0 && { keepReaction },
         quietNotices,
+        ...streamDrafts && { streamDrafts: true },
         permissionRelay,
         permissionRelayTimeoutMs,
         // A bot's own sidecar section overrides the top-level one.
@@ -9394,6 +9400,7 @@ function parseServerMessage(value) {
   }
   throw new ProtocolError("unknown message from sidecar");
 }
+var MAX_DRAFT_ID = 2 ** 31 - 1;
 var LOG_LEVEL_NAMES = ["debug", "info", "warn", "error"];
 function stringList(value, where) {
   if (value === void 0) {
@@ -11083,7 +11090,8 @@ var options = {
   scope: { type: "string" },
   "from-chat": { type: "string" },
   copy: { type: "boolean" },
-  protect: { type: "boolean" }
+  protect: { type: "boolean" },
+  "draft-id": { type: "string" }
 };
 function parseCommandLine() {
   const flags = new Set(
@@ -11553,6 +11561,23 @@ async function request(verb, sessionId) {
         ...values.copy === true && { copy: true },
         ...values.protect === true && { protect: true },
         ...values.silent === true && { silent: true }
+      };
+    }
+    case "draft": {
+      const text2 = await readStdin();
+      const draftId = integer("draft-id", values["draft-id"]);
+      if (draftId === void 0) {
+        throw new Error("--draft-id is required: a positive number naming the draft");
+      }
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      return {
+        type: "draft",
+        sessionId,
+        draftId,
+        text: text2,
+        ...chatId !== void 0 && { chatId },
+        ...threadId !== void 0 && { threadId }
       };
     }
     case "admin": {
