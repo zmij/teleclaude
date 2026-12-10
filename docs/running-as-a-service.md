@@ -1,29 +1,33 @@
 # Running Claude Code as a service with teleclaude
 
-This guide sets up a computer so that a Claude Code session for a project is always available,
-reachable from the Claude app or claude.ai, and able to talk to you through your Telegram bot.
-It covers Linux (systemd user services) and macOS (launchd agents).
+This guide sets up a computer so that a Claude Code session for a project is always available and
+able to talk to you through your Telegram bot. It covers Linux (systemd user services) and macOS
+(launchd agents), in two variants that share everything but the command the service starts:
 
-The pieces:
+- **Remote control:** `claude remote-control` runs in the project directory as a long-lived
+  server. You open its sessions from claude.ai/code or the Claude mobile app, and attach one to
+  the bot.
+- **Headless:** an interactive `claude` runs in a terminal nobody looks at (a detached `screen` or
+  `tmux`), attached to the bot from its first prompt. Telegram is the only way in.
 
-- **`claude remote-control`** runs in the project directory as a long-lived server. You open its
-  sessions from claude.ai/code or the Claude mobile app.
-- **The teleclaude plugin** is loaded into each of those sessions. It starts the bot's sidecar on
-  demand; `/teleclaude connect` attaches a session to the bot.
-- **One service per project.** Each service sets which bot its sessions use, so two projects can
-  use two different bots on the same machine.
+In both, the teleclaude plugin is loaded into the session and starts the bot's sidecar on demand,
+and each service sets which bot its sessions use, so two projects can use two different bots on the
+same machine.
 
 ## 1. Prerequisites
 
 1. **Claude Code**, installed for your user (`~/.local/bin/claude` with the native installer) and
    logged in with a Claude account that has a subscription: run `claude` once interactively.
 2. **Trust each project folder once.** Run `claude` in the project directory and accept the trust
-   prompt; a service has no terminal to ask on.
+   prompt; a service has no terminal to ask on. (A headless session that meets the prompt sits on
+   it, with _No, exit_ selected.)
 3. **Node.js 24 or later.** Any installation works; the service only needs to find `node` on its
    `PATH`. With [fnm](https://github.com/Schniz/fnm): `fnm install 24 && fnm default 24`.
 4. **A Telegram bot** and the teleclaude configuration, `~/.config/teleclaude/config.yaml`; see the
    [configuration reference](../README.md#configuration-reference) and
-   [Securing your bot](../README.md#securing-your-bot).
+   [Securing your bot](../README.md#securing-your-bot). Headless, the bot is the only way to reach
+   a session that can run commands on the machine: keep its allowlist short.
+5. **Headless only:** `screen` or `tmux`.
 
 ## 2. Install the plugin
 
@@ -33,20 +37,73 @@ claude plugin install teleclaude@teleclaude
 ```
 
 This installs a ready-built plugin for your user, so every service picks it up; a session starts
-nothing until you run `/teleclaude connect` in it. To update later, run
-`claude plugin update teleclaude@teleclaude` and restart the services.
+nothing until it connects to a bot.
 
 To run a development checkout instead, build it (`pnpm install && pnpm build`) and point the
 service at it with `Environment=CLAUDE_CODE_PLUGIN_DIRS=/path/to/teleclaude` (Linux) or the
 same key under `EnvironmentVariables` (macOS), rather than installing from the marketplace.
 
-## 3. Linux: a systemd user service
+## 3. Choose the command
+
+### Remote control
+
+```sh
+claude remote-control --name myproject --spawn worktree --permission-mode acceptEdits
+```
+
+### Headless
+
+The plugin delivers a Telegram message by submitting it to the session as a prompt between turns,
+the way you would type one, and the session answers with the teleclaude tools. So the session has
+to stay alive and idle between messages, as an interactive `claude` does:
+
+- **Interactive `claude` in a detached `screen` or `tmux`:** works; this is the setup below.
+- **`claude -p "…"`:** does not work. The session ends once its answer is printed, so later
+  messages have no session to go to.
+- **`claude -p --input-format stream-json`, or the Agent SDK:** untested. The session lives while
+  its input stays open; whether prompts the plugin submits start turns there is not known.
+- **`claude --bg`** (Claude Code's own background sessions): untested.
+- **Anything with `--bare`:** does not work; `--bare` skips plugins, so teleclaude never loads.
+
+A new session has to be attached once, so give it `/teleclaude connect` as its first prompt. A
+session that comes back under the **same session id** reattaches by itself, and `claude --continue`
+(or `--resume <id>`) keeps the id, so later starts continue the conversation instead:
+
+```sh
+claude "/teleclaude connect" --permission-mode acceptEdits   # the first start
+claude --continue --permission-mode acceptEdits              # every start after that
+```
+
+Put the prompt **before** options that take several values, such as `--allowedTools`: after
+them it is read as one more value.
+
+`--continue` picks the most recent conversation in the folder, so keep other Claude Code sessions
+out of it, or pin one: start it with `--session-id <uuid>` and continue it with `--resume <uuid>`.
+
+### Permissions
+
+A service has nobody at its terminal to answer a permission prompt, so decide what the session may
+do without asking:
+
+- **`--permission-mode acceptEdits`** (a good default): edits go ahead; most shell commands ask.
+  Turn on the [permission relay](permission-relay.md) so those questions come to you in Telegram,
+  with Allow and Deny buttons. Headless without it, a session that asks waits until someone opens
+  its terminal.
+- **`--permission-mode auto`:** a classifier decides, asking only for what it considers risky.
+- **`--permission-mode dontAsk --allowedTools "mcp__teleclaude__*"`:** the session can talk to you
+  through Telegram and nothing else; anything not allowed is refused without asking. Useful to try
+  a setup out. Don't use `--tools ""` for this: a session without built-in tools takes none from
+  plugins either, so the teleclaude tools are missing.
+- **`bypassPermissions` / `--dangerously-skip-permissions`:** never on a machine you care about.
+  Anyone who gets a message through to the session could have it run anything.
+
+## 4. Linux: a systemd user service
 
 Create `~/.config/systemd/user/claude-myproject.service`:
 
 ```ini
 [Unit]
-Description=Claude Code Remote Control (myproject)
+Description=Claude Code for myproject
 After=network-online.target
 
 [Service]
@@ -63,7 +120,22 @@ RestartSec=15
 WantedBy=default.target
 ```
 
-Then enable and start it:
+For a **headless** session, replace `ExecStart` with one that runs `claude` in a detached `screen`
+held in the foreground (`-D -m`), so systemd sees `claude` exit and restarts it; give it a terminal
+type, and restart it whenever it ends:
+
+```ini
+ExecStart=/usr/bin/screen -DmS claude-myproject %h/.local/bin/claude --continue --permission-mode acceptEdits
+Environment=TERM=xterm-256color
+Restart=always
+```
+
+Start the session once by hand first (as `screen -S claude-myproject claude "/teleclaude connect"
+--permission-mode acceptEdits` in the folder, then detach with `Ctrl-a d` and quit it), so there is
+a conversation to continue. To look at the running session, `screen -r claude-myproject`, and
+detach again with `Ctrl-a d`; typing `/exit` there ends it, and the service starts it again.
+
+Then enable and start the service:
 
 ```sh
 systemctl --user daemon-reload
@@ -78,7 +150,17 @@ To change the bot or `PATH` of an existing service without editing its unit, add
 instead, for example `~/.config/systemd/user/claude-myproject.service.d/teleclaude.conf` holding
 the two `Environment=` lines, then `daemon-reload` and restart.
 
-## 4. macOS: a launchd agent
+To try the headless variant without writing a unit, run it as a transient one:
+
+```sh
+systemd-run --user --unit=claude-try --collect -p WorkingDirectory="$PWD" \
+  -E TELECLAUDE_BOT=my_bot -E PATH="$PATH" -E TERM=xterm-256color \
+  /usr/bin/screen -DmS claude-try claude "/teleclaude connect" \
+  --permission-mode dontAsk --allowedTools "mcp__teleclaude__*"
+systemctl --user stop claude-try   # stops screen and the session; the bot is left unattached
+```
+
+## 5. macOS: a launchd agent
 
 Create `~/Library/LaunchAgents/com.example.claude-myproject.plist` (replace `alice` and the
 paths with yours; launchd does not expand `~` or variables):
@@ -128,6 +210,10 @@ paths with yours; launchd does not expand `~` or variables):
 </plist>
 ```
 
+For a **headless** session (untested on macOS), make `ProgramArguments` the `screen` command from
+the Linux section (`/usr/bin/screen`, `-DmS`, `claude-myproject`, then `claude` and its options),
+add `TERM` to `EnvironmentVariables`, and set `KeepAlive` to `<true/>`.
+
 Load and start it:
 
 ```sh
@@ -140,24 +226,37 @@ A launch agent runs while you are logged in. Keep the Mac awake for as long as y
 the session (for example with _Prevent automatic sleeping when the display is off_ on a power
 adapter, or `caffeinate`).
 
-## 5. Attach a session to the bot
+## 6. Attach a session to the bot
+
+A headless session attaches from its first prompt; the bot tells you in Telegram. With remote
+control:
 
 1. Open the project's session from claude.ai/code or the Claude app.
 2. Run `/teleclaude connect`. The bot tells you in Telegram that the session is attached.
-3. Message the bot. The message appears as a toast and reaches Claude once its current turn ends;
-   Claude replies through the bot, in the same chat and thread.
+
+Then message the bot. The message reaches Claude once its current turn ends; Claude replies through
+the bot, in the same chat and thread.
 
 `/teleclaude status` shows the bot, whether its sidecar is polling and which session is attached;
 `/teleclaude disconnect` detaches. Connecting another session takes the bot over from the previous
-one. If another program starts polling the same bot, teleclaude pauses and tells the attached
-session; `/teleclaude resume` takes the bot back.
+one, so give each project its own bot. If another program starts polling the same bot, teleclaude
+pauses and tells the attached session; `/teleclaude resume` takes the bot back.
 
-## 6. Restarts and upgrades
+## 7. Restarts and upgrades
 
-Restarting the service ends its running sessions; the conversations are kept, and a session
-continues when you next message it from the app. Attachment does not survive a restart: run
-`/teleclaude connect` again. The bot's sidecar exits on its own 15 minutes after the last session
+Restarting the service ends its running sessions; the conversations are kept. A session that
+comes back under the same session id reattaches to its bot by itself: with remote control, when
+you next message it from the app; headless, as soon as `--continue` brings it back. A new session
+needs `/teleclaude connect`. The bot's sidecar exits on its own 15 minutes after the last session
 disconnects and starts again when a session needs it.
+
+To update the plugin:
+
+```sh
+claude plugin marketplace update teleclaude
+claude plugin update teleclaude@teleclaude
+systemctl --user restart claude-myproject
+```
 
 ## Troubleshooting
 
@@ -166,5 +265,10 @@ disconnects and starts again when a session needs it.
 - **"cannot start the bridge":** `node` is not on the service's `PATH`.
 - **Wrong bot, or "several bots are configured":** set `TELECLAUDE_BOT` in the service, or map
   the project under `projects` in `config.yaml`.
+- **A headless service exits at once:** look at its screen (`screen -r claude-myproject`) or the
+  journal. Common causes: the folder is not trusted yet, the prompt came after `--allowedTools`,
+  or there is no conversation to `--continue`.
+- **Did the plugin load?** `~/.local/state/teleclaude/plugin-start.log` gets a line each time it
+  starts in a session.
 - **Sidecar problems:** its log is `teleclaude/<bot>.log` in `$XDG_RUNTIME_DIR` on Linux, or in
   `$TMPDIR/teleclaude-<uid>/` on macOS; see [Troubleshooting](troubleshooting.md).

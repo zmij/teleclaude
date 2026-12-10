@@ -59,7 +59,8 @@ Requirements: Claude Code with mods (plugin hooks modules) enabled, Node.js 24 o
    connect ("connect to my bot"); it has a tool for it.
 
 Then read [Securing your bot](#securing-your-bot). To keep a session reachable around the clock,
-see [Running Claude Code as a service](docs/running-as-a-service.md).
+see [Running Claude Code as a service](docs/running-as-a-service.md), with remote control or
+headless (driven only by Telegram).
 
 ## Commands
 
@@ -127,7 +128,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
 - [Transcribing voice notes](docs/transcription.md) (opt-in).
 - [Permission prompts in Telegram](docs/permission-relay.md) (opt-in): answer Claude Code's
   permission prompts from Telegram while they stay open in the app; the first answer counts.
-- [Running Claude Code as a service](docs/running-as-a-service.md).
+- [Running Claude Code as a service](docs/running-as-a-service.md): with remote control, or
+  headless, driven only by Telegram.
 - [Telegram's test server](docs/test-server.md): test accounts and bots, `telegram-test`, setup mode.
 - [Metering](docs/metering.md): tokens per message, model and session, measured by the plugin;
   `/usage`, the `usage` tool, and the OpenTelemetry GenAI metrics.
