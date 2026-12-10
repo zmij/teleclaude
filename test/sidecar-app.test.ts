@@ -7,6 +7,7 @@ import { SidecarConnection } from "../src/shared/client.js";
 import {
   type BotConfig,
   DEFAULT_ALERTS,
+  DEFAULT_STRANGERS,
   DEFAULT_TELEMETRY,
   Secret,
   type StrangersConfig,
@@ -3609,10 +3610,10 @@ describe("sidecar with Telegram, store and sessions", () => {
 
   describe("hashtag watch", () => {
     const tags: TagWatch[] = [
-      { tag: "bug", to: "session", from: "all", retention: "forever" },
-      { tag: "ui", to: "session", from: "all" },
-      { tag: "secret", to: "session", from: "allowed" },
-      { tag: "elsewhere", to: "session", from: "all", chats: [-1] },
+      { tag: "bug", route: "agent", from: "all", retention: "forever" },
+      { tag: "ui", route: "agent", from: "all" },
+      { tag: "secret", route: "agent", from: "allowed" },
+      { tag: "elsewhere", route: "agent", from: "all", chats: [-1] },
       { tag: "log", from: "all", retention: 2 * 24 * 60 * 60 * 1000 },
     ];
 
@@ -3663,7 +3664,7 @@ describe("sidecar with Telegram, store and sessions", () => {
         text: "the login page is broken #UI #bug",
         from: { id: FRIEND, access: "group" },
         messageId: message.message_id,
-        tag: { name: "bug", to: "session", others: ["ui"], addressed: false },
+        tag: { name: "bug", route: "agent", others: ["ui"], addressed: false },
       });
       // Nobody asked the bot: no reaction; the store records it as delivered for the tag.
       expect(telegram.reactions).toEqual([]);
@@ -3804,7 +3805,7 @@ describe("sidecar with Telegram, store and sessions", () => {
         overrides: [
           { tag: "bug" },
           // On the wire a watch is in config form; the sidecar parses it.
-          { tag: "idea", watch: { to: "agent", model: "haiku" } as unknown as TagWatch },
+          { tag: "idea", watch: { route: "triage", model: "haiku" } as unknown as TagWatch },
         ],
       });
       expect(changed.tags?.overrides.map((o) => o.tag)).toEqual(["bug", "idea"]);
@@ -3815,19 +3816,19 @@ describe("sidecar with Telegram, store and sessions", () => {
         "log",
         "idea",
       ]);
-      // #bug is no longer watched; #idea goes to an agent.
+      // #bug is no longer watched; #idea goes to triage (a stranger may reach a triage helper).
       await telegram.receive(withTags(inGroup(STRANGER, "broken #bug", false)));
       await telegram.receive(withTags(inGroup(STRANGER, "what about #idea", false)));
       await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message" }));
       const messages = events.filter((event) => event.type === "message");
       expect(messages).toHaveLength(1);
       expect(messages[0]).toMatchObject({
-        tag: { name: "idea", to: "agent", model: "haiku", addressed: false },
+        tag: { name: "idea", route: "triage", model: "haiku", addressed: false, noSession: true },
       });
       const status = await request({ type: "status", sessionId: "a" });
       expect(status.status?.tags?.changed).toBe(true);
       expect(status.status?.tags?.watches).toContain(
-        "#idea → agent (haiku), no instructions: passes nearly everything on",
+        "#idea → triage (haiku), no instructions: passes nearly everything on",
       );
       // Back to the config.
       const reset = await request({ type: "tags", sessionId: "a", overrides: [] });
@@ -3845,6 +3846,154 @@ describe("sidecar with Telegram, store and sessions", () => {
       await telegram.receive(withTags(inGroup(STRANGER, "broken #bug", false)));
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(telegram.sent).toEqual([]);
+    });
+  });
+
+  describe("tag actions: moving tagged messages into a topic", () => {
+    const IDEAS = 3;
+    const idea: TagWatch = {
+      tag: "idea",
+      route: "agent",
+      from: "all",
+      chats: [GROUP],
+      actions: { moveToTopic: IDEAS, movedNote: "ephemeral" },
+      stranger: { route: "triage", instructions: "Thank them for the idea." },
+    };
+
+    async function restartWith(watches: TagWatch[], strangers?: BotConfig["strangers"]) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, tags: watches, ...(strangers !== undefined && { strangers }) },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    /** A message in the forum's General topic (no thread), with its hashtags marked. */
+    function inForum(from: number, text: string): TgMessage {
+      const message = inGroup(from, text, false);
+      const found = [...text.matchAll(/#\w+/g)].map((match) => ({
+        type: "hashtag",
+        offset: match.index ?? 0,
+        length: match[0].length,
+      }));
+      return { ...message, chat: { ...message.chat, is_forum: true }, entities: found };
+    }
+
+    /** The bot learns its rights in the group from a first message there. */
+    async function knownRights(rights: string[]) {
+      telegram.groupRights = rights;
+      await telegram.receive(inForum(OWNER, "hello everyone"));
+      await vi.waitFor(() => expect(telegram.describeGroupCalls).toBeGreaterThan(0));
+    }
+
+    it("forwards, deletes and notes it without asking, and the session gets the moved message", async () => {
+      await restartWith([idea]);
+      await knownRights(["can_delete_messages"]);
+      const events = await attachedSession("a");
+      telegram.apiResults.set("forwardMessage", { message_id: 9001 });
+      const message = inForum(OWNER, "a dark mode #idea");
+      await telegram.receive(message);
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message" }));
+      const calls = telegram.apiCalls.filter((call) =>
+        ["forwardMessage", "deleteMessage"].includes(call.method),
+      );
+      expect(calls).toEqual([
+        {
+          method: "forwardMessage",
+          params: {
+            chat_id: GROUP,
+            from_chat_id: GROUP,
+            message_id: message.message_id,
+            message_thread_id: IDEAS,
+            disable_notification: true,
+          },
+        },
+        { method: "deleteMessage", params: { chat_id: GROUP, message_id: message.message_id } },
+      ]);
+      // No admin confirmation: nothing waits for the owner.
+      expect(
+        telegram.sent.filter((sent) => sent.chatId === OWNER).map((s) => s.text),
+      ).not.toContainEqual(expect.stringMatching(/idea|move|delete/i));
+      expect(telegram.sent.at(-1)).toMatchObject({
+        chatId: GROUP,
+        ephemeral: { receiverId: OWNER },
+      });
+      expect(telegram.sent.at(-1)?.text).toMatch(/^Your #idea message was moved to /);
+      expect(store.movedTo(GROUP, message.message_id)).toEqual({ newId: 9001, threadId: IDEAS });
+      expect(events.at(-1)).toMatchObject({
+        type: "message",
+        messageId: 9001,
+        chat: { id: GROUP, threadId: IDEAS },
+        tag: { name: "idea", route: "agent", addressed: false },
+      });
+      // A reply to the original (sent before it was deleted) replies to its forward.
+      await telegram.receive({
+        ...inGroup(OWNER, "@test_bot and a light one"),
+        reply_to_message: { ...message },
+      });
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({ type: "message", replyTo: 9001 }),
+      );
+    });
+
+    it("leaves a message already in the topic where it is", async () => {
+      await restartWith([idea]);
+      await knownRights(["can_delete_messages"]);
+      await attachedSession("a");
+      await telegram.receive({
+        ...inForum(OWNER, "another #idea"),
+        message_thread_id: IDEAS,
+        is_topic_message: true,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(telegram.apiCalls.some((call) => call.method === "forwardMessage")).toBe(false);
+    });
+
+    it("skips the move without the delete right, and info says why", async () => {
+      await restartWith([idea]);
+      await knownRights(["can_pin_messages"]);
+      const events = await attachedSession("a");
+      const message = inForum(OWNER, "a dark mode #idea");
+      await telegram.receive(message);
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message" }));
+      expect(telegram.apiCalls.some((call) => call.method === "forwardMessage")).toBe(false);
+      expect(events.at(-1)).toMatchObject({ messageId: message.message_id });
+      const info = await request({ type: "info", sessionId: "a", chatId: GROUP });
+      expect(info.info).toMatchObject({
+        kind: "group",
+        group: { tagMoves: expect.stringMatching(/^off: the bot is not an administrator/) },
+      });
+    });
+
+    it("gives a stranger's tagged message to the tag's triage, never the session, rate-limited", async () => {
+      await restartWith([idea], { ...DEFAULT_STRANGERS, ratePerHour: 1 });
+      await knownRights(["can_delete_messages"]);
+      const events = await attachedSession("a");
+      telegram.apiResults.set("forwardMessage", { message_id: 9101 });
+      await telegram.receive(inForum(STRANGER, "what about plugins #idea"));
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message" }));
+      expect(events.at(-1)).toMatchObject({
+        messageId: 9101,
+        tag: {
+          name: "idea",
+          route: "triage",
+          instructions: "Thank them for the idea.",
+          noSession: true,
+        },
+      });
+      // Over the strangers' rate: still moved and kept, but no helper is asked.
+      telegram.apiResults.set("forwardMessage", { message_id: 9102 });
+      await telegram.receive(inForum(STRANGER, "and themes #idea"));
+      await vi.waitFor(() =>
+        expect(store.movedTo(GROUP, nextId - 1)).toEqual({ newId: 9102, threadId: IDEAS }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(events.filter((event) => event.type === "message")).toHaveLength(1);
     });
   });
 

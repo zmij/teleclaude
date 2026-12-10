@@ -14,8 +14,8 @@
  * `instructions`, `instructions-file` and `model` are a shorthand for the
  * definition of the chosen route.
  *
- * Paths still on older names (tags, widget handlers, delegate modes,
- * strangers) are to converge on this vocabulary in a follow-up.
+ * Every routing setting uses it: tags, widget handlers, delegation modes,
+ * welcomes, and the strangers' routes (which never allow `agent`).
  */
 
 export type Route = "agent" | "delegate" | "triage" | "deterministic";
@@ -62,6 +62,8 @@ export interface RouteSpecOptions<R extends Route> {
   refused?: Partial<Record<Route, string>>;
   /** Reads an instructions file; the caller resolves the path and reports errors. */
   readInstructions(value: unknown, where: string): string;
+  /** A helper route may come without a definition (the caller supplies one). */
+  definitionOptional?: boolean;
 }
 
 /**
@@ -107,7 +109,7 @@ export function parseRouteSpec<R extends Route>(
     }
     spec[spec.route] = flat;
   }
-  if (isHelperRoute(spec.route) && spec[spec.route] === undefined) {
+  if (isHelperRoute(spec.route) && spec[spec.route] === undefined && !options.definitionOptional) {
     throw new RouteError(
       `${where}: route ${spec.route} needs instructions (under ${spec.route}:, or instructions / instructions-file)`,
     );
@@ -186,4 +188,57 @@ function parseFlatDefinition(
     return undefined;
   }
   return { instructions, ...(model !== undefined && { model }) };
+}
+
+/** A helper's definition where the caller fills in what is missing (default instructions). */
+export interface PartialRouteDefinition {
+  instructions?: string;
+  model?: string;
+}
+
+/** A route spec whose helper definitions may be partial or absent. */
+export interface LooseRouteSpec<R extends Route = Route> {
+  route: R;
+  delegate?: PartialRouteDefinition;
+  triage?: PartialRouteDefinition;
+}
+
+/**
+ * {@link parseRouteSpec} for settings whose helpers have default
+ * instructions: a helper route may come without a definition, or with only a
+ * flat `model`.
+ */
+export function parseLooseRouteSpec<R extends Route>(
+  map: Record<string, unknown>,
+  where: string,
+  options: RouteSpecOptions<R>,
+): LooseRouteSpec<R> {
+  const loose = { ...options, definitionOptional: true };
+  const modelOnly =
+    map.model !== undefined &&
+    map.instructions === undefined &&
+    map["instructions-file"] === undefined;
+  if (!modelOnly) {
+    return parseRouteSpec(map, where, loose);
+  }
+  if (typeof map.model !== "string" || map.model.trim() === "") {
+    throw new RouteError(`${where}.model must be a model name`);
+  }
+  const { model, ...rest } = map;
+  const spec: LooseRouteSpec<R> = parseRouteSpec(rest, where, loose);
+  if (!isHelperRoute(spec.route)) {
+    throw new RouteError(`${where}: model applies only to route triage or delegate`);
+  }
+  if (spec[spec.route] !== undefined) {
+    throw new RouteError(
+      `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat model`,
+    );
+  }
+  spec[spec.route] = { model: (model as string).trim() };
+  return spec;
+}
+
+/** The (possibly partial) definition of a loose spec's route, if it is a helper route. */
+export function looseRouteDefinition(spec: LooseRouteSpec): PartialRouteDefinition | undefined {
+  return isHelperRoute(spec.route) ? spec[spec.route] : undefined;
 }

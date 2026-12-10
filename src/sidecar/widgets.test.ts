@@ -179,12 +179,12 @@ describe("WidgetService events", () => {
   it("logs handler changes, stops, removals and failed sends", async () => {
     await service.run(
       1,
-      { kind: "handler", type: "dashboard", handler: "triage", model: "haiku" },
+      { kind: "handler", type: "dashboard", route: "triage", model: "haiku" },
       "session a",
     );
     expect(named("widget.handler")[0]?.attributes).toMatchObject({
       widget_type: "dashboard",
-      handler: "triage",
+      route: "triage",
       model: "haiku",
       by: "session a",
     });

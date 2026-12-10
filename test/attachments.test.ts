@@ -40,7 +40,7 @@ describe("persisted attachments", () => {
       }),
     ).toEqual({
       version: 1,
-      bots: { a: { delegation: { mode: "agent", model: "haiku", escalation: "tool" } }, b: {} },
+      bots: { a: { delegation: { mode: "delegate", model: "haiku", escalation: "tool" } }, b: {} },
     });
   });
 
@@ -59,20 +59,23 @@ describe("persisted attachments", () => {
   });
 
   it("records no delegation for a bot the session is not attached to", () => {
-    expect(withDelegation(NO_ATTACHMENTS, "a", { mode: "agent" })).toEqual(NO_ATTACHMENTS);
+    expect(withDelegation(NO_ATTACHMENTS, "a", { mode: "delegate" })).toEqual(NO_ATTACHMENTS);
   });
 
   it("remembers widget handlers per type next to the delegation, and reads them back", () => {
     let state = withBot(NO_ATTACHMENTS, "a");
     state = withDelegation(state, "a", { mode: "triage" });
-    state = withWidgetHandler(state, "a", "clock", { mode: "triage", instructions: "Time." });
-    state = withWidgetHandler(state, "a", DEFAULT_WIDGET_TYPE, { mode: "agent", model: "haiku" });
+    state = withWidgetHandler(state, "a", "clock", { route: "triage", instructions: "Time." });
+    state = withWidgetHandler(state, "a", DEFAULT_WIDGET_TYPE, {
+      route: "delegate",
+      model: "haiku",
+    });
     // Changing the delegation keeps the widget handlers, and the other way round.
     state = withDelegation(state, "a", undefined);
     expect(state.bots.a).toEqual({
       widgetHandlers: {
-        clock: { mode: "triage", instructions: "Time." },
-        "*": { mode: "agent", model: "haiku" },
+        clock: { route: "triage", instructions: "Time." },
+        "*": { route: "delegate", model: "haiku" },
       },
     });
     expect(readAttachments(JSON.parse(JSON.stringify(state)))).toEqual(state);
@@ -80,11 +83,11 @@ describe("persisted attachments", () => {
     state = withWidgetHandler(state, "a", DEFAULT_WIDGET_TYPE, undefined);
     expect(state.bots.a).toEqual({});
     // Only for an attached bot; broken entries are dropped when read.
-    expect(withWidgetHandler(state, "b", "clock", { mode: "session" })).toBe(state);
+    expect(withWidgetHandler(state, "b", "clock", { route: "agent" })).toBe(state);
     expect(
       readAttachments({
         version: 1,
-        bots: { a: { widgetHandlers: { "a b": { mode: "agent" }, x: { mode: "robot" } } } },
+        bots: { a: { widgetHandlers: { "a b": { route: "agent" }, x: { route: "robot" } } } },
       }),
     ).toEqual({ version: 1, bots: { a: {} } });
   });
@@ -92,7 +95,7 @@ describe("persisted attachments", () => {
   it("remembers a session's changes to the watched tags", () => {
     let state = withBot(NO_ATTACHMENTS, "a");
     state = withTagOverrides(state, "a", [
-      { tag: "bug", watch: { to: "agent", model: "haiku", retention: "3d" } },
+      { tag: "bug", watch: { route: "delegate", model: "haiku", retention: "3d" } },
       { tag: "log" },
     ]);
     expect(readAttachments(JSON.parse(JSON.stringify(state)))).toEqual(state);
@@ -104,5 +107,35 @@ describe("persisted attachments", () => {
         bots: { a: { tagOverrides: [{ tag: "bad tag" }, { tag: "ok", watch: [1] }, 5] } },
       }),
     ).toEqual({ version: 1, bots: { a: { tagOverrides: [{ tag: "ok" }] } } });
+  });
+
+  it("reads the names from before the shared route vocabulary as their new names", () => {
+    expect(
+      readAttachments({
+        version: 1,
+        bots: {
+          a: {
+            delegation: { mode: "agent+triage", model: "haiku" },
+            widgetHandlers: { "*": { mode: "session" }, clock: { mode: "agent" } },
+            tagOverrides: [
+              { tag: "bug", watch: { to: "agent", model: "haiku" } },
+              { tag: "idea", watch: { to: "session" } },
+            ],
+          },
+        },
+      }),
+    ).toEqual({
+      version: 1,
+      bots: {
+        a: {
+          delegation: { mode: "delegate+triage", model: "haiku" },
+          widgetHandlers: { "*": { route: "agent" }, clock: { route: "delegate" } },
+          tagOverrides: [
+            { tag: "bug", watch: { route: "delegate", model: "haiku" } },
+            { tag: "idea", watch: { route: "agent" } },
+          ],
+        },
+      },
+    });
   });
 });

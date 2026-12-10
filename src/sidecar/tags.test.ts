@@ -31,7 +31,7 @@ function tagged(text: string, field: "text" | "caption" = "text"): TgMessage {
 const watch = (tag: string, more: Partial<TagWatch> = {}): TagWatch => ({
   tag,
   from: "all",
-  to: "session",
+  route: "agent",
   ...more,
 });
 
@@ -99,16 +99,43 @@ describe("matchTags", () => {
     expect(matchTags(["bug"], [watch("bug")], GROUP, false).dispatch?.tag).toBe("bug");
   });
 
-  it("never dispatches a stranger's message to the session, only to a helper", () => {
-    const toSession = matchTags(["bug"], [watch("bug", { to: "session" })], GROUP, false, true);
+  it("never dispatches a stranger's message to the session or a helper agent, only to triage", () => {
+    const toSession = matchTags(["bug"], [watch("bug", { route: "agent" })], GROUP, false, true);
     expect(toSession.matched.map((w) => w.tag)).toEqual(["bug"]);
     expect(toSession.dispatch).toBeUndefined();
     expect(
-      matchTags(["bug"], [watch("bug", { to: "triage" })], GROUP, false, true).dispatch?.to,
+      matchTags(["bug"], [watch("bug", { route: "triage" })], GROUP, false, true).dispatch?.route,
     ).toBe("triage");
+    // A helper agent can pass a message on to the session, so not for strangers either.
     expect(
-      matchTags(["bug"], [watch("bug", { to: "agent" })], GROUP, false, true).dispatch?.to,
-    ).toBe("agent");
+      matchTags(["bug"], [watch("bug", { route: "delegate" })], GROUP, false, true).dispatch,
+    ).toBeUndefined();
+  });
+
+  it("uses a tag's strangers' route for strangers, and its own route for everyone else", () => {
+    const idea = watch("idea", {
+      route: "agent",
+      stranger: { route: "triage", instructions: "Thank them.", model: "haiku" },
+    });
+    const fromStranger = matchTags(["idea"], [idea], GROUP, false, true);
+    expect(fromStranger.dispatch).toMatchObject({
+      route: "triage",
+      instructions: "Thank them.",
+      model: "haiku",
+    });
+    expect(fromStranger.stranger).toBe(true);
+    expect(tagDelivery(fromStranger, false)).toMatchObject({ route: "triage", noSession: true });
+    expect(matchTags(["idea"], [idea], GROUP, true, false).dispatch?.route).toBe("agent");
+    const off = watch("idea", { route: "agent", stranger: {} });
+    expect(matchTags(["idea"], [off], GROUP, false, true).dispatch).toBeUndefined();
+    // A tag kept only for everyone may still send strangers to triage.
+    const strangersOnly: TagWatch = {
+      tag: "idea",
+      from: "all",
+      stranger: { route: "triage", instructions: "Thank them." },
+    };
+    expect(matchTags(["idea"], [strangersOnly], GROUP, false, true).dispatch?.route).toBe("triage");
+    expect(matchTags(["idea"], [strangersOnly], GROUP, true, false).dispatch).toBeUndefined();
   });
 
   it("dispatches by the first watch with a target; keep-only watches only keep", () => {
@@ -122,7 +149,7 @@ describe("matchTags", () => {
     const match = matchTags(["ui", "bug"], [watch("bug"), watch("ui")], GROUP, true);
     expect(tagDelivery(match, false, "Bob")).toEqual({
       name: "bug",
-      to: "session",
+      route: "agent",
       others: ["ui"],
       addressed: false,
       forwardedFrom: "Bob",
@@ -148,12 +175,12 @@ describe("a session's changes to the watched tags", () => {
   it("replaces, removes and adds watches, keeping config order", () => {
     const config = [watch("bug"), watch("ui"), { tag: "log", from: "all" } as TagWatch];
     const effective = applyTagOverrides(config, [
-      { tag: "new", watch: watch("new", { to: "triage" }) },
+      { tag: "new", watch: watch("new", { route: "triage" }) },
       { tag: "ui" },
-      { tag: "bug", watch: watch("bug", { to: "agent", model: "haiku" }) },
+      { tag: "bug", watch: watch("bug", { route: "delegate", model: "haiku" }) },
     ]);
-    expect(effective.map((w) => `${w.tag}:${w.to ?? "-"}`)).toEqual([
-      "bug:agent",
+    expect(effective.map((w) => `${w.tag}:${w.route ?? "-"}`)).toEqual([
+      "bug:delegate",
       "log:-",
       "new:triage",
     ]);
@@ -164,7 +191,7 @@ describe("a session's changes to the watched tags", () => {
     expect(
       describeTagWatch(
         watch("bug", {
-          to: "agent",
+          route: "delegate",
           model: "haiku",
           from: "allowed",
           chats: [1, 2],
@@ -173,8 +200,8 @@ describe("a session's changes to the watched tags", () => {
           instructions: "Answer install questions.",
         }),
       ),
-    ).toBe("#bug → agent (haiku), from allowed, 2 chats, kept 3d, priority 2");
-    expect(describeTagWatch(watch("question", { to: "triage" }))).toBe(
+    ).toBe("#bug → delegate (haiku), from allowed, 2 chats, kept 3d, priority 2");
+    expect(describeTagWatch(watch("question", { route: "triage" }))).toBe(
       "#question → triage, no instructions: passes nearly everything on",
     );
     expect(describeTagWatch({ tag: "log", from: "all", retention: "forever" })).toBe(

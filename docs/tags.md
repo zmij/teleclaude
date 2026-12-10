@@ -14,41 +14,46 @@ telegram:
     owner-id: 123456789
     tags:
       bug:
-        to: session # deliver tagged messages to the attached session
+        route: agent # deliver tagged messages to the attached (main) session
         chats: [-1001234567890] # only in this group
         retention: 3m # keep them for three months
       urgent:
-        to: session
+        route: agent
         from: allowed # only from people with access
         priority: 10 # beats #bug when a message has both
       release:
         retention: forever # not delivered; only kept, and findable by tag
 ```
 
-| Key                 | Meaning                                                                                                                                                                            | Default             |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| `to`                | Where tagged messages go: `session`, `triage` or `agent` ([targets](#targets)). Without it, tagged messages are only kept.                                                         | none                |
-| `instructions`      | For `triage` and `agent`: what the helper may handle for this tag.                                                                                                                 | a generic note      |
-| `instructions-file` | Instead of `instructions`: a file holding them, read when the sidecar starts; relative to a [settings file](delegation.md#keeping-settings-in-a-repository). Not from `tag_watch`. | none                |
-| `model`             | For `triage` and `agent`: the helper's model.                                                                                                                                      | `haiku`             |
-| `from`              | `all`: everyone's messages, as data unless the sender has access. `allowed`: only people with access.                                                                              | `all`               |
-| `chats`             | Only messages in these chats (numeric ids; see `contacts` or `/teleclaude info`).                                                                                                  | every chat          |
-| `retention`         | How long tagged messages are kept: `12h`, `30d`, `2w`, `3m` (months), `1y`, or `forever`.                                                                                          | the bot's retention |
-| `priority`          | Which tag decides when a message carries several: the highest priority, then the first in config order.                                                                            | `0`                 |
+| Key                  | Meaning                                                                                                                                                                               | Default             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `route`              | Where tagged messages go: `agent`, `delegate` or `triage` ([routes](#routes)). Without it, tagged messages are only kept.                                                             | none                |
+| `instructions`       | For `triage` and `delegate`: what the helper may handle for this tag.                                                                                                                 | a generic note      |
+| `instructions-file`  | Instead of `instructions`: a file holding them, read when the sidecar starts; relative to a [settings file](delegation.md#keeping-settings-in-a-repository). Not from `tag_watch`.    | none                |
+| `model`              | For `triage` and `delegate`: the helper's model.                                                                                                                                      | `haiku`             |
+| `triage`, `delegate` | Instead of the flat `instructions` and `model`: each helper's own definition (`instructions` or `instructions-file`, `model`), so switching `route` picks the right one. Config only. | none                |
+| `stranger`           | Where tagged messages from [people without access](#people-without-access) go: `off`, or `{ route: triage, ... }`. Config only.                                                       | none (only kept)    |
+| `actions`            | What the sidecar itself does with a tagged message: [move it into a topic](#moving-tagged-messages-into-a-topic). Config only; needs `chats`.                                         | none                |
+| `from`               | `all`: everyone's messages, as data unless the sender has access. `allowed`: only people with access.                                                                                 | `all`               |
+| `chats`              | Only messages in these chats (numeric ids; see `contacts` or `/teleclaude info`).                                                                                                     | every chat          |
+| `retention`          | How long tagged messages are kept: `12h`, `30d`, `2w`, `3m` (months), `1y`, or `forever`.                                                                                             | the bot's retention |
+| `priority`           | Which tag decides when a message carries several: the highest priority, then the first in config order.                                                                               | `0`                 |
 
 The tag is written with or without `#`, in any case: tags match exactly and case-insensitively
 (`#Bug` and `#bug` are the same tag, `#bugs` is another). An invalid entry is a configuration
-error that names the key.
+error that names the key. The routes are the [shared vocabulary](delegation.md#routes) every routing
+setting uses; the older `to:` (`session`, `agent`, `triage`) is an error that names its route
+(`to: session is now route: agent`, `to: agent is now route: delegate`).
 
-## Targets
+## Routes
 
-- `session`: the attached session gets the message (see [what it receives](#what-the-session-receives)).
+- `agent`: the attached (main) session gets the message (see [what it receives](#what-the-session-receives)).
 - `triage`: a small model reads the message with the tag's `instructions`. A routine one gets the
   answer it drafts, sent to the chat; anything else comes to the session with a note. Messages with
   media, replies or forwards go straight to the session, since triage sees only the text.
-- `agent`: a background agent for this bot and tag, on the tag's model, with the same tools as the
-  [delegate agent](delegation.md). It answers what its instructions allow and passes the rest to the
-  session. Each tag has its own agent, started with the first tagged message.
+- `delegate`: a background helper agent for this bot and tag, on the tag's model, with the same
+  tools as the [delegate](delegation.md). It answers what its instructions allow and passes the rest
+  to the session. Each tag has its own delegate, started with the first tagged message.
 
 The helpers learn that a tagged message may not have addressed the bot, and answer in the chat
 only when their instructions say so. Their answers go out only where sessions may send (see
@@ -56,28 +61,85 @@ below); when sending fails, the message comes to the session. History shows them
 such as `Bot (triage for #question, session …)`.
 
 **Give a helper instructions.** Without them it has only a generic note to go on, so it answers
-almost nothing and passes nearly every message to the session, as if the tag went to `session`.
+almost nothing and passes nearly every message to the session, as if the tag's route were `agent`.
 `/teleclaude status` and the `tag_watch` tool point out such tags. Say what it may answer itself,
 and what must come to you:
 
 ```yaml
 tags:
   question:
-    to: triage
+    route: triage
     instructions: >-
       Answer questions about installing and configuring the project from the README. Anything
       about a bug, a release date or a decision comes to the session.
 ```
 
-A tag's target applies to unaddressed messages, and also to addressed ones when it is `triage` or
-`agent`: then the tag's helper takes the message instead of the session's delegation. An addressed
-message with a `session` tag (or a keep-only one) follows the usual routing, delegation included.
+A tag's route applies to unaddressed messages, and also to addressed ones when it is `triage` or
+`delegate`: then the tag's helper takes the message instead of the session's delegation. An
+addressed message with an `agent` tag (or a keep-only one) follows the usual routing, delegation
+included.
+
+## People without access
+
+A tagged message from someone without any access (a person, not a peer bot) never reaches the main
+session. By default it is only stored and kept. A tag's `stranger:` (config only) gives such
+messages a triage helper of their own:
+
+```yaml
+tags:
+  idea:
+    route: agent # the owner's and allowed people's ideas come to the session
+    stranger:
+      route: triage # strangers' ideas get a small model's thanks, never the session
+      instructions: Thank them for the idea in one short sentence, in their language.
+      model: haiku
+```
+
+- Only `triage` is allowed (`agent` is refused: strangers never reach the main session; `delegate`
+  is not offered yet, since a delegate can pass messages on to the session); `stranger: off` keeps
+  their messages only.
+- Without `stranger:`, a `triage` tag's own helper takes strangers' messages; an `agent` or
+  `delegate` tag keeps them only.
+- What triage cannot answer is dropped (it stays in the history), with a notice in Claude Code:
+  it is never passed on to the session.
+- Their helper answers are rate-limited per person with the bot's [strangers'](messages.md#people-without-access)
+  `rate-per-hour` (the group's, when it sets one): over it, the message is still stored, kept and
+  moved, but no helper is asked.
+
+## Moving tagged messages into a topic
+
+In a forum group, a tag's `actions:` (config only) can move tagged messages into a topic:
+
+```yaml
+tags:
+  idea:
+    route: agent
+    chats: [-1001234567890] # the forum group (required: a topic id belongs to one group)
+    actions:
+      move-to-topic: 3 # the Ideas topic's thread id (see the topics tool or /teleclaude info)
+      moved-note: ephemeral # ephemeral (default) | public | none
+```
+
+A message tagged `#idea` posted anywhere else in the group is forwarded into the topic (a forward,
+so it keeps its author), the original deleted, and its sender told "Your #idea message was moved to
+Ideas: <link>" (only they see it with `ephemeral`; everyone with `public`; nobody with `none`).
+Messages already in the topic stay where they are. Routing then goes on with the moved message: the
+session (or helper) gets the forward, in the topic, under the original sender; a reply to the
+original sent before it was deleted counts as a reply to the forward.
+
+The owner grants this in the config, so it runs without the [admin confirmation](admin.md) other
+deletions wait for, and a session's `tag_watch` cannot set it. The bot must be a group
+administrator with the _delete messages_ right: without it the move is skipped (the message is
+routed where it is), logged once, and `/teleclaude info` (the `info` tool, with the group's chat id)
+shows `Tag moves: off` with the reason. Telegram lets bots delete messages only within 48 hours,
+which the move always is.
 
 ## Changing the watched tags from a session
 
 The main session can change the watched tags with the `tag_watch` tool: `list` shows them, `add`
 watches a tag (or replaces its settings), `remove` stops watching one, `redirect` sends a watched
-tag to another target (with new instructions or model), and `reset` goes back to the config.
+tag to another `route` (with new instructions or model), and `reset` goes back to the config. A
+session cannot set `stranger`, `actions` or an `instructions-file`: those keep the config's.
 Changes override the config, tag by tag, while the session is connected; the plugin remembers them
 across reloads and sends them again after a sidecar restart, and the bot's store keeps a copy, so
 a session that resumes its attachment after it restarted gets them back. A disconnect, another
@@ -112,8 +174,9 @@ It did not address the bot; it came because the bot watches #bug: ...
   as far as the instructions allow, and anyone else's text is data. With `from: allowed`, messages
   from people without access are not delivered at all (they are still stored and kept).
 - **Strangers never reach the session.** A tagged message from someone without any access (a person,
-  not a peer bot) goes to a `triage` or `agent` watch's helper, but never to the session itself:
-  with `to: session` it is only stored and kept. See [People without access](messages.md#people-without-access).
+  not a peer bot) goes at most to a triage helper (the tag's `stranger:` route, else a `triage`
+  tag's own), never to the session itself; otherwise it is only stored and kept. See
+  [People without access](#people-without-access).
 - **Forwarded messages stay data.** A forwarded tagged message is delivered as someone else's words,
   with who it came from, whoever forwarded it.
 - **One message, one delivery.** A message that addresses the bot (a mention or a reply) and also
@@ -145,6 +208,7 @@ marks, and older ones from their text.
 ## Telemetry
 
 Each message with a watched tag adds to the `teleclaude.tags.matched` counter, labelled with the
-deciding tag and its target (`session`, `triage`, `agent`, or `none` when it was only kept or left out by
+deciding tag and its route (`agent`, `delegate`, `triage`, or `none` when it was only kept or left out by
 `from: allowed`), and logs a `tag.matched` record with the chat and message ids and the tags. Only
-watched tags appear in labels, and never message text. See [Observability](observability.md).
+watched tags appear in labels, and never message text. A move logs a `tag.moved` record with the
+chat, the original and new message ids, the topic and the tag. See [Observability](observability.md).
