@@ -11080,7 +11080,10 @@ var options = {
   via: { type: "string" },
   target: { type: "string" },
   who: { type: "string" },
-  scope: { type: "string" }
+  scope: { type: "string" },
+  "from-chat": { type: "string" },
+  copy: { type: "boolean" },
+  protect: { type: "boolean" }
 };
 function parseCommandLine() {
   const flags = new Set(
@@ -11530,6 +11533,26 @@ async function request(verb, sessionId) {
         ...chatId !== void 0 && { chatId },
         ...ids !== void 0 && { messageIds: ids },
         ...ephemeralId !== void 0 && { ephemeralId }
+      };
+    }
+    case "forward": {
+      if (values.ids === void 0) {
+        throw new Error("--ids is required: the message ids to forward, such as 42,43");
+      }
+      const fromChatId = integer("from-chat", values["from-chat"]);
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      const messageIds = values.ids.split(",").map((id) => integer("ids", id.trim()));
+      return {
+        type: "forward",
+        sessionId,
+        messageIds,
+        ...fromChatId !== void 0 && { fromChatId },
+        ...chatId !== void 0 && { chatId },
+        ...threadId !== void 0 && { threadId },
+        ...values.copy === true && { copy: true },
+        ...values.protect === true && { protect: true },
+        ...values.silent === true && { silent: true }
       };
     }
     case "admin": {

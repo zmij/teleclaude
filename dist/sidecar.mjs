@@ -26026,6 +26026,35 @@ function parseRequest(value) {
         ...viaOption(record)
       };
     }
+    case "forward": {
+      const fromChatId = optionalInteger(record, "fromChatId");
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      const ids = record.messageIds;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_FORWARD || !ids.every((value2) => Number.isSafeInteger(value2) && value2 > 0)) {
+        throw new ProtocolError(
+          `messageIds must be a list of 1-${MAX_FORWARD} positive message ids`
+        );
+      }
+      for (const name of ["copy", "protect"]) {
+        if (record[name] !== void 0 && typeof record[name] !== "boolean") {
+          throw new ProtocolError(`${name} must be true or false`);
+        }
+      }
+      const messageIds = [...new Set(ids)].sort((a, b) => a - b);
+      return {
+        id,
+        type,
+        sessionId,
+        ...fromChatId !== void 0 && { fromChatId },
+        messageIds,
+        ...chatId !== void 0 && { chatId },
+        ...threadId !== void 0 && { threadId },
+        ...record.copy === true && { copy: true },
+        ...record.protect === true && { protect: true },
+        ...deliveryOption(record)
+      };
+    }
     case "edit": {
       const chatId = optionalInteger(record, "chatId");
       const ref = ownMessageRef(record);
@@ -26276,6 +26305,7 @@ function deliveryOption(record) {
   return record.silent === true ? { silent: true } : {};
 }
 var VIA_MAX = 80;
+var MAX_FORWARD = 100;
 function viaOption(record) {
   const via = record.via;
   if (via === void 0) {
@@ -27349,7 +27379,7 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
   if (from.is_bot) {
     return routePeer(message, bot, access);
   }
-  const text2 = message.text ?? message.caption;
+  const text2 = messageText(message);
   if (message.forward_origin !== void 0) {
     if (chat.type !== "private") {
       return { action: "ignore", reason: "forwarded" };
@@ -27412,7 +27442,7 @@ function routePeer(message, bot, access) {
   if (!addressed) {
     return { action: "ignore", reason: "peer-not-addressed" };
   }
-  const routed = deliverable(message, message.text ?? message.caption);
+  const routed = deliverable(message, messageText(message));
   return routed.action === "forward" ? { ...routed, peer: true } : routed;
 }
 function deliverable(message, text2) {
@@ -27447,11 +27477,35 @@ function isEphemeralToBot(message, bot) {
   return isEphemeral(message) && message.receiver_user?.id === bot.id;
 }
 function repliesToBot(message, bot) {
+  const target = replyTarget(message);
+  return target !== void 0 && target.from?.id === bot.id;
+}
+function replyTarget(message) {
   const target = message.reply_to_message;
-  if (target === void 0 || target.from?.id !== bot.id) {
-    return false;
+  if (target === void 0) {
+    return void 0;
   }
-  return !(message.is_topic_message === true && target.message_id === message.message_thread_id);
+  return message.is_topic_message === true && target.message_id === message.message_thread_id ? void 0 : target;
+}
+function textWithLinks(text2, entities) {
+  const links = (entities ?? []).filter(
+    (entity) => entity.type === "text_link" && typeof entity.url === "string" && entity.url !== ""
+  ).filter((entity) => text2.slice(entity.offset, entity.offset + entity.length) !== entity.url).sort((a, b) => b.offset + b.length - (a.offset + a.length));
+  let out = text2;
+  for (const link of links) {
+    const end = link.offset + link.length;
+    if (end > out.length) {
+      continue;
+    }
+    out = `${out.slice(0, end)} (${link.url})${out.slice(end)}`;
+  }
+  return out;
+}
+function messageText(message) {
+  if (message.text !== void 0) {
+    return textWithLinks(message.text, message.entities);
+  }
+  return message.caption === void 0 ? void 0 : textWithLinks(message.caption, message.caption_entities);
 }
 function mentionsBot(message, bot) {
   const text2 = message.text ?? message.caption ?? "";
@@ -30780,6 +30834,54 @@ var SidecarServer = class {
         this.#write(connection, { type: "response", id, ok: true, sent });
         return;
       }
+      case "forward": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can forward");
+          return;
+        }
+        const fromChatId = request.fromChatId ?? this.#options.ownerChatId;
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        if (!this.#options.canSendTo(fromChatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "messages can be forwarded only from the owner's chat, chats where an allowed user addressed the bot, and groups the bot is in"
+          );
+          return;
+        }
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "sessions may send only to the owner and to chats where an allowed user addressed the bot, and groups the bot is in"
+          );
+          return;
+        }
+        const forward = this.#options.forward;
+        if (forward === void 0) {
+          this.#respond(connection, id, "send-failed", "this sidecar cannot forward messages");
+          return;
+        }
+        let messageIds;
+        try {
+          messageIds = await forward({
+            fromChatId,
+            messageIds: request.messageIds,
+            chatId,
+            threadId: request.threadId,
+            copy: request.copy === true,
+            protect: request.protect === true,
+            silent: request.silent === true
+          });
+        } catch (error) {
+          this.#respond(connection, id, "send-failed", error);
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
+        return;
+      }
       case "edit":
       case "delete-own": {
         if (!this.#attachments.canSend(sessionId)) {
@@ -31862,6 +31964,10 @@ var WidgetStore = class {
 };
 
 // src/sidecar/store.ts
+function replyId(message) {
+  const target = replyTarget(message);
+  return target !== void 0 && !isEphemeral(target) ? target.message_id : null;
+}
 function dataDir(env = process.env) {
   const base = env.XDG_DATA_HOME || path8.join(homedir3(), ".local", "share");
   return path8.join(base, "teleclaude");
@@ -32278,13 +32384,14 @@ var MessageStore = class _MessageStore {
       from?.id ?? null,
       from?.username ?? null,
       senderName(from) ?? null,
-      message.text ?? message.caption ?? null,
+      messageText(message) ?? null,
       route2.action,
       route2.action === "ignore" ? route2.reason : null,
       message.is_topic_message ? message.message_thread_id ?? null : null,
       message.forward_origin !== void 0 ? originName(message.forward_origin) : null,
-      // A reply to an ephemeral message has no message id to point at (it is 0).
-      message.reply_to_message !== void 0 && !isEphemeral(message.reply_to_message) ? message.reply_to_message.message_id : null,
+      // A reply to an ephemeral message has no message id to point at (it is 0),
+      // and a forum topic's first message is not a reply target.
+      replyId(message),
       message.reply_to_message !== void 0 ? message.reply_to_poll_option_id ?? null : null,
       isEphemeral(message) ? message.ephemeral_message_id ?? null : null,
       isEphemeral(message) ? message.receiver_user?.id ?? null : null,
@@ -36516,6 +36623,35 @@ async function startSidecar(deps) {
     }
     return { own, name };
   };
+  const forwardMessages = async (request) => {
+    const result = await telegram.callApi(request.copy ? "copyMessages" : "forwardMessages", {
+      chat_id: request.chatId,
+      from_chat_id: request.fromChatId,
+      message_ids: request.messageIds,
+      ...request.threadId !== void 0 && { message_thread_id: request.threadId },
+      ...request.silent && { disable_notification: true },
+      ...request.protect && { protect_content: true }
+    });
+    const messageIds = Array.isArray(result) ? result.map((entry) => entry.message_id).filter((value) => typeof value === "number") : [];
+    const originals = store.history({
+      chatId: request.fromChatId,
+      range: { kind: "list", ids: request.messageIds },
+      limit: request.messageIds.length
+    }).messages;
+    const first = originals.find((message) => message.text !== void 0)?.text;
+    const label = request.copy ? "copied" : "forwarded";
+    const count = request.messageIds.length;
+    const head = `[${label} ${count} message${count === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
+    recordSent({
+      chatId: request.chatId,
+      threadId: request.threadId,
+      messageIds,
+      text: first === void 0 ? head : `${head} ${first}`,
+      by: sessionBy()
+    });
+    await answered(request.chatId);
+    return messageIds;
+  };
   const editOwn = async (chatId, request) => {
     const { own, name } = ownOrFail(chatId, request);
     const ephemeral = own.ephemeralId !== void 0;
@@ -36954,7 +37090,7 @@ async function startSidecar(deps) {
     const threadId = threadOf(message);
     const unread = store.unreadCount(chat.id, threadId);
     const ephemeral = isEphemeral(message) ? message.ephemeral_message_id : void 0;
-    const target = message.reply_to_message;
+    const target = replyTarget(message);
     const replyToEphemeral = target !== void 0 && isEphemeral(target) ? target.ephemeral_message_id : void 0;
     const replyTo = target !== void 0 && replyToEphemeral === void 0 ? target.message_id : void 0;
     const replyToOption = replyTo !== void 0 && message.reply_to_poll_option_id !== void 0 ? store.optionReply(chat.id, replyTo, message.reply_to_poll_option_id) : void 0;
@@ -37108,7 +37244,7 @@ async function startSidecar(deps) {
     if (decision.action === "ignore" && TAG_DISPATCH_REASONS.has(decision.reason) && message.chat.type !== "private" && message.chat.type !== "channel" && !stale && tagged.dispatch !== void 0) {
       const forwardedFrom = message.forward_origin !== void 0 ? originName(message.forward_origin) : void 0;
       await server.deliverMessage(
-        await incoming(message, message.text ?? message.caption ?? "", {
+        await incoming(message, messageText(message) ?? "", {
           tag: tagDelivery(tagged, false, forwardedFrom)
         })
       );
@@ -37784,6 +37920,7 @@ async function startSidecar(deps) {
       edit: (chatId, request) => editOwn(chatId, request),
       delete: (chatId, request) => deleteOwn(chatId, request)
     },
+    forward: (request) => forwardMessages(request),
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
     bots: (ask) => handleBotsRequest(managed, ask),
     access: (ask) => handleAccessRequest(
