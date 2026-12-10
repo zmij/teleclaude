@@ -119,6 +119,7 @@ import { SidecarTelemetry } from "./telemetry.js";
 import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
+import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
 import { joinSourceOf, type WelcomePost, WelcomeService } from "./welcome.js";
 import { WidgetService } from "./widgets.js";
 
@@ -1916,11 +1917,34 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       : { ...message, reply_to_message: { ...reply, message_id: moved.newId } };
   };
 
+  // Telegram input nothing here reads: logged once per kind per hour (field names only).
+  const unrecognised = new OncePerKind(UNRECOGNISED_WINDOW_MS);
+  const noteUnrecognised = (message: TgMessage): void => {
+    const found = unrecognisedMessage(message);
+    if (found === undefined) {
+      return;
+    }
+    const held = unrecognised.admit(`message:${found.kind}`, now());
+    if (held !== undefined) {
+      events.info(
+        "telegram.message.unrecognised",
+        `a message with no content read: ${found.kind}`,
+        {
+          message_kind: found.kind,
+          fields: found.fields.join(","),
+          chat_id: message.chat.id,
+          message_id: message.message_id,
+          ...(held > 0 && { held_back: held }),
+        },
+      );
+    }
+  };
   const handle = async (received: TgMessage): Promise<void> => {
     if (bot.setupMode) {
       return handleSetup(received);
     }
     membership.observe(received.chat.id);
+    noteUnrecognised(received);
     const message = await moveTagged(withMovedReply(received));
     if (
       message.forward_origin !== undefined &&
@@ -2457,6 +2481,20 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           await boosts.onBoost(update);
         } catch (error) {
           log(`handling a boost update failed: ${(error as Error).message}`);
+        }
+      },
+      (update) => {
+        const held = unrecognised.admit(`update:${update.type}`, now());
+        if (held !== undefined) {
+          events.info(
+            "telegram.update.unrecognised",
+            `an update no handler takes: ${update.type}`,
+            {
+              update_type: update.type,
+              chat_id: update.chatId,
+              ...(held > 0 && { held_back: held }),
+            },
+          );
         }
       },
     );

@@ -175,6 +175,23 @@ change sent, at most one a second per widget) only at `debug`. A failed Bot API 
 is a `widget.failed` warning with the operation and Telegram's error. Data and layouts are never
 logged, only their sizes.
 
+### Unrecognised input
+
+What Telegram sends that the sidecar doesn't read is logged at `info`, so new Bot API features
+show up in the log instead of passing silently:
+
+- `telegram.update.unrecognised`: an update no handler takes, with its `update_type` and
+  `chat_id` (if it has one).
+- `telegram.message.unrecognised`: a message with no text, caption, media or service field the
+  sidecar acts on (a dice, a location, a giveaway, …). Its `message_kind` names the fields that
+  aren't metadata (`none` if there are none), `fields` lists all its top-level field names, plus
+  `chat_id` and `message_id`. The message is still stored as usual.
+
+Only field names and ids are logged, never values. Each kind is logged at most once an hour; the
+next record of that kind carries `held_back`, the number skipped in between. The sidecar
+asks Telegram only for the update types it lists (Telegram sends nothing else when a bot names
+them), so a brand-new update type appears only once the sidecar asks for it.
+
 ### Permission relay events
 
 Each relayed permission prompt gives a `permission.asked` record (the request id, the tool, a

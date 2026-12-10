@@ -22,6 +22,7 @@ import type { BotIdentity, TgMessage } from "./routing.js";
 import { classifyApiError, type SidecarTelemetry } from "./telemetry.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "./tg-poll.js";
 import type { ChatAction } from "./typing.js";
+import { describeUpdate, type UnrecognisedUpdate } from "./unrecognised.js";
 
 /** Telegram's limit for one text message, in UTF-16 code units. */
 export const MAX_MESSAGE_LENGTH = 4096;
@@ -401,6 +402,8 @@ export interface TelegramPort {
     onWidgetQuery?: (query: TgWidgetQuery) => Promise<void>,
     onManagedBot?: (update: TgManagedBotUpdate) => Promise<void>,
     onBoost?: (update: BoostUpdate) => Promise<void>,
+    /** An update no handler took (a type the sidecar does not handle, or one not wired). */
+    onUnrecognised?: (update: UnrecognisedUpdate) => void,
   ): void;
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
@@ -893,6 +896,7 @@ export class Telegram implements TelegramPort {
     onWidgetQuery?: (query: TgWidgetQuery) => Promise<void>,
     onManagedBot?: (update: TgManagedBotUpdate) => Promise<void>,
     onBoost?: (update: BoostUpdate) => Promise<void>,
+    onUnrecognised?: (update: UnrecognisedUpdate) => void,
   ): void {
     if (this.#bot !== undefined) {
       throw new Error("already polling");
@@ -1051,6 +1055,12 @@ export class Telegram implements TelegramPort {
           ...(link !== undefined && { link }),
           date: r.date,
         });
+      });
+    }
+    if (onUnrecognised !== undefined) {
+      // Last: only updates no handler above took get here.
+      bot.use((ctx) => {
+        onUnrecognised(describeUpdate(ctx.update as unknown as Record<string, unknown>));
       });
     }
     bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
