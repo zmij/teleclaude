@@ -215,8 +215,9 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
           notify-sound: true # optional: queued-request notices make a sound; default false (silent, as quiet-notices)
           max-per-minute: 5 # optional: triage calls per minute in the group, then the fallback; default 20
     watch: # optional: follow sources outside Telegram; see docs/watch.md
-      github: # public repositories, polled without a token (all bots together: at most 50 requests an hour)
+      github: # public repositories, polled without a token (all bots together within the budget)
         interval: 5m # optional: default 5m, at least 1m
+        budget: 50 # optional: requests an hour all bots' polls may use; default 50, at most 60 (GitHub's limit without a token)
         repos:
           owner/name: # each: route agent (default), delegate, triage or deterministic, as for tags
             events: [issue-opened, pr-merged] # optional: issue-/pr- opened, closed, reopened; pr-merged; default all

@@ -95,6 +95,8 @@ export interface RepoWatch extends RouteSpec<Route> {
 export interface GithubWatchConfig {
   /** How often each repository is polled, ms. */
   intervalMs: number;
+  /** Requests an hour the polls of every bot together may plan for (`budget`). */
+  budgetPerHour: number;
   repos: RepoWatch[];
 }
 
@@ -109,11 +111,30 @@ export const MIN_WATCH_INTERVAL_MS = 60 * 1000;
 /**
  * GitHub allows 60 anonymous requests an hour per IP address, shared by every
  * bot on the machine (and anything else that calls the API without a token).
- * Polls may plan for 50 of them; the rest is left for the first look at each
- * repository after a start, retries, and other programs.
+ * Polls may plan for `budget` of them (default 50, at most 60); the rest is
+ * left for the first look at each repository after a start, retries, and
+ * other programs.
  */
 export const GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
-export const GITHUB_POLL_BUDGET_PER_HOUR = 50;
+export const DEFAULT_GITHUB_BUDGET_PER_HOUR = 50;
+
+/**
+ * Events for the session's routes (agent, triage, delegate) that come while no
+ * session is attached wait in the store, at most this many per repository;
+ * beyond it the oldest are dropped (and counted).
+ */
+export const MAX_QUEUED_WATCH_EVENTS = 100;
+
+/**
+ * Queued events older than the bot's stale-after when a session attaches: one
+ * summary for the main session (as the Telegram backlog), never to helpers.
+ */
+export interface WatchBacklogEvent {
+  type: "watch-backlog";
+  /** The oldest first, at most MAX_QUEUED_WATCH_EVENTS of them. */
+  events: WatchItemEvent[];
+  count: number;
+}
 
 /** Requests an hour the polls of these watches make. */
 export function githubRequestsPerHour(config: GithubWatchConfig): number {

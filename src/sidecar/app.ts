@@ -2651,6 +2651,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     store: store.watch,
     http: deps.watchHttp ?? fetchGet(),
     events: events.child("watch"),
+    staleAfterMs: () => bot.staleAfterMs,
     toSession: (event) => {
       if (!server.isAttached) {
         return false;
@@ -3333,6 +3334,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       widgets.setDriver(label === undefined ? undefined : `session ${label}`);
       // A session that detached or ended no longer waits on its relayed prompts.
       permissions.sessionChanged(sessionId);
+      if (sessionId !== undefined) {
+        // Watch events queued while none was attached, once the attach is answered.
+        setTimeout(() => {
+          watch.flushQueue().catch((error: unknown) => {
+            events.warn("watch.flush_failed", "handing queued watch events over failed", {
+              error: (error as Error).message,
+            });
+          });
+        }, 0).unref();
+      }
     },
     onCommandsChange: (project) => {
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);

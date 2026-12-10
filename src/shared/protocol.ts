@@ -39,7 +39,7 @@ import {
 } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "./telemetry/query.js";
-import type { WatchSessionEvent } from "./watch.js";
+import type { WatchBacklogEvent, WatchSessionEvent } from "./watch.js";
 import type { WelcomeOutcome, WelcomeRequestEvent } from "./welcome.js";
 import {
   parseWidgetAction,
@@ -351,6 +351,8 @@ export type SessionEvent =
    * for the main session or a helper, as the watch's route says. Data.
    */
   | WatchSessionEvent
+  /** Watch events queued past the bot's stale-after, summarised for the main session. Data. */
+  | WatchBacklogEvent
   /** Someone joined, left or changed status in a chat the session watches. Data. */
   | {
       type: "member-change";

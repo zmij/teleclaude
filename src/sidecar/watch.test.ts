@@ -5,7 +5,12 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, parseConfig } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
-import { DEFAULT_WATCH_TEXT, type WatchConfig, type WatchSessionEvent } from "../shared/watch.js";
+import {
+  DEFAULT_WATCH_TEXT,
+  type WatchBacklogEvent,
+  type WatchConfig,
+  type WatchSessionEvent,
+} from "../shared/watch.js";
 import { MessageStore } from "./store.js";
 import { WatchService } from "./watch.js";
 import {
@@ -45,6 +50,7 @@ github:
 `).bots.get("alpha_bot");
     expect(bot?.watch?.github).toEqual({
       intervalMs: 5 * MIN,
+      budgetPerHour: 50,
       repos: [
         {
           route: "agent",
@@ -162,6 +168,24 @@ github:
     a/a: {}
 `),
     ).toThrow(/60 requests an hour/);
+  });
+
+  it("takes a budget of up to GitHub's 60 an hour", () => {
+    const watch = `
+github:
+  budget: 60
+  repos:
+    a/a: {}
+    a/b: {}
+    a/c: {}
+    a/d: {}
+    a/e: {}
+`;
+    // 5 repositories every 5 minutes: 60 an hour, over the default 50 but within 60.
+    expect(config(watch).bots.get("alpha_bot")?.watch?.github?.budgetPerHour).toBe(60);
+    expect(() => config(watch.replace("budget: 60", "budget: 40"))).toThrow(/budget is 40/);
+    expect(() => config(watch.replace("budget: 60", "budget: 61"))).toThrow(/1 to 60/);
+    expect(() => config(watch.replace("budget: 60", "budget: 0"))).toThrow(/1 to 60/);
   });
 });
 
@@ -404,9 +428,9 @@ describe("WatchService", () => {
   function service(
     watch: WatchConfig,
     http: HttpGet,
-    options: { attached?: boolean; now?: () => number } = {},
+    options: { attached?: () => boolean; now?: () => number; staleAfterMs?: number } = {},
   ) {
-    const delivered: WatchSessionEvent[] = [];
+    const delivered: (WatchSessionEvent | WatchBacklogEvent)[] = [];
     const posts: { chatId: number; threadId?: number; text: string }[] = [];
     const svc = new WatchService({
       config: () => watch,
@@ -414,12 +438,13 @@ describe("WatchService", () => {
       http,
       events: new Logger({ level: "info", sinks: [(record) => logs.push(JSON.stringify(record))] }),
       toSession: (event) => {
-        if (options.attached === false) {
+        if (options.attached?.() === false) {
           return false;
         }
         delivered.push(event);
         return true;
       },
+      staleAfterMs: () => options.staleAfterMs ?? 0,
       post: async (chatId, threadId, text) => {
         posts.push({ chatId, ...(threadId !== undefined && { threadId }), text: text.text });
       },
@@ -433,6 +458,7 @@ describe("WatchService", () => {
     const watch: WatchConfig = {
       github: {
         intervalMs: 5 * MIN,
+        budgetPerHour: 50,
         repos: [
           {
             repo: "a/b",
@@ -483,6 +509,7 @@ describe("WatchService", () => {
     const watch: WatchConfig = {
       github: {
         intervalMs: 5 * MIN,
+        budgetPerHour: 50,
         repos: [
           {
             repo: "a/b",
@@ -506,26 +533,42 @@ describe("WatchService", () => {
     ]);
   });
 
-  it("counts events no session took, and reports how each watch is doing", async () => {
+  const agentWatch: WatchConfig = {
+    github: {
+      intervalMs: 5 * MIN,
+      budgetPerHour: 50,
+      repos: [{ repo: "a/b", route: "agent", events: ["issue-opened"], text: DEFAULT_WATCH_TEXT }],
+    },
+  };
+
+  it("queues events while no session is attached, and hands them over on attach", async () => {
     const { http, queue } = fakeHttp();
     let now = T0;
-    const watch: WatchConfig = {
-      github: {
-        intervalMs: 5 * MIN,
-        repos: [
-          { repo: "a/b", route: "agent", events: ["issue-opened"], text: DEFAULT_WATCH_TEXT },
-        ],
-      },
-    };
-    const { svc } = service(watch, http, { attached: false, now: () => now });
+    let attached = false;
+    const { svc, delivered } = service(agentWatch, http, {
+      attached: () => attached,
+      now: () => now,
+    });
     queue.push(response(200, [], { date: new Date(T0).toUTCString() }));
     await svc.pollDue(true);
     queue.push(response(200, [issue(8, { created: T0 + MIN })]));
     now = T0 + 2 * MIN;
     await svc.pollDue(true);
+    expect(delivered).toEqual([]);
+    expect(svc.describe()).toEqual([
+      "github a/b → agent, issue-opened, every 5 min; last polled 0 min ago; 1 queued for the next session",
+    ]);
+    // Still detached: the queue stays.
+    await svc.flushQueue();
+    expect(store.watch.queued("github")).toHaveLength(1);
+    attached = true;
+    await svc.flushQueue();
+    expect(delivered).toMatchObject([
+      { type: "watch-event", watch: { route: "agent", target: "a/b" }, event: { number: 8 } },
+    ]);
+    expect(store.watch.queued("github")).toEqual([]);
     expect(svc.describe()).toEqual([
       "github a/b → agent, issue-opened, every 5 min; last polled 0 min ago",
-      "1 event(s) came while no session was attached (not kept)",
     ]);
     queue.push(response(429, {}, { "retry-after": "600" }));
     await svc.pollDue(true);
@@ -535,11 +578,62 @@ describe("WatchService", () => {
     expect(queue).toHaveLength(0);
   });
 
+  it("caps the queue per repository, dropping the oldest and counting them", async () => {
+    const { http, queue } = fakeHttp();
+    const { svc } = service(agentWatch, http, { attached: () => false });
+    queue.push(response(200, [], { date: new Date(T0).toUTCString() }));
+    await svc.pollDue(true);
+    let dropped = 0;
+    for (let n = 1; n <= 103; n += 1) {
+      dropped += store.watch.enqueue("github", "a/b", `{"n":${n}}`, T0, 100);
+    }
+    expect(dropped).toBe(3);
+    const queued = store.watch.queued("github");
+    expect(queued).toHaveLength(100);
+    expect(queued[0]?.event).toBe('{"n":4}');
+    // Another repository's queue is its own.
+    store.watch.enqueue("github", "c/d", "{}", T0, 100);
+    expect(store.watch.queueCounts("github").get("a/b")).toEqual({ queued: 100, dropped: 3 });
+    expect(svc.describe()[0]).toContain("100 queued for the next session; 3 dropped (queue full)");
+    // c/d is not watched: forgotten on start.
+    svc.start();
+    svc.stop();
+    expect(store.watch.queueCounts("github").has("c/d")).toBe(false);
+  });
+
+  it("summarises queued events past stale-after for the main session", async () => {
+    const { http, queue } = fakeHttp();
+    let now = T0;
+    let attached = false;
+    const { svc, delivered } = service(agentWatch, http, {
+      attached: () => attached,
+      now: () => now,
+      staleAfterMs: 10 * MIN,
+    });
+    queue.push(response(200, [], { date: new Date(T0).toUTCString() }));
+    await svc.pollDue(true);
+    queue.push(response(200, [issue(8, { created: T0 + MIN })]));
+    now = T0 + 2 * MIN;
+    await svc.pollDue(true);
+    queue.push(response(200, [issue(9, { created: T0 + 29 * MIN })]));
+    now = T0 + 30 * MIN;
+    await svc.pollDue(true);
+    attached = true;
+    await svc.flushQueue();
+    expect(delivered).toMatchObject([
+      { type: "watch-backlog", count: 1, events: [{ number: 8 }] },
+      { type: "watch-event", event: { number: 9 } },
+    ]);
+    expect(store.watch.queued("github")).toEqual([]);
+  });
+
   it("upgrades a schema 29 store with the watch tables", async () => {
     store.close();
     const file = path.join(dir, "bot.sqlite");
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE watch_cursors; DROP TABLE watch_items; PRAGMA user_version = 29;");
+    db.exec(
+      "DROP TABLE watch_cursors; DROP TABLE watch_items; DROP TABLE watch_queue; PRAGMA user_version = 29;",
+    );
     db.close();
     store = MessageStore.open(file);
     store.watch.setCursor("github", "a/b", { since: "x", baselineAt: T0 });

@@ -6452,6 +6452,7 @@ describe("sidecar with Telegram, store and sessions", () => {
         {
           github: {
             intervalMs: 5 * 60_000,
+            budgetPerHour: 50,
             repos: [{ repo: "a/b", route: "agent", events: ["issue-opened"], text: "x" }],
           },
         },
@@ -6473,10 +6474,33 @@ describe("sidecar with Telegram, store and sessions", () => {
       );
     });
 
+    it("queues an event while no session is attached and hands it to the next", async () => {
+      await restartWith({
+        github: {
+          intervalMs: 5 * 60_000,
+          budgetPerHour: 50,
+          repos: [{ repo: "a/b", route: "agent", events: ["issue-opened"], text: "x" }],
+        },
+      });
+      await vi.waitFor(() => expect(store.watch.queued("github")).toHaveLength(1), {
+        timeout: 5000,
+      });
+      const events = await attachedSession("s1");
+      await vi.waitFor(
+        () => expect(events.filter((e) => e.type === "watch-event")).toHaveLength(1),
+        { timeout: 5000 },
+      );
+      expect(events.find((e) => e.type === "watch-event")).toMatchObject({
+        event: { repo: "a/b", number: 12, action: "opened" },
+      });
+      expect(store.watch.queued("github")).toEqual([]);
+    });
+
     it("posts a deterministic watch's text in its topic", async () => {
       await restartWith({
         github: {
           intervalMs: 5 * 60_000,
+          budgetPerHour: 50,
           repos: [
             {
               repo: "a/b",

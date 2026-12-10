@@ -52,10 +52,11 @@ import {
   type TagWatch,
 } from "./tags.js";
 import {
+  DEFAULT_GITHUB_BUDGET_PER_HOUR,
   DEFAULT_WATCH_INTERVAL_MS,
   DEFAULT_WATCH_TEXT,
+  GITHUB_ANONYMOUS_LIMIT_PER_HOUR,
   GITHUB_EVENTS,
-  GITHUB_POLL_BUDGET_PER_HOUR,
   type GithubEventName,
   type GithubWatchConfig,
   githubRequestsPerHour,
@@ -2248,13 +2249,14 @@ function parseGuardAnswer(
 }
 
 const WATCH_KEYS = ["github"];
-const GITHUB_WATCH_KEYS = ["interval", "repos"];
+const GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 const REPO_WATCH_KEYS = ["events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
 const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /**
  * `watch:`: sources the sidecar follows. `github:` polls public repositories
- * anonymously: `interval` (default 5m, at least 1m) and `repos:` keyed by
+ * anonymously: `interval` (default 5m, at least 1m), `budget` (requests an
+ * hour the polls may use, default 50, at most 60) and `repos:` keyed by
  * owner/name, each with a route (default agent), the `events` it routes, and
  * for a deterministic post its `chat`, `topic`, `text` and `format`.
  */
@@ -2297,7 +2299,18 @@ function parseGithubWatch(
   if (repos.length === 0) {
     throw new ConfigError(`${where}.repos must list at least one owner/name`);
   }
-  return { intervalMs, repos };
+  const budget = map.budget ?? DEFAULT_GITHUB_BUDGET_PER_HOUR;
+  if (
+    typeof budget !== "number" ||
+    !Number.isSafeInteger(budget) ||
+    budget <= 0 ||
+    budget > GITHUB_ANONYMOUS_LIMIT_PER_HOUR
+  ) {
+    throw new ConfigError(
+      `${where}.budget must be a number of requests an hour, 1 to ${GITHUB_ANONYMOUS_LIMIT_PER_HOUR} (GitHub's limit without a token)`,
+    );
+  }
+  return { intervalMs, budgetPerHour: budget, repos };
 }
 
 function parseRepoWatch(
@@ -2378,10 +2391,12 @@ function parseRepoWatch(
 /**
  * Anonymous GitHub requests are limited per IP address, so every bot's polls
  * count together: the config is refused when they would use more than the
- * budget (GITHUB_POLL_BUDGET_PER_HOUR of GitHub's 60 an hour).
+ * budget (`budget`, default 50 of GitHub's 60 an hour; where bots set
+ * different budgets, the lowest applies to all of them).
  */
 function checkGithubBudget(bots: ReadonlyMap<string, BotConfig>, source: string): void {
   let total = 0;
+  let budget = GITHUB_ANONYMOUS_LIMIT_PER_HOUR;
   const users: string[] = [];
   for (const bot of bots.values()) {
     const github = bot.watch?.github;
@@ -2389,15 +2404,16 @@ function checkGithubBudget(bots: ReadonlyMap<string, BotConfig>, source: string)
       continue;
     }
     total += githubRequestsPerHour(github);
+    budget = Math.min(budget, github.budgetPerHour);
     users.push(
       `${bot.name}: ${github.repos.length} repo(s) every ${github.intervalMs / 60_000} min`,
     );
   }
-  if (total > GITHUB_POLL_BUDGET_PER_HOUR) {
+  if (total > budget) {
     throw new ConfigError(
       `${source}: watch.github would make ${Math.ceil(total)} requests an hour (${users.join("; ")}); ` +
-        "GitHub allows 60 an hour without a token, shared by every bot on this machine, so polls " +
-        `may use at most ${GITHUB_POLL_BUDGET_PER_HOUR}: poll fewer repositories or less often`,
+        "GitHub allows 60 an hour without a token, shared by every bot on this machine, and the " +
+        `budget is ${budget}: poll fewer repositories or less often, or raise watch.github.budget (at most 60)`,
     );
   }
 }

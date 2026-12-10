@@ -24,6 +24,7 @@ telegram:
     watch:
       github:
         interval: 5m # optional: how often each repository is polled; default 5m, at least 1m
+        budget: 50 # optional: requests an hour all bots' polls may use; default 50, at most 60
         repos:
           zmij/teleclaude: # owner/name of a public repository
             events: [issue-opened, issue-closed, pr-merged] # optional: default all
@@ -69,8 +70,18 @@ and `model`, or a `triage:` / `delegate:` map. See [delegation](delegation.md#ro
 - **deterministic:** the sidecar posts the `text` to `chat` (and `topic`) silently, with no
   model involved.
 
-Events for agent, triage and delegate need an attached session. Events that come while none is
-attached are logged and counted in `status`, but not kept.
+Only the deterministic route runs without a session: triage and delegate run in the session's
+harness, as the agent route does. Events for those routes that come while no session is attached
+are **queued** in the store, at most 100 per repository. When the queue is full the oldest event
+is dropped, and `status` counts the drops.
+
+When a session attaches, the queue is handed over, the same way as a
+[Telegram backlog](messages.md):
+
+- An event no older than the bot's `stale-after` goes to its route, as the watch is configured
+  then. A repository no longer watched, or an event no longer in its `events`, is dropped.
+- Older events go to the main session as one summary, never to a helper. The owner decides
+  whether any still needs doing. With `stale-after: off`, every queued event goes to its route.
 
 ## How polling works
 
@@ -97,9 +108,10 @@ That endpoint covers pull requests too, including whether one was merged.
 Without a token, GitHub allows **60 requests an hour per IP address**. Every bot on the machine
 shares that, as does anything else that calls the API without a token.
 
-- **The budget:** the config is refused when the watches of all bots would poll more than 50
-  times an hour. For example, 4 repositories every 5 minutes is 48 an hour. The rest is left for
-  each repository's first look after a start, and for retries.
+- **The budget:** the config is refused when the watches of all bots would poll more than
+  `budget` times an hour (default 50, at most 60). For example, 4 repositories every 5 minutes is
+  48 an hour. The rest is left for each repository's first look after a start, and for retries.
+  When bots set different budgets, the lowest applies to all of them.
 - **Rate-limited:** when GitHub refuses for the rate limit, every repository waits for
   `Retry-After` or the limit's reset.
 - **Other failures:** these back off, up to an hour.
@@ -108,7 +120,8 @@ shares that, as does anything else that calls the API without a token.
 ## Status
 
 `/teleclaude status` lists each watch with its route, events and interval, and how it's doing:
-last polled, rate-limited, failing, or not found.
+last polled, rate-limited, failing, or not found. It also shows how many events are queued for
+the next session, and how many were dropped because the queue was full.
 
 The log records each event's repository, number, event and route (`watch.delivered`,
-`watch.posted`, `watch.missed`), and never its title.
+`watch.posted`, `watch.queued`, `watch.backlog`), and never its title.
