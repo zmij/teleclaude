@@ -9111,7 +9111,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
     ...sources !== void 0 && sources.size > 0 && { sources }
   };
 }
-var GUARD_RULE_KEYS = ["notify-owner", "max-per-minute"];
+var GUARD_RULE_KEYS = ["notify-owner", "notify-sound", "max-per-minute"];
 var GUARD_ANSWER_KEYS = ["decision", "sources", ...ROUTE_SPEC_KEYS];
 function parseGuard(value, where, baseDir) {
   const map = expectMap(value, where);
@@ -9151,6 +9151,13 @@ function parseGuardRules(map, fallback, where, baseDir) {
       throw new ConfigError(`${where}.notify-owner must be queued, all or off`);
     }
   }
+  let notifySound = fallback?.notifySound ?? false;
+  if (map["notify-sound"] !== void 0) {
+    if (typeof map["notify-sound"] !== "boolean") {
+      throw new ConfigError(`${where}.notify-sound must be true or false`);
+    }
+    notifySound = map["notify-sound"];
+  }
   let maxPerMinute = fallback?.maxPerMinute ?? DEFAULT_GUARD_MAX_PER_MINUTE;
   if (map["max-per-minute"] !== void 0) {
     const max = map["max-per-minute"];
@@ -9159,7 +9166,7 @@ function parseGuardRules(map, fallback, where, baseDir) {
     }
     maxPerMinute = max;
   }
-  return { levels, notifyOwner, maxPerMinute };
+  return { levels, notifyOwner, notifySound, maxPerMinute };
 }
 function parseGuardDecision(value, where) {
   if (typeof value !== "string" || !GUARD_DECISIONS.includes(value)) {

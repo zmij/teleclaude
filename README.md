@@ -209,6 +209,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       groups: # optional: per group, by chat id; each key falls back to the ones above
         -1001234567890:
           notify-owner: all # optional: queued (default, with Approve/Decline buttons), all or off
+          notify-sound: true # optional: queued-request notices make a sound; default false (silent, as quiet-notices)
           max-per-minute: 5 # optional: triage calls per minute in the group, then the fallback; default 20
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
