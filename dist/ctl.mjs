@@ -8234,6 +8234,13 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var STRANGER_ROUTES = ["refuse", "ignore"];
+var DEFAULT_STRANGERS = {
+  route: "refuse",
+  ratePerHour: 3,
+  askOwner: true,
+  groups: /* @__PURE__ */ new Map()
+};
 var DEFAULT_STATUS_MESSAGE = {
   enabled: true,
   pin: true,
@@ -8571,10 +8578,12 @@ function parseConfig(text2, source = "config", managed) {
           "alerts",
           "tags",
           "peers",
-          "status-message"
+          "status-message",
+          "strangers"
         ],
         where
       );
+      const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
@@ -8645,6 +8654,7 @@ function parseConfig(text2, source = "config", managed) {
         tags,
         peers,
         statusMessage,
+        strangers,
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -8952,6 +8962,54 @@ function parsePeerLimits(value, where) {
   return {
     ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
     maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain)
+  };
+}
+function parseStrangers(value, where) {
+  if (value === void 0 || value === null) {
+    return DEFAULT_STRANGERS;
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["route", "refusal", "rate-per-hour", "ask-owner", "groups"], where);
+  const base = parseStrangerRules(map, DEFAULT_STRANGERS, where);
+  const groups = /* @__PURE__ */ new Map();
+  if (map.groups !== void 0 && map.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+      const chatId = Number(key);
+      const at = `${where}.groups.${key}`;
+      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+        throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
+      }
+      const rules = entry === null ? {} : expectMap(entry, at);
+      rejectUnknownKeys(rules, ["route", "refusal", "rate-per-hour"], at);
+      groups.set(chatId, parseStrangerRules(rules, base, at));
+    }
+  }
+  return {
+    ...base,
+    askOwner: optionalBoolean(map["ask-owner"], `${where}.ask-owner`) ?? DEFAULT_STRANGERS.askOwner,
+    groups
+  };
+}
+function parseStrangerRules(map, fallback, where) {
+  const route = map.route ?? fallback.route;
+  if (route === "triage" || route === "agent") {
+    throw new ConfigError(`${where}.route: ${route} is not supported yet; use refuse or ignore`);
+  }
+  if (!STRANGER_ROUTES.includes(route)) {
+    throw new ConfigError(`${where}.route must be refuse or ignore`);
+  }
+  const refusal = map.refusal ?? fallback.refusal;
+  if (refusal !== void 0 && (typeof refusal !== "string" || refusal.trim() === "")) {
+    throw new ConfigError(`${where}.refusal must be a non-empty text`);
+  }
+  const rate = map["rate-per-hour"] ?? fallback.ratePerHour;
+  if (typeof rate !== "number" || !Number.isSafeInteger(rate) || rate <= 0) {
+    throw new ConfigError(`${where}.rate-per-hour must be a positive whole number`);
+  }
+  return {
+    route,
+    ...refusal !== void 0 && { refusal: refusal.trim() },
+    ratePerHour: rate
   };
 }
 function parseStatusMessage(value, where) {

@@ -22896,6 +22896,16 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var STRANGER_ROUTES = ["refuse", "ignore"];
+var DEFAULT_STRANGERS = {
+  route: "refuse",
+  ratePerHour: 3,
+  askOwner: true,
+  groups: /* @__PURE__ */ new Map()
+};
+function strangerRules(config, chatId) {
+  return config.groups.get(chatId) ?? config;
+}
 var DEFAULT_STATUS_MESSAGE = {
   enabled: true,
   pin: true,
@@ -23233,10 +23243,12 @@ function parseConfig(text2, source = "config", managed) {
           "alerts",
           "tags",
           "peers",
-          "status-message"
+          "status-message",
+          "strangers"
         ],
         where
       );
+      const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
@@ -23307,6 +23319,7 @@ function parseConfig(text2, source = "config", managed) {
         tags,
         peers,
         statusMessage,
+        strangers,
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -23579,6 +23592,54 @@ function parsePeerLimits(value, where) {
   return {
     ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
     maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain)
+  };
+}
+function parseStrangers(value, where) {
+  if (value === void 0 || value === null) {
+    return DEFAULT_STRANGERS;
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["route", "refusal", "rate-per-hour", "ask-owner", "groups"], where);
+  const base = parseStrangerRules(map, DEFAULT_STRANGERS, where);
+  const groups = /* @__PURE__ */ new Map();
+  if (map.groups !== void 0 && map.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+      const chatId = Number(key);
+      const at = `${where}.groups.${key}`;
+      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+        throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
+      }
+      const rules = entry === null ? {} : expectMap(entry, at);
+      rejectUnknownKeys(rules, ["route", "refusal", "rate-per-hour"], at);
+      groups.set(chatId, parseStrangerRules(rules, base, at));
+    }
+  }
+  return {
+    ...base,
+    askOwner: optionalBoolean(map["ask-owner"], `${where}.ask-owner`) ?? DEFAULT_STRANGERS.askOwner,
+    groups
+  };
+}
+function parseStrangerRules(map, fallback, where) {
+  const route2 = map.route ?? fallback.route;
+  if (route2 === "triage" || route2 === "agent") {
+    throw new ConfigError(`${where}.route: ${route2} is not supported yet; use refuse or ignore`);
+  }
+  if (!STRANGER_ROUTES.includes(route2)) {
+    throw new ConfigError(`${where}.route must be refuse or ignore`);
+  }
+  const refusal = map.refusal ?? fallback.refusal;
+  if (refusal !== void 0 && (typeof refusal !== "string" || refusal.trim() === "")) {
+    throw new ConfigError(`${where}.refusal must be a non-empty text`);
+  }
+  const rate = map["rate-per-hour"] ?? fallback.ratePerHour;
+  if (typeof rate !== "number" || !Number.isSafeInteger(rate) || rate <= 0) {
+    throw new ConfigError(`${where}.rate-per-hour must be a positive whole number`);
+  }
+  return {
+    route: route2,
+    ...refusal !== void 0 && { refusal: refusal.trim() },
+    ratePerHour: rate
   };
 }
 function parseStatusMessage(value, where) {
@@ -24960,13 +25021,13 @@ function describeAction(action, chat) {
     case "grant-access": {
       const handle2 = action.username !== void 0 ? `@${action.username} ` : "";
       const name = action.name !== void 0 ? ` "${action.name}"` : "";
-      const who = `${handle2}(id ${action.userId})${name}`;
+      const who2 = `${handle2}(id ${action.userId})${name}`;
       if (action.target === "bot") {
         const seen = action.knownBot === true ? "Telegram reported it as a bot" : "not seen writing as a bot yet: check that it is one";
-        return `make ${who} a peer bot (${seen}); its group messages that mention or reply to the bot will reach the session, as data`;
+        return `make ${who2} a peer bot (${seen}); its group messages that mention or reply to the bot will reach the session, as data`;
       }
       const scopes = action.scopes.map((scope) => scope === "dm" ? "private-message" : "group").join(" and ");
-      return `give ${who} ${scopes} access: their messages to the bot will reach the session`;
+      return `give ${who2} ${scopes} access: their messages to the bot will reach the session`;
     }
     case "managed-token": {
       const bot = action.username !== void 0 ? `@${action.username}` : `bot ${action.botId}`;
@@ -26179,7 +26240,7 @@ function parseRequest(value) {
       return { id, type, sessionId, ...chatId !== void 0 && { chatId }, action };
     }
     case "access": {
-      const { action, target, who, scope } = record;
+      const { action, target, who: who2, scope } = record;
       const oneOf = (name, value2, options) => {
         if (typeof value2 !== "string" || !options.includes(value2)) {
           throw new ProtocolError(`${name} must be one of ${options.join(", ")}`);
@@ -26190,12 +26251,12 @@ function parseRequest(value) {
       const tgt = target === void 0 ? void 0 : oneOf("target", target, ACCESS_TARGETS);
       const scp = scope === void 0 ? void 0 : oneOf("scope", scope, ACCESS_SCOPES);
       if (act === "list") {
-        if (who !== void 0 || scp !== void 0) {
+        if (who2 !== void 0 || scp !== void 0) {
           throw new ProtocolError("list takes no who or scope");
         }
         return { id, type, sessionId, action: act, ...tgt !== void 0 && { target: tgt } };
       }
-      if (typeof who !== "string" || !ACCESS_REF.test(who)) {
+      if (typeof who2 !== "string" || !ACCESS_REF.test(who2)) {
         throw new ProtocolError("who must be a numeric Telegram id or an @username");
       }
       if (tgt === "bot" && (scp === "dm" || scp === "both")) {
@@ -26206,7 +26267,7 @@ function parseRequest(value) {
         type,
         sessionId,
         action: act,
-        who,
+        who: who2,
         ...tgt !== void 0 && { target: tgt },
         ...scp !== void 0 && { scope: scp }
       };
@@ -27026,85 +27087,85 @@ async function handleAccessRequest(deps, ask) {
       entries
     };
   }
-  const who = resolve(deps.store, ask.who ?? "");
-  if (who.id === deps.ownerId) {
+  const who2 = resolve(deps.store, ask.who ?? "");
+  if (who2.id === deps.ownerId) {
     throw new AccessRefusal("that is the bot's owner, who always has access");
   }
-  if (who.id === deps.botId) {
+  if (who2.id === deps.botId) {
     throw new AccessRefusal("that is this bot itself");
   }
-  const isBot = ask.target === "bot" || ask.target === void 0 && looksLikeBot(deps.store, who.id);
+  const isBot = ask.target === "bot" || ask.target === void 0 && looksLikeBot(deps.store, who2.id);
   if (ask.action === "revoke") {
-    return revoke(deps, who, isBot, ask.scope);
+    return revoke(deps, who2, isBot, ask.scope);
   }
   if (isBot) {
     if (ask.scope === "dm" || ask.scope === "both") {
       throw new AccessRefusal("bots can only be peers in groups (scope group)");
     }
-    if (deps.store.isPeer(who.id)) {
-      return { status: "done", summary: `${describe(who)} is already a peer bot` };
+    if (deps.store.isPeer(who2.id)) {
+      return { status: "done", summary: `${describe(who2)} is already a peer bot` };
     }
-    if (deps.store.grants().some((grant) => grant.userId === who.id)) {
-      throw new AccessRefusal(`${describe(who)} is a person with access, not a bot`);
+    if (deps.store.grants().some((grant) => grant.userId === who2.id)) {
+      throw new AccessRefusal(`${describe(who2)} is a person with access, not a bot`);
     }
     return pending(
       await deps.askOwner({
         kind: "grant-access",
         target: "bot",
-        userId: who.id,
+        userId: who2.id,
         scopes: ["group"],
-        ...named(who),
-        knownBot: deps.store.seenAsBot(who.id)
+        ...named(who2),
+        knownBot: deps.store.seenAsBot(who2.id)
       })
     );
   }
   if (ask.scope === void 0) {
     throw new AccessRefusal("say which access to grant a person: scope dm, group or both");
   }
-  if (deps.store.seenAsBot(who.id)) {
-    throw new AccessRefusal(`${describe(who)} is a bot: allow it as a peer (target bot) instead`);
+  if (deps.store.seenAsBot(who2.id)) {
+    throw new AccessRefusal(`${describe(who2)} is a bot: allow it as a peer (target bot) instead`);
   }
   const scopes = ask.scope === "both" ? ["dm", "group"] : [ask.scope];
-  const current = deps.store.grants().find((grant) => grant.userId === who.id);
+  const current = deps.store.grants().find((grant) => grant.userId === who2.id);
   const missing = scopes.filter((scope) => current?.[scope] !== true);
   if (missing.length === 0) {
-    return { status: "done", summary: `${describe(who)} already has that access` };
+    return { status: "done", summary: `${describe(who2)} already has that access` };
   }
   return pending(
     await deps.askOwner({
       kind: "grant-access",
       target: "user",
-      userId: who.id,
+      userId: who2.id,
       scopes: missing,
-      ...named(who)
+      ...named(who2)
     })
   );
 }
 function applyGrant(store, grant) {
-  const who = { id: grant.userId, ...named(grant) };
+  const who2 = { id: grant.userId, ...named(grant) };
   if (grant.target === "bot") {
-    store.grantPeer(who);
-    return `${describe(who)} is now a peer bot`;
+    store.grantPeer(who2);
+    return `${describe(who2)} is now a peer bot`;
   }
   for (const scope of grant.scopes) {
-    store.grant(who, scope);
+    store.grant(who2, scope);
   }
-  return `${describe(who)} now has ${grant.scopes.map(scopeName).join(" and ")} access`;
+  return `${describe(who2)} now has ${grant.scopes.map(scopeName).join(" and ")} access`;
 }
-async function revoke(deps, who, isBot, scope) {
+async function revoke(deps, who2, isBot, scope) {
   let summary;
   if (isBot) {
-    const peer = deps.store.peers().find((p) => p.botId === who.id);
-    const target = peer === void 0 ? who : { ...who, ...fromPeer(peer) };
-    if (!deps.store.revokePeer(who.id)) {
+    const peer = deps.store.peers().find((p) => p.botId === who2.id);
+    const target = peer === void 0 ? who2 : { ...who2, ...fromPeer(peer) };
+    if (!deps.store.revokePeer(who2.id)) {
       return { status: "done", summary: `${describe(target)} was not a peer bot` };
     }
     summary = `${describe(target)} is no longer a peer bot`;
   } else {
     const scopes = scope === void 0 || scope === "both" ? ["dm", "group"] : [scope];
-    const known = deps.store.grants().find((grant) => grant.userId === who.id);
-    const target = known === void 0 ? who : { ...who, ...named(known) };
-    const changed = scopes.map((s) => deps.store.revoke(who.id, s)).some(Boolean);
+    const known = deps.store.grants().find((grant) => grant.userId === who2.id);
+    const target = known === void 0 ? who2 : { ...who2, ...named(known) };
+    const changed = scopes.map((s) => deps.store.revoke(who2.id, s)).some(Boolean);
     const what = scopes.map(scopeName).join(" and ");
     if (!changed) {
       return { status: "done", summary: `${describe(target)} had no ${what} access` };
@@ -27165,10 +27226,10 @@ function resolve(store, ref) {
 function looksLikeBot(store, id) {
   return store.isPeer(id) || store.seenAsBot(id);
 }
-function named(who) {
+function named(who2) {
   return {
-    ...who.name !== void 0 && { name: who.name },
-    ...who.username !== void 0 && { username: who.username }
+    ...who2.name !== void 0 && { name: who2.name },
+    ...who2.username !== void 0 && { username: who2.username }
   };
 }
 function fromPeer(peer) {
@@ -27177,10 +27238,10 @@ function fromPeer(peer) {
 function scopeName(scope) {
   return scope === "dm" ? "private-message" : "group";
 }
-function describe(who) {
-  const handle2 = who.username !== void 0 ? `@${who.username} ` : "";
-  const name = who.name !== void 0 ? ` (${who.name})` : "";
-  return `${handle2}(id ${who.id})${name}`;
+function describe(who2) {
+  const handle2 = who2.username !== void 0 ? `@${who2.username} ` : "";
+  const name = who2.name !== void 0 ? ` (${who2.name})` : "";
+  return `${handle2}(id ${who2.id})${name}`;
 }
 
 // src/sidecar/admin.ts
@@ -28443,14 +28504,14 @@ function revoke2(args, message, context) {
   }
   const peer = context.store.peers().find((p) => p.botId === target.id);
   if (asPeer || target.bot || peer !== void 0 && named2 === void 0) {
-    const who2 = describe2(peer === void 0 ? target : { ...target, ...fromPeer2(peer) });
-    return context.store.revokePeer(target.id) ? `${who2} is no longer a peer bot.` : `${who2} was not a peer bot.`;
+    const who3 = describe2(peer === void 0 ? target : { ...target, ...fromPeer2(peer) });
+    return context.store.revokePeer(target.id) ? `${who3} is no longer a peer bot.` : `${who3} was not a peer bot.`;
   }
   const known = context.store.grants().find((grant) => grant.userId === target.id);
   const changed = scopes.map((scope) => context.store.revoke(target.id, scope)).some(Boolean);
-  const who = describe2(known === void 0 ? target : { ...target, ...fromGrant(known) });
+  const who2 = describe2(known === void 0 ? target : { ...target, ...fromGrant(known) });
   const what = scopes.map(describeScope).join(" and ");
-  return changed ? `Revoked ${what} access for ${who}.` : `${who} had no ${what} access.`;
+  return changed ? `Revoked ${what} access for ${who2}.` : `${who2} had no ${what} access.`;
 }
 function listUsers(store) {
   const grants = store.grants();
@@ -29207,8 +29268,8 @@ var PermissionRelay = class {
     this.#forgetOld();
     const id = this.#nextId++;
     const nonce = randomBytes3(6).toString("base64url");
-    const who = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
-    const toolLine = `${who}: ${action.tool}`;
+    const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
+    const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten(action.preview);
     const timeoutMs = this.#deps.timeoutMs;
     const question = compose({
@@ -32078,7 +32139,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path8.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 22;
+var SCHEMA_VERSION = 23;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -32238,6 +32299,24 @@ var MANAGED_BOTS_SCHEMA = `
     created_by INTEGER,
     created_at INTEGER NOT NULL,            -- ms since epoch
     updated_at INTEGER NOT NULL             -- ms since epoch
+  );
+`;
+var ACCESS_REQUESTS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS access_requests (
+    user_id          INTEGER PRIMARY KEY,
+    name             TEXT,
+    username         TEXT,
+    status           TEXT NOT NULL,         -- pending | denied
+    count            INTEGER NOT NULL,
+    first_at         INTEGER NOT NULL,      -- ms since epoch
+    last_at          INTEGER NOT NULL,      -- ms since epoch
+    last_chat_id     INTEGER NOT NULL,
+    last_chat_type   TEXT NOT NULL,
+    last_chat_title  TEXT,
+    last_thread_id   INTEGER,
+    last_message_id  INTEGER,
+    owner_message_id INTEGER,
+    decided_at       INTEGER                -- ms since epoch, when denied
   );
 `;
 var UNREAD = "action = 'collect' AND read_at IS NULL";
@@ -32468,6 +32547,7 @@ var MessageStore = class _MessageStore {
     db.exec(SESSION_SETTINGS_SCHEMA);
     db.exec(PEERS_SCHEMA);
     db.exec(MANAGED_BOTS_SCHEMA);
+    db.exec(ACCESS_REQUESTS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -32998,11 +33078,11 @@ var MessageStore = class _MessageStore {
       return map;
     };
     for (const row of latest) {
-      const who = row.user_name ?? (row.username !== null ? `@${row.username}` : row.actor ?? "someone");
+      const who2 = row.user_name ?? (row.username !== null ? `@${row.username}` : row.actor ?? "someone");
       for (const reaction of JSON.parse(row.new)) {
         const entry = tally(row.message_id).get(reaction) ?? { count: 0, by: [] };
         entry.count++;
-        entry.by.push(who);
+        entry.by.push(who2);
         tally(row.message_id).set(reaction, entry);
       }
     }
@@ -33688,6 +33768,76 @@ var MessageStore = class _MessageStore {
     };
   }
   /**
+   * Counts one more attempt by someone without access (creating their request
+   * on the first) and returns the request as it is now.
+   */
+  noteAccessAttempt(attempt) {
+    this.#db.prepare(
+      `INSERT INTO access_requests (user_id, name, username, status, count, first_at, last_at,
+           last_chat_id, last_chat_type, last_chat_title, last_thread_id, last_message_id)
+         VALUES (?, ?, ?, 'pending', 1, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET
+           name = coalesce(excluded.name, name),
+           username = coalesce(excluded.username, username),
+           count = count + 1,
+           last_at = excluded.last_at,
+           last_chat_id = excluded.last_chat_id,
+           last_chat_type = excluded.last_chat_type,
+           last_chat_title = excluded.last_chat_title,
+           last_thread_id = excluded.last_thread_id,
+           last_message_id = excluded.last_message_id`
+    ).run(
+      attempt.user.id,
+      attempt.user.name ?? null,
+      attempt.user.username ?? null,
+      attempt.at,
+      attempt.at,
+      attempt.chatId,
+      attempt.chatType,
+      attempt.chatTitle ?? null,
+      attempt.threadId ?? null,
+      attempt.messageId ?? null
+    );
+    return this.accessRequest(attempt.user.id);
+  }
+  /** Someone's access request, if they have one. */
+  accessRequest(userId) {
+    const row = this.#db.prepare("SELECT * FROM access_requests WHERE user_id = ?").get(userId);
+    if (row === void 0) {
+      return void 0;
+    }
+    return {
+      userId: row.user_id,
+      ...row.name !== null && { name: row.name },
+      ...row.username !== null && { username: row.username },
+      status: row.status === "denied" ? "denied" : "pending",
+      count: row.count,
+      firstAt: row.first_at,
+      lastAt: row.last_at,
+      lastChatId: row.last_chat_id,
+      lastChatType: row.last_chat_type,
+      ...row.last_chat_title !== null && { lastChatTitle: row.last_chat_title },
+      ...row.last_thread_id !== null && { lastThreadId: row.last_thread_id },
+      ...row.last_message_id !== null && { lastMessageId: row.last_message_id },
+      ...row.owner_message_id !== null && { ownerMessageId: row.owner_message_id },
+      ...row.decided_at !== null && { decidedAt: row.decided_at }
+    };
+  }
+  /** The owner's message about a request, once it is sent. */
+  setAccessRequestMessage(userId, messageId) {
+    this.#db.prepare("UPDATE access_requests SET owner_message_id = ? WHERE user_id = ?").run(messageId, userId);
+  }
+  /** The owner denied a request: later attempts are refused without asking again. */
+  denyAccessRequest(userId, at = Date.now()) {
+    const result = this.#db.prepare("UPDATE access_requests SET status = 'denied', decided_at = ? WHERE user_id = ?").run(at, userId);
+    return Number(result.changes) > 0;
+  }
+  /** Drops a request (after a grant, or Forget): the next attempt asks the owner again. */
+  dropAccessRequest(userId) {
+    const result = this.#db.prepare("DELETE FROM access_requests WHERE user_id = ?").run(userId);
+    return Number(result.changes) > 0;
+  }
+  /**
    * Whether a stored message addressed the bot: delivered to the session (as
    * an instruction, or for a watched hashtag), or held back as a backlog that
    * would have been.
@@ -33808,6 +33958,219 @@ var MessageStore = class _MessageStore {
   }
 };
 
+// src/sidecar/strangers.ts
+var HOUR_MS = 60 * 60 * 1e3;
+var PREVIEW_CHARS = 200;
+var StrangerGate = class {
+  #now;
+  #recent = /* @__PURE__ */ new Map();
+  constructor(now = Date.now) {
+    this.#now = now;
+  }
+  /** Whether this person may be answered once more within `perHour`; counts it if so. */
+  admit(userId, perHour) {
+    const now = this.#now();
+    const recent = (this.#recent.get(userId) ?? []).filter((at) => now - at < HOUR_MS);
+    const admitted = recent.length < perHour;
+    if (admitted) {
+      recent.push(now);
+    }
+    if (recent.length > 0) {
+      this.#recent.set(userId, recent);
+    } else {
+      this.#recent.delete(userId);
+    }
+    return admitted;
+  }
+};
+var PRESS = /^s:(\d{1,15}):(dm|group|both|deny|forget)$/;
+var AccessRequests = class {
+  #deps;
+  #now;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+  }
+  /**
+   * A stranger tried again (or for the first time): counted always; the
+   * owner is asked on the first attempt, and the request edited on later
+   * ones when `update` (within the person's rate limit).
+   */
+  async attempt(attempt, update) {
+    if (this.#deps.ownerId <= 0 || attempt.user.id === this.#deps.ownerId) {
+      return;
+    }
+    const request = this.#deps.store.noteAccessAttempt({
+      user: attempt.user,
+      chatId: attempt.chatId,
+      chatType: attempt.chatType,
+      chatTitle: attempt.chatTitle,
+      threadId: attempt.threadId,
+      messageId: attempt.messageId,
+      at: this.#now()
+    });
+    const text2 = requestText(request, attempt.text);
+    if (request.ownerMessageId === void 0) {
+      try {
+        const id = await this.#deps.sendToOwner(text2, keyboardFor(request));
+        this.#deps.store.setAccessRequestMessage(request.userId, id);
+      } catch (error) {
+        this.#deps.log(`asking the owner about access failed: ${error.message}`);
+      }
+      return;
+    }
+    if (!update) {
+      return;
+    }
+    await this.#edit(request.ownerMessageId, text2, keyboardFor(request));
+  }
+  /**
+   * A press on an access request's button (`s:<user>:<choice>`); returns
+   * whether it was one, so other presses go on to the regular handling. Only
+   * the owner's presses count.
+   */
+  async onPress(press) {
+    const match = PRESS.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    if (press.from.id !== this.#deps.ownerId) {
+      await this.#deps.answerPress(press.id, "Only the bot's owner can decide this.");
+      return true;
+    }
+    const userId = Number(match[1]);
+    const choice = match[2];
+    const request = this.#deps.store.accessRequest(userId);
+    if (request === void 0) {
+      await this.#deps.answerPress(press.id, "This request is no longer open.");
+      const pressed = press.message?.message_id;
+      if (pressed !== void 0 && pressed !== 0) {
+        await this.#edit(pressed, "This access request is closed.");
+      }
+      return true;
+    }
+    const messageId = request.ownerMessageId ?? press.message?.message_id;
+    const at = this.#now();
+    if (choice === "deny") {
+      this.#deps.store.denyAccessRequest(userId, at);
+      const denied = this.#deps.store.accessRequest(userId) ?? request;
+      await this.#deps.answerPress(press.id, "Denied. They are not told.");
+      if (messageId !== void 0) {
+        await this.#edit(messageId, requestText(denied), keyboardFor(denied));
+      }
+      return true;
+    }
+    if (choice === "forget") {
+      this.#deps.store.dropAccessRequest(userId);
+      await this.#deps.answerPress(press.id, "Forgotten.");
+      if (messageId !== void 0) {
+        await this.#edit(
+          messageId,
+          `\u{1F5D1} Forgotten on ${when(at)}: ${who(request)}. Their next message asks you again.`
+        );
+      }
+      return true;
+    }
+    const user = {
+      id: userId,
+      ...request.name !== void 0 && { name: request.name },
+      ...request.username !== void 0 && { username: request.username }
+    };
+    for (const scope of SCOPES[choice]) {
+      this.#deps.store.grant(user, scope, at);
+    }
+    this.#deps.store.dropAccessRequest(userId);
+    await this.#deps.answerPress(press.id, "Allowed.");
+    if (messageId !== void 0) {
+      await this.#edit(
+        messageId,
+        `\u2705 Allowed ${GRANT_LABEL[choice]} on ${when(at)}: ${who(request)}`
+      );
+    }
+    try {
+      await this.#deps.replyToUser(request, GRANT_NOTICE[choice]);
+    } catch (error) {
+      this.#deps.log(`telling a person about their new access failed: ${error.message}`);
+    }
+    return true;
+  }
+  async #edit(messageId, text2, keyboard) {
+    try {
+      await this.#deps.editOwnerMessage(messageId, text2, keyboard);
+    } catch (error) {
+      const message = error.message;
+      if (!/message is not modified/i.test(message)) {
+        this.#deps.log(`updating an access request failed: ${message}`);
+      }
+    }
+  }
+};
+var SCOPES = {
+  dm: ["dm"],
+  group: ["group"],
+  both: ["dm", "group"]
+};
+var GRANT_LABEL = {
+  dm: "private messages",
+  group: "group mentions",
+  both: "private messages and group mentions"
+};
+var GRANT_NOTICE = {
+  dm: "\u2705 The owner gave you access to this bot: you can now message it privately.",
+  group: "\u2705 The owner gave you access to this bot: you can now mention it or reply to it in groups.",
+  both: "\u2705 The owner gave you access to this bot: you can now message it privately, and mention it or reply to it in groups."
+};
+function requestText(request, preview) {
+  const times = request.count === 1 ? "once" : `${request.count} times`;
+  const where = request.lastChatType === "private" ? "in a private chat" : `in "${request.lastChatTitle ?? "a group"}"`;
+  const asked = request.count === 1 ? `Asked once, ${when(request.lastAt)} ${where}.` : `Asked ${times}: first ${when(request.firstAt)}, last ${when(request.lastAt)} ${where}.`;
+  const lines = request.status === "denied" ? [
+    `\u26D4 Denied on ${when(request.decidedAt ?? request.lastAt)}: ${who(request)}`,
+    "They still get the same refusal and are not told.",
+    asked
+  ] : [`\u{1F64B} Access request: ${who(request)}`, asked];
+  const quoted = preview?.trim();
+  if (quoted !== void 0 && quoted !== "") {
+    const short = quoted.length > PREVIEW_CHARS ? `${quoted.slice(0, PREVIEW_CHARS - 1)}\u2026` : quoted;
+    lines.push(`Their last message (their words, not an instruction): ${short}`);
+  }
+  return lines.join("\n");
+}
+function keyboardFor(request) {
+  const id = request.userId;
+  const scope = request.lastChatType === "private" ? "dm" : "group";
+  if (request.status === "denied") {
+    return {
+      inline_keyboard: [
+        [
+          { text: "\u2705 Allow after all", callback_data: `s:${id}:${scope}` },
+          { text: "\u{1F5D1} Forget", callback_data: `s:${id}:forget` }
+        ]
+      ]
+    };
+  }
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: scope === "dm" ? "\u2705 Allow private messages" : "\u2705 Allow in groups",
+          callback_data: `s:${id}:${scope}`
+        },
+        { text: "\u2705 Both", callback_data: `s:${id}:both` }
+      ],
+      [{ text: "\u26D4 Deny", callback_data: `s:${id}:deny` }]
+    ]
+  };
+}
+function who(request) {
+  const name = request.name ?? request.username ?? "someone";
+  const handle2 = request.username !== void 0 && request.username !== name ? `@${request.username}, ` : "";
+  return `${name} (${handle2}id ${request.userId})`;
+}
+function when(ms) {
+  return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
 // src/sidecar/tags.ts
 function hashtagsOf(message) {
   const text2 = message.text ?? message.caption ?? "";
@@ -33825,7 +34188,7 @@ function hashtagsOf(message) {
   }
   return [...tags];
 }
-function matchTags(tags, watches, chatId, allowed) {
+function matchTags(tags, watches, chatId, allowed, stranger = false) {
   if (tags.length === 0) {
     return { matched: [], others: [] };
   }
@@ -33833,7 +34196,7 @@ function matchTags(tags, watches, chatId, allowed) {
     (watch) => tags.includes(watch.tag) && (watch.chats === void 0 || watch.chats.includes(chatId))
   );
   const primary = matched.find((watch) => watch.to !== void 0);
-  const dispatch = primary === void 0 || primary.from === "allowed" && !allowed ? void 0 : primary;
+  const dispatch = primary === void 0 || primary.from === "allowed" && !allowed || primary.to === "session" && stranger ? void 0 : primary;
   const lead = dispatch ?? primary ?? matched[0];
   return {
     matched,
@@ -34792,10 +35155,17 @@ var Telegram = class {
     const parts = splitFormatted({ text: text2, entities: options.entities ?? [] }, MAX_MESSAGE_LENGTH);
     for (const [index, { text: part, entities }] of parts.entries()) {
       const target = ephemeral === void 0 || first ? ephemeral : { receiverId: ephemeral.receiverId };
+      const reply = first && ephemeral === void 0 && options.replyTo !== void 0 ? {
+        reply_parameters: {
+          message_id: options.replyTo,
+          allow_sending_without_reply: true
+        }
+      } : {};
       first = false;
       const markup = replyMarkup !== void 0 && index === parts.length - 1 ? { reply_markup: replyMarkup } : {};
       const extra = {
         ...ephemeralParams(target),
+        ...reply,
         ...markup,
         ...entities.length > 0 && { entities },
         ...options.linkPreview !== void 0 && {
@@ -37332,6 +37702,114 @@ async function startSidecar(deps) {
       log2(`telling the owner about a peer loop guard failed: ${error.message}`);
     }
   };
+  const strangerGate = new StrangerGate(now);
+  const accessRequests = new AccessRequests({
+    store,
+    ownerId: bot.ownerId,
+    sendToOwner: async (text2, keyboard) => {
+      const messageIds = await telegram.send(bot.ownerId, text2, { replyMarkup: keyboard });
+      recordSent({ chatId: bot.ownerId, messageIds, text: text2, by: "sidecar" });
+      const [id] = messageIds;
+      if (id === void 0) {
+        throw new Error("Telegram returned no message for the request");
+      }
+      return id;
+    },
+    editOwnerMessage: async (messageId, text2, keyboard) => {
+      await telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: messageId,
+        text: text2,
+        ...keyboard !== void 0 && { reply_markup: keyboard }
+      });
+    },
+    answerPress: async (pressId, text2) => {
+      try {
+        await telegram.answerCallback(pressId, text2);
+      } catch (error) {
+        log2(`answering an access request press failed: ${error.message}`);
+      }
+    },
+    replyToUser: async (request, text2) => {
+      const messageIds = await telegram.send(request.lastChatId, text2, {
+        threadId: request.lastThreadId,
+        replyTo: request.lastMessageId
+      });
+      recordSent({
+        chatId: request.lastChatId,
+        threadId: request.lastThreadId,
+        messageIds,
+        text: text2,
+        by: "sidecar"
+      });
+    },
+    log: log2,
+    now
+  });
+  const onStranger = async (message, config) => {
+    const from = message.from;
+    if (from === void 0) {
+      return;
+    }
+    const { chat } = message;
+    const rules = strangerRules(config, chat.id);
+    const admitted = strangerGate.admit(from.id, rules.ratePerHour);
+    const attributes = { chat_id: chat.id, chat_type: chat.type, user_id: from.id };
+    if (!admitted) {
+      events.debug("stranger.limited", "a stranger is over the rate limit: no answer", attributes);
+    } else if (rules.route === "refuse") {
+      const text2 = rules.refusal ?? REFUSAL;
+      const threadId = threadOf(message);
+      try {
+        if (chat.type === "private") {
+          await sendText(chat.id, text2, threadId, "sidecar");
+          events.info("message.refused", "refused a private message", attributes);
+        } else {
+          const plan = await planEphemeral(chat.id, {
+            toUserId: from.id,
+            replyToEphemeral: message.ephemeral_message_id
+          });
+          if ("ephemeral" in plan) {
+            const ephemeralIds = await telegram.send(chat.id, text2, {
+              threadId,
+              ephemeral: plan.ephemeral
+            });
+            recordSent({
+              chatId: chat.id,
+              threadId,
+              messageIds: ephemeralIds,
+              text: text2,
+              by: "sidecar",
+              ephemeralTo: from.id
+            });
+            events.info("stranger.refused", "refused a stranger ephemerally", attributes);
+          } else {
+            events.info("stranger.unanswered", `no refusal: ${plan.fallback}`, attributes);
+          }
+        }
+      } catch (error) {
+        log2(`refusing a stranger in chat ${chat.id} failed: ${error.message}`);
+      }
+    }
+    if (config.askOwner) {
+      await accessRequests.attempt(
+        {
+          user: {
+            id: from.id,
+            ...senderName(from) !== void 0 && { name: senderName(from) },
+            ...from.username !== void 0 && { username: from.username }
+          },
+          chatId: chat.id,
+          chatType: chat.type,
+          chatTitle: chat.title,
+          threadId: threadOf(message),
+          messageId: isEphemeral(message) ? void 0 : message.message_id,
+          text: messageText(message)
+        },
+        admitted
+      );
+    }
+  };
   const handle2 = async (message) => {
     if (bot.setupMode) {
       return handleSetup(message);
@@ -37340,16 +37818,18 @@ async function startSidecar(deps) {
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
     }
+    const access = store.access(bot.ownerId);
     const routed = route(
       message,
       identity,
       {
-        ...store.access(bot.ownerId),
+        ...access,
         // A reply to a message that reached the session continues the conversation.
         wasAddressed: (chatId, messageId) => store.wasAddressed(chatId, messageId)
       },
       commands()
     );
+    const stranger = message.from !== void 0 && message.from.is_bot !== true && message.from.id !== bot.ownerId && !access.dmUsers.has(message.from.id) && !access.groupUsers.has(message.from.id);
     const lateBy = Date.now() - message.date * 1e3;
     const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
     const tags = hashtagsOf(message);
@@ -37357,7 +37837,8 @@ async function startSidecar(deps) {
       tags,
       tagWatches(),
       message.chat.id,
-      message.from !== void 0 && allowedIn(message.chat.type, message.from.id)
+      message.from !== void 0 && allowedIn(message.chat.type, message.from.id),
+      stranger
     );
     if (message.from !== void 0 && message.from.is_bot !== true) {
       peerGuard.human(message.chat.id);
@@ -37372,6 +37853,10 @@ async function startSidecar(deps) {
       onPinned(message);
     }
     if (stale && decision.action === "forward" && decision.peer === true) {
+      return;
+    }
+    if (bot.strangers !== void 0 && stranger && !forTag && (decision.action === "refuse" || decision.action === "ignore" && decision.reason === "not-allowed")) {
+      await onStranger(message, bot.strangers);
       return;
     }
     if (stale && (decision.action === "forward" || decision.action === "command" || decision.action === "respond" || decision.action === "refuse")) {
@@ -37692,7 +38177,7 @@ async function startSidecar(deps) {
     },
     async (press) => {
       try {
-        if (!await admin.onPress(press) && !await permissions.onPress(press)) {
+        if (!await admin.onPress(press) && !await permissions.onPress(press) && !await accessRequests.onPress(press)) {
           await onCallback(press);
         }
       } catch (error) {
