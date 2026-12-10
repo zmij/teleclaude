@@ -1,7 +1,15 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
-import { type BotConfig, type CommandConfig, DEFAULT_PEER_LIMITS } from "../shared/config.js";
+import {
+  type BotConfig,
+  botFileKey,
+  type CommandConfig,
+  DEFAULT_PEER_LIMITS,
+  defaultConfigPath,
+  managedBotsPath,
+  type Secret,
+} from "../shared/config.js";
 import {
   FormatError,
   type Formatted,
@@ -12,6 +20,7 @@ import {
   type TextFormat,
   type TgEntity,
 } from "../shared/format.js";
+import { botPaths } from "../shared/paths.js";
 import type {
   ButtonsOption,
   DeliveryOption,
@@ -32,6 +41,7 @@ import {
   type PollingStopReason,
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
+import { restartSidecar } from "../shared/restart.js";
 import type { TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
 import { Logger } from "../shared/telemetry/logger.js";
@@ -49,6 +59,12 @@ import {
 } from "./alerts.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { evaluateHealth } from "./health.js";
+import {
+  applyManagedAction,
+  handleBotsRequest,
+  handleManagedBotUpdate,
+  type ManagedBotsDeps,
+} from "./managed-bots.js";
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { MembershipLearner } from "./membership.js";
@@ -79,6 +95,7 @@ import { KEEP_FOREVER, type MessageStore } from "./store.js";
 import { hashtagsOf, matchTags, type TagMatch, tagDelivery, tagRetention } from "./tags.js";
 import {
   type CallbackPress,
+  callApiAs,
   EPHEMERAL_REPLY_WINDOW_MS,
   type EphemeralSend,
   type InlineKeyboard,
@@ -310,6 +327,12 @@ export interface SidecarDeps {
   /** Runs the transcriber, and the command it runs (tests fake both). */
   transcribeRun?: CommandRunner;
   transcribeCommand?: readonly string[];
+  /** Managed bots: the config file (managed-bots.yaml sits next to it); tests use a temp dir. */
+  configFile?: string;
+  /** Calls the Bot API as a managed bot, with its token (tests fake it). */
+  callAs?: (token: Secret, method: string, params: Record<string, unknown>) => Promise<unknown>;
+  /** Stops a bot's sidecar so it starts again with a new token (tests fake it). */
+  restartBot?: (canonicalName: string) => Promise<void>;
 }
 
 export interface Sidecar {
@@ -1967,6 +1990,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           log(`handling a widget request failed: ${(error as Error).message}`);
         }
       },
+      async (update) => {
+        try {
+          await handleManagedBotUpdate(managed, update);
+        } catch (error) {
+          log(`handling a managed bot update failed: ${(error as Error).message}`);
+        }
+      },
     );
 
   const widgets = new WidgetService({
@@ -2013,10 +2043,52 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       });
     },
     grantAccess: (grant) => applyGrant(store, grant),
+    managedBot: (action) => applyManagedAction(managed, action),
     notify: (event) => server.notifyAttached(event),
     log,
     ...(deps.confirmTimeoutMs !== undefined && { confirmTimeoutMs: deps.confirmTimeoutMs }),
   });
+
+  // Bots this bot manages (Bot Management Mode); their tokens go to managed-bots.yaml.
+  const configFile = deps.configFile ?? defaultConfigPath();
+  const managed: ManagedBotsDeps = {
+    store,
+    ownerId: bot.ownerId,
+    manager: {
+      name: bot.name,
+      environment: bot.environment,
+      username: identity.username,
+      canManageBots: async () => (await telegram.describeBot()).canManageBots,
+    },
+    callApi: (method, params) => telegram.callApi(method, params),
+    callAs:
+      deps.callAs ?? ((token, method, params) => callApiAs(token, bot.environment, method, params)),
+    askOwner: (action) => admin.request(undefined, action, sessionBy()),
+    sendLink: async (text, button, url) => {
+      await sendText(bot.ownerId, text, undefined, "sidecar", {
+        buttons: [[{ text: button, url }]],
+      });
+    },
+    tellOwner: async (text) => {
+      await sendText(bot.ownerId, text, undefined, "sidecar", {
+        silent: noticeSilent("managed-bot", bot.quietNotices),
+      });
+    },
+    notify: (event) => server.notifyAttached(event),
+    configFile,
+    managedFile: managedBotsPath(configFile),
+    restartBot:
+      deps.restartBot ??
+      (async (name) => {
+        const environment = name.startsWith("test:") ? "test" : "production";
+        const configName = name.replace(/^test:/, "");
+        await restartSidecar(botPaths(botFileKey(environment, configName)), {
+          sessionId: `manager ${bot.name}`,
+          reason: "its token was replaced",
+        });
+      }),
+    log,
+  };
 
   const permissions = new PermissionRelay({
     telegram,
@@ -2316,6 +2388,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       delete: (chatId, request) => deleteOwn(chatId, request),
     },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
+    bots: (ask) => handleBotsRequest(managed, ask),
     access: (ask) =>
       handleAccessRequest(
         {

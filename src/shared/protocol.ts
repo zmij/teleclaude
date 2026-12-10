@@ -314,6 +314,11 @@ export type SessionEvent =
       rights?: string[];
       by?: SenderRef;
     }
+  /**
+   * The owner created a bot through this manager bot (or its token or owner
+   * changed). Never the token: only where teleclaude put it.
+   */
+  | ManagedBotEvent
   /** Someone joined, left or changed status in a chat the session watches. Data. */
   | {
       type: "member-change";
@@ -396,6 +401,13 @@ export type Request =
       who?: string;
       scope?: AccessScopeOption;
     }
+  /**
+   * Bots this bot manages (Bot Management Mode); attached session only. create
+   * sends the owner a t.me/newbot link (the owner confirms in Telegram's own
+   * dialog); rotate and changing access wait for the owner's confirmation;
+   * list, reading access and profile changes are immediate.
+   */
+  | ({ id: number; type: "bots"; sessionId: string } & BotsAsk)
   /**
    * A widget action (create from a layout file, update, answer, stop, resume,
    * list, remove, resend); attached session only, chats it may send to.
@@ -1004,6 +1016,8 @@ export type ErrorCode =
   | "admin-failed"
   /** An access request was refused (unknown person, the owner, the bot itself) or failed. */
   | "access-failed"
+  /** A managed-bots request was refused (not a manager, unknown bot) or failed. */
+  | "bots-failed"
   /** A widget action was refused (invalid layout or data, unknown widget) or failed. */
   | "widget-failed"
   /** The permission relay could not ask the owner. */
@@ -1168,6 +1182,7 @@ export type Response =
       presses?: ButtonPress[];
       admin?: AdminOutcome;
       access?: AccessOutcome;
+      bots?: BotsOutcome;
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
       permission?: PermissionOutcome;
@@ -1212,6 +1227,74 @@ export interface AccessAsk {
 /** Who an access request is about: a numeric id or an @username. */
 export const ACCESS_REF = /^(?:\d{1,15}|@\w{3,32})$/;
 
+export const BOTS_ACTIONS = ["list", "create", "rotate", "access", "profile"] as const;
+export type BotsAction = (typeof BOTS_ACTIONS)[number];
+
+/** A menu command of a managed bot, as the profile action sets them. */
+export interface BotsCommand {
+  command: string;
+  description: string;
+}
+
+/** A managed-bots request without its envelope, as the sidecar handles it. */
+export interface BotsAsk {
+  action: BotsAction;
+  /** rotate, access, profile: the managed bot, by numeric id or @username. */
+  bot?: string;
+  /** create: the new bot's username (ends in "bot"). */
+  username?: string;
+  /** create: its display name; profile: a new name. */
+  name?: string;
+  /** access: true limits the bot to its owner and `users`; leave out to read the settings. */
+  restricted?: boolean;
+  /** access: up to 10 more user ids who may use a restricted bot. */
+  users?: number[];
+  /** profile */
+  description?: string;
+  shortDescription?: string;
+  commands?: BotsCommand[];
+}
+
+/** A managed bot as the bots request lists it (never its token). */
+export interface ManagedBotEntry {
+  id: number;
+  username?: string;
+  name?: string;
+  createdBy?: number;
+  createdAt: number;
+  /** Its canonical name in the teleclaude config, when configured there. */
+  configured?: string;
+}
+
+/** Outcome of a bots request. */
+export type BotsOutcome =
+  | { status: "done"; summary: string; bots?: ManagedBotEntry[] }
+  /**
+   * Waiting for the owner: to open the creation link (create), or to confirm
+   * (rotate, access); `actionId` for the confirmations, whose result comes as an admin result.
+   */
+  | { status: "pending"; summary: string; actionId?: number; link?: string };
+
+/** See {@link SessionEvent}: a managed bot was created, or its token or owner changed. */
+export interface ManagedBotEvent {
+  type: "managed-bot";
+  botId: number;
+  username?: string;
+  name?: string;
+  /** created: new; updated: a new token or owner, written to the config. */
+  change: "created" | "updated";
+  /** Its canonical name in the teleclaude config, when teleclaude wrote it there. */
+  configured?: string;
+  /** Why it was not configured, when it was not. */
+  detail?: string;
+}
+
+/** A Telegram bot username: 5-32 letters, digits and _, starting with a letter, ending in "bot". */
+export const BOT_USERNAME = /^[A-Za-z][A-Za-z0-9_]{1,28}[Bb][Oo][Tt]$/;
+
+const BOTS_REF = /^(?:\d{1,15}|@?[A-Za-z][A-Za-z0-9_]{3,31})$/;
+const BOT_COMMAND = /^[a-z0-9_]{1,32}$/;
+
 export class ProtocolError extends Error {
   override name = "ProtocolError";
 }
@@ -1231,6 +1314,119 @@ function parseKeepUntil(value: unknown): KeepUntil {
     }
   }
   throw new ProtocolError('until must be "forever", "default" or {ms} (a positive duration)');
+}
+
+/** Validates the fields of a bots request; each action takes only its own. */
+export function parseBotsAsk(record: Record<string, unknown>): BotsAsk {
+  const { action } = record;
+  if (typeof action !== "string" || !(BOTS_ACTIONS as readonly string[]).includes(action)) {
+    throw new ProtocolError(`action must be one of ${BOTS_ACTIONS.join(", ")}`);
+  }
+  const act = action as BotsAction;
+  const allowed: Record<BotsAction, string[]> = {
+    list: [],
+    create: ["username", "name"],
+    rotate: ["bot"],
+    access: ["bot", "restricted", "users"],
+    profile: ["bot", "name", "description", "shortDescription", "commands"],
+  };
+  for (const key of new Set(Object.values(allowed).flat())) {
+    if (record[key] !== undefined && !allowed[act].includes(key)) {
+      throw new ProtocolError(`${act} takes no ${key}`);
+    }
+  }
+  const text = (key: string, max: number, min = 0): string | undefined => {
+    const value = record[key];
+    if (value === undefined) {
+      return undefined;
+    }
+    if (typeof value !== "string" || value.length < min || value.length > max) {
+      throw new ProtocolError(`${key} must be text of ${min}-${max} characters`);
+    }
+    return value;
+  };
+  const ask: BotsAsk = { action: act };
+  if (act === "create") {
+    const username = text("username", 33);
+    if (username === undefined || !BOT_USERNAME.test(username.replace(/^@/, ""))) {
+      throw new ProtocolError(
+        'username must be 5-32 letters, digits and _, start with a letter and end in "bot"',
+      );
+    }
+    ask.username = username.replace(/^@/, "");
+    const name = text("name", 64, 1);
+    if (name !== undefined) {
+      ask.name = name;
+    }
+    return ask;
+  }
+  if (act === "list") {
+    return ask;
+  }
+  const bot = record.bot;
+  if (typeof bot !== "string" || !BOTS_REF.test(bot)) {
+    throw new ProtocolError("bot must be the managed bot's numeric id or @username");
+  }
+  ask.bot = bot;
+  if (act === "access") {
+    const { restricted, users } = record;
+    if (restricted !== undefined && typeof restricted !== "boolean") {
+      throw new ProtocolError("restricted must be true or false");
+    }
+    if (users !== undefined) {
+      if (
+        restricted !== true ||
+        !Array.isArray(users) ||
+        users.length > 10 ||
+        !users.every((u) => typeof u === "number" && Number.isSafeInteger(u) && u > 0)
+      ) {
+        throw new ProtocolError("users must be up to 10 user ids, with restricted true");
+      }
+      ask.users = users as number[];
+    }
+    if (restricted !== undefined) {
+      ask.restricted = restricted;
+    }
+    return ask;
+  }
+  if (act === "profile") {
+    const name = text("name", 64, 1);
+    const description = text("description", 512);
+    const shortDescription = text("shortDescription", 120);
+    const commands = record.commands;
+    if (commands !== undefined) {
+      if (
+        !Array.isArray(commands) ||
+        commands.length > 100 ||
+        !commands.every(
+          (c) =>
+            c !== null &&
+            typeof c === "object" &&
+            typeof c.command === "string" &&
+            BOT_COMMAND.test(c.command) &&
+            typeof c.description === "string" &&
+            c.description.length >= 1 &&
+            c.description.length <= 256,
+        )
+      ) {
+        throw new ProtocolError(
+          "commands must be up to 100 {command, description}: command 1-32 of a-z, 0-9 and _, " +
+            "description 1-256 characters",
+        );
+      }
+      ask.commands = (commands as BotsCommand[]).map(({ command, description: d }) => ({
+        command,
+        description: d,
+      }));
+    }
+    if ([name, description, shortDescription, commands].every((v) => v === undefined)) {
+      throw new ProtocolError("profile needs name, description, shortDescription or commands");
+    }
+    if (name !== undefined) ask.name = name;
+    if (description !== undefined) ask.description = description;
+    if (shortDescription !== undefined) ask.shortDescription = shortDescription;
+  }
+  return ask;
 }
 
 export function parseRequest(value: unknown): Request {
@@ -1766,6 +1962,8 @@ export function parseRequest(value: unknown): Request {
         ...(scp !== undefined && { scope: scp }),
       };
     }
+    case "bots":
+      return { id, type, sessionId, ...parseBotsAsk(record) };
     case "button-presses": {
       const chatId = optionalInteger(record, "chatId");
       const messageId = optionalInteger(record, "messageId");

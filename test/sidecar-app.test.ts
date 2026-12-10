@@ -33,6 +33,7 @@ import type {
   SendMediaOptions,
   SendOptions,
   TelegramPort,
+  TgManagedBotUpdate,
   TgWidgetQuery,
 } from "../src/sidecar/telegram.js";
 import { SidecarTelemetry } from "../src/sidecar/telemetry.js";
@@ -148,10 +149,17 @@ class FakeTelegram implements TelegramPort {
   describeGroupCalls = 0;
   #onMembership: ((update: MembershipUpdate) => Promise<void>) | undefined;
   #onWidgetQuery: ((query: TgWidgetQuery) => Promise<void>) | undefined;
+  #onManagedBot: ((update: TgManagedBotUpdate) => Promise<void>) | undefined;
   #nextWidgetMessage = 7000;
+  /** Bot Management Mode, as getMe reports it. */
+  canManageBots = false;
 
   widgetQuery(query: TgWidgetQuery) {
     return this.#onWidgetQuery?.(query);
+  }
+
+  managedBot(update: TgManagedBotUpdate) {
+    return this.#onManagedBot?.(update);
   }
 
   async callApi(method: string, params: Record<string, unknown>) {
@@ -305,7 +313,9 @@ class FakeTelegram implements TelegramPort {
     onCallback?: (press: CallbackPress) => Promise<void>,
     onMembership?: (update: MembershipUpdate) => Promise<void>,
     onWidgetQuery?: (query: TgWidgetQuery) => Promise<void>,
+    onManagedBot?: (update: TgManagedBotUpdate) => Promise<void>,
   ) {
+    this.#onManagedBot = onManagedBot;
     this.#onWidgetQuery = onWidgetQuery;
     this.#onMembership = onMembership;
     this.#onPoll = onPoll;
@@ -328,7 +338,7 @@ class FakeTelegram implements TelegramPort {
       canJoinGroups: true,
       canReadAllGroupMessages: true,
       topicsEnabled: false,
-      canManageBots: false,
+      canManageBots: this.canManageBots,
     };
   }
 
@@ -4882,6 +4892,208 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(reply.contacts?.users).toContainEqual(
         expect.objectContaining({ id: PEER, peer: true, access: { dm: false, group: false } }),
       );
+    });
+  });
+
+  describe("managed bots", () => {
+    // Fake tokens in the shape BotFather issues.
+    const TOKEN_M = "333333:MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
+    const TOKEN_N = "444444:NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN";
+    const HELPER = 333333;
+    const CONFIRM_MS = 300;
+    let configFile: string;
+    let callsAs: { token: string; method: string; params: Record<string, unknown> }[];
+    let restarted: string[];
+    let replies: unknown[];
+    const bots = async (body: Record<string, unknown>, sessionId = "a") => {
+      const reply = await request({ type: "bots", sessionId, ...body } as never);
+      replies.push(reply);
+      return reply;
+    };
+    const created = (from = OWNER): TgManagedBotUpdate => ({
+      user: { id: from, first_name: "Owner" },
+      bot: { id: HELPER, is_bot: true, first_name: "Helper", username: "helper_bot" },
+    });
+    const managedFile = () => path.join(dir, "managed-bots.yaml");
+    /** Nothing the session, the owner or the store saw holds a token. */
+    const expectNoToken = (events: SessionEvent[]) => {
+      const seen = JSON.stringify([events, replies, telegram.sent, storedSent()]);
+      expect(seen).not.toContain("MMMM");
+      expect(seen).not.toContain("NNNN");
+    };
+
+    beforeEach(async () => {
+      await sidecar.stop();
+      configFile = path.join(dir, "config.yaml");
+      await writeFile(
+        configFile,
+        `telegram:\n  test_bot:\n    api-key: "111111:${"A".repeat(35)}"\n    owner-id: ${OWNER}\n` +
+          `  hand_bot:\n    api-key: "222222:${"B".repeat(35)}"\n    owner-id: ${OWNER}\n`,
+        { mode: 0o600 },
+      );
+      callsAs = [];
+      restarted = [];
+      replies = [];
+      telegram.canManageBots = true;
+      telegram.apiResults.set("getManagedBotToken", TOKEN_M);
+      telegram.apiResults.set("replaceManagedBotToken", TOKEN_N);
+      sidecar = await startSidecar({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        confirmTimeoutMs: CONFIRM_MS,
+        onIdle: () => {},
+        log: () => {},
+        configFile,
+        callAs: async (token, method, params) => {
+          callsAs.push({ token: token.reveal(), method, params });
+          return true;
+        },
+        restartBot: async (name) => {
+          restarted.push(name);
+        },
+      });
+    });
+
+    it("lets only the attached session ask", async () => {
+      await attachedSession("a");
+      await expect(bots({ action: "list" }, "b")).rejects.toThrow(/only the attached session/);
+    });
+
+    it("sends the owner the creation link, and refuses without Bot Management Mode", async () => {
+      await attachedSession("a");
+      telegram.canManageBots = false;
+      await expect(bots({ action: "create", username: "helper_bot" })).rejects.toThrow(
+        /Bot Management Mode/,
+      );
+      telegram.canManageBots = true;
+      await expect(bots({ action: "create", username: "helper" })).rejects.toThrow(/end in "bot"/);
+      const reply = await bots({ action: "create", username: "@helper_bot", name: "Helper One" });
+      const link = "https://t.me/newbot/test_bot/helper_bot?name=Helper%20One";
+      expect(reply.bots).toMatchObject({ status: "pending", link });
+      expect(telegram.sent.at(-1)?.chatId).toBe(OWNER);
+      expect(telegram.sent.at(-1)?.text).toMatch(/asks to create a bot @helper_bot/);
+      const keyboard = telegram.keyboards.get(Math.max(...telegram.keyboards.keys()));
+      expect(keyboard?.inline_keyboard[0]?.[0]).toMatchObject({ url: link });
+    });
+
+    it("configures a bot the owner created, and tells the session without its token", async () => {
+      const events = await attachedSession("a");
+      await telegram.managedBot(created());
+      expect(telegram.apiCalls).toContainEqual({
+        method: "getManagedBotToken",
+        params: { user_id: HELPER },
+      });
+      const managed = await readFile(managedFile(), "utf8");
+      expect(managed).toContain(TOKEN_M);
+      expect(managed).toContain("managed-by: test_bot");
+      await vi.waitFor(() => expect(events.some((e) => e.type === "managed-bot")).toBe(true));
+      expect(events.find((e) => e.type === "managed-bot")).toEqual({
+        type: "managed-bot",
+        botId: HELPER,
+        username: "helper_bot",
+        name: "Helper",
+        change: "created",
+        configured: "helper_bot",
+      });
+      expect(telegram.sent.at(-1)?.text).toMatch(/Created @helper_bot; teleclaude added it/);
+      const listed = await bots({ action: "list" });
+      expect(listed.bots).toMatchObject({
+        status: "done",
+        bots: [{ id: HELPER, username: "helper_bot", configured: "helper_bot", createdBy: OWNER }],
+      });
+      expectNoToken(events);
+    });
+
+    it("ignores a managed bot reported for anyone but the owner", async () => {
+      const events = await attachedSession("a");
+      await telegram.managedBot(created(STRANGER));
+      expect(store.managedBots()).toEqual([]);
+      expect(telegram.apiCalls.some((c) => c.method === "getManagedBotToken")).toBe(false);
+      expect(events.some((e) => e.type === "managed-bot")).toBe(false);
+      await expect(readFile(managedFile(), "utf8")).rejects.toThrow();
+    });
+
+    it("replaces a token only once the owner confirms, and restarts the bot", async () => {
+      const events = await attachedSession("a");
+      await telegram.managedBot(created());
+      const reply = await bots({ action: "rotate", bot: "@helper_bot" });
+      expect(reply.bots).toMatchObject({ status: "pending" });
+      expect(telegram.apiCalls.some((c) => c.method === "replaceManagedBotToken")).toBe(false);
+      expect(telegram.sent.at(-1)?.text).toMatch(/a asks to replace the token of @helper_bot/);
+      const [messageId, keyboard] = [...telegram.keyboards.entries()].at(-1) ?? [0, undefined];
+      const yes = keyboard?.inline_keyboard[0]?.[0]?.callback_data as string;
+      await telegram.press({
+        id: "p1",
+        from: { id: OWNER, first_name: "Owner" },
+        message: { message_id: messageId, chat: { id: OWNER } },
+        data: yes,
+      });
+      await vi.waitFor(() =>
+        expect(events.some((e) => e.type === "admin-result" && e.outcome === "done")).toBe(true),
+      );
+      expect(await readFile(managedFile(), "utf8")).toContain(TOKEN_N);
+      expect(restarted).toEqual(["helper_bot"]);
+      // Telegram's own update about the new token changes nothing more.
+      telegram.apiResults.set("getManagedBotToken", TOKEN_N);
+      await telegram.managedBot(created());
+      expect(restarted).toEqual(["helper_bot"]);
+      expectNoToken(events);
+    });
+
+    it("refuses to rotate a bot config.yaml names, and an unknown bot", async () => {
+      await attachedSession("a");
+      store.recordManagedBot({ botId: 222222, username: "hand_bot", createdBy: OWNER });
+      await expect(bots({ action: "rotate", bot: "@hand_bot" })).rejects.toThrow(
+        /configured by hand in config.yaml/,
+      );
+      await expect(bots({ action: "rotate", bot: "@other_bot" })).rejects.toThrow(
+        /not a bot test_bot manages/,
+      );
+    });
+
+    it("sets a managed bot's profile with its own token, at once", async () => {
+      const events = await attachedSession("a");
+      await telegram.managedBot(created());
+      const reply = await bots({
+        action: "profile",
+        bot: String(HELPER),
+        name: "Helper Two",
+        shortDescription: "Helps",
+        commands: [{ command: "start", description: "Begin" }],
+      });
+      expect(reply.bots).toMatchObject({ status: "done" });
+      expect(callsAs).toEqual([
+        { token: TOKEN_M, method: "setMyName", params: { name: "Helper Two" } },
+        { token: TOKEN_M, method: "setMyShortDescription", params: { short_description: "Helps" } },
+        {
+          token: TOKEN_M,
+          method: "setMyCommands",
+          params: { commands: [{ command: "start", description: "Begin" }] },
+        },
+      ]);
+      expect(store.managedBots()[0]?.name).toBe("Helper Two");
+      expectNoToken(events);
+    });
+
+    it("reads access settings at once, and changes them only once the owner confirms", async () => {
+      await attachedSession("a");
+      await telegram.managedBot(created());
+      telegram.apiResults.set("getManagedBotAccessSettings", {
+        is_access_restricted: true,
+        added_users: [{ id: 42, first_name: "Ann", username: "ann" }],
+      });
+      const read = await bots({ action: "access", bot: "@helper_bot" });
+      expect(read.bots).toMatchObject({
+        status: "done",
+        summary: "@helper_bot is restricted to its owner and @ann (id 42)",
+      });
+      const set = await bots({ action: "access", bot: "@helper_bot", restricted: false });
+      expect(set.bots).toMatchObject({ status: "pending" });
+      expect(telegram.apiCalls.some((c) => c.method === "setManagedBotAccessSettings")).toBe(false);
+      expect(telegram.sent.at(-1)?.text).toMatch(/let anyone use @helper_bot/);
     });
   });
 

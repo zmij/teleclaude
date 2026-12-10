@@ -10,6 +10,8 @@ import type { PollSpec, PollState, PollSummary } from "../shared/polls.js";
 import {
   type AccessAsk,
   type AccessOutcome,
+  type BotsAsk,
+  type BotsOutcome,
   type ButtonsOption,
   type ChatRef,
   type ContactsKind,
@@ -205,6 +207,8 @@ export interface SidecarServerOptions {
   admin?: (chatId: number | undefined, action: AdminAction) => Promise<AdminOutcome>;
   /** Who may reach the session: list, revoke, or ask the owner to grant. Throws to refuse. */
   access?: (ask: AccessAsk) => Promise<AccessOutcome>;
+  /** Bots this bot manages: list, create, rotate, access, profile. Throws to refuse. */
+  bots?: (ask: BotsAsk) => Promise<BotsOutcome>;
   /** Metrics and spans for requests and session events (tests may leave it out). */
   telemetry?: SidecarTelemetry;
   /** The metrics snapshot for `metrics` requests. */
@@ -1198,6 +1202,25 @@ export class SidecarServer {
           this.#write(connection, { type: "response", id, ok: true, access });
         } catch (error) {
           this.#respond(connection, id, "access-failed", error as Error);
+        }
+        return;
+      }
+      case "bots": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.bots;
+        if (run === undefined) {
+          this.#respond(connection, id, "bots-failed", "this sidecar cannot manage bots");
+          return;
+        }
+        try {
+          const { id: _id, type: _type, sessionId: _session, ...ask } = request;
+          const bots = await run(ask);
+          this.#write(connection, { type: "response", id, ok: true, bots });
+        } catch (error) {
+          this.#respond(connection, id, "bots-failed", error as Error);
         }
         return;
       }

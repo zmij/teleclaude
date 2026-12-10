@@ -105,6 +105,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
   messages as an unread inbox, history, topics, contacts, granting access.
 - [Peer bots](docs/peers.md): let other bots talk to the session in groups (Telegram's
   Bot-to-Bot Communication Mode), as data, with loop guards.
+- [Managed bots](docs/managed-bots.md): create bots from a session through a manager bot
+  (Telegram's Bot Management Mode); teleclaude configures them in `managed-bots.yaml`.
 - [Hashtag watch](docs/tags.md): act on tagged messages (`#bug`) in groups, even ones that don't
   address the bot, in the session or through helpers; per-tag retention, the history tag filter,
   and `tag_watch`.
@@ -244,6 +246,11 @@ telemetry: # optional: the sidecar's OpenTelemetry files (never sent anywhere), 
   [permission relay](docs/permission-relay.md) needs; the bot's `permission-relay` turns it on for
   that bot. Both are needed.
 - Each bot gets its own sidecar, so several bots can run side by side.
+- **Managed bots:** bots the owner created through a manager bot are written by teleclaude to
+  `managed-bots.yaml` next to `config.yaml` (also readable by you only), with `api-key`, `owner-id`
+  and `managed-by` per bot, in the same `telegram` / `telegram-test` sections. They work like bots
+  in `config.yaml`; a bot of the same name in `config.yaml` wins. To change one's settings beyond
+  that, move its entry into `config.yaml`. See [Managed bots](docs/managed-bots.md).
 - **Storage:** one SQLite database per bot, `~/.local/share/teleclaude/<bot>.sqlite` (or under
   `$XDG_DATA_HOME`), readable by you only: messages (received and sent), reactions, poll votes,
   transcripts, and the access you granted. Everything but access is deleted after `retention`,
