@@ -115,6 +115,7 @@ import { SidecarTelemetry } from "./telemetry.js";
 import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
+import { type WelcomePost, WelcomeService } from "./welcome.js";
 import { WidgetService } from "./widgets.js";
 
 /** What someone without access is told when they press a button. */
@@ -2090,7 +2091,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (chatId !== undefined) {
       const known = store.knownGroups().find((group) => group.id === chatId);
       try {
-        return { kind: "group", group: await telegram.describeGroup(chatId, identity.id) };
+        const group = await telegram.describeGroup(chatId, identity.id);
+        const welcoming = welcome.describe(chatId);
+        return {
+          kind: "group",
+          group: { ...group, ...(welcoming !== undefined && { welcome: welcoming }) },
+        };
       } catch (error) {
         return {
           kind: "group",
@@ -2204,6 +2210,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         } catch (error) {
           log(`handling a membership update failed: ${(error as Error).message}`);
         }
+        try {
+          await welcome.onMembership(update);
+        } catch (error) {
+          log(`welcoming a member failed: ${(error as Error).message}`);
+        }
       },
       async (query) => {
         try {
@@ -2270,6 +2281,75 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     log,
     ...(deps.confirmTimeoutMs !== undefined && { confirmTimeoutMs: deps.confirmTimeoutMs }),
   });
+
+  // Welcome messages when someone joins a group (welcome:), only where
+  // Telegram lets the bot send them.
+  const postWelcome = async (post: WelcomePost): Promise<number[]> => {
+    const ephemeral = post.ephemeralTo !== undefined ? { receiverId: post.ephemeralTo } : undefined;
+    const text = post.text;
+    const ids: number[] = [];
+    let textSent = false;
+    if (post.photos.length > 0) {
+      // A caption holds 1024 characters; a longer text goes after the pictures.
+      const caption = text !== undefined && text.text.length <= 1024 ? text : undefined;
+      ids.push(
+        ...(await telegram.sendMedia(
+          post.chatId,
+          post.photos.map((file) => ({ path: file, kind: "photo" as const })),
+          {
+            ...(caption !== undefined && {
+              caption: caption.text,
+              captionEntities: caption.entities,
+            }),
+            threadId: post.threadId,
+            ephemeral,
+          },
+        )),
+      );
+      textSent = caption !== undefined;
+    }
+    if (text !== undefined && !textSent) {
+      ids.push(
+        ...(await telegram.send(post.chatId, text.text, {
+          threadId: post.threadId,
+          entities: text.entities,
+          ephemeral,
+        })),
+      );
+    }
+    recordSent({
+      chatId: post.chatId,
+      threadId: post.threadId,
+      messageIds: ids,
+      text: text?.text ?? "[welcome picture]",
+      by: post.by === "sidecar" ? "sidecar" : `welcome (${post.by})`,
+      ephemeralTo: post.ephemeralTo,
+    });
+    return ids;
+  };
+  const welcome = new WelcomeService({
+    config: () => bot.welcome,
+    ownerId: bot.ownerId,
+    access: () => store.access(bot.ownerId),
+    membership: (chatId) => store.admin.membership(chatId),
+    store: store.welcome,
+    wasMemberBefore: (chatId, userId, before) =>
+      store.admin.wasMemberBefore(chatId, userId, before),
+    post: postWelcome,
+    deleteMessage: async (chatId, messageId) => {
+      await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: messageId });
+    },
+    toHelpers: (event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    log,
+    now,
+  });
+  welcome.start();
 
   // Bots this bot manages (Bot Management Mode); their tokens go to managed-bots.yaml.
   const configFile = deps.configFile ?? defaultConfigPath();
@@ -2644,6 +2724,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     usage: (range, by) => store.usage.report(range, by),
     bots: (ask) => handleBotsRequest(managed, ask),
+    welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
     access: (ask) =>
       handleAccessRequest(
         {
@@ -2899,6 +2980,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       admin.stopAll();
       permissions.stopAll();
       widgets.stop();
+      welcome.stop();
       await statusBoard?.close();
       await menus;
       await telegram.stopPolling();

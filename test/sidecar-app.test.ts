@@ -18,6 +18,7 @@ import type { TagWatch } from "../src/shared/tags.js";
 import { logFilePath, otlpFileSink, RotatingFile } from "../src/shared/telemetry/files.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
 import { type SpanRecord, Tracer } from "../src/shared/telemetry/traces.js";
+import type { WelcomeConfig, WelcomeRules } from "../src/shared/welcome.js";
 import { type Sidecar, STALE_SETTLE_MS, staleNotice, startSidecar } from "../src/sidecar/app.js";
 import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
 import { NO_SESSION_REPLY } from "../src/sidecar/server.js";
@@ -5862,6 +5863,135 @@ describe("sidecar with Telegram, store and sessions", () => {
       store.dropAccessRequest(STRANGER);
       await press(OWNER, `s:${STRANGER}:deny`);
       expect(telegram.answered.at(-1)?.text).toBe("This request is no longer open.");
+    });
+  });
+
+  describe("welcome messages", () => {
+    const user = (id: number, status: string, extra: Record<string, unknown> = {}) => ({
+      status,
+      user: { id, first_name: `Name${id}`, username: `user${id}` },
+      ...extra,
+    });
+    const welcomeConfig = (levels: WelcomeRules["levels"]): WelcomeConfig => ({
+      groups: new Map([[GROUP, { levels, visibility: "public", maxPerMinute: 5 }]]),
+    });
+
+    async function restartWith(welcome: WelcomeConfig) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, welcome },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    // The bot's own membership, as Telegram reports a promotion.
+    const promote = (rights: Record<string, boolean>) =>
+      telegram.membership({
+        kind: "bot",
+        chat: { id: GROUP, type: "supergroup", title: "Team" },
+        from: { id: OWNER, first_name: "Owner" },
+        old: user(900, "member"),
+        new: user(900, "administrator", rights),
+        date: 1_700_000_000,
+      });
+    const joins = (id: number) =>
+      telegram.membership({
+        kind: "member",
+        chat: { id: GROUP, type: "supergroup", title: "Team" },
+        from: { id, first_name: `Name${id}` },
+        old: user(id, "left"),
+        new: user(id, "member"),
+        date: 1_700_000_100,
+      });
+
+    it("welcomes only once Telegram gives the bot the welcome right", async () => {
+      await restartWith(
+        welcomeConfig(
+          new Map([
+            [
+              "stranger",
+              {
+                route: "deterministic",
+                text: "Hi {first_name}, welcome to {group}!",
+                photos: [],
+                photoMode: "alternate",
+              },
+            ],
+          ]),
+        ),
+      );
+      await promote({ can_pin_messages: true });
+      await joins(4001);
+      expect(telegram.sent.filter((s) => s.chatId === GROUP)).toEqual([]);
+      const info = await request({ type: "info", sessionId: "x", chatId: GROUP });
+      expect(info.info).toMatchObject({
+        kind: "group",
+        group: { welcome: expect.stringMatching(/but off/) },
+      });
+
+      await promote({ can_pin_messages: true, can_send_welcome_messages: true });
+      await joins(4002);
+      expect(telegram.sent.filter((s) => s.chatId === GROUP)).toEqual([
+        { chatId: GROUP, text: "Hi Name4002, welcome to Team!" },
+      ]);
+      expect(storedSent().at(-1)).toMatchObject({
+        text: "Hi Name4002, welcome to Team!",
+        sent_by: "sidecar",
+      });
+    });
+
+    it("hands a stranger's join to the helpers, never as a message, and posts their welcome", async () => {
+      await restartWith(
+        welcomeConfig(
+          new Map([
+            [
+              "stranger",
+              {
+                route: "triage",
+                triage: { instructions: "Greet them." },
+                photos: [],
+                photoMode: "alternate",
+              },
+            ],
+          ]),
+        ),
+      );
+      await promote({ can_send_welcome_messages: true });
+      const events = await attachedSession("a");
+      await joins(4003);
+      await vi.waitFor(() => expect(events.some((e) => e.type === "welcome-request")).toBe(true));
+      expect(events.some((e) => e.type === "message")).toBe(false);
+      const welcome = events.find((e) => e.type === "welcome-request");
+      expect(welcome).toMatchObject({
+        route: "triage",
+        level: "stranger",
+        rejoin: false,
+        joiner: { id: 4003, firstName: "Name4003", username: "user4003" },
+      });
+      const welcomeId = (welcome as { welcomeId: number }).welcomeId;
+      const posted = await request({
+        type: "welcome-post",
+        sessionId: "a",
+        welcomeId,
+        text: "Hello there!",
+        by: "triage",
+      });
+      expect(posted.welcome?.summary).toMatch(/welcomed 4003/);
+      expect(telegram.sent.filter((s) => s.chatId === GROUP)).toEqual([
+        { chatId: GROUP, text: "Hello there!" },
+      ]);
+      await expect(
+        request({ type: "welcome-post", sessionId: "a", welcomeId, text: "Again", by: "triage" }),
+      ).rejects.toThrow(/no welcome/);
+      // Only the attached session may post one.
+      await expect(
+        request({ type: "welcome-post", sessionId: "b", welcomeId: 99, text: "x", by: "delegate" }),
+      ).rejects.toThrow(/attached/);
     });
   });
 });

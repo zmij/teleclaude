@@ -110,16 +110,16 @@ describe("usage roll-up", () => {
     expect(store.usage.report("30d", "day", NOW).rows).toHaveLength(1);
   });
 
-  it("upgrades a schema 23 store with the usage table", () => {
+  it("upgrades a schema 24 store with the usage table", () => {
     store.close();
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE usage_daily; PRAGMA user_version = 23;");
+    db.exec("DROP TABLE usage_daily; PRAGMA user_version = 24;");
     db.close();
     store = MessageStore.open(file);
     store.usage.add(agent(opus(1, 2)), main, true, NOW);
     expect(store.usage.report("today", "model", NOW).total.messages).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 24 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 25 });
     check.close();
   });
 });

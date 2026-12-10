@@ -151,6 +151,23 @@ export class AdminStore {
       );
   }
 
+  /**
+   * Whether the stored member events show this person in the group before
+   * `before` (ms): any change that left them a member, or out of it again.
+   */
+  wasMemberBefore(chatId: number, userId: number, before: number): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM member_events WHERE chat_id = ? AND user_id = ? AND kind = 'change'
+             AND at < ? AND (status IN ('member', 'administrator', 'creator', 'restricted')
+               OR old_status IN ('member', 'administrator', 'creator', 'restricted'))
+           LIMIT 1`,
+        )
+        .get(chatId, userId, before) !== undefined
+    );
+  }
+
   /** The latest member events of a chat, newest first. */
   memberEvents(chatId: number, limit: number): MemberEvent[] {
     const rows = this.#db

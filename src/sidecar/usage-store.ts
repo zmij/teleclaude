@@ -9,7 +9,7 @@ import type {
 } from "../shared/protocol.js";
 
 /**
- * Daily token roll-ups (schema 24): what each session spent through the bot,
+ * Daily token roll-ups (schema 25): what each session spent through the bot,
  * per UTC day, model and route, as the plugin metered it. One row per
  * (day, session, model, route); `messages` counts the metered messages a row's
  * model was the main model of (each message once). The store is per bot, so

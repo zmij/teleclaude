@@ -1,0 +1,189 @@
+/**
+ * The routing vocabulary every config path shares: where something that
+ * needs an answer goes.
+ *
+ * - `agent`: the main session (the Claude Code session attached to the bot).
+ * - `delegate`: a helper sub-agent with its own instructions.
+ * - `triage`: a small, cheap model with its own instructions.
+ * - `deterministic`: no model; the configured answer as written.
+ *
+ * Delegate and triage each carry their own definition (instructions or an
+ * instructions file, and a model), so one entry can define both and switch
+ * between them by changing `route` alone. The definition sits under a key
+ * named after the route (`triage:` / `delegate:`); the flat keys
+ * `instructions`, `instructions-file` and `model` are a shorthand for the
+ * definition of the chosen route.
+ *
+ * Paths still on older names (tags, widget handlers, delegate modes,
+ * strangers) are to converge on this vocabulary in a follow-up.
+ */
+
+export type Route = "agent" | "delegate" | "triage" | "deterministic";
+export const ROUTES: readonly Route[] = ["agent", "delegate", "triage", "deterministic"];
+
+/** The routes that run a helper with a definition of its own. */
+export type HelperRoute = "delegate" | "triage";
+export const HELPER_ROUTES: readonly HelperRoute[] = ["delegate", "triage"];
+
+/** How a delegate or triage helper works. */
+export interface RouteDefinition {
+  instructions: string;
+  model?: string;
+}
+
+/** A parsed route spec: the route, and the helper definitions given. */
+export interface RouteSpec<R extends Route = Route> {
+  route: R;
+  delegate?: RouteDefinition;
+  triage?: RouteDefinition;
+}
+
+/** The keys a route spec takes in a config map. */
+export const ROUTE_SPEC_KEYS = [
+  "route",
+  "delegate",
+  "triage",
+  "instructions",
+  "instructions-file",
+  "model",
+] as const;
+
+/** Thrown for an invalid route spec; the caller turns it into its own config error. */
+export class RouteError extends Error {
+  override name = "RouteError";
+}
+
+export interface RouteSpecOptions<R extends Route> {
+  /** Routes this setting accepts. */
+  allowed: readonly R[];
+  /** The route when none is given. */
+  default: R;
+  /** Why a known route that is not allowed is refused, by route. */
+  refused?: Partial<Record<Route, string>>;
+  /** Reads an instructions file; the caller resolves the path and reports errors. */
+  readInstructions(value: unknown, where: string): string;
+}
+
+/**
+ * Parses the route keys of a config map (see {@link ROUTE_SPEC_KEYS}); other
+ * keys are the caller's. The chosen helper route must have a definition.
+ */
+export function parseRouteSpec<R extends Route>(
+  map: Record<string, unknown>,
+  where: string,
+  options: RouteSpecOptions<R>,
+): RouteSpec<R> {
+  const route = map.route ?? options.default;
+  if (typeof route !== "string" || !(ROUTES as readonly string[]).includes(route)) {
+    throw new RouteError(`${where}.route must be one of ${options.allowed.join(", ")}`);
+  }
+  if (!(options.allowed as readonly string[]).includes(route)) {
+    const reason = options.refused?.[route as Route];
+    throw new RouteError(
+      `${where}.route: ${route} is not allowed here${reason ? ` (${reason})` : ""}; use ${options.allowed.join(", ")}`,
+    );
+  }
+  const spec: RouteSpec<R> = { route: route as R };
+  for (const helper of HELPER_ROUTES) {
+    if (map[helper] === undefined) {
+      continue;
+    }
+    if (!(options.allowed as readonly string[]).includes(helper)) {
+      throw new RouteError(`${where}.${helper}: route ${helper} is not allowed here`);
+    }
+    spec[helper] = parseDefinition(map[helper], `${where}.${helper}`, options);
+  }
+  const flat = parseFlatDefinition(map, where, options);
+  if (flat !== undefined) {
+    if (!isHelperRoute(spec.route)) {
+      throw new RouteError(
+        `${where}: instructions and model apply only to route ${HELPER_ROUTES.filter((r) => (options.allowed as readonly string[]).includes(r)).join(" or ")}`,
+      );
+    }
+    if (spec[spec.route] !== undefined) {
+      throw new RouteError(
+        `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat instructions and model`,
+      );
+    }
+    spec[spec.route] = flat;
+  }
+  if (isHelperRoute(spec.route) && spec[spec.route] === undefined) {
+    throw new RouteError(
+      `${where}: route ${spec.route} needs instructions (under ${spec.route}:, or instructions / instructions-file)`,
+    );
+  }
+  return spec;
+}
+
+export function isHelperRoute(route: Route): route is HelperRoute {
+  return route === "delegate" || route === "triage";
+}
+
+/** The definition of the spec's route, if it is a helper route. */
+export function routeDefinition(spec: RouteSpec): RouteDefinition | undefined {
+  return isHelperRoute(spec.route) ? spec[spec.route] : undefined;
+}
+
+function parseDefinition(
+  value: unknown,
+  where: string,
+  options: RouteSpecOptions<Route>,
+): RouteDefinition {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new RouteError(
+      `${where} must be a map with instructions or instructions-file, and model`,
+    );
+  }
+  const map = value as Record<string, unknown>;
+  const unknown = Object.keys(map).filter(
+    (key) => !["instructions", "instructions-file", "model"].includes(key),
+  );
+  if (unknown.length > 0) {
+    throw new RouteError(
+      `${where}: unknown key ${unknown[0]}; known: instructions, instructions-file, model`,
+    );
+  }
+  const definition = parseFlatDefinition(map, where, options);
+  if (definition === undefined) {
+    throw new RouteError(`${where} needs instructions or instructions-file`);
+  }
+  return definition;
+}
+
+/** `instructions` / `instructions-file` and `model` directly in `map`. */
+function parseFlatDefinition(
+  map: Record<string, unknown>,
+  where: string,
+  options: RouteSpecOptions<Route>,
+): RouteDefinition | undefined {
+  if (map["instructions-file"] !== undefined && map.instructions !== undefined) {
+    throw new RouteError(`${where}: set instructions or instructions-file, not both`);
+  }
+  let instructions: string | undefined;
+  if (map["instructions-file"] !== undefined) {
+    const text = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
+    if (text.trim() === "") {
+      throw new RouteError(`${where}.instructions-file is empty`);
+    }
+    instructions = text.trim();
+  } else if (map.instructions !== undefined) {
+    if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
+      throw new RouteError(`${where}.instructions must be a non-empty text`);
+    }
+    instructions = map.instructions.trim();
+  }
+  let model: string | undefined;
+  if (map.model !== undefined) {
+    if (typeof map.model !== "string" || map.model.trim() === "") {
+      throw new RouteError(`${where}.model must be a model name`);
+    }
+    model = map.model.trim();
+  }
+  if (instructions === undefined) {
+    if (model !== undefined) {
+      throw new RouteError(`${where}.model needs instructions or instructions-file too`);
+    }
+    return undefined;
+  }
+  return { instructions, ...(model !== undefined && { model }) };
+}

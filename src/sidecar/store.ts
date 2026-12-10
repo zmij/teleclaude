@@ -41,6 +41,7 @@ function replyId(message: TgMessage): number | null {
 
 import type { InlineKeyboard } from "./telegram.js";
 import { USAGE_SCHEMA, UsageStore } from "./usage-store.js";
+import { WELCOME_SCHEMA, WelcomeStore } from "./welcome-store.js";
 import { upgradeWidgets, WIDGETS_SCHEMA, WidgetStore } from "./widget-store.js";
 
 /**
@@ -61,7 +62,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 24;
+const SCHEMA_VERSION = 25;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -601,6 +602,8 @@ export class MessageStore {
   readonly widgets: WidgetStore;
   /** The sessions attached to the bot, and how each attachment ended. */
   readonly sessions: SessionStore;
+  /** Who was welcomed where, and welcome messages still to delete. */
+  readonly welcome: WelcomeStore;
   /** Daily token roll-ups, as sessions metered them. */
   readonly usage: UsageStore;
   readonly #insert;
@@ -614,6 +617,7 @@ export class MessageStore {
     this.admin = new AdminStore(db);
     this.widgets = new WidgetStore(db);
     this.sessions = new SessionStore(db);
+    this.welcome = new WelcomeStore(db);
     this.usage = new UsageStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
@@ -764,7 +768,8 @@ export class MessageStore {
     db.exec(PEERS_SCHEMA); // 20 → 21: peer bots
     db.exec(MANAGED_BOTS_SCHEMA); // 21 → 22: bots this bot manages
     db.exec(ACCESS_REQUESTS_SCHEMA); // 22 → 23: access requests from people without access
-    db.exec(USAGE_SCHEMA); // 23 → 24: daily token roll-ups (metering)
+    db.exec(WELCOME_SCHEMA); // 23 → 24: welcomes and welcome messages to delete
+    db.exec(USAGE_SCHEMA); // 24 → 25: daily token roll-ups (metering)
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

@@ -113,6 +113,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
   and `tag_watch`.
 - [Delegating routine messages](docs/delegation.md): triage and agent helpers, instructions, the
   project file.
+- [Welcome messages](docs/welcome.md): greet people who join a group, from settings or written by
+  a helper, by their standing with the bot (needs Telegram's "send welcome messages" right).
 - [Administering groups and topics](docs/admin.md): what a session can do where the bot is an
   administrator, and the owner's confirmations (`confirm`).
 - [Polls](docs/polls.md), [Media](docs/media.md), [Reactions](docs/reactions.md); buttons
@@ -169,6 +171,18 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       ask-owner: true # optional: ask you once per person, with Allow and Deny buttons; default true
       groups: # optional: per group, by chat id: route, refusal, rate-per-hour
         -1001234567890: { route: ignore }
+    welcome: # optional: greet people who join a group; only where Telegram gives the bot its "send welcome messages" admin right; see docs/welcome.md
+      stranger: { text: "Hi {first_name}, welcome to {group}!" } # per standing (owner, allowed, stranger): off, or a welcome; bots are never welcomed
+      groups: # optional: per group, by chat id; each key falls back to the ones above
+        -1001234567890:
+          allowed: {
+              route: delegate,
+              delegate: { instructions-file: ~/bot/welcome.md },
+              text: "Welcome back!",
+            } # deterministic (default), triage or delegate, each with its own definition; text is the fallback
+          topic: 12 # optional: forum topic; default General
+          visibility: public # optional: public (default) or ephemeral (only the newcomer sees it)
+          retention: 1h # optional: delete public welcomes after this (at most 48h); default keep
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
       max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6

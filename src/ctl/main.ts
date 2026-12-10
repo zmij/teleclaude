@@ -192,7 +192,9 @@ const options = {
   "draft-id": { type: "string" },
   meter: { type: "string" },
   range: { type: "string" },
+  welcome: { type: "string" },
   by: { type: "string" },
+  photo: { type: "string" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -683,6 +685,25 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...formatOptions(),
         ...(values.silent === true && { silent: true }),
         ...(values.via !== undefined && { via: values.via }),
+      };
+    }
+    case "welcome-post": {
+      // A helper's welcome for a join the sidecar handed over; the text on stdin.
+      const text = await readStdin();
+      const welcomeId = integer("welcome", values.welcome);
+      if (welcomeId === undefined) {
+        throw new Error("--welcome is required: the welcome request's id");
+      }
+      if (values.by !== "triage" && values.by !== "delegate") {
+        throw new Error("--by must be triage or delegate");
+      }
+      return {
+        type: "welcome-post",
+        sessionId,
+        welcomeId,
+        text,
+        by: values.by,
+        ...(values.photo !== undefined && { photo: values.photo }),
       };
     }
     case "edit": {

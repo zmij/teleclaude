@@ -5,6 +5,7 @@ import path from "node:path";
 import { inspect } from "node:util";
 import { parse } from "yaml";
 import { isReactionEmoji } from "./reactions.js";
+import { parseRouteSpec, ROUTE_SPEC_KEYS, RouteError, type RouteSpec } from "./routes.js";
 import {
   normalizeTag,
   TAG_FROM,
@@ -13,6 +14,20 @@ import {
   type TagTarget,
   type TagWatch,
 } from "./tags.js";
+import {
+  DEFAULT_WELCOME_MAX_PER_MINUTE,
+  MAX_WELCOME_RETENTION_MS,
+  unknownPlaceholders,
+  WELCOME_LEVELS,
+  WELCOME_PLACEHOLDERS,
+  WELCOME_ROUTES,
+  type WelcomeAnswer,
+  type WelcomeConfig,
+  type WelcomeLevel,
+  type WelcomeRoute,
+  type WelcomeRules,
+  type WelcomeVisibility,
+} from "./welcome.js";
 import { parseWidgetsConfig, WidgetError, type WidgetsConfig } from "./widgets.js";
 
 /**
@@ -245,6 +260,12 @@ export interface BotConfig {
    * private chats, silence in groups, no request; the config file always sets it.
    */
   strangers?: StrangersConfig;
+  /**
+   * Welcome messages when someone joins a group (`welcome:`). They take
+   * effect only where Telegram lets the bot send welcome messages (an
+   * administrator with `can_send_welcome_messages`).
+   */
+  welcome?: WelcomeConfig;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -864,10 +885,15 @@ export function parseConfig(
           "peers",
           "status-message",
           "strangers",
+          "welcome",
         ],
         where,
       );
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
+      const welcome =
+        bot.welcome === undefined || bot.welcome === null
+          ? undefined
+          : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
@@ -980,6 +1006,7 @@ export function parseConfig(
         peers,
         statusMessage,
         strangers,
+        ...(welcome !== undefined && { welcome }),
         ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
       });
     }
@@ -1454,6 +1481,238 @@ function parseStrangerRules(
     route: route as StrangerRoute,
     ...(refusal !== undefined && { refusal: (refusal as string).trim() }),
     ratePerHour: rate,
+  };
+}
+
+const WELCOME_RULE_KEYS = ["topic", "visibility", "retention", "max-per-minute"];
+const WELCOME_ANSWER_KEYS = [
+  "route",
+  "text",
+  "format",
+  "photo",
+  "photos",
+  "mode",
+  "visibility",
+  ...ROUTE_SPEC_KEYS,
+];
+
+/**
+ * `welcome:`: the default rules (levels and group settings at the top) and
+ * `groups:` by chat id. A group's entry takes each key from itself, else from
+ * the default. Relative paths (pictures, instruction files) need a settings
+ * file, and resolve against its folder.
+ */
+function parseWelcome(value: unknown, where: string, baseDir: string | undefined): WelcomeConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS, "groups"], where);
+  const hasDefault = Object.keys(map).some((key) => key !== "groups");
+  const base = parseWelcomeRules(map, undefined, where, baseDir);
+  const groups = new Map<number, WelcomeRules>();
+  if (map.groups !== undefined && map.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+      const chatId = Number(key);
+      const at = `${where}.groups.${key}`;
+      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+        throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
+      }
+      const rules = entry === null ? {} : expectMap(entry, at);
+      rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS], at);
+      groups.set(chatId, parseWelcomeRules(rules, hasDefault ? base : undefined, at, baseDir));
+    }
+  }
+  return { ...(hasDefault && { default: base }), groups };
+}
+
+function parseWelcomeRules(
+  map: Record<string, unknown>,
+  fallback: WelcomeRules | undefined,
+  where: string,
+  baseDir: string | undefined,
+): WelcomeRules {
+  const levels = new Map<WelcomeLevel, WelcomeAnswer>(fallback?.levels ?? []);
+  for (const level of WELCOME_LEVELS) {
+    if (!(level in map)) {
+      continue;
+    }
+    const entry = map[level];
+    if (entry === "off" || entry === false || entry === null) {
+      levels.delete(level);
+      continue;
+    }
+    levels.set(level, parseWelcomeAnswer(entry, `${where}.${level}`, baseDir));
+  }
+  let topic = fallback?.topic;
+  if (map.topic !== undefined) {
+    if (typeof map.topic !== "number" || !Number.isSafeInteger(map.topic) || map.topic <= 0) {
+      throw new ConfigError(`${where}.topic must be a forum topic's thread id`);
+    }
+    topic = map.topic;
+  }
+  const visibility =
+    parseWelcomeVisibility(map.visibility, `${where}.visibility`) ??
+    fallback?.visibility ??
+    "public";
+  let retentionMs = fallback?.retentionMs;
+  if (map.retention !== undefined) {
+    retentionMs = parseWelcomeRetention(map.retention, `${where}.retention`);
+  }
+  let maxPerMinute = fallback?.maxPerMinute ?? DEFAULT_WELCOME_MAX_PER_MINUTE;
+  if (map["max-per-minute"] !== undefined) {
+    const max = map["max-per-minute"];
+    if (typeof max !== "number" || !Number.isSafeInteger(max) || max <= 0) {
+      throw new ConfigError(`${where}.max-per-minute must be a positive whole number`);
+    }
+    maxPerMinute = max;
+  }
+  return {
+    levels,
+    ...(topic !== undefined && { topic }),
+    visibility,
+    ...(retentionMs !== undefined && { retentionMs }),
+    maxPerMinute,
+  };
+}
+
+function parseWelcomeVisibility(value: unknown, where: string): WelcomeVisibility | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (value !== "public" && value !== "ephemeral") {
+    throw new ConfigError(`${where} must be public or ephemeral`);
+  }
+  return value;
+}
+
+/** A welcome's retention: 90s, 10m, 1h, 1d or `forever`; at most 48 hours (Telegram's limit). */
+function parseWelcomeRetention(value: unknown, where: string): number | undefined {
+  if (value === "forever") {
+    return undefined;
+  }
+  let ms: number;
+  try {
+    ms = parseShortDuration(value, where);
+  } catch {
+    try {
+      ms = parseDuration(value, where);
+    } catch {
+      throw new ConfigError(
+        `${where} must be a duration such as 90s, 10m, 1h or 1d (at most 48h), or forever`,
+      );
+    }
+  }
+  if (ms > MAX_WELCOME_RETENTION_MS) {
+    throw new ConfigError(`${where}: Telegram lets bots delete messages for 48 hours at most`);
+  }
+  return ms;
+}
+
+function parseWelcomePhotos(
+  map: Record<string, unknown>,
+  where: string,
+  baseDir: string | undefined,
+): string[] {
+  if (map.photo !== undefined && map.photos !== undefined) {
+    throw new ConfigError(`${where}: set photo or photos, not both`);
+  }
+  let list: unknown[] = [];
+  if (map.photo !== undefined) {
+    list = [map.photo];
+  } else if (map.photos !== undefined) {
+    if (!Array.isArray(map.photos) || map.photos.length === 0) {
+      throw new ConfigError(`${where}.photos must be a list of paths`);
+    }
+    list = map.photos;
+  }
+  return list.map((photo, i) => {
+    const at = map.photo !== undefined ? `${where}.photo` : `${where}.photos[${i}]`;
+    const file = resolvePath(photo, at, baseDir);
+    let ok = false;
+    try {
+      ok = statSync(file).isFile();
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      throw new ConfigError(`${at}: ${file} is not a readable file`);
+    }
+    return file;
+  });
+}
+
+/** A welcome level's route: deterministic, triage or delegate, never the main session. */
+function parseWelcomeRoute(
+  map: Record<string, unknown>,
+  where: string,
+  baseDir: string | undefined,
+): RouteSpec<WelcomeRoute> {
+  try {
+    return parseRouteSpec(map, where, {
+      allowed: WELCOME_ROUTES,
+      default: "deterministic",
+      refused: { agent: "welcomes never reach the main session; use delegate for a helper agent" },
+      readInstructions: (value, at) => readInstructionsFile(value, at, baseDir),
+    });
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+}
+
+/** Reads an `instructions-file` (resolved like every other config path). */
+function readInstructionsFile(value: unknown, where: string, baseDir: string | undefined): string {
+  const file = resolvePath(value, where, baseDir);
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    throw new ConfigError(`${where}: cannot read ${file}: ${(error as Error).message}`);
+  }
+}
+
+function parseWelcomeAnswer(
+  value: unknown,
+  where: string,
+  baseDir: string | undefined,
+): WelcomeAnswer {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
+  const spec = parseWelcomeRoute(map, where, baseDir);
+  let text: string | undefined;
+  if (map.text !== undefined) {
+    if (typeof map.text !== "string" || map.text.trim() === "") {
+      throw new ConfigError(`${where}.text must be a non-empty text`);
+    }
+    const unknown = unknownPlaceholders(map.text);
+    if (unknown.length > 0) {
+      const known = WELCOME_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+      throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
+    }
+    text = map.text.trim();
+  }
+  const format = map.format;
+  if (format !== undefined && format !== "plain" && format !== "markdown" && format !== "html") {
+    throw new ConfigError(`${where}.format must be plain, markdown or html`);
+  }
+  const photos = parseWelcomePhotos(map, where, baseDir);
+  const mode = map.mode ?? "alternate";
+  if (mode !== "alternate" && mode !== "album") {
+    throw new ConfigError(`${where}.mode must be alternate or album`);
+  }
+  if (mode === "album" && photos.length > 10) {
+    throw new ConfigError(`${where}.photos: an album holds at most 10 pictures`);
+  }
+  if (spec.route === "deterministic" && text === undefined && photos.length === 0) {
+    throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
+  }
+  const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`);
+  return {
+    ...spec,
+    ...(text !== undefined && { text }),
+    ...(format !== undefined && { format }),
+    photos,
+    photoMode: mode,
+    ...(visibility !== undefined && { visibility }),
   };
 }
 

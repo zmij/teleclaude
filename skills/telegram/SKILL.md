@@ -246,7 +246,10 @@ Telegram reports reactions only when the bot is an administrator.
 - `topics`: the forum topics the bot has seen in a group (or private-chat topics), with names,
   thread ids, open or closed, and links; use a thread id as `thread_id` to send, read history or
   run a poll in that topic. Messages say which topic they are in (`in "Name" (topic 42)`).
-- `info`: the bot's settings, or with `chat_id` its role and rights in a group.
+- `info`: the bot's settings, or with `chat_id` its role and rights in a group, and whether
+  the bot's welcome messages are on there (they need Telegram's "send welcome messages" admin
+  right). Welcomes are posted by the sidecar or its welcome helpers, never by you; joins don't
+  reach you (see docs/welcome.md).
 - `usage`: the tokens sessions spent through the bot (`range` today, 7d or 30d; `by` model,
   session, route or day), when someone asks what the conversations cost. teleclaude measures this
   from Claude Code's own reports for every message you send; you never report it yourself.
