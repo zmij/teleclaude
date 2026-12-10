@@ -389,6 +389,23 @@ describe("ctl command line", () => {
     });
   });
 
+  it("sends managed-bots requests to the sidecar, apart from the bot listing", () => {
+    // `bots` stays the configured-bot listing, even with a session and input.
+    expect(run(["bots", "--session=s"], '{"action":"list"}').out).toMatchObject({
+      ok: true,
+      bots: ["-dash_bot", "test:probe"],
+    });
+    // The managed-bots request reaches for the sidecar (none runs here).
+    expect(run(["managed-bots", "--session=s"], '{"action":"list"}').out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["managed-bots", "--session=s"], "not json").out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/managed-bots reads a JSON object/),
+    });
+  });
+
   it("reads admin actions as JSON on stdin and checks them before reaching the sidecar", () => {
     expect(
       run(["admin", "--session=s", "--chat=-1001"], '{"kind":"pin","messageId":4}').out,
