@@ -200,6 +200,12 @@ export interface BotConfig {
    */
   quietNotices: boolean;
   /**
+   * Stream the attached session's working text into a Telegram draft in the
+   * private chat it is answering (`stream-drafts`, default false), until its
+   * reply replaces it. Private chats only: Telegram has no drafts elsewhere.
+   */
+  streamDrafts?: boolean;
+  /**
    * Claude Code's permission prompts in the attached session are also put to
    * the owner in Telegram (`permission-relay`, default false); the first
    * answer, there or in the app, counts.
@@ -782,6 +788,7 @@ export function parseConfig(
           "pins-from",
           "keep-reaction",
           "quiet-notices",
+          "stream-drafts",
           "permission-relay",
           "permission-relay-timeout",
           "sidecar",
@@ -799,6 +806,10 @@ export function parseConfig(
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
+      }
+      const streamDrafts = bot["stream-drafts"] ?? false;
+      if (typeof streamDrafts !== "boolean") {
+        throw new ConfigError(`${where}: stream-drafts must be true or false`);
       }
       const permissionRelay = bot["permission-relay"] ?? false;
       if (typeof permissionRelay !== "boolean") {
@@ -875,6 +886,7 @@ export function parseConfig(
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...(keepReaction !== undefined && { keepReaction }),
         quietNotices,
+        ...(streamDrafts && { streamDrafts: true }),
         permissionRelay,
         permissionRelayTimeoutMs,
         // A bot's own sidecar section overrides the top-level one.

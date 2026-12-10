@@ -24,6 +24,8 @@
 //   node ctl.mjs forward --session <id> [--bot <name>] [--from-chat <id>] --ids 42,43
 //       [--chat <id>] [--thread <id>] [--copy] [--protect] [--silent]
 //       (--copy: without the "Forwarded from" header; both chats default to the owner's)
+//   node ctl.mjs draft --session <id> [--bot <name>] [--chat <id>] [--thread <id>] --draft-id <n>
+//       (text on stdin; a draft in a private chat, with the bot's stream-drafts on)
 //   node ctl.mjs button-presses --session <id> [--bot <name>] [--chat <id>] --message <id>
 //   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍 | --custom-emoji <id>]
 //       (no --emoji clears the bot's reaction)
@@ -71,7 +73,7 @@
 //   node ctl.mjs access --session <id> [--bot <name>] [--action=list|allow|revoke]
 //       [--target=user|bot] [--who=<id|@username>] [--scope=dm|group|both]
 //       (allow only asks the owner, who confirms in Telegram)
-//   node ctl.mjs bots --session <id> [--bot <manager>]  < {"action":"list|create|rotate|access|profile",...}
+//   node ctl.mjs managed-bots --session <id> [--bot <manager>]  < {"action":"list|create|rotate|access|profile",...}
 //       (bots this bot manages; create sends the owner a creation link, rotate and
 //       changing access wait for the owner's confirmation)
 //   node ctl.mjs tags --session <id> [--bot <name>] [--set]   (watched hashtags; --set replaces
@@ -178,6 +180,7 @@ const options = {
   "from-chat": { type: "string" },
   copy: { type: "boolean" },
   protect: { type: "boolean" },
+  "draft-id": { type: "string" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -341,16 +344,16 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       // The sidecar validates them.
       return { type: "tags", sessionId, overrides } as RequestBody;
     }
-    case "bots": {
+    case "managed-bots": {
       // The whole ask comes as JSON on stdin (commands are a list); the sidecar validates it.
       let ask: unknown;
       try {
         ask = JSON.parse(await readStdin());
       } catch {
-        throw new Error('bots reads a JSON object on stdin, such as {"action":"list"}');
+        throw new Error('managed-bots reads a JSON object on stdin, such as {"action":"list"}');
       }
       if (ask === null || typeof ask !== "object" || Array.isArray(ask)) {
-        throw new Error('bots reads a JSON object on stdin, such as {"action":"list"}');
+        throw new Error('managed-bots reads a JSON object on stdin, such as {"action":"list"}');
       }
       return { ...(ask as object), type: "bots", sessionId } as RequestBody;
     }
@@ -689,6 +692,24 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.copy === true && { copy: true }),
         ...(values.protect === true && { protect: true }),
         ...(values.silent === true && { silent: true }),
+      };
+    }
+    case "draft": {
+      // The draft text comes on stdin, as send's does.
+      const text = await readStdin();
+      const draftId = integer("draft-id", values["draft-id"]);
+      if (draftId === undefined) {
+        throw new Error("--draft-id is required: a positive number naming the draft");
+      }
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      return {
+        type: "draft",
+        sessionId,
+        draftId,
+        text,
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
       };
     }
     case "admin": {

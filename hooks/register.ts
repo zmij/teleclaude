@@ -12,6 +12,16 @@ import {
   withTagOverrides,
   withWidgetHandler,
 } from "./attachments";
+import {
+  appendText,
+  type DraftState,
+  type DraftTarget,
+  draftDue,
+  draftText,
+  newDraft,
+  promptMatches,
+  startStep,
+} from "./drafts";
 import { type DoctorCheckView, formatDoctor, olderBuildHint, shortAge } from "./status-format";
 
 /**
@@ -354,6 +364,22 @@ type LogsReply =
     }
   | { kind: "file"; total: number; path: string };
 
+/** The outcome of a managed-bots request. */
+interface ManagedBotsOutcome {
+  status: "done" | "pending";
+  summary: string;
+  actionId?: number;
+  link?: string;
+  bots?: {
+    id: number;
+    username?: string;
+    name?: string;
+    createdBy?: number;
+    createdAt: number;
+    configured?: string;
+  }[];
+}
+
 interface CtlResult {
   ok: boolean;
   /** `ctl tags`: the watched hashtags (config, this session's changes, in force). */
@@ -387,21 +413,11 @@ interface CtlResult {
       since: number;
     }[];
   };
-  /** A bots request's outcome (bots this bot manages); never a token. */
-  bots?: {
-    status: "done" | "pending";
-    summary: string;
-    actionId?: number;
-    link?: string;
-    bots?: {
-      id: number;
-      username?: string;
-      name?: string;
-      createdBy?: number;
-      createdAt: number;
-      configured?: string;
-    }[];
-  };
+  /**
+   * `ctl bots`: the configured bot names; `ctl managed-bots`: that request's outcome (bots
+   * this bot manages, never a token). The two verbs never share a reply.
+   */
+  bots?: string[] | ManagedBotsOutcome;
   /** A logs query's result: a page of records, a summary, or a written file. */
   logs?: LogsReply;
   error?: string;
@@ -465,7 +481,6 @@ interface CtlResult {
       error?: string;
     };
   };
-  bots?: string[];
   default?: string | null;
   /** bots: the ones on Telegram's test server, and the ones in setup mode (no owner-id). */
   test?: string[];
@@ -754,6 +769,22 @@ let lastChat:
       ephemeral?: { userId: number; id: number };
     }
   | undefined;
+/**
+ * Draft streaming (#57): the private-chat message handed to the session last,
+ * waiting for the turn that answers it, and that turn's draft once it runs.
+ */
+let pendingDraft: { target: DraftTarget; prompt: string } | undefined;
+let activeDraft: DraftState | undefined;
+/** Bots whose sidecar said drafts are off (stream-drafts): not asked again this session. */
+const draftsOff = new Set<string>();
+/** Tools that answer in Telegram: once the session uses one, the turn's draft stops. */
+const ANSWER_TOOL_NAMES = new Set([
+  "mcp__teleclaude__send",
+  "mcp__teleclaude__reply",
+  "mcp__teleclaude__send_media",
+  "mcp__teleclaude__poll",
+  "mcp__teleclaude__forward",
+]);
 const DELEGATE_TOOL_NAME = "mcp__teleclaude__delegate";
 const REPLY_TOOL_NAME = "mcp__teleclaude__reply";
 const HISTORY_TOOL = "history";
@@ -2504,6 +2535,55 @@ export const register: Register = (on, options) => {
       commandRefreshed = true;
       await refreshCommand($, "turn.start");
     }
+    if (e.agentId === undefined) {
+      // The main loop's turn: it streams a draft when it answers a private chat.
+      const pending = pendingDraft;
+      activeDraft =
+        pending !== undefined && promptMatches(e.text, pending.prompt)
+          ? newDraft(e.turnId, pending.target)
+          : undefined;
+      if (activeDraft !== undefined) {
+        pendingDraft = undefined;
+      }
+    }
+    return next(e);
+  });
+
+  // Draft streaming (#57): the main loop's text (never thinking or tool input)
+  // goes to the chat as a draft while the turn works; the reply replaces it.
+  on("turn.step", async function* ($, e, next) {
+    const state = activeDraft;
+    if (state === undefined || e.agentId !== undefined || e.turnId !== state.turnId) {
+      return yield* next(e);
+    }
+    startStep(state);
+    flushDraft($, state);
+    const stream = next(e);
+    for await (const chunk of stream) {
+      if (chunk.kind === "text" && !state.stopped) {
+        appendText(state, chunk.text);
+        flushDraft($, state);
+      }
+      yield chunk;
+    }
+    flushDraft($, state, true);
+    return await stream.result;
+  });
+
+  on("turn.complete", (_$, e, next) => {
+    if (activeDraft !== undefined && e.turnId === activeDraft.turnId) {
+      // Answered or interrupted: Telegram drops an unrefreshed draft by itself.
+      activeDraft.stopped = true;
+      activeDraft = undefined;
+    }
+    return next(e);
+  });
+
+  // An answer in Telegram replaces the draft: later text of the turn is not streamed.
+  on("tool.call", (_$, e, next) => {
+    if (activeDraft !== undefined && e.agentId === undefined && ANSWER_TOOL_NAMES.has(e.tool)) {
+      activeDraft.stopped = true;
+    }
     return next(e);
   });
 
@@ -3211,8 +3291,8 @@ export const register: Register = (on, options) => {
     if (input.short_description !== undefined && input.short_description !== "") {
       ask.shortDescription = input.short_description;
     }
-    const result = await ctl($, ["bots"], manager, JSON.stringify(ask));
-    return result.ok && result.bots
+    const result = await ctl($, ["managed-bots"], manager, JSON.stringify(ask));
+    return result.ok && result.bots !== undefined && !Array.isArray(result.bots)
       ? { result: formatBots(manager, result.bots) }
       : { deny: failure(result) };
   }).catch((_$, e, next) =>
@@ -3993,7 +4073,7 @@ async function describeGroupCommand($: EngineInterface, words: string[]): Promis
     return "Usage: /teleclaude group <chat id or title> [bot]";
   }
   const listing = await ctl($, ["bots"]);
-  const known = listing.bots ?? [];
+  const known = Array.isArray(listing.bots) ? listing.bots : [];
   const last = words.at(-1) ?? "";
   const bot = words.length > 1 && known.includes(last) ? last : (listing.default ?? undefined);
   const query = (bot === last && words.length > 1 ? words.slice(0, -1) : words).join(" ");
@@ -4172,6 +4252,8 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
   switch (event.type) {
     case "attached":
       state.attached = true;
+      // A (re)started sidecar may have stream-drafts on now: ask again.
+      draftsOff.delete(bot);
       updateStatus($);
       return;
     case "detached":
@@ -4376,7 +4458,58 @@ function toMainSession($: EngineInterface, message: IncomingMessage, note?: stri
     ...(message.tag !== undefined && { tag: message.tag }),
   };
   const text = formatMessage(message.bot, event, message.who);
-  void $.prompt.submit({ text: note === undefined ? text : `${text}\n(teleclaude: ${note}.)` });
+  const prompt = note === undefined ? text : `${text}\n(teleclaude: ${note}.)`;
+  // Drafts exist in private chats only; an ephemeral message gets none.
+  pendingDraft =
+    message.chat.type === "private" &&
+    message.ephemeral === undefined &&
+    !draftsOff.has(message.bot)
+      ? {
+          target: {
+            bot: message.bot,
+            chatId: message.chat.id,
+            ...(message.chat.threadId !== undefined && { threadId: message.chat.threadId }),
+          },
+          prompt,
+        }
+      : undefined;
+  void $.prompt.submit({ text: prompt });
+}
+
+/**
+ * Sends the turn's draft when an update is due (fire and forget: the model's
+ * stream does not wait for Telegram). A bot whose sidecar says drafts are off
+ * is not asked again this session.
+ */
+function flushDraft($: EngineInterface, state: DraftState, final = false): void {
+  if (!draftDue(state, Date.now(), final)) {
+    return;
+  }
+  const text = state.text;
+  state.inFlight = true;
+  state.sentText = text;
+  state.sentAt = Date.now();
+  const { bot, chatId, threadId } = state.target;
+  void ctl(
+    $,
+    [
+      "draft",
+      `--chat=${chatId}`,
+      `--draft-id=${state.draftId}`,
+      ...(threadId !== undefined ? [`--thread=${threadId}`] : []),
+    ],
+    bot,
+    draftText(text),
+  ).then((result) => {
+    state.inFlight = false;
+    if (!result.ok) {
+      // Off for the bot, or the chat refused: no more drafts this turn.
+      state.stopped = true;
+      if (result.error === "disabled") {
+        draftsOff.add(bot);
+      }
+    }
+  });
 }
 
 function formatMessage(
@@ -4913,7 +5046,7 @@ function formatAccess(bot: string, access: NonNullable<CtlResult["access"]>): st
   ].join("\n");
 }
 
-function formatBots(manager: string, bots: NonNullable<CtlResult["bots"]>): string {
+function formatBots(manager: string, bots: ManagedBotsOutcome): string {
   if (bots.status === "pending") {
     return bots.actionId !== undefined
       ? `${manager}: waiting for the owner to confirm in Telegram: ${bots.summary}. Nothing ` +
@@ -4991,7 +5124,7 @@ async function describeBots($: EngineInterface): Promise<string> {
   if (!result.ok) {
     return failure(result);
   }
-  const lines = (result.bots ?? []).map((bot) => {
+  const lines = (Array.isArray(result.bots) ? result.bots : []).map((bot) => {
     const marks = [
       bot === result.default ? "default" : "",
       result.test?.includes(bot) ? "test server" : "",
