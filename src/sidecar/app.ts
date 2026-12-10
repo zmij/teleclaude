@@ -121,6 +121,8 @@ import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
+import { WatchService } from "./watch.js";
+import { fetchGet, type HttpGet } from "./watch-github.js";
 import { joinSourceOf, type WelcomePost, WelcomeService } from "./welcome.js";
 import { WidgetService } from "./widgets.js";
 
@@ -367,6 +369,10 @@ export interface SidecarDeps {
   callAs?: (token: Secret, method: string, params: Record<string, unknown>) => Promise<unknown>;
   /** Stops a bot's sidecar so it starts again with a new token (tests fake it). */
   restartBot?: (canonicalName: string) => Promise<void>;
+  /** HTTP for the watches (`watch:`); tests fake it, so nothing reaches GitHub. */
+  watchHttp?: HttpGet;
+  /** The first watch poll this long after start (tests shorten it; default 10 s). */
+  watchStartDelayMs?: number;
 }
 
 export interface Sidecar {
@@ -2653,6 +2659,31 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     now,
   });
+  // Watches (watch:): sources outside Telegram, polled and routed like tags.
+  const watch = new WatchService({
+    config: () => bot.watch,
+    store: store.watch,
+    http: deps.watchHttp ?? fetchGet(),
+    events: events.child("watch"),
+    staleAfterMs: () => bot.staleAfterMs,
+    toSession: (event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    post: async (chatId, threadId, text) => {
+      const messageIds = await telegram.send(chatId, text.text, {
+        threadId,
+        entities: text.entities,
+        silent: true,
+      });
+      recordSent({ chatId, threadId, messageIds, text: text.text, by: "sidecar" });
+    },
+    now,
+    ...(deps.watchStartDelayMs !== undefined && { startDelayMs: deps.watchStartDelayMs }),
+  });
   const welcome = new WelcomeService({
     config: () => bot.welcome,
     ownerId: bot.ownerId,
@@ -2883,6 +2914,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       ...(permissions.pending > 0 && { pendingPermissions: permissions.pending }),
       ...(bot.permissionRelay && { permissionRelay: true }),
       ...(deps.scope !== undefined && { scope: deps.scope }),
+      ...(bot.watch?.github !== undefined && { watches: watch.describe() }),
     };
   };
 
@@ -3316,6 +3348,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       widgets.setDriver(label === undefined ? undefined : `session ${label}`);
       // A session that detached or ended no longer waits on its relayed prompts.
       permissions.sessionChanged(sessionId);
+      if (sessionId !== undefined) {
+        // Watch events queued while none was attached, once the attach is answered.
+        setTimeout(() => {
+          watch.flushQueue().catch((error: unknown) => {
+            events.warn("watch.flush_failed", "handing queued watch events over failed", {
+              error: (error as Error).message,
+            });
+          });
+        }, 0).unref();
+      }
     },
     onCommandsChange: (project) => {
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
@@ -3347,6 +3389,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   await menus;
   polls.restore();
   startPolling();
+  watch.start();
   statusBoard?.start(`Sidecar started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
   // Groups heard from before but never recorded: asked about one at a time, in the background.
   membership.backfill(store.groupsWithoutMembership()).catch((error: unknown) => {
@@ -3381,6 +3424,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       widgets.stop();
       welcome.stop();
       guard.stop();
+      watch.stop();
       await statusBoard?.close();
       await menus;
       await telegram.stopPolling();
