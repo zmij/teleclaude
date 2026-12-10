@@ -211,6 +211,25 @@ describe("buttons on sends", () => {
     ).toMatchObject({ buttons: [[{ text: "OK" }]] });
   });
 
+  it("reads whose presses count, for the message and per button", () => {
+    expect(
+      send({ buttons: [[{ text: "Go" }, { text: "Vote", who: "access" }]], who: "owner" }),
+    ).toMatchObject({
+      buttons: [[{ text: "Go" }, { text: "Vote", who: "access" }]],
+      who: "owner",
+    });
+    expect(
+      parseRequest({
+        id: 5,
+        type: "edit",
+        sessionId: "s",
+        messageId: 9,
+        buttons: [[{ text: "Go" }]],
+        who: "owner",
+      }),
+    ).toMatchObject({ buttons: [[{ text: "Go" }]], who: "owner" });
+  });
+
   it.each([
     [{ buttons: [] }, /list of rows/],
     [{ buttons: [[]] }, /non-empty list/],
@@ -229,6 +248,10 @@ describe("buttons on sends", () => {
     ],
     [{ once: true }, /once needs buttons/],
     [{ buttons: [[{ text: "a" }]], once: "yes" }, /once must be true or false/],
+    [{ who: "owner" }, /who needs buttons/],
+    [{ buttons: [[{ text: "a" }]], who: "admins" }, /who must be owner or access/],
+    [{ buttons: [[{ text: "a", who: "me" }]] }, /who must be owner or access/],
+    [{ buttons: [[{ text: "a", url: "https://x.dev", who: "owner" }]] }, /for callback buttons/],
   ])("refuses %j", (extra, error) => {
     expect(() => send(extra)).toThrow(error);
   });
@@ -877,7 +900,7 @@ describe("formatting and own-message requests", () => {
         text: "x",
         buttons: [[{ text: "A", url: "https://x.org", reply: "no" }]],
       }),
-    ).toThrow(/reply are for callback buttons/);
+    ).toThrow(/reply and who are for callback buttons/);
   });
 });
 

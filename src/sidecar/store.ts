@@ -2,7 +2,12 @@ import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type ButtonPress, type ButtonRows, isCallbackButton } from "../shared/buttons.js";
+import {
+  type ButtonPress,
+  type ButtonRows,
+  type ButtonWho,
+  isCallbackButton,
+} from "../shared/buttons.js";
 import type {
   ContactsKind,
   ContactsResult,
@@ -70,7 +75,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 29;
+const SCHEMA_VERSION = 30;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -171,6 +176,8 @@ export interface StoredButton {
   /** Sent privately to whoever presses it. */
   privateReply?: string;
   once: boolean;
+  /** Only the bot's owner's presses count (`who: owner`). */
+  ownerOnly: boolean;
   removed: boolean;
 }
 
@@ -815,6 +822,15 @@ export class MessageStore {
       db.exec("ALTER TABLE member_events ADD COLUMN source TEXT");
     }
     db.exec(GUARD_SCHEMA); // 28 → 29: join requests the guard answered
+    const whoColumns = db.prepare("PRAGMA table_info(buttons)").all() as { name: string }[];
+    if (!whoColumns.some((column) => column.name === "who")) {
+      // 29 → 30: whose presses of a button count (NULL: anyone with access;
+      // 'owner': only the owner), and presses refused for that reason.
+      db.exec(`
+        ALTER TABLE buttons ADD COLUMN who TEXT;
+        ALTER TABLE button_presses ADD COLUMN refused TEXT;
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -1201,11 +1217,12 @@ export class MessageStore {
     rows: ButtonRows,
     once: boolean,
     at = Date.now(),
+    who: ButtonWho = "access",
   ): { keyboard: InlineKeyboard; ids: number[] } {
     const insert = this.#db.prepare(
       `INSERT INTO buttons (chat_id, position, kind, text, label, toast, private_reply, once,
-                            created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                            who, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const ids: number[] = [];
     const keyboard = rows.map((row, r) =>
@@ -1214,6 +1231,7 @@ export class MessageStore {
         const label = isCallbackButton(button) ? (button.label ?? button.text) : null;
         const toast = isCallbackButton(button) ? (button.toast ?? null) : null;
         const reply = isCallbackButton(button) ? (button.reply ?? null) : null;
+        const buttonWho = isCallbackButton(button) ? (button.who ?? who) : "access";
         const result = insert.run(
           chatId,
           r * 100 + c,
@@ -1223,6 +1241,7 @@ export class MessageStore {
           toast,
           reply,
           once ? 1 : 0,
+          buttonWho === "owner" ? "owner" : null,
           at,
         );
         const id = Number(result.lastInsertRowid);
@@ -1275,7 +1294,7 @@ export class MessageStore {
     const row = this.#db
       .prepare(
         `SELECT id, chat_id, message_id, ephemeral, text, label, toast, private_reply, once,
-                removed_at
+                who, removed_at
          FROM buttons WHERE id = ? AND kind = 'callback'`,
       )
       .get(Number(match[1])) as
@@ -1289,6 +1308,7 @@ export class MessageStore {
           toast: string | null;
           private_reply: string | null;
           once: number;
+          who: string | null;
           removed_at: number | null;
         }
       | undefined;
@@ -1310,6 +1330,7 @@ export class MessageStore {
       ...(row.toast !== null && { toast: row.toast }),
       ...(row.private_reply !== null && { privateReply: row.private_reply }),
       once: row.once === 1,
+      ownerOnly: row.who === "owner",
       removed: row.removed_at !== null,
     };
   }
@@ -1421,11 +1442,12 @@ export class MessageStore {
     user: { id: number; name?: string | undefined; username?: string | undefined },
     allowed: boolean,
     at = Date.now(),
+    refused?: "owner-only",
   ): void {
     this.#db
       .prepare(
-        `INSERT INTO button_presses (button_id, chat_id, message_id, user_id, user_name, username, allowed, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO button_presses (button_id, chat_id, message_id, user_id, user_name, username, allowed, refused, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         button.id,
@@ -1435,6 +1457,7 @@ export class MessageStore {
         user.name ?? null,
         user.username ?? null,
         allowed ? 1 : 0,
+        refused ?? null,
         at,
       );
   }
@@ -1473,7 +1496,7 @@ export class MessageStore {
   buttonPresses(chatId: number, messageId: number): ButtonPress[] {
     const rows = this.#db
       .prepare(
-        `SELECT b.text, b.label, p.user_id, p.user_name, p.username, p.allowed, p.at
+        `SELECT b.text, b.label, p.user_id, p.user_name, p.username, p.allowed, p.refused, p.at
          FROM button_presses p JOIN buttons b ON b.id = p.button_id
          WHERE p.chat_id = ? AND p.message_id = ? ORDER BY p.id`,
       )
@@ -1484,6 +1507,7 @@ export class MessageStore {
       user_name: string | null;
       username: string | null;
       allowed: number;
+      refused: string | null;
       at: number;
     }[];
     return rows.map((row) => ({
@@ -1495,6 +1519,7 @@ export class MessageStore {
         ...(row.username !== null && { username: row.username }),
       },
       allowed: row.allowed === 1,
+      ...(row.refused === "owner-only" && { refused: "owner-only" as const }),
       at: row.at,
     }));
   }

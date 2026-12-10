@@ -431,6 +431,16 @@ describe("ctl command line", () => {
       ok: false,
       message: "--once needs --buttons",
     });
+    expect(run(["send", "--session=s", "--who=owner"], "x").out).toMatchObject({
+      ok: false,
+      message: "--who needs --buttons",
+    });
+    expect(
+      run(["send", "--session=s", '--buttons=[[{"text":"Go"}]]', "--who=admins"], "x").out,
+    ).toMatchObject({ ok: false, message: "--who must be owner or access" });
+    expect(
+      run(["send", "--session=s", '--buttons=[[{"text":"Go"}]]', "--who=owner"], "x").out,
+    ).toMatchObject({ ok: false, error: "not-running" });
     expect(run(["button-presses", "--session=s"]).out).toMatchObject({
       ok: false,
       message: expect.stringMatching(/--message is required/),
