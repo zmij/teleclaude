@@ -224,6 +224,11 @@ export type Route =
    * delivered but arrived too late (a backlog), so it is stored only.
    */
   | { action: "stale" }
+  /**
+   * Set by the sidecar, never by route(): a group message not addressed to the
+   * bot, delivered to the session only because it carries a watched hashtag.
+   */
+  | { action: "tagged" }
   | { action: "refuse" }
   | { action: "ignore"; reason: IgnoreReason };
 

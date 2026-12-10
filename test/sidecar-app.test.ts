@@ -3626,14 +3626,53 @@ describe("sidecar with Telegram, store and sessions", () => {
         messageId: message.message_id,
         tag: { name: "bug", to: "session", others: ["ui"], addressed: false },
       });
-      // Nobody asked the bot: no reaction, and the message stays ignored in the store.
+      // Nobody asked the bot: no reaction; the store records it as delivered for the tag.
       expect(telegram.reactions).toEqual([]);
       expect(storedActions().at(-1)).toEqual({
         sender_id: STRANGER,
-        action: "ignore",
-        reason: "not-addressed",
+        action: "tagged",
+        reason: null,
       });
       expect(keptRows()).toEqual([{ message_id: message.message_id, keep_reason: "tag:bug" }]);
+    });
+
+    it("delivers a reply to a message that reached the session for its tag", async () => {
+      await restartWithTags();
+      const events = await attachedSession("a");
+      const tagged = withTags({
+        ...inGroup(STRANGER, "checkout fails #bug", false),
+        message_id: 70,
+      });
+      await telegram.receive(tagged);
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({ type: "message", text: "checkout fails #bug" }),
+      );
+      // The owner follows up without mentioning the bot: the same conversation.
+      await telegram.receive({
+        ...inGroup(OWNER, "on it, look at the payment logs", false),
+        message_id: 71,
+        reply_to_message: tagged,
+      });
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          type: "message",
+          text: "on it, look at the payment logs",
+          from: { id: OWNER },
+        }),
+      );
+      // A reply to an untagged message that never reached the session stays unaddressed.
+      const chatter: TgMessage = { ...inGroup(FRIEND, "lunch?", false), message_id: 72 };
+      await telegram.receive(chatter);
+      await telegram.receive({
+        ...inGroup(OWNER, "sure", false),
+        message_id: 73,
+        reply_to_message: chatter,
+      });
+      await telegram.receive({ ...inGroup(OWNER, "@test_bot marker"), message_id: 74 });
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({ type: "message", text: "@test_bot marker" }),
+      );
+      expect(events.some((e) => e.type === "message" && e.text === "sure")).toBe(false);
     });
 
     it("leaves untagged, other-chat and keep-only messages alone, but keeps them", async () => {
