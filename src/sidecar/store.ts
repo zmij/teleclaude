@@ -2160,6 +2160,22 @@ export class MessageStore {
     return status === "member" || status === "administrator" || status === "creator";
   }
 
+  /**
+   * Groups the bot has stored messages from but no membership record of
+   * (added while the sidecar was not running), most recently active first.
+   */
+  groupsWithoutMembership(): number[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT chat_id FROM messages
+         WHERE chat_id < 0 AND chat_type IN ('group', 'supergroup')
+           AND chat_id NOT IN (SELECT chat_id FROM bot_membership)
+         GROUP BY chat_id ORDER BY max(received_at) DESC`,
+      )
+      .all() as { chat_id: number }[];
+    return rows.map((row) => Number(row.chat_id));
+  }
+
   /** Grants a user access in a scope, keeping any other scope they have. */
   grant(user: Grantee, scope: AccessScope, at = Date.now()): void {
     const column = SCOPE_COLUMN[scope];
