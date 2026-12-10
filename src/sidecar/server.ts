@@ -1837,5 +1837,9 @@ function meterSpanAttributes(meter: Meter | undefined): Record<string, string | 
 function buttonsOf(request: ButtonsOption): ButtonsOption | undefined {
   return request.buttons === undefined
     ? undefined
-    : { buttons: request.buttons, ...(request.once === true && { once: true }) };
+    : {
+        buttons: request.buttons,
+        ...(request.once === true && { once: true }),
+        ...(request.who !== undefined && { who: request.who }),
+      };
 }

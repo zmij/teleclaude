@@ -13,12 +13,13 @@
 //       exit 0 pass, 1 warn, 2 fail)
 //   node ctl.mjs send --session <id> [--project <dir>] [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--notify-reactions] [--to-user <id> [--reply-to-ephemeral <id>]]
-//       [--buttons <JSON rows> [--once]] [--format plain|markdown|html]
+//       [--buttons <JSON rows> [--once] [--who owner|access]] [--format plain|markdown|html]
 //       [--link-preview false|true|<JSON {url,above,large}>] [--pin] [--silent]
 //       [--via <helper, e.g. "triage for #question">]  < text
 //   node ctl.mjs edit --session <id> [--bot <name>] [--chat <id>]
 //       < {"messageId":42 | "ephemeralId":7, "text"|"caption":"…", "format":"markdown",
-//          "buttons":[[…]] | "removeButtons":true, "linkPreview":false}   (the bot's own messages only)
+//          "buttons":[[…]], "who":"owner" | "removeButtons":true, "linkPreview":false}
+//       (the bot's own messages only)
 //   node ctl.mjs delete-own --session <id> [--bot <name>] [--chat <id>] (--ids 42,43 | --ephemeral <id>)
 //       (--to-user: ephemeral in a group, only that user sees it; --buttons: [[{"text":"Yes","label":"yes"}]])
 //   node ctl.mjs forward --session <id> [--bot <name>] [--from-chat <id>] --ids 42,43
@@ -88,7 +89,12 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import { parseAdminAction } from "../shared/admin.js";
-import { type ButtonRows, parseButtons } from "../shared/buttons.js";
+import {
+  type ButtonRows,
+  type ButtonWho,
+  parseButtons,
+  parseButtonWho,
+} from "../shared/buttons.js";
 import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, isChatAction } from "../shared/chat-actions.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import {
@@ -187,6 +193,7 @@ const options = {
   ephemeral: { type: "string" },
   via: { type: "string" },
   target: { type: "string" },
+  // access: whose access; send: whose button presses count.
   who: { type: "string" },
   scope: { type: "string" },
   "from-chat": { type: "string" },
@@ -277,21 +284,29 @@ function formatOptions(): { format?: TextFormat; linkPreview?: LinkPreview; pin?
   };
 }
 
-/** `--buttons` (JSON rows) and `--once`, checked here and again by the sidecar. */
-function buttonOptions(): { buttons?: ButtonRows; once?: true } {
+/** `--buttons` (JSON rows), `--once` and `--who`, checked here and again by the sidecar. */
+function buttonOptions(): { buttons?: ButtonRows; once?: true; who?: ButtonWho } {
   if (values.buttons === undefined) {
     if (values.once === true) {
       throw new Error("--once needs --buttons");
     }
+    if (values.who !== undefined) {
+      throw new Error("--who needs --buttons");
+    }
     return {};
   }
+  const who = values.who === undefined ? undefined : parseButtonWho(values.who, "--who");
   let buttons: unknown;
   try {
     buttons = JSON.parse(values.buttons);
   } catch {
     throw new Error('--buttons must be JSON: rows of buttons, such as [[{"text":"Yes"}]]');
   }
-  return { buttons: parseButtons(buttons), ...(values.once === true && { once: true }) };
+  return {
+    buttons: parseButtons(buttons),
+    ...(values.once === true && { once: true }),
+    ...(who !== undefined && { who }),
+  };
 }
 
 /** `--to-user` and `--reply-to-ephemeral`: an ephemeral send to one user in a group. */
