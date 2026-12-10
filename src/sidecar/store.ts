@@ -33,7 +33,12 @@ import {
   serviceText,
   type TgMessage,
 } from "./routing.js";
-import { SESSION_SETTINGS_SCHEMA, SESSIONS_SCHEMA, SessionStore } from "./session-store.js";
+import {
+  SESSION_SETTINGS_SCHEMA,
+  SESSIONS_SCHEMA,
+  SessionStore,
+  upgradeSessionSettings,
+} from "./session-store.js";
 
 /** The id of the message a message really replies to, for the store: none for an ephemeral target or a forum topic's first message. */
 function replyId(message: TgMessage): number | null {
@@ -64,7 +69,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 26;
+const SCHEMA_VERSION = 27;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -321,6 +326,23 @@ const ACCESS_REQUESTS_SCHEMA = `
     owner_message_id INTEGER,
     decided_at       INTEGER                -- ms since epoch, when denied
   );
+`;
+
+/**
+ * Messages a tag's action moved into a forum topic (schema 26): the original
+ * (deleted) message and the bot's forward of it that took its place.
+ */
+const MOVED_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS moved_messages (
+    chat_id     INTEGER NOT NULL,
+    old_id      INTEGER NOT NULL,
+    new_id      INTEGER NOT NULL,
+    thread_id   INTEGER NOT NULL,          -- the topic it was moved to
+    tag         TEXT NOT NULL,
+    moved_at    INTEGER NOT NULL,          -- ms since epoch
+    PRIMARY KEY (chat_id, old_id)
+  );
+  CREATE INDEX IF NOT EXISTS moved_messages_new ON moved_messages (chat_id, new_id);
 `;
 
 /** Unread: a forwarded (collected) message that no history request has returned yet. */
@@ -775,7 +797,12 @@ export class MessageStore {
     db.exec(ACCESS_REQUESTS_SCHEMA); // 22 → 23: access requests from people without access
     db.exec(WELCOME_SCHEMA); // 23 → 24: welcomes and welcome messages to delete
     db.exec(USAGE_SCHEMA); // 24 → 25: daily token roll-ups (metering)
-    db.exec(BOOST_SCHEMA); // 25 → 26: group boosts
+    db.exec(MOVED_SCHEMA); // 25 → 26: messages a tag's action moved into a topic
+    if (version > 0 && version < 26) {
+      // 25 → 26: sessions' stored settings take the shared route names (agent, delegate, triage).
+      upgradeSessionSettings(db);
+    }
+    db.exec(BOOST_SCHEMA); // 26 → 27: group boosts
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -940,6 +967,31 @@ export class MessageStore {
     this.#db
       .prepare("DELETE FROM topics WHERE chat_id = ? AND thread_id = ?")
       .run(chatId, threadId);
+  }
+
+  /** Notes that a tag's action moved a message: the original and its forward in the topic. */
+  recordMove(
+    chatId: number,
+    oldId: number,
+    newId: number,
+    threadId: number,
+    tag: string,
+    at = Date.now(),
+  ): void {
+    this.#db
+      .prepare(
+        `INSERT OR REPLACE INTO moved_messages (chat_id, old_id, new_id, thread_id, tag, moved_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(chatId, oldId, newId, threadId, tag, at);
+  }
+
+  /** Where a moved message went: the forward's id and topic, if it was moved. */
+  movedTo(chatId: number, oldId: number): { newId: number; threadId: number } | undefined {
+    const row = this.#db
+      .prepare("SELECT new_id, thread_id FROM moved_messages WHERE chat_id = ? AND old_id = ?")
+      .get(chatId, oldId) as { new_id: number; thread_id: number } | undefined;
+    return row === undefined ? undefined : { newId: row.new_id, threadId: row.thread_id };
   }
 
   /** A topic's name, when the bot has seen it named. */

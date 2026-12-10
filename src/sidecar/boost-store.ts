@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BoostSource } from "../shared/boosts.js";
 
 /**
- * Schema 26: group boosts, from Telegram's `chat_boost` / `removed_chat_boost`
+ * Schema 27: group boosts, from Telegram's `chat_boost` / `removed_chat_boost`
  * updates. A boost ends when it is removed (a Premium user moved the slot to
  * another chat) or when it expires; Telegram may send nothing on expiry, so a
  * boost counts as active only until `expires_at`.

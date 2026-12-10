@@ -86,13 +86,16 @@ const WHO_SENT_IT =
  */
 interface TagDelivery {
   name: string;
-  to?: "session" | "triage" | "agent";
+  /** In the shared route vocabulary: agent (the main session), delegate (a helper agent), triage. */
+  route?: "agent" | "delegate" | "triage";
   instructions?: string;
   model?: string;
   others?: string[];
   addressed: boolean;
   /** Set on a forwarded message: whose words it is. */
   forwardedFrom?: string;
+  /** A stranger's message: its helper answers or drops it, never the main session. */
+  noSession?: boolean;
 }
 
 type SessionEvent =
@@ -504,10 +507,12 @@ interface CtlResult {
   test?: string[];
   setup?: string[];
   info?: InfoResult;
-  // delegate-settings
+  // delegate-settings: the mode, and each helper's model and instructions
   model?: string;
   mode?: string;
   instructions?: string;
+  triage?: { model?: string; instructions?: string };
+  delegate?: { model?: string; instructions?: string };
   // commands: the names of the project commands sent
   commands?: string[];
   download?: { path: string; size: number; mime?: string; kind: string };
@@ -611,6 +616,7 @@ interface GroupInfo extends GroupRef {
   memberPermissions: string[];
   /** Whether the bot's welcome settings are on here, and why not. */
   welcome?: string;
+  tagMoves?: string;
   boosts?: string;
 }
 
@@ -690,7 +696,7 @@ const HELP = [
   "  /teleclaude status [bot]        the bot, its polling, the attached session, transcription",
   "  /teleclaude resume [bot]        resume polling after another program took the bot",
   "  /teleclaude restart [bot]       restart the bot's sidecar (after updating teleclaude, or when it misbehaves) and attach again",
-  "  /teleclaude delegate [bot] [off|triage|agent|agent+triage]   let helpers answer routine messages",
+  "  /teleclaude delegate [bot] [off|triage|delegate|delegate+triage]   let helpers answer routine messages",
   "  /teleclaude undelegate [bot]    take the messages back",
   "  /teleclaude info [bot]          the bot's settings, retention and the groups it knows",
   "  /teleclaude logs [bot]          the sidecar log of the last hour, and its latest warnings",
@@ -878,13 +884,20 @@ const WIDGET_HANDLER_TOOL_NAME = "mcp__teleclaude__widget_handler";
 /** The widget helper agent's type (it gets only the widget tools). */
 const WIDGET_AGENT_PREFIX = "widgets-";
 
-type WidgetHandlerMode = "session" | "triage" | "agent";
+/** Who answers widget requests, in the shared route vocabulary. */
+type WidgetRoute = "agent" | "triage" | "delegate";
+
+/** A helper's definition in the config; each part optional (there are defaults). */
+interface HelperDefinition {
+  model?: string;
+  instructions?: string;
+}
 
 /** One handler's settings in the bot's config (`widgets: default / types`). */
 interface WidgetHandlerConfig {
-  handler: WidgetHandlerMode;
-  model?: string;
-  instructions?: string;
+  route: WidgetRoute;
+  triage?: HelperDefinition;
+  delegate?: HelperDefinition;
 }
 
 /** A widget the attaching session owns or takes over (the sidecar's attach report). */
@@ -930,7 +943,7 @@ interface WidgetInfo {
 
 /** Who answers one widget type's requests (or a bot's default) in this session. */
 interface WidgetHandler {
-  mode: WidgetHandlerMode;
+  route: WidgetRoute;
   /** Where it came from: chosen in this session, or the bot's config. */
   source: "session" | "config";
   model: string;
@@ -1294,11 +1307,12 @@ export const register: Register = (on, options) => {
         description:
           "Let cheaper helpers handle a teleclaude bot's routine Telegram messages while you work, " +
           "or take them back. Modes: off (all messages come to you), triage (a small model answers " +
-          "routine messages, the rest come to you), agent (a background agent answers what its " +
-          "instructions allow and escalates the rest to you), agent+triage (routine messages go to " +
-          "the agent, the rest straight to you). Defaults come from the bot's configuration and the " +
-          "project's .claude/teleclaude.md (optional); instructions add to those (what the helpers " +
-          "may handle themselves), or replace them with replace_instructions.",
+          "routine messages, the rest come to you), delegate (a background helper agent answers what " +
+          "its instructions allow and escalates the rest to you), delegate+triage (routine messages " +
+          "go to the delegate, the rest straight to you). Defaults come from the bot's configuration " +
+          "(delegation: mode, and a triage: and delegate: definition each) and the project's " +
+          ".claude/teleclaude.md (optional); instructions add to those (what the helpers may handle " +
+          "themselves), or replace them with replace_instructions; model replaces both helpers' models.",
         inputSchema: {
           type: "object",
           properties: {
@@ -2063,8 +2077,8 @@ export const register: Register = (on, options) => {
         name: WIDGET_HANDLER_TOOL,
         description:
           "Choose who answers the requests of one widget type (or, without type, every type " +
-          "without its own handler) in this session: session (they come to you), triage (a " +
-          "small model answers from instructions, unclear ones come to you) or agent (a helper " +
+          "without its own handler) in this session (route): agent (they come to you), triage (a " +
+          "small model answers from instructions, unclear ones come to you) or delegate (a helper " +
           "agent with only the widget tools answers and updates widgets; unclear ones come to " +
           "you). Requests reach you only between turns, while Telegram waits about 12 s, so a " +
           "handler is the way to answer while you work. config drops this session's choice. " +
@@ -2073,7 +2087,7 @@ export const register: Register = (on, options) => {
         inputSchema: {
           type: "object",
           properties: {
-            mode: { type: "string", enum: ["session", "triage", "agent", "config"] },
+            route: { type: "string", enum: ["agent", "triage", "delegate", "config"] },
             type: {
               type: "string",
               description: "The widget type (as widget_create gave it); omit for the default.",
@@ -2085,7 +2099,7 @@ export const register: Register = (on, options) => {
             },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
-          required: ["mode"],
+          required: ["route"],
         },
         isDeferred: true,
       });
@@ -2094,9 +2108,9 @@ export const register: Register = (on, options) => {
         description:
           "The hashtags a teleclaude bot watches: messages with them reach you (or a helper) even " +
           "in groups where they do not address the bot. list shows them; add watches a tag (or " +
-          "changes it); remove stops watching one; redirect sends a watched tag elsewhere: " +
-          "session (to you), triage (a small model answers from instructions, the rest come to " +
-          "you) or agent (a helper agent answers what its instructions allow); reset drops this " +
+          "changes it); remove stops watching one; redirect sends a watched tag elsewhere (route): " +
+          "agent (to you), triage (a small model answers from instructions, the rest come to " +
+          "you) or delegate (a helper agent answers what its instructions allow); reset drops this " +
           "session's changes. Changes override the bot's config (tags:) while this session is " +
           "connected and are remembered across plugin reloads and session restarts. Tagged messages keep their " +
           "sender's trust: only the access tag decides what is an instruction.",
@@ -2105,16 +2119,23 @@ export const register: Register = (on, options) => {
           properties: {
             action: { type: "string", enum: ["list", "add", "remove", "redirect", "reset"] },
             tag: { type: "string", description: "The hashtag, with or without #." },
-            to: { type: "string", enum: ["session", "triage", "agent"] },
+            route: {
+              type: "string",
+              enum: ["agent", "delegate", "triage"],
+              description: "agent: to you; delegate: a helper agent; triage: a small model.",
+            },
             instructions: {
               type: "string",
               description:
-                "For triage and agent: what the helper may answer itself for this tag. Without " +
+                "For triage and delegate: what the helper may answer itself for this tag. Without " +
                 "it the helper has nothing to go on and passes nearly everything to you; give " +
                 "it, e.g. 'answer questions about install and config from the README; anything " +
                 "about a bug or a release comes to the session'.",
             },
-            model: { type: "string", description: "For triage and agent: the model, e.g. haiku." },
+            model: {
+              type: "string",
+              description: "For triage and delegate: the model, e.g. haiku.",
+            },
             from: {
               type: "string",
               enum: ["all", "allowed"],
@@ -3050,7 +3071,12 @@ export const register: Register = (on, options) => {
       ? (input.mode as Mode)
       : undefined;
     if (mode === undefined) {
-      return { deny: `mode must be one of ${MODES.join(", ")}` };
+      const renamed = input.mode === "agent" || input.mode === "agent+triage";
+      return {
+        deny: renamed
+          ? `mode ${input.mode} is now ${input.mode === "agent" ? "delegate" : "delegate+triage"}`
+          : `mode must be one of ${MODES.join(", ")}`,
+      };
     }
     const bot =
       typeof input.bot === "string" && input.bot !== ""
@@ -3730,7 +3756,7 @@ export const register: Register = (on, options) => {
       return { deny: "no default bot for this project; name one" };
     }
     // Who answered, for the sidecar's logs: a widget helper agent, or the session.
-    const by = e.agentId !== undefined && widgetAgentBots.has(e.agentId) ? "agent" : "session";
+    const by = e.agentId !== undefined && widgetAgentBots.has(e.agentId) ? "delegate" : "agent";
     const result = await widgetCall(
       $,
       bot,
@@ -3780,9 +3806,12 @@ export const register: Register = (on, options) => {
 
   on("tool.run", { tool: WIDGET_HANDLER_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as Record<string, unknown>;
-    const mode = input.mode === "off" ? "session" : input.mode;
-    if (mode !== "session" && mode !== "triage" && mode !== "agent" && mode !== "config") {
-      return { deny: "mode must be session, triage, agent or config" };
+    if (input.mode !== undefined) {
+      return { deny: "mode is now route: agent (you), triage, delegate or config" };
+    }
+    const route = input.route;
+    if (route !== "agent" && route !== "triage" && route !== "delegate" && route !== "config") {
+      return { deny: "route must be agent, triage, delegate or config" };
     }
     if (e.agentId !== undefined) {
       return { deny: "only the main session chooses who answers widget requests" };
@@ -3802,7 +3831,7 @@ export const register: Register = (on, options) => {
       return { deny: "no default bot for this project; name one" };
     }
     const text = await setWidgetHandler($, bot, type as string, {
-      mode,
+      route,
       ...(typeof input.model === "string" && input.model !== "" && { model: input.model }),
       ...(typeof input.instructions === "string" &&
         input.instructions.trim() !== "" && { instructions: input.instructions.trim() }),
@@ -4293,6 +4322,7 @@ function formatInfo(info: InfoResult): string {
     `• Members must join before writing: ${g.joinToSend ? "yes" : "no"}`,
     `• Members may by default: ${words(g.memberPermissions)}`,
     ...(g.welcome !== undefined ? [`• Welcome messages: ${g.welcome}`] : []),
+    ...(g.tagMoves !== undefined ? [`• Tag moves: ${g.tagMoves}`] : []),
     ...(g.boosts !== undefined ? [`• Boosts: ${g.boosts}`] : []),
   ].join("\n");
 }
@@ -5626,7 +5656,7 @@ async function reattach($: EngineInterface, bot: string): Promise<void> {
   if (delegation !== undefined) {
     const recorded = await ctl(
       $,
-      ["delegation", `--mode=${delegation.mode}`, `--model=${delegation.model}`],
+      ["delegation", `--mode=${delegation.mode}`, `--model=${reportedModel(delegation)}`],
       bot,
     );
     if (!recorded.ok) {
@@ -5772,12 +5802,12 @@ async function restartBot($: EngineInterface, bot: string): Promise<string> {
     if (delegation !== undefined) {
       const recorded = await ctl(
         $,
-        ["delegation", `--mode=${delegation.mode}`, `--model=${delegation.model}`],
+        ["delegation", `--mode=${delegation.mode}`, `--model=${reportedModel(delegation)}`],
         bot,
       );
       lines.push(
         recorded.ok
-          ? `Delegation: ${delegation.mode} on ${delegation.model}.`
+          ? `Delegation: ${delegation.mode} on ${delegationModels(delegation)}.`
           : `Recording the delegation failed (${recorded.message ?? recorded.error}); run /teleclaude delegate ${bot}.`,
       );
     }
@@ -6241,7 +6271,7 @@ function describeStatus(
 /** A watched hashtag as the sidecar reports it (retention in ms). */
 interface TagWatchInfo {
   tag: string;
-  to?: "session" | "triage" | "agent";
+  route?: "agent" | "delegate" | "triage";
   instructions?: string;
   model?: string;
   from: "allowed" | "all";
@@ -6295,23 +6325,38 @@ function tagInstructions(tag: TagDelivery): string {
 }
 
 /**
- * A message whose tag sends it to a triage model or an agent. The sender's
- * access still decides what counts as an instruction; a forwarded message is
- * data either way.
+ * Hands a tagged message its helper could not answer to the main session,
+ * unless it is a stranger's: those never reach the session, so it is dropped
+ * (it stays in the bot's history), with a notice in Claude Code.
+ */
+function passOnTagged($: EngineInterface, message: IncomingMessage, note?: string): void {
+  if (message.tag?.noSession === true) {
+    $.ui.toast(
+      `teleclaude: ${message.bot}: a stranger's #${message.tag.name} message was not answered${note !== undefined ? ` (${note})` : ""}; it stays in the history`,
+    );
+    return;
+  }
+  toMainSession($, message, note);
+}
+
+/**
+ * A message whose tag routes it to a triage model or a delegate (a helper
+ * agent). The sender's access still decides what counts as an instruction; a
+ * forwarded message is data either way.
  */
 async function routeTagged($: EngineInterface, message: IncomingMessage): Promise<void> {
   const tag = message.tag;
-  if (tag === undefined || (tag.to !== "triage" && tag.to !== "agent")) {
-    toMainSession($, message);
+  if (tag === undefined || (tag.route !== "triage" && tag.route !== "delegate")) {
+    passOnTagged($, message);
     return;
   }
   const model = tag.model ?? DEFAULT_TAG_MODEL;
-  if (tag.to === "agent") {
+  if (tag.route === "delegate") {
     await toTagAgent($, message, tag, model);
     return;
   }
   if (message.media !== undefined || message.replyTo !== undefined || tag.forwardedFrom) {
-    toMainSession(
+    passOnTagged(
       $,
       message,
       `tagged #${tag.name} for triage, but it has media, a reply or a forward, which triage cannot judge`,
@@ -6325,12 +6370,13 @@ async function routeTagged($: EngineInterface, message: IncomingMessage): Promis
       mode: "triage",
       model,
       instructions: tagInstructions(tag),
+      triage: { model, instructions: tagInstructions(tag) },
       agentName: "",
     },
     message,
   );
   if (decision === undefined || decision.route !== "routine") {
-    toMainSession(
+    passOnTagged(
       $,
       message,
       decision === undefined
@@ -6340,7 +6386,7 @@ async function routeTagged($: EngineInterface, message: IncomingMessage): Promis
     return;
   }
   if (!decision.reply) {
-    toMainSession($, message, `triage for #${tag.name} found it routine but drafted no answer`);
+    passOnTagged($, message, `triage for #${tag.name} found it routine but drafted no answer`);
     return;
   }
   const args = ["send", `--chat=${message.chat.id}`, `--via=triage for #${tag.name}`];
@@ -6349,7 +6395,7 @@ async function routeTagged($: EngineInterface, message: IncomingMessage): Promis
   }
   const sent = await meteredCtl($, triageMeter(message.bot), args, message.bot, decision.reply);
   if (!sent.ok) {
-    toMainSession(
+    passOnTagged(
       $,
       message,
       `triage for #${tag.name} drafted an answer but sending it failed: ${sent.message}`,
@@ -6447,7 +6493,7 @@ function forgetTagAgent(agentId: string | undefined, status: string): boolean {
 /** A watch back in config form, as the sidecar takes it (retention in whole hours). */
 function watchConfig(watch: TagWatchInfo): NonNullable<PersistedTagOverride["watch"]> {
   return {
-    ...(watch.to !== undefined && { to: watch.to }),
+    ...(watch.route !== undefined && { route: watch.route }),
     ...(watch.instructions !== undefined && { instructions: watch.instructions }),
     ...(watch.model !== undefined && { model: watch.model }),
     from: watch.from,
@@ -6465,9 +6511,9 @@ function watchConfig(watch: TagWatchInfo): NonNullable<PersistedTagOverride["wat
 function describeWatch(watch: TagWatchInfo): string {
   const days = (ms: number) => Math.max(1, Math.round(ms / 86_400_000));
   return [
-    watch.to === undefined
+    watch.route === undefined
       ? `#${watch.tag}: kept only`
-      : `#${watch.tag} → ${watch.to}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
+      : `#${watch.tag} → ${watch.route}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
     ...(watch.from === "allowed" ? ["only from people with access"] : []),
     ...(watch.chats !== undefined ? [`chats ${watch.chats.join(", ")}`] : []),
     ...(watch.retention !== undefined
@@ -6476,7 +6522,7 @@ function describeWatch(watch: TagWatchInfo): string {
     ...(watch.priority !== undefined ? [`priority ${watch.priority}`] : []),
     ...(watch.instructions !== undefined
       ? [`instructions: ${watch.instructions.slice(0, 80)}`]
-      : watch.to === "triage" || watch.to === "agent"
+      : watch.route === "triage" || watch.route === "delegate"
         ? ["⚠ no instructions: passes nearly everything on"]
         : []),
   ].join("; ");
@@ -6548,9 +6594,12 @@ async function tagWatch($: EngineInterface, input: Record<string, unknown>): Pro
       if (action === "redirect" && watched === undefined) {
         return `teleclaude: ${bot} does not watch #${tag}; add it instead`;
       }
+      if (input.to !== undefined) {
+        return "teleclaude: to is now route: agent (you), delegate (a helper agent) or triage";
+      }
       const base = action === "redirect" && watched !== undefined ? watchConfig(watched) : {};
-      const to = typeof input.to === "string" ? input.to : base.to;
-      const helper = to === "triage" || to === "agent";
+      const route = typeof input.route === "string" ? input.route : base.route;
+      const helper = route === "triage" || route === "delegate";
       const { instructions: _i, model: _m, ...kept } = base;
       const text = (key: string) =>
         typeof input[key] === "string" && (input[key] as string).trim() !== ""
@@ -6560,7 +6609,7 @@ async function tagWatch($: EngineInterface, input: Record<string, unknown>): Pro
       const model = text("model") ?? (helper ? base.model : undefined);
       if (helper && instructions === undefined) {
         note =
-          `\nNote: #${tag} has no instructions, so its ${to} has nothing to answer from and ` +
+          `\nNote: #${tag} has no instructions, so its ${route} has nothing to answer from and ` +
           "passes nearly every message to you. Give instructions (redirect with instructions) " +
           "saying what it may answer itself.";
       }
@@ -6569,7 +6618,7 @@ async function tagWatch($: EngineInterface, input: Record<string, unknown>): Pro
         tag,
         watch: compact({
           ...kept,
-          to,
+          route,
           ...(helper && { instructions, model }),
           ...(input.from !== undefined && { from: input.from }),
           ...(Array.isArray(input.chats) && { chats: input.chats }),
@@ -6605,19 +6654,22 @@ async function tagWatch($: EngineInterface, input: Record<string, unknown>): Pro
  * - `off`: every message goes to the main session (the default).
  * - `triage`: a small model reads each message; routine ones it answers
  *   itself, the rest go to the main session.
- * - `agent`: messages go to a background agent on a cheaper model, which
- *   answers what its instructions allow and escalates the rest.
- * - `agent+triage`: the small model screens first; routine messages go to the
- *   agent, the rest straight to the main session.
+ * - `delegate`: messages go to a background helper agent on a cheaper model,
+ *   which answers what its instructions allow and escalates the rest.
+ * - `delegate+triage`: the small model screens first; routine messages go to
+ *   the delegate, the rest straight to the main session.
+ *
+ * The triage model and the delegate each have their own model and
+ * instructions (the config's `delegation: triage:` and `delegate:`).
  *
  * The agent and triage only ever see messages the sidecar already accepted
  * (from the owner and allowed users). The agent's tools are limited to
  * replying, escalating and reading bot info: no files, no shell.
  */
 
-type Mode = "off" | "triage" | "agent" | "agent+triage";
+type Mode = "off" | "triage" | "delegate" | "delegate+triage";
 
-const MODES: readonly Mode[] = ["off", "triage", "agent", "agent+triage"];
+const MODES: readonly Mode[] = ["off", "triage", "delegate", "delegate+triage"];
 
 const AGENT_TYPE_PREFIX = "teleclaude:telegram-";
 
@@ -6659,8 +6711,11 @@ type Escalation = "message" | "tool";
 interface Delegation {
   escalation: Escalation;
   mode: Mode;
+  /** The delegate agent's model and instructions. */
   model: string;
   instructions: string;
+  /** The triage model's model and instructions. */
+  triage: { model: string; instructions: string };
   /** Short name of the registered agent type (`telegram-<bot>`). */
   agentName: string;
   agentId?: string;
@@ -6806,10 +6861,28 @@ async function deliverEscalations($: EngineInterface): Promise<void> {
   }
 }
 
+/** The models a delegation uses, for status lines: "haiku", or "sonnet, triage haiku". */
+function delegationModels(delegation: Delegation): string {
+  if (delegation.mode === "triage") {
+    return delegation.triage.model;
+  }
+  if (delegation.mode === "delegate" || delegation.triage.model === delegation.model) {
+    return delegation.model;
+  }
+  return `${delegation.model}, triage ${delegation.triage.model}`;
+}
+
+/** The model the sidecar is told about (its status line): the first helper's. */
+function reportedModel(delegation: Delegation): string {
+  return delegation.mode === "triage" ? delegation.triage.model : delegation.model;
+}
+
 /** A short description for status lines, or undefined when not delegating. */
 function describeDelegation(bot: string): string | undefined {
   const delegation = delegations.get(bot);
-  return delegation === undefined ? undefined : `${delegation.mode}, ${delegation.model}`;
+  return delegation === undefined
+    ? undefined
+    : `${delegation.mode}, ${delegationModels(delegation)}`;
 }
 
 function isOurAgentType(type: string): boolean {
@@ -6862,26 +6935,35 @@ async function enableDelegation(
   if (!settings.ok) {
     return `teleclaude: ${settings.message ?? settings.error ?? "cannot read the delegation settings"}`;
   }
-  const mode = options.mode ?? (settings.mode as Mode | undefined) ?? "agent";
+  const mode = options.mode ?? (settings.mode as Mode | undefined) ?? "delegate";
   if (mode === "off") {
     return disableDelegation($, bot);
   }
-  const model = options.model ?? settings.model ?? "haiku";
-  const instructions =
-    (replace
-      ? [options.instructions?.trim()]
-      : [settings.instructions?.trim(), options.instructions?.trim()]
-    )
-      .filter(Boolean)
-      .join("\n\n") || DEFAULT_INSTRUCTIONS;
+  // Each helper has its own model and instructions; the session's add to (or replace) both.
+  const helper = (configured: { model?: string; instructions?: string } | undefined) => ({
+    model: options.model ?? configured?.model ?? "haiku",
+    instructions:
+      (replace
+        ? [options.instructions?.trim()]
+        : [configured?.instructions?.trim(), options.instructions?.trim()]
+      )
+        .filter(Boolean)
+        .join("\n\n") || DEFAULT_INSTRUCTIONS,
+  });
+  const { model, instructions } = helper(settings.delegate);
+  const triageHelper = helper(settings.triage);
 
-  const recorded = await ctl($, ["delegation", `--mode=${mode}`, `--model=${model}`], bot);
+  const recorded = await ctl(
+    $,
+    ["delegation", `--mode=${mode}`, `--model=${mode === "triage" ? triageHelper.model : model}`],
+    bot,
+  );
   if (!recorded.ok) {
     return `teleclaude: ${recorded.message ?? recorded.error ?? "cannot delegate"} (connect ${bot} first)`;
   }
 
   const agentName = `telegram-${agentSafe(bot)}`;
-  if (mode === "agent" || mode === "agent+triage") {
+  if (mode === "delegate" || mode === "delegate+triage") {
     await $.agent.register({
       name: agentName,
       description: `Handles routine Telegram messages for ${botLabel(bot)} while the main session is busy (started by teleclaude only)`,
@@ -6893,22 +6975,31 @@ async function enableDelegation(
     });
   }
   // New settings start a fresh agent on its next message.
-  delegations.set(bot, { mode, model, instructions, agentName, escalation });
+  const delegation: Delegation = {
+    mode,
+    model,
+    instructions,
+    triage: triageHelper,
+    agentName,
+    escalation,
+  };
+  delegations.set(bot, delegation);
   await rememberAttachments($, (saved) =>
     withDelegation(saved, bot, {
       mode,
-      model,
+      // Only the session's own choice: the config's models are read again on restore.
+      ...(options.model !== undefined && { model: options.model }),
       ...(options.instructions?.trim() && { instructions: options.instructions.trim() }),
       ...(replace && { replaceInstructions: true }),
       escalation,
     }),
   );
-  return `Delegating ${bot}: ${mode} on ${model}.${
+  return `Delegating ${bot}: ${mode} on ${delegationModels(delegation)}.${
     mode === "triage"
       ? " Routine messages are answered by the model, the rest come here."
-      : mode === "agent"
-        ? " The agent answers what its instructions allow and escalates the rest here."
-        : " Routine messages go to the agent, the rest come here."
+      : mode === "delegate"
+        ? " The delegate answers what its instructions allow and escalates the rest here."
+        : " Routine messages go to the delegate, the rest come here."
   }`;
 }
 
@@ -6930,7 +7021,7 @@ async function disableDelegation(
 async function routeMessage($: EngineInterface, message: IncomingMessage): Promise<void> {
   if (
     message.tag !== undefined &&
-    (!message.tag.addressed || message.tag.to === "triage" || message.tag.to === "agent")
+    (!message.tag.addressed || message.tag.route === "triage" || message.tag.route === "delegate")
   ) {
     // It came only for its tag, or its tag names a helper: the tag's target
     // decides, not the delegation.
@@ -6942,7 +7033,7 @@ async function routeMessage($: EngineInterface, message: IncomingMessage): Promi
     toMainSession($, message);
     return;
   }
-  if (delegation.mode === "agent") {
+  if (delegation.mode === "delegate") {
     await toAgent($, delegation, message);
     return;
   }
@@ -6951,7 +7042,7 @@ async function routeMessage($: EngineInterface, message: IncomingMessage): Promi
   const forwarded =
     (message.unread !== undefined && message.unread > 0) || message.replyTo !== undefined;
   if (forwarded || message.media !== undefined) {
-    if (delegation.mode === "agent+triage") {
+    if (delegation.mode === "delegate+triage") {
       await toAgent($, delegation, message);
     } else {
       toMainSession(
@@ -6973,7 +7064,7 @@ async function routeMessage($: EngineInterface, message: IncomingMessage): Promi
     toMainSession($, message, "triage passed it on");
     return;
   }
-  if (delegation.mode === "agent+triage") {
+  if (delegation.mode === "delegate+triage") {
     flushTriageMeter($, message.bot);
     await toAgent($, delegation, message);
     return;
@@ -7257,7 +7348,7 @@ async function routePollEvent(
   const delegation = delegations.get(bot);
   if (
     delegation === undefined ||
-    (delegation.mode !== "agent" && delegation.mode !== "agent+triage")
+    (delegation.mode !== "delegate" && delegation.mode !== "delegate+triage")
   ) {
     toMain();
     return;
@@ -7298,7 +7389,7 @@ async function routeReactionEvent(
   const delegation = delegations.get(bot);
   if (
     delegation === undefined ||
-    (delegation.mode !== "agent" && delegation.mode !== "agent+triage")
+    (delegation.mode !== "delegate" && delegation.mode !== "delegate+triage")
   ) {
     toMain();
     return;
@@ -7338,7 +7429,7 @@ async function routeButtonPress(
   const delegation = delegations.get(bot);
   if (
     delegation === undefined ||
-    (delegation.mode !== "agent" && delegation.mode !== "agent+triage")
+    (delegation.mode !== "delegate" && delegation.mode !== "delegate+triage")
   ) {
     toMain();
     return;
@@ -7354,8 +7445,8 @@ async function triage(
   message: IncomingMessage,
 ): Promise<{ route: string; reply?: string } | undefined> {
   const result = await $.model.complete({
-    model: delegation.model,
-    system: triageSystem(delegation.instructions, delegation.mode === "triage"),
+    model: delegation.triage.model,
+    system: triageSystem(delegation.triage.instructions, delegation.mode === "triage"),
     prompt:
       message.command === undefined
         ? `Message from ${message.who}:\n${message.text}`
@@ -7365,7 +7456,7 @@ async function triage(
   if (!result.isAnswered) {
     return undefined;
   }
-  triageMeter(message.bot).add({ ...result.usage, model: delegation.model });
+  triageMeter(message.bot).add({ ...result.usage, model: delegation.triage.model });
   const match = /\{[\s\S]*\}/.exec(result.text);
   if (match === null) {
     return undefined;
@@ -7686,48 +7777,74 @@ async function widgetConfigOf(
   const config =
     settings.ok && settings.widgets !== undefined
       ? settings.widgets
-      : { default: { handler: "session" as const }, types: {} };
+      : { default: { route: "agent" as const }, types: {} };
   widgetConfigs.set(bot, config);
   return config;
 }
 
+/** A widget handler as worked out for this session: its route, and its helper's definition. */
+interface ResolvedWidgetHandler {
+  route: WidgetRoute;
+  model?: string;
+  instructions?: string;
+}
+
 /**
  * The settings for a widget type: this session's choice for the type, the
- * config's for the type, this session's default, the config's default. A
- * type's missing model or instructions come from the default.
+ * config's for the type, this session's default, the config's default. The
+ * helper's missing model or instructions come, in that order, from the
+ * type's config for that route, this session's default (when it has the same
+ * route) and the config's default for that route. `route` asks for the
+ * definition of another route (a session switching it).
  */
 async function widgetHandlerSettings(
   $: EngineInterface,
   bot: string,
   type: string,
-): Promise<{ key: string; settings: WidgetHandlerConfig; source: "session" | "config" }> {
+  route?: WidgetRoute,
+): Promise<{ key: string; settings: ResolvedWidgetHandler; source: "session" | "config" }> {
   const config = await widgetConfigOf($, bot);
   const chosen = chosenWidgetHandlers.get(bot);
-  const asConfig = (h: PersistedWidgetHandler): WidgetHandlerConfig => ({
-    handler: h.mode,
-    ...(h.model !== undefined && { model: h.model }),
-    ...(h.instructions !== undefined && { instructions: h.instructions }),
-  });
   const chosenDefault = chosen?.get(DEFAULT_WIDGET_TYPE);
-  const fallback = chosenDefault !== undefined ? asConfig(chosenDefault) : config.default;
-  const fill = (own: WidgetHandlerConfig): WidgetHandlerConfig => ({
-    ...own,
-    ...(own.model === undefined && fallback.model !== undefined && { model: fallback.model }),
-    ...(own.instructions === undefined &&
-      fallback.instructions !== undefined && { instructions: fallback.instructions }),
-  });
   const ownChoice = type === DEFAULT_WIDGET_TYPE ? undefined : chosen?.get(type);
-  if (ownChoice !== undefined) {
-    return { key: type, settings: fill(asConfig(ownChoice)), source: "session" };
-  }
   const ownConfig = type === DEFAULT_WIDGET_TYPE ? undefined : config.types[type];
-  if (ownConfig !== undefined) {
-    return { key: type, settings: fill(ownConfig), source: "config" };
-  }
+  const picked: {
+    key: string;
+    route: WidgetRoute;
+    source: "session" | "config";
+    own?: HelperDefinition;
+  } =
+    ownChoice !== undefined
+      ? { key: type, route: ownChoice.route, source: "session", own: ownChoice }
+      : ownConfig !== undefined
+        ? { key: type, route: ownConfig.route, source: "config" }
+        : chosenDefault !== undefined
+          ? {
+              key: DEFAULT_WIDGET_TYPE,
+              route: chosenDefault.route,
+              source: "session",
+              own: chosenDefault,
+            }
+          : { key: DEFAULT_WIDGET_TYPE, route: config.default.route, source: "config" };
+  const chosenRoute = route ?? picked.route;
+  const definitionOf = (entry: WidgetHandlerConfig | undefined): HelperDefinition | undefined =>
+    chosenRoute === "agent" || entry === undefined ? undefined : entry[chosenRoute];
+  const candidates = [
+    picked.route === chosenRoute ? picked.own : undefined,
+    definitionOf(ownConfig),
+    chosenDefault?.route === chosenRoute ? chosenDefault : undefined,
+    definitionOf(config.default),
+  ];
+  const model = candidates.find((c) => c?.model !== undefined)?.model;
+  const instructions = candidates.find((c) => c?.instructions !== undefined)?.instructions;
   return {
-    key: DEFAULT_WIDGET_TYPE,
-    settings: fallback,
-    source: chosenDefault !== undefined ? "session" : "config",
+    key: picked.key,
+    settings: {
+      route: chosenRoute,
+      ...(chosenRoute !== "agent" && model !== undefined && { model }),
+      ...(chosenRoute !== "agent" && instructions !== undefined && { instructions }),
+    },
+    source: picked.source,
   };
 }
 
@@ -7748,13 +7865,13 @@ async function widgetHandlerOf(
     return known;
   }
   const handler: WidgetHandler = {
-    mode: settings.handler,
+    route: settings.route,
     source,
     model: settings.model ?? "haiku",
     instructions: settings.instructions ?? "",
     agentName: `telegram-${WIDGET_AGENT_PREFIX}${agentSafe(bot)}${key === DEFAULT_WIDGET_TYPE ? "" : `-${key}`}`,
   };
-  if (handler.mode === "agent") {
+  if (handler.route === "delegate") {
     await registerWidgetAgent($, bot, handler);
   }
   handlers.set(key, handler);
@@ -7777,26 +7894,26 @@ async function setWidgetHandler(
   $: EngineInterface,
   bot: string,
   type: string,
-  options: { mode: WidgetHandlerMode | "config"; model?: string; instructions?: string },
+  options: { route: WidgetRoute | "config"; model?: string; instructions?: string },
 ): Promise<string> {
   const chosen = chosenWidgetHandlers.get(bot) ?? new Map<string, PersistedWidgetHandler>();
-  if (options.mode === "config") {
+  if (options.route === "config") {
     chosen.delete(type);
     chosenWidgetHandlers.set(bot, chosen);
     resetWidgetHandlers(bot);
     await rememberAttachments($, (saved) => withWidgetHandler(saved, bot, type, undefined));
     const { settings } = await widgetHandlerSettings($, bot, type);
     await reportWidgetHandler($, bot, type, "config");
-    return `Requests of ${typeLabel(type)} via ${bot} follow the bot's config again (${settings.handler}).`;
+    return `Requests of ${typeLabel(type)} via ${bot} follow the bot's config again (${settings.route}).`;
   }
-  const current = (await widgetHandlerSettings($, bot, type)).settings;
+  const current = (await widgetHandlerSettings($, bot, type, options.route)).settings;
   const instructions = options.instructions ?? current.instructions;
   const model = options.model ?? current.model;
-  if (options.mode !== "session" && (instructions === undefined || instructions === "")) {
-    return `teleclaude: ${options.mode === "agent" ? "an agent" : "triage"} needs instructions: what the widget's requests mean and how to answer them`;
+  if (options.route !== "agent" && (instructions === undefined || instructions === "")) {
+    return `teleclaude: ${options.route === "delegate" ? "a delegate" : "triage"} needs instructions: what the widget's requests mean and how to answer them`;
   }
   const choice: PersistedWidgetHandler = {
-    mode: options.mode,
+    route: options.route,
     ...(model !== undefined && { model }),
     ...(instructions !== undefined && instructions !== "" && { instructions }),
   };
@@ -7805,10 +7922,10 @@ async function setWidgetHandler(
   resetWidgetHandlers(bot);
   await rememberAttachments($, (saved) => withWidgetHandler(saved, bot, type, choice));
   const handler = await widgetHandlerOf($, bot, type);
-  await reportWidgetHandler($, bot, type, handler.mode, handler.model);
-  return handler.mode === "session"
+  await reportWidgetHandler($, bot, type, handler.route, handler.model);
+  return handler.route === "agent"
     ? `Requests of ${typeLabel(type)} via ${bot} come to you.`
-    : `Requests of ${typeLabel(type)} via ${bot} go to ${handler.mode === "triage" ? "a small model" : "a helper agent"} (${handler.model}); unclear ones come to you.`;
+    : `Requests of ${typeLabel(type)} via ${bot} go to ${handler.route === "triage" ? "a small model" : "a helper agent"} (${handler.model}); unclear ones come to you.`;
 }
 
 /**
@@ -7820,13 +7937,13 @@ async function reportWidgetHandler(
   $: EngineInterface,
   bot: string,
   type: string,
-  handler: WidgetHandlerMode | "config",
+  route: WidgetRoute | "config",
   model?: string,
 ): Promise<void> {
   await widgetCall(
     $,
     bot,
-    compact({ kind: "handler", type, handler, model: handler === "session" ? undefined : model }),
+    compact({ kind: "handler", type, route, model: route === "agent" ? undefined : model }),
   );
 }
 
@@ -8081,7 +8198,7 @@ async function routeWidgetQuery(
     void $.prompt.submit({ text: prompt });
   };
   const handler = await widgetHandlerOf($, bot, event.widgetType);
-  if (handler.mode === "triage") {
+  if (handler.route === "triage") {
     const handled = await triageWidget($, bot, handler, event);
     flushTriageMeter($, bot);
     if (!handled) {
@@ -8089,7 +8206,7 @@ async function routeWidgetQuery(
     }
     return;
   }
-  if (handler.mode === "agent") {
+  if (handler.route === "delegate") {
     await sendToWidgetAgent($, bot, handler, text, (why) =>
       toMain(
         `the widget agent could not start (${why}); requests of this widget type come to you now`,
@@ -8186,7 +8303,7 @@ async function sendToWidgetAgent(
     model: handler.model,
   });
   if (spawned.agentId === undefined) {
-    handler.mode = "session";
+    handler.route = "agent";
     onFail("deny" in spawned && typeof spawned.deny === "string" ? spawned.deny : "unknown reason");
     return;
   }

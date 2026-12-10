@@ -281,7 +281,8 @@ ${text}`).bots.get("a");
   });
 
   it("refuses bad strangers settings", () => {
-    expect(() => bot("    strangers:\n      route: triage")).toThrow(/not supported yet/);
+    expect(() => bot("    strangers:\n      route: triage")).toThrow(/not supported here yet/);
+    expect(() => bot("    strangers:\n      route: agent")).toThrow(/never reach the main session/);
     expect(() => bot("    strangers:\n      route: shout")).toThrow(/refuse or ignore/);
     expect(() => bot("    strangers:\n      rate-per-hour: 0")).toThrow(/rate-per-hour/);
     expect(() =>
@@ -422,7 +423,7 @@ ${text}`).bots.get("a");
     expect(bot("")?.tags).toEqual([]);
     const tags = bot(`    tags:
       Bug:
-        to: session
+        route: agent
         from: allowed
         chats: [-100123, -100123]
         retention: 3m
@@ -433,7 +434,7 @@ ${text}`).bots.get("a");
     expect(tags).toEqual([
       {
         tag: "bug",
-        to: "session",
+        route: "agent",
         from: "allowed",
         chats: [-100123],
         retention: 90 * 24 * 60 * 60 * 1000,
@@ -442,17 +443,17 @@ ${text}`).bots.get("a");
       { tag: "release", from: "all", retention: "forever" },
       { tag: "idea", from: "all" },
     ]);
-    expect(() => bot("    tags:\n      bug:\n        to: inbox")).toThrow(/tags\.bug\.to must be/);
+    expect(() => bot("    tags:\n      bug:\n        route: inbox")).toThrow(
+      /tags\.bug\.route must be/,
+    );
     expect(
       bot(
-        "    tags:\n      bug:\n        to: agent\n        model: haiku\n        instructions: triage bugs",
+        "    tags:\n      bug:\n        route: delegate\n        model: haiku\n        instructions: triage bugs",
       )?.tags,
     ).toEqual([
-      { tag: "bug", to: "agent", model: "haiku", instructions: "triage bugs", from: "all" },
+      { tag: "bug", route: "delegate", model: "haiku", instructions: "triage bugs", from: "all" },
     ]);
-    expect(() => bot("    tags:\n      bug:\n        instructions: fix it")).toThrow(
-      /applies only to/,
-    );
+    expect(() => bot("    tags:\n      bug:\n        instructions: fix it")).toThrow(/needs route/);
     expect(() => bot("    tags:\n      bug:\n        from: owner")).toThrow(/from must be/);
     expect(() => bot("    tags:\n      bug:\n        chats: []")).toThrow(/chats must be/);
     expect(() => bot("    tags:\n      bug:\n        retention: soon")).toThrow(/retention/);
@@ -532,24 +533,25 @@ ${bot}`);
   });
 });
 
-describe("delegate", () => {
-  const withDelegate = (body: string) =>
-    `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    delegate:\n${body}`;
+describe("delegation", () => {
+  const withDelegation = (body: string) =>
+    `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    delegation:\n${body}`;
 
-  it("reads model, mode and instructions, with defaults", () => {
+  it("reads the mode and each helper's definition, with defaults", () => {
     const full = parseConfig(
-      withDelegate(
-        "      model: sonnet\n      mode: agent+triage\n      instructions: ~/agents/a.md\n",
+      withDelegation(
+        "      mode: delegate+triage\n" +
+          "      delegate: { instructions: Answer status questions., model: sonnet }\n" +
+          "      triage: { model: haiku }\n",
       ),
     ).bots.get("a");
     expect(full?.delegate).toEqual({
-      model: "sonnet",
-      mode: "agent+triage",
-      instructionsFile: path.join(homedir(), "agents/a.md"),
+      mode: "delegate+triage",
+      delegate: { instructions: "Answer status questions.", model: "sonnet" },
+      triage: { model: "haiku" },
     });
-    expect(parseConfig(withDelegate("      {}\n")).bots.get("a")?.delegate).toEqual({
-      model: "haiku",
-      mode: "agent",
+    expect(parseConfig(withDelegation("      {}\n")).bots.get("a")?.delegate).toEqual({
+      mode: "delegate",
     });
     expect(parseConfig(twoBots).bots.get("alpha_bot")?.delegate).toBeUndefined();
   });
@@ -558,13 +560,38 @@ describe("delegate", () => {
     [
       "an unknown mode",
       "      mode: always\n",
-      /mode must be one of off, triage, agent, agent\+triage/,
+      /mode must be one of off, triage, delegate, delegate\+triage/,
     ],
-    ["an empty model", '      model: ""\n', /model must be a model name/],
-    ["a relative instructions path", "      instructions: a.md\n", /must be absolute/],
+    ["the old mode agent", "      mode: agent\n", "mode: agent is now mode: delegate"],
+    [
+      "the old mode agent+triage",
+      "      mode: agent+triage\n",
+      "mode: agent+triage is now mode: delegate+triage",
+    ],
+    ["the old shared model", "      model: haiku\n", /model is now a model per helper/],
+    [
+      "the old instructions file",
+      "      instructions: ~/a.md\n",
+      /instructions is now an instructions-file per helper/,
+    ],
+    ["an empty model", '      triage: { model: "" }\n', /model must be a model name/],
+    [
+      "a relative instructions path",
+      "      delegate: { instructions-file: a.md }\n",
+      /must be absolute/,
+    ],
     ["an unknown key", "      prompt: hi\n", /unknown key "prompt"/],
+    ["an unknown helper key", "      triage: { route: agent }\n", /unknown key "route"/],
   ])("rejects %s", (_name, body, message) => {
-    expect(() => parseConfig(withDelegate(body))).toThrow(message);
+    expect(() => parseConfig(withDelegation(body))).toThrow(message);
+  });
+
+  it("names the new key for the old delegate:", () => {
+    expect(() =>
+      parseConfig(
+        `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    delegate: {}\n`,
+      ),
+    ).toThrow("delegate: is now delegation:");
   });
 });
 
@@ -817,11 +844,11 @@ describe("a bot's settings file", () => {
       [
         "retention: 2d",
         "stream-drafts: true",
-        "delegate:",
-        "  instructions: agents/bot.md",
+        "delegation:",
+        "  delegate: { instructions-file: agents/bot.md }",
         "tags:",
         "  idea:",
-        "    to: agent",
+        "    route: delegate",
         "    instructions-file: agents/ideas.md",
         "",
       ].join("\n"),
@@ -830,9 +857,14 @@ describe("a bot's settings file", () => {
     expect(bot?.token.reveal()).toBe(TOKEN_A);
     expect(bot?.retentionMs).toBe(2 * 24 * 60 * 60 * 1000);
     expect(bot?.streamDrafts).toBe(true);
-    expect(bot?.delegate?.instructionsFile).toBe(path.join(repo, "agents", "bot.md"));
+    expect(bot?.delegate?.delegate?.instructions).toBe("Answer greetings.");
     expect(bot?.tags).toEqual([
-      { tag: "idea", from: "all", to: "agent", instructions: "Move ideas to the Ideas topic." },
+      {
+        tag: "idea",
+        from: "all",
+        route: "delegate",
+        instructions: "Move ideas to the Ideas topic.",
+      },
     ]);
   });
 
@@ -939,16 +971,107 @@ describe("a bot's settings file", () => {
 
   it("never lets a session's tag_watch request name an instructions file", () => {
     expect(() =>
-      parseTagWatch("idea", { to: "agent", "instructions-file": "/etc/passwd" }, "#idea"),
+      parseTagWatch("idea", { route: "delegate", "instructions-file": "/etc/passwd" }, "#idea"),
     ).toThrow(/instructions-file/);
+  });
+
+  it("never lets a session's tag_watch request set actions or a strangers' route", () => {
+    expect(() =>
+      parseTagWatch("idea", { route: "agent", actions: { "move-to-topic": 3 } }, "#idea"),
+    ).toThrow(/actions/);
+    expect(() =>
+      parseTagWatch("idea", { route: "agent", stranger: { route: "triage" } }, "#idea"),
+    ).toThrow(/stranger/);
   });
 
   it("keeps the config's own paths absolute-only", () => {
     expect(() =>
       parseConfig(
-        `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    delegate:\n      instructions: agents/a.md\n`,
+        `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    delegation:\n      delegate: { instructions-file: agents/a.md }\n`,
       ),
     ).toThrow(/absolute or start with ~\//);
+  });
+});
+
+describe("tag routes and actions", () => {
+  const files = { files: true };
+
+  it("takes route: in the shared vocabulary, and refuses the old to:", () => {
+    expect(parseTagWatch("a", { route: "agent" }, "#a").route).toBe("agent");
+    expect(
+      parseTagWatch("a", { route: "delegate", instructions: "Help.", model: "sonnet" }, "#a"),
+    ).toMatchObject({ route: "delegate", instructions: "Help.", model: "sonnet" });
+    expect(
+      parseTagWatch("a", { route: "triage", triage: { instructions: "Sort." } }, "#a", files),
+    ).toMatchObject({ route: "triage", instructions: "Sort." });
+    expect(parseTagWatch("a", { route: "triage" }, "#a").route).toBe("triage");
+    expect(parseTagWatch("a", {}, "#a").route).toBeUndefined();
+    expect(() => parseTagWatch("a", { to: "session" }, "#a")).toThrow(
+      "to: session is now route: agent",
+    );
+    expect(() => parseTagWatch("a", { to: "agent" }, "#a")).toThrow(
+      "to: agent is now route: delegate",
+    );
+    expect(() => parseTagWatch("a", { route: "deterministic" }, "#a")).toThrow(/no fixed answer/);
+    expect(() => parseTagWatch("a", { instructions: "Help." }, "#a")).toThrow(/needs route/);
+    expect(() => parseTagWatch("a", { route: "agent", instructions: "Help." }, "#a")).toThrow(
+      /apply only to route/,
+    );
+  });
+
+  it("routes strangers only to triage, or nowhere", () => {
+    expect(
+      parseTagWatch(
+        "idea",
+        { route: "agent", stranger: { route: "triage", triage: { instructions: "Thank them." } } },
+        "#idea",
+        files,
+      ).stranger,
+    ).toEqual({ route: "triage", instructions: "Thank them." });
+    expect(
+      parseTagWatch("idea", { route: "agent", stranger: "off" }, "#idea", files).stranger,
+    ).toEqual({});
+    expect(() =>
+      parseTagWatch("idea", { route: "agent", stranger: { route: "agent" } }, "#idea", files),
+    ).toThrow(/strangers never reach the main session/);
+    expect(() =>
+      parseTagWatch(
+        "idea",
+        { route: "agent", stranger: { route: "delegate", instructions: "x" } },
+        "#idea",
+        files,
+      ),
+    ).toThrow(/not yet for strangers/);
+  });
+
+  it("parses a move action, which needs its group", () => {
+    expect(
+      parseTagWatch(
+        "idea",
+        { route: "agent", chats: [-100123], actions: { "move-to-topic": 3 } },
+        "#idea",
+        files,
+      ).actions,
+    ).toEqual({ moveToTopic: 3, movedNote: "ephemeral" });
+    expect(
+      parseTagWatch(
+        "idea",
+        { chats: [-100123], actions: { "move-to-topic": 3, "moved-note": "none" } },
+        "#idea",
+        files,
+      ).actions?.movedNote,
+    ).toBe("none");
+    expect(() =>
+      parseTagWatch("idea", { actions: { "move-to-topic": 3 } }, "#idea", files),
+    ).toThrow(/needs chats/);
+    expect(() =>
+      parseTagWatch(
+        "idea",
+        { chats: [-100123], actions: { "move-to-topic": 3, "moved-note": "loud" } },
+        "#idea",
+        files,
+      ),
+    ).toThrow(/moved-note/);
   });
 });
 
@@ -1053,15 +1176,15 @@ ${bot}`);
   it("reads a bot's widget handler defaults", () => {
     const parsed = config(
       "",
-      "    widgets:\n      handler: triage\n      instructions: Answer refresh with the time.",
+      "    widgets:\n      default:\n        route: triage\n        instructions: Answer refresh with the time.",
     );
     expect(parsed.bots.get("b")?.widgets).toEqual({
-      default: { handler: "triage", instructions: "Answer refresh with the time." },
+      default: { route: "triage", triage: { instructions: "Answer refresh with the time." } },
       types: {},
     });
     expect(parsed.bots.get("a")?.widgets).toBeUndefined();
-    expect(() => config("", "    widgets:\n      handler: robot")).toThrow(
-      /handler must be one of/,
+    expect(() => config("", "    widgets:\n      default: { route: robot }")).toThrow(
+      /route must be one of/,
     );
   });
 });

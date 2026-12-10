@@ -26,8 +26,8 @@ import {
   MAX_TAG_OVERRIDES,
   normalizeTag,
   type TagOverride,
+  type TagRoute,
   type TagsResult,
-  type TagTarget,
 } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "./telemetry/query.js";
@@ -123,7 +123,7 @@ export interface TagDelivery {
   /** The tag that decided it, lowercase without `#`. */
   name: string;
   /** Where the watch sends it; absent when the watch only keeps (and notes) messages. */
-  to?: TagTarget;
+  route?: TagRoute;
   instructions?: string;
   model?: string;
   /** The other watched tags on the message. */
@@ -131,6 +131,11 @@ export interface TagDelivery {
   addressed: boolean;
   /** For a forwarded message: whose words it is. */
   forwardedFrom?: string;
+  /**
+   * A stranger's message (no access): its helper answers or drops it, and
+   * never hands it to the main session, not even when it cannot judge it.
+   */
+  noSession?: boolean;
 }
 
 /** A sender's access to the bot: the owner, granted (private chats, groups or both), or none. */
@@ -1017,9 +1022,9 @@ export const MAX_SESSION_COMMANDS = 50;
 export const MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
 
 /** How a session handles a bot's messages: itself, or through cheaper helpers. */
-export type DelegationMode = "off" | "triage" | "agent" | "agent+triage";
+export type DelegationMode = "off" | "triage" | "delegate" | "delegate+triage";
 
-const DELEGATION_MODES: readonly string[] = ["off", "triage", "agent", "agent+triage"];
+const DELEGATION_MODES: readonly string[] = ["off", "triage", "delegate", "delegate+triage"];
 
 export interface Delegation {
   mode: DelegationMode;
@@ -1260,6 +1265,8 @@ export interface GroupInfo extends GroupRef {
   memberPermissions: string[];
   /** Whether the bot's welcome settings are on in this group, and why not; absent: none. */
   welcome?: string;
+  /** Whether tags' move actions work in this group, and why not; absent: none configured. */
+  tagMoves?: string;
   /** The group's active boosts and boosters, as far as the bot has seen; absent: none. */
   boosts?: string;
 }

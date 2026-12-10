@@ -109,10 +109,10 @@ Your own Telegram commands come from `commands` in the config and from the proje
 - [Managed bots](docs/managed-bots.md): create bots from a session through a manager bot
   (Telegram's Bot Management Mode); teleclaude configures them in `managed-bots.yaml`.
 - [Hashtag watch](docs/tags.md): act on tagged messages (`#bug`) in groups, even ones that don't
-  address the bot, in the session or through helpers; per-tag retention, the history tag filter,
-  and `tag_watch`.
-- [Delegating routine messages](docs/delegation.md): triage and agent helpers, instructions, the
-  project file.
+  address the bot, in the session or through helpers; strangers' routes, moving tagged messages
+  into a topic, per-tag retention, the history tag filter, and `tag_watch`.
+- [Delegating routine messages](docs/delegation.md): triage and delegate helpers, instructions, the
+  project file, and the route vocabulary every routing setting shares.
 - [Welcome messages](docs/welcome.md): greet people who join a group, from settings or written by
   a helper, by their standing with the bot (needs Telegram's "send welcome messages" right).
 - [Group boosts](docs/boosts.md): boosts recorded and shown in `info`; optional thanks to the
@@ -189,34 +189,41 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       thanks: "Thank you for boosting {group}, {first_name}!" # optional: a fixed thanks, or off; default off; placeholders {name}, {first_name}, {username}, {group}, {count}
       groups: # optional: per group, by chat id; each key falls back to the ones above
         -1001234567890:
-          thanks: { text: "Thanks, {name}!", visibility: public, topic: 12 } # visibility: ephemeral (default, only the booster sees it) or public; topic: default General
+          thanks: { text: "Thanks, {name}!", visibility: public, topic: 12 } # route: deterministic (default; never agent, triage/delegate not yet); visibility: ephemeral (default, only the booster sees it) or public; topic: default General
           notify-owner: true # optional: a silent notice to you of each boost and removal; default false
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
       max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6
     tags: # optional: hashtags the bot watches, also in group messages that don't address it; see docs/tags.md
       bug: # the tag, with or without #, any case
-        to: session # optional: session, triage or agent (cheaper helpers); without it, only kept
-        instructions: "Thank the reporter; ask for steps." # optional: for triage and agent
-        instructions-file: agents/bug.md # optional: the instructions read from a file instead (config or settings file only)
-        model: haiku # optional: for triage and agent; default haiku
+        route: agent # optional: agent (the main session), delegate or triage (cheaper helpers); without it, only kept
+        instructions: "Thank the reporter; ask for steps." # optional: for triage and delegate
+        # instructions-file: agents/bug.md # optional: the instructions read from a file instead (config or settings file only)
+        model: haiku # optional: for triage and delegate; default haiku
         from: all # optional: all (default; people without access as data) or allowed (only people with access)
         chats: [-1001234567890] # optional: only in these chats; default every chat
         retention: 3m # optional: keep tagged messages this long (h, d, w, m, y) or forever; default the bot's retention
         priority: 1 # optional: with several watched tags on a message, the highest wins; default 0, then config order
-    widgets: # optional: who answers widget requests (session, triage, agent); see docs/widgets.md
-      default: { handler: session } # widget types without their own handler
+      idea:
+        route: agent
+        stranger: { route: triage, instructions: "Thank them for the idea." } # optional, config only: people without access go to triage (never agent) or off
+        chats: [-1001234567890]
+        actions: # optional, config only (needs chats): what the sidecar itself does
+          move-to-topic: 3 # forward tagged messages into this forum topic and delete the original (needs the delete right)
+          moved-note: ephemeral # optional: ephemeral (default), public or none
+    widgets: # optional: who answers widget requests (route: agent, triage or delegate); see docs/widgets.md
+      default: { route: agent } # widget types without their own handler
       types: # per widget type (widget_create's type; by default the layout file's name)
-        dashboard: { handler: triage, instructions: 'Answer "refresh" with {"ok":true}.' }
+        dashboard: { route: triage, instructions: 'Answer "refresh" with {"ok":true}.' }
     commands: # optional: Telegram commands for the bot's menu (not Claude Code commands)
       start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
       about: { description: "What this is", response: "Our bot.", photo: ~/pics/banner.png } # with a picture
       hello: { description: "Get a greeting" } # no response: goes to the session
       secret: { description: "Ask privately", ephemeral: true } # in groups: only sender and bot see it
-    delegate: # optional: defaults for /teleclaude delegate
-      model: haiku # default haiku
-      mode: agent+triage # off | triage | agent | agent+triage; default agent
-      instructions: ~/.config/teleclaude/agents/my_bot.md # what the helpers may handle
+    delegation: # optional: defaults for /teleclaude delegate; see docs/delegation.md
+      mode: delegate+triage # off | triage | delegate | delegate+triage; default delegate
+      triage: { model: haiku, instructions: "Answer greetings and pings." } # optional: the triage model's definition
+      delegate: { model: haiku, instructions-file: ~/.config/teleclaude/agents/my_bot.md } # optional: the delegate's
     # transcribe: false # optional: no transcription for this bot, or a section of its own
 
 telegram-test: # optional: bots on Telegram's test server, named test:<name>; see docs/test-server.md

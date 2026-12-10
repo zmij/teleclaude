@@ -367,10 +367,10 @@ describe("boost store and service", () => {
     expect(page.messages.map((m) => m.text)).toEqual(["[boosted the group ×2]"]);
   });
 
-  it("upgrades a schema 25 store with the boosts table", async () => {
+  it("upgrades a schema 26 store with the boosts table", async () => {
     store.close();
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE boosts; PRAGMA user_version = 25;");
+    db.exec("DROP TABLE boosts; PRAGMA user_version = 26;");
     db.close();
     store = MessageStore.open(file);
     store.boosts.added({
@@ -383,7 +383,7 @@ describe("boost store and service", () => {
     });
     expect(store.boosts.active(GROUP, NOW)).toHaveLength(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 26 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 27 });
     check.close();
   });
 });

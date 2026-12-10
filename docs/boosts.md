@@ -51,10 +51,11 @@ telegram:
           thanks: off
 ```
 
-`thanks` is a fixed text (or `off`), written by the sidecar; the booster's name is someone else's
-text, so it never reaches the main session, and helper-written thanks (triage or delegate) are not
-supported yet. The text may use these placeholders, filled in after formatting, so a name cannot
-add markup:
+`thanks` is a fixed text (or `off`), written by the sidecar: `route: deterministic` in the shared
+route vocabulary, the default and for now the only route. `route: agent` is refused, because the
+booster's name is someone else's text and thanks never reach the main session; `route: triage`
+and `route: delegate` (helper-written thanks) are not supported yet. The text may use these
+placeholders, filled in after formatting, so a name cannot add markup:
 
 | Placeholder    | Value                                                      |
 | -------------- | ---------------------------------------------------------- |
@@ -66,6 +67,7 @@ add markup:
 
 | Key            | Meaning                                                                  |
 | -------------- | ------------------------------------------------------------------------ |
+| `route`        | `deterministic` (default; the only route for now)                        |
 | `text`         | the thanks (a plain string is the same as `{ text: ... }`)               |
 | `format`       | `plain` (default), `markdown` or `html`                                  |
 | `visibility`   | `ephemeral` (default: only the booster sees it) or `public`              |

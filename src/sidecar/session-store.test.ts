@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { isResumable, readResumable } from "./session-store.js";
+import { isResumable, readResumable, renameRouteSettings } from "./session-store.js";
 import { MessageStore } from "./store.js";
 
 describe("SessionStore", () => {
@@ -98,7 +98,7 @@ describe("SessionStore", () => {
     store.sessions.attached("s1", "a", undefined, 1000);
     expect(store.sessions.latest()).toMatchObject({ sessionId: "s1" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 26 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 27 });
     check.close();
   });
 
@@ -149,8 +149,56 @@ describe("SessionStore", () => {
     store.sessions.saveSettings("s1", "{}");
     expect(store.sessions.settings("s1")).toBe("{}");
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 26 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 27 });
     check.close();
+  });
+
+  it("upgrades a schema 25 store, renaming stored settings to the shared route names", () => {
+    store.sessions.attached("s1", "a", undefined, 1000);
+    const old = {
+      delegation: { mode: "agent+triage", model: "haiku", escalation: "tool" },
+      widgetHandlers: {
+        "*": { mode: "session" },
+        clock: { mode: "agent", model: "haiku", instructions: "Time." },
+        board: { mode: "triage" },
+      },
+      tagOverrides: [
+        { tag: "bug", watch: { to: "agent", model: "haiku", retention: "3d" } },
+        { tag: "idea", watch: { to: "session" } },
+        { tag: "log" },
+      ],
+    };
+    store.sessions.saveSettings("s1", JSON.stringify(old));
+    store.sessions.ended("s1", "dropped", 2000);
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE moved_messages; PRAGMA user_version = 25;");
+    db.close();
+
+    store = MessageStore.open(file);
+    expect(store.sessions.resumable("s1")).toBe(true);
+    expect(JSON.parse(store.sessions.settings("s1") ?? "null")).toEqual({
+      delegation: { mode: "delegate+triage", model: "haiku", escalation: "tool" },
+      widgetHandlers: {
+        "*": { route: "agent" },
+        clock: { route: "delegate", model: "haiku", instructions: "Time." },
+        board: { route: "triage" },
+      },
+      tagOverrides: [
+        { tag: "bug", watch: { route: "delegate", model: "haiku", retention: "3d" } },
+        { tag: "idea", watch: { route: "agent" } },
+        { tag: "log" },
+      ],
+    });
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 27 });
+    expect(check.prepare("SELECT count(*) AS n FROM moved_messages").get()).toEqual({ n: 0 });
+    check.close();
+    // Settings already in the new names stay as they are.
+    expect(renameRouteSettings('{"delegation":{"mode":"delegate"}}')).toBe(
+      '{"delegation":{"mode":"delegate"}}',
+    );
+    expect(renameRouteSettings("not json")).toBe("not json");
   });
 
   it("keeps only the latest attachments", () => {

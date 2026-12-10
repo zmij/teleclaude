@@ -7,10 +7,10 @@ import {
   WIDGET_QUERY_TIMEOUT_MS,
   type WidgetAction,
   WidgetError,
-  type WidgetHandlerMode,
   type WidgetOutcome,
   type WidgetQueryEvent,
   type WidgetReportEntry,
+  type WidgetRoute,
   type WidgetsReportEvent,
   widgetTypeOf,
 } from "../shared/widgets.js";
@@ -70,7 +70,7 @@ export type WidgetQueryRoute =
   | "undelivered";
 
 /** Who answered a request: the session's handler, or the sidecar on its own (empty). */
-export type WidgetAnswerer = WidgetHandlerMode | "unknown" | "auto-empty";
+export type WidgetAnswerer = WidgetRoute | "unknown" | "auto-empty";
 
 export interface WidgetMetrics {
   query(route: WidgetQueryRoute): void;
@@ -225,12 +225,12 @@ export class WidgetService {
         const types = action.type === "*" ? "types without their own" : `type ${action.type}`;
         this.#events.info("widget.handler", "a session changed a widget type's handler", {
           widget_type: action.type,
-          handler: action.handler,
+          route: action.route,
           ...(action.model !== undefined && { model: action.model }),
           by: createdBy,
         });
         return {
-          summary: `noted: requests of widgets of ${types} ${action.handler === "config" ? "follow the bot's config" : `go to ${action.handler}`}`,
+          summary: `noted: requests of widgets of ${types} ${action.route === "config" ? "follow the bot's config" : `go to ${action.route}`}`,
         };
       }
       case "list": {
@@ -543,7 +543,7 @@ export class WidgetService {
   async #answer(
     queryId: string,
     data: string | undefined,
-    by: WidgetHandlerMode | undefined,
+    by: WidgetRoute | undefined,
   ): Promise<WidgetOutcome> {
     const pending = this.#pending.get(queryId);
     if (pending === undefined) {

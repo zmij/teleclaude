@@ -6,6 +6,7 @@ import {
   botFileKey,
   type CommandConfig,
   DEFAULT_PEER_LIMITS,
+  DEFAULT_STRANGERS,
   defaultConfigPath,
   managedBotsPath,
   type Secret,
@@ -44,7 +45,7 @@ import {
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSidecar } from "../shared/restart.js";
-import type { TagWatch } from "../shared/tags.js";
+import { byPriority, type TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { queryLogs } from "../shared/telemetry/query.js";
@@ -1553,7 +1554,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return;
     }
     const lead = tagged.dispatch ?? tagged.matched[0];
-    const target = tagged.dispatch?.to ?? "none";
+    const target = tagged.dispatch?.route ?? "none";
     if (lead !== undefined) {
       telemetry.tagged(lead.tag, target);
     }
@@ -1744,11 +1745,163 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
   };
 
-  const handle = async (message: TgMessage): Promise<void> => {
-    if (bot.setupMode) {
-      return handleSetup(message);
+  /** Groups where a tag's move is configured but the bot cannot delete; logged once each. */
+  const moveWarned = new Set<number>();
+
+  /** Why tag moves are off in a group, for info; undefined when none is configured or they work. */
+  const tagMovesIn = (chatId: number): string | undefined => {
+    const moving = tagWatches().filter(
+      (watch) =>
+        watch.actions !== undefined && (watch.chats === undefined || watch.chats.includes(chatId)),
+    );
+    if (moving.length === 0) {
+      return undefined;
     }
-    membership.observe(message.chat.id);
+    const tags = moving.map((watch) => `#${watch.tag} → topic ${watch.actions?.moveToTopic}`);
+    return canDeleteIn(chatId)
+      ? `active (${tags.join(", ")})`
+      : `off: the bot is not an administrator with the delete messages right (${tags.join(", ")})`;
+  };
+
+  const canDeleteIn = (chatId: number): boolean => {
+    const membership = store.admin.membership(chatId);
+    return (
+      membership !== undefined &&
+      membership.status === "administrator" &&
+      membership.rights.includes("can_delete_messages")
+    );
+  };
+
+  /**
+   * A tag's move action (`actions.move-to-topic`, granted by the owner in the
+   * config, so no confirmation): a tagged message posted elsewhere in the
+   * forum is forwarded into the topic, the original deleted, and its sender
+   * told. Returns the message the sidecar goes on with: the forward, under the
+   * original sender, in the topic; or the message itself when nothing moved.
+   */
+  const moveTagged = async (message: TgMessage): Promise<TgMessage> => {
+    const { chat, from } = message;
+    if (
+      chat.type !== "supergroup" ||
+      chat.is_forum !== true ||
+      from === undefined ||
+      from.is_bot === true ||
+      isEphemeral(message) ||
+      (bot.staleAfterMs > 0 && Date.now() - message.date * 1000 > bot.staleAfterMs)
+    ) {
+      return message;
+    }
+    const tags = hashtagsOf(message);
+    if (tags.length === 0) {
+      return message;
+    }
+    const watch = byPriority(tagWatches()).find(
+      (candidate) =>
+        candidate.actions !== undefined &&
+        tags.includes(candidate.tag) &&
+        (candidate.chats === undefined || candidate.chats.includes(chat.id)),
+    );
+    const actions = watch?.actions;
+    if (watch === undefined || actions === undefined) {
+      return message;
+    }
+    const target = actions.moveToTopic;
+    const fromThread = message.is_topic_message === true ? message.message_thread_id : undefined;
+    if (fromThread === target) {
+      return message;
+    }
+    if (!canDeleteIn(chat.id)) {
+      if (!moveWarned.has(chat.id)) {
+        moveWarned.add(chat.id);
+        log(
+          `tags: not moving #${watch.tag} messages in chat ${chat.id}: the bot is not an administrator with the delete messages right there`,
+        );
+      }
+      return message;
+    }
+    moveWarned.delete(chat.id);
+    let newId: number;
+    try {
+      const result = (await telegram.callApi("forwardMessage", {
+        chat_id: chat.id,
+        from_chat_id: chat.id,
+        message_id: message.message_id,
+        message_thread_id: target,
+        disable_notification: true,
+      })) as { message_id?: unknown } | undefined;
+      if (typeof result?.message_id !== "number") {
+        throw new Error("Telegram returned no message id");
+      }
+      newId = result.message_id;
+    } catch (error) {
+      log(
+        `tags: moving #${watch.tag} message ${message.message_id} in chat ${chat.id} failed: ${(error as Error).message}`,
+      );
+      return message;
+    }
+    try {
+      await telegram.callApi("deleteMessage", { chat_id: chat.id, message_id: message.message_id });
+    } catch (error) {
+      log(
+        `tags: forwarded #${watch.tag} message ${message.message_id} in chat ${chat.id}, but deleting the original failed: ${(error as Error).message}`,
+      );
+    }
+    store.recordMove(chat.id, message.message_id, newId, target, watch.tag);
+    events.info("tag.moved", "moved a tagged message into its topic", {
+      chat_id: chat.id,
+      message_id: message.message_id,
+      moved_to: newId,
+      thread_id: target,
+      tag: watch.tag,
+    });
+    if (actions.movedNote !== "none") {
+      const topic = store.topicName(chat.id, target) ?? "its topic";
+      const link = topicLink(chat.id, target, identity.username);
+      const text = `Your #${watch.tag} message was moved to ${topic}${link !== undefined ? `: ${link}/${newId}` : "."}`;
+      const ephemeral = actions.movedNote === "ephemeral" ? { receiverId: from.id } : undefined;
+      try {
+        const ids = await telegram.send(chat.id, text, {
+          ...(fromThread !== undefined && { threadId: fromThread }),
+          ...(ephemeral !== undefined && { ephemeral }),
+        });
+        recordSent({
+          chatId: chat.id,
+          threadId: fromThread,
+          messageIds: ids,
+          text,
+          by: "sidecar",
+          ...(ephemeral !== undefined && { ephemeralTo: from.id }),
+        });
+      } catch (error) {
+        log(
+          `tags: telling ${from.id} about the moved #${watch.tag} message failed: ${(error as Error).message}`,
+        );
+      }
+    }
+    // The forward stands for the original: same sender and text, in the topic.
+    const { reply_to_message: _reply, ...rest } = message;
+    return { ...rest, message_id: newId, message_thread_id: target, is_topic_message: true };
+  };
+
+  /**
+   * A reply to a message a tag's action moved (sent before the original was
+   * deleted) replies to its forward instead, so reply chains carry over.
+   */
+  const withMovedReply = (message: TgMessage): TgMessage => {
+    const reply = message.reply_to_message;
+    const moved =
+      reply === undefined ? undefined : store.movedTo(message.chat.id, reply.message_id);
+    return reply === undefined || moved === undefined
+      ? message
+      : { ...message, reply_to_message: { ...reply, message_id: moved.newId } };
+  };
+
+  const handle = async (received: TgMessage): Promise<void> => {
+    if (bot.setupMode) {
+      return handleSetup(received);
+    }
+    membership.observe(received.chat.id);
+    const message = await moveTagged(withMovedReply(received));
     if (
       message.forward_origin !== undefined &&
       message.chat.type === "private" &&
@@ -1779,13 +1932,28 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const lateBy = Date.now() - message.date * 1000;
     const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
     const tags = hashtagsOf(message);
-    const tagged = matchTags(
+    const matchedTags = matchTags(
       tags,
       tagWatches(),
       message.chat.id,
       message.from !== undefined && allowedIn(message.chat.type, message.from.id),
       stranger,
     );
+    // A stranger's tagged message goes to a helper at most as often as the
+    // strangers' rate allows; past it, it is only kept.
+    const { dispatch: _limited, ...undispatched } = matchedTags;
+    const tagged: TagMatch =
+      stranger &&
+      matchedTags.dispatch !== undefined &&
+      message.from !== undefined &&
+      !strangerGate.admit(
+        message.from.id,
+        bot.strangers !== undefined
+          ? strangerRules(bot.strangers, message.chat.id).ratePerHour
+          : DEFAULT_STRANGERS.ratePerHour,
+      )
+        ? undispatched
+        : matchedTags;
     if (message.from !== undefined && message.from.is_bot !== true) {
       // A person wrote: peer bots may talk in this chat again.
       peerGuard.human(message.chat.id);
@@ -2097,12 +2265,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       try {
         const group = await telegram.describeGroup(chatId, identity.id);
         const welcoming = welcome.describe(chatId);
+        const moves = tagMovesIn(chatId);
         const boosted = boosts.describe(chatId);
         return {
           kind: "group",
           group: {
             ...group,
             ...(welcoming !== undefined && { welcome: welcoming }),
+            ...(moves !== undefined && { tagMoves: moves }),
             ...(boosted !== undefined && { boosts: boosted }),
           },
         };
