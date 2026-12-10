@@ -1,5 +1,6 @@
 import type { Formatted, TextFormat, TgEntity } from "./format.js";
 import { formatText } from "./format.js";
+import type { JoinSource, WelcomeSourceKey } from "./join-source.js";
 import type { HelperRoute, Route, RouteSpec } from "./routes.js";
 
 /**
@@ -44,6 +45,32 @@ export interface WelcomeAnswer extends RouteSpec<WelcomeRoute> {
   photoMode: WelcomePhotoMode;
   /** Overrides the group's visibility for this level. */
   visibility?: WelcomeVisibility;
+  /**
+   * Per way in (`sources:` under a level): `off`, or the level's answer with
+   * some keys replaced. `owner-invited` comes first when it applies, then the
+   * join's kind; a way in that is not listed gets the level's answer.
+   */
+  sources?: ReadonlyMap<WelcomeSourceKey, WelcomeAnswer | "off">;
+}
+
+/**
+ * The answer for a join through `source`: the per-source override if there is
+ * one, the level's answer otherwise; undefined when that source is `off`.
+ */
+export function answerForSource(
+  answer: WelcomeAnswer,
+  source: JoinSource | undefined,
+): WelcomeAnswer | undefined {
+  if (answer.sources === undefined || source === undefined) {
+    return answer;
+  }
+  const chosen =
+    (source.ownerInvited ? answer.sources.get("owner-invited") : undefined) ??
+    answer.sources.get(source.kind);
+  if (chosen === "off") {
+    return undefined;
+  }
+  return chosen ?? answer;
 }
 
 /** The welcome settings of one group (or the bot's default for every group). */
@@ -88,6 +115,8 @@ export const WELCOME_PLACEHOLDERS = [
   "last_name",
   "username",
   "group",
+  "added_by",
+  "link_name",
 ] as const;
 export type WelcomePlaceholder = (typeof WELCOME_PLACEHOLDERS)[number];
 
@@ -188,6 +217,8 @@ export interface WelcomeRequestEvent {
   level: WelcomeLevel;
   /** True when this person was in the group before (a returning member). */
   rejoin: boolean;
+  /** How they joined (data from Telegram: names and link names are set by people). */
+  source?: JoinSource;
   joiner: WelcomeJoiner;
   instructions: string;
   model?: string;

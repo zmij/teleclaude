@@ -1,7 +1,9 @@
 import path from "node:path";
 import type { Formatted } from "../shared/format.js";
+import { classifyJoin, type JoinPerson, type JoinSource } from "../shared/join-source.js";
 import type { HelperRoute } from "../shared/routes.js";
 import {
+  answerForSource,
   renderWelcome,
   type WelcomeAnswer,
   type WelcomeConfig,
@@ -40,6 +42,35 @@ export function isJoin(
   const inside = (m: { status: string; [k: string]: unknown }) =>
     IN.has(m.status) || (m.status === "restricted" && m.is_member === true);
   return !inside(oldMember) && inside(newMember);
+}
+
+/**
+ * How someone joined, for a member update that is a join (else undefined).
+ * `ownerId` marks the owner's guests.
+ */
+export function joinSourceOf(update: MembershipUpdate, ownerId: number): JoinSource | undefined {
+  if (update.kind !== "member" || !isJoin(update.old, update.new)) {
+    return undefined;
+  }
+  const from = update.from;
+  const name = [from.first_name, from.last_name]
+    .filter((part) => part !== undefined && part !== "")
+    .join(" ");
+  const person: JoinPerson = {
+    id: from.id,
+    ...(from.username !== undefined && { username: from.username }),
+    ...(name !== "" && { name }),
+  };
+  return classifyJoin(
+    {
+      joinerId: update.new.user.id,
+      from: person,
+      ...(update.link !== undefined && { link: update.link }),
+      ...(update.viaJoinRequest === true && { viaJoinRequest: true }),
+      ...(update.viaFolderLink === true && { viaFolderLink: true }),
+    },
+    ownerId,
+  );
 }
 
 /** A welcome to post: text and pictures, where and how. */
@@ -186,7 +217,9 @@ export class WelcomeService {
     }
     this.#warned.delete(chatId);
     const level = this.#levelOf(user.id);
-    const answer = rules.levels.get(level);
+    const source = joinSourceOf(update, this.#deps.ownerId);
+    const levelAnswer = rules.levels.get(level);
+    const answer = levelAnswer === undefined ? undefined : answerForSource(levelAnswer, source);
     if (answer === undefined) {
       return;
     }
@@ -214,7 +247,7 @@ export class WelcomeService {
       ...(user.last_name !== undefined && { lastName: user.last_name }),
       ...(user.username !== undefined && { username: user.username }),
     };
-    const values = welcomeValues(joiner, update.chat.title);
+    const values = welcomeValues(joiner, update.chat.title, source);
     const visibility = answer.visibility ?? rules.visibility;
     const where = {
       chatId,
@@ -236,6 +269,7 @@ export class WelcomeService {
       route: answer.route,
       level,
       rejoin,
+      ...(source !== undefined && { source }),
       joiner,
       instructions: definition?.instructions ?? "",
       ...(definition?.model !== undefined && { model: definition.model }),
@@ -477,7 +511,11 @@ export class WelcomeService {
 }
 
 /** The placeholder values for a joiner. */
-export function welcomeValues(joiner: WelcomeJoiner, group: string | undefined): WelcomeValues {
+export function welcomeValues(
+  joiner: WelcomeJoiner,
+  group: string | undefined,
+  source?: JoinSource,
+): WelcomeValues {
   const name =
     [joiner.firstName, joiner.lastName]
       .filter((part) => part !== undefined && part !== "")
@@ -488,5 +526,10 @@ export function welcomeValues(joiner: WelcomeJoiner, group: string | undefined):
     last_name: joiner.lastName ?? "",
     username: joiner.username !== undefined ? `@${joiner.username}` : name,
     group: group ?? "the group",
+    added_by:
+      source?.kind === "added" && source.by !== undefined
+        ? (source.by.name ?? (source.by.username !== undefined ? `@${source.by.username}` : ""))
+        : "",
+    link_name: source?.link?.name ?? "",
   };
 }

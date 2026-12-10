@@ -8,6 +8,7 @@ import {
   fileDownloadUrl,
   isMissingThread,
   MAX_MESSAGE_LENGTH,
+  parseInviteLink,
   reactionTypes,
   splitMessage,
   Telegram,
@@ -188,5 +189,29 @@ describe("Telegram environments", () => {
     );
     expect(clientOptions("test").client.environment).toBe("test");
     expect(clientOptions("production").client.environment).toBe("prod");
+  });
+});
+
+describe("parseInviteLink", () => {
+  it("reads a ChatInviteLink, keeping the creator of a shortened link", () => {
+    expect(
+      parseInviteLink({
+        invite_link: "https://t.me/+AbC…",
+        name: "Friends",
+        creator: { id: 5, is_bot: false, first_name: "Mo", last_name: "D", username: "mod" },
+        creates_join_request: true,
+        is_primary: false,
+        is_revoked: false,
+      }),
+    ).toEqual({
+      link: "https://t.me/+AbC…",
+      name: "Friends",
+      creator: { id: 5, username: "mod", name: "Mo D" },
+      approval: true,
+    });
+    expect(parseInviteLink({ invite_link: "https://t.me/+x", creator: { id: "5" } })).toEqual({
+      link: "https://t.me/+x",
+    });
+    expect(parseInviteLink(undefined)).toBeUndefined();
   });
 });

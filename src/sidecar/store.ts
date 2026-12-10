@@ -69,7 +69,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 27;
+const SCHEMA_VERSION = 28;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -803,6 +803,13 @@ export class MessageStore {
       upgradeSessionSettings(db);
     }
     db.exec(BOOST_SCHEMA); // 26 → 27: group boosts
+    const memberEventColumns = db.prepare("PRAGMA table_info(member_events)").all() as {
+      name: string;
+    }[];
+    if (!memberEventColumns.some((column) => column.name === "source")) {
+      // 27 → 28: how each join happened (JSON JoinSource); older joins have none.
+      db.exec("ALTER TABLE member_events ADD COLUMN source TEXT");
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

@@ -1269,6 +1269,8 @@ export interface GroupInfo extends GroupRef {
   tagMoves?: string;
   /** The group's active boosts and boosters, as far as the bot has seen; absent: none. */
   boosts?: string;
+  /** The latest joins the bot saw and how each happened, newest first; absent: none recorded. */
+  recentJoins?: string[];
 }
 
 export interface BotInfo {

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AdminAction } from "../shared/admin.js";
+import { type JoinSource, parseJoinSource } from "../shared/join-source.js";
 import type { SenderRef } from "../shared/protocol.js";
 
 /**
@@ -31,6 +32,7 @@ export const ADMIN_SCHEMA = `
     by_id       INTEGER,
     detail      TEXT,                  -- join requests: the invite link used
     at          INTEGER NOT NULL
+    -- source TEXT (JSON JoinSource, how a join happened) is added by the 27 → 28 step
   );
   CREATE INDEX IF NOT EXISTS member_events_by_chat ON member_events (chat_id, at);
   CREATE TABLE IF NOT EXISTS member_watches (
@@ -69,6 +71,8 @@ export interface MemberEvent {
   status?: string;
   byId?: number;
   detail?: string;
+  /** For a change that is a join: how they joined. */
+  source?: JoinSource;
   at: number;
 }
 
@@ -134,8 +138,8 @@ export class AdminStore {
   recordMemberEvent(chatId: number, event: MemberEvent): void {
     this.#db
       .prepare(
-        `INSERT INTO member_events (chat_id, kind, user_id, user_name, username, old_status, status, by_id, detail, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO member_events (chat_id, kind, user_id, user_name, username, old_status, status, by_id, detail, source, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         chatId,
@@ -147,6 +151,7 @@ export class AdminStore {
         event.status ?? null,
         event.byId ?? null,
         event.detail ?? null,
+        event.source !== undefined ? JSON.stringify(event.source) : null,
         event.at,
       );
   }
@@ -168,12 +173,13 @@ export class AdminStore {
     );
   }
 
-  /** The latest member events of a chat, newest first. */
-  memberEvents(chatId: number, limit: number): MemberEvent[] {
+  /** The latest member events of a chat, newest first; `joinsOnly`: only joins with a known source. */
+  memberEvents(chatId: number, limit: number, joinsOnly = false): MemberEvent[] {
     const rows = this.#db
       .prepare(
-        `SELECT kind, user_id, user_name, username, old_status, status, by_id, detail, at
-         FROM member_events WHERE chat_id = ? ORDER BY at DESC, id DESC LIMIT ?`,
+        `SELECT kind, user_id, user_name, username, old_status, status, by_id, detail, source, at
+         FROM member_events WHERE chat_id = ? ${joinsOnly ? "AND source IS NOT NULL" : ""}
+         ORDER BY at DESC, id DESC LIMIT ?`,
       )
       .all(chatId, limit) as {
       kind: string;
@@ -184,21 +190,26 @@ export class AdminStore {
       status: string | null;
       by_id: number | null;
       detail: string | null;
+      source: string | null;
       at: number;
     }[];
-    return rows.map((r) => ({
-      kind: r.kind === "join-request" ? "join-request" : "change",
-      user: {
-        id: r.user_id,
-        ...(r.user_name !== null && { name: r.user_name }),
-        ...(r.username !== null && { username: r.username }),
-      },
-      ...(r.old_status !== null && { oldStatus: r.old_status }),
-      ...(r.status !== null && { status: r.status }),
-      ...(r.by_id !== null && { byId: r.by_id }),
-      ...(r.detail !== null && { detail: r.detail }),
-      at: r.at,
-    }));
+    return rows.map((r) => {
+      const source = r.source === null ? undefined : readSource(r.source);
+      return {
+        kind: r.kind === "join-request" ? "join-request" : "change",
+        user: {
+          id: r.user_id,
+          ...(r.user_name !== null && { name: r.user_name }),
+          ...(r.username !== null && { username: r.username }),
+        },
+        ...(r.old_status !== null && { oldStatus: r.old_status }),
+        ...(r.status !== null && { status: r.status }),
+        ...(r.by_id !== null && { byId: r.by_id }),
+        ...(r.detail !== null && { detail: r.detail }),
+        ...(source !== undefined && { source }),
+        at: r.at,
+      };
+    });
   }
 
   watchMembers(chatId: number, at = Date.now()): void {
@@ -340,4 +351,13 @@ function toMembership(row: MembershipRow): BotMembership & { byId?: number } {
     ...(row.by_id !== null && { byId: row.by_id }),
     updatedAt: row.updated_at,
   };
+}
+
+/** A stored source; a row that no longer parses is shown without one. */
+function readSource(json: string): JoinSource | undefined {
+  try {
+    return parseJoinSource(JSON.parse(json));
+  } catch {
+    return undefined;
+  }
 }

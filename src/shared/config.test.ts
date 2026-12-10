@@ -353,6 +353,50 @@ ${text}`).bots.get("a");
     });
   });
 
+  it("reads per-source welcome settings over the level's", () => {
+    const welcome = bot(
+      [
+        "    welcome:",
+        "      stranger:",
+        "        route: delegate",
+        "        delegate: { instructions: Be nice. }",
+        "        text: Hi {name}",
+        "        sources:",
+        "          direct: off",
+        "          added:",
+        '            text: "{added_by} brought {name}"',
+        "          owner-invited:",
+        "            route: deterministic",
+        "            text: A guest via {link_name}",
+      ].join("\n"),
+    )?.welcome;
+    const stranger = welcome?.default?.levels.get("stranger");
+    expect(stranger?.route).toBe("delegate");
+    expect(stranger?.sources?.get("direct")).toBe("off");
+    expect(stranger?.sources?.get("added")).toMatchObject({
+      route: "delegate",
+      delegate: { instructions: "Be nice." },
+      text: "{added_by} brought {name}",
+    });
+    expect(stranger?.sources?.get("owner-invited")).toEqual({
+      route: "deterministic",
+      text: "A guest via {link_name}",
+      photos: [],
+      photoMode: "alternate",
+    });
+    expect(stranger?.sources?.has("link")).toBe(false);
+    expect(() =>
+      bot(
+        "    welcome:\n      stranger:\n        text: Hi\n        sources:\n          walk-in: off",
+      ),
+    ).toThrow(/walk-in/);
+    expect(() =>
+      bot(
+        "    welcome:\n      stranger:\n        text: Hi\n        sources:\n          added:\n            sources: {}",
+      ),
+    ).toThrow(/cannot be nested/);
+  });
+
   it("refuses bad welcome settings", () => {
     expect(() => bot("    welcome:\n      stranger:\n        route: shout")).toThrow(/route/);
     expect(() => bot("    welcome:\n      stranger:\n        route: deterministic")).toThrow(

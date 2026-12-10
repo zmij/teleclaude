@@ -174,7 +174,9 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       groups: # optional: per group, by chat id: route, refusal, rate-per-hour
         -1001234567890: { route: ignore }
     welcome: # optional: greet people who join a group; only where Telegram gives the bot its "send welcome messages" admin right; see docs/welcome.md
-      stranger: { text: "Hi {first_name}, welcome to {group}!" } # per standing (owner, allowed, stranger): off, or a welcome; bots are never welcomed
+      stranger: # per standing (owner, allowed, stranger): off, or a welcome; bots are never welcomed
+        text: "Hi {first_name}, welcome to {group}!"
+        sources: { direct: off, owner-invited: { text: "Welcome, {name}!" } } # optional: per way in (added, link, request, folder, direct, owner-invited): off, or keys replacing the standing's; placeholders {added_by}, {link_name}
       groups: # optional: per group, by chat id; each key falls back to the ones above
         -1001234567890:
           allowed: {

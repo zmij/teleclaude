@@ -12,6 +12,7 @@ import type { SenderAccess, SenderRef, SessionEvent } from "../shared/protocol.j
 import type { AdminStore } from "./admin-store.js";
 import { senderName } from "./routing.js";
 import type { CallbackPress, MembershipUpdate, TelegramPort, TgChatMember } from "./telegram.js";
+import { joinSourceOf } from "./welcome.js";
 
 /** How long an action waits for the owner's confirmation. */
 export const CONFIRM_TIMEOUT_MS = 10 * 60 * 1000;
@@ -607,12 +608,14 @@ export class AdminService {
       return;
     }
     const user = this.#sender(update.new.user);
+    const source = joinSourceOf(update, this.#deps.ownerId);
     this.#deps.admin.recordMemberEvent(chat.id, {
       kind: "change",
       user,
       oldStatus,
       status,
       byId: update.from.id,
+      ...(source !== undefined && { source }),
       at,
     });
     if (this.#deps.admin.watchesMembers(chat.id)) {

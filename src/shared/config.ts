@@ -12,6 +12,7 @@ import {
   type BoostThanks,
   type BoostThanksRoute,
 } from "./boosts.js";
+import { WELCOME_SOURCE_KEYS, type WelcomeSourceKey } from "./join-source.js";
 import { isReactionEmoji } from "./reactions.js";
 import {
   type LooseRouteSpec,
@@ -1785,6 +1786,7 @@ const WELCOME_ANSWER_KEYS = [
   "photos",
   "mode",
   "visibility",
+  "sources",
   ...ROUTE_SPEC_KEYS,
 ];
 
@@ -1962,6 +1964,47 @@ function readInstructionsFile(value: unknown, where: string, baseDir: string | u
   }
 }
 
+/**
+ * A level's `sources:`: per way in (see WELCOME_SOURCE_KEYS), `off` or a map of
+ * keys that replace the level's. A source that names any route key (route,
+ * triage, delegate, instructions, model) brings its own route settings; other
+ * keys it leaves out come from the level.
+ */
+function parseWelcomeSources(
+  value: unknown,
+  level: Record<string, unknown>,
+  where: string,
+  baseDir: string | undefined,
+): Map<WelcomeSourceKey, WelcomeAnswer | "off"> {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...WELCOME_SOURCE_KEYS], where);
+  const sources = new Map<WelcomeSourceKey, WelcomeAnswer | "off">();
+  for (const key of WELCOME_SOURCE_KEYS) {
+    if (!(key in map)) {
+      continue;
+    }
+    const entry = map[key];
+    const at = `${where}.${key}`;
+    if (entry === "off" || entry === false || entry === null) {
+      sources.set(key, "off");
+      continue;
+    }
+    const own = expectMap(entry, at);
+    if ("sources" in own) {
+      throw new ConfigError(`${at}: sources cannot be nested`);
+    }
+    const ownRoute = (ROUTE_SPEC_KEYS as readonly string[]).some((k) => k in own);
+    const inherited = Object.fromEntries(
+      Object.entries(level).filter(
+        ([k]) =>
+          k !== "sources" && !(ownRoute && (ROUTE_SPEC_KEYS as readonly string[]).includes(k)),
+      ),
+    );
+    sources.set(key, parseWelcomeAnswer({ ...inherited, ...own }, at, baseDir));
+  }
+  return sources;
+}
+
 function parseWelcomeAnswer(
   value: unknown,
   where: string,
@@ -1969,6 +2012,10 @@ function parseWelcomeAnswer(
 ): WelcomeAnswer {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
+  const sources =
+    map.sources === undefined
+      ? undefined
+      : parseWelcomeSources(map.sources, map, `${where}.sources`, baseDir);
   const spec = parseWelcomeRoute(map, where, baseDir);
   let text: string | undefined;
   if (map.text !== undefined) {
@@ -2005,6 +2052,7 @@ function parseWelcomeAnswer(
     photos,
     photoMode: mode,
     ...(visibility !== undefined && { visibility }),
+    ...(sources !== undefined && sources.size > 0 && { sources }),
   };
 }
 
