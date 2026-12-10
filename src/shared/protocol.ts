@@ -1267,6 +1267,8 @@ export interface GroupInfo extends GroupRef {
   welcome?: string;
   /** Whether tags' move actions work in this group, and why not; absent: none configured. */
   tagMoves?: string;
+  /** The group's active boosts and boosters, as far as the bot has seen; absent: none. */
+  boosts?: string;
 }
 
 export interface BotInfo {

@@ -10,6 +10,7 @@ import type {
   InputMediaVideo,
   ReactionType,
 } from "grammy/types";
+import { BOOST_SOURCES, type BoostSource } from "../shared/boosts.js";
 import type { BotEnvironment, Secret } from "../shared/config.js";
 import { splitFormatted, type TgEntity } from "../shared/format.js";
 import type { BotSettings, GroupInfo } from "../shared/protocol.js";
@@ -206,6 +207,64 @@ export interface TgManagedBotUpdate {
   bot: { id: number; is_bot?: boolean; first_name?: string; username?: string };
 }
 
+/**
+ * A group boost added or removed (Bot API `chat_boost` / `removed_chat_boost`,
+ * sent only to administrators that ask for them), parsed at the boundary.
+ */
+export type BoostUpdate = {
+  chat: TgUpdateChat;
+  boostId: string;
+  source: BoostSource;
+  /** Who boosted, when Telegram says (not for unclaimed giveaways). */
+  user?: TgChatMember["user"];
+} & (
+  | { kind: "added"; addedAt: number; expiresAt: number }
+  | { kind: "removed"; removedAt: number }
+);
+
+/** Reads a raw ChatBoostUpdated / ChatBoostRemoved; undefined when it isn't one. */
+export function parseBoostUpdate(kind: "added" | "removed", raw: unknown): BoostUpdate | undefined {
+  if (raw === null || typeof raw !== "object") {
+    return undefined;
+  }
+  const u = raw as Record<string, unknown>;
+  const chat = u.chat as { id?: unknown; type?: unknown; title?: unknown } | undefined;
+  if (chat === undefined || typeof chat.id !== "number" || typeof chat.type !== "string") {
+    return undefined;
+  }
+  const boost = (kind === "added" ? u.boost : u) as Record<string, unknown> | undefined;
+  if (boost === undefined || typeof boost.boost_id !== "string") {
+    return undefined;
+  }
+  const rawSource = boost.source as { source?: unknown; user?: unknown } | undefined;
+  const source =
+    typeof rawSource?.source === "string" &&
+    (BOOST_SOURCES as readonly string[]).includes(rawSource.source)
+      ? (rawSource.source as BoostSource)
+      : "unknown";
+  const user = rawSource?.user as TgChatMember["user"] | undefined;
+  const base = {
+    chat: {
+      id: chat.id,
+      type: chat.type,
+      ...(typeof chat.title === "string" && { title: chat.title }),
+    },
+    boostId: boost.boost_id,
+    source,
+    ...(user !== undefined && typeof user.id === "number" && { user }),
+  };
+  if (kind === "added") {
+    if (typeof boost.add_date !== "number" || typeof boost.expiration_date !== "number") {
+      return undefined;
+    }
+    return { ...base, kind, addedAt: boost.add_date, expiresAt: boost.expiration_date };
+  }
+  if (typeof u.remove_date !== "number") {
+    return undefined;
+  }
+  return { ...base, kind, removedAt: u.remove_date };
+}
+
 export type ReactionUpdate =
   | {
       kind: "change";
@@ -297,6 +356,7 @@ export interface TelegramPort {
     onMembership?: (update: MembershipUpdate) => Promise<void>,
     onWidgetQuery?: (query: TgWidgetQuery) => Promise<void>,
     onManagedBot?: (update: TgManagedBotUpdate) => Promise<void>,
+    onBoost?: (update: BoostUpdate) => Promise<void>,
   ): void;
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
@@ -788,6 +848,7 @@ export class Telegram implements TelegramPort {
     onMembership?: (update: MembershipUpdate) => Promise<void>,
     onWidgetQuery?: (query: TgWidgetQuery) => Promise<void>,
     onManagedBot?: (update: TgManagedBotUpdate) => Promise<void>,
+    onBoost?: (update: BoostUpdate) => Promise<void>,
   ): void {
     if (this.#bot !== undefined) {
       throw new Error("already polling");
@@ -828,6 +889,26 @@ export class Telegram implements TelegramPort {
       bot.use((ctx, next) => {
         const update = (ctx.update as { managed_bot?: TgManagedBotUpdate }).managed_bot;
         return update === undefined ? next() : onManagedBot(update);
+      });
+    }
+    if (onBoost !== undefined) {
+      // Read off the raw update and parsed at the boundary (BoostUpdate).
+      bot.use((ctx, next) => {
+        const raw = ctx.update as { chat_boost?: unknown; removed_chat_boost?: unknown };
+        const update =
+          raw.chat_boost !== undefined
+            ? parseBoostUpdate("added", raw.chat_boost)
+            : raw.removed_chat_boost !== undefined
+              ? parseBoostUpdate("removed", raw.removed_chat_boost)
+              : undefined;
+        if (update !== undefined) {
+          return onBoost(update);
+        }
+        if (raw.chat_boost !== undefined || raw.removed_chat_boost !== undefined) {
+          this.#log("a boost update could not be read; ignored");
+          return;
+        }
+        return next();
       });
     }
     bot.on("message", (ctx) => onMessage(ctx.message));
@@ -939,6 +1020,9 @@ export class Telegram implements TelegramPort {
           "widget_query" as "message",
           // Bots this bot manages: created, new token, new owner (Bot API 9.6).
           "managed_bot" as "message",
+          // Group boosts (administrators only, by name).
+          "chat_boost",
+          "removed_chat_boost",
         ],
       })
       .then(

@@ -124,6 +124,8 @@ export interface TgMessage extends TgMedia {
   /** The General topic, which has no thread id of its own in messages. */
   general_forum_topic_hidden?: object | undefined;
   general_forum_topic_unhidden?: object | undefined;
+  /** Service message: the sender boosted the group (`boost_count` boosts at once). */
+  boost_added?: { boost_count: number } | undefined;
   date: number;
   chat: TgChat;
   from?: TgUser | undefined;
@@ -174,7 +176,9 @@ export type IgnoreReason =
   /** A forwarded message in a group: stored, readable through history, never acted on. */
   | "forwarded"
   /** A message the bot learned of only because it was pinned (from a pin service message or getChat). */
-  | "pinned";
+  | "pinned"
+  /** A service message: someone boosted the group. Stored as a boost event, never acted on. */
+  | "boost";
 
 /** Commands the sidecar answers itself. */
 export const BOT_COMMANDS = {
@@ -250,6 +254,9 @@ export function route(
   > = new Map(),
 ): Route {
   const { chat, from } = message;
+  if (message.boost_added !== undefined) {
+    return { action: "ignore", reason: "boost" };
+  }
   if (from === undefined || chat.type === "channel") {
     return { action: "ignore", reason: "unsupported-chat" };
   }
@@ -494,6 +501,15 @@ export function textWithLinks(text: string, entities: readonly TgEntity[] | unde
 }
 
 /** A message's text, else its caption, with text links' addresses kept (see textWithLinks). */
+/** What the store keeps as the text of a service message it recognises (no text of its own). */
+export function serviceText(message: TgMessage): string | undefined {
+  if (message.boost_added !== undefined) {
+    const count = message.boost_added.boost_count;
+    return count > 1 ? `[boosted the group ×${count}]` : "[boosted the group]";
+  }
+  return undefined;
+}
+
 export function messageText(message: TgMessage): string | undefined {
   if (message.text !== undefined) {
     return textWithLinks(message.text, message.entities);

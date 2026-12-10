@@ -617,6 +617,7 @@ interface GroupInfo extends GroupRef {
   /** Whether the bot's welcome settings are on here, and why not. */
   welcome?: string;
   tagMoves?: string;
+  boosts?: string;
 }
 
 type InfoResult =
@@ -4322,6 +4323,7 @@ function formatInfo(info: InfoResult): string {
     `• Members may by default: ${words(g.memberPermissions)}`,
     ...(g.welcome !== undefined ? [`• Welcome messages: ${g.welcome}`] : []),
     ...(g.tagMoves !== undefined ? [`• Tag moves: ${g.tagMoves}`] : []),
+    ...(g.boosts !== undefined ? [`• Boosts: ${g.boosts}`] : []),
   ].join("\n");
 }
 
