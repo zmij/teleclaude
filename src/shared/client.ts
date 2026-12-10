@@ -1,6 +1,7 @@
 import { connect, type Socket } from "node:net";
 import type { AdminOutcome } from "./admin.js";
 import type { ButtonPress } from "./buttons.js";
+import type { GuardOutcome } from "./guard.js";
 import { encode, NdjsonDecoder } from "./ndjson.js";
 import type { PermissionOutcome } from "./permission.js";
 import type { PollState, PollSummary } from "./polls.js";
@@ -72,6 +73,7 @@ export interface Reply {
   own?: OwnMessageOutcome;
   permission?: PermissionOutcome;
   welcome?: WelcomeOutcome;
+  guard?: GuardOutcome;
 }
 
 /** A connection to a sidecar's IPC socket. */
@@ -186,6 +188,7 @@ export class SidecarConnection {
         ...(message.own !== undefined && { own: message.own }),
         ...(message.permission !== undefined && { permission: message.permission }),
         ...(message.welcome !== undefined && { welcome: message.welcome }),
+        ...(message.guard !== undefined && { guard: message.guard }),
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

@@ -535,8 +535,11 @@ export class AdminService {
     };
   }
 
-  /** Membership updates: the bot's own status, member changes, join requests. */
-  async onMembership(update: MembershipUpdate): Promise<void> {
+  /**
+   * Membership updates: the bot's own status, member changes, join requests.
+   * `guarded`: the guard answers this join request and tells the session itself.
+   */
+  async onMembership(update: MembershipUpdate, guarded = false): Promise<void> {
     const at = update.date * 1000;
     const chat = update.chat;
     const by = this.#sender(update.from);
@@ -548,6 +551,9 @@ export class AdminService {
         ...(update.inviteLink !== undefined && { detail: update.inviteLink }),
         at,
       });
+      if (guarded) {
+        return;
+      }
       this.#deps.notify({
         type: "join-request",
         chatId: chat.id,

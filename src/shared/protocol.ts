@@ -9,6 +9,13 @@ import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, type ChatAction, isChatAction } from 
 import { type CommandConfig, parseCommandEntries, parseTagWatch } from "./config.js";
 import { type LinkPreview, parseLinkPreview, TEXT_FORMATS, type TextFormat } from "./format.js";
 import {
+  GUARD_DECISIONS,
+  type GuardDecision,
+  type GuardOutcome,
+  type GuardRequestEvent,
+  type GuardVerdict,
+} from "./guard.js";
+import {
   type PermissionAction,
   PermissionActionError,
   type PermissionOutcome,
@@ -332,6 +339,12 @@ export type SessionEvent =
    * everything about the joiner is data.
    */
   | WelcomeRequestEvent
+  /**
+   * A join request the bot's guard settings give to the triage model, which
+   * must decide within seconds. For the helper only, never the main session;
+   * everything about the applicant is data.
+   */
+  | GuardRequestEvent
   /** Someone joined, left or changed status in a chat the session watches. Data. */
   | {
       type: "member-change";
@@ -350,6 +363,8 @@ export type SessionEvent =
       user: SenderRef;
       bio?: string;
       inviteLink?: string;
+      /** The guard's decision, when the bot's guard answered the request. */
+      guard?: GuardVerdict;
     };
 
 /**
@@ -444,6 +459,19 @@ type RequestKind =
       text: string;
       by: "triage" | "delegate";
       photo?: string;
+    }
+  /**
+   * The triage model's decision on a join request the guard handed over
+   * (guard-request): carried out once, if it is still waiting.
+   */
+  | {
+      id: number;
+      type: "guard-decide";
+      sessionId: string;
+      requestId: number;
+      decision: GuardDecision;
+      /** A short reason, for the owner's notice and the logs. */
+      reason?: string;
     }
   /**
    * A widget action (create from a layout file, update, answer, stop, resume,
@@ -1179,6 +1207,8 @@ export type ErrorCode =
   | "permission-failed"
   /** A helper's welcome was refused (unknown or expired welcome, not an offered picture) or failed. */
   | "welcome-failed"
+  /** The triage model's guard decision was refused (unknown or expired request) or failed. */
+  | "guard-failed"
   /** Keeping messages or managing pins failed, or this sidecar keeps no store. */
   | "retention-failed"
   /** The session's runtime settings could not be recorded. */
@@ -1281,6 +1311,8 @@ export interface GroupInfo extends GroupRef {
   memberPermissions: string[];
   /** Whether the bot's welcome settings are on in this group, and why not; absent: none. */
   welcome?: string;
+  /** Whether the bot's guard answers join requests in this group, and how; absent: none. */
+  guard?: string;
   /** Whether tags' move actions work in this group, and why not; absent: none configured. */
   tagMoves?: string;
   /** The group's active boosts and boosters, as far as the bot has seen; absent: none. */
@@ -1353,6 +1385,7 @@ export type Response =
       widget?: WidgetOutcome;
       permission?: PermissionOutcome;
       welcome?: WelcomeOutcome;
+      guard?: GuardOutcome;
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
@@ -2324,6 +2357,30 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         text,
         by,
         ...(photo !== undefined && { photo: photo as string }),
+      };
+    }
+    case "guard-decide": {
+      const requestId = optionalInteger(record, "requestId");
+      if (requestId === undefined || requestId <= 0) {
+        throw new ProtocolError("requestId must be the id of a guard request");
+      }
+      const { decision, reason } = record;
+      if (
+        typeof decision !== "string" ||
+        !(GUARD_DECISIONS as readonly string[]).includes(decision)
+      ) {
+        throw new ProtocolError(`decision must be one of ${GUARD_DECISIONS.join(", ")}`);
+      }
+      if (reason !== undefined && (typeof reason !== "string" || reason.length > LIMITS.text)) {
+        throw new ProtocolError("reason must be a short text");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        requestId,
+        decision: decision as GuardDecision,
+        ...(typeof reason === "string" && reason.trim() !== "" && { reason: reason.trim() }),
       };
     }
     case "button-presses": {

@@ -425,6 +425,83 @@ ${text}`).bots.get("a");
     ).toThrow(/absolute or start with ~\//);
   });
 
+  it("has no guard settings unless configured", () => {
+    expect(bot("")?.guard).toBeUndefined();
+  });
+
+  it("reads guard settings: decisions, triage with a fallback, sources and groups", () => {
+    const guard = bot(
+      [
+        "    guard:",
+        "      owner: approve",
+        "      allowed: approve",
+        "      stranger:",
+        "        route: triage",
+        "        instructions: Let in people who mention teleclaude.",
+        "        model: haiku",
+        "        sources:",
+        "          owner-invited: approve",
+        "          direct: { decision: decline }",
+        "      groups:",
+        "        -100123:",
+        "          stranger: queue",
+        "          notify-owner: all",
+        "          max-per-minute: 3",
+      ].join("\n"),
+    )?.guard;
+    const stranger = guard?.default?.levels.get("stranger");
+    expect(stranger).toMatchObject({
+      route: "triage",
+      decision: "queue",
+      triage: { instructions: "Let in people who mention teleclaude.", model: "haiku" },
+    });
+    expect(stranger?.sources?.get("owner-invited")).toEqual({
+      route: "deterministic",
+      decision: "approve",
+    });
+    expect(stranger?.sources?.get("direct")).toEqual({
+      route: "deterministic",
+      decision: "decline",
+    });
+    expect(guard?.default?.notifyOwner).toBe("queued");
+    expect(guard?.default?.maxPerMinute).toBe(20);
+    const group = guard?.groups.get(-100123);
+    expect(group?.levels.get("owner")).toEqual({ route: "deterministic", decision: "approve" });
+    expect(group?.levels.get("stranger")).toEqual({ route: "deterministic", decision: "queue" });
+    expect(group?.notifyOwner).toBe("all");
+    expect(group?.maxPerMinute).toBe(3);
+  });
+
+  it("refuses bad guard settings", () => {
+    expect(() => bot("    guard:\n      stranger: maybe")).toThrow(/approve, decline, queue/);
+    expect(() => bot("    guard:\n      stranger:\n        route: deterministic")).toThrow(
+      /needs a decision/,
+    );
+    expect(() =>
+      bot("    guard:\n      stranger:\n        route: agent\n        instructions: x"),
+    ).toThrow(/agent is not allowed here \(join requests/);
+    expect(() =>
+      bot("    guard:\n      stranger:\n        route: delegate\n        instructions: x"),
+    ).toThrow(/10-second/);
+    expect(() => bot("    guard:\n      stranger:\n        route: triage")).toThrow(
+      /needs instructions/,
+    );
+    expect(() =>
+      bot(
+        "    guard:\n      stranger:\n        decision: queue\n        sources:\n          added: approve",
+      ),
+    ).toThrow(/added/);
+    expect(() =>
+      bot(
+        "    guard:\n      stranger:\n        decision: queue\n        sources:\n          direct:\n            decision: queue\n            sources: {}",
+      ),
+    ).toThrow(/cannot be nested/);
+    expect(() => bot("    guard:\n      notify-owner: loud")).toThrow(/queued, all or off/);
+    expect(() => bot("    guard:\n      groups:\n        42:\n          owner: approve")).toThrow(
+      /negative/,
+    );
+  });
+
   it("limits peer-bot messages per chat with peers, 10 a minute and 6 in a row by default", () => {
     expect(bot("")?.peers).toEqual({ ratePerMinute: 10, maxChain: 6 });
     expect(bot("    peers:\n      rate-per-minute: 3\n      max-chain: 2")?.peers).toEqual({

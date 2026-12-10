@@ -68,4 +68,5 @@ from), then records it. A failed lookup is tried again ten minutes later at the 
 Joins and leaves of other members are recorded while the bot is an administrator
 (`manage_group member_events` reads them); with `watch_members` they also reach the session.
 Join requests (for invite links that need approval) reach the session as data, to approve or
-decline when you or the instructions say so.
+decline when you or the instructions say so. The bot's [guard](guard.md) can answer them itself,
+by the applicant's standing, and must when a group makes the bot its guard.

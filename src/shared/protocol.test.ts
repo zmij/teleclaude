@@ -1041,6 +1041,40 @@ describe("keep and pins requests", () => {
   });
 });
 
+describe("guard decisions", () => {
+  it("reads the triage model's decision on a join request", () => {
+    expect(
+      parseRequest({
+        id: 1,
+        type: "guard-decide",
+        sessionId: "s",
+        requestId: 4,
+        decision: "decline",
+        reason: " spam bio ",
+      }),
+    ).toEqual({
+      id: 1,
+      type: "guard-decide",
+      sessionId: "s",
+      requestId: 4,
+      decision: "decline",
+      reason: "spam bio",
+    });
+    expect(() =>
+      parseRequest({
+        id: 2,
+        type: "guard-decide",
+        sessionId: "s",
+        requestId: 4,
+        decision: "maybe",
+      }),
+    ).toThrow(/approve, decline, queue/);
+    expect(() =>
+      parseRequest({ id: 3, type: "guard-decide", sessionId: "s", decision: "queue" }),
+    ).toThrow(/requestId/);
+  });
+});
+
 describe("meters", () => {
   const meter = {
     route: "agent",

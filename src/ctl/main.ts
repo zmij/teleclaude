@@ -196,6 +196,8 @@ const options = {
   meter: { type: "string" },
   range: { type: "string" },
   welcome: { type: "string" },
+  request: { type: "string" },
+  decision: { type: "string" },
   by: { type: "string" },
   photo: { type: "string" },
   seconds: { type: "string" },
@@ -734,6 +736,25 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         text,
         by: values.by,
         ...(values.photo !== undefined && { photo: values.photo }),
+      };
+    }
+    case "guard-decide": {
+      // The triage model's decision on a join request the guard handed over; the reason on stdin.
+      const reason = await readStdin();
+      const requestId = integer("request", values.request);
+      if (requestId === undefined) {
+        throw new Error("--request is required: the guard request's id");
+      }
+      const decision = values.decision;
+      if (decision !== "approve" && decision !== "decline" && decision !== "queue") {
+        throw new Error("--decision must be approve, decline or queue");
+      }
+      return {
+        type: "guard-decide",
+        sessionId,
+        requestId,
+        decision,
+        ...(reason.trim() !== "" && { reason: reason.trim() }),
       };
     }
     case "edit": {

@@ -5,6 +5,7 @@ import type { AdminAction, AdminOutcome } from "../shared/admin.js";
 import type { ButtonPress } from "../shared/buttons.js";
 import { CHAT_ACTION_DEFAULT_MS, type ChatAction } from "../shared/chat-actions.js";
 import type { CommandConfig } from "../shared/config.js";
+import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import type { PermissionAction, PermissionOutcome } from "../shared/permission.js";
 import type { PollSpec, PollState, PollSummary } from "../shared/polls.js";
@@ -249,6 +250,12 @@ export interface SidecarServerOptions {
     by: "triage" | "delegate";
     photo?: string;
   }) => Promise<WelcomeOutcome>;
+  /** Carries out the triage model's decision on a pending join request. Throws to refuse. */
+  guardDecide?: (decision: {
+    requestId: number;
+    decision: GuardDecision;
+    reason?: string;
+  }) => Promise<GuardOutcome>;
   /** Metrics and spans for requests and session events (tests may leave it out). */
   telemetry?: SidecarTelemetry;
   /** The metrics snapshot for `metrics` requests. */
@@ -1309,6 +1316,28 @@ export class SidecarServer {
           this.#write(connection, { type: "response", id, ok: true, welcome });
         } catch (error) {
           this.#respond(connection, id, "welcome-failed", error as Error);
+        }
+        return;
+      }
+      case "guard-decide": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.guardDecide;
+        if (run === undefined) {
+          this.#respond(connection, id, "guard-failed", "this sidecar answers no join requests");
+          return;
+        }
+        try {
+          const guard = await run({
+            requestId: request.requestId,
+            decision: request.decision,
+            ...(request.reason !== undefined && { reason: request.reason }),
+          });
+          this.#write(connection, { type: "response", id, ok: true, guard });
+        } catch (error) {
+          this.#respond(connection, id, "guard-failed", error as Error);
         }
         return;
       }

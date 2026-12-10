@@ -87,6 +87,8 @@ export interface TgChatMember {
     first_name?: string;
     last_name?: string;
     username?: string;
+    language_code?: string;
+    is_premium?: boolean;
   };
   [flag: string]: unknown;
 }
@@ -125,6 +127,11 @@ export type MembershipUpdate =
       inviteLink?: string;
       /** The invite link's details, when the request came through one. */
       link?: JoinLink;
+      /**
+       * The guard query (Bot API 10.1), when the group made the bot its guard:
+       * it must be answered within 10 seconds.
+       */
+      queryId?: string;
       date: number;
     };
 
@@ -1043,8 +1050,15 @@ export class Telegram implements TelegramPort {
           from: TgChatMember["user"];
           bio?: string;
           invite_link?: { invite_link: string };
+          query_id?: unknown;
           date: number;
         };
+        const queryId =
+          typeof r.query_id === "string" && r.query_id !== ""
+            ? r.query_id
+            : typeof r.query_id === "number"
+              ? String(r.query_id)
+              : undefined;
         const link = parseInviteLink(r.invite_link);
         return onMembership({
           kind: "join-request",
@@ -1053,6 +1067,7 @@ export class Telegram implements TelegramPort {
           ...(r.bio !== undefined && { bio: r.bio }),
           ...(r.invite_link !== undefined && { inviteLink: r.invite_link.invite_link }),
           ...(link !== undefined && { link }),
+          ...(queryId !== undefined && { queryId }),
           date: r.date,
         });
       });

@@ -20,6 +20,7 @@ import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
 import { hashtagsInText, tagsColumn } from "../shared/tags.js";
 import { ADMIN_SCHEMA, AdminStore } from "./admin-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
+import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import {
@@ -69,7 +70,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 28;
+const SCHEMA_VERSION = 29;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -632,6 +633,8 @@ export class MessageStore {
   readonly usage: UsageStore;
   /** Boosts of the groups the bot is in. */
   readonly boosts: BoostStore;
+  /** Join requests the guard answered. */
+  readonly guard: GuardStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -646,6 +649,7 @@ export class MessageStore {
     this.welcome = new WelcomeStore(db);
     this.usage = new UsageStore(db);
     this.boosts = new BoostStore(db);
+    this.guard = new GuardStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -810,6 +814,7 @@ export class MessageStore {
       // 27 → 28: how each join happened (JSON JoinSource); older joins have none.
       db.exec("ALTER TABLE member_events ADD COLUMN source TEXT");
     }
+    db.exec(GUARD_SCHEMA); // 28 → 29: join requests the guard answered
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

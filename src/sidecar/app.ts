@@ -64,6 +64,7 @@ import {
 } from "./alerts.js";
 import { BoostService } from "./boosts.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
+import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import {
   applyManagedAction,
@@ -2314,6 +2315,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       try {
         const group = await telegram.describeGroup(chatId, identity.id);
         const welcoming = welcome.describe(chatId);
+        const guarding = guard.describe(chatId);
         const moves = tagMovesIn(chatId);
         const boosted = boosts.describe(chatId);
         const joins = recentJoins(store.admin.memberEvents(chatId, RECENT_JOINS, true));
@@ -2322,6 +2324,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           group: {
             ...group,
             ...(welcoming !== undefined && { welcome: welcoming }),
+            ...(guarding !== undefined && { guard: guarding }),
             ...(moves !== undefined && { tagMoves: moves }),
             ...(boosted !== undefined && { boosts: boosted }),
             ...(joins.length > 0 && { recentJoins: joins }),
@@ -2426,7 +2429,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           if (
             !(await admin.onPress(press)) &&
             !(await permissions.onPress(press)) &&
-            !(await accessRequests.onPress(press))
+            !(await accessRequests.onPress(press)) &&
+            !(await guard.onPress(press))
           ) {
             await onCallback(press);
           }
@@ -2456,10 +2460,18 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             },
           );
         }
+        const guarded = guard.claims(update);
         try {
-          await admin.onMembership(update);
+          await admin.onMembership(update, guarded);
         } catch (error) {
           log(`handling a membership update failed: ${(error as Error).message}`);
+        }
+        try {
+          // Join requests the guard answers (a guard query within 10 seconds).
+          await guard.onJoinRequest(update);
+          await guard.onMembership(update);
+        } catch (error) {
+          log(`answering a join request failed: ${(error as Error).message}`);
         }
         try {
           await welcome.onMembership(update);
@@ -2650,6 +2662,74 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     now,
   });
   welcome.start();
+
+  // The guard (guard:): answers join requests where the group made the bot its
+  // guard, or where it may approve them as an administrator.
+  const guard = new GuardService({
+    config: () => bot.guard,
+    ownerId: bot.ownerId,
+    access: () => store.access(bot.ownerId),
+    membership: (chatId) => store.admin.membership(chatId),
+    store: store.guard,
+    wasMemberBefore: (chatId, userId, before) =>
+      store.admin.wasMemberBefore(chatId, userId, before),
+    answerQuery: async (queryId, result) => {
+      await telegram.callApi("answerChatJoinRequestQuery", { query_id: queryId, result });
+    },
+    approve: async (chatId, userId) => {
+      await telegram.callApi("approveChatJoinRequest", { chat_id: chatId, user_id: userId });
+    },
+    decline: async (chatId, userId) => {
+      await telegram.callApi("declineChatJoinRequest", { chat_id: chatId, user_id: userId });
+    },
+    toHelpers: (event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    notifySession: (notice) => {
+      server.notifyAttached({
+        type: "join-request",
+        chatId: notice.chatId,
+        ...(notice.title !== undefined && { title: notice.title }),
+        user: { ...notice.user, access: accessOf(notice.user.id) },
+        ...(notice.bio !== undefined && { bio: notice.bio }),
+        ...(notice.inviteLink !== undefined && { inviteLink: notice.inviteLink }),
+        guard: notice.guard,
+      });
+    },
+    tellOwner: async (text, keyboard, queued) => {
+      const messageIds = await telegram.send(bot.ownerId, text, {
+        ...(keyboard !== undefined && { replyMarkup: keyboard }),
+        silent: noticeSilent(queued ? "join-queued" : "join-decided", bot.quietNotices),
+      });
+      recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
+      const [id] = messageIds;
+      if (id === undefined) {
+        throw new Error("Telegram returned no message for the notice");
+      }
+      return id;
+    },
+    editOwnerMessage: async (messageId, text, keyboard) => {
+      await telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: messageId,
+        text,
+        ...(keyboard !== undefined && { reply_markup: keyboard }),
+      });
+    },
+    answerPress: async (pressId, text) => {
+      try {
+        await telegram.answerCallback(pressId, text);
+      } catch (error) {
+        log(`answering a join request press failed: ${(error as Error).message}`);
+      }
+    },
+    events: events.child("guard"),
+    now,
+  });
 
   // Bots this bot manages (Bot Management Mode); their tokens go to managed-bots.yaml.
   const configFile = deps.configFile ?? defaultConfigPath();
@@ -3025,6 +3105,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     usage: (range, by) => store.usage.report(range, by),
     bots: (ask) => handleBotsRequest(managed, ask),
     welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
+    guardDecide: (d) => guard.decideFromHelper(d.requestId, d.decision, d.reason),
     access: (ask) =>
       handleAccessRequest(
         {
@@ -3285,6 +3366,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       permissions.stopAll();
       widgets.stop();
       welcome.stop();
+      guard.stop();
       await statusBoard?.close();
       await menus;
       await telegram.stopPolling();
