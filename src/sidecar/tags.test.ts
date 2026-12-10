@@ -99,6 +99,18 @@ describe("matchTags", () => {
     expect(matchTags(["bug"], [watch("bug")], GROUP, false).dispatch?.tag).toBe("bug");
   });
 
+  it("never dispatches a stranger's message to the session, only to a helper", () => {
+    const toSession = matchTags(["bug"], [watch("bug", { to: "session" })], GROUP, false, true);
+    expect(toSession.matched.map((w) => w.tag)).toEqual(["bug"]);
+    expect(toSession.dispatch).toBeUndefined();
+    expect(
+      matchTags(["bug"], [watch("bug", { to: "triage" })], GROUP, false, true).dispatch?.to,
+    ).toBe("triage");
+    expect(
+      matchTags(["bug"], [watch("bug", { to: "agent" })], GROUP, false, true).dispatch?.to,
+    ).toBe("agent");
+  });
+
   it("dispatches by the first watch with a target; keep-only watches only keep", () => {
     const keepOnly: TagWatch = { tag: "log", from: "all", retention: "forever" };
     const match = matchTags(["log", "bug"], [keepOnly, watch("bug")], GROUP, true);

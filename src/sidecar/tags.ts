@@ -51,6 +51,11 @@ export function matchTags(
   chatId: number,
   /** Whether the sender has access to the bot in this chat. */
   allowed: boolean,
+  /**
+   * Whether the sender is a stranger (no access at all, and not a peer bot):
+   * their tagged messages may go to a helper, never to the session itself.
+   */
+  stranger = false,
 ): TagMatch {
   if (tags.length === 0) {
     return { matched: [], others: [] };
@@ -61,7 +66,11 @@ export function matchTags(
   );
   const primary = matched.find((watch) => watch.to !== undefined);
   const dispatch =
-    primary === undefined || (primary.from === "allowed" && !allowed) ? undefined : primary;
+    primary === undefined ||
+    (primary.from === "allowed" && !allowed) ||
+    (primary.to === "session" && stranger)
+      ? undefined
+      : primary;
   const lead = dispatch ?? primary ?? matched[0];
   return {
     matched,

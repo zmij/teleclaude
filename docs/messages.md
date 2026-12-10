@@ -6,7 +6,8 @@ session. This guide covers those rules, forwarded messages, history and access.
 ## Who reaches Claude
 
 - **Private chats:** messages from you (the `owner-id`) and from users you have granted DM access
-  reach the attached session. Anyone else gets a polite refusal.
+  reach the attached session. Anyone else gets a polite refusal; see
+  [People without access](#people-without-access).
 - **Groups:** messages that mention the bot (`@your_bot ...`) or reply to one of its messages (any
   kind of message, voice included), from you or from users you have granted group access. A reply
   to a message that mentions the bot, or to a message that already reached the session through it,
@@ -354,6 +355,47 @@ The attached session can manage the same list with the `access` tool (`ctl acces
 People are named by their numeric id or an `@username` the bot has seen write. The owner's own
 access can't be changed, and a bot the store knows as a bot can't be given access as a person (allow
 it as a peer instead).
+
+## People without access
+
+A person without access who addresses the bot (a private message; in a group, a mention, a reply to
+the bot or a command for it) never reaches the session, and no model reads what they wrote. The
+sidecar answers them itself, from the bot's `strangers:` settings:
+
+- **The refusal** is a fixed text (`refusal:`, or the default "Sorry, this is a private bot…"). In
+  a group it is ephemeral: only that person sees it. Telegram allows that when the bot is an
+  administrator (or within 15 seconds of an ephemeral message to it); otherwise the bot stays
+  silent rather than refuse in front of the group. `route: ignore` answers nobody.
+- **A rate limit:** at most `rate-per-hour` refusals per person per hour (default 3); after that,
+  silence.
+- **Your access request:** the first time someone tries, the bot sends you one message (with a
+  sound) naming them, where they asked and a short quote, with buttons to allow them (in private
+  chats, in groups, or both) or deny them. Later attempts don't send new messages: the same one is
+  edited (silently) with how often they asked and where last.
+  - **Allow** grants the access, and the bot replies to the person's last message saying what they
+    may now do.
+  - **Deny** keeps the message as the record ("Denied on …"), still counting their attempts, with
+    **Allow after all** and **Forget** buttons. The person keeps getting the same refusal and is
+    not told; you are not asked again. **Forget** clears the denial, so their next message asks you
+    afresh.
+  - `ask-owner: false` turns the requests off.
+- **Per group:** `strangers.groups` sets `route`, `refusal` and `rate-per-hour` for one group by its
+  chat id; the rest of the bot's settings apply elsewhere.
+- **Hashtags:** a stranger's tagged message never goes to the session; it may still go to a
+  `triage` or `agent` helper ([Hashtag watch](tags.md)).
+
+```yaml
+strangers:
+  refusal: "This bot answers its owner's team only. Ask @owner for access."
+  rate-per-hour: 3
+  ask-owner: true
+  groups:
+    -1001234567890:
+      route: ignore # silent in this group
+```
+
+Answering strangers through a helper model (`route: triage` or `agent`) is planned; for now the
+route is `refuse` or `ignore`.
 
 ## Topics
 

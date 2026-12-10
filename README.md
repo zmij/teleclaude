@@ -157,6 +157,13 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       telegram-errors: true # optional: 10 or more Bot API errors in 5 minutes; default true
       transcription: true # optional: installing voice transcription failed; default true
       store: true # optional: the message store does not answer; default true
+    strangers: # optional: people without access who address the bot; never the session; see docs/messages.md#people-without-access
+      route: refuse # optional: refuse (a fixed answer, ephemeral in groups) or ignore; default refuse
+      refusal: "Sorry, this is a private bot." # optional: the refusal; default a polite fixed text
+      rate-per-hour: 3 # optional: at most this many refusals per person per hour, then silence; default 3
+      ask-owner: true # optional: ask you once per person, with Allow and Deny buttons; default true
+      groups: # optional: per group, by chat id: route, refusal, rate-per-hour
+        -1001234567890: { route: ignore }
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
       max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6
@@ -267,7 +274,9 @@ spend your Claude usage. Protect it in layers:
    **Restrict bot usage** and leave **Allowed users** as just you. Telegram then keeps
    other users from interacting with the bot at all.
 2. **Set `owner-id`.** teleclaude passes on only your messages, plus those of users you
-   explicitly grant access; everyone else is refused or ignored, and never reaches Claude.
+   explicitly grant access; everyone else is refused or ignored, and never reaches Claude. The
+   first time someone without access tries, you get one request with Allow and Deny buttons
+   ([people without access](docs/messages.md#people-without-access)).
    This still protects you if the BotFather restriction is turned off or someone else is
    added to the allowed users. Your private chat also receives teleclaude's notices.
 3. **Keep the token secret.** The token is full control of the bot. Keep it only in the

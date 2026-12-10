@@ -241,6 +241,54 @@ ${text}`).bots.get("a");
     expect(() => bot("    alerts:\n      cooldown: soon")).toThrow(/alerts\.cooldown/);
   });
 
+  it("refuses strangers 3 times an hour and asks the owner by default", () => {
+    expect(bot("")?.strangers).toEqual({
+      route: "refuse",
+      ratePerHour: 3,
+      askOwner: true,
+      groups: new Map(),
+    });
+  });
+
+  it("reads strangers with per-group overrides", () => {
+    const config = bot(
+      [
+        "    strangers:",
+        "      refusal: Ask the owner for access.",
+        "      rate-per-hour: 5",
+        "      ask-owner: false",
+        "      groups:",
+        "        -100123:",
+        "          route: ignore",
+        "        -100456:",
+        "          refusal: Not here.",
+      ].join("\n"),
+    )?.strangers;
+    expect(config?.route).toBe("refuse");
+    expect(config?.refusal).toBe("Ask the owner for access.");
+    expect(config?.askOwner).toBe(false);
+    expect(config?.groups.get(-100123)).toEqual({
+      route: "ignore",
+      refusal: "Ask the owner for access.",
+      ratePerHour: 5,
+    });
+    expect(config?.groups.get(-100456)).toEqual({
+      route: "refuse",
+      refusal: "Not here.",
+      ratePerHour: 5,
+    });
+  });
+
+  it("refuses bad strangers settings", () => {
+    expect(() => bot("    strangers:\n      route: triage")).toThrow(/not supported yet/);
+    expect(() => bot("    strangers:\n      route: shout")).toThrow(/refuse or ignore/);
+    expect(() => bot("    strangers:\n      rate-per-hour: 0")).toThrow(/rate-per-hour/);
+    expect(() =>
+      bot("    strangers:\n      groups:\n        42:\n          route: ignore"),
+    ).toThrow(/negative/);
+    expect(() => bot("    strangers:\n      colour: red")).toThrow(/colour/);
+  });
+
   it("limits peer-bot messages per chat with peers, 10 a minute and 6 in a row by default", () => {
     expect(bot("")?.peers).toEqual({ ratePerMinute: 10, maxChain: 6 });
     expect(bot("    peers:\n      rate-per-minute: 3\n      max-chain: 2")?.peers).toEqual({

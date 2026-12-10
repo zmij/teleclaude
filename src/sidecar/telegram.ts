@@ -58,6 +58,11 @@ export interface SendOptions extends SendFormatting {
   replyMarkup?: InlineKeyboard | undefined;
   /** Without a notification sound (Telegram's disable_notification), on every part. */
   silent?: boolean | undefined;
+  /**
+   * A message of the chat the first part replies to (not with `ephemeral`);
+   * sent anyway, as a plain message, when that message is gone.
+   */
+  replyTo?: number | undefined;
 }
 
 /** Buttons under a message, as Telegram takes them (`InlineKeyboardMarkup`). */
@@ -627,6 +632,15 @@ export class Telegram implements TelegramPort {
       // Only the first part answers the message an ephemeral reply is for.
       const target =
         ephemeral === undefined || first ? ephemeral : { receiverId: ephemeral.receiverId };
+      const reply =
+        first && ephemeral === undefined && options.replyTo !== undefined
+          ? {
+              reply_parameters: {
+                message_id: options.replyTo,
+                allow_sending_without_reply: true,
+              },
+            }
+          : {};
       first = false;
       // Buttons go under the last part, where they read as the end of the message.
       const markup =
@@ -635,6 +649,7 @@ export class Telegram implements TelegramPort {
           : {};
       const extra = {
         ...ephemeralParams(target),
+        ...reply,
         ...markup,
         ...(entities.length > 0 && { entities: entities as never }),
         ...(options.linkPreview !== undefined && {
