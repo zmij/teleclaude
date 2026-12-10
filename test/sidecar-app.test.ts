@@ -43,6 +43,7 @@ import type {
 import { SidecarTelemetry } from "../src/sidecar/telemetry.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "../src/sidecar/tg-poll.js";
 import type { CommandResult } from "../src/sidecar/transcriber.js";
+import type { UnrecognisedUpdate } from "../src/sidecar/unrecognised.js";
 
 const OWNER = 1001;
 const FRIEND = 1002;
@@ -176,6 +177,12 @@ class FakeTelegram implements TelegramPort {
 
   boost(update: BoostUpdate) {
     return this.#onBoost?.(update);
+  }
+
+  #onUnrecognised: ((update: UnrecognisedUpdate) => void) | undefined;
+
+  unrecognised(update: UnrecognisedUpdate) {
+    this.#onUnrecognised?.(update);
   }
 
   async callApi(method: string, params: Record<string, unknown>) {
@@ -331,7 +338,9 @@ class FakeTelegram implements TelegramPort {
     onWidgetQuery?: (query: TgWidgetQuery) => Promise<void>,
     onManagedBot?: (update: TgManagedBotUpdate) => Promise<void>,
     onBoost?: (update: BoostUpdate) => Promise<void>,
+    onUnrecognised?: (update: UnrecognisedUpdate) => void,
   ) {
+    this.#onUnrecognised = onUnrecognised;
     this.#onBoost = onBoost;
     this.#onManagedBot = onManagedBot;
     this.#onWidgetQuery = onWidgetQuery;
@@ -1074,6 +1083,48 @@ describe("sidecar with Telegram, store and sessions", () => {
       });
       const raw = await readFile(logFilePath(otelDir, bot.name), "utf8");
       expect(raw).not.toContain("secret stranger text");
+    });
+
+    it("logs updates and messages it doesn't read, by field name and once per kind", async () => {
+      await attachedSession("a");
+      const located = (id: number) =>
+        ({
+          ...dm(OWNER, ""),
+          message_id: id,
+          text: undefined,
+          location: { latitude: 51.5, longitude: -0.12 },
+        }) as unknown as TgMessage;
+      await telegram.receive(located(9001));
+      await telegram.receive(located(9002));
+      telegram.unrecognised({ type: "edited_message", chatId: GROUP });
+      telegram.unrecognised({ type: "edited_message", chatId: GROUP });
+      const records = await request({
+        type: "logs",
+        sessionId: "a",
+        query: {
+          events: ["telegram.message.unrecognised", "telegram.update.unrecognised"],
+          fields: ["event", "message_kind", "fields", "message_id", "update_type", "chat_id"],
+        },
+      });
+      expect(records.logs).toMatchObject({
+        kind: "records",
+        total: 2,
+        records: expect.arrayContaining([
+          expect.objectContaining({
+            event: "telegram.message.unrecognised",
+            message_kind: "location",
+            fields: "chat,date,from,location,message_id",
+            message_id: 9001,
+          }),
+          expect.objectContaining({
+            event: "telegram.update.unrecognised",
+            update_type: "edited_message",
+            chat_id: GROUP,
+          }),
+        ]),
+      });
+      const raw = await readFile(logFilePath(otelDir, bot.name), "utf8");
+      expect(raw).not.toContain("51.5");
     });
 
     it("serves the logs only to the attached session", async () => {
