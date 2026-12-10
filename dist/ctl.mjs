@@ -11226,15 +11226,15 @@ async function request(verb, sessionId) {
       }
       return { type: "tags", sessionId, overrides };
     }
-    case "bots": {
+    case "managed-bots": {
       let ask;
       try {
         ask = JSON.parse(await readStdin());
       } catch {
-        throw new Error('bots reads a JSON object on stdin, such as {"action":"list"}');
+        throw new Error('managed-bots reads a JSON object on stdin, such as {"action":"list"}');
       }
       if (ask === null || typeof ask !== "object" || Array.isArray(ask)) {
-        throw new Error('bots reads a JSON object on stdin, such as {"action":"list"}');
+        throw new Error('managed-bots reads a JSON object on stdin, such as {"action":"list"}');
       }
       return { ...ask, type: "bots", sessionId };
     }
