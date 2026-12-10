@@ -26,7 +26,7 @@ Telegram leaves stopping loops to the bots themselves; the guards below are tele
 ## Allowing a peer
 
 Peers are kept in the bot's store, like the people you grant access to, and managed the same way in
-your private chat with the bot (owner only; a session can't change them):
+your private chat with the bot:
 
 - `/allow bot @other_bot`: by the bot's username, once it has written somewhere your bot saw.
 - `/allow bot 123456789`: by the bot's numeric id.
@@ -35,6 +35,14 @@ your private chat with the bot (owner only; a session can't change them):
 - `/revoke bot @other_bot` (or its id, or a reply to a forwarded message) stops it.
 - `/users` lists the peer bots under the people with access, and the `contacts` tool marks them
   `peer bot`.
+
+The attached session can do the same with the `access` tool (`target: bot`): `list` and `revoke`
+act at once (a revoke sends you a silent message), while `allow` only asks you. You get a message
+naming the bot (its @username and id, and whether the bot has seen it write as a bot) and the
+session asking, with **Allow** and **Decline** buttons; nothing changes unless you press Allow, and
+the request lapses after 10 minutes. This holds even with `confirm: never`: a peer's messages reach
+the model as data, and a crafted one could try to get it to allow another bot. See
+[Granting access](messages.md#from-a-session).
 
 A peer gets nothing beyond its addressed group messages reaching the session. It has no access: it
 can't run the bot's commands (a command naming your bot reaches the session as plain text), its

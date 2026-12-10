@@ -65,6 +65,9 @@
 //   node ctl.mjs restart [--session <id>] [--bot <name>]   (stops the sidecar; the bridge starts a new one)
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
+//   node ctl.mjs access --session <id> [--bot <name>] [--action=list|allow|revoke]
+//       [--target=user|bot] [--who=<id|@username>] [--scope=dm|group|both]
+//       (allow only asks the owner, who confirms in Telegram)
 //   node ctl.mjs tags --session <id> [--bot <name>] [--set]   (watched hashtags; --set replaces
 //       the session's changes with the JSON list of {tag, watch?} on stdin)
 
@@ -163,6 +166,9 @@ const options = {
   pin: { type: "boolean" },
   ephemeral: { type: "string" },
   via: { type: "string" },
+  target: { type: "string" },
+  who: { type: "string" },
+  scope: { type: "string" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -326,6 +332,16 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       // The sidecar validates them.
       return { type: "tags", sessionId, overrides } as RequestBody;
     }
+    case "access":
+      // The sidecar validates the values.
+      return {
+        type: "access",
+        sessionId,
+        action: values.action ?? "list",
+        ...(values.target !== undefined && { target: values.target }),
+        ...(values.who !== undefined && { who: values.who }),
+        ...(values.scope !== undefined && { scope: values.scope }),
+      } as RequestBody;
     case "settings": {
       let settings: unknown;
       try {

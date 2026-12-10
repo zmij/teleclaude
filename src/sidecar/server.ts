@@ -8,6 +8,8 @@ import { encode, NdjsonDecoder } from "../shared/ndjson.js";
 import type { PermissionAction, PermissionOutcome } from "../shared/permission.js";
 import type { PollSpec, PollState, PollSummary } from "../shared/polls.js";
 import {
+  type AccessAsk,
+  type AccessOutcome,
   type ButtonsOption,
   type ChatRef,
   type ContactsKind,
@@ -201,6 +203,8 @@ export interface SidecarServerOptions {
   buttonPresses?: (chatId: number, messageId: number) => ButtonPress[];
   /** Carries out an admin action; rejects with the reason when refused or failed. */
   admin?: (chatId: number | undefined, action: AdminAction) => Promise<AdminOutcome>;
+  /** Who may reach the session: list, revoke, or ask the owner to grant. Throws to refuse. */
+  access?: (ask: AccessAsk) => Promise<AccessOutcome>;
   /** Metrics and spans for requests and session events (tests may leave it out). */
   telemetry?: SidecarTelemetry;
   /** The metrics snapshot for `metrics` requests. */
@@ -1163,6 +1167,29 @@ export class SidecarServer {
           this.#write(connection, { type: "response", id, ok: true, admin });
         } catch (error) {
           this.#respond(connection, id, "admin-failed", error as Error);
+        }
+        return;
+      }
+      case "access": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.access;
+        if (run === undefined) {
+          this.#respond(connection, id, "access-failed", "this sidecar cannot manage access");
+          return;
+        }
+        try {
+          const access = await run({
+            action: request.action,
+            ...(request.target !== undefined && { target: request.target }),
+            ...(request.who !== undefined && { who: request.who }),
+            ...(request.scope !== undefined && { scope: request.scope }),
+          });
+          this.#write(connection, { type: "response", id, ok: true, access });
+        } catch (error) {
+          this.#respond(connection, id, "access-failed", error as Error);
         }
         return;
       }

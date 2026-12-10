@@ -26,7 +26,9 @@ export type NoticeKind =
   /** The trouble an alert reported is over. */
   | "alert-recovered"
   /** A loop guard started holding peer-bot messages back in a chat. */
-  | "peer-guard";
+  | "peer-guard"
+  /** A session revoked someone's access or a peer bot. */
+  | "access-changed";
 
 export interface NoticePolicy {
   /**
@@ -52,6 +54,7 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   alert: { quiet: false },
   "alert-recovered": { quiet: true },
   "peer-guard": { quiet: true },
+  "access-changed": { quiet: true },
 };
 
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */

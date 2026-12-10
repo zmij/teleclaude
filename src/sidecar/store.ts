@@ -2330,6 +2330,41 @@ export class MessageStore {
   }
 
   /**
+   * Whether stored messages show this sender is a bot: some message of theirs
+   * was routed as a bot's (not a peer, or a peer's). False means not known,
+   * not that it is a person.
+   */
+  seenAsBot(senderId: number): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM messages WHERE sender_id = ?
+           AND (reason IN ('from-bot', 'peer-not-addressed', 'peer-rate-limited', 'peer-loop')
+                OR (action = 'forward' AND sender_id IN (SELECT bot_id FROM peers)))
+           LIMIT 1`,
+        )
+        .get(senderId) !== undefined
+    );
+  }
+
+  /** The latest stored name and @username of a sender, if they wrote within the retention. */
+  senderById(senderId: number): Grantee | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT sender_name, sender_username FROM messages WHERE sender_id = ?
+         ORDER BY received_at DESC LIMIT 1`,
+      )
+      .get(senderId) as { sender_name: string | null; sender_username: string | null } | undefined;
+    return row === undefined
+      ? undefined
+      : {
+          id: senderId,
+          ...(row.sender_name !== null && { name: row.sender_name }),
+          ...(row.sender_username !== null && { username: row.sender_username }),
+        };
+  }
+
+  /**
    * The latest sender with this @username among stored messages (case
    * ignored), to name a bot by its handle; undefined when none wrote within
    * the retention.
