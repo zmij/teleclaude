@@ -339,8 +339,18 @@ export type SessionEvent =
       inviteLink?: string;
     };
 
-export type Request =
+/**
+ * A request: one of the kinds below, and optionally what the session spent on
+ * it (`meter`), stamped by the plugin, never written by the model.
+ */
+export type Request = RequestKind & { meter?: Meter };
+
+type RequestKind =
   | { id: number; type: "register"; sessionId: string; label: string }
+  /** What a turn spent since its last metered request, with no message (the turn's end). */
+  | { id: number; type: "meter"; sessionId: string }
+  /** The bot's token roll-up (the owner's and control session's view). */
+  | { id: number; type: "usage"; sessionId: string; range: UsageRange; by: UsageBy }
   /**
    * `ifUnattached`: a re-attach after a sidecar restart, refused while another session is attached.
    * `resume`: a re-attach after the session itself restarted, refused unless the bot's latest
@@ -997,6 +1007,68 @@ export interface Delegation {
 
 export type RequestType = Request["type"];
 
+/** Where the tokens of a metered request were spent. */
+export type MeterRoute = "agent" | "triage" | "delegate";
+
+export const METER_ROUTES: readonly MeterRoute[] = ["agent", "triage", "delegate"];
+
+/** One model's tokens in a meter. */
+export interface MeterModel {
+  model: string;
+  /** Uncached input tokens. */
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+/**
+ * What the session spent since its previous metered request: measured by the
+ * plugin from the engine's usage reports, per model.
+ */
+export interface Meter {
+  route: MeterRoute;
+  models: MeterModel[];
+}
+
+/** At most this many models in one meter. */
+export const MAX_METER_MODELS = 16;
+/** A token count above this is refused as nonsense. */
+export const MAX_METER_TOKENS = 1e12;
+
+/** The span a usage report covers: today (UTC), or the last 7 or 30 days. */
+export type UsageRange = "today" | "7d" | "30d";
+export const USAGE_RANGES: readonly UsageRange[] = ["today", "7d", "30d"];
+
+/** How a usage report groups its rows. */
+export type UsageBy = "model" | "session" | "route" | "day";
+export const USAGE_BYS: readonly UsageBy[] = ["model", "session", "route", "day"];
+
+export interface UsageTotals {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** Metered messages (sends, edits, polls, ...), each counted once. */
+  messages: number;
+}
+
+export interface UsageRow extends UsageTotals {
+  /** The model, session label, route or day (YYYY-MM-DD) the row is for. */
+  key: string;
+}
+
+/** The bot's token roll-up over a range. */
+export interface UsageReport {
+  range: UsageRange;
+  by: UsageBy;
+  /** First and last day covered (UTC, YYYY-MM-DD). */
+  from: string;
+  to: string;
+  rows: UsageRow[];
+  total: UsageTotals;
+}
+
 /** A request as a client composes it; the connection assigns the id. */
 export type RequestBody = Request extends infer R
   ? R extends Request
@@ -1045,6 +1117,8 @@ export type ErrorCode =
   | "contacts-failed"
   /** The logs could not be read. */
   | "logs-failed"
+  /** This sidecar keeps no usage roll-up. */
+  | "usage-failed"
   /** The message has no media, or it cannot be downloaded or written. */
   | "download-failed"
   /** Telegram refused the reaction, or the request was not valid. */
@@ -1219,6 +1293,7 @@ export type Response =
       logs?: LogsResult;
       topics?: TopicsResult;
       presses?: ButtonPress[];
+      usage?: UsageReport;
       admin?: AdminOutcome;
       access?: AccessOutcome;
       bots?: BotsOutcome;
@@ -1473,6 +1548,63 @@ export function parseRequest(value: unknown): Request {
     throw new ProtocolError("request must be an object");
   }
   const record = value as Record<string, unknown>;
+  const request = parseRequestKind(record);
+  if (record.meter === undefined) {
+    if (request.type === "meter") {
+      throw new ProtocolError("a meter request needs meter");
+    }
+    return request;
+  }
+  return { ...request, meter: parseMeter(record.meter) };
+}
+
+/** Validates a meter: a known route and 1-16 models with whole, non-negative token counts. */
+export function parseMeter(value: unknown): Meter {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError("meter must be an object");
+  }
+  const { route, models } = value as { route?: unknown; models?: unknown };
+  if (typeof route !== "string" || !(METER_ROUTES as readonly string[]).includes(route)) {
+    throw new ProtocolError(`meter.route must be one of ${METER_ROUTES.join(", ")}`);
+  }
+  if (!Array.isArray(models) || models.length === 0 || models.length > MAX_METER_MODELS) {
+    throw new ProtocolError(`meter.models must list 1 to ${MAX_METER_MODELS} models`);
+  }
+  return {
+    route: route as MeterRoute,
+    models: models.map((entry, index) => parseMeterModel(entry, index)),
+  };
+}
+
+const MODEL_ID = /^[\w.:@/[\]-]{1,128}$/;
+
+function parseMeterModel(value: unknown, index: number): MeterModel {
+  const where = `meter.models[${index}]`;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError(`${where} must be an object`);
+  }
+  const record = value as Record<string, unknown>;
+  const model = record.model;
+  if (typeof model !== "string" || !MODEL_ID.test(model)) {
+    throw new ProtocolError(`${where}.model must be a model id`);
+  }
+  const count = (name: string): number => {
+    const n = record[name] ?? 0;
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 || n > MAX_METER_TOKENS) {
+      throw new ProtocolError(`${where}.${name} must be a whole number of tokens`);
+    }
+    return n;
+  };
+  return {
+    model,
+    input: count("input"),
+    output: count("output"),
+    cacheRead: count("cacheRead"),
+    cacheWrite: count("cacheWrite"),
+  };
+}
+
+function parseRequestKind(record: Record<string, unknown>): RequestKind {
   const { id, type } = record;
   if (typeof id !== "number" || !Number.isSafeInteger(id)) {
     throw new ProtocolError("request id must be an integer");
@@ -1481,6 +1613,19 @@ export function parseRequest(value: unknown): Request {
   switch (type) {
     case "register":
       return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
+    case "meter":
+      return { id, type, sessionId };
+    case "usage": {
+      const range = record.range ?? "today";
+      if (typeof range !== "string" || !(USAGE_RANGES as readonly string[]).includes(range)) {
+        throw new ProtocolError(`range must be one of ${USAGE_RANGES.join(", ")}`);
+      }
+      const by = record.by ?? "model";
+      if (typeof by !== "string" || !(USAGE_BYS as readonly string[]).includes(by)) {
+        throw new ProtocolError(`by must be one of ${USAGE_BYS.join(", ")}`);
+      }
+      return { id, type, sessionId, range: range as UsageRange, by: by as UsageBy };
+    }
     case "attach": {
       const { ifUnattached, resume } = record;
       if (ifUnattached !== undefined && typeof ifUnattached !== "boolean") {

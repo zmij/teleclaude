@@ -100,6 +100,8 @@ reasons, never chat or user ids, names or content. Outcomes of Bot API calls are
 | `teleclaude.permission.outcomes`       | counter   |      | `outcome`          | Relayed prompts decided (`allowed`, `denied`, `timed-out`, `closed-*`) |
 | `teleclaude.permission.duration`       | histogram | s    | `outcome`          | From a relayed prompt to its outcome                                   |
 | `teleclaude.alerts`                    | counter   |      | `kind`,`phase`     | Owner alerts (`raised`, `sent`, `suppressed`, `recovered`, `failed`)   |
+| `gen_ai.client.inference.usage.*`      | counter   | {token} | see [Metering](metering.md#opentelemetry) | Tokens the sessions spent, per model and route        |
+| `teleclaude.meters`                    | counter   |      | `teleclaude.route`,`teleclaude.message` | Meters received ([Metering](metering.md))  |
 | `teleclaude.build.info`                | gauge     |      |                    | Always 1; the resource carries the version                             |
 | `teleclaude.start_time`                | gauge     | s    |                    | When the sidecar started (Unix time)                                   |
 | `teleclaude.polling.active`            | gauge     |      |                    | 1 while polling Telegram                                               |
@@ -141,6 +143,7 @@ OTLP/JSON `ExportTraceServiceRequest`, written when the span ends.
 | `transcribe`        | internal | the request or update that asked for it                     |
 | `admin <kind>`      | internal | the request; it ends when the owner confirms or cancels     |
 
+A metered request's span also carries its token counts ([Metering](metering.md#opentelemetry)).
 A failed span has status error and a short message (an error code or a redacted error).
 Spans follow the same rule as the logs: ids, method names, types and codes, never message
 content, and token-shaped text is redacted.

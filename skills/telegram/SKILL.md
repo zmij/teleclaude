@@ -247,6 +247,9 @@ Telegram reports reactions only when the bot is an administrator.
   thread ids, open or closed, and links; use a thread id as `thread_id` to send, read history or
   run a poll in that topic. Messages say which topic they are in (`in "Name" (topic 42)`).
 - `info`: the bot's settings, or with `chat_id` its role and rights in a group.
+- `usage`: the tokens sessions spent through the bot (`range` today, 7d or 30d; `by` model,
+  session, route or day), when someone asks what the conversations cost. teleclaude measures this
+  from Claude Code's own reports for every message you send; you never report it yourself.
 
 ## Who may reach you: `access`
 

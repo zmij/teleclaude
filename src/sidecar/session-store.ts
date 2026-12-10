@@ -88,8 +88,10 @@ export class SessionStore {
   readonly #settings;
   readonly #clearSettings;
   readonly #clearOthersSettings;
+  readonly #label;
 
   constructor(db: DatabaseSync) {
+    this.#label = db.prepare("SELECT label FROM sessions WHERE session_id = ?");
     this.#upsert = db.prepare(`
       INSERT INTO sessions (session_id, label, attached_at, ended, ended_at)
       VALUES (?, ?, ?, NULL, NULL)
@@ -150,6 +152,12 @@ export class SessionStore {
   settings(sessionId: string): string | undefined {
     const row = this.#settings.get(sessionId) as { settings: string } | undefined;
     return row?.settings;
+  }
+
+  /** The label a session last attached with, if it ever attached. */
+  label(sessionId: string): string | undefined {
+    const row = this.#label.get(sessionId) as { label: string } | undefined;
+    return row?.label;
   }
 
   /** Ends whatever is still open as `dropped`: on start-up, after a sidecar that died. */

@@ -22,6 +22,7 @@ import {
   promptMatches,
   startStep,
 } from "./drafts";
+import { type Meter, MeterPool, meterArgs } from "./meter";
 import { type DoctorCheckView, formatDoctor, olderBuildHint, shortAge } from "./status-format";
 
 /**
@@ -420,6 +421,8 @@ interface CtlResult {
   bots?: string[] | ManagedBotsOutcome;
   /** A logs query's result: a page of records, a summary, or a written file. */
   logs?: LogsReply;
+  /** `ctl usage`: the token roll-up, already written out as text. */
+  usageText?: string;
   error?: string;
   message?: string;
   bot?: string;
@@ -777,6 +780,24 @@ let pendingDraft: { target: DraftTarget; prompt: string } | undefined;
 let activeDraft: DraftState | undefined;
 /** Bots whose sidecar said drafts are off (stream-drafts): not asked again this session. */
 const draftsOff = new Set<string>();
+/**
+ * Metering: the main loop's tokens (its subagents' too) since its last
+ * metered request; each helper agent's (by agent id); triage's (by bot).
+ */
+const mainMeter = new MeterPool("agent");
+const helperMeters = new Map<string, MeterPool>();
+const triageMeters = new Map<string, MeterPool>();
+/**
+ * The bot whose Telegram message started the main loop's turn, and the bot
+ * its last metered request went to: a turn's remainder is metered to one of
+ * them. A turn that touched no bot is not Telegram's, and its usage is dropped.
+ */
+let turnBot: string | undefined;
+let turnSentBot: string | undefined;
+/** Prompts handed to the main session, waiting for the turn that runs them. */
+const meterPrompts: { bot: string; prompt: string }[] = [];
+/** At most this many prompts waiting for their turn. */
+const MAX_METER_PROMPTS = 20;
 /** Tools that answer in Telegram: once the session uses one, the turn's draft stops. */
 const ANSWER_TOOL_NAMES = new Set([
   "mcp__teleclaude__send",
@@ -799,6 +820,7 @@ const SEND_MEDIA_TOOL = "send_media";
 const SEND_MEDIA_TOOL_NAME = "mcp__teleclaude__send_media";
 const CONTACTS_TOOL = "contacts";
 const LOGS_TOOL = "logs";
+const USAGE_TOOL = "usage";
 const TOPICS_TOOL = "topics";
 const KEEP_TOOL = "keep";
 const KEEP_TOOL_NAME = "mcp__teleclaude__keep";
@@ -979,6 +1001,7 @@ const REACTION_EMOJI = [
 ];
 const CONTACTS_TOOL_NAME = "mcp__teleclaude__contacts";
 const LOGS_TOOL_NAME = "mcp__teleclaude__logs";
+const USAGE_TOOL_NAME = "mcp__teleclaude__usage";
 const TOPICS_TOOL_NAME = "mcp__teleclaude__topics";
 const CONNECT_TOOL_NAME = "mcp__teleclaude__connect";
 const DISCONNECT_TOOL_NAME = "mcp__teleclaude__disconnect";
@@ -1666,6 +1689,27 @@ export const register: Register = (on, options) => {
           },
         },
         isDeferred: false,
+      });
+      await $.tool.register({
+        name: USAGE_TOOL,
+        description:
+          "Read-only: the tokens sessions spent through a teleclaude bot (on its messages, by " +
+          "the main session, triage and delegate helpers), from the bot's daily roll-up: today, " +
+          "the last 7 or 30 days (UTC), grouped by model, session, route or day. Measured by " +
+          "the plugin from the engine's usage reports; no message content.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            bot: { type: "string", description: "Bot to ask; defaults to the latest one." },
+            range: { type: "string", enum: ["today", "7d", "30d"], description: "Default today." },
+            by: {
+              type: "string",
+              enum: ["model", "session", "route", "day"],
+              description: "Default model.",
+            },
+          },
+        },
+        isDeferred: true,
       });
       await $.tool.register({
         name: LOGS_TOOL,
@@ -2536,6 +2580,7 @@ export const register: Register = (on, options) => {
       await refreshCommand($, "turn.start");
     }
     if (e.agentId === undefined) {
+      startMeteredTurn(e.text);
       // The main loop's turn: it streams a draft when it answers a private chat.
       const pending = pendingDraft;
       activeDraft =
@@ -2552,9 +2597,13 @@ export const register: Register = (on, options) => {
   // Draft streaming (#57): the main loop's text (never thinking or tool input)
   // goes to the chat as a draft while the turn works; the reply replaces it.
   on("turn.step", async function* ($, e, next) {
+    // Every step's usage goes to its loop's meter pool.
+    const pool = meterPool(e.agentId);
     const state = activeDraft;
     if (state === undefined || e.agentId !== undefined || e.turnId !== state.turnId) {
-      return yield* next(e);
+      const result = yield* next(e);
+      pool.add(result.usage);
+      return result;
     }
     startStep(state);
     flushDraft($, state);
@@ -2567,10 +2616,13 @@ export const register: Register = (on, options) => {
       yield chunk;
     }
     flushDraft($, state, true);
-    return await stream.result;
+    const result = await stream.result;
+    pool.add(result.usage);
+    return result;
   });
 
-  on("turn.complete", (_$, e, next) => {
+  on("turn.complete", ($, e, next) => {
+    endMeteredTurn($, e.agentId);
     if (activeDraft !== undefined && e.turnId === activeDraft.turnId) {
       // Answered or interrupted: Telegram drops an unrefreshed draft by itself.
       activeDraft.stopped = true;
@@ -2786,7 +2838,7 @@ export const register: Register = (on, options) => {
     }
     args.push(...ephemeralArgs(input.to_user_id, input.public === true, toLatest));
     bot ??= lastChat?.bot ?? (await defaultBot($));
-    const result = await ctl($, args, bot, text);
+    const result = await meteredCtl($, meterPool(e.agentId), args, bot, text);
     return result.ok
       ? {
           result:
@@ -2829,7 +2881,13 @@ export const register: Register = (on, options) => {
       ...(input.link_preview !== undefined && { linkPreview: input.link_preview }),
     };
     const bot = target.bot ?? (await defaultBot($));
-    const result = await ctl($, ["edit", ...target.args], bot, JSON.stringify(body));
+    const result = await meteredCtl(
+      $,
+      meterPool(e.agentId),
+      ["edit", ...target.args],
+      bot,
+      JSON.stringify(body),
+    );
     return result.ok && result.own !== undefined
       ? {
           result:
@@ -2907,7 +2965,7 @@ export const register: Register = (on, options) => {
       }
     }
     const bot = target.bot ?? (await defaultBot($));
-    const result = await ctl($, args, bot);
+    const result = await meteredCtl($, meterPool(e.agentId), args, bot);
     if (!result.ok) {
       return { deny: failure(result) };
     }
@@ -3020,7 +3078,13 @@ export const register: Register = (on, options) => {
         input.thread_id = fallback.threadId;
       }
     }
-    const result = await ctl($, ["poll"], bot, JSON.stringify(pollInput(input)));
+    const result = await meteredCtl(
+      $,
+      meterPool(e.agentId),
+      ["poll"],
+      bot,
+      JSON.stringify(pollInput(input)),
+    );
     return result.ok && result.poll
       ? { result: describeNewPoll(bot, result.poll) }
       : { deny: failure(result) };
@@ -3197,7 +3261,7 @@ export const register: Register = (on, options) => {
       ...ephemeralArgs(input.to_user_id, input.public === true || paths.length > 1, toLatest),
     );
     bot ??= lastChat?.bot ?? (await defaultBot($));
-    const result = await ctl($, args, bot, JSON.stringify(body));
+    const result = await meteredCtl($, meterPool(e.agentId), args, bot, JSON.stringify(body));
     const count = paths.length;
     return result.ok
       ? {
@@ -3433,6 +3497,30 @@ export const register: Register = (on, options) => {
     return { result: formatPins(bot, pins.pins) };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: managing pins failed" }));
 
+  on("tool.run", { tool: USAGE_TOOL_NAME }, async ($, e) => {
+    if (isHelperAgent(e.agentId)) {
+      return { deny: "only the session itself can read the bot's usage" };
+    }
+    const input = e as unknown as { bot?: unknown; range?: unknown; by?: unknown };
+    const bot =
+      typeof input.bot === "string" && input.bot !== ""
+        ? input.bot
+        : (lastChat?.bot ?? (await defaultBot($)));
+    const args = ["usage"];
+    if (typeof input.range === "string") {
+      args.push(`--range=${input.range}`);
+    }
+    if (typeof input.by === "string") {
+      args.push(`--by=${input.by}`);
+    }
+    const result = await ctl($, args, bot);
+    return result.ok && result.usageText !== undefined
+      ? { result: `Telegram bot ${result.bot ?? bot}: ${result.usageText}` }
+      : { deny: failure(result) };
+  }).catch((_$, e, next) =>
+    next.called ? next(e) : { deny: "teleclaude: reading the usage failed" },
+  );
+
   on("tool.run", { tool: TOPICS_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as { bot?: unknown; chat_id?: unknown };
     const { bot, fallback } = await pollTarget($, e.agentId, input.bot);
@@ -3532,7 +3620,7 @@ export const register: Register = (on, options) => {
       inertData: input.inert_data,
       silent: input.silent === true ? true : undefined,
     });
-    const result = await widgetCall($, bot, action, chatId);
+    const result = await widgetCall($, bot, action, chatId, meterPool(e.agentId));
     if (!result.ok) {
       return { deny: failure(result) };
     }
@@ -3562,6 +3650,8 @@ export const register: Register = (on, options) => {
         publicData: input.public_data,
         chatData: input.chat_data,
       }),
+      undefined,
+      meterPool(e.agentId),
     );
     return result.ok ? { result: result.widget?.summary ?? "updated" } : { deny: failure(result) };
   }).catch((_$, e, next) =>
@@ -3802,7 +3892,7 @@ export const register: Register = (on, options) => {
     if (last?.ephemeral !== undefined && chatId === last.chat.id) {
       args.push(`--to-user=${last.from.id}`, `--reply-to-ephemeral=${last.ephemeral.id}`);
     }
-    const result = await ctl($, args, bot, text);
+    const result = await meteredCtl($, meterPool(e.agentId), args, bot, text);
     return result.ok ? { result: `Sent${sentLabel(result.sent)}.` } : { deny: failure(result) };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sending failed" }));
 
@@ -4459,6 +4549,8 @@ function toMainSession($: EngineInterface, message: IncomingMessage, note?: stri
   };
   const text = formatMessage(message.bot, event, message.who);
   const prompt = note === undefined ? text : `${text}\n(teleclaude: ${note}.)`;
+  flushTriageMeter($, message.bot);
+  meterPrompt(message.bot, prompt);
   // Drafts exist in private chats only; an ephemeral message gets none.
   pendingDraft =
     message.chat.type === "private" &&
@@ -5688,6 +5780,121 @@ async function ctl(
   }
 }
 
+/** A helper agent teleclaude started (delegate, tag or widget agent). */
+function isHelperAgent(agentId: string | undefined): agentId is string {
+  return agentId !== undefined && (agentBots.has(agentId) || widgetAgentBots.has(agentId));
+}
+
+/** The pool a step's or tool call's tokens go to: its helper's, else the main loop's. */
+function meterPool(agentId: string | undefined): MeterPool {
+  if (!isHelperAgent(agentId)) {
+    return mainMeter;
+  }
+  let pool = helperMeters.get(agentId);
+  if (pool === undefined) {
+    pool = new MeterPool("delegate");
+    helperMeters.set(agentId, pool);
+  }
+  return pool;
+}
+
+function triageMeter(bot: string): MeterPool {
+  let pool = triageMeters.get(bot);
+  if (pool === undefined) {
+    pool = new MeterPool("triage");
+    triageMeters.set(bot, pool);
+  }
+  return pool;
+}
+
+/** The turn `prompt` starts is metered to `bot` (unless it sends through another). */
+function meterPrompt(bot: string, prompt: string): void {
+  meterPrompts.push({ bot, prompt });
+  if (meterPrompts.length > MAX_METER_PROMPTS) {
+    meterPrompts.splice(0, meterPrompts.length - MAX_METER_PROMPTS);
+  }
+}
+
+/** A main-loop turn starts: which bot's message started it, if any. */
+function startMeteredTurn(text: string): void {
+  turnSentBot = undefined;
+  const index = meterPrompts.findIndex((pending) => promptMatches(text, pending.prompt));
+  turnBot = index < 0 ? undefined : meterPrompts[index]?.bot;
+  if (index >= 0) {
+    meterPrompts.splice(0, index + 1);
+  }
+}
+
+/**
+ * A turn ended: what its loop spent since its last metered request goes to
+ * the sidecar as a meter of its own. The main loop's goes to the bot it last
+ * sent through, else the bot whose message started it, else nowhere (a turn
+ * that never touched Telegram); a helper's to its bot.
+ */
+function endMeteredTurn($: EngineInterface, agentId: string | undefined): void {
+  if (agentId === undefined) {
+    const bot = turnSentBot ?? turnBot;
+    const meter = mainMeter.drain();
+    turnBot = undefined;
+    turnSentBot = undefined;
+    if (bot !== undefined) {
+      sendMeter($, bot, meter);
+    }
+    return;
+  }
+  if (isHelperAgent(agentId)) {
+    const bot = agentBots.get(agentId) ?? widgetAgentBots.get(agentId);
+    const meter = helperMeters.get(agentId)?.drain();
+    if (bot !== undefined) {
+      sendMeter($, bot, meter);
+    }
+  }
+}
+
+/** Reports a meter with no message (fire and forget). */
+function sendMeter($: EngineInterface, bot: string, meter: Meter | undefined): void {
+  if (meter === undefined) {
+    return;
+  }
+  void ctl($, ["meter", ...meterArgs(meter)], bot);
+}
+
+/** Triage's tokens for a bot that sent nothing: reported on their own. */
+function flushTriageMeter($: EngineInterface, bot: string): void {
+  sendMeter($, bot, triageMeters.get(bot)?.drain());
+}
+
+/**
+ * Runs a ctl request that makes a Telegram message, carrying what the caller's
+ * loop (or `pool`) spent since its last metered request. A request that never
+ * reached the sidecar gives its tokens back to the pool.
+ */
+async function meteredCtl(
+  $: EngineInterface,
+  pool: MeterPool,
+  args: string[],
+  bot?: string,
+  stdin?: string,
+): Promise<CtlResult> {
+  const meter = pool.drain();
+  const result = await ctl($, [...args, ...meterArgs(meter)], bot, stdin);
+  if (!result.ok && METER_LOST.has(result.error ?? "")) {
+    pool.restore(meter);
+  }
+  if (pool === mainMeter) {
+    turnSentBot = result.bot ?? bot ?? turnSentBot;
+  }
+  return result;
+}
+
+/** Errors that mean the sidecar never saw a request (so not its meter either). */
+const METER_LOST: ReadonlySet<string> = new Set([
+  "failed",
+  "not-running",
+  "bad-arguments",
+  "bad-request",
+]);
+
 /**
  * Whether an explicit chat (and thread) is where the latest Telegram message
  * came from, through the same bot: an answer to it, like a send without chat_id.
@@ -6069,7 +6276,7 @@ async function routeTagged($: EngineInterface, message: IncomingMessage): Promis
   if (message.chat.threadId !== undefined) {
     args.push(`--thread=${message.chat.threadId}`);
   }
-  const sent = await ctl($, args, message.bot, decision.reply);
+  const sent = await meteredCtl($, triageMeter(message.bot), args, message.bot, decision.reply);
   if (!sent.ok) {
     toMainSession(
       $,
@@ -6696,6 +6903,7 @@ async function routeMessage($: EngineInterface, message: IncomingMessage): Promi
     return;
   }
   if (delegation.mode === "agent+triage") {
+    flushTriageMeter($, message.bot);
     await toAgent($, delegation, message);
     return;
   }
@@ -6711,7 +6919,7 @@ async function routeMessage($: EngineInterface, message: IncomingMessage): Promi
   if (message.ephemeral !== undefined) {
     args.push(`--to-user=${message.from.id}`, `--reply-to-ephemeral=${message.ephemeral.id}`);
   }
-  const sent = await ctl($, args, message.bot, decision.reply);
+  const sent = await meteredCtl($, triageMeter(message.bot), args, message.bot, decision.reply);
   if (!sent.ok) {
     toMainSession($, message, `triage drafted an answer but sending it failed: ${sent.message}`);
     return;
@@ -7086,6 +7294,7 @@ async function triage(
   if (!result.isAnswered) {
     return undefined;
   }
+  triageMeter(message.bot).add({ ...result.usage, model: delegation.model });
   const match = /\{[\s\S]*\}/.exec(result.text);
   if (match === null) {
     return undefined;
@@ -7366,13 +7575,12 @@ async function widgetCall(
   bot: string,
   action: Record<string, unknown>,
   chatId?: number,
+  pool?: MeterPool,
 ): Promise<CtlResult> {
-  return ctl(
-    $,
-    ["widget", ...(chatId !== undefined ? [`--chat=${chatId}`] : [])],
-    bot,
-    JSON.stringify(action),
-  );
+  const args = ["widget", ...(chatId !== undefined ? [`--chat=${chatId}`] : [])];
+  return pool === undefined
+    ? ctl($, args, bot, JSON.stringify(action))
+    : meteredCtl($, pool, args, bot, JSON.stringify(action));
 }
 
 function widgetLine(widget: WidgetInfo | undefined): string {
@@ -7639,11 +7847,14 @@ async function routeWidgetQuery(
   const text = describeWidgetQuery(bot, event);
   const toMain = (note?: string) => {
     $.ui.toast(`Telegram · ${bot} · widget ${event.widgetId} request`);
-    void $.prompt.submit({ text: note === undefined ? text : `${text}\n(teleclaude: ${note}.)` });
+    const prompt = note === undefined ? text : `${text}\n(teleclaude: ${note}.)`;
+    meterPrompt(bot, prompt);
+    void $.prompt.submit({ text: prompt });
   };
   const handler = await widgetHandlerOf($, bot, event.widgetType);
   if (handler.mode === "triage") {
     const handled = await triageWidget($, bot, handler, event);
+    flushTriageMeter($, bot);
     if (!handled) {
       toMain("the widget handler could not answer this one");
     }
@@ -7675,6 +7886,7 @@ async function triageWidget(
   if (!result.isAnswered) {
     return false;
   }
+  triageMeter(bot).add({ ...result.usage, model: handler.model });
   const match = /\{[\s\S]*\}/.exec(result.text);
   if (match === null) {
     return false;
@@ -7706,6 +7918,8 @@ async function triageWidget(
         publicData: typeof update.public_data === "string" ? update.public_data : undefined,
         chatData: typeof update.chat_data === "string" ? update.chat_data : undefined,
       }),
+      undefined,
+      triageMeter(bot),
     );
   }
   const answered = await widgetCall(

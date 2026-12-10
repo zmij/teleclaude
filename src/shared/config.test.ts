@@ -1042,3 +1042,24 @@ projects:
     ).toThrow(/owner-id must be/);
   });
 });
+
+describe("usage retention", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const withUsage = (value: string) => `
+telegram:
+  a:
+    api-key: "${TOKEN_A}"
+    owner-id: 1
+    usage-retention: ${value}
+`;
+
+  it("keeps token roll-ups for a year by default, as long as set, or forever", () => {
+    expect(parseConfig(twoBots).bots.get("alpha_bot")?.usageRetentionMs).toBe(365 * DAY);
+    expect(parseConfig(withUsage("2m")).bots.get("a")?.usageRetentionMs).toBe(60 * DAY);
+    expect(parseConfig(withUsage("forever")).bots.get("a")?.usageRetentionMs).toBeUndefined();
+  });
+
+  it("rejects an invalid usage retention", () => {
+    expect(() => parseConfig(withUsage("soon"))).toThrow(/usage-retention must be a duration/);
+  });
+});

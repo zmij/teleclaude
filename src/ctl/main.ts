@@ -26,6 +26,9 @@
 //       (--copy: without the "Forwarded from" header; both chats default to the owner's)
 //   node ctl.mjs draft --session <id> [--bot <name>] [--chat <id>] [--thread <id>] --draft-id <n>
 //       (text on stdin; a draft in a private chat, with the bot's stream-drafts on)
+//   node ctl.mjs usage --session <id> [--bot <name>] [--range today|7d|30d] [--by model|session|route|day]
+//   node ctl.mjs meter --session <id> --bot <name> --meter <json>
+//       (what a turn spent since its last metered request; any verb also takes --meter)
 //   node ctl.mjs button-presses --session <id> [--bot <name>] [--chat <id>] --message <id>
 //   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍 | --custom-emoji <id>]
 //       (no --emoji clears the bot's reaction)
@@ -111,8 +114,13 @@ import {
   PINS_ACTIONS,
   type PinsAction,
   parseLogsQuery,
+  parseMeter,
   type RequestBody,
   type ResumableBot,
+  USAGE_BYS,
+  USAGE_RANGES,
+  type UsageBy,
+  type UsageRange,
 } from "../shared/protocol.js";
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { RestartError, restartSidecar } from "../shared/restart.js";
@@ -120,6 +128,7 @@ import { delegateSettings, listBots, resolveTarget, widgetSettings } from "../sh
 import { defaultTelemetryDir } from "../shared/telemetry/files.js";
 import { renderPrometheus } from "../shared/telemetry/metrics.js";
 import { envStatus, installEnv, uninstallEnv } from "../shared/transcription-env.js";
+import { formatUsage } from "../shared/usage.js";
 import { pluginRoot, readBuild } from "../shared/version.js";
 import { parseWidgetAction } from "../shared/widgets.js";
 import { healthExitCode } from "../sidecar/health.js";
@@ -181,6 +190,9 @@ const options = {
   copy: { type: "boolean" },
   protect: { type: "boolean" },
   "draft-id": { type: "string" },
+  meter: { type: "string" },
+  range: { type: "string" },
+  by: { type: "string" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -299,8 +311,41 @@ function projectFileName(): string {
   return values["project-file"] || "the project's teleclaude file";
 }
 
+/**
+ * `--meter`: what the session spent since its previous metered request, as
+ * the plugin measured it (JSON), added to any request; the sidecar checks it.
+ */
+function withMeter(body: RequestBody): RequestBody {
+  if (values.meter === undefined) {
+    return body;
+  }
+  let meter: unknown;
+  try {
+    meter = JSON.parse(values.meter);
+  } catch {
+    throw new Error('--meter must be JSON such as {"route":"agent","models":[...]}');
+  }
+  return { ...body, meter: parseMeter(meter) } as RequestBody;
+}
+
 async function request(verb: string, sessionId: string): Promise<RequestBody> {
   switch (verb) {
+    case "meter":
+      if (values.meter === undefined) {
+        throw new Error("--meter is required");
+      }
+      return { type: "meter", sessionId };
+    case "usage": {
+      const range = values.range ?? "today";
+      const by = values.by ?? "model";
+      if (!(USAGE_RANGES as readonly string[]).includes(range)) {
+        throw new Error(`--range must be ${USAGE_RANGES.join(", ")}`);
+      }
+      if (!(USAGE_BYS as readonly string[]).includes(by)) {
+        throw new Error(`--by must be ${USAGE_BYS.join(", ")}`);
+      }
+      return { type: "usage", sessionId, range: range as UsageRange, by: by as UsageBy };
+    }
     case "attach":
       return {
         type: "attach",
@@ -950,11 +995,13 @@ async function main(): Promise<number> {
     return 0;
   }
   // health is read-only and checked from scripts: no session needed.
-  const sessionId = values.session || (verb === "health" || verb === "metrics" ? "ctl" : undefined);
+  const sessionId =
+    values.session ||
+    (verb === "health" || verb === "metrics" || verb === "usage" ? "ctl" : undefined);
   if (!sessionId) {
     throw new Error("--session is required");
   }
-  const body = await request(verb, sessionId);
+  const body = withMeter(await request(verb, sessionId));
   const target = await resolveTarget(values.project, values.bot);
 
   let connection: SidecarConnection;
@@ -997,6 +1044,7 @@ async function main(): Promise<number> {
       running: true,
       ...reply,
       ...(body.type === "commands" && { commands: Object.keys(body.commands) }),
+      ...(reply.usage !== undefined && { usageText: formatUsage(reply.usage) }),
     });
     // health exits 0 ok, 1 degraded, 2 down, for scripts.
     return reply.health === undefined ? 0 : healthExitCode(reply.health.status);

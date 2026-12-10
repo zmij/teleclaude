@@ -108,6 +108,40 @@ describe("ctl command line", () => {
     });
   });
 
+  it("stamps a meter on any request and checks it, and usage options, before the sidecar", () => {
+    const meter = JSON.stringify({
+      route: "agent",
+      models: [{ model: "claude-opus-5-5", input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }],
+    });
+    expect(run(["send", "--session=s", `--meter=${meter}`], "hi").out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["meter", "--session=s", `--meter=${meter}`]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["meter", "--session=s"]).out).toMatchObject({
+      ok: false,
+      message: "--meter is required",
+    });
+    expect(run(["send", "--session=s", "--meter={oops"], "hi").out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/^--meter must be JSON/),
+    });
+    expect(
+      run(["send", "--session=s", '--meter={"route":"agent","models":[]}'], "hi").out,
+    ).toMatchObject({ ok: false, message: "meter.models must list 1 to 16 models" });
+    expect(run(["usage", "--session=s", "--range=7d", "--by=day"]).out).toMatchObject({
+      ok: false,
+      error: "not-running",
+    });
+    expect(run(["usage", "--session=s", "--range=1y"]).out).toMatchObject({
+      ok: false,
+      message: "--range must be today, 7d, 30d",
+    });
+  });
+
   it("takes --silent for send", () => {
     expect(run(["send", "--session=s", "--silent"], "quiet").out).toMatchObject({
       ok: false,
