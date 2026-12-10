@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
-import type { BotConfig, CommandConfig } from "../shared/config.js";
+import { type BotConfig, type CommandConfig, DEFAULT_PEER_LIMITS } from "../shared/config.js";
 import {
   FormatError,
   type Formatted,
@@ -51,6 +51,7 @@ import { evaluateHealth } from "./health.js";
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { noticeSilent } from "./notices.js";
+import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 import { PermissionRelay } from "./permission-relay.js";
 import { PollManager } from "./polls.js";
 import {
@@ -217,6 +218,8 @@ const TAG_DISPATCH_REASONS: ReadonlySet<IgnoreReason> = new Set<IgnoreReason>([
   "not-addressed",
   "not-allowed",
   "forwarded",
+  // A peer bot's unaddressed message: its tags count, as data; the loop guards apply.
+  "peer-not-addressed",
 ]);
 
 const sleep = (ms: number): Promise<void> =>
@@ -1143,6 +1146,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       describe,
       transcription: await transcription.state(),
       build: { label: buildLabel(build), uptimeMs: now() - startedAt },
+      botId: identity.id,
     });
     await answerIn(message, reply);
   };
@@ -1385,6 +1389,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ...(name !== undefined && { name }),
         ...(from?.username !== undefined && { username: from.username }),
         ...(from !== undefined && { access: accessOf(from.id) }),
+        ...(from?.is_bot === true && store.isPeer(from.id) && { peer: true as const }),
       },
       ...(extra.command !== undefined && { command: extra.command }),
       ...(unread > 0 && { unread }),
@@ -1444,6 +1449,59 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     });
   };
 
+  const peerGuard = new PeerGuard(bot.peers ?? DEFAULT_PEER_LIMITS, bot.alerts.cooldownMs, now);
+
+  /**
+   * A peer bot's message on its way to the session (addressed, or for a
+   * watched tag) passes the loop guards, or is held back: stored with the
+   * guard's reason, and the owner hears of it once (quietly).
+   */
+  const guardPeer = (message: TgMessage, decision: Route, tagged: TagMatch): Route => {
+    const bound =
+      (decision.action === "forward" && decision.peer === true) ||
+      (decision.action === "ignore" &&
+        decision.reason === "peer-not-addressed" &&
+        tagged.dispatch !== undefined);
+    if (!bound) {
+      return decision;
+    }
+    const { verdict, notify } = peerGuard.admit(message.chat.id);
+    telemetry.peer(verdict);
+    const attributes = {
+      chat_id: message.chat.id,
+      message_id: message.message_id,
+      peer_id: message.from?.id ?? 0,
+      outcome: verdict,
+    };
+    if (verdict === "deliver") {
+      events.info("peer.delivered", "a peer bot's message goes to the session", attributes);
+      return decision;
+    }
+    events.warn(
+      "peer.held",
+      `a loop guard held a peer bot's message back (${verdict})`,
+      attributes,
+    );
+    if (notify) {
+      void noticePeerGuard(message, verdict);
+    }
+    return { action: "ignore", reason: verdict };
+  };
+
+  const noticePeerGuard = async (
+    message: TgMessage,
+    verdict: Exclude<PeerVerdict, "deliver">,
+  ): Promise<void> => {
+    const chat = message.chat.title !== undefined ? `"${message.chat.title}"` : "a group";
+    try {
+      await sendText(bot.ownerId, peerGuardNotice(verdict, chat), undefined, "sidecar", {
+        silent: noticeSilent("peer-guard", bot.quietNotices),
+      });
+    } catch (error) {
+      log(`telling the owner about a peer loop guard failed: ${(error as Error).message}`);
+    }
+  };
+
   const handle = async (message: TgMessage): Promise<void> => {
     if (bot.setupMode) {
       return handleSetup(message);
@@ -1455,24 +1513,33 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     ) {
       recentForward = { message, at: Date.now() };
     }
-    const decision = route(message, identity, store.access(bot.ownerId), commands());
+    const routed = route(message, identity, store.access(bot.ownerId), commands());
     // A message older than stale-after is a backlog Telegram kept while the
     // bot was offline: stored, but not acted on as if it were new.
     const lateBy = Date.now() - message.date * 1000;
     const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
-    const recorded: Route = stale && decision.action === "forward" ? { action: "stale" } : decision;
     const tags = hashtagsOf(message);
-    const row = store.record(message, recorded, undefined, tags);
-    telemetry.routed(recorded.action);
     const tagged = matchTags(
       tags,
       tagWatches(),
       message.chat.id,
       message.from !== undefined && allowedIn(message.chat.type, message.from.id),
     );
+    if (message.from !== undefined && message.from.is_bot !== true) {
+      // A person wrote: peer bots may talk in this chat again.
+      peerGuard.human(message.chat.id);
+    }
+    const decision = stale ? routed : guardPeer(message, routed, tagged);
+    const recorded: Route = stale && decision.action === "forward" ? { action: "stale" } : decision;
+    const row = store.record(message, recorded, undefined, tags);
+    telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
     if (message.pinned_message !== undefined) {
       onPinned(message);
+    }
+    if (stale && decision.action === "forward" && decision.peer === true) {
+      // A peer bot's backlog: stored only, never answered later.
+      return;
     }
     if (
       stale &&

@@ -367,8 +367,9 @@ export class SidecarServer {
     const attached = this.#attachments.attached;
     if (attached === undefined) {
       this.#options.telemetry?.sessionEvent("message", false);
-      if (message.tag !== undefined && !message.tag.addressed) {
-        // Nobody asked the bot anything: no "no session" notice in the chat.
+      if ((message.tag !== undefined && !message.tag.addressed) || message.from.peer === true) {
+        // Nobody asked the bot anything, or a peer bot did: no "no session"
+        // notice in the chat (a bot answering a bot could loop).
         return false;
       }
       const messenger = this.#options.messenger;

@@ -232,6 +232,22 @@ ${text}`).bots.get("a");
     expect(() => bot("    alerts:\n      cooldown: soon")).toThrow(/alerts\.cooldown/);
   });
 
+  it("limits peer-bot messages per chat with peers, 10 a minute and 6 in a row by default", () => {
+    expect(bot("")?.peers).toEqual({ ratePerMinute: 10, maxChain: 6 });
+    expect(bot("    peers:\n      rate-per-minute: 3\n      max-chain: 2")?.peers).toEqual({
+      ratePerMinute: 3,
+      maxChain: 2,
+    });
+    expect(bot("    peers:\n      max-chain: 4")?.peers).toEqual({
+      ratePerMinute: 10,
+      maxChain: 4,
+    });
+    expect(() => bot("    peers:\n      max-chain: 0")).toThrow(
+      /peers\.max-chain must be a positive whole number/,
+    );
+    expect(() => bot("    peers:\n      allow: [x]")).toThrow(/unknown key "allow"/);
+  });
+
   it("watches the hashtags under tags, in config order, case-insensitively", () => {
     expect(bot("")?.tags).toEqual([]);
     const tags = bot(`    tags:

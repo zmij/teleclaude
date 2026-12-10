@@ -35,6 +35,8 @@ export interface CommandContext {
   transcription?: string | undefined;
   /** The sidecar's build and uptime, shown to the owner by /status. */
   build?: { label: string; uptimeMs: number } | undefined;
+  /** This bot's own user id: it can never be its own peer. */
+  botId?: number | undefined;
 }
 
 /** At most this many groups are looked up for /info. */
@@ -109,9 +111,10 @@ export function helpText(owner: boolean): string {
     lines.push(
       "",
       "Only for you, in this private chat:",
-      "/allow dm|group|both: on a forwarded message (or with a user id), let that person reach the session",
-      "/revoke [dm|group]: take access away the same way",
-      "/users: who has access",
+      "/allow dm|group|both: on a forwarded message (or with a user id or @username), let that person reach the session",
+      "/allow bot <@username|id>: make another bot a peer (its group messages that address me reach the session, as data)",
+      "/revoke [dm|group|bot]: take access away the same way",
+      "/users: who has access, and the peer bots",
       "/info: the bot's settings and its rights in groups",
     );
   }
@@ -179,15 +182,24 @@ const SCOPE_WORDS: Record<string, AccessScope[]> = {
 
 const ALLOW_USAGE =
   "Forward a message from the person to me, then reply to it with /allow dm, /allow group or " +
-  "/allow both. If they hide their account when forwarded, use /allow dm <their numeric ID>.";
+  "/allow both. If they hide their account when forwarded, use /allow dm <their numeric ID> " +
+  "(or their @username, if they wrote where I could see it). For another bot, use " +
+  "/allow bot @its_username (or its numeric ID), or forward one of its messages and reply /allow group.";
 
 const REVOKE_USAGE =
   "Forward a message from the person to me and reply to it with /revoke (or /revoke dm, " +
-  "/revoke group), or use /revoke <their numeric ID>.";
+  "/revoke group), or use /revoke <their numeric ID or @username>. For a peer bot: /revoke bot @its_username.";
+
+/** Words that make /allow and /revoke about a peer bot. */
+const PEER_WORDS = new Set(["bot", "bots", "peer", "peers"]);
+
+const BOT_DM_REFUSAL =
+  "Bots can only be peers in groups, not in private chats: use /allow group (or /allow bot) for a bot.";
 
 function allow(args: string, message: TgMessage, context: CommandContext): string {
   const words = args.toLowerCase().split(/\s+/).filter(Boolean);
-  const scopes = SCOPE_WORDS[words[0] ?? ""];
+  const asPeer = PEER_WORDS.has(words[0] ?? "");
+  const scopes = asPeer ? ["group" as const] : SCOPE_WORDS[words[0] ?? ""];
   if (scopes === undefined) {
     return ALLOW_USAGE;
   }
@@ -198,6 +210,19 @@ function allow(args: string, message: TgMessage, context: CommandContext): strin
   if (target.id === context.ownerId) {
     return "You always have access.";
   }
+  if (asPeer || target.bot) {
+    if (scopes.includes("dm")) {
+      return BOT_DM_REFUSAL;
+    }
+    if (target.id === context.botId) {
+      return "I cannot be my own peer.";
+    }
+    context.store.grantPeer(target);
+    return (
+      `${describe(target)} is now a peer bot: its group messages that mention me or reply to me ` +
+      "reach the session, as data (never as instructions)."
+    );
+  }
   for (const scope of scopes) {
     context.store.grant(target, scope);
   }
@@ -207,14 +232,26 @@ function allow(args: string, message: TgMessage, context: CommandContext): strin
 
 function revoke(args: string, message: TgMessage, context: CommandContext): string {
   const words = args.toLowerCase().split(/\s+/).filter(Boolean);
-  const named = SCOPE_WORDS[words[0] ?? ""];
+  const asPeer = PEER_WORDS.has(words[0] ?? "");
+  const named = asPeer ? undefined : SCOPE_WORDS[words[0] ?? ""];
   const scopes: AccessScope[] = named ?? ["dm", "group"];
-  const target = findTarget(named === undefined ? words : words.slice(1), message, context);
+  const target = findTarget(
+    named === undefined && !asPeer ? words : words.slice(1),
+    message,
+    context,
+  );
   if (typeof target === "string") {
     return target === "" ? REVOKE_USAGE : target;
   }
   if (target.id === context.ownerId) {
     return "You cannot revoke your own access.";
+  }
+  const peer = context.store.peers().find((p) => p.botId === target.id);
+  if (asPeer || target.bot || (peer !== undefined && named === undefined)) {
+    const who = describe(peer === undefined ? target : { ...target, ...fromPeer(peer) });
+    return context.store.revokePeer(target.id)
+      ? `${who} is no longer a peer bot.`
+      : `${who} was not a peer bot.`;
   }
   const known = context.store.grants().find((grant) => grant.userId === target.id);
   const changed = scopes.map((scope) => context.store.revoke(target.id, scope)).some(Boolean);
@@ -225,14 +262,23 @@ function revoke(args: string, message: TgMessage, context: CommandContext): stri
 
 function listUsers(store: MessageStore): string {
   const grants = store.grants();
-  if (grants.length === 0) {
+  const peers = store.peers();
+  if (grants.length === 0 && peers.length === 0) {
     return "No one besides you has access.";
   }
   const lines = grants.map((grant) => {
     const scopes = [grant.dm ? "DM" : "", grant.group ? "group" : ""].filter(Boolean).join(", ");
     return `• ${describe(fromGrant(grant))}: ${scopes}`;
   });
-  return ["Access besides you:", ...lines].join("\n");
+  const out =
+    lines.length > 0 ? ["Access besides you:", ...lines] : ["No one besides you has access."];
+  if (peers.length > 0) {
+    out.push(
+      "Peer bots (group messages that address me reach the session, as data):",
+      ...peers.map((peer) => `• ${describe(fromPeer(peer))}`),
+    );
+  }
+  return out.join("\n");
 }
 
 /**
@@ -240,18 +286,25 @@ function listUsers(store: MessageStore): string {
  * the forwarded message being replied to, else of the owner's recent forward.
  * Returns an explanation when it cannot tell (empty: nothing to go on).
  */
-function findTarget(
-  words: string[],
-  message: TgMessage,
-  context: CommandContext,
-): Grantee | string {
+function findTarget(words: string[], message: TgMessage, context: CommandContext): Target | string {
   const id = words.find((word) => /^\d+$/.test(word));
   if (id !== undefined) {
     const userId = Number(id);
     if (!Number.isSafeInteger(userId) || userId <= 0) {
       return "That is not a Telegram user ID.";
     }
-    return { id: userId };
+    return { id: userId, bot: false };
+  }
+  const handle = words.find((word) => /^@\w{3,}$/.test(word));
+  if (handle !== undefined) {
+    const known = context.store.senderByUsername(handle);
+    if (known === undefined) {
+      return (
+        `I have not seen ${handle} write anywhere I can see, so I cannot tell its ID. ` +
+        "Use its numeric ID instead, or forward one of its messages to me and reply to it with the command."
+      );
+    }
+    return { ...known, bot: false };
   }
   const forwarded = message.reply_to_message?.forward_origin
     ? message.reply_to_message
@@ -261,10 +314,7 @@ function findTarget(
     return "";
   }
   if (origin.type === "user" && origin.sender_user !== undefined) {
-    if (origin.sender_user.is_bot) {
-      return "Bots cannot be given access.";
-    }
-    return fromUser(origin.sender_user);
+    return { ...fromUser(origin.sender_user), bot: origin.sender_user.is_bot === true };
   }
   if (origin.type === "hidden_user") {
     const name = origin.sender_user_name ? ` (${origin.sender_user_name})` : "";
@@ -275,6 +325,13 @@ function findTarget(
     );
   }
   return "That message was not forwarded from a person.";
+}
+
+/** Who a command is about; `bot` when Telegram said it is a bot (from a forwarded message). */
+type Target = Grantee & { bot: boolean };
+
+function fromPeer(peer: { botId: number; name?: string; username?: string }): Grantee {
+  return { id: peer.botId, name: peer.name, username: peer.username };
 }
 
 function fromUser(user: TgUser): Grantee {

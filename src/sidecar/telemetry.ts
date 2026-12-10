@@ -101,6 +101,7 @@ export class SidecarTelemetry {
   readonly #routed: Counter;
   readonly #backlogHeld: Counter;
   readonly #tagged: Counter;
+  readonly #peers: Counter;
   readonly #sent: Counter;
   readonly #sessionEvents: Counter;
   readonly #unattachedEvents: Counter;
@@ -178,6 +179,13 @@ export class SidecarTelemetry {
     this.#backlogHeld = r.counter({
       name: "teleclaude.backlog.held",
       description: "Late messages kept but not delivered (offline backlog)",
+      unit: "{message}",
+    });
+    this.#peers = r.counter({
+      name: "teleclaude.peers.messages",
+      description:
+        "Peer-bot messages that would reach the session, by outcome (deliver, " +
+        "peer-rate-limited, peer-loop)",
       unit: "{message}",
     });
     this.#tagged = r.counter({
@@ -446,6 +454,11 @@ export class SidecarTelemetry {
   /** A message with a watched tag; `tag` is one of the watched tags, so labels stay bounded. */
   tagged(tag: string, target: string): void {
     this.#tagged.add(1, { tag, target });
+  }
+
+  /** A peer bot's message that would reach the session: delivered or held back by a guard. */
+  peer(outcome: "deliver" | "peer-rate-limited" | "peer-loop"): void {
+    this.#peers.add(1, { outcome });
   }
 
   sent(by: "session" | "sidecar", count: number): void {
