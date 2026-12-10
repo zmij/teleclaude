@@ -5,6 +5,7 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
   get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
 }) : x)(function(x) {
@@ -46,12 +47,12 @@ var require_identity = __commonJS({
     var SCALAR = /* @__PURE__ */ Symbol.for("yaml.scalar");
     var SEQ = /* @__PURE__ */ Symbol.for("yaml.seq");
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
-    var isAlias = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS;
-    var isDocument = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC;
-    var isMap2 = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP;
-    var isPair = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR;
-    var isScalar = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR;
-    var isSeq = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ;
+    var isAlias = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, "isAlias");
+    var isDocument = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, "isDocument");
+    var isMap2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
+    var isPair = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, "isPair");
+    var isScalar = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
+    var isSeq = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
     function isCollection(node) {
       if (node && typeof node === "object")
         switch (node[NODE_TYPE]) {
@@ -61,6 +62,7 @@ var require_identity = __commonJS({
         }
       return false;
     }
+    __name(isCollection, "isCollection");
     function isNode(node) {
       if (node && typeof node === "object")
         switch (node[NODE_TYPE]) {
@@ -72,7 +74,8 @@ var require_identity = __commonJS({
         }
       return false;
     }
-    var hasAnchor = (node) => (isScalar(node) || isCollection(node)) && !!node.anchor;
+    __name(isNode, "isNode");
+    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar(node) || isCollection(node)) && !!node.anchor, "hasAnchor");
     exports.ALIAS = ALIAS;
     exports.DOC = DOC;
     exports.MAP = MAP;
@@ -109,6 +112,7 @@ var require_visit = __commonJS({
       } else
         visit_(null, node, visitor_, Object.freeze([]));
     }
+    __name(visit, "visit");
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
@@ -148,6 +152,7 @@ var require_visit = __commonJS({
       }
       return ctrl;
     }
+    __name(visit_, "visit_");
     async function visitAsync(node, visitor) {
       const visitor_ = initVisitor(visitor);
       if (identity.isDocument(node)) {
@@ -157,6 +162,7 @@ var require_visit = __commonJS({
       } else
         await visitAsync_(null, node, visitor_, Object.freeze([]));
     }
+    __name(visitAsync, "visitAsync");
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
@@ -196,6 +202,7 @@ var require_visit = __commonJS({
       }
       return ctrl;
     }
+    __name(visitAsync_, "visitAsync_");
     function initVisitor(visitor) {
       if (typeof visitor === "object" && (visitor.Collection || visitor.Node || visitor.Value)) {
         return Object.assign({
@@ -214,6 +221,7 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
+    __name(initVisitor, "initVisitor");
     function callVisitor(key, node, visitor, path13) {
       if (typeof visitor === "function")
         return visitor(key, node, path13);
@@ -229,6 +237,7 @@ var require_visit = __commonJS({
         return visitor.Alias?.(key, node, path13);
       return void 0;
     }
+    __name(callVisitor, "callVisitor");
     function replaceNode(key, path13, node) {
       const parent = path13[path13.length - 1];
       if (identity.isCollection(parent)) {
@@ -245,6 +254,7 @@ var require_visit = __commonJS({
         throw new Error(`Cannot replace node with ${pt} parent`);
       }
     }
+    __name(replaceNode, "replaceNode");
     exports.visit = visit;
     exports.visitAsync = visitAsync;
   }
@@ -264,8 +274,11 @@ var require_directives = __commonJS({
       "{": "%7B",
       "}": "%7D"
     };
-    var escapeTagName = (tn) => tn.replace(/[!,[\]{}]/g, (ch) => escapeChars[ch]);
+    var escapeTagName = /* @__PURE__ */ __name((tn) => tn.replace(/[!,[\]{}]/g, (ch) => escapeChars[ch]), "escapeTagName");
     var Directives = class _Directives {
+      static {
+        __name(this, "Directives");
+      }
       constructor(yaml, tags) {
         this.docStart = null;
         this.docEnd = false;
@@ -435,6 +448,7 @@ var require_anchors = __commonJS({
       }
       return true;
     }
+    __name(anchorIsValid, "anchorIsValid");
     function anchorNames(root) {
       const anchors = /* @__PURE__ */ new Set();
       visit.visit(root, {
@@ -445,6 +459,7 @@ var require_anchors = __commonJS({
       });
       return anchors;
     }
+    __name(anchorNames, "anchorNames");
     function findNewAnchor(prefix2, exclude) {
       for (let i = 1; true; ++i) {
         const name = `${prefix2}${i}`;
@@ -452,24 +467,25 @@ var require_anchors = __commonJS({
           return name;
       }
     }
+    __name(findNewAnchor, "findNewAnchor");
     function createNodeAnchors(doc, prefix2) {
       const aliasObjects = [];
       const sourceObjects = /* @__PURE__ */ new Map();
       let prevAnchors = null;
       return {
-        onAnchor: (source) => {
+        onAnchor: /* @__PURE__ */ __name((source) => {
           aliasObjects.push(source);
           prevAnchors ?? (prevAnchors = anchorNames(doc));
           const anchor = findNewAnchor(prefix2, prevAnchors);
           prevAnchors.add(anchor);
           return anchor;
-        },
+        }, "onAnchor"),
         /**
          * With circular references, the source node is only resolved after all
          * of its child nodes are. This is why anchors are set only after all of
          * the nodes have been created.
          */
-        setAnchors: () => {
+        setAnchors: /* @__PURE__ */ __name(() => {
           for (const source of aliasObjects) {
             const ref = sourceObjects.get(source);
             if (typeof ref === "object" && ref.anchor && (identity.isScalar(ref.node) || identity.isCollection(ref.node))) {
@@ -480,10 +496,11 @@ var require_anchors = __commonJS({
               throw error;
             }
           }
-        },
+        }, "setAnchors"),
         sourceObjects
       };
     }
+    __name(createNodeAnchors, "createNodeAnchors");
     exports.anchorIsValid = anchorIsValid;
     exports.anchorNames = anchorNames;
     exports.createNodeAnchors = createNodeAnchors;
@@ -537,6 +554,7 @@ var require_applyReviver = __commonJS({
       }
       return reviver.call(obj, key, val);
     }
+    __name(applyReviver, "applyReviver");
     exports.applyReviver = applyReviver;
   }
 });
@@ -567,6 +585,7 @@ var require_toJS = __commonJS({
         return Number(value);
       return value;
     }
+    __name(toJS, "toJS");
     exports.toJS = toJS;
   }
 });
@@ -579,6 +598,9 @@ var require_Node = __commonJS({
     var identity = require_identity();
     var toJS = require_toJS();
     var NodeBase = class {
+      static {
+        __name(this, "NodeBase");
+      }
       constructor(type) {
         Object.defineProperty(this, identity.NODE_TYPE, { value: type });
       }
@@ -622,6 +644,9 @@ var require_Alias = __commonJS({
     var Node = require_Node();
     var toJS = require_toJS();
     var Alias = class extends Node.NodeBase {
+      static {
+        __name(this, "Alias");
+      }
       constructor(source) {
         super(identity.ALIAS);
         this.source = source;
@@ -644,10 +669,10 @@ var require_Alias = __commonJS({
         } else {
           nodes = [];
           visit.visit(doc, {
-            Node: (_key, node) => {
+            Node: /* @__PURE__ */ __name((_key, node) => {
               if (identity.isAlias(node) || identity.hasAnchor(node))
                 nodes.push(node);
-            }
+            }, "Node")
           });
           if (ctx)
             ctx.aliasResolveCache = nodes;
@@ -726,6 +751,7 @@ var require_Alias = __commonJS({
       }
       return 1;
     }
+    __name(getAliasCount, "getAliasCount");
     exports.Alias = Alias;
   }
 });
@@ -737,8 +763,11 @@ var require_Scalar = __commonJS({
     var identity = require_identity();
     var Node = require_Node();
     var toJS = require_toJS();
-    var isScalarValue = (value) => !value || typeof value !== "function" && typeof value !== "object";
+    var isScalarValue = /* @__PURE__ */ __name((value) => !value || typeof value !== "function" && typeof value !== "object", "isScalarValue");
     var Scalar = class extends Node.NodeBase {
+      static {
+        __name(this, "Scalar");
+      }
       constructor(value) {
         super(identity.SCALAR);
         this.value = value;
@@ -778,6 +807,7 @@ var require_createNode = __commonJS({
       }
       return tags.find((t) => t.identify?.(value) && !t.format);
     }
+    __name(findTagObject, "findTagObject");
     function createNode(value, tagName, ctx) {
       if (identity.isDocument(value))
         value = value.contents;
@@ -831,6 +861,7 @@ var require_createNode = __commonJS({
         ref.node = node;
       return node;
     }
+    __name(createNode, "createNode");
     exports.createNode = createNode;
   }
 });
@@ -857,15 +888,19 @@ var require_Collection = __commonJS({
       return createNode.createNode(v, void 0, {
         aliasDuplicateObjects: false,
         keepUndefined: false,
-        onAnchor: () => {
+        onAnchor: /* @__PURE__ */ __name(() => {
           throw new Error("This should not happen, please report a bug.");
-        },
+        }, "onAnchor"),
         schema,
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path13) => path13 == null || typeof path13 === "object" && !!path13[Symbol.iterator]().next().done;
+    __name(collectionFromPath, "collectionFromPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path13) => path13 == null || typeof path13 === "object" && !!path13[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
+      static {
+        __name(this, "Collection");
+      }
       constructor(type, schema) {
         super(type);
         Object.defineProperty(this, "schema", {
@@ -982,13 +1017,14 @@ var require_Collection = __commonJS({
 var require_stringifyComment = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/stringify/stringifyComment.js"(exports) {
     "use strict";
-    var stringifyComment = (str) => str.replace(/^(?!$)(?: $)?/gm, "#");
+    var stringifyComment = /* @__PURE__ */ __name((str) => str.replace(/^(?!$)(?: $)?/gm, "#"), "stringifyComment");
     function indentComment(comment, indent) {
       if (/^\n+$/.test(comment))
         return comment.substring(1);
       return indent ? comment.replace(/^(?! *$)/gm, indent) : comment;
     }
-    var lineComment = (str, indent, comment) => str.endsWith("\n") ? indentComment(comment, indent) : comment.includes("\n") ? "\n" + indentComment(comment, indent) : (str.endsWith(" ") ? "" : " ") + comment;
+    __name(indentComment, "indentComment");
+    var lineComment = /* @__PURE__ */ __name((str, indent, comment) => str.endsWith("\n") ? indentComment(comment, indent) : comment.includes("\n") ? "\n" + indentComment(comment, indent) : (str.endsWith(" ") ? "" : " ") + comment, "lineComment");
     exports.indentComment = indentComment;
     exports.lineComment = lineComment;
     exports.stringifyComment = stringifyComment;
@@ -1106,6 +1142,7 @@ ${indent}${text2.slice(fold + 1, end2)}`;
       }
       return res;
     }
+    __name(foldFlowLines, "foldFlowLines");
     function consumeMoreIndentedLines(text2, i, indent) {
       let end = i;
       let start = i + 1;
@@ -1124,6 +1161,7 @@ ${indent}${text2.slice(fold + 1, end2)}`;
       }
       return end;
     }
+    __name(consumeMoreIndentedLines, "consumeMoreIndentedLines");
     exports.FOLD_BLOCK = FOLD_BLOCK;
     exports.FOLD_FLOW = FOLD_FLOW;
     exports.FOLD_QUOTED = FOLD_QUOTED;
@@ -1137,12 +1175,12 @@ var require_stringifyString = __commonJS({
     "use strict";
     var Scalar = require_Scalar();
     var foldFlowLines = require_foldFlowLines();
-    var getFoldOptions = (ctx, isBlock) => ({
+    var getFoldOptions = /* @__PURE__ */ __name((ctx, isBlock) => ({
       indentAtStart: isBlock ? ctx.indent.length : ctx.indentAtStart,
       lineWidth: ctx.options.lineWidth,
       minContentWidth: ctx.options.minContentWidth
-    });
-    var containsDocumentMarker = (str) => /^(%|---|\.\.\.)/m.test(str);
+    }), "getFoldOptions");
+    var containsDocumentMarker = /* @__PURE__ */ __name((str) => /^(%|---|\.\.\.)/m.test(str), "containsDocumentMarker");
     function lineLengthOverLimit(str, lineWidth, indentLength) {
       if (!lineWidth || lineWidth < 0)
         return false;
@@ -1161,6 +1199,7 @@ var require_stringifyString = __commonJS({
       }
       return true;
     }
+    __name(lineLengthOverLimit, "lineLengthOverLimit");
     function doubleQuotedString(value, ctx) {
       const json = JSON.stringify(value);
       if (ctx.options.doubleQuotedAsJSON)
@@ -1241,6 +1280,7 @@ var require_stringifyString = __commonJS({
       str = start ? str + json.slice(start) : json;
       return implicitKey ? str : foldFlowLines.foldFlowLines(str, indent, foldFlowLines.FOLD_QUOTED, getFoldOptions(ctx, false));
     }
+    __name(doubleQuotedString, "doubleQuotedString");
     function singleQuotedString(value, ctx) {
       if (ctx.options.singleQuote === false || ctx.implicitKey && value.includes("\n") || /[ \t]\n|\n[ \t]/.test(value))
         return doubleQuotedString(value, ctx);
@@ -1249,6 +1289,7 @@ var require_stringifyString = __commonJS({
 ${indent}`) + "'";
       return ctx.implicitKey ? res : foldFlowLines.foldFlowLines(res, indent, foldFlowLines.FOLD_FLOW, getFoldOptions(ctx, false));
     }
+    __name(singleQuotedString, "singleQuotedString");
     function quotedString(value, ctx) {
       const { singleQuote } = ctx.options;
       let qs;
@@ -1266,6 +1307,7 @@ ${indent}`) + "'";
       }
       return qs(value, ctx);
     }
+    __name(quotedString, "quotedString");
     var blockEndNewlines;
     try {
       blockEndNewlines = new RegExp("(^|(?<!\n))\n+(?!\n|$)", "g");
@@ -1347,6 +1389,7 @@ ${indent}${body}`;
       return `|${header}
 ${indent}${start}${value}${end}`;
     }
+    __name(blockString, "blockString");
     function plainString(item, ctx, onComment, onChompKeep) {
       const { type, value } = item;
       const { actualString, implicitKey, indent, indentStep, inFlow } = ctx;
@@ -1370,13 +1413,14 @@ ${indent}${start}${value}${end}`;
       const str = value.replace(/\n+/g, `$&
 ${indent}`);
       if (actualString) {
-        const test = (tag) => tag.default && tag.tag !== "tag:yaml.org,2002:str" && tag.test?.test(str);
+        const test = /* @__PURE__ */ __name((tag) => tag.default && tag.tag !== "tag:yaml.org,2002:str" && tag.test?.test(str), "test");
         const { compat, tags } = ctx.doc.schema;
         if (tags.some(test) || compat?.some(test))
           return quotedString(value, ctx);
       }
       return implicitKey ? str : foldFlowLines.foldFlowLines(str, indent, foldFlowLines.FOLD_FLOW, getFoldOptions(ctx, false));
     }
+    __name(plainString, "plainString");
     function stringifyString(item, ctx, onComment, onChompKeep) {
       const { implicitKey, inFlow } = ctx;
       const ss = typeof item.value === "string" ? item : Object.assign({}, item, { value: String(item.value) });
@@ -1385,7 +1429,7 @@ ${indent}`);
         if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\u{D800}-\u{DFFF}]/u.test(ss.value))
           type = Scalar.Scalar.QUOTE_DOUBLE;
       }
-      const _stringify = (_type) => {
+      const _stringify = /* @__PURE__ */ __name((_type) => {
         switch (_type) {
           case Scalar.Scalar.BLOCK_FOLDED:
           case Scalar.Scalar.BLOCK_LITERAL:
@@ -1399,7 +1443,7 @@ ${indent}`);
           default:
             return null;
         }
-      };
+      }, "_stringify");
       let res = _stringify(type);
       if (res === null) {
         const { defaultKeyType, defaultStringType } = ctx.options;
@@ -1410,6 +1454,7 @@ ${indent}`);
       }
       return res;
     }
+    __name(stringifyString, "stringifyString");
     exports.stringifyString = stringifyString;
   }
 });
@@ -1464,6 +1509,7 @@ var require_stringify = __commonJS({
         options: opt
       };
     }
+    __name(createStringifyContext, "createStringifyContext");
     function getTagObject(tags, item) {
       if (item.tag) {
         const match = tags.filter((t) => t.tag === item.tag);
@@ -1491,6 +1537,7 @@ var require_stringify = __commonJS({
       }
       return tagObj;
     }
+    __name(getTagObject, "getTagObject");
     function stringifyProps(node, tagObj, { anchors: anchors$1, doc }) {
       if (!doc.directives)
         return "";
@@ -1505,6 +1552,7 @@ var require_stringify = __commonJS({
         props.push(doc.directives.tagString(tag));
       return props.join(" ");
     }
+    __name(stringifyProps, "stringifyProps");
     function stringify2(item, ctx, onComment, onChompKeep) {
       if (identity.isPair(item))
         return item.toString(ctx, onComment, onChompKeep);
@@ -1522,7 +1570,7 @@ var require_stringify = __commonJS({
         }
       }
       let tagObj = void 0;
-      const node = identity.isNode(item) ? item : ctx.doc.createNode(item, { onTagObj: (o) => tagObj = o });
+      const node = identity.isNode(item) ? item : ctx.doc.createNode(item, { onTagObj: /* @__PURE__ */ __name((o) => tagObj = o, "onTagObj") });
       tagObj ?? (tagObj = getTagObject(ctx.doc.schema.tags, node));
       const props = stringifyProps(node, tagObj, ctx);
       if (props.length > 0)
@@ -1533,6 +1581,7 @@ var require_stringify = __commonJS({
       return identity.isScalar(node) || str[0] === "{" || str[0] === "[" ? `${props} ${str}` : `${props}
 ${ctx.indent}${str}`;
     }
+    __name(stringify2, "stringify");
     exports.createStringifyContext = createStringifyContext;
     exports.stringify = stringify2;
   }
@@ -1667,6 +1716,7 @@ ${ctx.indent}`;
       }
       return str;
     }
+    __name(stringifyPair, "stringifyPair");
     exports.stringifyPair = stringifyPair;
   }
 });
@@ -1680,6 +1730,7 @@ var require_log = __commonJS({
       if (logLevel === "debug")
         console.log(...messages);
     }
+    __name(debug, "debug");
     function warn(logLevel, warning) {
       if (logLevel === "debug" || logLevel === "warn") {
         if (typeof node_process.emitWarning === "function")
@@ -1688,6 +1739,7 @@ var require_log = __commonJS({
           console.warn(warning);
       }
     }
+    __name(warn, "warn");
     exports.debug = debug;
     exports.warn = warn;
   }
@@ -1701,16 +1753,16 @@ var require_merge = __commonJS({
     var Scalar = require_Scalar();
     var MERGE_KEY = "<<";
     var merge = {
-      identify: (value) => value === MERGE_KEY || typeof value === "symbol" && value.description === MERGE_KEY,
+      identify: /* @__PURE__ */ __name((value) => value === MERGE_KEY || typeof value === "symbol" && value.description === MERGE_KEY, "identify"),
       default: "key",
       tag: "tag:yaml.org,2002:merge",
       test: /^<<$/,
-      resolve: () => Object.assign(new Scalar.Scalar(Symbol(MERGE_KEY)), {
+      resolve: /* @__PURE__ */ __name(() => Object.assign(new Scalar.Scalar(Symbol(MERGE_KEY)), {
         addToJSMap: addMergeToJSMap
-      }),
-      stringify: () => MERGE_KEY
+      }), "resolve"),
+      stringify: /* @__PURE__ */ __name(() => MERGE_KEY, "stringify")
     };
-    var isMergeKey = (ctx, key) => (merge.identify(key) || identity.isScalar(key) && (!key.type || key.type === Scalar.Scalar.PLAIN) && merge.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge.tag && tag.default);
+    var isMergeKey = /* @__PURE__ */ __name((ctx, key) => (merge.identify(key) || identity.isScalar(key) && (!key.type || key.type === Scalar.Scalar.PLAIN) && merge.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge.tag && tag.default), "isMergeKey");
     function addMergeToJSMap(ctx, map, value) {
       const source = resolveAliasValue(ctx, value);
       if (identity.isSeq(source))
@@ -1722,6 +1774,7 @@ var require_merge = __commonJS({
       else
         mergeValue(ctx, map, source);
     }
+    __name(addMergeToJSMap, "addMergeToJSMap");
     function mergeValue(ctx, map, value) {
       const source = resolveAliasValue(ctx, value);
       if (!identity.isMap(source))
@@ -1744,9 +1797,11 @@ var require_merge = __commonJS({
       }
       return map;
     }
+    __name(mergeValue, "mergeValue");
     function resolveAliasValue(ctx, value) {
       return ctx && identity.isAlias(value) ? value.resolve(ctx.doc, ctx) : value;
     }
+    __name(resolveAliasValue, "resolveAliasValue");
     exports.addMergeToJSMap = addMergeToJSMap;
     exports.isMergeKey = isMergeKey;
     exports.merge = merge;
@@ -1789,6 +1844,7 @@ var require_addPairToJSMap = __commonJS({
       }
       return map;
     }
+    __name(addPairToJSMap, "addPairToJSMap");
     function stringifyKey(key, jsKey, ctx) {
       if (jsKey === null)
         return "";
@@ -1813,6 +1869,7 @@ var require_addPairToJSMap = __commonJS({
       }
       return JSON.stringify(jsKey);
     }
+    __name(stringifyKey, "stringifyKey");
     exports.addPairToJSMap = addPairToJSMap;
   }
 });
@@ -1830,7 +1887,11 @@ var require_Pair = __commonJS({
       const v = createNode.createNode(value, void 0, ctx);
       return new Pair(k, v);
     }
+    __name(createPair, "createPair");
     var Pair = class _Pair {
+      static {
+        __name(this, "Pair");
+      }
       constructor(key, value = null) {
         Object.defineProperty(this, identity.NODE_TYPE, { value: identity.PAIR });
         this.key = key;
@@ -1869,6 +1930,7 @@ var require_stringifyCollection = __commonJS({
       const stringify3 = flow ? stringifyFlowCollection : stringifyBlockCollection;
       return stringify3(collection, ctx, options);
     }
+    __name(stringifyCollection, "stringifyCollection");
     function stringifyBlockCollection({ comment, items }, ctx, { blockItemPrefix, flowChars, itemIndent, onChompKeep, onComment }) {
       const { indent, options: { commentString } } = ctx;
       const itemCtx = Object.assign({}, ctx, { indent: itemIndent, type: null });
@@ -1918,6 +1980,7 @@ ${indent}${line}` : "\n";
         onChompKeep();
       return str;
     }
+    __name(stringifyBlockCollection, "stringifyBlockCollection");
     function stringifyFlowCollection({ items }, ctx, { flowChars, itemIndent }) {
       const { indent, indentStep, flowCollectionPadding: fcPadding, options: { commentString } } = ctx;
       itemIndent += indentStep;
@@ -1996,6 +2059,7 @@ ${indent}${end}`;
         }
       }
     }
+    __name(stringifyFlowCollection, "stringifyFlowCollection");
     function addCommentBefore({ indent, options: { commentString } }, lines, comment, chompKeep) {
       if (comment && chompKeep)
         comment = comment.replace(/^\n+/, "");
@@ -2004,6 +2068,7 @@ ${indent}${end}`;
         lines.push(ic.trimStart());
       }
     }
+    __name(addCommentBefore, "addCommentBefore");
     exports.stringifyCollection = stringifyCollection;
   }
 });
@@ -2030,7 +2095,11 @@ var require_YAMLMap = __commonJS({
       }
       return void 0;
     }
+    __name(findPair, "findPair");
     var YAMLMap = class extends Collection.Collection {
+      static {
+        __name(this, "YAMLMap");
+      }
       static get tagName() {
         return "tag:yaml.org,2002:map";
       }
@@ -2045,14 +2114,14 @@ var require_YAMLMap = __commonJS({
       static from(schema, obj, ctx) {
         const { keepUndefined, replacer } = ctx;
         const map = new this(schema);
-        const add = (key, value) => {
+        const add = /* @__PURE__ */ __name((key, value) => {
           if (typeof replacer === "function")
             value = replacer.call(obj, key, value);
           else if (Array.isArray(replacer) && !replacer.includes(key))
             return;
           if (value !== void 0 || keepUndefined)
             map.items.push(Pair.createPair(key, value, ctx));
-        };
+        }, "add");
         if (obj instanceof Map) {
           for (const [key, value] of obj)
             add(key, value);
@@ -2168,7 +2237,7 @@ var require_map = __commonJS({
           onError("Expected a mapping for this tag");
         return map2;
       },
-      createNode: (schema, obj, ctx) => YAMLMap.YAMLMap.from(schema, obj, ctx)
+      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLMap.YAMLMap.from(schema, obj, ctx), "createNode")
     };
     exports.map = map;
   }
@@ -2185,6 +2254,9 @@ var require_YAMLSeq = __commonJS({
     var Scalar = require_Scalar();
     var toJS = require_toJS();
     var YAMLSeq = class extends Collection.Collection {
+      static {
+        __name(this, "YAMLSeq");
+      }
       static get tagName() {
         return "tag:yaml.org,2002:seq";
       }
@@ -2286,6 +2358,7 @@ var require_YAMLSeq = __commonJS({
         idx = Number(idx);
       return typeof idx === "number" && Number.isInteger(idx) && idx >= 0 ? idx : null;
     }
+    __name(asItemIndex, "asItemIndex");
     exports.YAMLSeq = YAMLSeq;
   }
 });
@@ -2306,7 +2379,7 @@ var require_seq = __commonJS({
           onError("Expected a sequence for this tag");
         return seq2;
       },
-      createNode: (schema, obj, ctx) => YAMLSeq.YAMLSeq.from(schema, obj, ctx)
+      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLSeq.YAMLSeq.from(schema, obj, ctx), "createNode")
     };
     exports.seq = seq;
   }
@@ -2318,10 +2391,10 @@ var require_string = __commonJS({
     "use strict";
     var stringifyString = require_stringifyString();
     var string = {
-      identify: (value) => typeof value === "string",
+      identify: /* @__PURE__ */ __name((value) => typeof value === "string", "identify"),
       default: true,
       tag: "tag:yaml.org,2002:str",
-      resolve: (str) => str,
+      resolve: /* @__PURE__ */ __name((str) => str, "resolve"),
       stringify(item, ctx, onComment, onChompKeep) {
         ctx = Object.assign({ actualString: true }, ctx);
         return stringifyString.stringifyString(item, ctx, onComment, onChompKeep);
@@ -2337,13 +2410,13 @@ var require_null = __commonJS({
     "use strict";
     var Scalar = require_Scalar();
     var nullTag = {
-      identify: (value) => value == null,
-      createNode: () => new Scalar.Scalar(null),
+      identify: /* @__PURE__ */ __name((value) => value == null, "identify"),
+      createNode: /* @__PURE__ */ __name(() => new Scalar.Scalar(null), "createNode"),
       default: true,
       tag: "tag:yaml.org,2002:null",
       test: /^(?:~|[Nn]ull|NULL)?$/,
-      resolve: () => new Scalar.Scalar(null),
-      stringify: ({ source }, ctx) => typeof source === "string" && nullTag.test.test(source) ? source : ctx.options.nullStr
+      resolve: /* @__PURE__ */ __name(() => new Scalar.Scalar(null), "resolve"),
+      stringify: /* @__PURE__ */ __name(({ source }, ctx) => typeof source === "string" && nullTag.test.test(source) ? source : ctx.options.nullStr, "stringify")
     };
     exports.nullTag = nullTag;
   }
@@ -2355,11 +2428,11 @@ var require_bool = __commonJS({
     "use strict";
     var Scalar = require_Scalar();
     var boolTag = {
-      identify: (value) => typeof value === "boolean",
+      identify: /* @__PURE__ */ __name((value) => typeof value === "boolean", "identify"),
       default: true,
       tag: "tag:yaml.org,2002:bool",
       test: /^(?:[Tt]rue|TRUE|[Ff]alse|FALSE)$/,
-      resolve: (str) => new Scalar.Scalar(str[0] === "t" || str[0] === "T"),
+      resolve: /* @__PURE__ */ __name((str) => new Scalar.Scalar(str[0] === "t" || str[0] === "T"), "resolve"),
       stringify({ source, value }, ctx) {
         if (source && boolTag.test.test(source)) {
           const sv = source[0] === "t" || source[0] === "T";
@@ -2396,6 +2469,7 @@ var require_stringifyNumber = __commonJS({
       }
       return n;
     }
+    __name(stringifyNumber, "stringifyNumber");
     exports.stringifyNumber = stringifyNumber;
   }
 });
@@ -2407,27 +2481,27 @@ var require_float = __commonJS({
     var Scalar = require_Scalar();
     var stringifyNumber = require_stringifyNumber();
     var floatNaN = {
-      identify: (value) => typeof value === "number",
+      identify: /* @__PURE__ */ __name((value) => typeof value === "number", "identify"),
       default: true,
       tag: "tag:yaml.org,2002:float",
       test: /^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$/,
-      resolve: (str) => str.slice(-3).toLowerCase() === "nan" ? NaN : str[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY,
+      resolve: /* @__PURE__ */ __name((str) => str.slice(-3).toLowerCase() === "nan" ? NaN : str[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY, "resolve"),
       stringify: stringifyNumber.stringifyNumber
     };
     var floatExp = {
-      identify: (value) => typeof value === "number",
+      identify: /* @__PURE__ */ __name((value) => typeof value === "number", "identify"),
       default: true,
       tag: "tag:yaml.org,2002:float",
       format: "EXP",
       test: /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)[eE][-+]?[0-9]+$/,
-      resolve: (str) => parseFloat(str),
+      resolve: /* @__PURE__ */ __name((str) => parseFloat(str), "resolve"),
       stringify(node) {
         const num = Number(node.value);
         return isFinite(num) ? num.toExponential() : stringifyNumber.stringifyNumber(node);
       }
     };
     var float = {
-      identify: (value) => typeof value === "number",
+      identify: /* @__PURE__ */ __name((value) => typeof value === "number", "identify"),
       default: true,
       tag: "tag:yaml.org,2002:float",
       test: /^[-+]?(?:\.[0-9]+|[0-9]+\.[0-9]*)$/,
@@ -2451,39 +2525,40 @@ var require_int = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/core/int.js"(exports) {
     "use strict";
     var stringifyNumber = require_stringifyNumber();
-    var intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value);
-    var intResolve = (str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix);
+    var intIdentify = /* @__PURE__ */ __name((value) => typeof value === "bigint" || Number.isInteger(value), "intIdentify");
+    var intResolve = /* @__PURE__ */ __name((str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix), "intResolve");
     function intStringify(node, radix, prefix2) {
       const { value } = node;
       if (intIdentify(value) && value >= 0)
         return prefix2 + value.toString(radix);
       return stringifyNumber.stringifyNumber(node);
     }
+    __name(intStringify, "intStringify");
     var intOct = {
-      identify: (value) => intIdentify(value) && value >= 0,
+      identify: /* @__PURE__ */ __name((value) => intIdentify(value) && value >= 0, "identify"),
       default: true,
       tag: "tag:yaml.org,2002:int",
       format: "OCT",
       test: /^0o[0-7]+$/,
-      resolve: (str, _onError, opt) => intResolve(str, 2, 8, opt),
-      stringify: (node) => intStringify(node, 8, "0o")
+      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 2, 8, opt), "resolve"),
+      stringify: /* @__PURE__ */ __name((node) => intStringify(node, 8, "0o"), "stringify")
     };
     var int = {
       identify: intIdentify,
       default: true,
       tag: "tag:yaml.org,2002:int",
       test: /^[-+]?[0-9]+$/,
-      resolve: (str, _onError, opt) => intResolve(str, 0, 10, opt),
+      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 0, 10, opt), "resolve"),
       stringify: stringifyNumber.stringifyNumber
     };
     var intHex = {
-      identify: (value) => intIdentify(value) && value >= 0,
+      identify: /* @__PURE__ */ __name((value) => intIdentify(value) && value >= 0, "identify"),
       default: true,
       tag: "tag:yaml.org,2002:int",
       format: "HEX",
       test: /^0x[0-9a-fA-F]+$/,
-      resolve: (str, _onError, opt) => intResolve(str, 2, 16, opt),
-      stringify: (node) => intStringify(node, 16, "0x")
+      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 2, 16, opt), "resolve"),
+      stringify: /* @__PURE__ */ __name((node) => intStringify(node, 16, "0x"), "stringify")
     };
     exports.int = int;
     exports.intHex = intHex;
@@ -2529,30 +2604,31 @@ var require_schema2 = __commonJS({
     function intIdentify(value) {
       return typeof value === "bigint" || Number.isInteger(value);
     }
-    var stringifyJSON = ({ value }) => JSON.stringify(value);
+    __name(intIdentify, "intIdentify");
+    var stringifyJSON = /* @__PURE__ */ __name(({ value }) => JSON.stringify(value), "stringifyJSON");
     var jsonScalars = [
       {
-        identify: (value) => typeof value === "string",
+        identify: /* @__PURE__ */ __name((value) => typeof value === "string", "identify"),
         default: true,
         tag: "tag:yaml.org,2002:str",
-        resolve: (str) => str,
+        resolve: /* @__PURE__ */ __name((str) => str, "resolve"),
         stringify: stringifyJSON
       },
       {
-        identify: (value) => value == null,
-        createNode: () => new Scalar.Scalar(null),
+        identify: /* @__PURE__ */ __name((value) => value == null, "identify"),
+        createNode: /* @__PURE__ */ __name(() => new Scalar.Scalar(null), "createNode"),
         default: true,
         tag: "tag:yaml.org,2002:null",
         test: /^null$/,
-        resolve: () => null,
+        resolve: /* @__PURE__ */ __name(() => null, "resolve"),
         stringify: stringifyJSON
       },
       {
-        identify: (value) => typeof value === "boolean",
+        identify: /* @__PURE__ */ __name((value) => typeof value === "boolean", "identify"),
         default: true,
         tag: "tag:yaml.org,2002:bool",
         test: /^true$|^false$/,
-        resolve: (str) => str === "true",
+        resolve: /* @__PURE__ */ __name((str) => str === "true", "resolve"),
         stringify: stringifyJSON
       },
       {
@@ -2560,15 +2636,15 @@ var require_schema2 = __commonJS({
         default: true,
         tag: "tag:yaml.org,2002:int",
         test: /^-?(?:0|[1-9][0-9]*)$/,
-        resolve: (str, _onError, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str, 10),
-        stringify: ({ value }) => intIdentify(value) ? value.toString() : JSON.stringify(value)
+        resolve: /* @__PURE__ */ __name((str, _onError, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str, 10), "resolve"),
+        stringify: /* @__PURE__ */ __name(({ value }) => intIdentify(value) ? value.toString() : JSON.stringify(value), "stringify")
       },
       {
-        identify: (value) => typeof value === "number",
+        identify: /* @__PURE__ */ __name((value) => typeof value === "number", "identify"),
         default: true,
         tag: "tag:yaml.org,2002:float",
         test: /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?$/,
-        resolve: (str) => parseFloat(str),
+        resolve: /* @__PURE__ */ __name((str) => parseFloat(str), "resolve"),
         stringify: stringifyJSON
       }
     ];
@@ -2594,7 +2670,7 @@ var require_binary = __commonJS({
     var Scalar = require_Scalar();
     var stringifyString = require_stringifyString();
     var binary = {
-      identify: (value) => value instanceof Uint8Array,
+      identify: /* @__PURE__ */ __name((value) => value instanceof Uint8Array, "identify"),
       // Buffer inherits from Uint8Array
       default: false,
       tag: "tag:yaml.org,2002:binary",
@@ -2686,6 +2762,7 @@ ${cn.comment}` : item.comment;
         onError("Expected a sequence for this tag");
       return seq;
     }
+    __name(resolvePairs, "resolvePairs");
     function createPairs(schema, iterable, ctx) {
       const { replacer } = ctx;
       const pairs2 = new YAMLSeq.YAMLSeq(schema);
@@ -2717,6 +2794,7 @@ ${cn.comment}` : item.comment;
         }
       return pairs2;
     }
+    __name(createPairs, "createPairs");
     var pairs = {
       collection: "seq",
       default: false,
@@ -2740,6 +2818,9 @@ var require_omap = __commonJS({
     var YAMLSeq = require_YAMLSeq();
     var pairs = require_pairs();
     var YAMLOMap = class _YAMLOMap extends YAMLSeq.YAMLSeq {
+      static {
+        __name(this, "YAMLOMap");
+      }
       constructor() {
         super();
         this.add = YAMLMap.YAMLMap.prototype.add.bind(this);
@@ -2783,7 +2864,7 @@ var require_omap = __commonJS({
     YAMLOMap.tag = "tag:yaml.org,2002:omap";
     var omap = {
       collection: "seq",
-      identify: (value) => value instanceof Map,
+      identify: /* @__PURE__ */ __name((value) => value instanceof Map, "identify"),
       nodeClass: YAMLOMap,
       default: false,
       tag: "tag:yaml.org,2002:omap",
@@ -2801,7 +2882,7 @@ var require_omap = __commonJS({
         }
         return Object.assign(new YAMLOMap(), pairs$1);
       },
-      createNode: (schema, iterable, ctx) => YAMLOMap.from(schema, iterable, ctx)
+      createNode: /* @__PURE__ */ __name((schema, iterable, ctx) => YAMLOMap.from(schema, iterable, ctx), "createNode")
     };
     exports.YAMLOMap = YAMLOMap;
     exports.omap = omap;
@@ -2819,20 +2900,21 @@ var require_bool2 = __commonJS({
         return source;
       return value ? ctx.options.trueStr : ctx.options.falseStr;
     }
+    __name(boolStringify, "boolStringify");
     var trueTag = {
-      identify: (value) => value === true,
+      identify: /* @__PURE__ */ __name((value) => value === true, "identify"),
       default: true,
       tag: "tag:yaml.org,2002:bool",
       test: /^(?:Y|y|[Yy]es|YES|[Tt]rue|TRUE|[Oo]n|ON)$/,
-      resolve: () => new Scalar.Scalar(true),
+      resolve: /* @__PURE__ */ __name(() => new Scalar.Scalar(true), "resolve"),
       stringify: boolStringify
     };
     var falseTag = {
-      identify: (value) => value === false,
+      identify: /* @__PURE__ */ __name((value) => value === false, "identify"),
       default: true,
       tag: "tag:yaml.org,2002:bool",
       test: /^(?:N|n|[Nn]o|NO|[Ff]alse|FALSE|[Oo]ff|OFF)$/,
-      resolve: () => new Scalar.Scalar(false),
+      resolve: /* @__PURE__ */ __name(() => new Scalar.Scalar(false), "resolve"),
       stringify: boolStringify
     };
     exports.falseTag = falseTag;
@@ -2847,27 +2929,27 @@ var require_float2 = __commonJS({
     var Scalar = require_Scalar();
     var stringifyNumber = require_stringifyNumber();
     var floatNaN = {
-      identify: (value) => typeof value === "number",
+      identify: /* @__PURE__ */ __name((value) => typeof value === "number", "identify"),
       default: true,
       tag: "tag:yaml.org,2002:float",
       test: /^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$/,
-      resolve: (str) => str.slice(-3).toLowerCase() === "nan" ? NaN : str[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY,
+      resolve: /* @__PURE__ */ __name((str) => str.slice(-3).toLowerCase() === "nan" ? NaN : str[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY, "resolve"),
       stringify: stringifyNumber.stringifyNumber
     };
     var floatExp = {
-      identify: (value) => typeof value === "number",
+      identify: /* @__PURE__ */ __name((value) => typeof value === "number", "identify"),
       default: true,
       tag: "tag:yaml.org,2002:float",
       format: "EXP",
       test: /^[-+]?(?:[0-9][0-9_]*)?(?:\.[0-9_]*)?[eE][-+]?[0-9]+$/,
-      resolve: (str) => parseFloat(str.replace(/_/g, "")),
+      resolve: /* @__PURE__ */ __name((str) => parseFloat(str.replace(/_/g, "")), "resolve"),
       stringify(node) {
         const num = Number(node.value);
         return isFinite(num) ? num.toExponential() : stringifyNumber.stringifyNumber(node);
       }
     };
     var float = {
-      identify: (value) => typeof value === "number",
+      identify: /* @__PURE__ */ __name((value) => typeof value === "number", "identify"),
       default: true,
       tag: "tag:yaml.org,2002:float",
       test: /^[-+]?(?:[0-9][0-9_]*)?\.[0-9_]*$/,
@@ -2894,7 +2976,7 @@ var require_int2 = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/yaml-1.1/int.js"(exports) {
     "use strict";
     var stringifyNumber = require_stringifyNumber();
-    var intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value);
+    var intIdentify = /* @__PURE__ */ __name((value) => typeof value === "bigint" || Number.isInteger(value), "intIdentify");
     function intResolve(str, offset, radix, { intAsBigInt }) {
       const sign = str[0];
       if (sign === "-" || sign === "+")
@@ -2918,6 +3000,7 @@ var require_int2 = __commonJS({
       const n = parseInt(str, radix);
       return sign === "-" ? -1 * n : n;
     }
+    __name(intResolve, "intResolve");
     function intStringify(node, radix, prefix2) {
       const { value } = node;
       if (intIdentify(value)) {
@@ -2926,14 +3009,15 @@ var require_int2 = __commonJS({
       }
       return stringifyNumber.stringifyNumber(node);
     }
+    __name(intStringify, "intStringify");
     var intBin = {
       identify: intIdentify,
       default: true,
       tag: "tag:yaml.org,2002:int",
       format: "BIN",
       test: /^[-+]?0b[0-1_]+$/,
-      resolve: (str, _onError, opt) => intResolve(str, 2, 2, opt),
-      stringify: (node) => intStringify(node, 2, "0b")
+      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 2, 2, opt), "resolve"),
+      stringify: /* @__PURE__ */ __name((node) => intStringify(node, 2, "0b"), "stringify")
     };
     var intOct = {
       identify: intIdentify,
@@ -2941,15 +3025,15 @@ var require_int2 = __commonJS({
       tag: "tag:yaml.org,2002:int",
       format: "OCT",
       test: /^[-+]?0[0-7_]+$/,
-      resolve: (str, _onError, opt) => intResolve(str, 1, 8, opt),
-      stringify: (node) => intStringify(node, 8, "0")
+      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 1, 8, opt), "resolve"),
+      stringify: /* @__PURE__ */ __name((node) => intStringify(node, 8, "0"), "stringify")
     };
     var int = {
       identify: intIdentify,
       default: true,
       tag: "tag:yaml.org,2002:int",
       test: /^[-+]?[0-9][0-9_]*$/,
-      resolve: (str, _onError, opt) => intResolve(str, 0, 10, opt),
+      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 0, 10, opt), "resolve"),
       stringify: stringifyNumber.stringifyNumber
     };
     var intHex = {
@@ -2958,8 +3042,8 @@ var require_int2 = __commonJS({
       tag: "tag:yaml.org,2002:int",
       format: "HEX",
       test: /^[-+]?0x[0-9a-fA-F_]+$/,
-      resolve: (str, _onError, opt) => intResolve(str, 2, 16, opt),
-      stringify: (node) => intStringify(node, 16, "0x")
+      resolve: /* @__PURE__ */ __name((str, _onError, opt) => intResolve(str, 2, 16, opt), "resolve"),
+      stringify: /* @__PURE__ */ __name((node) => intStringify(node, 16, "0x"), "stringify")
     };
     exports.int = int;
     exports.intBin = intBin;
@@ -2976,6 +3060,9 @@ var require_set = __commonJS({
     var Pair = require_Pair();
     var YAMLMap = require_YAMLMap();
     var YAMLSet = class _YAMLSet extends YAMLMap.YAMLMap {
+      static {
+        __name(this, "YAMLSet");
+      }
       constructor(schema) {
         super(schema);
         this.tag = _YAMLSet.tag;
@@ -3036,11 +3123,11 @@ var require_set = __commonJS({
     YAMLSet.tag = "tag:yaml.org,2002:set";
     var set = {
       collection: "map",
-      identify: (value) => value instanceof Set,
+      identify: /* @__PURE__ */ __name((value) => value instanceof Set, "identify"),
       nodeClass: YAMLSet,
       default: false,
       tag: "tag:yaml.org,2002:set",
-      createNode: (schema, iterable, ctx) => YAMLSet.from(schema, iterable, ctx),
+      createNode: /* @__PURE__ */ __name((schema, iterable, ctx) => YAMLSet.from(schema, iterable, ctx), "createNode"),
       resolve(map, onError) {
         if (identity.isMap(map)) {
           if (map.hasAllNullValues(true))
@@ -3065,15 +3152,16 @@ var require_timestamp = __commonJS({
     function parseSexagesimal(str, asBigInt) {
       const sign = str[0];
       const parts = sign === "-" || sign === "+" ? str.substring(1) : str;
-      const num = (n) => asBigInt ? BigInt(n) : Number(n);
+      const num = /* @__PURE__ */ __name((n) => asBigInt ? BigInt(n) : Number(n), "num");
       const res = parts.replace(/_/g, "").split(":").reduce((res2, p) => res2 * num(60) + num(p), num(0));
       return sign === "-" ? num(-1) * res : res;
     }
+    __name(parseSexagesimal, "parseSexagesimal");
     function stringifySexagesimal(node) {
       let { value } = node;
-      let num = (n) => n;
+      let num = /* @__PURE__ */ __name((n) => n, "num");
       if (typeof value === "bigint")
-        num = (n) => BigInt(n);
+        num = /* @__PURE__ */ __name((n) => BigInt(n), "num");
       else if (isNaN(value) || !isFinite(value))
         return stringifyNumber.stringifyNumber(node);
       let sign = "";
@@ -3095,26 +3183,27 @@ var require_timestamp = __commonJS({
       }
       return sign + parts.map((n) => String(n).padStart(2, "0")).join(":").replace(/000000\d*$/, "");
     }
+    __name(stringifySexagesimal, "stringifySexagesimal");
     var intTime = {
-      identify: (value) => typeof value === "bigint" || Number.isInteger(value),
+      identify: /* @__PURE__ */ __name((value) => typeof value === "bigint" || Number.isInteger(value), "identify"),
       default: true,
       tag: "tag:yaml.org,2002:int",
       format: "TIME",
       test: /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+$/,
-      resolve: (str, _onError, { intAsBigInt }) => parseSexagesimal(str, intAsBigInt),
+      resolve: /* @__PURE__ */ __name((str, _onError, { intAsBigInt }) => parseSexagesimal(str, intAsBigInt), "resolve"),
       stringify: stringifySexagesimal
     };
     var floatTime = {
-      identify: (value) => typeof value === "number",
+      identify: /* @__PURE__ */ __name((value) => typeof value === "number", "identify"),
       default: true,
       tag: "tag:yaml.org,2002:float",
       format: "TIME",
       test: /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*$/,
-      resolve: (str) => parseSexagesimal(str, false),
+      resolve: /* @__PURE__ */ __name((str) => parseSexagesimal(str, false), "resolve"),
       stringify: stringifySexagesimal
     };
     var timestamp = {
-      identify: (value) => value instanceof Date,
+      identify: /* @__PURE__ */ __name((value) => value instanceof Date, "identify"),
       default: true,
       tag: "tag:yaml.org,2002:timestamp",
       // If the time zone is omitted, the timestamp is assumed to be specified in UTC. The time part
@@ -3137,7 +3226,7 @@ var require_timestamp = __commonJS({
         }
         return new Date(date);
       },
-      stringify: ({ value }) => value?.toISOString().replace(/(T00:00:00)?\.000Z$/, "") ?? ""
+      stringify: /* @__PURE__ */ __name(({ value }) => value?.toISOString().replace(/(T00:00:00)?\.000Z$/, "") ?? "", "stringify")
     };
     exports.floatTime = floatTime;
     exports.intTime = intTime;
@@ -3278,6 +3367,7 @@ var require_tags = __commonJS({
         return tags2;
       }, []);
     }
+    __name(getTags, "getTags");
     exports.coreKnownTags = coreKnownTags;
     exports.getTags = getTags;
   }
@@ -3292,8 +3382,11 @@ var require_Schema = __commonJS({
     var seq = require_seq();
     var string = require_string();
     var tags = require_tags();
-    var sortMapEntriesByKey = (a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    var sortMapEntriesByKey = /* @__PURE__ */ __name((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0, "sortMapEntriesByKey");
     var Schema = class _Schema {
+      static {
+        __name(this, "Schema");
+      }
       constructor({ compat, customTags, merge, resolveKnownTags, schema, sortMapEntries, toStringDefaults }) {
         this.compat = Array.isArray(compat) ? tags.getTags(compat, "compat") : compat ? tags.getTags(null, compat) : null;
         this.name = typeof schema === "string" && schema || "core";
@@ -3391,6 +3484,7 @@ var require_stringifyDocument = __commonJS({
       }
       return lines.join("\n") + "\n";
     }
+    __name(stringifyDocument, "stringifyDocument");
     exports.stringifyDocument = stringifyDocument;
   }
 });
@@ -3411,6 +3505,9 @@ var require_Document = __commonJS({
     var createNode = require_createNode();
     var directives = require_directives();
     var Document = class _Document {
+      static {
+        __name(this, "Document");
+      }
       constructor(value, replacer, options) {
         this.commentBefore = null;
         this.comment = null;
@@ -3500,7 +3597,7 @@ var require_Document = __commonJS({
           value = replacer.call({ "": value }, "", value);
           _replacer = replacer;
         } else if (Array.isArray(replacer)) {
-          const keyToStr = (v) => typeof v === "number" || v instanceof String || v instanceof Number;
+          const keyToStr = /* @__PURE__ */ __name((v) => typeof v === "number" || v instanceof String || v instanceof Number, "keyToStr");
           const asStr = replacer.filter(keyToStr).map(String);
           if (asStr.length > 0)
             replacer = replacer.concat(asStr);
@@ -3700,6 +3797,7 @@ var require_Document = __commonJS({
         return true;
       throw new Error("Expected a YAML collection as document contents");
     }
+    __name(assertCollection, "assertCollection");
     exports.Document = Document;
   }
 });
@@ -3709,6 +3807,9 @@ var require_errors = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/errors.js"(exports) {
     "use strict";
     var YAMLError = class extends Error {
+      static {
+        __name(this, "YAMLError");
+      }
       constructor(name, pos, code, message) {
         super();
         this.name = name;
@@ -3718,16 +3819,22 @@ var require_errors = __commonJS({
       }
     };
     var YAMLParseError = class extends YAMLError {
+      static {
+        __name(this, "YAMLParseError");
+      }
       constructor(pos, code, message) {
         super("YAMLParseError", pos, code, message);
       }
     };
     var YAMLWarning = class extends YAMLError {
+      static {
+        __name(this, "YAMLWarning");
+      }
       constructor(pos, code, message) {
         super("YAMLWarning", pos, code, message);
       }
     };
-    var prettifyError = (src, lc) => (error) => {
+    var prettifyError = /* @__PURE__ */ __name((src, lc) => (error) => {
       if (error.pos[0] === -1)
         return;
       error.linePos = error.pos.map((pos) => lc.linePos(pos));
@@ -3761,7 +3868,7 @@ ${lineStr}
 ${pointer}
 `;
       }
-    };
+    }, "prettifyError");
     exports.YAMLError = YAMLError;
     exports.YAMLParseError = YAMLParseError;
     exports.YAMLWarning = YAMLWarning;
@@ -3899,6 +4006,7 @@ var require_resolve_props = __commonJS({
         start: start ?? end
       };
     }
+    __name(resolveProps, "resolveProps");
     exports.resolveProps = resolveProps;
   }
 });
@@ -3941,6 +4049,7 @@ var require_util_contains_newline = __commonJS({
           return true;
       }
     }
+    __name(containsNewline, "containsNewline");
     exports.containsNewline = containsNewline;
   }
 });
@@ -3959,6 +4068,7 @@ var require_util_flow_indent_check = __commonJS({
         }
       }
     }
+    __name(flowIndentCheck, "flowIndentCheck");
     exports.flowIndentCheck = flowIndentCheck;
   }
 });
@@ -3975,6 +4085,7 @@ var require_util_map_includes = __commonJS({
       const isEqual = typeof uniqueKeys === "function" ? uniqueKeys : (a, b) => a === b || identity.isScalar(a) && identity.isScalar(b) && a.value === b.value;
       return items.some((pair) => isEqual(pair.key, search));
     }
+    __name(mapIncludes, "mapIncludes");
     exports.mapIncludes = mapIncludes;
   }
 });
@@ -4083,6 +4194,7 @@ var require_resolve_block_map = __commonJS({
       map.range = [bm.offset, offset, commentEnd ?? offset];
       return map;
     }
+    __name(resolveBlockMap, "resolveBlockMap");
     exports.resolveBlockMap = resolveBlockMap;
   }
 });
@@ -4134,6 +4246,7 @@ var require_resolve_block_seq = __commonJS({
       seq.range = [bs.offset, offset, commentEnd ?? offset];
       return seq;
     }
+    __name(resolveBlockSeq, "resolveBlockSeq");
     exports.resolveBlockSeq = resolveBlockSeq;
   }
 });
@@ -4177,6 +4290,7 @@ var require_resolve_end = __commonJS({
       }
       return { comment, offset };
     }
+    __name(resolveEnd, "resolveEnd");
     exports.resolveEnd = resolveEnd;
   }
 });
@@ -4194,7 +4308,7 @@ var require_resolve_flow_collection = __commonJS({
     var utilContainsNewline = require_util_contains_newline();
     var utilMapIncludes = require_util_map_includes();
     var blockMsg = "Block collections are not allowed within flow collections";
-    var isBlock = (token) => token && (token.type === "block-map" || token.type === "block-seq");
+    var isBlock = /* @__PURE__ */ __name((token) => token && (token.type === "block-map" || token.type === "block-seq"), "isBlock");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
       const isMap2 = fc.start.source === "{";
       const fcName = isMap2 ? "flow map" : "flow sequence";
@@ -4371,6 +4485,7 @@ var require_resolve_flow_collection = __commonJS({
       }
       return coll;
     }
+    __name(resolveFlowCollection, "resolveFlowCollection");
     exports.resolveFlowCollection = resolveFlowCollection;
   }
 });
@@ -4397,6 +4512,7 @@ var require_compose_collection = __commonJS({
         coll.tag = tagName;
       return coll;
     }
+    __name(resolveCollection, "resolveCollection");
     function composeCollection(CN, ctx, token, props, onError) {
       const tagToken = props.tag;
       const tagName = !tagToken ? null : ctx.directives.tagName(tagToken.source, (msg) => onError(tagToken, "TAG_RESOLVE_FAILED", msg));
@@ -4436,6 +4552,7 @@ var require_compose_collection = __commonJS({
         node.format = tag.format;
       return node;
     }
+    __name(composeCollection, "composeCollection");
     exports.composeCollection = composeCollection;
   }
 });
@@ -4549,6 +4666,7 @@ var require_resolve_block_scalar = __commonJS({
       const end = start + header.length + scalar.source.length;
       return { value, type, comment: header.comment, range: [start, end, end] };
     }
+    __name(resolveBlockScalar, "resolveBlockScalar");
     function parseBlockScalarHeader({ offset, props }, strict, onError) {
       if (props[0].type !== "block-scalar-header") {
         onError(props[0], "IMPOSSIBLE", "Block scalar header not found");
@@ -4609,6 +4727,7 @@ var require_resolve_block_scalar = __commonJS({
       }
       return { mode, indent, chomp, comment, length };
     }
+    __name(parseBlockScalarHeader, "parseBlockScalarHeader");
     function splitLines(source) {
       const split = source.split(/\n( *)/);
       const first = split[0];
@@ -4619,6 +4738,7 @@ var require_resolve_block_scalar = __commonJS({
         lines.push([split[i], split[i + 1]]);
       return lines;
     }
+    __name(splitLines, "splitLines");
     exports.resolveBlockScalar = resolveBlockScalar;
   }
 });
@@ -4633,7 +4753,7 @@ var require_resolve_flow_scalar = __commonJS({
       const { offset, type, source, end } = scalar;
       let _type;
       let value;
-      const _onError = (rel, code, msg) => onError(offset + rel, code, msg);
+      const _onError = /* @__PURE__ */ __name((rel, code, msg) => onError(offset + rel, code, msg), "_onError");
       switch (type) {
         case "scalar":
           _type = Scalar.Scalar.PLAIN;
@@ -4666,6 +4786,7 @@ var require_resolve_flow_scalar = __commonJS({
         range: [offset, valueEnd, re.offset]
       };
     }
+    __name(resolveFlowScalar, "resolveFlowScalar");
     function plainValue2(source, onError) {
       let badChar = "";
       switch (source[0]) {
@@ -4694,11 +4815,13 @@ var require_resolve_flow_scalar = __commonJS({
         onError(0, "BAD_SCALAR_START", `Plain value cannot start with ${badChar}`);
       return unfoldLines(source);
     }
+    __name(plainValue2, "plainValue");
     function singleQuotedValue(source, onError) {
       if (source[source.length - 1] !== "'" || source.length === 1)
         onError(source.length, "MISSING_CHAR", "Missing closing 'quote");
       return unfoldLines(source.slice(1, -1)).replace(/''/g, "'");
     }
+    __name(singleQuotedValue, "singleQuotedValue");
     function unfoldLines(source) {
       const line = /(.*?)\r?\n/sy;
       let match = line.exec(source);
@@ -4733,6 +4856,7 @@ var require_resolve_flow_scalar = __commonJS({
       match = last.exec(source);
       return res + sep + (match?.[1] ?? "");
     }
+    __name(unfoldLines, "unfoldLines");
     function doubleQuotedValue(source, onError) {
       let res = "";
       for (let i = 1; i < source.length - 1; ++i) {
@@ -4780,6 +4904,7 @@ var require_resolve_flow_scalar = __commonJS({
         onError(source.length, "MISSING_CHAR", 'Missing closing "quote');
       return res;
     }
+    __name(doubleQuotedValue, "doubleQuotedValue");
     function foldNewline(source, offset) {
       let fold = "";
       let ch = source[offset + 1];
@@ -4795,6 +4920,7 @@ var require_resolve_flow_scalar = __commonJS({
         fold = " ";
       return { fold, offset };
     }
+    __name(foldNewline, "foldNewline");
     var escapeCodes = {
       "0": "\0",
       // null character
@@ -4840,6 +4966,7 @@ var require_resolve_flow_scalar = __commonJS({
         return raw;
       }
     }
+    __name(parseCharCode, "parseCharCode");
     exports.resolveFlowScalar = resolveFlowScalar;
   }
 });
@@ -4885,6 +5012,7 @@ var require_compose_scalar = __commonJS({
         scalar.comment = comment;
       return scalar;
     }
+    __name(composeScalar, "composeScalar");
     function findScalarTagByName(schema, value, tagName, tagToken, onError) {
       if (tagName === "!")
         return schema[identity.SCALAR];
@@ -4908,6 +5036,7 @@ var require_compose_scalar = __commonJS({
       onError(tagToken, "TAG_RESOLVE_FAILED", `Unresolved tag: ${tagName}`, tagName !== "tag:yaml.org,2002:str");
       return schema[identity.SCALAR];
     }
+    __name(findScalarTagByName, "findScalarTagByName");
     function findScalarTagByTest({ atKey, directives, schema }, value, token, onError) {
       const tag = schema.tags.find((tag2) => (tag2.default === true || atKey && tag2.default === "key") && tag2.test?.test(value)) || schema[identity.SCALAR];
       if (schema.compat) {
@@ -4921,6 +5050,7 @@ var require_compose_scalar = __commonJS({
       }
       return tag;
     }
+    __name(findScalarTagByTest, "findScalarTagByTest");
     exports.composeScalar = composeScalar;
   }
 });
@@ -4951,6 +5081,7 @@ var require_util_empty_scalar_position = __commonJS({
       }
       return offset;
     }
+    __name(emptyScalarPosition, "emptyScalarPosition");
     exports.emptyScalarPosition = emptyScalarPosition;
   }
 });
@@ -5022,6 +5153,7 @@ var require_compose_node = __commonJS({
         node.srcToken = token;
       return node;
     }
+    __name(composeNode, "composeNode");
     function composeEmptyNode(ctx, offset, before, pos, { spaceBefore, comment, anchor, tag, end }, onError) {
       const token = {
         type: "scalar",
@@ -5043,6 +5175,7 @@ var require_compose_node = __commonJS({
       }
       return node;
     }
+    __name(composeEmptyNode, "composeEmptyNode");
     function composeAlias({ options }, { offset, source, end }, onError) {
       const alias = new Alias.Alias(source.substring(1));
       if (alias.source === "")
@@ -5056,6 +5189,7 @@ var require_compose_node = __commonJS({
         alias.comment = re.comment;
       return alias;
     }
+    __name(composeAlias, "composeAlias");
     exports.composeEmptyNode = composeEmptyNode;
     exports.composeNode = composeNode;
   }
@@ -5100,6 +5234,7 @@ var require_compose_doc = __commonJS({
       doc.range = [offset, contentEnd, re.offset];
       return doc;
     }
+    __name(composeDoc, "composeDoc");
     exports.composeDoc = composeDoc;
   }
 });
@@ -5123,6 +5258,7 @@ var require_composer = __commonJS({
       const { offset, source } = src;
       return [offset, offset + (typeof source === "string" ? source.length : 1)];
     }
+    __name(getErrorPos, "getErrorPos");
     function parsePrelude(prelude) {
       let comment = "";
       let atComment = false;
@@ -5148,7 +5284,11 @@ var require_composer = __commonJS({
       }
       return { comment, afterEmptyLine };
     }
+    __name(parsePrelude, "parsePrelude");
     var Composer = class {
+      static {
+        __name(this, "Composer");
+      }
       constructor(options = {}) {
         this.doc = null;
         this.atDirectives = false;
@@ -5322,13 +5462,13 @@ var require_cst_scalar = __commonJS({
     var stringifyString = require_stringifyString();
     function resolveAsScalar(token, strict = true, onError) {
       if (token) {
-        const _onError = (pos, code, message) => {
+        const _onError = /* @__PURE__ */ __name((pos, code, message) => {
           const offset = typeof pos === "number" ? pos : Array.isArray(pos) ? pos[0] : pos.offset;
           if (onError)
             onError(offset, code, message);
           else
             throw new errors.YAMLParseError([offset, offset + 1], code, message);
-        };
+        }, "_onError");
         switch (token.type) {
           case "scalar":
           case "single-quoted-scalar":
@@ -5340,6 +5480,7 @@ var require_cst_scalar = __commonJS({
       }
       return null;
     }
+    __name(resolveAsScalar, "resolveAsScalar");
     function createScalarToken(value, context) {
       const { implicitKey = false, indent, inFlow = false, offset = -1, type = "PLAIN" } = context;
       const source = stringifyString.stringifyString({ type, value }, {
@@ -5372,6 +5513,7 @@ var require_cst_scalar = __commonJS({
           return { type: "scalar", offset, indent, source, end };
       }
     }
+    __name(createScalarToken, "createScalarToken");
     function setScalarValue(token, value, context = {}) {
       let { afterKey = false, implicitKey = false, inFlow = false, type } = context;
       let indent = "indent" in token ? token.indent : null;
@@ -5416,6 +5558,7 @@ var require_cst_scalar = __commonJS({
           setFlowScalarValue(token, source, "scalar");
       }
     }
+    __name(setScalarValue, "setScalarValue");
     function setBlockScalarValue(token, source) {
       const he = source.indexOf("\n");
       const head = source.substring(0, he);
@@ -5440,6 +5583,7 @@ var require_cst_scalar = __commonJS({
         Object.assign(token, { type: "block-scalar", indent, props, source: body });
       }
     }
+    __name(setBlockScalarValue, "setBlockScalarValue");
     function addEndtoBlockProps(props, end) {
       if (end)
         for (const st of end)
@@ -5454,6 +5598,7 @@ var require_cst_scalar = __commonJS({
           }
       return false;
     }
+    __name(addEndtoBlockProps, "addEndtoBlockProps");
     function setFlowScalarValue(token, source, type) {
       switch (token.type) {
         case "scalar":
@@ -5491,6 +5636,7 @@ var require_cst_scalar = __commonJS({
         }
       }
     }
+    __name(setFlowScalarValue, "setFlowScalarValue");
     exports.createScalarToken = createScalarToken;
     exports.resolveAsScalar = resolveAsScalar;
     exports.setScalarValue = setScalarValue;
@@ -5501,7 +5647,7 @@ var require_cst_scalar = __commonJS({
 var require_cst_stringify = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/parse/cst-stringify.js"(exports) {
     "use strict";
-    var stringify2 = (cst) => "type" in cst ? stringifyToken(cst) : stringifyItem(cst);
+    var stringify2 = /* @__PURE__ */ __name((cst) => "type" in cst ? stringifyToken(cst) : stringifyItem(cst), "stringify");
     function stringifyToken(token) {
       switch (token.type) {
         case "block-scalar": {
@@ -5541,6 +5687,7 @@ var require_cst_stringify = __commonJS({
         }
       }
     }
+    __name(stringifyToken, "stringifyToken");
     function stringifyItem({ start, key, sep, value }) {
       let res = "";
       for (const st of start)
@@ -5554,6 +5701,7 @@ var require_cst_stringify = __commonJS({
         res += stringifyToken(value);
       return res;
     }
+    __name(stringifyItem, "stringifyItem");
     exports.stringify = stringify2;
   }
 });
@@ -5570,6 +5718,7 @@ var require_cst_visit = __commonJS({
         cst = { start: cst.start, value: cst.value };
       _visit(Object.freeze([]), cst, visitor);
     }
+    __name(visit, "visit");
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
@@ -5616,6 +5765,7 @@ var require_cst_visit = __commonJS({
       }
       return typeof ctrl === "function" ? ctrl(item, path13) : ctrl;
     }
+    __name(_visit, "_visit");
     exports.visit = visit;
   }
 });
@@ -5631,8 +5781,8 @@ var require_cst = __commonJS({
     var DOCUMENT = "";
     var FLOW_END = "";
     var SCALAR = "";
-    var isCollection = (token) => !!token && "items" in token;
-    var isScalar = (token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar");
+    var isCollection = /* @__PURE__ */ __name((token) => !!token && "items" in token, "isCollection");
+    var isScalar = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
     function prettyToken(token) {
       switch (token) {
         case BOM:
@@ -5647,6 +5797,7 @@ var require_cst = __commonJS({
           return JSON.stringify(token);
       }
     }
+    __name(prettyToken, "prettyToken");
     function tokenType(source) {
       switch (source) {
         case BOM:
@@ -5706,6 +5857,7 @@ var require_cst = __commonJS({
       }
       return null;
     }
+    __name(tokenType, "tokenType");
     exports.createScalarToken = cstScalar.createScalarToken;
     exports.resolveAsScalar = cstScalar.resolveAsScalar;
     exports.setScalarValue = cstScalar.setScalarValue;
@@ -5739,12 +5891,16 @@ var require_lexer = __commonJS({
           return false;
       }
     }
+    __name(isEmpty, "isEmpty");
     var hexDigits = new Set("0123456789ABCDEFabcdef");
     var tagChars = new Set("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#;/?:@&=+$_.!~*'()");
     var flowIndicatorChars = new Set(",[]{}");
     var invalidAnchorChars = new Set(" ,[]{}\n\r	");
-    var isNotAnchorChar = (ch) => !ch || invalidAnchorChars.has(ch);
+    var isNotAnchorChar = /* @__PURE__ */ __name((ch) => !ch || invalidAnchorChars.has(ch), "isNotAnchorChar");
     var Lexer = class {
+      static {
+        __name(this, "Lexer");
+      }
       constructor() {
         this.atEnd = false;
         this.blockScalarIndent = -1;
@@ -6316,6 +6472,9 @@ var require_line_counter = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/parse/line-counter.js"(exports) {
     "use strict";
     var LineCounter = class {
+      static {
+        __name(this, "LineCounter");
+      }
       constructor() {
         this.lineStarts = [];
         this.addNewLine = (offset) => this.lineStarts.push(offset);
@@ -6355,6 +6514,7 @@ var require_parser = __commonJS({
           return true;
       return false;
     }
+    __name(includesToken, "includesToken");
     function findNonEmptyIndex(list) {
       for (let i = 0; i < list.length; ++i) {
         switch (list[i].type) {
@@ -6368,6 +6528,7 @@ var require_parser = __commonJS({
       }
       return -1;
     }
+    __name(findNonEmptyIndex, "findNonEmptyIndex");
     function isFlowToken(token) {
       switch (token?.type) {
         case "alias":
@@ -6380,6 +6541,7 @@ var require_parser = __commonJS({
           return false;
       }
     }
+    __name(isFlowToken, "isFlowToken");
     function getPrevProps(parent) {
       switch (parent.type) {
         case "document":
@@ -6395,6 +6557,7 @@ var require_parser = __commonJS({
           return [];
       }
     }
+    __name(getPrevProps, "getPrevProps");
     function getFirstKeyStartProps(prev) {
       if (prev.length === 0)
         return [];
@@ -6413,6 +6576,7 @@ var require_parser = __commonJS({
       }
       return prev.splice(i, prev.length);
     }
+    __name(getFirstKeyStartProps, "getFirstKeyStartProps");
     function arrayPushArray(target, source) {
       if (source.length < 1e5)
         Array.prototype.push.apply(target, source);
@@ -6420,6 +6584,7 @@ var require_parser = __commonJS({
         for (let i = 0; i < source.length; ++i)
           target.push(source[i]);
     }
+    __name(arrayPushArray, "arrayPushArray");
     function fixFlowSeqItems(fc) {
       if (fc.start.type === "flow-seq-start") {
         for (const it of fc.items) {
@@ -6439,7 +6604,11 @@ var require_parser = __commonJS({
         }
       }
     }
+    __name(fixFlowSeqItems, "fixFlowSeqItems");
     var Parser = class {
+      static {
+        __name(this, "Parser");
+      }
       /**
        * @param onNewLine - If defined, called separately with the start position of
        *   each new line (in `parse()`, including the start of input).
@@ -7232,6 +7401,7 @@ var require_public_api = __commonJS({
       const lineCounter$1 = options.lineCounter || prettyErrors && new lineCounter.LineCounter() || null;
       return { lineCounter: lineCounter$1, prettyErrors };
     }
+    __name(parseOptions, "parseOptions");
     function parseAllDocuments(source, options = {}) {
       const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
@@ -7246,6 +7416,7 @@ var require_public_api = __commonJS({
         return docs;
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
+    __name(parseAllDocuments, "parseAllDocuments");
     function parseDocument(source, options = {}) {
       const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
@@ -7265,6 +7436,7 @@ var require_public_api = __commonJS({
       }
       return doc;
     }
+    __name(parseDocument, "parseDocument");
     function parse3(src, reviver, options) {
       let _reviver = void 0;
       if (typeof reviver === "function") {
@@ -7284,6 +7456,7 @@ var require_public_api = __commonJS({
       }
       return doc.toJS(Object.assign({ reviver: _reviver }, options));
     }
+    __name(parse3, "parse");
     function stringify2(value, replacer, options) {
       let _replacer = null;
       if (typeof replacer === "function" || Array.isArray(replacer)) {
@@ -7306,6 +7479,7 @@ var require_public_api = __commonJS({
         return value.toString(options);
       return new Document.Document(value, _replacer, options).toString(options);
     }
+    __name(stringify2, "stringify");
     exports.parse = parse3;
     exports.parseAllDocuments = parseAllDocuments;
     exports.parseDocument = parseDocument;
@@ -7386,15 +7560,18 @@ var require_filter = __commonJS({
       })();
       return (ctx) => predicate(ctx);
     }
+    __name(matchFilter, "matchFilter");
     function parse3(filter) {
       return Array.isArray(filter) ? filter.map((q) => q.split(":")) : [filter.split(":")];
     }
+    __name(parse3, "parse");
     function compile(parsed) {
       const preprocessed = parsed.flatMap((q) => check(q, preprocess(q)));
       const ltree = treeify(preprocessed);
       const predicate = arborist(ltree);
       return (ctx) => !!predicate(ctx.update, ctx);
     }
+    __name(compile, "compile");
     function preprocess(filter) {
       const valid = UPDATE_KEYS;
       const expanded = [filter].flatMap((q) => {
@@ -7433,6 +7610,7 @@ var require_filter = __commonJS({
       }
       return expanded;
     }
+    __name(preprocess, "preprocess");
     function check(original, preprocessed) {
       if (preprocessed.length === 0)
         throw new Error("Empty filter query given");
@@ -7445,6 +7623,7 @@ var require_filter = __commonJS({
         throw new Error(`Invalid filter query '${original.join(":")}'. There are ${errors.length} errors after expanding the contained shortcuts: ${errors.join("; ")}`);
       }
     }
+    __name(check, "check");
     function checkOne(filter) {
       const [l1, l2, l3, ...n] = filter;
       if (l1 === void 0)
@@ -7471,6 +7650,7 @@ var require_filter = __commonJS({
         return true;
       return `Cannot filter further than three levels, ':${n.join(":")}' is invalid!`;
     }
+    __name(checkOne, "checkOne");
     function treeify(paths) {
       var _a, _b;
       const tree = {};
@@ -7484,23 +7664,27 @@ var require_filter = __commonJS({
       }
       return tree;
     }
+    __name(treeify, "treeify");
     function or(left, right) {
       return (obj, ctx) => left(obj, ctx) || right(obj, ctx);
     }
+    __name(or, "or");
     function concat(get, test) {
       return (obj, ctx) => {
         const nextObj = get(obj, ctx);
         return nextObj && test(nextObj, ctx);
       };
     }
+    __name(concat, "concat");
     function leaf(pred) {
       return (obj, ctx) => pred(obj, ctx) != null;
     }
+    __name(leaf, "leaf");
     function arborist(tree) {
       const l1Predicates = Object.entries(tree).map(([l1, subtree]) => {
-        const l1Pred = (obj) => obj[l1];
+        const l1Pred = /* @__PURE__ */ __name((obj) => obj[l1], "l1Pred");
         const l2Predicates = Object.entries(subtree).map(([l2, set]) => {
-          const l2Pred = (obj) => obj[l2];
+          const l2Pred = /* @__PURE__ */ __name((obj) => obj[l2], "l2Pred");
           const l3Predicates = Array.from(set).map((l3) => {
             const l3Pred = l3 === "me" ? (obj, ctx) => {
               const me = ctx.me.id;
@@ -7517,10 +7701,12 @@ var require_filter = __commonJS({
       }
       return l1Predicates.reduce(or);
     }
+    __name(arborist, "arborist");
     function testMaybeArray(t, pred) {
-      const p = (x) => x != null && pred(x);
+      const p = /* @__PURE__ */ __name((x) => x != null && pred(x), "p");
       return Array.isArray(t) ? t.some(p) : p(t);
     }
+    __name(testMaybeArray, "testMaybeArray");
     var ENTITY_KEYS = {
       mention: {},
       hashtag: {},
@@ -7939,6 +8125,9 @@ var require_context = __commonJS({
       }
     };
     var Context = class _Context {
+      static {
+        __name(this, "Context");
+      }
       constructor(update, api, me) {
         this.update = update;
         this.api = api;
@@ -10571,9 +10760,11 @@ var require_context = __commonJS({
       }
       return value;
     }
+    __name(orThrow, "orThrow");
     function triggerFn(trigger) {
       return toArray(trigger).map((t) => typeof t === "string" ? (txt) => txt === t ? t : null : (txt) => txt.match(t));
     }
+    __name(triggerFn, "triggerFn");
     function match(ctx, content, triggers) {
       for (const t of triggers) {
         const res = t(content);
@@ -10584,9 +10775,11 @@ var require_context = __commonJS({
       }
       return false;
     }
+    __name(match, "match");
     function toArray(e) {
       return Array.isArray(e) ? e : [e];
     }
+    __name(toArray, "toArray");
   }
 });
 
@@ -10599,6 +10792,9 @@ var require_composer2 = __commonJS({
     exports.run = run;
     var context_js_1 = require_context();
     var BotError = class extends Error {
+      static {
+        __name(this, "BotError");
+      }
       constructor(error, ctx) {
         super(generateBotErrorMessage(error));
         this.error = error;
@@ -10633,9 +10829,11 @@ var require_composer2 = __commonJS({
       }
       return msg;
     }
+    __name(generateBotErrorMessage, "generateBotErrorMessage");
     function flatten(mw) {
       return typeof mw === "function" ? mw : (ctx, next) => mw.middleware()(ctx, next);
     }
+    __name(flatten, "flatten");
     function concat(first, andThen) {
       return async (ctx, next) => {
         let nextCalled = false;
@@ -10648,14 +10846,20 @@ var require_composer2 = __commonJS({
         });
       };
     }
+    __name(concat, "concat");
     function pass(_ctx, next) {
       return next();
     }
-    var leaf = () => Promise.resolve();
+    __name(pass, "pass");
+    var leaf = /* @__PURE__ */ __name(() => Promise.resolve(), "leaf");
     async function run(middleware, ctx) {
       await middleware(ctx, leaf);
     }
+    __name(run, "run");
     var Composer = class _Composer {
+      static {
+        __name(this, "Composer");
+      }
       /**
        * Constructs a new composer based on the provided middleware. If no
        * middleware is given, the composer instance will simply make all context
@@ -11329,7 +11533,7 @@ var require_composer2 = __commonJS({
         const bound = flatten(composer);
         this.use(async (ctx, next) => {
           let nextCalled = false;
-          const cont = () => (nextCalled = true, Promise.resolve());
+          const cont = /* @__PURE__ */ __name(() => (nextCalled = true, Promise.resolve()), "cont");
           try {
             await bound(ctx, cont);
           } catch (err) {
@@ -11423,6 +11627,7 @@ var require_ms = __commonJS({
           return void 0;
       }
     }
+    __name(parse3, "parse");
     function fmtShort(ms) {
       var msAbs = Math.abs(ms);
       if (msAbs >= d) {
@@ -11439,6 +11644,7 @@ var require_ms = __commonJS({
       }
       return ms + "ms";
     }
+    __name(fmtShort, "fmtShort");
     function fmtLong(ms) {
       var msAbs = Math.abs(ms);
       if (msAbs >= d) {
@@ -11455,10 +11661,12 @@ var require_ms = __commonJS({
       }
       return ms + " ms";
     }
+    __name(fmtLong, "fmtLong");
     function plural(ms, msAbs, n, name) {
       var isPlural = msAbs >= n * 1.5;
       return Math.round(ms / n) + " " + name + (isPlural ? "s" : "");
     }
+    __name(plural, "plural");
   }
 });
 
@@ -11488,6 +11696,7 @@ var require_common = __commonJS({
         }
         return createDebug.colors[Math.abs(hash) % createDebug.colors.length];
       }
+      __name(selectColor, "selectColor");
       createDebug.selectColor = selectColor;
       function createDebug(namespace) {
         let prevTime;
@@ -11528,6 +11737,7 @@ var require_common = __commonJS({
           const logFn = self.log || createDebug.log;
           logFn.apply(self, args);
         }
+        __name(debug, "debug");
         debug.namespace = namespace;
         debug.useColors = createDebug.useColors();
         debug.color = createDebug.selectColor(namespace);
@@ -11536,7 +11746,7 @@ var require_common = __commonJS({
         Object.defineProperty(debug, "enabled", {
           enumerable: true,
           configurable: false,
-          get: () => {
+          get: /* @__PURE__ */ __name(() => {
             if (enableOverride !== null) {
               return enableOverride;
             }
@@ -11545,21 +11755,23 @@ var require_common = __commonJS({
               enabledCache = createDebug.enabled(namespace);
             }
             return enabledCache;
-          },
-          set: (v) => {
+          }, "get"),
+          set: /* @__PURE__ */ __name((v) => {
             enableOverride = v;
-          }
+          }, "set")
         });
         if (typeof createDebug.init === "function") {
           createDebug.init(debug);
         }
         return debug;
       }
+      __name(createDebug, "createDebug");
       function extend(namespace, delimiter) {
         const newDebug = createDebug(this.namespace + (typeof delimiter === "undefined" ? ":" : delimiter) + namespace);
         newDebug.log = this.log;
         return newDebug;
       }
+      __name(extend, "extend");
       function enable(namespaces) {
         createDebug.save(namespaces);
         createDebug.namespaces = namespaces;
@@ -11574,6 +11786,7 @@ var require_common = __commonJS({
           }
         }
       }
+      __name(enable, "enable");
       function matchesTemplate(search, template) {
         let searchIndex = 0;
         let templateIndex = 0;
@@ -11602,6 +11815,7 @@ var require_common = __commonJS({
         }
         return templateIndex === template.length;
       }
+      __name(matchesTemplate, "matchesTemplate");
       function disable() {
         const namespaces = [
           ...createDebug.names,
@@ -11610,6 +11824,7 @@ var require_common = __commonJS({
         createDebug.enable("");
         return namespaces;
       }
+      __name(disable, "disable");
       function enabled(name) {
         for (const skip of createDebug.skips) {
           if (matchesTemplate(name, skip)) {
@@ -11623,18 +11838,22 @@ var require_common = __commonJS({
         }
         return false;
       }
+      __name(enabled, "enabled");
       function coerce(val) {
         if (val instanceof Error) {
           return val.stack || val.message;
         }
         return val;
       }
+      __name(coerce, "coerce");
       function destroy() {
         console.warn("Instance method `debug.destroy()` is deprecated and no longer does anything. It will be removed in the next major version of `debug`.");
       }
+      __name(destroy, "destroy");
       createDebug.enable(createDebug.load());
       return createDebug;
     }
+    __name(setup, "setup");
     module.exports = setup;
   }
 });
@@ -11748,6 +11967,7 @@ var require_browser = __commonJS({
       typeof navigator !== "undefined" && navigator.userAgent && (m = navigator.userAgent.toLowerCase().match(/firefox\/(\d+)/)) && parseInt(m[1], 10) >= 31 || // Double check webkit in userAgent just in case we are in a worker
       typeof navigator !== "undefined" && navigator.userAgent && navigator.userAgent.toLowerCase().match(/applewebkit\/(\d+)/);
     }
+    __name(useColors, "useColors");
     function formatArgs(args) {
       args[0] = (this.useColors ? "%c" : "") + this.namespace + (this.useColors ? " %c" : " ") + args[0] + (this.useColors ? "%c " : " ") + "+" + module.exports.humanize(this.diff);
       if (!this.useColors) {
@@ -11768,6 +11988,7 @@ var require_browser = __commonJS({
       });
       args.splice(lastC, 0, c);
     }
+    __name(formatArgs, "formatArgs");
     exports.log = console.debug || console.log || (() => {
     });
     function save(namespaces) {
@@ -11780,6 +12001,7 @@ var require_browser = __commonJS({
       } catch (error) {
       }
     }
+    __name(save, "save");
     function load() {
       let r;
       try {
@@ -11791,12 +12013,14 @@ var require_browser = __commonJS({
       }
       return r;
     }
+    __name(load, "load");
     function localstorage() {
       try {
         return localStorage;
       } catch (error) {
       }
     }
+    __name(localstorage, "localstorage");
     module.exports = require_common()(exports);
     var { formatters } = module.exports;
     formatters.j = function(v) {
@@ -11932,6 +12156,7 @@ var require_node = __commonJS({
     function useColors() {
       return "colors" in exports.inspectOpts ? Boolean(exports.inspectOpts.colors) : tty.isatty(process.stderr.fd);
     }
+    __name(useColors, "useColors");
     function formatArgs(args) {
       const { namespace: name, useColors: useColors2 } = this;
       if (useColors2) {
@@ -11944,15 +12169,18 @@ var require_node = __commonJS({
         args[0] = getDate() + name + " " + args[0];
       }
     }
+    __name(formatArgs, "formatArgs");
     function getDate() {
       if (exports.inspectOpts.hideDate) {
         return "";
       }
       return (/* @__PURE__ */ new Date()).toISOString() + " ";
     }
+    __name(getDate, "getDate");
     function log2(...args) {
       return process.stderr.write(util.formatWithOptions(exports.inspectOpts, ...args) + "\n");
     }
+    __name(log2, "log");
     function save(namespaces) {
       if (namespaces) {
         process.env.DEBUG = namespaces;
@@ -11960,9 +12188,11 @@ var require_node = __commonJS({
         delete process.env.DEBUG;
       }
     }
+    __name(save, "save");
     function load() {
       return process.env.DEBUG;
     }
+    __name(load, "load");
     function init(debug) {
       debug.inspectOpts = {};
       const keys = Object.keys(exports.inspectOpts);
@@ -11970,6 +12200,7 @@ var require_node = __commonJS({
         debug.inspectOpts[keys[i]] = exports.inspectOpts[keys[i]];
       }
     }
+    __name(init, "init");
     module.exports = require_common()(exports);
     var { formatters } = module.exports;
     formatters.o = function(v) {
@@ -12005,10 +12236,10 @@ var require_platform_node = __commonJS({
     var https_1 = __require("https");
     var stream_1 = __require("stream");
     var debug_1 = require_src();
-    Object.defineProperty(exports, "debug", { enumerable: true, get: function() {
+    Object.defineProperty(exports, "debug", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return debug_1.debug;
-    } });
-    var itrToStream = (itr) => stream_1.Readable.from(itr, { objectMode: false });
+    }, "get") });
+    var itrToStream = /* @__PURE__ */ __name((itr) => stream_1.Readable.from(itr, { objectMode: false }), "itrToStream");
     exports.itrToStream = itrToStream;
     var httpAgents = /* @__PURE__ */ new Map();
     var httpsAgents = /* @__PURE__ */ new Map();
@@ -12020,6 +12251,7 @@ var require_platform_node = __commonJS({
       }
       return value;
     }
+    __name(getCached, "getCached");
     function baseFetchConfig(apiRoot) {
       if (apiRoot.startsWith("https:")) {
         return {
@@ -12035,6 +12267,7 @@ var require_platform_node = __commonJS({
       } else
         return { duplex: "half" };
     }
+    __name(baseFetchConfig, "baseFetchConfig");
     exports.defaultAdapter = "express";
   }
 });
@@ -12050,6 +12283,9 @@ var require_error = __commonJS({
     var platform_node_js_1 = require_platform_node();
     var debug = (0, platform_node_js_1.debug)("grammy:warn");
     var GrammyError2 = class extends Error {
+      static {
+        __name(this, "GrammyError");
+      }
       constructor(message, err, method, payload) {
         var _a;
         super(`${message} (${err.error_code}: ${err.description})`);
@@ -12074,7 +12310,11 @@ var require_error = __commonJS({
       }
       return new GrammyError2(`Call to '${method}' failed!`, err, method, payload);
     }
+    __name(toGrammyError, "toGrammyError");
     var HttpError = class extends Error {
+      static {
+        __name(this, "HttpError");
+      }
       constructor(message, error) {
         super(message);
         this.error = error;
@@ -12085,6 +12325,7 @@ var require_error = __commonJS({
     function isTelegramError(err) {
       return typeof err === "object" && err !== null && "status" in err && "statusText" in err;
     }
+    __name(isTelegramError, "isTelegramError");
     function toHttpError(method, sensitiveLogs, err) {
       let msg = `Network request for '${method}' failed!`;
       if (isTelegramError(err))
@@ -12093,6 +12334,7 @@ var require_error = __commonJS({
         msg += ` ${err.message}`;
       return new HttpError(msg, err);
     }
+    __name(toHttpError, "toHttpError");
   }
 });
 
@@ -12112,6 +12354,7 @@ var require_event_target_shim = __commonJS({
       );
       return retv;
     }
+    __name(pd, "pd");
     function setCancelFlag(data) {
       if (data.passiveListener != null) {
         if (typeof console !== "undefined" && typeof console.error === "function") {
@@ -12130,6 +12373,7 @@ var require_event_target_shim = __commonJS({
         data.event.preventDefault();
       }
     }
+    __name(setCancelFlag, "setCancelFlag");
     function Event(eventTarget, event) {
       privateData.set(this, {
         eventTarget,
@@ -12151,6 +12395,7 @@ var require_event_target_shim = __commonJS({
         }
       }
     }
+    __name(Event, "Event");
     Event.prototype = {
       /**
        * The type of this event.
@@ -12353,6 +12598,7 @@ var require_event_target_shim = __commonJS({
         enumerable: true
       };
     }
+    __name(defineRedirectDescriptor, "defineRedirectDescriptor");
     function defineCallDescriptor(key) {
       return {
         value() {
@@ -12363,6 +12609,7 @@ var require_event_target_shim = __commonJS({
         enumerable: true
       };
     }
+    __name(defineCallDescriptor, "defineCallDescriptor");
     function defineWrapper(BaseEvent, proto) {
       const keys = Object.keys(proto);
       if (keys.length === 0) {
@@ -12371,6 +12618,7 @@ var require_event_target_shim = __commonJS({
       function CustomEvent(eventTarget, event) {
         BaseEvent.call(this, eventTarget, event);
       }
+      __name(CustomEvent, "CustomEvent");
       CustomEvent.prototype = Object.create(BaseEvent.prototype, {
         constructor: { value: CustomEvent, configurable: true, writable: true }
       });
@@ -12388,6 +12636,7 @@ var require_event_target_shim = __commonJS({
       }
       return CustomEvent;
     }
+    __name(defineWrapper, "defineWrapper");
     function getWrapper(proto) {
       if (proto == null || proto === Object.prototype) {
         return Event;
@@ -12399,22 +12648,28 @@ var require_event_target_shim = __commonJS({
       }
       return wrapper;
     }
+    __name(getWrapper, "getWrapper");
     function wrapEvent(eventTarget, event) {
       const Wrapper = getWrapper(Object.getPrototypeOf(event));
       return new Wrapper(eventTarget, event);
     }
+    __name(wrapEvent, "wrapEvent");
     function isStopped(event) {
       return pd(event).immediateStopped;
     }
+    __name(isStopped, "isStopped");
     function setEventPhase(event, eventPhase) {
       pd(event).eventPhase = eventPhase;
     }
+    __name(setEventPhase, "setEventPhase");
     function setCurrentTarget(event, currentTarget) {
       pd(event).currentTarget = currentTarget;
     }
+    __name(setCurrentTarget, "setCurrentTarget");
     function setPassiveListener(event, passiveListener) {
       pd(event).passiveListener = passiveListener;
     }
+    __name(setPassiveListener, "setPassiveListener");
     var listenersMap = /* @__PURE__ */ new WeakMap();
     var CAPTURE = 1;
     var BUBBLE = 2;
@@ -12422,6 +12677,7 @@ var require_event_target_shim = __commonJS({
     function isObject(x) {
       return x !== null && typeof x === "object";
     }
+    __name(isObject, "isObject");
     function getListeners(eventTarget) {
       const listeners = listenersMap.get(eventTarget);
       if (listeners == null) {
@@ -12431,6 +12687,7 @@ var require_event_target_shim = __commonJS({
       }
       return listeners;
     }
+    __name(getListeners, "getListeners");
     function defineEventAttributeDescriptor(eventName) {
       return {
         get() {
@@ -12484,6 +12741,7 @@ var require_event_target_shim = __commonJS({
         enumerable: true
       };
     }
+    __name(defineEventAttributeDescriptor, "defineEventAttributeDescriptor");
     function defineEventAttribute(eventTargetPrototype, eventName) {
       Object.defineProperty(
         eventTargetPrototype,
@@ -12491,10 +12749,12 @@ var require_event_target_shim = __commonJS({
         defineEventAttributeDescriptor(eventName)
       );
     }
+    __name(defineEventAttribute, "defineEventAttribute");
     function defineCustomEventTarget(eventNames) {
       function CustomEventTarget() {
         EventTarget.call(this);
       }
+      __name(CustomEventTarget, "CustomEventTarget");
       CustomEventTarget.prototype = Object.create(EventTarget.prototype, {
         constructor: {
           value: CustomEventTarget,
@@ -12507,6 +12767,7 @@ var require_event_target_shim = __commonJS({
       }
       return CustomEventTarget;
     }
+    __name(defineCustomEventTarget, "defineCustomEventTarget");
     function EventTarget() {
       if (this instanceof EventTarget) {
         listenersMap.set(this, /* @__PURE__ */ new Map());
@@ -12524,6 +12785,7 @@ var require_event_target_shim = __commonJS({
       }
       throw new TypeError("Cannot call a class as a function");
     }
+    __name(EventTarget, "EventTarget");
     EventTarget.prototype = {
       /**
        * Add a given listener to this event target.
@@ -12675,6 +12937,9 @@ var require_abort_controller = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     var eventTargetShim = require_event_target_shim();
     var AbortSignal2 = class extends eventTargetShim.EventTarget {
+      static {
+        __name(this, "AbortSignal");
+      }
       /**
        * AbortSignal cannot be constructed directly.
        */
@@ -12700,6 +12965,7 @@ var require_abort_controller = __commonJS({
       abortedFlags.set(signal, false);
       return signal;
     }
+    __name(createAbortSignal, "createAbortSignal");
     function abortSignal(signal) {
       if (abortedFlags.get(signal) !== false) {
         return;
@@ -12707,6 +12973,7 @@ var require_abort_controller = __commonJS({
       abortedFlags.set(signal, true);
       signal.dispatchEvent({ type: "abort" });
     }
+    __name(abortSignal, "abortSignal");
     var abortedFlags = /* @__PURE__ */ new WeakMap();
     Object.defineProperties(AbortSignal2.prototype, {
       aborted: { enumerable: true }
@@ -12718,6 +12985,9 @@ var require_abort_controller = __commonJS({
       });
     }
     var AbortController = class {
+      static {
+        __name(this, "AbortController");
+      }
       /**
        * Initialize this controller.
        */
@@ -12745,6 +13015,7 @@ var require_abort_controller = __commonJS({
       }
       return signal;
     }
+    __name(getSignal, "getSignal");
     Object.defineProperties(AbortController.prototype, {
       signal: { enumerable: true },
       abort: { enumerable: true }
@@ -12773,6 +13044,7 @@ var require_lib = __commonJS({
     function sign(x) {
       return x < 0 ? -1 : 1;
     }
+    __name(sign, "sign");
     function evenRound(x) {
       if (x % 1 === 0.5 && (x & 1) === 0) {
         return Math.floor(x);
@@ -12780,6 +13052,7 @@ var require_lib = __commonJS({
         return Math.round(x);
       }
     }
+    __name(evenRound, "evenRound");
     function createNumberConversion(bitLength, typeOpts) {
       if (!typeOpts.unsigned) {
         --bitLength;
@@ -12824,6 +13097,7 @@ var require_lib = __commonJS({
         return x;
       };
     }
+    __name(createNumberConversion, "createNumberConversion");
     conversions["void"] = function() {
       return void 0;
     };
@@ -12921,12 +13195,12 @@ var require_lib = __commonJS({
 var require_utils = __commonJS({
   "node_modules/.pnpm/whatwg-url@5.0.0/node_modules/whatwg-url/lib/utils.js"(exports, module) {
     "use strict";
-    module.exports.mixin = function mixin(target, source) {
+    module.exports.mixin = /* @__PURE__ */ __name(function mixin(target, source) {
       const keys = Object.getOwnPropertyNames(source);
       for (let i = 0; i < keys.length; ++i) {
         Object.defineProperty(target, keys[i], Object.getOwnPropertyDescriptor(source, keys[i]));
       }
-    };
+    }, "mixin");
     module.exports.wrapperSymbol = /* @__PURE__ */ Symbol("wrapper");
     module.exports.implSymbol = /* @__PURE__ */ Symbol("impl");
     module.exports.wrapperForImpl = function(impl) {
@@ -12960,6 +13234,7 @@ var require_tr46 = __commonJS({
         return s.normalize("NFC");
       }).join("\0");
     }
+    __name(normalize, "normalize");
     function findStatus(val) {
       var start = 0;
       var end = mappingTable.length - 1;
@@ -12976,10 +13251,12 @@ var require_tr46 = __commonJS({
       }
       return null;
     }
+    __name(findStatus, "findStatus");
     var regexAstralSymbols = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
     function countSymbols(string) {
       return string.replace(regexAstralSymbols, "_").length;
     }
+    __name(countSymbols, "countSymbols");
     function mapChars(domain_name, useSTD3, processing_option) {
       var hasError = false;
       var processed = "";
@@ -13028,6 +13305,7 @@ var require_tr46 = __commonJS({
         error: hasError
       };
     }
+    __name(mapChars, "mapChars");
     var combiningMarksRegex = /[\u0300-\u036F\u0483-\u0489\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7\u06E8\u06EA-\u06ED\u0711\u0730-\u074A\u07A6-\u07B0\u07EB-\u07F3\u0816-\u0819\u081B-\u0823\u0825-\u0827\u0829-\u082D\u0859-\u085B\u08E4-\u0903\u093A-\u093C\u093E-\u094F\u0951-\u0957\u0962\u0963\u0981-\u0983\u09BC\u09BE-\u09C4\u09C7\u09C8\u09CB-\u09CD\u09D7\u09E2\u09E3\u0A01-\u0A03\u0A3C\u0A3E-\u0A42\u0A47\u0A48\u0A4B-\u0A4D\u0A51\u0A70\u0A71\u0A75\u0A81-\u0A83\u0ABC\u0ABE-\u0AC5\u0AC7-\u0AC9\u0ACB-\u0ACD\u0AE2\u0AE3\u0B01-\u0B03\u0B3C\u0B3E-\u0B44\u0B47\u0B48\u0B4B-\u0B4D\u0B56\u0B57\u0B62\u0B63\u0B82\u0BBE-\u0BC2\u0BC6-\u0BC8\u0BCA-\u0BCD\u0BD7\u0C00-\u0C03\u0C3E-\u0C44\u0C46-\u0C48\u0C4A-\u0C4D\u0C55\u0C56\u0C62\u0C63\u0C81-\u0C83\u0CBC\u0CBE-\u0CC4\u0CC6-\u0CC8\u0CCA-\u0CCD\u0CD5\u0CD6\u0CE2\u0CE3\u0D01-\u0D03\u0D3E-\u0D44\u0D46-\u0D48\u0D4A-\u0D4D\u0D57\u0D62\u0D63\u0D82\u0D83\u0DCA\u0DCF-\u0DD4\u0DD6\u0DD8-\u0DDF\u0DF2\u0DF3\u0E31\u0E34-\u0E3A\u0E47-\u0E4E\u0EB1\u0EB4-\u0EB9\u0EBB\u0EBC\u0EC8-\u0ECD\u0F18\u0F19\u0F35\u0F37\u0F39\u0F3E\u0F3F\u0F71-\u0F84\u0F86\u0F87\u0F8D-\u0F97\u0F99-\u0FBC\u0FC6\u102B-\u103E\u1056-\u1059\u105E-\u1060\u1062-\u1064\u1067-\u106D\u1071-\u1074\u1082-\u108D\u108F\u109A-\u109D\u135D-\u135F\u1712-\u1714\u1732-\u1734\u1752\u1753\u1772\u1773\u17B4-\u17D3\u17DD\u180B-\u180D\u18A9\u1920-\u192B\u1930-\u193B\u19B0-\u19C0\u19C8\u19C9\u1A17-\u1A1B\u1A55-\u1A5E\u1A60-\u1A7C\u1A7F\u1AB0-\u1ABE\u1B00-\u1B04\u1B34-\u1B44\u1B6B-\u1B73\u1B80-\u1B82\u1BA1-\u1BAD\u1BE6-\u1BF3\u1C24-\u1C37\u1CD0-\u1CD2\u1CD4-\u1CE8\u1CED\u1CF2-\u1CF4\u1CF8\u1CF9\u1DC0-\u1DF5\u1DFC-\u1DFF\u20D0-\u20F0\u2CEF-\u2CF1\u2D7F\u2DE0-\u2DFF\u302A-\u302F\u3099\u309A\uA66F-\uA672\uA674-\uA67D\uA69F\uA6F0\uA6F1\uA802\uA806\uA80B\uA823-\uA827\uA880\uA881\uA8B4-\uA8C4\uA8E0-\uA8F1\uA926-\uA92D\uA947-\uA953\uA980-\uA983\uA9B3-\uA9C0\uA9E5\uAA29-\uAA36\uAA43\uAA4C\uAA4D\uAA7B-\uAA7D\uAAB0\uAAB2-\uAAB4\uAAB7\uAAB8\uAABE\uAABF\uAAC1\uAAEB-\uAAEF\uAAF5\uAAF6\uABE3-\uABEA\uABEC\uABED\uFB1E\uFE00-\uFE0F\uFE20-\uFE2D]|\uD800[\uDDFD\uDEE0\uDF76-\uDF7A]|\uD802[\uDE01-\uDE03\uDE05\uDE06\uDE0C-\uDE0F\uDE38-\uDE3A\uDE3F\uDEE5\uDEE6]|\uD804[\uDC00-\uDC02\uDC38-\uDC46\uDC7F-\uDC82\uDCB0-\uDCBA\uDD00-\uDD02\uDD27-\uDD34\uDD73\uDD80-\uDD82\uDDB3-\uDDC0\uDE2C-\uDE37\uDEDF-\uDEEA\uDF01-\uDF03\uDF3C\uDF3E-\uDF44\uDF47\uDF48\uDF4B-\uDF4D\uDF57\uDF62\uDF63\uDF66-\uDF6C\uDF70-\uDF74]|\uD805[\uDCB0-\uDCC3\uDDAF-\uDDB5\uDDB8-\uDDC0\uDE30-\uDE40\uDEAB-\uDEB7]|\uD81A[\uDEF0-\uDEF4\uDF30-\uDF36]|\uD81B[\uDF51-\uDF7E\uDF8F-\uDF92]|\uD82F[\uDC9D\uDC9E]|\uD834[\uDD65-\uDD69\uDD6D-\uDD72\uDD7B-\uDD82\uDD85-\uDD8B\uDDAA-\uDDAD\uDE42-\uDE44]|\uD83A[\uDCD0-\uDCD6]|\uDB40[\uDD00-\uDDEF]/;
     function validateLabel(label, processing_option) {
       if (label.substr(0, 4) === "xn--") {
@@ -13051,6 +13329,7 @@ var require_tr46 = __commonJS({
         error
       };
     }
+    __name(validateLabel, "validateLabel");
     function processing(domain_name, useSTD3, processing_option) {
       var result = mapChars(domain_name, useSTD3, processing_option);
       result.string = normalize(result.string);
@@ -13069,6 +13348,7 @@ var require_tr46 = __commonJS({
         error: result.error
       };
     }
+    __name(processing, "processing");
     module.exports.toASCII = function(domain_name, useSTD3, processing_option, verifyDnsLength) {
       var result = processing(domain_name, useSTD3, processing_option);
       var labels = result.string.split(".");
@@ -13125,53 +13405,69 @@ var require_url_state_machine = __commonJS({
     function countSymbols(str) {
       return punycode.ucs2.decode(str).length;
     }
+    __name(countSymbols, "countSymbols");
     function at(input, idx) {
       const c = input[idx];
       return isNaN(c) ? void 0 : String.fromCodePoint(c);
     }
+    __name(at, "at");
     function isASCIIDigit(c) {
       return c >= 48 && c <= 57;
     }
+    __name(isASCIIDigit, "isASCIIDigit");
     function isASCIIAlpha(c) {
       return c >= 65 && c <= 90 || c >= 97 && c <= 122;
     }
+    __name(isASCIIAlpha, "isASCIIAlpha");
     function isASCIIAlphanumeric(c) {
       return isASCIIAlpha(c) || isASCIIDigit(c);
     }
+    __name(isASCIIAlphanumeric, "isASCIIAlphanumeric");
     function isASCIIHex(c) {
       return isASCIIDigit(c) || c >= 65 && c <= 70 || c >= 97 && c <= 102;
     }
+    __name(isASCIIHex, "isASCIIHex");
     function isSingleDot(buffer) {
       return buffer === "." || buffer.toLowerCase() === "%2e";
     }
+    __name(isSingleDot, "isSingleDot");
     function isDoubleDot(buffer) {
       buffer = buffer.toLowerCase();
       return buffer === ".." || buffer === "%2e." || buffer === ".%2e" || buffer === "%2e%2e";
     }
+    __name(isDoubleDot, "isDoubleDot");
     function isWindowsDriveLetterCodePoints(cp1, cp2) {
       return isASCIIAlpha(cp1) && (cp2 === 58 || cp2 === 124);
     }
+    __name(isWindowsDriveLetterCodePoints, "isWindowsDriveLetterCodePoints");
     function isWindowsDriveLetterString(string) {
       return string.length === 2 && isASCIIAlpha(string.codePointAt(0)) && (string[1] === ":" || string[1] === "|");
     }
+    __name(isWindowsDriveLetterString, "isWindowsDriveLetterString");
     function isNormalizedWindowsDriveLetterString(string) {
       return string.length === 2 && isASCIIAlpha(string.codePointAt(0)) && string[1] === ":";
     }
+    __name(isNormalizedWindowsDriveLetterString, "isNormalizedWindowsDriveLetterString");
     function containsForbiddenHostCodePoint(string) {
       return string.search(/\u0000|\u0009|\u000A|\u000D|\u0020|#|%|\/|:|\?|@|\[|\\|\]/) !== -1;
     }
+    __name(containsForbiddenHostCodePoint, "containsForbiddenHostCodePoint");
     function containsForbiddenHostCodePointExcludingPercent(string) {
       return string.search(/\u0000|\u0009|\u000A|\u000D|\u0020|#|\/|:|\?|@|\[|\\|\]/) !== -1;
     }
+    __name(containsForbiddenHostCodePointExcludingPercent, "containsForbiddenHostCodePointExcludingPercent");
     function isSpecialScheme(scheme) {
       return specialSchemes[scheme] !== void 0;
     }
+    __name(isSpecialScheme, "isSpecialScheme");
     function isSpecial(url) {
       return isSpecialScheme(url.scheme);
     }
+    __name(isSpecial, "isSpecial");
     function defaultPort(scheme) {
       return specialSchemes[scheme];
     }
+    __name(defaultPort, "defaultPort");
     function percentEncode(c) {
       let hex = c.toString(16).toUpperCase();
       if (hex.length === 1) {
@@ -13179,6 +13475,7 @@ var require_url_state_machine = __commonJS({
       }
       return "%" + hex;
     }
+    __name(percentEncode, "percentEncode");
     function utf8PercentEncode(c) {
       const buf = new Buffer(c);
       let str = "";
@@ -13187,6 +13484,7 @@ var require_url_state_machine = __commonJS({
       }
       return str;
     }
+    __name(utf8PercentEncode, "utf8PercentEncode");
     function utf8PercentDecode(str) {
       const input = new Buffer(str);
       const output = [];
@@ -13202,17 +13500,21 @@ var require_url_state_machine = __commonJS({
       }
       return new Buffer(output).toString();
     }
+    __name(utf8PercentDecode, "utf8PercentDecode");
     function isC0ControlPercentEncode(c) {
       return c <= 31 || c > 126;
     }
+    __name(isC0ControlPercentEncode, "isC0ControlPercentEncode");
     var extraPathPercentEncodeSet = /* @__PURE__ */ new Set([32, 34, 35, 60, 62, 63, 96, 123, 125]);
     function isPathPercentEncode(c) {
       return isC0ControlPercentEncode(c) || extraPathPercentEncodeSet.has(c);
     }
+    __name(isPathPercentEncode, "isPathPercentEncode");
     var extraUserinfoPercentEncodeSet = /* @__PURE__ */ new Set([47, 58, 59, 61, 64, 91, 92, 93, 94, 124]);
     function isUserinfoPercentEncode(c) {
       return isPathPercentEncode(c) || extraUserinfoPercentEncodeSet.has(c);
     }
+    __name(isUserinfoPercentEncode, "isUserinfoPercentEncode");
     function percentEncodeChar(c, encodeSetPredicate) {
       const cStr = String.fromCodePoint(c);
       if (encodeSetPredicate(c)) {
@@ -13220,6 +13522,7 @@ var require_url_state_machine = __commonJS({
       }
       return cStr;
     }
+    __name(percentEncodeChar, "percentEncodeChar");
     function parseIPv4Number(input) {
       let R = 10;
       if (input.length >= 2 && input.charAt(0) === "0" && input.charAt(1).toLowerCase() === "x") {
@@ -13238,6 +13541,7 @@ var require_url_state_machine = __commonJS({
       }
       return parseInt(input, R);
     }
+    __name(parseIPv4Number, "parseIPv4Number");
     function parseIPv4(input) {
       const parts = input.split(".");
       if (parts[parts.length - 1] === "") {
@@ -13275,6 +13579,7 @@ var require_url_state_machine = __commonJS({
       }
       return ipv4;
     }
+    __name(parseIPv4, "parseIPv4");
     function serializeIPv4(address) {
       let output = "";
       let n = address;
@@ -13287,6 +13592,7 @@ var require_url_state_machine = __commonJS({
       }
       return output;
     }
+    __name(serializeIPv4, "serializeIPv4");
     function parseIPv6(input) {
       const address = [0, 0, 0, 0, 0, 0, 0, 0];
       let pieceIndex = 0;
@@ -13392,6 +13698,7 @@ var require_url_state_machine = __commonJS({
       }
       return address;
     }
+    __name(parseIPv6, "parseIPv6");
     function serializeIPv6(address) {
       let output = "";
       const seqResult = findLongestZeroSequence(address);
@@ -13416,6 +13723,7 @@ var require_url_state_machine = __commonJS({
       }
       return output;
     }
+    __name(serializeIPv6, "serializeIPv6");
     function parseHost(input, isSpecialArg) {
       if (input[0] === "[") {
         if (input[input.length - 1] !== "]") {
@@ -13440,6 +13748,7 @@ var require_url_state_machine = __commonJS({
       }
       return asciiDomain;
     }
+    __name(parseHost, "parseHost");
     function parseOpaqueHost(input) {
       if (containsForbiddenHostCodePointExcludingPercent(input)) {
         return failure;
@@ -13451,6 +13760,7 @@ var require_url_state_machine = __commonJS({
       }
       return output;
     }
+    __name(parseOpaqueHost, "parseOpaqueHost");
     function findLongestZeroSequence(arr) {
       let maxIdx = null;
       let maxLen = 1;
@@ -13480,6 +13790,7 @@ var require_url_state_machine = __commonJS({
         len: maxLen
       };
     }
+    __name(findLongestZeroSequence, "findLongestZeroSequence");
     function serializeHost(host) {
       if (typeof host === "number") {
         return serializeIPv4(host);
@@ -13489,12 +13800,15 @@ var require_url_state_machine = __commonJS({
       }
       return host;
     }
+    __name(serializeHost, "serializeHost");
     function trimControlChars(url) {
       return url.replace(/^[\u0000-\u001F\u0020]+|[\u0000-\u001F\u0020]+$/g, "");
     }
+    __name(trimControlChars, "trimControlChars");
     function trimTabAndNewline(url) {
       return url.replace(/\u0009|\u000A|\u000D/g, "");
     }
+    __name(trimTabAndNewline, "trimTabAndNewline");
     function shortenPath(url) {
       const path13 = url.path;
       if (path13.length === 0) {
@@ -13505,15 +13819,19 @@ var require_url_state_machine = __commonJS({
       }
       path13.pop();
     }
+    __name(shortenPath, "shortenPath");
     function includesCredentials(url) {
       return url.username !== "" || url.password !== "";
     }
+    __name(includesCredentials, "includesCredentials");
     function cannotHaveAUsernamePasswordPort(url) {
       return url.host === null || url.host === "" || url.cannotBeABaseURL || url.scheme === "file";
     }
+    __name(cannotHaveAUsernamePasswordPort, "cannotHaveAUsernamePasswordPort");
     function isNormalizedWindowsDriveLetter(string) {
       return /^[A-Za-z]:$/.test(string);
     }
+    __name(isNormalizedWindowsDriveLetter, "isNormalizedWindowsDriveLetter");
     function URLStateMachine(input, base, encodingOverride, url, stateOverride) {
       this.pointer = 0;
       this.input = input;
@@ -13564,7 +13882,8 @@ var require_url_state_machine = __commonJS({
         }
       }
     }
-    URLStateMachine.prototype["parse scheme start"] = function parseSchemeStart(c, cStr) {
+    __name(URLStateMachine, "URLStateMachine");
+    URLStateMachine.prototype["parse scheme start"] = /* @__PURE__ */ __name(function parseSchemeStart(c, cStr) {
       if (isASCIIAlpha(c)) {
         this.buffer += cStr.toLowerCase();
         this.state = "scheme";
@@ -13576,8 +13895,8 @@ var require_url_state_machine = __commonJS({
         return failure;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse scheme"] = function parseScheme(c, cStr) {
+    }, "parseSchemeStart");
+    URLStateMachine.prototype["parse scheme"] = /* @__PURE__ */ __name(function parseScheme(c, cStr) {
       if (isASCIIAlphanumeric(c) || c === 43 || c === 45 || c === 46) {
         this.buffer += cStr.toLowerCase();
       } else if (c === 58) {
@@ -13626,8 +13945,8 @@ var require_url_state_machine = __commonJS({
         return failure;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse no scheme"] = function parseNoScheme(c) {
+    }, "parseScheme");
+    URLStateMachine.prototype["parse no scheme"] = /* @__PURE__ */ __name(function parseNoScheme(c) {
       if (this.base === null || this.base.cannotBeABaseURL && c !== 35) {
         return failure;
       } else if (this.base.cannotBeABaseURL && c === 35) {
@@ -13645,8 +13964,8 @@ var require_url_state_machine = __commonJS({
         --this.pointer;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse special relative or authority"] = function parseSpecialRelativeOrAuthority(c) {
+    }, "parseNoScheme");
+    URLStateMachine.prototype["parse special relative or authority"] = /* @__PURE__ */ __name(function parseSpecialRelativeOrAuthority(c) {
       if (c === 47 && this.input[this.pointer + 1] === 47) {
         this.state = "special authority ignore slashes";
         ++this.pointer;
@@ -13656,8 +13975,8 @@ var require_url_state_machine = __commonJS({
         --this.pointer;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse path or authority"] = function parsePathOrAuthority(c) {
+    }, "parseSpecialRelativeOrAuthority");
+    URLStateMachine.prototype["parse path or authority"] = /* @__PURE__ */ __name(function parsePathOrAuthority(c) {
       if (c === 47) {
         this.state = "authority";
       } else {
@@ -13665,8 +13984,8 @@ var require_url_state_machine = __commonJS({
         --this.pointer;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse relative"] = function parseRelative(c) {
+    }, "parsePathOrAuthority");
+    URLStateMachine.prototype["parse relative"] = /* @__PURE__ */ __name(function parseRelative(c) {
       this.url.scheme = this.base.scheme;
       if (isNaN(c)) {
         this.url.username = this.base.username;
@@ -13707,8 +14026,8 @@ var require_url_state_machine = __commonJS({
         --this.pointer;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse relative slash"] = function parseRelativeSlash(c) {
+    }, "parseRelative");
+    URLStateMachine.prototype["parse relative slash"] = /* @__PURE__ */ __name(function parseRelativeSlash(c) {
       if (isSpecial(this.url) && (c === 47 || c === 92)) {
         if (c === 92) {
           this.parseError = true;
@@ -13725,8 +14044,8 @@ var require_url_state_machine = __commonJS({
         --this.pointer;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse special authority slashes"] = function parseSpecialAuthoritySlashes(c) {
+    }, "parseRelativeSlash");
+    URLStateMachine.prototype["parse special authority slashes"] = /* @__PURE__ */ __name(function parseSpecialAuthoritySlashes(c) {
       if (c === 47 && this.input[this.pointer + 1] === 47) {
         this.state = "special authority ignore slashes";
         ++this.pointer;
@@ -13736,8 +14055,8 @@ var require_url_state_machine = __commonJS({
         --this.pointer;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse special authority ignore slashes"] = function parseSpecialAuthorityIgnoreSlashes(c) {
+    }, "parseSpecialAuthoritySlashes");
+    URLStateMachine.prototype["parse special authority ignore slashes"] = /* @__PURE__ */ __name(function parseSpecialAuthorityIgnoreSlashes(c) {
       if (c !== 47 && c !== 92) {
         this.state = "authority";
         --this.pointer;
@@ -13745,8 +14064,8 @@ var require_url_state_machine = __commonJS({
         this.parseError = true;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse authority"] = function parseAuthority(c, cStr) {
+    }, "parseSpecialAuthorityIgnoreSlashes");
+    URLStateMachine.prototype["parse authority"] = /* @__PURE__ */ __name(function parseAuthority(c, cStr) {
       if (c === 64) {
         this.parseError = true;
         if (this.atFlag) {
@@ -13780,8 +14099,8 @@ var require_url_state_machine = __commonJS({
         this.buffer += cStr;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse hostname"] = URLStateMachine.prototype["parse host"] = function parseHostName(c, cStr) {
+    }, "parseAuthority");
+    URLStateMachine.prototype["parse hostname"] = URLStateMachine.prototype["parse host"] = /* @__PURE__ */ __name(function parseHostName(c, cStr) {
       if (this.stateOverride && this.url.scheme === "file") {
         --this.pointer;
         this.state = "file host";
@@ -13828,8 +14147,8 @@ var require_url_state_machine = __commonJS({
         this.buffer += cStr;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse port"] = function parsePort(c, cStr) {
+    }, "parseHostName");
+    URLStateMachine.prototype["parse port"] = /* @__PURE__ */ __name(function parsePort(c, cStr) {
       if (isASCIIDigit(c)) {
         this.buffer += cStr;
       } else if (isNaN(c) || c === 47 || c === 63 || c === 35 || isSpecial(this.url) && c === 92 || this.stateOverride) {
@@ -13852,9 +14171,9 @@ var require_url_state_machine = __commonJS({
         return failure;
       }
       return true;
-    };
+    }, "parsePort");
     var fileOtherwiseCodePoints = /* @__PURE__ */ new Set([47, 92, 63, 35]);
-    URLStateMachine.prototype["parse file"] = function parseFile(c) {
+    URLStateMachine.prototype["parse file"] = /* @__PURE__ */ __name(function parseFile(c) {
       this.url.scheme = "file";
       if (c === 47 || c === 92) {
         if (c === 92) {
@@ -13895,8 +14214,8 @@ var require_url_state_machine = __commonJS({
         --this.pointer;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse file slash"] = function parseFileSlash(c) {
+    }, "parseFile");
+    URLStateMachine.prototype["parse file slash"] = /* @__PURE__ */ __name(function parseFileSlash(c) {
       if (c === 47 || c === 92) {
         if (c === 92) {
           this.parseError = true;
@@ -13914,8 +14233,8 @@ var require_url_state_machine = __commonJS({
         --this.pointer;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse file host"] = function parseFileHost(c, cStr) {
+    }, "parseFileSlash");
+    URLStateMachine.prototype["parse file host"] = /* @__PURE__ */ __name(function parseFileHost(c, cStr) {
       if (isNaN(c) || c === 47 || c === 92 || c === 63 || c === 35) {
         --this.pointer;
         if (!this.stateOverride && isWindowsDriveLetterString(this.buffer)) {
@@ -13946,8 +14265,8 @@ var require_url_state_machine = __commonJS({
         this.buffer += cStr;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse path start"] = function parsePathStart(c) {
+    }, "parseFileHost");
+    URLStateMachine.prototype["parse path start"] = /* @__PURE__ */ __name(function parsePathStart(c) {
       if (isSpecial(this.url)) {
         if (c === 92) {
           this.parseError = true;
@@ -13969,8 +14288,8 @@ var require_url_state_machine = __commonJS({
         }
       }
       return true;
-    };
-    URLStateMachine.prototype["parse path"] = function parsePath(c) {
+    }, "parsePathStart");
+    URLStateMachine.prototype["parse path"] = /* @__PURE__ */ __name(function parsePath(c) {
       if (isNaN(c) || c === 47 || isSpecial(this.url) && c === 92 || !this.stateOverride && (c === 63 || c === 35)) {
         if (isSpecial(this.url) && c === 92) {
           this.parseError = true;
@@ -14014,8 +14333,8 @@ var require_url_state_machine = __commonJS({
         this.buffer += percentEncodeChar(c, isPathPercentEncode);
       }
       return true;
-    };
-    URLStateMachine.prototype["parse cannot-be-a-base-URL path"] = function parseCannotBeABaseURLPath(c) {
+    }, "parsePath");
+    URLStateMachine.prototype["parse cannot-be-a-base-URL path"] = /* @__PURE__ */ __name(function parseCannotBeABaseURLPath(c) {
       if (c === 63) {
         this.url.query = "";
         this.state = "query";
@@ -14034,8 +14353,8 @@ var require_url_state_machine = __commonJS({
         }
       }
       return true;
-    };
-    URLStateMachine.prototype["parse query"] = function parseQuery(c, cStr) {
+    }, "parseCannotBeABaseURLPath");
+    URLStateMachine.prototype["parse query"] = /* @__PURE__ */ __name(function parseQuery(c, cStr) {
       if (isNaN(c) || !this.stateOverride && c === 35) {
         if (!isSpecial(this.url) || this.url.scheme === "ws" || this.url.scheme === "wss") {
           this.encodingOverride = "utf-8";
@@ -14060,8 +14379,8 @@ var require_url_state_machine = __commonJS({
         this.buffer += cStr;
       }
       return true;
-    };
-    URLStateMachine.prototype["parse fragment"] = function parseFragment(c) {
+    }, "parseQuery");
+    URLStateMachine.prototype["parse fragment"] = /* @__PURE__ */ __name(function parseFragment(c) {
       if (isNaN(c)) {
       } else if (c === 0) {
         this.parseError = true;
@@ -14072,7 +14391,7 @@ var require_url_state_machine = __commonJS({
         this.url.fragment += percentEncodeChar(c, isC0ControlPercentEncode);
       }
       return true;
-    };
+    }, "parseFragment");
     function serializeURL(url, excludeFragment) {
       let output = url.scheme + ":";
       if (url.host !== null) {
@@ -14106,6 +14425,7 @@ var require_url_state_machine = __commonJS({
       }
       return output;
     }
+    __name(serializeURL, "serializeURL");
     function serializeOrigin(tuple) {
       let result = tuple.scheme + "://";
       result += serializeHost(tuple.host);
@@ -14114,6 +14434,7 @@ var require_url_state_machine = __commonJS({
       }
       return result;
     }
+    __name(serializeOrigin, "serializeOrigin");
     module.exports.serializeURL = serializeURL;
     module.exports.serializeURLOrigin = function(url) {
       switch (url.scheme) {
@@ -14184,6 +14505,9 @@ var require_URL_impl = __commonJS({
     "use strict";
     var usm = require_url_state_machine();
     exports.implementation = class URLImpl {
+      static {
+        __name(this, "URLImpl");
+      }
       constructor(constructorArgs) {
         const url = constructorArgs[0];
         const base = constructorArgs[1];
@@ -14360,7 +14684,8 @@ var require_URL = __commonJS({
       }
       module.exports.setup(this, args);
     }
-    URL2.prototype.toJSON = function toJSON() {
+    __name(URL2, "URL");
+    URL2.prototype.toJSON = /* @__PURE__ */ __name(function toJSON() {
       if (!this || !module.exports.is(this)) {
         throw new TypeError("Illegal invocation");
       }
@@ -14369,7 +14694,7 @@ var require_URL = __commonJS({
         args[i] = arguments[i];
       }
       return this[impl].toJSON.apply(this[impl], args);
-    };
+    }, "toJSON");
     Object.defineProperty(URL2.prototype, "href", {
       get() {
         return this[impl].href;
@@ -14541,6 +14866,7 @@ var require_lib2 = __commonJS({
     function _interopDefault(ex) {
       return ex && typeof ex === "object" && "default" in ex ? ex["default"] : ex;
     }
+    __name(_interopDefault, "_interopDefault");
     var Stream = _interopDefault(__require("stream"));
     var http = _interopDefault(__require("http"));
     var Url = _interopDefault(__require("url"));
@@ -14551,6 +14877,9 @@ var require_lib2 = __commonJS({
     var BUFFER = /* @__PURE__ */ Symbol("buffer");
     var TYPE = /* @__PURE__ */ Symbol("type");
     var Blob = class _Blob {
+      static {
+        __name(this, "Blob");
+      }
       constructor() {
         this[TYPE] = "";
         const blobParts = arguments[0];
@@ -14656,6 +14985,7 @@ var require_lib2 = __commonJS({
       }
       Error.captureStackTrace(this, this.constructor);
     }
+    __name(FetchError, "FetchError");
     FetchError.prototype = Object.create(Error.prototype);
     FetchError.prototype.constructor = FetchError;
     FetchError.prototype.name = "FetchError";
@@ -14700,6 +15030,7 @@ var require_lib2 = __commonJS({
         });
       }
     }
+    __name(Body, "Body");
     Body.prototype = {
       get body() {
         return this[INTERNALS].body;
@@ -14864,6 +15195,7 @@ var require_lib2 = __commonJS({
         });
       });
     }
+    __name(consumeBody, "consumeBody");
     function convertBody(buffer, headers) {
       if (typeof convert !== "function") {
         throw new Error("The package `encoding` must be installed to use the textConverted() function");
@@ -14901,15 +15233,18 @@ var require_lib2 = __commonJS({
       }
       return convert(buffer, "UTF-8", charset).toString();
     }
+    __name(convertBody, "convertBody");
     function isURLSearchParams(obj) {
       if (typeof obj !== "object" || typeof obj.append !== "function" || typeof obj.delete !== "function" || typeof obj.get !== "function" || typeof obj.getAll !== "function" || typeof obj.has !== "function" || typeof obj.set !== "function") {
         return false;
       }
       return obj.constructor.name === "URLSearchParams" || Object.prototype.toString.call(obj) === "[object URLSearchParams]" || typeof obj.sort === "function";
     }
+    __name(isURLSearchParams, "isURLSearchParams");
     function isBlob(obj) {
       return typeof obj === "object" && typeof obj.arrayBuffer === "function" && typeof obj.type === "string" && typeof obj.stream === "function" && typeof obj.constructor === "function" && typeof obj.constructor.name === "string" && /^(Blob|File)$/.test(obj.constructor.name) && /^(Blob|File)$/.test(obj[Symbol.toStringTag]);
     }
+    __name(isBlob, "isBlob");
     function clone(instance) {
       let p1, p2;
       let body = instance.body;
@@ -14926,6 +15261,7 @@ var require_lib2 = __commonJS({
       }
       return body;
     }
+    __name(clone, "clone");
     function extractContentType(body) {
       if (body === null) {
         return null;
@@ -14949,6 +15285,7 @@ var require_lib2 = __commonJS({
         return "text/plain;charset=UTF-8";
       }
     }
+    __name(extractContentType, "extractContentType");
     function getTotalBytes(instance) {
       const body = instance.body;
       if (body === null) {
@@ -14967,6 +15304,7 @@ var require_lib2 = __commonJS({
         return null;
       }
     }
+    __name(getTotalBytes, "getTotalBytes");
     function writeToStream(dest, instance) {
       const body = instance.body;
       if (body === null) {
@@ -14980,6 +15318,7 @@ var require_lib2 = __commonJS({
         body.pipe(dest);
       }
     }
+    __name(writeToStream, "writeToStream");
     Body.Promise = global.Promise;
     var invalidTokenRegex = /[^\^_`a-zA-Z\-0-9!#$%&'*+.|~]/;
     var invalidHeaderCharRegex = /[^\t\x20-\x7e\x80-\xff]/;
@@ -14989,12 +15328,14 @@ var require_lib2 = __commonJS({
         throw new TypeError(`${name} is not a legal HTTP header name`);
       }
     }
+    __name(validateName, "validateName");
     function validateValue(value) {
       value = `${value}`;
       if (invalidHeaderCharRegex.test(value)) {
         throw new TypeError(`${value} is not a legal HTTP header value`);
       }
     }
+    __name(validateValue, "validateValue");
     function find(map, name) {
       name = name.toLowerCase();
       for (const key in map) {
@@ -15004,8 +15345,12 @@ var require_lib2 = __commonJS({
       }
       return void 0;
     }
+    __name(find, "find");
     var MAP = /* @__PURE__ */ Symbol("map");
     var Headers = class _Headers {
+      static {
+        __name(this, "Headers");
+      }
       /**
        * Headers class
        *
@@ -15212,6 +15557,7 @@ var require_lib2 = __commonJS({
         return [k.toLowerCase(), headers[MAP][k].join(", ")];
       });
     }
+    __name(getHeaders, "getHeaders");
     var INTERNAL = /* @__PURE__ */ Symbol("internal");
     function createHeadersIterator(target, kind) {
       const iterator = Object.create(HeadersIteratorPrototype);
@@ -15222,6 +15568,7 @@ var require_lib2 = __commonJS({
       };
       return iterator;
     }
+    __name(createHeadersIterator, "createHeadersIterator");
     var HeadersIteratorPrototype = Object.setPrototypeOf({
       next() {
         if (!this || Object.getPrototypeOf(this) !== HeadersIteratorPrototype) {
@@ -15258,6 +15605,7 @@ var require_lib2 = __commonJS({
       }
       return obj;
     }
+    __name(exportNodeCompatibleHeaders, "exportNodeCompatibleHeaders");
     function createHeadersLenient(obj) {
       const headers = new Headers();
       for (const name of Object.keys(obj)) {
@@ -15281,9 +15629,13 @@ var require_lib2 = __commonJS({
       }
       return headers;
     }
+    __name(createHeadersLenient, "createHeadersLenient");
     var INTERNALS$1 = /* @__PURE__ */ Symbol("Response internals");
     var STATUS_CODES = http.STATUS_CODES;
     var Response2 = class _Response {
+      static {
+        __name(this, "Response");
+      }
       constructor() {
         let body = arguments.length > 0 && arguments[0] !== void 0 ? arguments[0] : null;
         let opts = arguments.length > 1 && arguments[1] !== void 0 ? arguments[1] : {};
@@ -15367,15 +15719,21 @@ var require_lib2 = __commonJS({
       }
       return parse_url(urlStr);
     }
+    __name(parseURL, "parseURL");
     var streamDestructionSupported = "destroy" in Stream.Readable.prototype;
     function isRequest(input) {
       return typeof input === "object" && typeof input[INTERNALS$2] === "object";
     }
+    __name(isRequest, "isRequest");
     function isAbortSignal(signal) {
       const proto = signal && typeof signal === "object" && Object.getPrototypeOf(signal);
       return !!(proto && proto.constructor.name === "AbortSignal");
     }
+    __name(isAbortSignal, "isAbortSignal");
     var Request = class _Request {
+      static {
+        __name(this, "Request");
+      }
       constructor(input) {
         let init = arguments.length > 1 && arguments[1] !== void 0 ? arguments[1] : {};
         let parsedURL;
@@ -15506,27 +15864,29 @@ var require_lib2 = __commonJS({
         agent
       });
     }
+    __name(getNodeRequestOptions, "getNodeRequestOptions");
     function AbortError(message) {
       Error.call(this, message);
       this.type = "aborted";
       this.message = message;
       Error.captureStackTrace(this, this.constructor);
     }
+    __name(AbortError, "AbortError");
     AbortError.prototype = Object.create(Error.prototype);
     AbortError.prototype.constructor = AbortError;
     AbortError.prototype.name = "AbortError";
     var URL$1 = Url.URL || whatwgUrl.URL;
     var PassThrough$1 = Stream.PassThrough;
-    var isDomainOrSubdomain = function isDomainOrSubdomain2(destination, original) {
+    var isDomainOrSubdomain = /* @__PURE__ */ __name(function isDomainOrSubdomain2(destination, original) {
       const orig = new URL$1(original).hostname;
       const dest = new URL$1(destination).hostname;
       return orig === dest || orig[orig.length - dest.length - 1] === "." && orig.endsWith(dest);
-    };
-    var isSameProtocol = function isSameProtocol2(destination, original) {
+    }, "isDomainOrSubdomain");
+    var isSameProtocol = /* @__PURE__ */ __name(function isSameProtocol2(destination, original) {
       const orig = new URL$1(original).protocol;
       const dest = new URL$1(destination).protocol;
       return orig === dest;
-    };
+    }, "isSameProtocol");
     function fetch2(url, opts) {
       if (!fetch2.Promise) {
         throw new Error("native promise missing, set fetch.Promise to your favorite alternative");
@@ -15538,7 +15898,7 @@ var require_lib2 = __commonJS({
         const send = (options.protocol === "https:" ? https : http).request;
         const signal = request.signal;
         let response = null;
-        const abort = function abort2() {
+        const abort = /* @__PURE__ */ __name(function abort2() {
           let error = new AbortError("The user aborted a request.");
           reject(error);
           if (request.body && request.body instanceof Stream.Readable) {
@@ -15546,15 +15906,15 @@ var require_lib2 = __commonJS({
           }
           if (!response || !response.body) return;
           response.body.emit("error", error);
-        };
+        }, "abort");
         if (signal && signal.aborted) {
           abort();
           return;
         }
-        const abortAndFinalize = function abortAndFinalize2() {
+        const abortAndFinalize = /* @__PURE__ */ __name(function abortAndFinalize2() {
           abort();
           finalize();
-        };
+        }, "abortAndFinalize");
         const req = send(options);
         let reqTimeout;
         if (signal) {
@@ -15565,6 +15925,7 @@ var require_lib2 = __commonJS({
           if (signal) signal.removeEventListener("abort", abortAndFinalize);
           clearTimeout(reqTimeout);
         }
+        __name(finalize, "finalize");
         if (request.timeout) {
           req.once("socket", function(socket) {
             reqTimeout = setTimeout(function() {
@@ -15730,6 +16091,7 @@ var require_lib2 = __commonJS({
         writeToStream(req, request);
       });
     }
+    __name(fetch2, "fetch");
     function fixResponseChunkedTransferBadEnding(request, errorCallback) {
       let socket;
       request.on("socket", function(s) {
@@ -15749,6 +16111,7 @@ var require_lib2 = __commonJS({
         }
       });
     }
+    __name(fixResponseChunkedTransferBadEnding, "fixResponseChunkedTransferBadEnding");
     function destroyStream(stream, err) {
       if (stream.destroy) {
         stream.destroy(err);
@@ -15757,6 +16120,7 @@ var require_lib2 = __commonJS({
         stream.end();
       }
     }
+    __name(destroyStream, "destroyStream");
     fetch2.isRedirect = function(code) {
       return code === 301 || code === 302 || code === 303 || code === 307 || code === 308;
     };
@@ -15786,9 +16150,9 @@ var require_types_node = __commonJS({
       if (k2 === void 0) k2 = k;
       var desc = Object.getOwnPropertyDescriptor(m, k);
       if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-        desc = { enumerable: true, get: function() {
+        desc = { enumerable: true, get: /* @__PURE__ */ __name(function() {
           return m[k];
-        } };
+        }, "get") };
       }
       Object.defineProperty(o, k2, desc);
     }) : (function(o, m, k, k2) {
@@ -15808,6 +16172,9 @@ var require_types_node = __commonJS({
     var debug = (0, platform_node_1.debug)("grammy:warn");
     __exportStar(require_mod(), exports);
     var InputFile2 = class _InputFile {
+      static {
+        __name(this, "InputFile");
+      }
       /**
        * Constructs an `InputFile` that can be used in the API to send files.
        *
@@ -15894,6 +16261,7 @@ var require_types_node = __commonJS({
         yield chunk;
       }
     }
+    __name(fetchFile, "fetchFile");
   }
 });
 
@@ -15905,9 +16273,9 @@ var require_types = __commonJS({
       if (k2 === void 0) k2 = k;
       var desc = Object.getOwnPropertyDescriptor(m, k);
       if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-        desc = { enumerable: true, get: function() {
+        desc = { enumerable: true, get: /* @__PURE__ */ __name(function() {
           return m[k];
-        } };
+        }, "get") };
       }
       Object.defineProperty(o, k2, desc);
     }) : (function(o, m, k, k2) {
@@ -15935,9 +16303,11 @@ var require_payload = __commonJS({
     function requiresFormDataUpload(payload) {
       return payload instanceof types_js_1.InputFile || typeof payload === "object" && payload !== null && Object.values(payload).some((v) => Array.isArray(v) ? v.some(requiresFormDataUpload) : v instanceof types_js_1.InputFile || requiresFormDataUpload(v));
     }
+    __name(requiresFormDataUpload, "requiresFormDataUpload");
     function str(value) {
       return JSON.stringify(value, (_, v) => v !== null && v !== void 0 ? v : void 0);
     }
+    __name(str, "str");
     function createJsonPayload(payload) {
       return {
         method: "POST",
@@ -15948,6 +16318,7 @@ var require_payload = __commonJS({
         body: str(payload)
       };
     }
+    __name(createJsonPayload, "createJsonPayload");
     async function* protectItr(itr, onError) {
       try {
         yield* itr;
@@ -15955,6 +16326,7 @@ var require_payload = __commonJS({
         onError(err);
       }
     }
+    __name(protectItr, "protectItr");
     function createFormDataPayload(payload, onError) {
       const boundary = createBoundary();
       const itr = payloadToMultipartItr(payload, boundary);
@@ -15969,12 +16341,15 @@ var require_payload = __commonJS({
         body: stream
       };
     }
+    __name(createFormDataPayload, "createFormDataPayload");
     function createBoundary() {
       return "----------" + randomId(32);
     }
+    __name(createBoundary, "createBoundary");
     function randomId(length = 16) {
       return Array.from(Array(length)).map(() => Math.random().toString(36)[2] || 0).join("");
     }
+    __name(randomId, "randomId");
     var enc = new TextEncoder();
     async function* payloadToMultipartItr(payload, boundary) {
       const files = collectFiles(payload);
@@ -16002,6 +16377,7 @@ var require_payload = __commonJS({
 --${boundary}--\r
 `);
     }
+    __name(payloadToMultipartItr, "payloadToMultipartItr");
     function collectFiles(value) {
       if (typeof value !== "object" || value === null)
         return [];
@@ -16010,18 +16386,20 @@ var require_payload = __commonJS({
           return v.flatMap((p) => collectFiles(p));
         else if (v instanceof types_js_1.InputFile) {
           const id = randomId();
-          Object.assign(v, { toJSON: () => `attach://${id}` });
+          Object.assign(v, { toJSON: /* @__PURE__ */ __name(() => `attach://${id}`, "toJSON") });
           const origin = k === "media" && "type" in value && typeof value.type === "string" ? value.type : k;
           return { id, origin, file: v };
         } else
           return collectFiles(v);
       });
     }
+    __name(collectFiles, "collectFiles");
     function valuePart(key, value) {
       return enc.encode(`content-disposition:form-data;name="${key}"\r
 \r
 ${value}`);
     }
+    __name(valuePart, "valuePart");
     async function* filePart(id, origin, input) {
       const filename = input.filename || `${origin}.${getExt(origin)}`;
       if (filename.includes("\r") || filename.includes("\n")) {
@@ -16040,6 +16418,7 @@ content-type:application/octet-stream\r
       else
         yield* data;
     }
+    __name(filePart, "filePart");
     function getExt(key) {
       switch (key) {
         case "certificate":
@@ -16061,6 +16440,7 @@ content-type:application/octet-stream\r
           return "dat";
       }
     }
+    __name(getExt, "getExt");
   }
 });
 
@@ -16071,13 +16451,13 @@ var require_shim_node = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.fetch = exports.AbortController = void 0;
     var abort_controller_1 = require_abort_controller();
-    Object.defineProperty(exports, "AbortController", { enumerable: true, get: function() {
+    Object.defineProperty(exports, "AbortController", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return abort_controller_1.AbortController;
-    } });
+    }, "get") });
     var node_fetch_1 = require_lib2();
-    Object.defineProperty(exports, "fetch", { enumerable: true, get: function() {
+    Object.defineProperty(exports, "fetch", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return node_fetch_1.default;
-    } });
+    }, "get") });
   }
 });
 
@@ -16094,7 +16474,11 @@ var require_client = __commonJS({
     function concatTransformer(prev, trans) {
       return (method, payload, signal) => trans(prev, method, payload, signal);
     }
+    __name(concatTransformer, "concatTransformer");
     var ApiClient = class {
+      static {
+        __name(this, "ApiClient");
+      }
       constructor(token, options = {}, webhookReplyEnvelope = {}) {
         var _a, _b, _c, _d, _e, _f;
         this.token = token;
@@ -16148,7 +16532,7 @@ var require_client = __commonJS({
           },
           canUseWebhookReply: (_e = options.canUseWebhookReply) !== null && _e !== void 0 ? _e : (() => false),
           sensitiveLogs: (_f = options.sensitiveLogs) !== null && _f !== void 0 ? _f : false,
-          fetch: ((...args) => fetchFn(...args))
+          fetch: /* @__PURE__ */ __name(((...args) => fetchFn(...args)), "fetch")
         };
         this.fetch = this.options.fetch;
         if (this.options.apiRoot.endsWith("/")) {
@@ -16192,17 +16576,18 @@ var require_client = __commonJS({
       const api = {
         raw,
         installedTransformers,
-        use: (...t) => {
+        use: /* @__PURE__ */ __name((...t) => {
           client.use(...t);
           return api;
-        }
+        }, "use")
       };
       return api;
     }
-    var defaultBuildUrl = (root, token, method, env) => {
+    __name(createRawApi, "createRawApi");
+    var defaultBuildUrl = /* @__PURE__ */ __name((root, token, method, env) => {
       const prefix2 = env === "test" ? "test/" : "";
       return `${root}/bot${token}/${prefix2}${method}`;
-    };
+    }, "defaultBuildUrl");
     var proxyMethods = {
       set() {
         return false;
@@ -16228,18 +16613,20 @@ var require_client = __commonJS({
       });
       return { promise, handle: handle2 };
     }
+    __name(createTimeout, "createTimeout");
     function createStreamError(abortController) {
-      let onError = (err) => {
+      let onError = /* @__PURE__ */ __name((err) => {
         throw err;
-      };
+      }, "onError");
       const promise = new Promise((_, reject) => {
-        onError = (err) => {
+        onError = /* @__PURE__ */ __name((err) => {
           reject(err);
           abortController.abort();
-        };
+        }, "onError");
       });
       return { promise, catch: onError };
     }
+    __name(createStreamError, "createStreamError");
     function createAbortControllerFromSignal(signal) {
       const controller = new shim_node_js_1.AbortController();
       if (signal === void 0) {
@@ -16250,9 +16637,11 @@ var require_client = __commonJS({
         controller.abort();
         unregisterSignal();
       }
+      __name(abort, "abort");
       function unregisterSignal() {
         sig.removeEventListener("abort", abort);
       }
+      __name(unregisterSignal, "unregisterSignal");
       if (sig.aborted)
         abort();
       else
@@ -16262,6 +16651,7 @@ var require_client = __commonJS({
         unregisterSignal
       };
     }
+    __name(createAbortControllerFromSignal, "createAbortControllerFromSignal");
     function validateSignal(method, payload, signal) {
       if (typeof (signal === null || signal === void 0 ? void 0 : signal.addEventListener) === "function") {
         return;
@@ -16278,6 +16668,7 @@ var require_client = __commonJS({
 
 If you want to prevent such mistakes in the future, consider using TypeScript. https://www.typescriptlang.org/`);
     }
+    __name(validateSignal, "validateSignal");
     var shim_node_js_1 = require_shim_node();
   }
 });
@@ -16290,6 +16681,9 @@ var require_api = __commonJS({
     exports.Api = void 0;
     var client_js_1 = require_client();
     var Api2 = class {
+      static {
+        __name(this, "Api");
+      }
       /**
        * Constructs a new instance of `Api`. It is independent from all other
        * instances of this class. For example, this lets you install a custom set
@@ -16306,7 +16700,7 @@ var require_api = __commonJS({
         this.raw = raw;
         this.config = {
           use,
-          installedTransformers: () => installedTransformers.slice()
+          installedTransformers: /* @__PURE__ */ __name(() => installedTransformers.slice(), "installedTransformers")
         };
       }
       /**
@@ -19329,9 +19723,9 @@ var require_bot = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.Bot = exports.BotError = exports.DEFAULT_UPDATE_TYPES = void 0;
     var composer_js_1 = require_composer2();
-    Object.defineProperty(exports, "BotError", { enumerable: true, get: function() {
+    Object.defineProperty(exports, "BotError", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return composer_js_1.BotError;
-    } });
+    }, "get") });
     var context_js_1 = require_context();
     var api_js_1 = require_api();
     var error_js_1 = require_error();
@@ -19369,6 +19763,9 @@ var require_bot = __commonJS({
       "subscription"
     ];
     var Bot2 = class extends composer_js_1.Composer {
+      static {
+        __name(this, "Bot");
+      }
       /**
        * Creates a new Bot with the given token.
        *
@@ -19768,6 +20165,7 @@ var require_bot = __commonJS({
         }
         return strategy;
       }
+      __name(handleError, "handleError");
       let result = { ok: false };
       while (!result.ok) {
         try {
@@ -19785,6 +20183,7 @@ var require_bot = __commonJS({
       }
       return result.value;
     }
+    __name(withRetries, "withRetries");
     async function sleep(milliseconds, signal) {
       let handle2;
       let reject;
@@ -19793,6 +20192,7 @@ var require_bot = __commonJS({
         if (handle2 !== void 0)
           clearTimeout(handle2);
       }
+      __name(abort, "abort");
       try {
         await new Promise((res, rej) => {
           reject = rej;
@@ -19807,17 +20207,20 @@ var require_bot = __commonJS({
         signal === null || signal === void 0 ? void 0 : signal.removeEventListener("abort", abort);
       }
     }
+    __name(sleep, "sleep");
     function validateAllowedUpdates(updates, allowed = exports.DEFAULT_UPDATE_TYPES) {
       const impossible = Array.from(updates).filter((u) => !allowed.includes(u));
       if (impossible.length > 0) {
         debugWarn(`You registered listeners for the following update types, but you did not specify them in \`allowed_updates\` so they may not be received: ${impossible.map((u) => `'${u}'`).join(", ")}`);
       }
     }
+    __name(validateAllowedUpdates, "validateAllowedUpdates");
     function noUseFunction() {
       throw new Error(`It looks like you are registering more listeners on your bot from within other listeners! This means that every time your bot handles a message like this one, new listeners will be added. This list grows until your machine crashes, so grammY throws this error to tell you that you should probably do things a bit differently. If you're unsure how to resolve this problem, you can ask in the group chat: https://telegram.me/grammyjs
 
 On the other hand, if you actually know what you're doing and you do need to install further middleware while your bot is running, consider installing a composer instance on your bot, and in turn augment the composer after the fact. This way, you can circumvent this protection against memory leaks.`);
     }
+    __name(noUseFunction, "noUseFunction");
     var shim_node_js_1 = require_shim_node();
   }
 });
@@ -19874,6 +20277,7 @@ var require_inline_query = __commonJS({
         ...inputMessageMethods(queryTemplate)
       };
     }
+    __name(inputMessage, "inputMessage");
     function inputMessageMethods(queryTemplate) {
       return {
         text(message_text, options = {}) {
@@ -19944,6 +20348,7 @@ var require_inline_query = __commonJS({
         }
       };
     }
+    __name(inputMessageMethods, "inputMessageMethods");
     exports.InlineQueryResultBuilder = {
       /**
        * Builds an InlineQueryResultArticle object as specified by
@@ -20356,6 +20761,9 @@ var require_keyboard = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.InlineKeyboard = exports.Keyboard = void 0;
     var Keyboard = class _Keyboard {
+      static {
+        __name(this, "Keyboard");
+      }
       /**
        * Initialize a new `Keyboard` with an optional two-dimensional array of
        * `KeyboardButton` objects. This is the nested array that holds the custom
@@ -20890,11 +21298,15 @@ var require_keyboard = __commonJS({
         function toButton(btn) {
           return typeof btn === "string" ? _Keyboard.text(btn) : btn;
         }
+        __name(toButton, "toButton");
         return new _Keyboard(source.map((row) => row.map(toButton)));
       }
     };
     exports.Keyboard = Keyboard;
     var InlineKeyboard = class _InlineKeyboard {
+      static {
+        __name(this, "InlineKeyboard");
+      }
       /**
        * Initialize a new `InlineKeyboard` with an optional two-dimensional array
        * of `InlineKeyboardButton` objects. This is the nested array that holds
@@ -21451,6 +21863,7 @@ var require_keyboard = __commonJS({
       }
       return transposed;
     }
+    __name(transpose, "transpose");
     function reflow(grid, columns, { fillLastRow = false }) {
       var _a;
       let first = columns;
@@ -21473,6 +21886,7 @@ var require_keyboard = __commonJS({
       }
       return reflowed;
     }
+    __name(reflow, "reflow");
   }
 });
 
@@ -21490,6 +21904,7 @@ var require_session = __commonJS({
     function session(options = {}) {
       return options.type === "multi" ? strictMultiSession(options) : strictSingleSession(options);
     }
+    __name(session, "session");
     function strictSingleSession(options) {
       const { initial, storage, getSessionKey, custom } = fillDefaults(options);
       return async (ctx, next) => {
@@ -21500,6 +21915,7 @@ var require_session = __commonJS({
         await propSession.finish();
       };
     }
+    __name(strictSingleSession, "strictSingleSession");
     function strictMultiSession(options) {
       const props = Object.keys(options).filter((k) => k !== "type");
       const defaults = Object.fromEntries(props.map((prop) => [prop, fillDefaults(options[prop])]));
@@ -21524,6 +21940,7 @@ var require_session = __commonJS({
         await Promise.all(propSessions.map((s) => s.finish()));
       };
     }
+    __name(strictMultiSession, "strictMultiSession");
     function lazySession(options = {}) {
       if (options.type !== void 0 && options.type !== "single") {
         throw new Error("Cannot use lazy multi sessions!");
@@ -21543,7 +21960,11 @@ var require_session = __commonJS({
         await propSession.finish();
       };
     }
+    __name(lazySession, "lazySession");
     var PropertySession = class {
+      static {
+        __name(this, "PropertySession");
+      }
       constructor(storage, obj, prop, initial) {
         this.storage = storage;
         this.obj = obj;
@@ -21589,7 +22010,7 @@ var require_session = __commonJS({
           await this.load();
         Object.defineProperty(this.obj, this.prop, {
           enumerable: true,
-          get: () => {
+          get: /* @__PURE__ */ __name(() => {
             if (key === void 0) {
               const msg = undef("access", opts);
               throw new Error(msg);
@@ -21599,8 +22020,8 @@ var require_session = __commonJS({
               return this.value;
             this.load();
             return this.fetching ? this.promise : this.value;
-          },
-          set: (v) => {
+          }, "get"),
+          set: /* @__PURE__ */ __name((v) => {
             if (key === void 0) {
               const msg = undef("assign", opts);
               throw new Error(msg);
@@ -21608,7 +22029,7 @@ var require_session = __commonJS({
             this.wrote = true;
             this.fetching = false;
             this.value = v;
-          }
+          }, "set")
         });
       }
       delete() {
@@ -21638,25 +22059,29 @@ var require_session = __commonJS({
       return {
         initial,
         storage,
-        getSessionKey: async (ctx) => {
+        getSessionKey: /* @__PURE__ */ __name(async (ctx) => {
           const key = await getSessionKey(ctx);
           return key === void 0 ? void 0 : prefix2 + key;
-        },
+        }, "getSessionKey"),
         custom
       };
     }
+    __name(fillDefaults, "fillDefaults");
     function defaultGetSessionKey(ctx) {
       var _a;
       return (_a = ctx.chatId) === null || _a === void 0 ? void 0 : _a.toString();
     }
+    __name(defaultGetSessionKey, "defaultGetSessionKey");
     function undef(op, opts) {
       const { lazy = false, custom } = opts;
       const reason = custom ? "the custom `getSessionKey` function returned undefined for this update" : "this update does not belong to a chat, so the session key is undefined";
       return `Cannot ${op} ${lazy ? "lazy " : ""}session data because ${reason}!`;
     }
+    __name(undef, "undef");
     function isEnhance(value) {
       return value === void 0 || typeof value === "object" && value !== null && "__d" in value;
     }
+    __name(isEnhance, "isEnhance");
     function enhanceStorage(options) {
       let { storage, millisecondsToLive, migrations } = options;
       storage = compatStorage(storage);
@@ -21668,19 +22093,21 @@ var require_session = __commonJS({
       }
       return wrapStorage(storage);
     }
+    __name(enhanceStorage, "enhanceStorage");
     function compatStorage(storage) {
       return {
-        read: async (k) => {
+        read: /* @__PURE__ */ __name(async (k) => {
           const v = await storage.read(k);
           return isEnhance(v) ? v : { __d: v };
-        },
-        write: (k, v) => storage.write(k, v),
-        delete: (k) => storage.delete(k)
+        }, "read"),
+        write: /* @__PURE__ */ __name((k, v) => storage.write(k, v), "write"),
+        delete: /* @__PURE__ */ __name((k) => storage.delete(k), "delete")
       };
     }
+    __name(compatStorage, "compatStorage");
     function timeoutStorage(storage, millisecondsToLive) {
       const ttlStorage = {
-        read: async (k) => {
+        read: /* @__PURE__ */ __name(async (k) => {
           const value = await storage.read(k);
           if (value === void 0)
             return void 0;
@@ -21693,15 +22120,16 @@ var require_session = __commonJS({
             return void 0;
           }
           return value;
-        },
-        write: async (k, v) => {
+        }, "read"),
+        write: /* @__PURE__ */ __name(async (k, v) => {
           v.e = addExpiryDate(v, millisecondsToLive).expires;
           await storage.write(k, v);
-        },
-        delete: (k) => storage.delete(k)
+        }, "write"),
+        delete: /* @__PURE__ */ __name((k) => storage.delete(k), "delete")
       };
       return ttlStorage;
     }
+    __name(timeoutStorage, "timeoutStorage");
     function migrationStorage(storage, migrations) {
       const versions = Object.keys(migrations).map((v) => parseInt(v)).sort((a, b) => a - b);
       const count = versions.length;
@@ -21718,8 +22146,9 @@ var require_session = __commonJS({
           i--;
         return i;
       }
+      __name(nextAfter, "nextAfter");
       return {
-        read: async (k) => {
+        read: /* @__PURE__ */ __name(async (k) => {
           var _a;
           const val = await storage.read(k);
           if (val === void 0)
@@ -21729,19 +22158,24 @@ var require_session = __commonJS({
           for (; i < count; i++)
             value = migrations[versions[i]](value);
           return { ...val, v: latest, __d: value };
-        },
-        write: (k, v) => storage.write(k, { v: latest, ...v }),
-        delete: (k) => storage.delete(k)
+        }, "read"),
+        write: /* @__PURE__ */ __name((k, v) => storage.write(k, { v: latest, ...v }), "write"),
+        delete: /* @__PURE__ */ __name((k) => storage.delete(k), "delete")
       };
     }
+    __name(migrationStorage, "migrationStorage");
     function wrapStorage(storage) {
       return {
-        read: (k) => Promise.resolve(storage.read(k)).then((v) => v === null || v === void 0 ? void 0 : v.__d),
-        write: (k, v) => storage.write(k, { __d: v }),
-        delete: (k) => storage.delete(k)
+        read: /* @__PURE__ */ __name((k) => Promise.resolve(storage.read(k)).then((v) => v === null || v === void 0 ? void 0 : v.__d), "read"),
+        write: /* @__PURE__ */ __name((k, v) => storage.write(k, { __d: v }), "write"),
+        delete: /* @__PURE__ */ __name((k) => storage.delete(k), "delete")
       };
     }
+    __name(wrapStorage, "wrapStorage");
     var MemorySessionStorage = class {
+      static {
+        __name(this, "MemorySessionStorage");
+      }
       /**
        * Constructs a new memory session storage with the given time to live. Note
        * that this storage adapter will not store your data permanently.
@@ -21796,6 +22230,7 @@ var require_session = __commonJS({
         return { session: value };
       }
     }
+    __name(addExpiryDate, "addExpiryDate");
   }
 });
 
@@ -21808,16 +22243,16 @@ var require_frameworks = __commonJS({
     var SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token";
     var SECRET_HEADER_LOWERCASE = SECRET_HEADER.toLowerCase();
     var WRONG_TOKEN_ERROR = "secret token is wrong";
-    var ok = () => new Response(null, { status: 200 });
-    var okJson = (json) => new Response(json, {
+    var ok = /* @__PURE__ */ __name(() => new Response(null, { status: 200 }), "ok");
+    var okJson = /* @__PURE__ */ __name((json) => new Response(json, {
       status: 200,
       headers: { "Content-Type": "application/json" }
-    });
-    var unauthorized = () => new Response('"unauthorized"', {
+    }), "okJson");
+    var unauthorized = /* @__PURE__ */ __name(() => new Response('"unauthorized"', {
       status: 401,
       statusText: WRONG_TOKEN_ERROR
-    });
-    var awsLambda = (event, _context, callback) => {
+    }), "unauthorized");
+    var awsLambda = /* @__PURE__ */ __name((event, _context, callback) => {
       var _a;
       return {
         get update() {
@@ -21825,16 +22260,16 @@ var require_frameworks = __commonJS({
           return JSON.parse((_a2 = event.body) !== null && _a2 !== void 0 ? _a2 : "{}");
         },
         header: (_a = event.headers[SECRET_HEADER]) !== null && _a !== void 0 ? _a : event.headers[SECRET_HEADER_LOWERCASE],
-        end: () => callback(null, { statusCode: 200 }),
-        respond: (json) => callback(null, {
+        end: /* @__PURE__ */ __name(() => callback(null, { statusCode: 200 }), "end"),
+        respond: /* @__PURE__ */ __name((json) => callback(null, {
           statusCode: 200,
           headers: { "Content-Type": "application/json" },
           body: json
-        }),
-        unauthorized: () => callback(null, { statusCode: 401 })
+        }), "respond"),
+        unauthorized: /* @__PURE__ */ __name(() => callback(null, { statusCode: 401 }), "unauthorized")
       };
-    };
-    var awsLambdaAsync = (event, _context) => {
+    }, "awsLambda");
+    var awsLambdaAsync = /* @__PURE__ */ __name((event, _context) => {
       var _a;
       let resolveResponse;
       return {
@@ -21843,28 +22278,28 @@ var require_frameworks = __commonJS({
           return JSON.parse((_a2 = event.body) !== null && _a2 !== void 0 ? _a2 : "{}");
         },
         header: (_a = event.headers[SECRET_HEADER]) !== null && _a !== void 0 ? _a : event.headers[SECRET_HEADER_LOWERCASE],
-        end: () => resolveResponse({ statusCode: 200 }),
-        respond: (json) => resolveResponse({
+        end: /* @__PURE__ */ __name(() => resolveResponse({ statusCode: 200 }), "end"),
+        respond: /* @__PURE__ */ __name((json) => resolveResponse({
           statusCode: 200,
           headers: { "Content-Type": "application/json" },
           body: json
-        }),
-        unauthorized: () => resolveResponse({ statusCode: 401 }),
+        }), "respond"),
+        unauthorized: /* @__PURE__ */ __name(() => resolveResponse({ statusCode: 401 }), "unauthorized"),
         handlerReturn: new Promise((res) => resolveResponse = res)
       };
-    };
-    var azure = (context, request) => {
+    }, "awsLambdaAsync");
+    var azure = /* @__PURE__ */ __name((context, request) => {
       var _a;
       return {
         get update() {
           return request.body;
         },
         header: (_a = request.headers) === null || _a === void 0 ? void 0 : _a[SECRET_HEADER_LOWERCASE],
-        end: () => context.res = {
+        end: /* @__PURE__ */ __name(() => context.res = {
           status: 200,
           body: ""
-        },
-        respond: (json) => {
+        }, "end"),
+        respond: /* @__PURE__ */ __name((json) => {
           var _a2, _b, _c;
           if (typeof ((_a2 = context.res) === null || _a2 === void 0 ? void 0 : _a2.send) === "function") {
             (_c = (_b = context.res) === null || _b === void 0 ? void 0 : _b.set) === null || _c === void 0 ? void 0 : _c.call(_b, "Content-Type", "application/json");
@@ -21876,8 +22311,8 @@ var require_frameworks = __commonJS({
               body: json
             };
           }
-        },
-        unauthorized: () => {
+        }, "respond"),
+        unauthorized: /* @__PURE__ */ __name(() => {
           var _a2;
           if (typeof ((_a2 = context.res) === null || _a2 === void 0 ? void 0 : _a2.send) === "function") {
             context.res.send(401, WRONG_TOKEN_ERROR);
@@ -21887,46 +22322,46 @@ var require_frameworks = __commonJS({
               body: WRONG_TOKEN_ERROR
             };
           }
-        }
+        }, "unauthorized")
       };
-    };
-    var azureV4 = (request) => {
+    }, "azure");
+    var azureV4 = /* @__PURE__ */ __name((request) => {
       let resolveResponse;
       return {
         get update() {
           return request.json();
         },
         header: request.headers.get(SECRET_HEADER) || void 0,
-        end: () => resolveResponse({ status: 204 }),
-        respond: (json) => resolveResponse({
+        end: /* @__PURE__ */ __name(() => resolveResponse({ status: 204 }), "end"),
+        respond: /* @__PURE__ */ __name((json) => resolveResponse({
           status: 200,
           headers: { "Content-Type": "application/json" },
           body: json
-        }),
-        unauthorized: () => resolveResponse({ status: 401, body: WRONG_TOKEN_ERROR }),
+        }), "respond"),
+        unauthorized: /* @__PURE__ */ __name(() => resolveResponse({ status: 401, body: WRONG_TOKEN_ERROR }), "unauthorized"),
         handlerReturn: new Promise((resolve2) => resolveResponse = resolve2)
       };
-    };
-    var bun = (request) => {
+    }, "azureV4");
+    var bun = /* @__PURE__ */ __name((request) => {
       let resolveResponse;
       return {
         get update() {
           return request.json();
         },
         header: request.headers.get(SECRET_HEADER) || void 0,
-        end: () => {
+        end: /* @__PURE__ */ __name(() => {
           resolveResponse(ok());
-        },
-        respond: (json) => {
+        }, "end"),
+        respond: /* @__PURE__ */ __name((json) => {
           resolveResponse(okJson(json));
-        },
-        unauthorized: () => {
+        }, "respond"),
+        unauthorized: /* @__PURE__ */ __name(() => {
           resolveResponse(unauthorized());
-        },
+        }, "unauthorized"),
         handlerReturn: new Promise((res) => resolveResponse = res)
       };
-    };
-    var cloudflare = (event) => {
+    }, "bun");
+    var cloudflare = /* @__PURE__ */ __name((event) => {
       let resolveResponse;
       event.respondWith(new Promise((resolve2) => {
         resolveResponse = resolve2;
@@ -21936,81 +22371,81 @@ var require_frameworks = __commonJS({
           return event.request.json();
         },
         header: event.request.headers.get(SECRET_HEADER) || void 0,
-        end: () => {
+        end: /* @__PURE__ */ __name(() => {
           resolveResponse(ok());
-        },
-        respond: (json) => {
+        }, "end"),
+        respond: /* @__PURE__ */ __name((json) => {
           resolveResponse(okJson(json));
-        },
-        unauthorized: () => {
+        }, "respond"),
+        unauthorized: /* @__PURE__ */ __name(() => {
           resolveResponse(unauthorized());
-        }
+        }, "unauthorized")
       };
-    };
-    var cloudflareModule = (request) => {
+    }, "cloudflare");
+    var cloudflareModule = /* @__PURE__ */ __name((request) => {
       let resolveResponse;
       return {
         get update() {
           return request.json();
         },
         header: request.headers.get(SECRET_HEADER) || void 0,
-        end: () => {
+        end: /* @__PURE__ */ __name(() => {
           resolveResponse(ok());
-        },
-        respond: (json) => {
+        }, "end"),
+        respond: /* @__PURE__ */ __name((json) => {
           resolveResponse(okJson(json));
-        },
-        unauthorized: () => {
+        }, "respond"),
+        unauthorized: /* @__PURE__ */ __name(() => {
           resolveResponse(unauthorized());
-        },
+        }, "unauthorized"),
         handlerReturn: new Promise((res) => resolveResponse = res)
       };
-    };
-    var express = (req, res) => ({
+    }, "cloudflareModule");
+    var express = /* @__PURE__ */ __name((req, res) => ({
       get update() {
         return req.body;
       },
       header: req.header(SECRET_HEADER),
-      end: () => res.end(),
-      respond: (json) => {
+      end: /* @__PURE__ */ __name(() => res.end(), "end"),
+      respond: /* @__PURE__ */ __name((json) => {
         res.set("Content-Type", "application/json");
         res.send(json);
-      },
-      unauthorized: () => {
+      }, "respond"),
+      unauthorized: /* @__PURE__ */ __name(() => {
         res.status(401).send(WRONG_TOKEN_ERROR);
-      }
-    });
-    var fastify = (request, reply) => ({
+      }, "unauthorized")
+    }), "express");
+    var fastify = /* @__PURE__ */ __name((request, reply) => ({
       get update() {
         return request.body;
       },
       header: request.headers[SECRET_HEADER_LOWERCASE],
-      end: () => reply.send(""),
-      respond: (json) => reply.headers({ "Content-Type": "application/json" }).send(json),
-      unauthorized: () => reply.code(401).send(WRONG_TOKEN_ERROR)
-    });
-    var hono = (c) => {
+      end: /* @__PURE__ */ __name(() => reply.send(""), "end"),
+      respond: /* @__PURE__ */ __name((json) => reply.headers({ "Content-Type": "application/json" }).send(json), "respond"),
+      unauthorized: /* @__PURE__ */ __name(() => reply.code(401).send(WRONG_TOKEN_ERROR), "unauthorized")
+    }), "fastify");
+    var hono = /* @__PURE__ */ __name((c) => {
       let resolveResponse;
       return {
         get update() {
           return c.req.json();
         },
         header: c.req.header(SECRET_HEADER),
-        end: () => {
+        end: /* @__PURE__ */ __name(() => {
           resolveResponse(c.body(""));
-        },
-        respond: (json) => {
+        }, "end"),
+        respond: /* @__PURE__ */ __name((json) => {
           c.header("Content-Type", "application/json");
           resolveResponse(c.body(json));
-        },
-        unauthorized: () => {
+        }, "respond"),
+        unauthorized: /* @__PURE__ */ __name(() => {
           c.status(401);
           resolveResponse(c.body(""));
-        },
+        }, "unauthorized"),
         handlerReturn: new Promise((res) => resolveResponse = res)
       };
-    };
-    var http = (req, res) => {
+    }, "hono");
+    var http = /* @__PURE__ */ __name((req, res) => {
       const secretHeaderFromRequest = req.headers[SECRET_HEADER_LOWERCASE];
       return {
         get update() {
@@ -22027,136 +22462,136 @@ var require_frameworks = __commonJS({
           });
         },
         header: Array.isArray(secretHeaderFromRequest) ? secretHeaderFromRequest[0] : secretHeaderFromRequest,
-        end: () => res.end(),
-        respond: (json) => res.writeHead(200, { "Content-Type": "application/json" }).end(json),
-        unauthorized: () => res.writeHead(401).end(WRONG_TOKEN_ERROR)
+        end: /* @__PURE__ */ __name(() => res.end(), "end"),
+        respond: /* @__PURE__ */ __name((json) => res.writeHead(200, { "Content-Type": "application/json" }).end(json), "respond"),
+        unauthorized: /* @__PURE__ */ __name(() => res.writeHead(401).end(WRONG_TOKEN_ERROR), "unauthorized")
       };
-    };
-    var koa = (ctx) => ({
+    }, "http");
+    var koa = /* @__PURE__ */ __name((ctx) => ({
       get update() {
         return ctx.request.body;
       },
       header: ctx.get(SECRET_HEADER) || void 0,
-      end: () => {
+      end: /* @__PURE__ */ __name(() => {
         ctx.body = "";
-      },
-      respond: (json) => {
+      }, "end"),
+      respond: /* @__PURE__ */ __name((json) => {
         ctx.set("Content-Type", "application/json");
         ctx.response.body = json;
-      },
-      unauthorized: () => {
+      }, "respond"),
+      unauthorized: /* @__PURE__ */ __name(() => {
         ctx.status = 401;
-      }
-    });
-    var nextJs = (request, response) => ({
+      }, "unauthorized")
+    }), "koa");
+    var nextJs = /* @__PURE__ */ __name((request, response) => ({
       get update() {
         return request.body;
       },
       header: request.headers[SECRET_HEADER_LOWERCASE],
-      end: () => response.end(),
-      respond: (json) => {
+      end: /* @__PURE__ */ __name(() => response.end(), "end"),
+      respond: /* @__PURE__ */ __name((json) => {
         var _a;
         response.status(200);
         (_a = response.setHeader) === null || _a === void 0 ? void 0 : _a.call(response, "Content-Type", "application/json");
         response.send(json);
-      },
-      unauthorized: () => response.status(401).send(WRONG_TOKEN_ERROR)
-    });
-    var nhttp = (rev) => ({
+      }, "respond"),
+      unauthorized: /* @__PURE__ */ __name(() => response.status(401).send(WRONG_TOKEN_ERROR), "unauthorized")
+    }), "nextJs");
+    var nhttp = /* @__PURE__ */ __name((rev) => ({
       get update() {
         return rev.body;
       },
       header: rev.headers.get(SECRET_HEADER) || void 0,
-      end: () => rev.response.sendStatus(200),
-      respond: (json) => {
+      end: /* @__PURE__ */ __name(() => rev.response.sendStatus(200), "end"),
+      respond: /* @__PURE__ */ __name((json) => {
         var _a, _b;
         (_b = (_a = rev.response).setHeader) === null || _b === void 0 ? void 0 : _b.call(_a, "content-type", "application/json");
         return rev.response.status(200).send(json);
-      },
-      unauthorized: () => rev.response.status(401).send(WRONG_TOKEN_ERROR)
-    });
-    var oak = (ctx) => ({
+      }, "respond"),
+      unauthorized: /* @__PURE__ */ __name(() => rev.response.status(401).send(WRONG_TOKEN_ERROR), "unauthorized")
+    }), "nhttp");
+    var oak = /* @__PURE__ */ __name((ctx) => ({
       get update() {
         return ctx.request.body.json();
       },
       header: ctx.request.headers.get(SECRET_HEADER) || void 0,
-      end: () => {
+      end: /* @__PURE__ */ __name(() => {
         ctx.response.status = 200;
-      },
-      respond: (json) => {
+      }, "end"),
+      respond: /* @__PURE__ */ __name((json) => {
         ctx.response.type = "json";
         ctx.response.body = json;
-      },
-      unauthorized: () => {
+      }, "respond"),
+      unauthorized: /* @__PURE__ */ __name(() => {
         ctx.response.status = 401;
-      }
-    });
-    var serveHttp = (requestEvent) => ({
+      }, "unauthorized")
+    }), "oak");
+    var serveHttp = /* @__PURE__ */ __name((requestEvent) => ({
       get update() {
         return requestEvent.request.json();
       },
       header: requestEvent.request.headers.get(SECRET_HEADER) || void 0,
-      end: () => requestEvent.respondWith(ok()),
-      respond: (json) => requestEvent.respondWith(okJson(json)),
-      unauthorized: () => requestEvent.respondWith(unauthorized())
-    });
-    var stdHttp = (req) => {
+      end: /* @__PURE__ */ __name(() => requestEvent.respondWith(ok()), "end"),
+      respond: /* @__PURE__ */ __name((json) => requestEvent.respondWith(okJson(json)), "respond"),
+      unauthorized: /* @__PURE__ */ __name(() => requestEvent.respondWith(unauthorized()), "unauthorized")
+    }), "serveHttp");
+    var stdHttp = /* @__PURE__ */ __name((req) => {
       let resolveResponse;
       return {
         get update() {
           return req.json();
         },
         header: req.headers.get(SECRET_HEADER) || void 0,
-        end: () => {
+        end: /* @__PURE__ */ __name(() => {
           if (resolveResponse)
             resolveResponse(ok());
-        },
-        respond: (json) => {
+        }, "end"),
+        respond: /* @__PURE__ */ __name((json) => {
           if (resolveResponse)
             resolveResponse(okJson(json));
-        },
-        unauthorized: () => {
+        }, "respond"),
+        unauthorized: /* @__PURE__ */ __name(() => {
           if (resolveResponse)
             resolveResponse(unauthorized());
-        },
+        }, "unauthorized"),
         handlerReturn: new Promise((res) => resolveResponse = res)
       };
-    };
-    var sveltekit = ({ request }) => {
+    }, "stdHttp");
+    var sveltekit = /* @__PURE__ */ __name(({ request }) => {
       let resolveResponse;
       return {
         get update() {
           return request.json();
         },
         header: request.headers.get(SECRET_HEADER) || void 0,
-        end: () => {
+        end: /* @__PURE__ */ __name(() => {
           if (resolveResponse)
             resolveResponse(ok());
-        },
-        respond: (json) => {
+        }, "end"),
+        respond: /* @__PURE__ */ __name((json) => {
           if (resolveResponse)
             resolveResponse(okJson(json));
-        },
-        unauthorized: () => {
+        }, "respond"),
+        unauthorized: /* @__PURE__ */ __name(() => {
           if (resolveResponse)
             resolveResponse(unauthorized());
-        },
+        }, "unauthorized"),
         handlerReturn: new Promise((res) => resolveResponse = res)
       };
-    };
-    var worktop = (req, res) => {
+    }, "sveltekit");
+    var worktop = /* @__PURE__ */ __name((req, res) => {
       var _a;
       return {
         get update() {
           return req.json();
         },
         header: (_a = req.headers.get(SECRET_HEADER)) !== null && _a !== void 0 ? _a : void 0,
-        end: () => res.end(null),
-        respond: (json) => res.send(200, json, { "content-type": "application/json" }),
-        unauthorized: () => res.send(401, WRONG_TOKEN_ERROR)
+        end: /* @__PURE__ */ __name(() => res.end(null), "end"),
+        respond: /* @__PURE__ */ __name((json) => res.send(200, json, { "content-type": "application/json" }), "respond"),
+        unauthorized: /* @__PURE__ */ __name(() => res.send(401, WRONG_TOKEN_ERROR), "unauthorized")
       };
-    };
-    var elysia = (ctx) => {
+    }, "worktop");
+    var elysia = /* @__PURE__ */ __name((ctx) => {
       let resolveResponse;
       return {
         // @note technically the type shouldn't be limited to Promise, because it's fine to await plain values as well
@@ -22177,7 +22612,7 @@ var require_frameworks = __commonJS({
         },
         handlerReturn: new Promise((res) => resolveResponse = res)
       };
-    };
+    }, "elysia");
     exports.adapters = {
       "aws-lambda": awsLambda,
       "aws-lambda-async": awsLambdaAsync,
@@ -22213,12 +22648,12 @@ var require_webhook = __commonJS({
     var platform_node_js_1 = require_platform_node();
     var frameworks_js_1 = require_frameworks();
     var debugErr = (0, platform_node_js_1.debug)("grammy:error");
-    var callbackAdapter = (update, callback, header, unauthorized = () => callback('"unauthorized"')) => ({
+    var callbackAdapter = /* @__PURE__ */ __name((update, callback, header, unauthorized = () => callback('"unauthorized"')) => ({
       update: Promise.resolve(update),
       respond: callback,
       header,
       unauthorized
-    });
+    }), "callbackAdapter");
     var adapters = { ...frameworks_js_1.adapters, callback: callbackAdapter };
     function compareSecretToken(header, token) {
       if (token === void 0) {
@@ -22241,6 +22676,7 @@ var require_webhook = __commonJS({
       }
       return hasDifference === 0;
     }
+    __name(compareSecretToken, "compareSecretToken");
     function webhookCallback(bot, adapter = platform_node_js_1.defaultAdapter, onTimeout, timeoutMilliseconds, secretToken) {
       if (bot.isRunning()) {
         throw new Error("Bot is already running via long polling, the webhook setup won't receive any updates!");
@@ -22276,6 +22712,7 @@ var require_webhook = __commonJS({
         return handler.handlerReturn;
       };
     }
+    __name(webhookCallback, "webhookCallback");
     function timeoutIfNecessary(task, onTimeout, timeout) {
       if (timeout === Infinity)
         return task;
@@ -22298,6 +22735,7 @@ var require_webhook = __commonJS({
         task.then(resolve2).catch(reject).finally(() => clearTimeout(handle2));
       });
     }
+    __name(timeoutIfNecessary, "timeoutIfNecessary");
   }
 });
 
@@ -22309,9 +22747,9 @@ var require_mod2 = __commonJS({
       if (k2 === void 0) k2 = k;
       var desc = Object.getOwnPropertyDescriptor(m, k);
       if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-        desc = { enumerable: true, get: function() {
+        desc = { enumerable: true, get: /* @__PURE__ */ __name(function() {
           return m[k];
-        } };
+        }, "get") };
       }
       Object.defineProperty(o, k2, desc);
     }) : (function(o, m, k, k2) {
@@ -22324,20 +22762,20 @@ var require_mod2 = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.HttpError = exports.GrammyError = exports.Api = exports.matchFilter = exports.Composer = exports.Context = exports.InputFile = exports.BotError = exports.Bot = void 0;
     var bot_js_1 = require_bot();
-    Object.defineProperty(exports, "Bot", { enumerable: true, get: function() {
+    Object.defineProperty(exports, "Bot", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return bot_js_1.Bot;
-    } });
-    Object.defineProperty(exports, "BotError", { enumerable: true, get: function() {
+    }, "get") });
+    Object.defineProperty(exports, "BotError", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return bot_js_1.BotError;
-    } });
+    }, "get") });
     var types_js_1 = require_types();
-    Object.defineProperty(exports, "InputFile", { enumerable: true, get: function() {
+    Object.defineProperty(exports, "InputFile", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return types_js_1.InputFile;
-    } });
+    }, "get") });
     var context_js_1 = require_context();
-    Object.defineProperty(exports, "Context", { enumerable: true, get: function() {
+    Object.defineProperty(exports, "Context", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return context_js_1.Context;
-    } });
+    }, "get") });
     __exportStar(require_constants(), exports);
     __exportStar(require_inline_query(), exports);
     __exportStar(require_input_media(), exports);
@@ -22345,24 +22783,24 @@ var require_mod2 = __commonJS({
     __exportStar(require_session(), exports);
     __exportStar(require_webhook(), exports);
     var composer_js_1 = require_composer2();
-    Object.defineProperty(exports, "Composer", { enumerable: true, get: function() {
+    Object.defineProperty(exports, "Composer", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return composer_js_1.Composer;
-    } });
+    }, "get") });
     var filter_js_1 = require_filter();
-    Object.defineProperty(exports, "matchFilter", { enumerable: true, get: function() {
+    Object.defineProperty(exports, "matchFilter", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return filter_js_1.matchFilter;
-    } });
+    }, "get") });
     var api_js_1 = require_api();
-    Object.defineProperty(exports, "Api", { enumerable: true, get: function() {
+    Object.defineProperty(exports, "Api", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return api_js_1.Api;
-    } });
+    }, "get") });
     var error_js_1 = require_error();
-    Object.defineProperty(exports, "GrammyError", { enumerable: true, get: function() {
+    Object.defineProperty(exports, "GrammyError", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return error_js_1.GrammyError;
-    } });
-    Object.defineProperty(exports, "HttpError", { enumerable: true, get: function() {
+    }, "get") });
+    Object.defineProperty(exports, "HttpError", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return error_js_1.HttpError;
-    } });
+    }, "get") });
   }
 });
 
@@ -22386,6 +22824,7 @@ var BOOST_THANKS_ROUTES = ["deterministic"];
 function boostRules(config, chatId) {
   return config?.groups.get(chatId) ?? config?.default;
 }
+__name(boostRules, "boostRules");
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
 var BOOST_SOURCES = ["premium", "gift_code", "giveaway"];
 
@@ -22397,6 +22836,7 @@ var DEFAULT_GUARD_MAX_PER_MINUTE = 20;
 function guardRules(config, chatId) {
   return config === void 0 ? void 0 : config.groups.get(chatId) ?? config.default;
 }
+__name(guardRules, "guardRules");
 function guardAnswerFor(rules, level, ownerInvited, viaLink) {
   const answer = rules.levels.get(level) ?? { route: "deterministic", decision: "queue" };
   if (answer.sources === void 0) {
@@ -22404,6 +22844,7 @@ function guardAnswerFor(rules, level, ownerInvited, viaLink) {
   }
   return (ownerInvited ? answer.sources.get("owner-invited") : void 0) ?? answer.sources.get(viaLink ? "link" : "direct") ?? answer;
 }
+__name(guardAnswerFor, "guardAnswerFor");
 function describeGuardRules(rules) {
   const levels = ["owner", "allowed", "stranger"];
   return levels.map((level) => {
@@ -22417,6 +22858,7 @@ function describeGuardRules(rules) {
     ).join(", ")}`;
   }).join("; ");
 }
+__name(describeGuardRules, "describeGuardRules");
 
 // src/shared/join-source.ts
 var JOIN_SOURCE_KINDS = [
@@ -22454,12 +22896,14 @@ function classifyJoin(facts, ownerId) {
   }
   return { kind: "direct", ownerInvited: false };
 }
+__name(classifyJoin, "classifyJoin");
 function person(p) {
   if (p === void 0) {
     return void 0;
   }
   return p.username !== void 0 ? `@${p.username}` : p.name ?? `user ${p.id}`;
 }
+__name(person, "person");
 function describeJoinSource(source) {
   const link = source.link;
   const linkText = link === void 0 ? "a link" : `${link.name !== void 0 ? `the link ${JSON.stringify(link.name)}` : "a link"}${link.creator !== void 0 ? ` (made by ${person(link.creator)})` : ""}`;
@@ -22477,6 +22921,7 @@ function describeJoinSource(source) {
       return "on their own (no link, nobody added them)";
   }
 }
+__name(describeJoinSource, "describeJoinSource");
 function parseJoinSource(value) {
   if (typeof value !== "object" || value === null) {
     return void 0;
@@ -22485,7 +22930,7 @@ function parseJoinSource(value) {
   if (!JOIN_SOURCE_KINDS.includes(v.kind)) {
     return void 0;
   }
-  const personOf = (p) => {
+  const personOf = /* @__PURE__ */ __name((p) => {
     if (typeof p !== "object" || p === null) {
       return void 0;
     }
@@ -22498,7 +22943,7 @@ function parseJoinSource(value) {
       ...typeof q.username === "string" && { username: q.username },
       ...typeof q.name === "string" && { name: q.name }
     };
-  };
+  }, "personOf");
   const by = personOf(v.by);
   let link;
   if (typeof v.link === "object" && v.link !== null) {
@@ -22518,6 +22963,7 @@ function parseJoinSource(value) {
     ownerInvited: v.ownerInvited === true
   };
 }
+__name(parseJoinSource, "parseJoinSource");
 
 // src/shared/reactions.ts
 var REACTION_EMOJI = [
@@ -22598,6 +23044,7 @@ var REACTION_EMOJI = [
 function isReactionEmoji(emoji) {
   return REACTION_EMOJI.includes(emoji);
 }
+__name(isReactionEmoji, "isReactionEmoji");
 function reactionText(reaction) {
   if (reaction.type === "emoji" && reaction.emoji !== void 0) {
     return reaction.emoji;
@@ -22607,11 +23054,13 @@ function reactionText(reaction) {
   }
   return reaction.type;
 }
+__name(reactionText, "reactionText");
 var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
 var CUSTOM_PREFIX = "custom:";
 function customReaction(id) {
   return `${CUSTOM_PREFIX}${id}`;
 }
+__name(customReaction, "customReaction");
 function customEmojiIdOf(text2) {
   if (!text2.startsWith(CUSTOM_PREFIX)) {
     return void 0;
@@ -22619,6 +23068,7 @@ function customEmojiIdOf(text2) {
   const id = text2.slice(CUSTOM_PREFIX.length);
   return CUSTOM_EMOJI_ID.test(id) ? id : void 0;
 }
+__name(customEmojiIdOf, "customEmojiIdOf");
 function describeReaction(text2, lookup) {
   const id = customEmojiIdOf(text2);
   const info2 = id === void 0 ? void 0 : lookup(id);
@@ -22627,6 +23077,7 @@ function describeReaction(text2, lookup) {
   }
   return `${info2.emoji ?? "?"} (custom${info2.setName !== void 0 ? `, ${info2.setName}` : ""})`;
 }
+__name(describeReaction, "describeReaction");
 
 // src/shared/routes.ts
 var ROUTES = ["agent", "delegate", "triage", "deterministic"];
@@ -22640,6 +23091,9 @@ var ROUTE_SPEC_KEYS = [
   "model"
 ];
 var RouteError = class extends Error {
+  static {
+    __name(this, "RouteError");
+  }
   name = "RouteError";
 };
 function parseRouteSpec(map, where, options) {
@@ -22684,9 +23138,11 @@ function parseRouteSpec(map, where, options) {
   }
   return spec;
 }
+__name(parseRouteSpec, "parseRouteSpec");
 function isHelperRoute(route2) {
   return route2 === "delegate" || route2 === "triage";
 }
+__name(isHelperRoute, "isHelperRoute");
 function parseDefinition(value, where, options) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new RouteError(
@@ -22708,6 +23164,7 @@ function parseDefinition(value, where, options) {
   }
   return definition;
 }
+__name(parseDefinition, "parseDefinition");
 function parseFlatDefinition(map, where, options) {
   if (map["instructions-file"] !== void 0 && map.instructions !== void 0) {
     throw new RouteError(`${where}: set instructions or instructions-file, not both`);
@@ -22740,6 +23197,7 @@ function parseFlatDefinition(map, where, options) {
   }
   return { instructions, ...model !== void 0 && { model } };
 }
+__name(parseFlatDefinition, "parseFlatDefinition");
 function parseLooseRouteSpec(map, where, options) {
   const loose = { ...options, definitionOptional: true };
   const modelOnly = map.model !== void 0 && map.instructions === void 0 && map["instructions-file"] === void 0;
@@ -22762,9 +23220,11 @@ function parseLooseRouteSpec(map, where, options) {
   spec[spec.route] = { model: model.trim() };
   return spec;
 }
+__name(parseLooseRouteSpec, "parseLooseRouteSpec");
 function looseRouteDefinition(spec) {
   return isHelperRoute(spec.route) ? spec[spec.route] : void 0;
 }
+__name(looseRouteDefinition, "looseRouteDefinition");
 
 // src/shared/tags.ts
 var TAG_ROUTES = ["agent", "delegate", "triage"];
@@ -22775,6 +23235,7 @@ function normalizeTag(value) {
   const tag = (value.startsWith("#") ? value.slice(1) : value).toLowerCase();
   return TAG.test(tag) ? tag : void 0;
 }
+__name(normalizeTag, "normalizeTag");
 function hashtagsInText(text2) {
   const tags = /* @__PURE__ */ new Set();
   for (const match of text2.matchAll(/(?:^|[^\p{L}\p{N}_&#])#([\p{L}\p{N}_]{1,64})/gu)) {
@@ -22785,12 +23246,15 @@ function hashtagsInText(text2) {
   }
   return [...tags];
 }
+__name(hashtagsInText, "hashtagsInText");
 function tagsColumn(tags) {
   return tags.length === 0 ? null : ` ${tags.join(" ")} `;
 }
+__name(tagsColumn, "tagsColumn");
 function byPriority(watches) {
   return watches.map((watch, index) => ({ watch, index })).sort((a, b) => (b.watch.priority ?? 0) - (a.watch.priority ?? 0) || a.index - b.index).map(({ watch }) => watch);
 }
+__name(byPriority, "byPriority");
 var MAX_TAG_OVERRIDES = 50;
 function applyTagOverrides(config, overrides) {
   const changes = new Map(overrides.map((override) => [override.tag, override]));
@@ -22815,6 +23279,7 @@ function applyTagOverrides(config, overrides) {
   }
   return watches;
 }
+__name(applyTagOverrides, "applyTagOverrides");
 function describeTagWatch(watch) {
   const day = 24 * 60 * 60 * 1e3;
   const parts = [
@@ -22834,6 +23299,7 @@ function describeTagWatch(watch) {
   ];
   return parts.join(", ");
 }
+__name(describeTagWatch, "describeTagWatch");
 
 // src/shared/watch.ts
 var GITHUB_EVENTS = [
@@ -22848,6 +23314,7 @@ var GITHUB_EVENTS = [
 function githubEventName(kind, action) {
   return `${kind}-${action}`;
 }
+__name(githubEventName, "githubEventName");
 var DEFAULT_WATCH_INTERVAL_MS = 5 * 60 * 1e3;
 var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
 var GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
@@ -22856,6 +23323,7 @@ var MAX_QUEUED_WATCH_EVENTS = 100;
 function githubRequestsPerHour(config) {
   return config.repos.length * (36e5 / config.intervalMs);
 }
+__name(githubRequestsPerHour, "githubRequestsPerHour");
 var WATCH_PLACEHOLDERS = [
   "icon",
   "repo",
@@ -22896,15 +23364,20 @@ function watchValues(event) {
     url: event.url
   };
 }
+__name(watchValues, "watchValues");
 function describeRepoWatch(watch, intervalMs) {
   const where = watch.chat === void 0 ? "" : ` in ${watch.chat}${watch.topic !== void 0 ? ` topic ${watch.topic}` : ""}`;
   const events = watch.events.length === GITHUB_EVENTS.length ? "all events" : watch.events.join(", ");
   return `github ${watch.repo} \u2192 ${watch.route}${where}, ${events}, every ${Math.round(intervalMs / 6e4)} min`;
 }
+__name(describeRepoWatch, "describeRepoWatch");
 
 // src/shared/format.ts
 var TEXT_FORMATS = ["plain", "markdown", "html"];
 var FormatError = class extends Error {
+  static {
+    __name(this, "FormatError");
+  }
   name = "FormatError";
 };
 function formatText(source, format) {
@@ -22917,6 +23390,7 @@ function formatText(source, format) {
       return { text: source, entities: [] };
   }
 }
+__name(formatText, "formatText");
 var SAFE_URL = /^(https?:\/\/|tg:\/\/|mailto:)[^\s]+$/i;
 var MARKERS = [
   { open: "**", type: "bold" },
@@ -22927,6 +23401,9 @@ var MARKERS = [
   { open: "_", type: "italic" }
 ];
 var Builder = class {
+  static {
+    __name(this, "Builder");
+  }
   text = "";
   entities = [];
   add(type, start, extra = {}) {
@@ -22945,17 +23422,17 @@ function parseMarkdown(source) {
   const lines = source.split("\n");
   let i = 0;
   let pending3 = [];
-  const flushText = () => {
+  const flushText = /* @__PURE__ */ __name(() => {
     if (pending3.length > 0) {
       inline(pending3.join("\n"), out);
       pending3 = [];
     }
-  };
-  const newlineBefore = () => {
+  }, "flushText");
+  const newlineBefore = /* @__PURE__ */ __name(() => {
     if (out.text !== "" || pending3.length > 0) {
       out.text += "\n";
     }
-  };
+  }, "newlineBefore");
   while (i < lines.length) {
     const line = lines[i];
     const fence = /^```([\w+#.-]*)\s*$/.exec(line);
@@ -22993,6 +23470,7 @@ function parseMarkdown(source) {
   flushText();
   return out.result();
 }
+__name(parseMarkdown, "parseMarkdown");
 function inline(source, out) {
   let i = 0;
   while (i < source.length) {
@@ -23037,6 +23515,7 @@ function inline(source, out) {
     i++;
   }
 }
+__name(inline, "inline");
 function closingMarker(source, from, marker) {
   if (marker === "_" && from >= 2 && /\w/.test(source[from - 2])) {
     return -1;
@@ -23071,6 +23550,7 @@ function closingMarker(source, from, marker) {
     at = found + 1;
   }
 }
+__name(closingMarker, "closingMarker");
 function linkAt(source, start) {
   const middle = source.indexOf("](", start + 1);
   if (middle === -1 || source.slice(start + 1, middle).includes("\n")) {
@@ -23087,6 +23567,7 @@ function linkAt(source, start) {
   }
   return { label, url, end: close + 1 };
 }
+__name(linkAt, "linkAt");
 var SIMPLE_TAGS = {
   b: "bold",
   strong: "bold",
@@ -23173,6 +23654,7 @@ function parseHtml(source) {
   const result = out.result();
   return dropped.size === 0 ? result : { ...result, dropped: [...dropped] };
 }
+__name(parseHtml, "parseHtml");
 var VOID_TAGS = /* @__PURE__ */ new Set(["hr", "img", "input", "meta", "link", "wbr"]);
 function openTag(name, attributes, start) {
   if (name === "a") {
@@ -23206,9 +23688,11 @@ function openTag(name, attributes, start) {
   }
   return { name, type, start, extra: {} };
 }
+__name(openTag, "openTag");
 function stripHtml(source) {
   return source.replace(/<br\s*\/?>/gi, "\n").replace(/<\/?[a-z][^<>]*>/gi, "").replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, ref) => decodeRef(ref) ?? whole);
 }
+__name(stripHtml, "stripHtml");
 function parseAttributes(source) {
   const attributes = {};
   const pattern = /([a-z-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/gi;
@@ -23218,6 +23702,7 @@ function parseAttributes(source) {
   }
   return attributes;
 }
+__name(parseAttributes, "parseAttributes");
 function decodeRef(ref) {
   if (ref.startsWith("#x") || ref.startsWith("#X")) {
     const code = Number.parseInt(ref.slice(2), 16);
@@ -23229,9 +23714,11 @@ function decodeRef(ref) {
   }
   return NAMED_REFS[ref];
 }
+__name(decodeRef, "decodeRef");
 function decodeAll(value) {
   return value.replace(/&([#a-zA-Z0-9]+);/g, (whole, ref) => decodeRef(ref) ?? whole);
 }
+__name(decodeAll, "decodeAll");
 function splitRanges(text2, max) {
   const ranges = [];
   let start = 0;
@@ -23259,6 +23746,7 @@ function splitRanges(text2, max) {
   }
   return ranges;
 }
+__name(splitRanges, "splitRanges");
 function splitFormatted(formatted, max) {
   return splitRanges(formatted.text, max).map(([start, end]) => ({
     text: formatted.text.slice(start, end),
@@ -23269,6 +23757,7 @@ function splitFormatted(formatted, max) {
     })
   }));
 }
+__name(splitFormatted, "splitFormatted");
 function parseLinkPreview(value) {
   if (value === void 0 || typeof value === "boolean") {
     return value;
@@ -23295,6 +23784,7 @@ function parseLinkPreview(value) {
     ...record.large === true && { large: true }
   };
 }
+__name(parseLinkPreview, "parseLinkPreview");
 function linkPreviewOptions(preview) {
   if (preview === void 0 || preview === true) {
     return void 0;
@@ -23308,9 +23798,11 @@ function linkPreviewOptions(preview) {
     ...preview.large === true && { prefer_large_media: true }
   };
 }
+__name(linkPreviewOptions, "linkPreviewOptions");
 function isEntityError(error) {
   return /can't parse entities|entit(y|ies)|ENTITY|TEXTURL/i.test(error?.message ?? "");
 }
+__name(isEntityError, "isEntityError");
 
 // src/shared/welcome.ts
 var WELCOME_LEVELS = ["owner", "allowed", "stranger"];
@@ -23325,14 +23817,17 @@ function answerForSource(answer, source) {
   }
   return chosen ?? answer;
 }
+__name(answerForSource, "answerForSource");
 var DEFAULT_WELCOME_MAX_PER_MINUTE = 5;
 var MAX_WELCOME_RETENTION_MS = 48 * 60 * 60 * 1e3;
 function welcomeRules(config, chatId) {
   return config.groups.get(chatId) ?? config.default;
 }
+__name(welcomeRules, "welcomeRules");
 function welcomesAnyone(rules) {
   return rules !== void 0 && rules.levels.size > 0;
 }
+__name(welcomesAnyone, "welcomesAnyone");
 var WELCOME_PLACEHOLDERS = [
   "name",
   "first_name",
@@ -23353,9 +23848,11 @@ function unknownPlaceholders(template, known = WELCOME_PLACEHOLDERS) {
   }
   return [...unknown];
 }
+__name(unknownPlaceholders, "unknownPlaceholders");
 function renderWelcome(template, format, values2) {
   return renderTemplate(template, format, values2);
 }
+__name(renderWelcome, "renderWelcome");
 function renderTemplate(template, format, values2) {
   const order = [];
   const marked = template.replace(PLACEHOLDER, (whole, name) => {
@@ -23388,6 +23885,7 @@ function renderTemplate(template, format, values2) {
   }
   return { text: text2, entities: entities.filter((entity) => entity.length > 0) };
 }
+__name(renderTemplate, "renderTemplate");
 
 // src/shared/widgets.ts
 import { deflateSync } from "node:zlib";
@@ -23418,19 +23916,25 @@ var WIDGET_TYPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 function isWidgetRoute(value) {
   return typeof value === "string" && WIDGET_ROUTES.includes(value);
 }
+__name(isWidgetRoute, "isWidgetRoute");
 function isWidgetType(value) {
   return typeof value === "string" && WIDGET_TYPE.test(value);
 }
+__name(isWidgetType, "isWidgetType");
 function widgetTypeOf(layoutPath) {
   const base = layoutPath.split("/").pop() ?? "";
   const stem = base.includes(".") ? base.slice(0, base.lastIndexOf(".")) : base;
   const cleaned = stem.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64);
   return cleaned === "" ? "widget" : cleaned;
 }
+__name(widgetTypeOf, "widgetTypeOf");
 var WidgetError = class extends Error {
+  static {
+    __name(this, "WidgetError");
+  }
   name = "WidgetError";
 };
-var bytes = (text2) => Buffer.byteLength(text2, "utf8");
+var bytes = /* @__PURE__ */ __name((text2) => Buffer.byteLength(text2, "utf8"), "bytes");
 function checkLayout(html) {
   if (html.includes("\uFFFD")) {
     throw new WidgetError("the layout is not valid UTF-8");
@@ -23452,6 +23956,7 @@ function checkLayout(html) {
   }
   return { bytes: size, compressed };
 }
+__name(checkLayout, "checkLayout");
 function checkData(name, value, limit = WIDGET_LIMITS.data) {
   if (typeof value !== "string") {
     throw new WidgetError(`${name} must be a string (often JSON)`);
@@ -23462,6 +23967,7 @@ function checkData(name, value, limit = WIDGET_LIMITS.data) {
   }
   return value;
 }
+__name(checkData, "checkData");
 function positiveInt(record, name) {
   const value = record[name];
   if (value === void 0) {
@@ -23472,6 +23978,7 @@ function positiveInt(record, name) {
   }
   return value;
 }
+__name(positiveInt, "positiveInt");
 function widgetId(record) {
   const id = positiveInt(record, "widgetId");
   if (id === void 0) {
@@ -23479,6 +23986,7 @@ function widgetId(record) {
   }
   return id;
 }
+__name(widgetId, "widgetId");
 function parseWidgetAction(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new WidgetError("the widget action must be an object with a kind");
@@ -23599,6 +24107,7 @@ function parseWidgetAction(value) {
       );
   }
 }
+__name(parseWidgetAction, "parseWidgetAction");
 var HANDLER_KEYS = ROUTE_SPEC_KEYS;
 var OLD_HANDLERS = {
   session: "agent",
@@ -23637,12 +24146,14 @@ function parseHandlerConfig(record, where, fallback, readInstructions) {
     ...spec.delegate !== void 0 && { delegate: spec.delegate }
   };
 }
+__name(parseHandlerConfig, "parseHandlerConfig");
 function isMap(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-var noInstructionFiles = (_value, where) => {
+__name(isMap, "isMap");
+var noInstructionFiles = /* @__PURE__ */ __name((_value, where) => {
   throw new WidgetError(`${where}: instruction files need a config file to resolve them against`);
-};
+}, "noInstructionFiles");
 function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles) {
   if (!isMap(value)) {
     throw new WidgetError(`${where} must be a map (default, types)`);
@@ -23684,6 +24195,7 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
   }
   return { default: base, types };
 }
+__name(parseWidgetsConfig, "parseWidgetsConfig");
 
 // src/shared/config.ts
 var BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
@@ -23694,9 +24206,11 @@ var ENVIRONMENT_SECTIONS = [
 function canonicalBotName(environment, name) {
   return environment === "test" ? `test:${name}` : name;
 }
+__name(canonicalBotName, "canonicalBotName");
 function botFileKey(environment, name) {
   return environment === "test" ? `test.${name}` : name;
 }
+__name(botFileKey, "botFileKey");
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
 var DAY_MS = 24 * 60 * 60 * 1e3;
 var DEFAULT_STALE_AFTER_MS = 10 * 60 * 1e3;
@@ -23718,6 +24232,7 @@ function parseDuration(value, where = "duration") {
   }
   return amount * unit;
 }
+__name(parseDuration, "parseDuration");
 function formatDuration(ms) {
   for (const unit of ["y", "m", "w", "d", "h"]) {
     const size = DURATION_UNITS[unit];
@@ -23727,10 +24242,17 @@ function formatDuration(ms) {
   }
   return `${Math.round(ms / 1e3)}s`;
 }
+__name(formatDuration, "formatDuration");
 var ConfigError = class extends Error {
+  static {
+    __name(this, "ConfigError");
+  }
   name = "ConfigError";
 };
 var Secret = class {
+  static {
+    __name(this, "Secret");
+  }
   #value;
   constructor(value) {
     this.#value = value;
@@ -23759,6 +24281,7 @@ var DEFAULT_STRANGERS = {
 function strangerRules(config, chatId) {
   return config.groups.get(chatId) ?? config;
 }
+__name(strangerRules, "strangerRules");
 var DEFAULT_STATUS_MESSAGE = {
   enabled: true,
   pin: true,
@@ -23784,6 +24307,7 @@ function parsePinnedRetention(value, where) {
   }
   return parseDuration(value, where);
 }
+__name(parsePinnedRetention, "parsePinnedRetention");
 function parsePinsFrom(value, where) {
   if (value === void 0) {
     return "allowed";
@@ -23793,6 +24317,7 @@ function parsePinsFrom(value, where) {
   }
   return value;
 }
+__name(parsePinsFrom, "parsePinsFrom");
 var DEFAULT_KEEP_REACTION = "\u270D";
 function parseKeepReaction(value, where) {
   if (value === void 0 || value === false || value === "off") {
@@ -23809,6 +24334,7 @@ function parseKeepReaction(value, where) {
   }
   return emoji;
 }
+__name(parseKeepReaction, "parseKeepReaction");
 function parseWidgets(value, where, baseDir) {
   try {
     return parseWidgetsConfig(value, where, (file, at) => readInstructionsFile(file, at, baseDir));
@@ -23819,6 +24345,7 @@ function parseWidgets(value, where, baseDir) {
     throw error;
   }
 }
+__name(parseWidgets, "parseWidgets");
 var CONFIRM_POLICIES = ["destructive", "always", "never"];
 var DEFAULT_TELEMETRY = {
   logLevel: "info",
@@ -23844,6 +24371,7 @@ function parseInterval(value, where) {
   }
   return Math.round(seconds * 1e3);
 }
+__name(parseInterval, "parseInterval");
 var LOG_LEVELS = ["debug", "info", "warn", "error"];
 function parseSize(value, where) {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 64 * 1024) {
@@ -23860,6 +24388,7 @@ function parseSize(value, where) {
   }
   throw new ConfigError(`${where} must be a size of at least 64KiB, such as 5MiB`);
 }
+__name(parseSize, "parseSize");
 function parseTelemetry(value, base, where) {
   const map = expectMap(value, where);
   rejectUnknownKeys(
@@ -23922,12 +24451,14 @@ function parseTelemetry(value, base, where) {
   }
   return out;
 }
+__name(parseTelemetry, "parseTelemetry");
 function parseConfirm(value, where) {
   if (typeof value !== "string" || !CONFIRM_POLICIES.includes(value)) {
     throw new ConfigError(`${where} must be one of ${CONFIRM_POLICIES.join(", ")}`);
   }
   return value;
 }
+__name(parseConfirm, "parseConfirm");
 var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
@@ -23959,9 +24490,11 @@ function defaultConfigPath(env = process.env) {
   const base = env.XDG_CONFIG_HOME || path.join(homedir(), ".config");
   return path.join(base, "teleclaude", "config.yaml");
 }
+__name(defaultConfigPath, "defaultConfigPath");
 function managedBotsPath(configFile = defaultConfigPath()) {
   return path.join(path.dirname(configFile), "managed-bots.yaml");
 }
+__name(managedBotsPath, "managedBotsPath");
 async function readPrivate(file, optional) {
   try {
     const info2 = await stat(file);
@@ -23981,6 +24514,7 @@ async function readPrivate(file, optional) {
     throw new ConfigError(`cannot read ${file}: ${error.message}`);
   }
 }
+__name(readPrivate, "readPrivate");
 async function loadConfig(file = defaultConfigPath()) {
   const text2 = await readPrivate(file, false);
   const managedFile = managedBotsPath(file);
@@ -23991,6 +24525,7 @@ async function loadConfig(file = defaultConfigPath()) {
     managed === void 0 ? void 0 : { text: managed, source: managedFile }
   );
 }
+__name(loadConfig, "loadConfig");
 function mergeManaged(root, managed, managedBy) {
   let raw;
   try {
@@ -24032,6 +24567,7 @@ function mergeManaged(root, managed, managedBy) {
     root[section] = own;
   }
 }
+__name(mergeManaged, "mergeManaged");
 function parseConfig(text2, source = "config", managed, options = {}) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
@@ -24083,7 +24619,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
       }
       const settings = withSettings(expectMap(value, where), where, source, readSettings);
       const bot = settings.bot;
-      const baseOf = (key) => settings.keys.has(key) ? settings.dir : void 0;
+      const baseOf = /* @__PURE__ */ __name((key) => settings.keys.has(key) ? settings.dir : void 0, "baseOf");
       if (bot.delegate !== void 0) {
         throw new ConfigError(
           `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`
@@ -24234,6 +24770,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
     projects
   };
 }
+__name(parseConfig, "parseConfig");
 function parseCommands(value, where, baseDir) {
   const commands = parseCommandEntries(value, where, { baseDir });
   if (!commands.has("start")) {
@@ -24241,6 +24778,7 @@ function parseCommands(value, where, baseDir) {
   }
   return commands;
 }
+__name(parseCommands, "parseCommands");
 function parseCommandEntries(value, where, options = {}) {
   const commands = /* @__PURE__ */ new Map();
   const entries = value === void 0 ? {} : expectMap(value, where);
@@ -24276,6 +24814,7 @@ function parseCommandEntries(value, where, options = {}) {
   }
   return commands;
 }
+__name(parseCommandEntries, "parseCommandEntries");
 var PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
 var MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 function checkPhoto(value, where, baseDir) {
@@ -24308,6 +24847,7 @@ function checkPhoto(value, where, baseDir) {
   }
   return file;
 }
+__name(checkPhoto, "checkPhoto");
 function parseDelegate(value, where, baseDir) {
   const map = expectMap(value, where);
   if (map.model !== void 0) {
@@ -24340,7 +24880,7 @@ function parseDelegate(value, where, baseDir) {
     const spec = looseRouteSpecOf({ ...definition, route: helper }, at, {
       allowed: [helper],
       default: helper,
-      readInstructions: (file, fileAt) => readInstructionsFile(file, fileAt, baseDir)
+      readInstructions: /* @__PURE__ */ __name((file, fileAt) => readInstructionsFile(file, fileAt, baseDir), "readInstructions")
     });
     const parsed = spec[helper];
     if (parsed !== void 0) {
@@ -24349,12 +24889,14 @@ function parseDelegate(value, where, baseDir) {
   }
   return { mode, ...definitions };
 }
+__name(parseDelegate, "parseDelegate");
 function expectMap(value, where) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be a mapping`);
   }
   return value;
 }
+__name(expectMap, "expectMap");
 function parseSidecar(value, base, where) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, ["scope"], where);
@@ -24366,6 +24908,7 @@ function parseSidecar(value, base, where) {
   }
   return map.scope;
 }
+__name(parseSidecar, "parseSidecar");
 function rejectUnknownKeys(map, known, where) {
   for (const key of Object.keys(map)) {
     if (!known.includes(key)) {
@@ -24373,6 +24916,7 @@ function rejectUnknownKeys(map, known, where) {
     }
   }
 }
+__name(rejectUnknownKeys, "rejectUnknownKeys");
 var SHORT_UNITS = { s: 1e3, m: 60 * 1e3, h: 60 * 60 * 1e3 };
 function parseShortDuration(value, where) {
   const match = typeof value === "string" ? /^\s*(\d+)\s*([smh])\s*$/i.exec(value) : null;
@@ -24383,6 +24927,7 @@ function parseShortDuration(value, where) {
   }
   return amount * unit;
 }
+__name(parseShortDuration, "parseShortDuration");
 var TAG_KEYS = ["route", "instructions", "model", "from", "chats", "retention", "priority"];
 var TAG_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger", "actions"];
 var OLD_TAG_TARGETS = {
@@ -24411,6 +24956,7 @@ function parseTags(value, where, options = {}) {
   }
   return watches;
 }
+__name(parseTags, "parseTags");
 function parseTagWatch(tag, value, where, options = {}) {
   const map = expectMap(value, where);
   if (map.to !== void 0) {
@@ -24424,14 +24970,14 @@ function parseTagWatch(tag, value, where, options = {}) {
     options.files === true ? [...TAG_KEYS, ...TAG_FILE_KEYS] : TAG_KEYS,
     where
   );
-  const readInstructions = (file, at) => {
+  const readInstructions = /* @__PURE__ */ __name((file, at) => {
     const resolved = resolvePath(file, at, options.baseDir);
     try {
       return readFileSync(resolved, "utf8");
     } catch (error) {
       throw new ConfigError(`${at}: cannot read ${resolved}: ${error.message}`);
     }
-  };
+  }, "readInstructions");
   const watch = { tag, from: "all" };
   if (map.route !== void 0) {
     const spec = looseRouteSpecOf(map, where, {
@@ -24492,6 +25038,7 @@ function parseTagWatch(tag, value, where, options = {}) {
   }
   return watch;
 }
+__name(parseTagWatch, "parseTagWatch");
 function routeKeysOf(map) {
   const spec = {};
   for (const key of ROUTE_SPEC_KEYS) {
@@ -24501,6 +25048,7 @@ function routeKeysOf(map) {
   }
   return spec;
 }
+__name(routeKeysOf, "routeKeysOf");
 function asConfigError(parse3) {
   try {
     return parse3();
@@ -24511,9 +25059,11 @@ function asConfigError(parse3) {
     throw error;
   }
 }
+__name(asConfigError, "asConfigError");
 function looseRouteSpecOf(map, where, options) {
   return asConfigError(() => parseLooseRouteSpec(routeKeysOf(map), where, options));
 }
+__name(looseRouteSpecOf, "looseRouteSpecOf");
 function parseTagStranger(value, where, readInstructions) {
   if (value === "off") {
     return {};
@@ -24540,6 +25090,7 @@ function parseTagStranger(value, where, readInstructions) {
     ...definition?.model !== void 0 && { model: definition.model }
   };
 }
+__name(parseTagStranger, "parseTagStranger");
 function parseTagActions(value, where) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, ["move-to-topic", "moved-note"], where);
@@ -24553,6 +25104,7 @@ function parseTagActions(value, where) {
   }
   return { moveToTopic: topic, movedNote: note };
 }
+__name(parseTagActions, "parseTagActions");
 function parseAlerts(value, where) {
   if (value === void 0 || value === true) {
     return DEFAULT_ALERTS;
@@ -24581,13 +25133,14 @@ function parseAlerts(value, where) {
     cooldownMs: map.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map.cooldown, `${where}.cooldown`)
   };
 }
+__name(parseAlerts, "parseAlerts");
 function parsePeerLimits(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_PEER_LIMITS;
   }
   const map = expectMap(value, where);
   rejectUnknownKeys(map, ["rate-per-minute", "max-chain"], where);
-  const count = (key, fallback) => {
+  const count = /* @__PURE__ */ __name((key, fallback) => {
     const n = map[key];
     if (n === void 0) {
       return fallback;
@@ -24596,12 +25149,13 @@ function parsePeerLimits(value, where) {
       throw new ConfigError(`${where}.${key} must be a positive whole number`);
     }
     return n;
-  };
+  }, "count");
   return {
     ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
     maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain)
   };
 }
+__name(parsePeerLimits, "parsePeerLimits");
 function parseStrangers(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_STRANGERS;
@@ -24628,6 +25182,7 @@ function parseStrangers(value, where) {
     groups
   };
 }
+__name(parseStrangers, "parseStrangers");
 function parseStrangerRules(map, fallback, where) {
   const route2 = map.route ?? fallback.route;
   if (route2 === "agent") {
@@ -24657,6 +25212,7 @@ function parseStrangerRules(map, fallback, where) {
     ratePerHour: rate
   };
 }
+__name(parseStrangerRules, "parseStrangerRules");
 var BOOST_RULE_KEYS = ["thanks", "notify-owner"];
 var BOOST_THANKS_KEYS = ["text", "format", "visibility", "topic", ...ROUTE_SPEC_KEYS];
 function parseBoosts(value, where) {
@@ -24679,6 +25235,7 @@ function parseBoosts(value, where) {
   }
   return { ...hasDefault && { default: base }, groups };
 }
+__name(parseBoosts, "parseBoosts");
 function parseBoostRules(map, fallback, where) {
   let thanks = fallback?.thanks;
   if ("thanks" in map) {
@@ -24694,6 +25251,7 @@ function parseBoostRules(map, fallback, where) {
   }
   return { ...thanks !== void 0 && { thanks }, notifyOwner };
 }
+__name(parseBoostRules, "parseBoostRules");
 function parseBoostThanks(value, where) {
   const map = typeof value === "string" ? { text: value } : expectMap(value, where);
   rejectUnknownKeys(map, BOOST_THANKS_KEYS, where);
@@ -24706,9 +25264,9 @@ function parseBoostThanks(value, where) {
         triage: "helper-written thanks are not supported yet",
         delegate: "helper-written thanks are not supported yet"
       },
-      readInstructions: () => {
+      readInstructions: /* @__PURE__ */ __name(() => {
         throw new ConfigError(`${where}: thanks take no instructions`);
-      }
+      }, "readInstructions")
     })
   );
   if (typeof map.text !== "string" || map.text.trim() === "") {
@@ -24738,6 +25296,7 @@ function parseBoostThanks(value, where) {
     ...typeof map.topic === "number" && { topic: map.topic }
   };
 }
+__name(parseBoostThanks, "parseBoostThanks");
 var WELCOME_RULE_KEYS = ["topic", "visibility", "retention", "max-per-minute"];
 var WELCOME_ANSWER_KEYS = [
   "route",
@@ -24770,6 +25329,7 @@ function parseWelcome(value, where, baseDir) {
   }
   return { ...hasDefault && { default: base }, groups };
 }
+__name(parseWelcome, "parseWelcome");
 function parseWelcomeRules(map, fallback, where, baseDir) {
   const levels = new Map(fallback?.levels ?? []);
   for (const level of WELCOME_LEVELS) {
@@ -24811,6 +25371,7 @@ function parseWelcomeRules(map, fallback, where, baseDir) {
     maxPerMinute
   };
 }
+__name(parseWelcomeRules, "parseWelcomeRules");
 function parseWelcomeVisibility(value, where) {
   if (value === void 0) {
     return void 0;
@@ -24820,6 +25381,7 @@ function parseWelcomeVisibility(value, where) {
   }
   return value;
 }
+__name(parseWelcomeVisibility, "parseWelcomeVisibility");
 function parseWelcomeRetention(value, where) {
   if (value === "forever") {
     return void 0;
@@ -24841,6 +25403,7 @@ function parseWelcomeRetention(value, where) {
   }
   return ms;
 }
+__name(parseWelcomeRetention, "parseWelcomeRetention");
 function parseWelcomePhotos(map, where, baseDir) {
   if (map.photo !== void 0 && map.photos !== void 0) {
     throw new ConfigError(`${where}: set photo or photos, not both`);
@@ -24869,13 +25432,14 @@ function parseWelcomePhotos(map, where, baseDir) {
     return file;
   });
 }
+__name(parseWelcomePhotos, "parseWelcomePhotos");
 function parseWelcomeRoute(map, where, baseDir) {
   try {
     return parseRouteSpec(map, where, {
       allowed: WELCOME_ROUTES,
       default: "deterministic",
       refused: { agent: "welcomes never reach the main session; use delegate for a helper agent" },
-      readInstructions: (value, at) => readInstructionsFile(value, at, baseDir)
+      readInstructions: /* @__PURE__ */ __name((value, at) => readInstructionsFile(value, at, baseDir), "readInstructions")
     });
   } catch (error) {
     if (error instanceof RouteError) {
@@ -24884,6 +25448,7 @@ function parseWelcomeRoute(map, where, baseDir) {
     throw error;
   }
 }
+__name(parseWelcomeRoute, "parseWelcomeRoute");
 function readInstructionsFile(value, where, baseDir) {
   const file = resolvePath(value, where, baseDir);
   try {
@@ -24892,6 +25457,7 @@ function readInstructionsFile(value, where, baseDir) {
     throw new ConfigError(`${where}: cannot read ${file}: ${error.message}`);
   }
 }
+__name(readInstructionsFile, "readInstructionsFile");
 function parseWelcomeSources(value, level, where, baseDir) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, [...WELCOME_SOURCE_KEYS], where);
@@ -24920,6 +25486,7 @@ function parseWelcomeSources(value, level, where, baseDir) {
   }
   return sources;
 }
+__name(parseWelcomeSources, "parseWelcomeSources");
 function parseWelcomeAnswer(value, where, baseDir) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
@@ -24963,6 +25530,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
     ...sources !== void 0 && sources.size > 0 && { sources }
   };
 }
+__name(parseWelcomeAnswer, "parseWelcomeAnswer");
 var GUARD_RULE_KEYS = ["notify-owner", "notify-sound", "max-per-minute"];
 var GUARD_ANSWER_KEYS = ["decision", "sources", ...ROUTE_SPEC_KEYS];
 function parseGuard(value, where, baseDir) {
@@ -24985,6 +25553,7 @@ function parseGuard(value, where, baseDir) {
   }
   return { ...hasDefault && { default: base }, groups };
 }
+__name(parseGuard, "parseGuard");
 function parseGuardRules(map, fallback, where, baseDir) {
   const levels = new Map(fallback?.levels ?? []);
   for (const level of WELCOME_LEVELS) {
@@ -25020,12 +25589,14 @@ function parseGuardRules(map, fallback, where, baseDir) {
   }
   return { levels, notifyOwner, notifySound, maxPerMinute };
 }
+__name(parseGuardRules, "parseGuardRules");
 function parseGuardDecision(value, where) {
   if (typeof value !== "string" || !GUARD_DECISIONS.includes(value)) {
     throw new ConfigError(`${where} must be one of ${GUARD_DECISIONS.join(", ")}`);
   }
   return value;
 }
+__name(parseGuardDecision, "parseGuardDecision");
 function parseGuardAnswer(value, where, baseDir, nested = false) {
   if (typeof value === "string") {
     return { route: "deterministic", decision: parseGuardDecision(value, where) };
@@ -25041,7 +25612,7 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
         agent: "join requests are answered within seconds and never reach the main session; use triage",
         delegate: "a helper agent is too slow for Telegram's 10-second answer; use triage"
       },
-      readInstructions: (v, at) => readInstructionsFile(v, at, baseDir)
+      readInstructions: /* @__PURE__ */ __name((v, at) => readInstructionsFile(v, at, baseDir), "readInstructions")
     });
   } catch (error) {
     if (error instanceof RouteError) {
@@ -25075,6 +25646,7 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
     ...sources !== void 0 && sources.size > 0 && { sources }
   };
 }
+__name(parseGuardAnswer, "parseGuardAnswer");
 var WATCH_KEYS = ["github"];
 var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 var REPO_WATCH_KEYS = ["events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
@@ -25087,6 +25659,7 @@ function parseWatch(value, where, baseDir) {
   }
   return { github: parseGithubWatch(map.github, `${where}.github`, baseDir) };
 }
+__name(parseWatch, "parseWatch");
 function parseGithubWatch(value, where, baseDir) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, GITHUB_WATCH_KEYS, where);
@@ -25118,13 +25691,14 @@ function parseGithubWatch(value, where, baseDir) {
   }
   return { intervalMs, budgetPerHour: budget, repos };
 }
+__name(parseGithubWatch, "parseGithubWatch");
 function parseRepoWatch(repo, map, where, baseDir) {
   rejectUnknownKeys(map, REPO_WATCH_KEYS, where);
   const spec = asConfigError(
     () => parseRouteSpec(map, where, {
       allowed: ["agent", "delegate", "triage", "deterministic"],
       default: "agent",
-      readInstructions: (v, at) => readInstructionsFile(v, at, baseDir)
+      readInstructions: /* @__PURE__ */ __name((v, at) => readInstructionsFile(v, at, baseDir), "readInstructions")
     })
   );
   let events = [...GITHUB_EVENTS];
@@ -25184,6 +25758,7 @@ function parseRepoWatch(repo, map, where, baseDir) {
     ...format !== void 0 && { format }
   };
 }
+__name(parseRepoWatch, "parseRepoWatch");
 function checkGithubBudget(bots, source) {
   let total = 0;
   let budget = GITHUB_ANONYMOUS_LIMIT_PER_HOUR;
@@ -25205,6 +25780,7 @@ function checkGithubBudget(bots, source) {
     );
   }
 }
+__name(checkGithubBudget, "checkGithubBudget");
 function parseStatusMessage(value, where) {
   if (value === void 0 || value === null || value === true) {
     return DEFAULT_STATUS_MESSAGE;
@@ -25224,12 +25800,14 @@ function parseStatusMessage(value, where) {
     disconnectedAfterMs: after === void 0 ? DEFAULT_STATUS_MESSAGE.disconnectedAfterMs : after === 0 || after === "0" || after === false || after === "off" ? 0 : parseShortDuration(after, `${where}.disconnected-after`)
   };
 }
+__name(parseStatusMessage, "parseStatusMessage");
 function parseStaleAfter(value, where) {
   if (value === 0 || value === "0" || value === false || value === "off") {
     return 0;
   }
   return parseShortDuration(value, where);
 }
+__name(parseStaleAfter, "parseStaleAfter");
 var MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
 var BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];
 function parseTranscribe(value, where, baseDir) {
@@ -25288,20 +25866,24 @@ function parseTranscribe(value, where, baseDir) {
     ...behaviour
   };
 }
+__name(parseTranscribe, "parseTranscribe");
 function optionalBoolean(value, where) {
   if (value !== void 0 && typeof value !== "boolean") {
     throw new ConfigError(`${where} must be true or false`);
   }
   return value;
 }
+__name(optionalBoolean, "optionalBoolean");
 function expandHome(file) {
   return file === "~" || file.startsWith("~/") ? path.join(homedir(), file.slice(1)) : file;
 }
+__name(expandHome, "expandHome");
 function expectBot(value, bots, where) {
   if (typeof value !== "string" || !bots.has(value)) {
     throw new ConfigError(`${where} must name a bot configured under telegram`);
   }
 }
+__name(expectBot, "expectBot");
 function resolvePath(value, where, baseDir) {
   if (typeof value !== "string" || value.trim() === "") {
     throw new ConfigError(`${where} must be a path`);
@@ -25315,10 +25897,12 @@ function resolvePath(value, where, baseDir) {
   }
   return path.resolve(baseDir, expanded);
 }
+__name(resolvePath, "resolvePath");
 var SECRET_BOT_KEYS = ["api-key"];
 function readSettingsFile(file) {
   return readFileSync(file, "utf8");
 }
+__name(readSettingsFile, "readSettingsFile");
 function withSettings(entry, where, source, read) {
   const { settings, ...own } = entry;
   if (settings === void 0) {
@@ -25366,6 +25950,7 @@ function withSettings(entry, where, source, read) {
     dir: path.dirname(file)
   };
 }
+__name(withSettings, "withSettings");
 function normaliseDir(dir, where) {
   const expanded = dir === "~" || dir.startsWith("~/") ? path.join(homedir(), dir.slice(1)) : dir;
   if (!path.isAbsolute(expanded)) {
@@ -25373,6 +25958,7 @@ function normaliseDir(dir, where) {
   }
   return path.resolve(expanded);
 }
+__name(normaliseDir, "normaliseDir");
 
 // src/shared/detach.ts
 import { spawn } from "node:child_process";
@@ -25389,6 +25975,7 @@ function detachFromParent() {
   child.unref();
   process.exit(0);
 }
+__name(detachFromParent, "detachFromParent");
 
 // src/shared/paths.ts
 import { createHash } from "node:crypto";
@@ -25403,6 +25990,7 @@ function runtimeDir(env = process.env) {
   const uid = process.getuid?.() ?? "user";
   return path2.join(tmpdir(), `teleclaude-${uid}`);
 }
+__name(runtimeDir, "runtimeDir");
 function botPaths(bot, dir = runtimeDir()) {
   let socket = path2.join(dir, `${bot}.sock`);
   if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
@@ -25415,6 +26003,7 @@ function botPaths(bot, dir = runtimeDir()) {
     log: path2.join(dir, `${bot}.log`)
   };
 }
+__name(botPaths, "botPaths");
 async function ensureRuntimeDir(dir = runtimeDir()) {
   await mkdir(dir, { recursive: true, mode: 448 });
   const info2 = await lstat(dir);
@@ -25430,6 +26019,7 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
   }
   return dir;
 }
+__name(ensureRuntimeDir, "ensureRuntimeDir");
 
 // src/shared/scope.ts
 var SCOPE_PREFIX = "teleclaude-sidecar-";
@@ -25442,6 +26032,7 @@ function ownScope(cgroup) {
   }
   return void 0;
 }
+__name(ownScope, "ownScope");
 
 // src/shared/telemetry/files.ts
 import {
@@ -25474,9 +26065,11 @@ function anyValue(value) {
   }
   return { stringValue: "" };
 }
+__name(anyValue, "anyValue");
 function keyValues(attributes) {
   return Object.entries(attributes).filter((entry) => entry[1] !== void 0).map(([key, value]) => ({ key, value: anyValue(value) }));
 }
+__name(keyValues, "keyValues");
 function encodeLogLine(record, resource, scope) {
   const nanos3 = `${BigInt(Math.round(record.time)) * 1000000n}`;
   return JSON.stringify({
@@ -25506,6 +26099,7 @@ function encodeLogLine(record, resource, scope) {
     ]
   });
 }
+__name(encodeLogLine, "encodeLogLine");
 function plainValue(value) {
   const v = value ?? {};
   if (typeof v.stringValue === "string") {
@@ -25526,6 +26120,7 @@ function plainValue(value) {
   }
   return null;
 }
+__name(plainValue, "plainValue");
 var BY_SEVERITY = new Map(
   Object.entries(SEVERITY).map(([level, n]) => [n, level])
 );
@@ -25553,6 +26148,7 @@ function decodeLogLine(line) {
     attributes
   };
 }
+__name(decodeLogLine, "decodeLogLine");
 
 // src/shared/telemetry/files.ts
 function defaultTelemetryDir(env = process.env, platform = process.platform, home = homedir2()) {
@@ -25562,15 +26158,19 @@ function defaultTelemetryDir(env = process.env, platform = process.platform, hom
   const base = env.XDG_STATE_HOME || path3.join(home, ".local", "state");
   return path3.join(base, "teleclaude", "otel");
 }
+__name(defaultTelemetryDir, "defaultTelemetryDir");
 function logFilePath(dir, bot) {
   return path3.join(dir, `${bot}.logs.jsonl`);
 }
+__name(logFilePath, "logFilePath");
 function metricsFilePath(dir, bot) {
   return path3.join(dir, `${bot}.metrics.jsonl`);
 }
+__name(metricsFilePath, "metricsFilePath");
 function tracesFilePath(dir, bot) {
   return path3.join(dir, `${bot}.traces.jsonl`);
 }
+__name(tracesFilePath, "tracesFilePath");
 function ensurePrivateDir(dir) {
   mkdirSync(dir, { recursive: true, mode: 448 });
   const info2 = lstatSync(dir);
@@ -25581,7 +26181,11 @@ function ensurePrivateDir(dir) {
     chmodSync(dir, 448);
   }
 }
+__name(ensurePrivateDir, "ensurePrivateDir");
 var RotatingFile = class {
+  static {
+    __name(this, "RotatingFile");
+  }
   #options;
   #size;
   constructor(options) {
@@ -25625,6 +26229,7 @@ var RotatingFile = class {
 function otlpFileSink(file, resource, scope) {
   return (record) => file.append(encodeLogLine(record, resource, scope));
 }
+__name(otlpFileSink, "otlpFileSink");
 function logFiles(file, keep) {
   const files = [];
   for (let i = keep; i >= 1; i--) {
@@ -25633,6 +26238,7 @@ function logFiles(file, keep) {
   files.push(file);
   return files;
 }
+__name(logFiles, "logFiles");
 function resourceAttributes(base, env = process.env) {
   const extra = {};
   for (const pair of (env.OTEL_RESOURCE_ATTRIBUTES ?? "").split(",")) {
@@ -25657,11 +26263,15 @@ function resourceAttributes(base, env = process.env) {
     ...service !== void 0 && service !== "" && { "service.name": service }
   };
 }
+__name(resourceAttributes, "resourceAttributes");
 
 // src/shared/telemetry/logger.ts
 var TOKEN_PATTERN = /\b\d{6,}:[A-Za-z0-9_-]{30,}\b/g;
 var BOT_URL_PATTERN = /\/bot[^/\s"']+/g;
 var Logger = class _Logger {
+  static {
+    __name(this, "Logger");
+  }
   #options;
   #component;
   #base;
@@ -25700,9 +26310,9 @@ var Logger = class _Logger {
    * The old free-text logging, for call sites not yet moved to events: an
    * info record with the line as its body (still redacted).
    */
-  line = (text2) => {
+  line = /* @__PURE__ */ __name((text2) => {
     this.#emit("info", void 0, text2, {});
-  };
+  }, "line");
   #emit(level, event, body, attributes) {
     if (!this.enabled(level)) {
       return;
@@ -25767,9 +26377,11 @@ function textSink(write, prefix2, minimum = "warn") {
     );
   };
 }
+__name(textSink, "textSink");
 function parseLevel(value) {
   return value !== void 0 && LEVELS.includes(value) ? value : void 0;
 }
+__name(parseLevel, "parseLevel");
 
 // src/shared/telemetry/traces.ts
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -25789,6 +26401,9 @@ var NOOP = {
   }
 };
 var Tracer = class {
+  static {
+    __name(this, "Tracer");
+  }
   #options;
   #current = new AsyncLocalStorage();
   constructor(options) {
@@ -25854,6 +26469,9 @@ var RecordingSpan = class {
   traceId;
   parentSpanId;
   options;
+  static {
+    __name(this, "RecordingSpan");
+  }
   recording = true;
   spanId = randomBytes(8).toString("hex");
   #attributes;
@@ -25900,6 +26518,7 @@ var RecordingSpan = class {
 function nanos(ms) {
   return `${BigInt(Math.round(ms)) * 1000000n}`;
 }
+__name(nanos, "nanos");
 function encodeSpanLine(span, resource, scope) {
   return JSON.stringify({
     resourceSpans: [
@@ -25931,6 +26550,7 @@ function encodeSpanLine(span, resource, scope) {
     ]
   });
 }
+__name(encodeSpanLine, "encodeSpanLine");
 
 // src/sidecar/app.ts
 import { stat as stat9 } from "node:fs/promises";
@@ -26031,6 +26651,7 @@ function needsConfirmation(action, policy) {
   }
   return policy === "always" || spec.destructive === true;
 }
+__name(needsConfirmation, "needsConfirmation");
 function apiCall(action, chatId) {
   const chat = { chat_id: chatId };
   switch (action.kind) {
@@ -26194,6 +26815,7 @@ function apiCall(action, chatId) {
       return void 0;
   }
 }
+__name(apiCall, "apiCall");
 function describeAction(action, chat) {
   const user = "userId" in action ? ` user ${action.userId}` : "";
   switch (action.kind) {
@@ -26262,12 +26884,17 @@ function describeAction(action, chat) {
       return `${action.kind.replaceAll("-", " ")}${user} in ${chat}`;
   }
 }
+__name(describeAction, "describeAction");
 function describeRights(rights) {
   const on = Object.entries(rights).filter(([, value]) => value).map(([key]) => key.replace(/^can_/, "").replaceAll("_", " "));
   const off = Object.entries(rights).filter(([, value]) => !value).map(([key]) => key.replace(/^can_/, "").replaceAll("_", " "));
   return [on.length > 0 && `allow ${on.join(", ")}`, off.length > 0 && `deny ${off.join(", ")}`].filter(Boolean).join("; ");
 }
+__name(describeRights, "describeRights");
 var AdminActionError = class extends Error {
+  static {
+    __name(this, "AdminActionError");
+  }
   name = "AdminActionError";
 };
 function parseAdminAction(value) {
@@ -26279,30 +26906,30 @@ function parseAdminAction(value) {
   if (typeof kind !== "string" || !Object.hasOwn(ACTIONS, kind)) {
     throw new AdminActionError(`unknown action kind ${JSON.stringify(kind)}`);
   }
-  const int = (name, min = 1) => {
+  const int = /* @__PURE__ */ __name((name, min = 1) => {
     const v = r[name];
     if (typeof v !== "number" || !Number.isSafeInteger(v) || v < min) {
       throw new AdminActionError(`${name} must be an integer of at least ${min}`);
     }
     return v;
-  };
-  const optInt = (name, min = 1) => r[name] === void 0 ? void 0 : int(name, min);
-  const userId = () => {
+  }, "int");
+  const optInt = /* @__PURE__ */ __name((name, min = 1) => r[name] === void 0 ? void 0 : int(name, min), "optInt");
+  const userId = /* @__PURE__ */ __name(() => {
     const v = r.userId;
     if (typeof v !== "number" || !Number.isSafeInteger(v) || v === 0) {
       throw new AdminActionError("userId must be a Telegram user id");
     }
     return v;
-  };
-  const text2 = (name, min, max) => {
+  }, "userId");
+  const text2 = /* @__PURE__ */ __name((name, min, max) => {
     const v = r[name];
     if (typeof v !== "string" || v.length < min || v.length > max) {
       throw new AdminActionError(`${name} must be a text of ${min}-${max} characters`);
     }
     return v;
-  };
-  const optText = (name, min, max) => r[name] === void 0 ? void 0 : text2(name, min, max);
-  const optBool = (name) => {
+  }, "text");
+  const optText = /* @__PURE__ */ __name((name, min, max) => r[name] === void 0 ? void 0 : text2(name, min, max), "optText");
+  const optBool = /* @__PURE__ */ __name((name) => {
     const v = r[name];
     if (v === void 0) {
       return void 0;
@@ -26311,8 +26938,8 @@ function parseAdminAction(value) {
       throw new AdminActionError(`${name} must be true or false`);
     }
     return v;
-  };
-  const rights = (name, allowed) => {
+  }, "optBool");
+  const rights = /* @__PURE__ */ __name((name, allowed) => {
     const v = r[name];
     if (v === null || typeof v !== "object" || Array.isArray(v)) {
       throw new AdminActionError(`${name} must be a map of rights to true or false`);
@@ -26327,8 +26954,8 @@ function parseAdminAction(value) {
       out[key] = on;
     }
     return out;
-  };
-  const emoji = () => {
+  }, "rights");
+  const emoji = /* @__PURE__ */ __name(() => {
     const v = r.iconEmoji;
     if (v === void 0) {
       return void 0;
@@ -26337,20 +26964,20 @@ function parseAdminAction(value) {
       throw new AdminActionError("iconEmoji must be a custom emoji id (digits), or empty");
     }
     return v;
-  };
-  const link = () => {
+  }, "emoji");
+  const link = /* @__PURE__ */ __name(() => {
     const v = text2("link", 1, 256);
     if (!/^https:\/\/t\.me\/\S+$/.test(v)) {
       throw new AdminActionError("link must be a https://t.me/\u2026 invite link");
     }
     return v;
-  };
-  const inviteOptions = () => ({
+  }, "link");
+  const inviteOptions = /* @__PURE__ */ __name(() => ({
     ...defined("name", optText("name", 0, 32)),
     ...defined("expireDate", optInt("expireDate")),
     ...defined("memberLimit", checkLimit(optInt("memberLimit"))),
     ...defined("joinRequest", optBool("joinRequest"))
-  });
+  }), "inviteOptions");
   switch (kind) {
     case "topic-create": {
       const iconColor = optInt("iconColor");
@@ -26479,21 +27106,25 @@ function parseAdminAction(value) {
       throw new AdminActionError("manage bots with the bots request, not an admin action");
   }
 }
+__name(parseAdminAction, "parseAdminAction");
 function checkLimit(value) {
   if (value !== void 0 && value > 99999) {
     throw new AdminActionError("memberLimit must be 1-99999");
   }
   return value;
 }
+__name(checkLimit, "checkLimit");
 function checkMax(value, max) {
   if (value !== void 0 && value > max) {
     throw new AdminActionError(`limit must be at most ${max}`);
   }
   return value;
 }
+__name(checkMax, "checkMax");
 function defined(key, value) {
   return value === void 0 ? {} : { [key]: value };
 }
+__name(defined, "defined");
 
 // src/shared/buttons.ts
 var BUTTON_WHO = ["owner", "access"];
@@ -26503,6 +27134,7 @@ function parseButtonWho(value, what = "who") {
   }
   return value;
 }
+__name(parseButtonWho, "parseButtonWho");
 var BUTTON_LIMITS = {
   /** Buttons in one row. */
   perRow: 8,
@@ -26538,6 +27170,7 @@ function parseButtons(value) {
   }
   return rows;
 }
+__name(parseButtons, "parseButtons");
 function parseButton(value, where) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${where} must be an object with a text`);
@@ -26583,18 +27216,22 @@ function parseButton(value, where) {
     ...who2 !== void 0 && { who: who2 }
   };
 }
+__name(parseButton, "parseButton");
 function callbackOnly(button) {
   return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);
 }
+__name(callbackOnly, "callbackOnly");
 function textField(value, what, max) {
   if (typeof value !== "string" || value.trim() === "" || value.length > max) {
     throw new Error(`${what} must be a non-empty text of up to ${max} characters`);
   }
   return value;
 }
+__name(textField, "textField");
 function isCallbackButton(button) {
   return !("url" in button) && !("copy" in button);
 }
+__name(isCallbackButton, "isCallbackButton");
 
 // src/shared/chat-actions.ts
 var CHAT_ACTIONS = [
@@ -26613,6 +27250,7 @@ var CHAT_ACTIONS = [
 function isChatAction(value) {
   return typeof value === "string" && CHAT_ACTIONS.includes(value);
 }
+__name(isChatAction, "isChatAction");
 var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
 
@@ -26627,6 +27265,9 @@ var PERMISSION_CLOSE_REASONS = [
   "ended"
 ];
 var PermissionActionError = class extends Error {
+  static {
+    __name(this, "PermissionActionError");
+  }
   name = "PermissionActionError";
 };
 function requestIdOf(record) {
@@ -26636,6 +27277,7 @@ function requestIdOf(record) {
   }
   return requestId;
 }
+__name(requestIdOf, "requestIdOf");
 function parsePermissionAction(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new PermissionActionError("action must be an object");
@@ -26688,6 +27330,7 @@ function parsePermissionAction(value) {
       throw new PermissionActionError("kind must be ask, wait or close");
   }
 }
+__name(parsePermissionAction, "parsePermissionAction");
 
 // src/shared/polls.ts
 var POLL_LIMITS = {
@@ -26700,6 +27343,9 @@ var POLL_LIMITS = {
   closeAfterSeconds: 2628e3
 };
 var PollSpecError = class extends Error {
+  static {
+    __name(this, "PollSpecError");
+  }
   name = "PollSpecError";
 };
 function parsePollSpec(value) {
@@ -26824,6 +27470,7 @@ function parsePollSpec(value) {
   }
   return spec;
 }
+__name(parsePollSpec, "parsePollSpec");
 function text(value, name, min, max) {
   if (typeof value !== "string") {
     throw new PollSpecError(`${name} must be a text`);
@@ -26836,6 +27483,7 @@ function text(value, name, min, max) {
   }
   return trimmed;
 }
+__name(text, "text");
 var POLL_COMMENT_CHARS = 300;
 
 // src/shared/protocol.ts
@@ -26866,6 +27514,9 @@ var BOT_USERNAME = /^[A-Za-z][A-Za-z0-9_]{1,28}[Bb][Oo][Tt]$/;
 var BOTS_REF = /^(?:\d{1,15}|@?[A-Za-z][A-Za-z0-9_]{3,31})$/;
 var BOT_COMMAND = /^[a-z0-9_]{1,32}$/;
 var ProtocolError = class extends Error {
+  static {
+    __name(this, "ProtocolError");
+  }
   name = "ProtocolError";
 };
 var MAX_KEEP_MS = 10 * 366 * 24 * 60 * 60 * 1e3;
@@ -26881,6 +27532,7 @@ function parseKeepUntil(value) {
   }
   throw new ProtocolError('until must be "forever", "default" or {ms} (a positive duration)');
 }
+__name(parseKeepUntil, "parseKeepUntil");
 function parseBotsAsk(record) {
   const { action } = record;
   if (typeof action !== "string" || !BOTS_ACTIONS.includes(action)) {
@@ -26899,7 +27551,7 @@ function parseBotsAsk(record) {
       throw new ProtocolError(`${act} takes no ${key}`);
     }
   }
-  const text2 = (key, max, min = 0) => {
+  const text2 = /* @__PURE__ */ __name((key, max, min = 0) => {
     const value = record[key];
     if (value === void 0) {
       return void 0;
@@ -26908,7 +27560,7 @@ function parseBotsAsk(record) {
       throw new ProtocolError(`${key} must be text of ${min}-${max} characters`);
     }
     return value;
-  };
+  }, "text");
   const ask = { action: act };
   if (act === "create") {
     const username = text2("username", 33);
@@ -26975,6 +27627,7 @@ function parseBotsAsk(record) {
   }
   return ask;
 }
+__name(parseBotsAsk, "parseBotsAsk");
 function parseRequest(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("request must be an object");
@@ -26989,6 +27642,7 @@ function parseRequest(value) {
   }
   return { ...request, meter: parseMeter(record.meter) };
 }
+__name(parseRequest, "parseRequest");
 function parseMeter(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("meter must be an object");
@@ -27005,6 +27659,7 @@ function parseMeter(value) {
     models: models.map((entry, index) => parseMeterModel(entry, index))
   };
 }
+__name(parseMeter, "parseMeter");
 var MODEL_ID = /^[\w.:@/[\]-]{1,128}$/;
 function parseMeterModel(value, index) {
   const where = `meter.models[${index}]`;
@@ -27016,13 +27671,13 @@ function parseMeterModel(value, index) {
   if (typeof model !== "string" || !MODEL_ID.test(model)) {
     throw new ProtocolError(`${where}.model must be a model id`);
   }
-  const count = (name) => {
+  const count = /* @__PURE__ */ __name((name) => {
     const n = record[name] ?? 0;
     if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 || n > MAX_METER_TOKENS) {
       throw new ProtocolError(`${where}.${name} must be a whole number of tokens`);
     }
     return n;
-  };
+  }, "count");
   return {
     model,
     input: count("input"),
@@ -27031,6 +27686,7 @@ function parseMeterModel(value, index) {
     cacheWrite: count("cacheWrite")
   };
 }
+__name(parseMeterModel, "parseMeterModel");
 function parseRequestKind(record) {
   const { id, type } = record;
   if (typeof id !== "number" || !Number.isSafeInteger(id)) {
@@ -27594,12 +28250,12 @@ function parseRequestKind(record) {
     }
     case "access": {
       const { action, target, who: who2, scope } = record;
-      const oneOf = (name, value, options) => {
+      const oneOf = /* @__PURE__ */ __name((name, value, options) => {
         if (typeof value !== "string" || !options.includes(value)) {
           throw new ProtocolError(`${name} must be one of ${options.join(", ")}`);
         }
         return value;
-      };
+      }, "oneOf");
       const act = oneOf("action", action, ACCESS_ACTIONS);
       const tgt = target === void 0 ? void 0 : oneOf("target", target, ACCESS_TARGETS);
       const scp = scope === void 0 ? void 0 : oneOf("scope", scope, ACCESS_SCOPES);
@@ -27685,6 +28341,7 @@ function parseRequestKind(record) {
       throw new ProtocolError(`unknown request type: ${String(type).slice(0, 32)}`);
   }
 }
+__name(parseRequestKind, "parseRequestKind");
 function parseServerMessage(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("message must be an object");
@@ -27701,6 +28358,7 @@ function parseServerMessage(value) {
   }
   throw new ProtocolError("unknown message from sidecar");
 }
+__name(parseServerMessage, "parseServerMessage");
 var OUTGOING_KINDS = [
   "photo",
   "document",
@@ -27755,6 +28413,7 @@ function parseHistoryRange(value) {
       );
   }
 }
+__name(parseHistoryRange, "parseHistoryRange");
 function ephemeralTarget(record) {
   const toUserId = optionalInteger(record, "toUserId");
   const replyToEphemeral = optionalInteger(record, "replyToEphemeral");
@@ -27769,6 +28428,7 @@ function ephemeralTarget(record) {
     ...replyToEphemeral !== void 0 && { replyToEphemeral }
   };
 }
+__name(ephemeralTarget, "ephemeralTarget");
 function buttonsOption(record) {
   if (record.once !== void 0 && typeof record.once !== "boolean") {
     throw new ProtocolError("once must be true or false");
@@ -27796,12 +28456,14 @@ function buttonsOption(record) {
     ...who2 !== void 0 && { who: who2 }
   };
 }
+__name(buttonsOption, "buttonsOption");
 function deliveryOption(record) {
   if (record.silent !== void 0 && typeof record.silent !== "boolean") {
     throw new ProtocolError("silent must be true or false");
   }
   return record.silent === true ? { silent: true } : {};
 }
+__name(deliveryOption, "deliveryOption");
 var VIA_MAX = 80;
 var MAX_DRAFT_TEXT = 4096;
 var MAX_DRAFT_ID = 2 ** 31 - 1;
@@ -27816,6 +28478,7 @@ function viaOption(record) {
   }
   return { via };
 }
+__name(viaOption, "viaOption");
 function formattingOption(record) {
   const format = record.format;
   if (format !== void 0 && !TEXT_FORMATS.includes(format)) {
@@ -27836,6 +28499,7 @@ function formattingOption(record) {
     ...record.pin === true && { pin: true }
   };
 }
+__name(formattingOption, "formattingOption");
 function ownMessageRef(record) {
   const messageId = optionalInteger(record, "messageId");
   const ephemeralId = optionalInteger(record, "ephemeralId");
@@ -27850,6 +28514,7 @@ function ownMessageRef(record) {
   }
   return { ephemeralId };
 }
+__name(ownMessageRef, "ownMessageRef");
 function notifyReactions(record) {
   const value = record.notifyReactions;
   if (value !== void 0 && typeof value !== "boolean") {
@@ -27857,6 +28522,7 @@ function notifyReactions(record) {
   }
   return value === true;
 }
+__name(notifyReactions, "notifyReactions");
 var LOG_LEVEL_NAMES = ["debug", "info", "warn", "error"];
 function stringList(value, where) {
   if (value === void 0) {
@@ -27867,6 +28533,7 @@ function stringList(value, where) {
   }
   return value;
 }
+__name(stringList, "stringList");
 function parseLogsQuery(value) {
   if (value === void 0) {
     return {};
@@ -27953,6 +28620,7 @@ function parseLogsQuery(value) {
   }
   return out;
 }
+__name(parseLogsQuery, "parseLogsQuery");
 function optionalInteger(record, name) {
   const value = record[name];
   if (value === void 0) {
@@ -27963,6 +28631,7 @@ function optionalInteger(record, name) {
   }
   return value;
 }
+__name(optionalInteger, "optionalInteger");
 function field(record, name, maxLength) {
   const value = record[name];
   if (typeof value !== "string" || value === "") {
@@ -27973,6 +28642,7 @@ function field(record, name, maxLength) {
   }
   return value;
 }
+__name(field, "field");
 
 // src/shared/restart.ts
 import { readFile as readFile2 } from "node:fs/promises";
@@ -27983,13 +28653,20 @@ import { connect } from "node:net";
 // src/shared/ndjson.ts
 var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
 var NdjsonError = class extends Error {
+  static {
+    __name(this, "NdjsonError");
+  }
   name = "NdjsonError";
 };
 function encode(message) {
   return `${JSON.stringify(message)}
 `;
 }
+__name(encode, "encode");
 var NdjsonDecoder = class {
+  static {
+    __name(this, "NdjsonDecoder");
+  }
   #buffer = "";
   #maxLineLength;
   constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
@@ -28032,6 +28709,7 @@ function parseLine(line) {
     throw new NdjsonError(`malformed JSON line: ${error.message}`);
   }
 }
+__name(parseLine, "parseLine");
 
 // src/shared/client.ts
 var SidecarError = class extends Error {
@@ -28040,9 +28718,15 @@ var SidecarError = class extends Error {
     this.code = code;
   }
   code;
+  static {
+    __name(this, "SidecarError");
+  }
   name = "SidecarError";
 };
 var SidecarConnection = class _SidecarConnection {
+  static {
+    __name(this, "SidecarConnection");
+  }
   #socket;
   #pending = /* @__PURE__ */ new Map();
   #eventListeners = [];
@@ -28167,6 +28851,9 @@ var SidecarConnection = class _SidecarConnection {
 
 // src/shared/restart.ts
 var RestartError = class extends Error {
+  static {
+    __name(this, "RestartError");
+  }
   name = "RestartError";
 };
 async function restartSidecar(target, deps) {
@@ -28176,11 +28863,11 @@ async function restartSidecar(target, deps) {
   const kill = deps.kill ?? ((pid2, signal) => process.kill(pid2, signal));
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const pid = await lockPid(target.lock);
-  const exited = async () => {
+  const exited = /* @__PURE__ */ __name(async () => {
     const holder = await lockPid(target.lock);
     return holder === void 0 || holder !== pid || !alive(holder);
-  };
-  const waitForExit = async () => {
+  }, "exited");
+  const waitForExit = /* @__PURE__ */ __name(async () => {
     for (let waited = 0; waited < timeoutMs; waited += 100) {
       if (await exited()) {
         return true;
@@ -28188,7 +28875,7 @@ async function restartSidecar(target, deps) {
       await sleep(100);
     }
     return exited();
-  };
+  }, "waitForExit");
   let reason;
   try {
     const connection = await connect3(target.socket);
@@ -28222,11 +28909,13 @@ async function restartSidecar(target, deps) {
   }
   return { stopped: "signalled", pid, reason };
 }
+__name(restartSidecar, "restartSidecar");
 async function lockPid(file) {
   const text2 = await readFile2(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text2.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
+__name(lockPid, "lockPid");
 function ownProcessAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -28235,6 +28924,7 @@ function ownProcessAlive(pid) {
     return false;
   }
 }
+__name(ownProcessAlive, "ownProcessAlive");
 
 // src/shared/telemetry/query.ts
 import { createReadStream, existsSync, writeFileSync } from "node:fs";
@@ -28250,6 +28940,9 @@ var ID_ATTRIBUTES = {
   requestId: "request_id"
 };
 var LogsQueryError = class extends Error {
+  static {
+    __name(this, "LogsQueryError");
+  }
   name = "LogsQueryError";
 };
 var DEFAULT_FIELDS = ["time", "level", "event", "component", "body"];
@@ -28287,6 +28980,7 @@ function matches(record, query) {
   }
   return true;
 }
+__name(matches, "matches");
 function project(record, fields = DEFAULT_FIELDS) {
   const out = {};
   for (const field2 of fields) {
@@ -28311,6 +29005,7 @@ function project(record, fields = DEFAULT_FIELDS) {
   }
   return out;
 }
+__name(project, "project");
 async function* readRecords(files) {
   for (const file of files) {
     if (!existsSync(file)) {
@@ -28328,9 +29023,11 @@ async function* readRecords(files) {
     }
   }
 }
+__name(readRecords, "readRecords");
 function encodeCursor(offset) {
   return Buffer.from(JSON.stringify({ o: offset })).toString("base64url");
 }
+__name(encodeCursor, "encodeCursor");
 function decodeCursor(cursor) {
   if (cursor === void 0 || cursor === "") {
     return 0;
@@ -28344,6 +29041,7 @@ function decodeCursor(cursor) {
   }
   throw new LogsQueryError("cursor is not one this tool returned");
 }
+__name(decodeCursor, "decodeCursor");
 async function queryLogs(files, query, options = { bot: "bot" }) {
   const mode = query.mode ?? "records";
   if (mode === "summary") {
@@ -28443,6 +29141,7 @@ async function queryLogs(files, query, options = { bot: "bot" }) {
     ...consumed < total && { nextCursor: encodeCursor(consumed) }
   };
 }
+__name(queryLogs, "queryLogs");
 
 // src/shared/version.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
@@ -28452,6 +29151,7 @@ function readBuild(fromFile2 = fileURLToPath(import.meta.url)) {
   const root = pluginRoot(fromFile2);
   return root === void 0 ? { version: "unknown" } : buildIn(root, path5.join(root, ".claude-plugin", "plugin.json"));
 }
+__name(readBuild, "readBuild");
 function pluginRoot(fromFile2 = fileURLToPath(import.meta.url)) {
   let dir = path5.dirname(fromFile2);
   for (let level = 0; level < 5; level++) {
@@ -28462,6 +29162,7 @@ function pluginRoot(fromFile2 = fileURLToPath(import.meta.url)) {
   }
   return void 0;
 }
+__name(pluginRoot, "pluginRoot");
 function buildIn(root, manifest) {
   let version = "unknown";
   try {
@@ -28481,12 +29182,17 @@ function buildIn(root, manifest) {
   }
   return { version };
 }
+__name(buildIn, "buildIn");
 function buildLabel(build) {
   return build.source === void 0 ? build.version : `${build.version} (${build.source})`;
 }
+__name(buildLabel, "buildLabel");
 
 // src/sidecar/access-requests.ts
 var AccessRefusal = class extends Error {
+  static {
+    __name(this, "AccessRefusal");
+  }
   name = "AccessRefusal";
 };
 async function handleAccessRequest(deps, ask) {
@@ -28552,6 +29258,7 @@ async function handleAccessRequest(deps, ask) {
     })
   );
 }
+__name(handleAccessRequest, "handleAccessRequest");
 function applyGrant(store, grant) {
   const who2 = { id: grant.userId, ...named(grant) };
   if (grant.target === "bot") {
@@ -28563,6 +29270,7 @@ function applyGrant(store, grant) {
   }
   return `${describe(who2)} now has ${grant.scopes.map(scopeName).join(" and ")} access`;
 }
+__name(applyGrant, "applyGrant");
 async function revoke(deps, who2, isBot, scope) {
   let summary;
   if (isBot) {
@@ -28589,6 +29297,7 @@ async function revoke(deps, who2, isBot, scope) {
   }
   return { status: "done", summary };
 }
+__name(revoke, "revoke");
 function pending(outcome) {
   if (outcome.status === "pending") {
     return {
@@ -28599,6 +29308,7 @@ function pending(outcome) {
   }
   return { status: "done", summary: outcome.summary };
 }
+__name(pending, "pending");
 function listAccess(store, target) {
   const people = target === "bot" ? [] : store.grants().map((grant) => ({
     id: grant.userId,
@@ -28618,6 +29328,7 @@ function listAccess(store, target) {
   }));
   return [...people, ...bots];
 }
+__name(listAccess, "listAccess");
 function resolve(store, ref) {
   if (/^\d+$/.test(ref)) {
     const id = Number(ref);
@@ -28634,26 +29345,32 @@ function resolve(store, ref) {
   }
   return known;
 }
+__name(resolve, "resolve");
 function looksLikeBot(store, id) {
   return store.isPeer(id) || store.seenAsBot(id);
 }
+__name(looksLikeBot, "looksLikeBot");
 function named(who2) {
   return {
     ...who2.name !== void 0 && { name: who2.name },
     ...who2.username !== void 0 && { username: who2.username }
   };
 }
+__name(named, "named");
 function fromPeer(peer) {
   return { id: peer.botId, ...named(peer) };
 }
+__name(fromPeer, "fromPeer");
 function scopeName(scope) {
   return scope === "dm" ? "private-message" : "group";
 }
+__name(scopeName, "scopeName");
 function describe(who2) {
   const handle2 = who2.username !== void 0 ? `@${who2.username} ` : "";
   const name = who2.name !== void 0 ? ` (${who2.name})` : "";
   return `${handle2}(id ${who2.id})${name}`;
 }
+__name(describe, "describe");
 
 // src/sidecar/admin.ts
 import { stat as stat3 } from "node:fs/promises";
@@ -28694,6 +29411,7 @@ function mediaOf(message) {
   }
   return void 0;
 }
+__name(mediaOf, "mediaOf");
 function fromFile(kind, file, mime) {
   const width = file.width ?? (kind === "video_note" ? file.length : void 0);
   const height = file.height ?? (kind === "video_note" ? file.length : void 0);
@@ -28711,6 +29429,7 @@ function fromFile(kind, file, mime) {
     ...file.emoji !== void 0 && { emoji: file.emoji }
   };
 }
+__name(fromFile, "fromFile");
 var KIND_NAMES = {
   photo: "photo",
   document: "file",
@@ -28741,6 +29460,7 @@ function describeMedia(media) {
   const head = KIND_NAMES[media.kind];
   return `[${parts.length === 0 ? head : `${head} ${parts.join(", ")}`}]`;
 }
+__name(describeMedia, "describeMedia");
 function toDescription(media) {
   const { fileId: _id, fileUniqueId: _unique, transcript, ...rest } = media;
   const summary = {
@@ -28762,6 +29482,7 @@ function toDescription(media) {
     transcript: transcript.text
   } : { ...summary, description: `[${head}, transcription failed]`, transcription: "failed" };
 }
+__name(toDescription, "toDescription");
 function formatBytes(bytes2) {
   if (bytes2 < 1024) {
     return `${bytes2} B`;
@@ -28771,11 +29492,13 @@ function formatBytes(bytes2) {
   }
   return `${(bytes2 / (1024 * 1024)).toFixed(1)} MB`;
 }
+__name(formatBytes, "formatBytes");
 function formatSeconds(seconds) {
   const m = Math.floor(seconds / 60);
   const s = Math.round(seconds % 60);
   return `${m}:${String(s).padStart(2, "0")}`;
 }
+__name(formatSeconds, "formatSeconds");
 var MIME_EXTENSIONS = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -28807,10 +29530,12 @@ function extensionFor(media) {
   }
   return (media.mime !== void 0 ? MIME_EXTENSIONS[media.mime.toLowerCase()] : void 0) ?? KIND_EXTENSIONS[media.kind] ?? "bin";
 }
+__name(extensionFor, "extensionFor");
 function downloadName(chatId, messageId, media) {
   const chat = String(chatId).replace("-", "m");
   return `telegram-${chat}-${messageId}-${media.kind}.${extensionFor(media)}`;
 }
+__name(downloadName, "downloadName");
 var EXTENSION_KINDS = {
   jpg: "photo",
   jpeg: "photo",
@@ -28831,6 +29556,7 @@ function kindForPath(path13) {
   const extension = /\.([a-z0-9]+)$/i.exec(path13)?.[1]?.toLowerCase() ?? "";
   return EXTENSION_KINDS[extension] ?? "document";
 }
+__name(kindForPath, "kindForPath");
 function albumProblem(kinds) {
   if (kinds.length < 2 || kinds.length > MAX_ALBUM_FILES) {
     return `an album holds 2 to ${MAX_ALBUM_FILES} files`;
@@ -28843,6 +29569,7 @@ function albumProblem(kinds) {
   }
   return "an album can mix photos and videos, or hold only documents or only audio; voice messages and GIFs go one at a time (send them separately, or as documents)";
 }
+__name(albumProblem, "albumProblem");
 
 // src/sidecar/routing.ts
 function originName(origin) {
@@ -28859,6 +29586,7 @@ function originName(origin) {
       return "unknown";
   }
 }
+__name(originName, "originName");
 var BOT_COMMANDS = {
   help: { description: "What this bot does and how to use it", ownerOnly: false },
   status: { description: "Show whether a Claude session is connected", ownerOnly: false },
@@ -28940,6 +29668,7 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
   }
   return deliverable(message, text2);
 }
+__name(route, "route");
 function routePeer(message, bot, access) {
   const { chat, from } = message;
   if (from === void 0 || from.id === bot.id || access.peerBots?.has(from.id) !== true || chat.type !== "group" && chat.type !== "supergroup") {
@@ -28955,12 +29684,14 @@ function routePeer(message, bot, access) {
   const routed = deliverable(message, messageText(message));
   return routed.action === "forward" ? { ...routed, peer: true } : routed;
 }
+__name(routePeer, "routePeer");
 function deliverable(message, text2) {
   if (text2) {
     return { action: "forward", text: text2 };
   }
   return mediaOf(message) !== void 0 ? { action: "forward", text: "" } : { action: "ignore", reason: "no-text" };
 }
+__name(deliverable, "deliverable");
 function botCommand(message, bot) {
   const command = addressedCommand(message, bot);
   if (command === void 0 || !Object.hasOwn(BOT_COMMANDS, command.name)) {
@@ -28968,6 +29699,7 @@ function botCommand(message, bot) {
   }
   return { name: command.name, args: command.args };
 }
+__name(botCommand, "botCommand");
 function addressedCommand(message, bot) {
   const text2 = message.text;
   const first = message.entities?.find((entity) => entity.offset === 0);
@@ -28980,12 +29712,15 @@ function addressedCommand(message, bot) {
   }
   return { name, args: text2.slice(first.length).trim(), explicit: target !== void 0 };
 }
+__name(addressedCommand, "addressedCommand");
 function isEphemeral(message) {
   return message.ephemeral_message_id !== void 0 && message.message_id === 0;
 }
+__name(isEphemeral, "isEphemeral");
 function isEphemeralToBot(message, bot) {
   return isEphemeral(message) && message.receiver_user?.id === bot.id;
 }
+__name(isEphemeralToBot, "isEphemeralToBot");
 function repliesToAddressed(message, bot, access) {
   const target = replyTarget(message);
   if (target === void 0) {
@@ -28993,6 +29728,7 @@ function repliesToAddressed(message, bot, access) {
   }
   return target.from?.id === bot.id || mentionsBot(target, bot) || access.wasAddressed?.(message.chat.id, target.message_id) === true;
 }
+__name(repliesToAddressed, "repliesToAddressed");
 function replyTarget(message) {
   const target = message.reply_to_message;
   if (target === void 0) {
@@ -29000,6 +29736,7 @@ function replyTarget(message) {
   }
   return message.is_topic_message === true && target.message_id === message.message_thread_id ? void 0 : target;
 }
+__name(replyTarget, "replyTarget");
 function textWithLinks(text2, entities) {
   const links = (entities ?? []).filter(
     (entity) => entity.type === "text_link" && typeof entity.url === "string" && entity.url !== ""
@@ -29014,6 +29751,7 @@ function textWithLinks(text2, entities) {
   }
   return out;
 }
+__name(textWithLinks, "textWithLinks");
 function serviceText(message) {
   if (message.boost_added !== void 0) {
     const count = message.boost_added.boost_count;
@@ -29021,12 +29759,14 @@ function serviceText(message) {
   }
   return void 0;
 }
+__name(serviceText, "serviceText");
 function messageText(message) {
   if (message.text !== void 0) {
     return textWithLinks(message.text, message.entities);
   }
   return message.caption === void 0 ? void 0 : textWithLinks(message.caption, message.caption_entities);
 }
+__name(messageText, "messageText");
 function mentionsBot(message, bot) {
   const text2 = message.text ?? message.caption ?? "";
   const entities = message.text !== void 0 ? message.entities : message.caption_entities;
@@ -29041,6 +29781,7 @@ function mentionsBot(message, bot) {
     return false;
   });
 }
+__name(mentionsBot, "mentionsBot");
 function senderName(user) {
   if (user === void 0) {
     return void 0;
@@ -29048,6 +29789,7 @@ function senderName(user) {
   const full = [user.first_name, user.last_name].filter(Boolean).join(" ");
   return full || user.username;
 }
+__name(senderName, "senderName");
 
 // src/sidecar/welcome.ts
 import path6 from "node:path";
@@ -29056,9 +29798,10 @@ var WELCOME_HELPER_TIMEOUT_MS = 2 * 6e4;
 var DEDUPE_MS = 6e4;
 var IN = /* @__PURE__ */ new Set(["member", "administrator", "creator"]);
 function isJoin(oldMember, newMember) {
-  const inside = (m) => IN.has(m.status) || m.status === "restricted" && m.is_member === true;
+  const inside = /* @__PURE__ */ __name((m) => IN.has(m.status) || m.status === "restricted" && m.is_member === true, "inside");
   return !inside(oldMember) && inside(newMember);
 }
+__name(isJoin, "isJoin");
 function joinSourceOf(update, ownerId) {
   if (update.kind !== "member" || !isJoin(update.old, update.new)) {
     return void 0;
@@ -29081,7 +29824,11 @@ function joinSourceOf(update, ownerId) {
     ownerId
   );
 }
+__name(joinSourceOf, "joinSourceOf");
 var WelcomeService = class {
+  static {
+    __name(this, "WelcomeService");
+  }
   #deps;
   #now;
   #helperTimeoutMs;
@@ -29425,15 +30172,22 @@ function welcomeValues(joiner, group, source) {
     link_name: source?.link?.name ?? ""
   };
 }
+__name(welcomeValues, "welcomeValues");
 
 // src/sidecar/admin.ts
 var CONFIRM_TIMEOUT_MS = 10 * 60 * 1e3;
 var RIGHTS_TTL_MS = 60 * 1e3;
 var MAX_PHOTO_BYTES2 = 10 * 1024 * 1024;
 var AdminRefusal = class extends Error {
+  static {
+    __name(this, "AdminRefusal");
+  }
   name = "AdminRefusal";
 };
 var AdminService = class {
+  static {
+    __name(this, "AdminService");
+  }
   #deps;
   #rights = /* @__PURE__ */ new Map();
   #timers = /* @__PURE__ */ new Map();
@@ -29652,13 +30406,13 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     if (match === null) {
       return false;
     }
-    const answer = async (text2) => {
+    const answer = /* @__PURE__ */ __name(async (text2) => {
       try {
         await this.#deps.telegram.answerCallback(press.id, text2);
       } catch (error) {
         this.#deps.log(`answering a confirmation press failed: ${error.message}`);
       }
-    };
+    }, "answer");
     if (press.from.id !== this.#deps.ownerId) {
       await answer("Only the bot's owner can confirm this.");
       return true;
@@ -29940,6 +30694,9 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
 var ALERT_ERROR_THRESHOLD = 10;
 var ALERT_CHECK_INTERVAL_MS = 6e4;
 var Alerts = class {
+  static {
+    __name(this, "Alerts");
+  }
   #deps;
   #state = /* @__PURE__ */ new Map();
   constructor(deps) {
@@ -30026,6 +30783,7 @@ function alertText(kind, bot, detail) {
       return `\u26A0\uFE0F ${bot}: its message store does not answer, so messages may not be kept or found. /teleclaude doctor in Claude Code checks the setup.`;
   }
 }
+__name(alertText, "alertText");
 function pollingStopDetail(end) {
   switch (end.kind) {
     case "conflict":
@@ -30036,6 +30794,7 @@ function pollingStopDetail(end) {
       return end.message;
   }
 }
+__name(pollingStopDetail, "pollingStopDetail");
 function recoveryText(kind, bot) {
   switch (kind) {
     case "polling":
@@ -30048,9 +30807,13 @@ function recoveryText(kind, bot) {
       return `\u2705 ${bot}: its message store answers again.`;
   }
 }
+__name(recoveryText, "recoveryText");
 
 // src/sidecar/boosts.ts
 var BoostService = class {
+  static {
+    __name(this, "BoostService");
+  }
   #deps;
   #now;
   constructor(deps) {
@@ -30187,6 +30950,7 @@ function boostValues(user, group, count) {
     count: String(count)
   };
 }
+__name(boostValues, "boostValues");
 
 // src/shared/usage.ts
 function shortCount(n) {
@@ -30201,15 +30965,18 @@ function shortCount(n) {
   }
   return `${trim(n / 1e9)}B`;
 }
+__name(shortCount, "shortCount");
 function trim(value) {
   return value >= 100 ? String(Math.round(value)) : value.toFixed(1).replace(/\.0$/, "");
 }
+__name(trim, "trim");
 function usageLine(totals) {
   const input = totals.input + totals.cacheRead + totals.cacheWrite;
   const cached = input === 0 ? 0 : Math.round(totals.cacheRead / input * 100);
   const messages = `${totals.messages} message${totals.messages === 1 ? "" : "s"}`;
   return `${shortCount(totals.output)} out \xB7 ${shortCount(input)} in (${cached}% cached) \xB7 ${messages}`;
 }
+__name(usageLine, "usageLine");
 var RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
 function formatUsage(report) {
   const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
@@ -30220,6 +30987,7 @@ function formatUsage(report) {
   const rows = report.rows.map((row) => `\u2022 ${row.key}: ${usageLine(row)}`);
   return [head, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
 }
+__name(formatUsage, "formatUsage");
 
 // src/sidecar/health.ts
 var LONG_POLL_SECONDS = 30;
@@ -30228,6 +30996,9 @@ var ERROR_WINDOW_MS = 5 * 60 * 1e3;
 var ERROR_THRESHOLD = 5;
 var EVENT_LOOP_DELAY_LIMIT_MS = 1e3;
 var ApiActivity = class {
+  static {
+    __name(this, "ApiActivity");
+  }
   #now;
   #lastPollOkAt;
   #lastUpdateAt;
@@ -30268,7 +31039,7 @@ var ApiActivity = class {
 var RANK = { ok: 0, degraded: 1, down: 2 };
 function evaluateHealth(input) {
   const checks = [];
-  const add = (name, status2, detail) => checks.push({ name, status: status2, detail });
+  const add = /* @__PURE__ */ __name((name, status2, detail) => checks.push({ name, status: status2, detail }), "add");
   add(
     "polling",
     input.polling ? "ok" : "down",
@@ -30313,6 +31084,7 @@ function evaluateHealth(input) {
   );
   return { status, checks };
 }
+__name(evaluateHealth, "evaluateHealth");
 function ago(ms) {
   const seconds = Math.max(0, Math.round(ms / 1e3));
   if (seconds < 90) {
@@ -30325,6 +31097,7 @@ function ago(ms) {
   const hours = Math.round(minutes2 / 60);
   return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
 }
+__name(ago, "ago");
 
 // src/sidecar/commands.ts
 var INFO_MAX_GROUPS = 10;
@@ -30365,6 +31138,7 @@ Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : c
       return usageCommand(args, context.store);
   }
 }
+__name(answerCommand, "answerCommand");
 function usageCommand(args, store) {
   let range = "today";
   let by = "model";
@@ -30379,6 +31153,7 @@ function usageCommand(args, store) {
   }
   return formatUsage(store.usage.report(range, by));
 }
+__name(usageCommand, "usageCommand");
 function helpText(owner) {
   const lines = [
     "I pass messages on to a Claude Code session and send its answers back.",
@@ -30406,6 +31181,7 @@ function helpText(owner) {
   }
   return lines.join("\n");
 }
+__name(helpText, "helpText");
 async function info(context) {
   const overview = await context.describe();
   if (overview.kind !== "bot") {
@@ -30427,8 +31203,9 @@ async function info(context) {
   }
   return lines.join("\n");
 }
+__name(info, "info");
 function formatBotInfo(info2) {
-  const yes = (on) => on ? "yes" : "no";
+  const yes = /* @__PURE__ */ __name((on) => on ? "yes" : "no", "yes");
   const privacy = info2.bot.canReadAllGroupMessages ? "off (sees all group messages)" : "on (sees mentions and commands only)";
   return [
     `@${info2.bot.username} (${info2.bot.id})`,
@@ -30439,11 +31216,13 @@ function formatBotInfo(info2) {
     ...info2.transcription !== void 0 && info2.transcription !== "not-configured" ? [`\u2022 Voice transcription: ${info2.transcription}`] : []
   ];
 }
+__name(formatBotInfo, "formatBotInfo");
 function formatGroupLine(group) {
   const name = group.title ?? String(group.id);
   const rights = group.rights.map((right) => right.replace(/^can_/, "").replaceAll("_", " "));
   return `${name}: ${group.status}${rights.length > 0 ? ` (${rights.join(", ")})` : ""}`;
 }
+__name(formatGroupLine, "formatGroupLine");
 var SCOPE_WORDS = {
   dm: ["dm"],
   group: ["group"],
@@ -30485,6 +31264,7 @@ function allow(args, message, context) {
   const what = scopes.map(describeScope).join(" and ");
   return `${describe2(target)} now has ${what} access.`;
 }
+__name(allow, "allow");
 function revoke2(args, message, context) {
   const words = args.toLowerCase().split(/\s+/).filter(Boolean);
   const asPeer = PEER_WORDS.has(words[0] ?? "");
@@ -30512,6 +31292,7 @@ function revoke2(args, message, context) {
   const what = scopes.map(describeScope).join(" and ");
   return changed ? `Revoked ${what} access for ${who2}.` : `${who2} had no ${what} access.`;
 }
+__name(revoke2, "revoke");
 function listUsers(store) {
   const grants = store.grants();
   const peers = store.peers();
@@ -30531,6 +31312,7 @@ function listUsers(store) {
   }
   return out.join("\n");
 }
+__name(listUsers, "listUsers");
 function findTarget(words, message, context) {
   const id = words.find((word) => /^\d+$/.test(word));
   if (id !== void 0) {
@@ -30562,22 +31344,28 @@ function findTarget(words, message, context) {
   }
   return "That message was not forwarded from a person.";
 }
+__name(findTarget, "findTarget");
 function fromPeer2(peer) {
   return { id: peer.botId, name: peer.name, username: peer.username };
 }
+__name(fromPeer2, "fromPeer");
 function fromUser(user) {
   return { id: user.id, name: senderName(user), username: user.username };
 }
+__name(fromUser, "fromUser");
 function fromGrant(grant) {
   return { id: grant.userId, name: grant.name, username: grant.username };
 }
+__name(fromGrant, "fromGrant");
 function describe2(user) {
   const handle2 = user.username ? `@${user.username}, ` : "";
   return user.name ? `${user.name} (${handle2}${user.id})` : `${handle2}${user.id}`;
 }
+__name(describe2, "describe");
 function describeScope(scope) {
   return scope === "dm" ? "private-chat" : "group";
 }
+__name(describeScope, "describeScope");
 
 // src/sidecar/guard.ts
 var INVITE_RIGHT = "can_invite_users";
@@ -30585,6 +31373,9 @@ var GUARD_QUERY_TIMEOUT_MS = 7e3;
 var GUARD_REQUEST_TIMEOUT_MS = 6e4;
 var PRESS = /^g:(-\d{1,20}):(\d{1,15}):(a|d)$/;
 var GuardService = class {
+  static {
+    __name(this, "GuardService");
+  }
   #deps;
   #now;
   #queryTimeoutMs;
@@ -31003,6 +31794,7 @@ function sourceOf(update, ownerId) {
     ownerInvited: update.link?.creator?.id === ownerId
   };
 }
+__name(sourceOf, "sourceOf");
 function keyboardFor(chatId, userId) {
   return {
     inline_keyboard: [
@@ -31013,6 +31805,7 @@ function keyboardFor(chatId, userId) {
     ]
   };
 }
+__name(keyboardFor, "keyboardFor");
 var DECIDED = {
   approve: "\u2705 Approved",
   decline: "\u26D4 Declined",
@@ -31056,6 +31849,7 @@ function ownerNotice(record, verdict, update, failed, buttons) {
   }
   return lines.join("\n");
 }
+__name(ownerNotice, "ownerNotice");
 function closedText(record) {
   if (record === void 0) {
     return "";
@@ -31069,10 +31863,12 @@ function closedText(record) {
       return "";
   }
 }
+__name(closedText, "closedText");
 function nameOf(user) {
   const name = [user.first_name, user.last_name].filter((p) => p !== void 0 && p !== "").join(" ");
   return name === "" ? void 0 : name;
 }
+__name(nameOf, "nameOf");
 function personText(p) {
   if (p.username !== void 0) {
     return `@${p.username}`;
@@ -31080,14 +31876,17 @@ function personText(p) {
   const name = "name" in p ? p.name : "first_name" in p ? p.first_name : void 0;
   return name ?? `user ${p.id}`;
 }
+__name(personText, "personText");
 function applicantText(record) {
   const name = record.name ?? (record.username !== void 0 ? `@${record.username}` : "someone");
   const handle2 = record.username !== void 0 && name !== `@${record.username}` ? `@${record.username}, ` : "";
   return `${name} (${handle2}id ${record.userId})`;
 }
+__name(applicantText, "applicantText");
 function groupText(record) {
   return record.chatTitle !== void 0 ? JSON.stringify(record.chatTitle) : `chat ${record.chatId}`;
 }
+__name(groupText, "groupText");
 
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
@@ -31102,6 +31901,7 @@ function sectionOf(environment) {
   }
   return found[0];
 }
+__name(sectionOf, "sectionOf");
 async function readMaps(file) {
   let text2;
   try {
@@ -31126,6 +31926,7 @@ async function readMaps(file) {
   }
   return raw;
 }
+__name(readMaps, "readMaps");
 async function writePrivate(file, text2) {
   const dir = path7.dirname(file);
   await mkdir2(dir, { recursive: true, mode: 448 });
@@ -31145,11 +31946,13 @@ async function writePrivate(file, text2) {
     throw error;
   }
 }
+__name(writePrivate, "writePrivate");
 async function namedInConfig(configFile, environment, name) {
   const root = await readMaps(configFile);
   const section = root[sectionOf(environment)];
   return section !== null && typeof section === "object" && !Array.isArray(section) && Object.hasOwn(section, name);
 }
+__name(namedInConfig, "namedInConfig");
 async function writeManagedBot(entry, file = managedBotsPath()) {
   if (!BOT_NAME.test(entry.name)) {
     throw new ConfigError(`"${entry.name}" cannot be a bot name in the config`);
@@ -31170,6 +31973,7 @@ async function writeManagedBot(entry, file = managedBotsPath()) {
   root[sectionName] = section;
   await writePrivate(file, HEADER + (0, import_yaml2.stringify)(root));
 }
+__name(writeManagedBot, "writeManagedBot");
 async function managedEntry(environment, name, file) {
   const section = (await readMaps(file))[sectionOf(environment)];
   if (section === null || typeof section !== "object" || Array.isArray(section)) {
@@ -31178,22 +31982,27 @@ async function managedEntry(environment, name, file) {
   const entry = section[name];
   return entry !== null && typeof entry === "object" && !Array.isArray(entry) ? entry : void 0;
 }
+__name(managedEntry, "managedEntry");
 async function hasManagedBot(environment, name, file = managedBotsPath()) {
   return await managedEntry(environment, name, file) !== void 0;
 }
+__name(hasManagedBot, "hasManagedBot");
 async function holdsToken(environment, name, token, file = managedBotsPath()) {
   const entry = await managedEntry(environment, name, file);
   return entry !== void 0 && entry["api-key"] === token.reveal();
 }
+__name(holdsToken, "holdsToken");
 
 // src/sidecar/managed-bots.ts
 function handle(bot) {
   return bot.username !== void 0 ? `@${bot.username}` : `bot ${bot.botId}`;
 }
+__name(handle, "handle");
 function creationLink(manager, username, name) {
   const base = `https://t.me/newbot/${encodeURIComponent(manager)}/${encodeURIComponent(username)}`;
   return name === void 0 ? base : `${base}?name=${encodeURIComponent(name)}`;
 }
+__name(creationLink, "creationLink");
 function findBot(deps, ref) {
   const bots = deps.store.managedBots();
   const found = /^\d+$/.test(ref) ? bots.find((bot) => bot.botId === Number(ref)) : bots.find((bot) => bot.username?.toLowerCase() === ref.replace(/^@/, "").toLowerCase());
@@ -31204,6 +32013,7 @@ function findBot(deps, ref) {
   }
   return found;
 }
+__name(findBot, "findBot");
 async function configuredAs(deps, bot) {
   if (bot.username === void 0) {
     return void 0;
@@ -31212,6 +32022,7 @@ async function configuredAs(deps, bot) {
   const configured = await hasManagedBot(env, bot.username, deps.managedFile) || await namedInConfig(deps.configFile, env, bot.username);
   return configured ? canonicalBotName(env, bot.username) : void 0;
 }
+__name(configuredAs, "configuredAs");
 async function fetchToken(deps, botId, method) {
   const value = await deps.callApi(method, { user_id: botId });
   if (typeof value !== "string" || !TOKEN.test(value)) {
@@ -31219,6 +32030,7 @@ async function fetchToken(deps, botId, method) {
   }
   return new Secret(value);
 }
+__name(fetchToken, "fetchToken");
 async function requireManager(deps) {
   if (!await deps.manager.canManageBots()) {
     throw new Error(
@@ -31226,6 +32038,7 @@ async function requireManager(deps) {
     );
   }
 }
+__name(requireManager, "requireManager");
 async function handleBotsRequest(deps, ask) {
   switch (ask.action) {
     case "list": {
@@ -31326,12 +32139,14 @@ async function handleBotsRequest(deps, ask) {
     }
   }
 }
+__name(handleBotsRequest, "handleBotsRequest");
 function pending2(outcome) {
   if (outcome.status === "pending") {
     return { status: "pending", actionId: outcome.actionId, summary: outcome.summary };
   }
   return { status: "done", summary: outcome.summary };
 }
+__name(pending2, "pending");
 function describeAccess(bot, settings) {
   const record = settings ?? {};
   if (record.is_access_restricted !== true) {
@@ -31347,6 +32162,7 @@ function describeAccess(bot, settings) {
   });
   return `${bot} is restricted to its owner` + (users.length > 0 ? ` and ${users.join(", ")}` : " (no other users)");
 }
+__name(describeAccess, "describeAccess");
 async function storeToken(deps, bot, token, restart) {
   const env = deps.manager.environment;
   if (bot.username === void 0) {
@@ -31380,6 +32196,7 @@ async function storeToken(deps, bot, token, restart) {
   }
   return { configured: canonical };
 }
+__name(storeToken, "storeToken");
 async function handleManagedBotUpdate(deps, update) {
   const bot = update.bot;
   if (update.user.id !== deps.ownerId) {
@@ -31430,6 +32247,7 @@ async function handleManagedBotUpdate(deps, update) {
     deps.log(`telling the owner about managed bot ${bot.id} failed: ${error.message}`);
   }
 }
+__name(handleManagedBotUpdate, "handleManagedBotUpdate");
 async function applyManagedAction(deps, action) {
   const bot = {
     botId: action.botId,
@@ -31447,6 +32265,7 @@ async function applyManagedAction(deps, action) {
   });
   return action.restricted ? `${handle(bot)} is now restricted to its owner` + (action.users !== void 0 && action.users.length > 0 ? ` and ${action.users.join(", ")}` : "") : `${handle(bot)} is now open to anyone`;
 }
+__name(applyManagedAction, "applyManagedAction");
 
 // src/sidecar/media-service.ts
 import { lstat as lstat2, stat as stat4 } from "node:fs/promises";
@@ -31489,6 +32308,7 @@ async function downloadMedia(store, telegram, request) {
     ...media.mime !== void 0 && { mime: media.mime }
   };
 }
+__name(downloadMedia, "downloadMedia");
 async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntities) {
   const files = [];
   for (const file of request.files) {
@@ -31531,10 +32351,14 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntit
     ...captionEntities !== void 0 && { captionEntities }
   });
 }
+__name(sendMedia, "sendMedia");
 
 // src/sidecar/membership.ts
 var MEMBERSHIP_RETRY_MS = 10 * 6e4;
 var MembershipLearner = class {
+  static {
+    __name(this, "MembershipLearner");
+  }
   #deps;
   #now;
   #retryMs;
@@ -31629,10 +32453,14 @@ var NOTICE_POLICY = {
 function noticeSilent(kind, quietNotices) {
   return quietNotices && NOTICE_POLICY[kind].quiet;
 }
+__name(noticeSilent, "noticeSilent");
 
 // src/sidecar/peers.ts
 var MINUTE_MS = 6e4;
 var PeerGuard = class {
+  static {
+    __name(this, "PeerGuard");
+  }
   #limits;
   #cooldownMs;
   #now;
@@ -31676,6 +32504,7 @@ var PeerGuard = class {
 function peerGuardNotice(verdict, chat) {
   return verdict === "peer-loop" ? `Peer bots have written too many messages in a row in ${chat} with no person in between; their messages are stored but not passed on until someone writes there.` : `Peer bots are writing too fast in ${chat}; their messages are stored but not passed on until the rate drops.`;
 }
+__name(peerGuardNotice, "peerGuardNotice");
 
 // src/sidecar/permission-relay.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
@@ -31711,15 +32540,21 @@ ${lines.tail}`;
   }
   return { text: text2, entities };
 }
+__name(compose, "compose");
 function shorten(preview) {
   const trimmed = preview.trim();
   return trimmed.length <= PREVIEW_SHOWN ? trimmed : `${trimmed.slice(0, PREVIEW_SHOWN - 1)}\u2026`;
 }
+__name(shorten, "shorten");
 function minutes(ms) {
   const value = Math.round(ms / 6e4);
   return value >= 1 ? `${value} min` : `${Math.round(ms / 1e3)} s`;
 }
+__name(minutes, "minutes");
 var PermissionRelay = class {
+  static {
+    __name(this, "PermissionRelay");
+  }
   #deps;
   #now;
   #events;
@@ -31850,11 +32685,11 @@ var PermissionRelay = class {
       return request.state;
     }
     await new Promise((resolve2) => {
-      const wake = () => {
+      const wake = /* @__PURE__ */ __name(() => {
         clearTimeout(timer);
         request.waiters.delete(wake);
         resolve2();
-      };
+      }, "wake");
       const timer = setTimeout(wake, waitMs);
       timer.unref();
       request.waiters.add(wake);
@@ -31889,13 +32724,13 @@ var PermissionRelay = class {
     if (match === null) {
       return false;
     }
-    const answer = async (text2) => {
+    const answer = /* @__PURE__ */ __name(async (text2) => {
       try {
         await this.#deps.telegram.answerCallback(press.id, text2);
       } catch (error) {
         this.#deps.log(`answering a permission press failed: ${error.message}`);
       }
-    };
+    }, "answer");
     if (press.from.id !== this.#deps.ownerId) {
       this.#events.info("permission.press_refused", "someone other than the owner pressed", {
         request_id: Number(match[1]),
@@ -31993,6 +32828,9 @@ var PermissionRelay = class {
 // src/sidecar/polls.ts
 var MAX_TIMER_MS = 2147483647;
 var PollManager = class {
+  static {
+    __name(this, "PollManager");
+  }
   #deps;
   #timers = /* @__PURE__ */ new Map();
   /** Polls being closed by the sidecar, so Telegram's own close update is not taken for another. */
@@ -32285,6 +33123,7 @@ function toOptions(options) {
     };
   });
 }
+__name(toOptions, "toOptions");
 function toSender(user) {
   const name = senderName(user);
   return {
@@ -32293,6 +33132,7 @@ function toSender(user) {
     ...user.username !== void 0 && { username: user.username }
   };
 }
+__name(toSender, "toSender");
 
 // src/sidecar/server.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
@@ -32301,6 +33141,9 @@ import { createServer } from "node:net";
 
 // src/sidecar/attachment.ts
 var Attachments = class {
+  static {
+    __name(this, "Attachments");
+  }
   #byConnection = /* @__PURE__ */ new Map();
   #bySession = /* @__PURE__ */ new Map();
   #attached;
@@ -32449,6 +33292,9 @@ var SETUP_MODE_REQUESTS = /* @__PURE__ */ new Set([
 ]);
 var NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 var SidecarServer = class {
+  static {
+    __name(this, "SidecarServer");
+  }
   #attachments = new Attachments();
   #connections = /* @__PURE__ */ new Map();
   /** The outcome of the request being handled, for metrics (ok, or the error code). */
@@ -33081,7 +33927,7 @@ var SidecarServer = class {
           );
           return;
         }
-        const allowed = (chatId) => this.#options.canSendTo(chatId);
+        const allowed = /* @__PURE__ */ __name((chatId) => this.#options.canSendTo(chatId), "allowed");
         if (request.chatId !== void 0 && !allowed(request.chatId)) {
           this.#respond(
             connection,
@@ -33827,6 +34673,7 @@ function meterSpanAttributes(meter) {
     "teleclaude.route": meter.route
   };
 }
+__name(meterSpanAttributes, "meterSpanAttributes");
 function buttonsOf(request) {
   return request.buttons === void 0 ? void 0 : {
     buttons: request.buttons,
@@ -33834,6 +34681,7 @@ function buttonsOf(request) {
     ...request.who !== void 0 && { who: request.who }
   };
 }
+__name(buttonsOf, "buttonsOf");
 
 // src/sidecar/status-message.ts
 var STATUS_KINDS = /* @__PURE__ */ new Set([
@@ -33851,6 +34699,7 @@ var NOT_MODIFIED = /message is not modified/i;
 function timeOfDay(at) {
   return new Date(at).toTimeString().slice(0, 5);
 }
+__name(timeOfDay, "timeOfDay");
 function recentLinesOf(text2) {
   const lines = text2.split("\n");
   const start = lines.indexOf(RECENT_HEADER);
@@ -33866,6 +34715,7 @@ function recentLinesOf(text2) {
   }
   return recent;
 }
+__name(recentLinesOf, "recentLinesOf");
 function renderStatus(snapshot, recent, at, clock = timeOfDay) {
   const lines = [
     `\u{1F4DF} @${snapshot.username} status`,
@@ -33887,7 +34737,11 @@ function renderStatus(snapshot, recent, at, clock = timeOfDay) {
   lines.push("", `Updated ${clock(at)}`);
   return lines.join("\n");
 }
+__name(renderStatus, "renderStatus");
 var StatusBoard = class {
+  static {
+    __name(this, "StatusBoard");
+  }
   #deps;
   #clock;
   #recent = [];
@@ -34172,6 +35026,9 @@ var ADMIN_SCHEMA = `
   );
 `;
 var AdminStore = class {
+  static {
+    __name(this, "AdminStore");
+  }
   #db;
   constructor(db) {
     this.#db = db;
@@ -34342,6 +35199,7 @@ function toMembership(row) {
     updatedAt: row.updated_at
   };
 }
+__name(toMembership, "toMembership");
 function readSource(json) {
   try {
     return parseJoinSource(JSON.parse(json));
@@ -34349,6 +35207,7 @@ function readSource(json) {
     return void 0;
   }
 }
+__name(readSource, "readSource");
 
 // src/sidecar/boost-store.ts
 var BOOST_SCHEMA = `
@@ -34366,6 +35225,9 @@ var BOOST_SCHEMA = `
   CREATE INDEX IF NOT EXISTS boosts_by_chat ON boosts (chat_id, expires_at);
 `;
 var BoostStore = class {
+  static {
+    __name(this, "BoostStore");
+  }
   #db;
   constructor(db) {
     this.#db = db;
@@ -34445,6 +35307,7 @@ function toRecord(row) {
     ...row.removed_at !== null && { removedAt: row.removed_at }
   };
 }
+__name(toRecord, "toRecord");
 
 // src/sidecar/guard-store.ts
 var GUARD_SCHEMA = `
@@ -34489,7 +35352,11 @@ function fromRow(r) {
     ...r.owner_message_id !== null && { ownerMessageId: r.owner_message_id }
   };
 }
+__name(fromRow, "fromRow");
 var GuardStore = class {
+  static {
+    __name(this, "GuardStore");
+  }
   #db;
   constructor(db) {
     this.#db = db;
@@ -34579,6 +35446,9 @@ var POLL_SCHEMA = `
   CREATE INDEX IF NOT EXISTS poll_votes_by_poll ON poll_votes (poll_id, id);
 `;
 var PollStore = class {
+  static {
+    __name(this, "PollStore");
+  }
   #db;
   constructor(db) {
     this.#db = db;
@@ -34714,6 +35584,7 @@ function toSummary(row) {
     ...row.closed_by !== null && { closedBy: row.closed_by }
   };
 }
+__name(toSummary, "toSummary");
 
 // src/sidecar/session-store.ts
 import { DatabaseSync } from "node:sqlite";
@@ -34752,6 +35623,7 @@ var RENAMED_TAG_TARGETS = {
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
+__name(isRecord, "isRecord");
 function renameRouteSettings(text2) {
   let settings;
   try {
@@ -34787,6 +35659,7 @@ function renameRouteSettings(text2) {
   }
   return JSON.stringify(settings);
 }
+__name(renameRouteSettings, "renameRouteSettings");
 function upgradeSessionSettings(db) {
   const rows = db.prepare("SELECT session_id, settings FROM session_settings").all();
   const update = db.prepare("UPDATE session_settings SET settings = ? WHERE session_id = ?");
@@ -34797,6 +35670,7 @@ function upgradeSessionSettings(db) {
     }
   }
 }
+__name(upgradeSessionSettings, "upgradeSessionSettings");
 var KEPT_SESSIONS = 50;
 function toRecord2(row) {
   return {
@@ -34807,12 +35681,17 @@ function toRecord2(row) {
     ...row.ended_at !== null && { endedAt: row.ended_at }
   };
 }
+__name(toRecord2, "toRecord");
 var LATEST = `SELECT session_id, label, attached_at, ended, ended_at FROM sessions
                 ORDER BY attached_at DESC, rowid DESC LIMIT 1`;
 function isResumable(latest, sessionId) {
   return latest !== void 0 && latest.sessionId === sessionId && latest.ended === "dropped";
 }
+__name(isResumable, "isResumable");
 var SessionStore = class {
+  static {
+    __name(this, "SessionStore");
+  }
   #upsert;
   #end;
   #endOpen;
@@ -34935,6 +35814,9 @@ var WATCH_SCHEMA = `
 `;
 var MAX_WATCH_ITEMS = 5e3;
 var WatchStore = class {
+  static {
+    __name(this, "WatchStore");
+  }
   #db;
   constructor(db) {
     this.#db = db;
@@ -35080,11 +35962,13 @@ var USAGE_SCHEMA = `
 function utcDay(ms) {
   return new Date(ms).toISOString().slice(0, 10);
 }
+__name(utcDay, "utcDay");
 var DAY_MS2 = 24 * 60 * 60 * 1e3;
 function rangeStart(range, now) {
   const days = range === "today" ? 1 : range === "7d" ? 7 : 30;
   return utcDay(now - (days - 1) * DAY_MS2);
 }
+__name(rangeStart, "rangeStart");
 function mainModel(meter) {
   let best = meter.models[0];
   for (const model of meter.models) {
@@ -35094,6 +35978,7 @@ function mainModel(meter) {
   }
   return best.model;
 }
+__name(mainModel, "mainModel");
 var COLUMN = {
   model: "model",
   session: "session_label",
@@ -35101,6 +35986,9 @@ var COLUMN = {
   day: "day"
 };
 var UsageStore = class {
+  static {
+    __name(this, "UsageStore");
+  }
   #db;
   #add;
   constructor(db) {
@@ -35202,6 +36090,9 @@ var WELCOME_SCHEMA = `
   CREATE INDEX IF NOT EXISTS welcome_messages_due ON welcome_messages (delete_at);
 `;
 var WelcomeStore = class {
+  static {
+    __name(this, "WelcomeStore");
+  }
   #db;
   constructor(db) {
     this.#db = db;
@@ -35287,6 +36178,7 @@ function upgradeWidgets(db) {
     setType.run(widgetTypeOf(row.layout_path), row.id);
   }
 }
+__name(upgradeWidgets, "upgradeWidgets");
 function toWidget(row) {
   return {
     id: row.id,
@@ -35315,11 +36207,16 @@ function toWidget(row) {
     ...row.last_query_at !== null && { lastQueryAt: row.last_query_at }
   };
 }
+__name(toWidget, "toWidget");
 function widgetInfo(widget) {
   const { html: _html, publicData: _public, chatData: _chat, inertData: _inert, ...info2 } = widget;
   return info2;
 }
+__name(widgetInfo, "widgetInfo");
 var WidgetStore = class {
+  static {
+    __name(this, "WidgetStore");
+  }
   #db;
   constructor(db) {
     this.#db = db;
@@ -35407,13 +36304,16 @@ function replyId(message) {
   const target = replyTarget(message);
   return target !== void 0 && !isEphemeral(target) ? target.message_id : null;
 }
+__name(replyId, "replyId");
 function dataDir(env = process.env) {
   const base = env.XDG_DATA_HOME || path9.join(homedir3(), ".local", "share");
   return path9.join(base, "teleclaude");
 }
+__name(dataDir, "dataDir");
 function storePath(bot, dir = dataDir()) {
   return path9.join(dir, `${bot}.sqlite`);
 }
+__name(storePath, "storePath");
 var SCHEMA_VERSION = 31;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
@@ -35629,9 +36529,11 @@ function upgradeTags(db) {
     throw error;
   }
 }
+__name(upgradeTags, "upgradeTags");
 function scopeOf(chatId, threadId) {
   return threadId === void 0 ? { scope: "chat_id = ?", params: [chatId] } : { scope: "chat_id = ? AND thread_id = ?", params: [chatId, threadId] };
 }
+__name(scopeOf, "scopeOf");
 var MEDIA_COLUMNS = "kind, file_id, file_unique_id, mime, size, file_name, width, height, duration, emoji, transcript, transcript_status";
 function toMediaInfo(row) {
   return {
@@ -35651,6 +36553,7 @@ function toMediaInfo(row) {
     }
   };
 }
+__name(toMediaInfo, "toMediaInfo");
 function toHistoryMessage(row) {
   return {
     id: row.message_id,
@@ -35691,8 +36594,12 @@ function toHistoryMessage(row) {
     }
   };
 }
+__name(toHistoryMessage, "toHistoryMessage");
 var SCOPE_COLUMN = { dm: "dm", group: "grp" };
 var MessageStore = class _MessageStore {
+  static {
+    __name(this, "MessageStore");
+  }
   #db;
   /** Polls the bot sent and their votes. */
   polls;
@@ -35938,7 +36845,7 @@ var MessageStore = class _MessageStore {
     }
     const created = message.forum_topic_created;
     const edited = message.forum_topic_edited;
-    const icon = (service) => service?.icon_custom_emoji_id === void 0 ? void 0 : service.icon_custom_emoji_id === "" ? null : service.icon_custom_emoji_id;
+    const icon = /* @__PURE__ */ __name((service) => service?.icon_custom_emoji_id === void 0 ? void 0 : service.icon_custom_emoji_id === "" ? null : service.icon_custom_emoji_id, "icon");
     this.#upsertTopic(chatId, thread, at, {
       activity: message.date * 1e3,
       ...created !== void 0 && {
@@ -35957,12 +36864,12 @@ var MessageStore = class _MessageStore {
     this.#db.prepare("INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at) VALUES (?, ?, ?)").run(chatId, threadId, at);
     const sets = ["updated_at = ?"];
     const values2 = [at];
-    const set = (column, value) => {
+    const set = /* @__PURE__ */ __name((column, value) => {
       if (value !== void 0) {
         sets.push(`${column} = ?`);
         values2.push(value);
       }
-    };
+    }, "set");
     set("name", change.name);
     set("icon_color", change.iconColor);
     set("icon_custom_emoji_id", change.iconEmoji);
@@ -36407,14 +37314,14 @@ var MessageStore = class _MessageStore {
                          AND coalesce(q.actor, '') = coalesce(r.actor, ''))`
     ).all(chatId, ...messageIds);
     const tallies = /* @__PURE__ */ new Map();
-    const tally = (messageId) => {
+    const tally = /* @__PURE__ */ __name((messageId) => {
       let map = tallies.get(messageId);
       if (map === void 0) {
         map = /* @__PURE__ */ new Map();
         tallies.set(messageId, map);
       }
       return map;
-    };
+    }, "tally");
     for (const row of latest) {
       const who2 = row.user_name ?? (row.username !== null ? `@${row.username}` : row.actor ?? "someone");
       for (const reaction of JSON.parse(row.new)) {
@@ -36538,7 +37445,7 @@ var MessageStore = class _MessageStore {
       query.chatId,
       messages.filter((message) => message.ephemeral === void 0).map((message) => message.id)
     );
-    const describe3 = (text2) => describeReaction(text2, (id) => this.customEmoji([id]).get(id));
+    const describe3 = /* @__PURE__ */ __name((text2) => describeReaction(text2, (id) => this.customEmoji([id]).get(id)), "describe");
     for (const message of messages) {
       const summary = message.ephemeral === void 0 ? reactions.get(message.id) : void 0;
       if (summary !== void 0 && summary.length > 0) {
@@ -36652,9 +37559,9 @@ var MessageStore = class _MessageStore {
     const params = [...scopeParams];
     const where = [scope];
     const range = query.range;
-    const delivered = (count) => this.#db.prepare(
+    const delivered = /* @__PURE__ */ __name((count) => this.#db.prepare(
       `SELECT id FROM messages WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT ?`
-    ).all(...scopeParams, count);
+    ).all(...scopeParams, count), "delivered");
     switch (range.kind) {
       case "since-instruction": {
         const latest = delivered(2);
@@ -36864,8 +37771,8 @@ var MessageStore = class _MessageStore {
   }
   /** Related rows older than `before` whose message is gone (kept messages keep theirs). */
   #dropOrphans(before) {
-    const gone = (table) => `NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ${table}.chat_id
-         AND (m.message_id = ${table}.message_id OR m.ephemeral_id = ${table}.message_id))`;
+    const gone = /* @__PURE__ */ __name((table) => `NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ${table}.chat_id
+         AND (m.message_id = ${table}.message_id OR m.ephemeral_id = ${table}.message_id))`, "gone");
     this.#db.exec("DELETE FROM media WHERE message_row NOT IN (SELECT id FROM messages)");
     this.#db.exec("DELETE FROM message_edits WHERE message_row NOT IN (SELECT id FROM messages)");
     this.#db.prepare(`DELETE FROM reactions WHERE at < ? AND ${gone("reactions")}`).run(before);
@@ -37300,6 +38207,9 @@ var MessageStore = class _MessageStore {
 var HOUR_MS = 60 * 60 * 1e3;
 var PREVIEW_CHARS = 200;
 var StrangerGate = class {
+  static {
+    __name(this, "StrangerGate");
+  }
   #now;
   #recent = /* @__PURE__ */ new Map();
   constructor(now = Date.now) {
@@ -37323,6 +38233,9 @@ var StrangerGate = class {
 };
 var PRESS2 = /^s:(\d{1,15}):(dm|group|both|deny|forget)$/;
 var AccessRequests = class {
+  static {
+    __name(this, "AccessRequests");
+  }
   #deps;
   #now;
   constructor(deps) {
@@ -37474,6 +38387,7 @@ function requestText(request, preview) {
   }
   return lines.join("\n");
 }
+__name(requestText, "requestText");
 function keyboardFor2(request) {
   const id = request.userId;
   const scope = request.lastChatType === "private" ? "dm" : "group";
@@ -37500,14 +38414,17 @@ function keyboardFor2(request) {
     ]
   };
 }
+__name(keyboardFor2, "keyboardFor");
 function who(request) {
   const name = request.name ?? request.username ?? "someone";
   const handle2 = request.username !== void 0 && request.username !== name ? `@${request.username}, ` : "";
   return `${name} (${handle2}id ${request.userId})`;
 }
+__name(who, "who");
 function when(ms) {
   return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
+__name(when, "when");
 
 // src/sidecar/tags.ts
 function hashtagsOf(message) {
@@ -37526,6 +38443,7 @@ function hashtagsOf(message) {
   }
   return [...tags];
 }
+__name(hashtagsOf, "hashtagsOf");
 function matchTags(tags, watches, chatId, allowed, stranger = false) {
   if (tags.length === 0) {
     return { matched: [], others: [] };
@@ -37554,6 +38472,7 @@ function matchTags(tags, watches, chatId, allowed, stranger = false) {
     ...stranger && { stranger: true }
   };
 }
+__name(matchTags, "matchTags");
 function strangerWatch(watch, route2) {
   const { instructions: _instructions, model: _model, ...rest } = watch;
   return {
@@ -37563,6 +38482,7 @@ function strangerWatch(watch, route2) {
     ...route2.model !== void 0 && { model: route2.model }
   };
 }
+__name(strangerWatch, "strangerWatch");
 function tagRetention(matched) {
   let best;
   for (const watch of matched) {
@@ -37576,6 +38496,7 @@ function tagRetention(matched) {
   }
   return best;
 }
+__name(tagRetention, "tagRetention");
 function tagDelivery(match, addressed, forwardedFrom) {
   const lead = match.dispatch ?? match.matched[0];
   if (lead === void 0) {
@@ -37593,6 +38514,7 @@ function tagDelivery(match, addressed, forwardedFrom) {
     ...match.stranger === true && { noSession: true }
   };
 }
+__name(tagDelivery, "tagDelivery");
 
 // src/sidecar/telegram.ts
 var import_grammy = __toESM(require_mod2(), 1);
@@ -37610,6 +38532,7 @@ function seriesKey(attributes) {
     Object.entries(attributes).filter(([, value]) => value !== void 0).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
   );
 }
+__name(seriesKey, "seriesKey");
 function plain(attributes) {
   const out = {};
   for (const [key, value] of Object.entries(attributes)) {
@@ -37619,6 +38542,7 @@ function plain(attributes) {
   }
   return out;
 }
+__name(plain, "plain");
 var Instrument = class {
   constructor(definition, kind) {
     this.definition = definition;
@@ -37626,8 +38550,14 @@ var Instrument = class {
   }
   definition;
   kind;
+  static {
+    __name(this, "Instrument");
+  }
 };
 var Counter = class extends Instrument {
+  static {
+    __name(this, "Counter");
+  }
   #series = /* @__PURE__ */ new Map();
   add(value = 1, attributes = {}) {
     if (this.kind === "counter" && value < 0) {
@@ -37653,6 +38583,9 @@ var Counter = class extends Instrument {
   }
 };
 var ObservableGauge = class extends Instrument {
+  static {
+    __name(this, "ObservableGauge");
+  }
   #observe;
   constructor(definition, observe) {
     super(definition, "gauge");
@@ -37674,6 +38607,9 @@ var ObservableGauge = class extends Instrument {
   }
 };
 var Histogram = class extends Instrument {
+  static {
+    __name(this, "Histogram");
+  }
   #bounds;
   #series = /* @__PURE__ */ new Map();
   constructor(definition, bounds) {
@@ -37732,6 +38668,9 @@ var Histogram = class extends Instrument {
   }
 };
 var MetricsRegistry = class {
+  static {
+    __name(this, "MetricsRegistry");
+  }
   #instruments = /* @__PURE__ */ new Map();
   counter(definition) {
     return this.#add(new Counter(definition, "counter"));
@@ -37762,6 +38701,7 @@ var CUMULATIVE = 2;
 function nanos2(ms) {
   return `${BigInt(Math.round(ms)) * 1000000n}`;
 }
+__name(nanos2, "nanos");
 function encodeMetricsLine(metrics, resource, scope, startedAt, now) {
   const start = nanos2(startedAt);
   const time = nanos2(now);
@@ -37824,9 +38764,11 @@ function encodeMetricsLine(metrics, resource, scope, startedAt, now) {
     ]
   });
 }
+__name(encodeMetricsLine, "encodeMetricsLine");
 function numberValue(value) {
   return Number.isSafeInteger(value) ? { asInt: String(value) } : { asDouble: value };
 }
+__name(numberValue, "numberValue");
 
 // src/sidecar/telemetry.ts
 function classifyApiError(code) {
@@ -37846,12 +38788,16 @@ function classifyApiError(code) {
       return code !== void 0 && code >= 500 ? "server" : "error";
   }
 }
+__name(classifyApiError, "classifyApiError");
 var DURATION_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
 var LAG_BUCKETS = [0.5, 1, 2, 5, 15, 60, 300, 1800];
 var WIDGET_ANSWER_BUCKETS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 12, 15];
 var TRANSCRIPTION_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 300];
 var PERMISSION_BUCKETS = [1, 2, 5, 10, 30, 60, 120, 300, 600, 1800];
 var SidecarTelemetry = class {
+  static {
+    __name(this, "SidecarTelemetry");
+  }
   registry = new MetricsRegistry();
   tracer;
   startedAt;
@@ -38027,7 +38973,7 @@ var SidecarTelemetry = class {
       description: "Owner alerts by kind and phase (raised, sent, suppressed by the cooldown, recovered, failed to send)",
       unit: "{alert}"
     });
-    const token = (name, description) => r.counter({ name: `gen_ai.client.inference.usage.${name}`, description, unit: "{token}" });
+    const token = /* @__PURE__ */ __name((name, description) => r.counter({ name: `gen_ai.client.inference.usage.${name}`, description, unit: "{token}" }), "token");
     this.#tokens = {
       input: token("input_tokens", "Input (prompt) tokens used, including cached tokens"),
       output: token("output_tokens", "Output tokens used"),
@@ -38057,8 +39003,8 @@ var SidecarTelemetry = class {
       },
       PERMISSION_BUCKETS
     );
-    const o = () => this.#observations;
-    const seconds = (ms) => ms === void 0 ? void 0 : ms / 1e3;
+    const o = /* @__PURE__ */ __name(() => this.#observations, "o");
+    const seconds = /* @__PURE__ */ __name((ms) => ms === void 0 ? void 0 : ms / 1e3, "seconds");
     r.gauge(
       { name: "teleclaude.build.info", description: "Always 1; the resource carries the version" },
       () => 1
@@ -38295,12 +39241,12 @@ var SidecarTelemetry = class {
   /** Appends a metrics snapshot to `write` every `intervalMs` (and once at stop). */
   startWriting(write, resource, scope, intervalMs) {
     this.stopWriting();
-    const flush = () => {
+    const flush = /* @__PURE__ */ __name(() => {
       try {
         write(encodeMetricsLine(this.snapshot(), resource, scope, this.startedAt, this.#now()));
       } catch {
       }
-    };
+    }, "flush");
     this.#timer = setInterval(flush, intervalMs);
     this.#timer.unref();
     this.#flush = flush;
@@ -38327,6 +39273,7 @@ function describeUpdate(raw) {
   const chatId = chatIdOf(raw[type]);
   return { type, ...chatId !== void 0 && { chatId } };
 }
+__name(describeUpdate, "describeUpdate");
 function chatIdOf(payload) {
   if (typeof payload !== "object" || payload === null) {
     return void 0;
@@ -38338,6 +39285,7 @@ function chatIdOf(payload) {
   }
   return message === void 0 ? void 0 : chatIdOf(message);
 }
+__name(chatIdOf, "chatIdOf");
 var CONTENT = /* @__PURE__ */ new Set([
   "text",
   "caption",
@@ -38410,7 +39358,11 @@ function unrecognisedMessage(message) {
   const unknown = fields.filter((field2) => !METADATA.has(field2));
   return { kind: unknown.length > 0 ? unknown.join(",") : "none", fields };
 }
+__name(unrecognisedMessage, "unrecognisedMessage");
 var OncePerKind = class {
+  static {
+    __name(this, "OncePerKind");
+  }
   #window;
   #seen = /* @__PURE__ */ new Map();
   /** `windowMs`: how long a kind is held back after it is let through. */
@@ -38450,6 +39402,7 @@ function displayName(user) {
   const name = [user.first_name, user.last_name].filter((part) => typeof part === "string" && part !== "").join(" ");
   return name === "" ? void 0 : name;
 }
+__name(displayName, "displayName");
 function parseInviteLink(raw) {
   if (typeof raw !== "object" || raw === null) {
     return void 0;
@@ -38472,6 +39425,7 @@ function parseInviteLink(raw) {
     ...typeof r.creates_join_request === "boolean" && { approval: r.creates_join_request }
   };
 }
+__name(parseInviteLink, "parseInviteLink");
 var EPHEMERAL_REPLY_WINDOW_MS = 15e3;
 function parseBoostUpdate(kind, raw) {
   if (raw === null || typeof raw !== "object") {
@@ -38510,7 +39464,11 @@ function parseBoostUpdate(kind, raw) {
   }
   return { ...base, kind, removedAt: u.remove_date };
 }
+__name(parseBoostUpdate, "parseBoostUpdate");
 var Telegram = class {
+  static {
+    __name(this, "Telegram");
+  }
   #token;
   #api;
   #log;
@@ -38536,7 +39494,7 @@ var Telegram = class {
    * polling heartbeat, a failure is the last error (method and Telegram's
    * description only; payloads are never looked at).
    */
-  #observe = async (prev, method, payload, signal) => {
+  #observe = /* @__PURE__ */ __name(async (prev, method, payload, signal) => {
     const telemetry = this.#telemetry;
     const traced = telemetry?.tracer.enabled === true && method !== "getUpdates";
     const span = traced ? telemetry.tracer.start(`telegram ${method}`, {
@@ -38544,7 +39502,7 @@ var Telegram = class {
       attributes: { "telegram.method": method }
     }) : void 0;
     const started = performance.now();
-    const elapsed = () => (performance.now() - started) / 1e3;
+    const elapsed = /* @__PURE__ */ __name(() => (performance.now() - started) / 1e3, "elapsed");
     try {
       const result = await prev(method, payload, signal);
       if (result.ok) {
@@ -38570,7 +39528,7 @@ var Telegram = class {
     } finally {
       span?.end();
     }
-  };
+  }, "#observe");
   async identify() {
     const me = await this.#api.getMe();
     if (!me.username) {
@@ -38628,7 +39586,7 @@ var Telegram = class {
         "Telegram cannot send an album ephemerally: send the files one at a time, or publicly"
       );
     }
-    const send = (threadId) => files.length === 1 ? this.#sendOne(chatId, files[0], options, threadId).then((id) => [id]) : this.#sendAlbum(chatId, files, options, threadId);
+    const send = /* @__PURE__ */ __name((threadId) => files.length === 1 ? this.#sendOne(chatId, files[0], options, threadId).then((id) => [id]) : this.#sendAlbum(chatId, files, options, threadId), "send");
     try {
       return await send(options.threadId);
     } catch (error) {
@@ -38825,7 +39783,7 @@ var Telegram = class {
       this.#api.getChat(chatId),
       this.#api.getChatMember(chatId, botId)
     ]);
-    const switchedOn = (value) => Object.entries(value ?? {}).filter(([key, on]) => key.startsWith("can_") && on === true).map(([key]) => key);
+    const switchedOn = /* @__PURE__ */ __name((value) => Object.entries(value ?? {}).filter(([key, on]) => key.startsWith("can_") && on === true).map(([key]) => key), "switchedOn");
     return {
       id: Number(chat.id),
       ...typeof chat.title === "string" && { title: chat.title },
@@ -38960,7 +39918,7 @@ var Telegram = class {
       bot.on("callback_query", (ctx) => onCallback(ctx.callbackQuery));
     }
     if (onMembership !== void 0) {
-      const member = (kind, update) => {
+      const member = /* @__PURE__ */ __name((kind, update) => {
         const u = update;
         const link = parseInviteLink(u.invite_link);
         return onMembership({
@@ -38974,7 +39932,7 @@ var Telegram = class {
           ...u.via_chat_folder_invite_link === true && { viaFolderLink: true },
           date: u.date
         });
-      };
+      }, "member");
       bot.on("my_chat_member", (ctx) => member("bot", ctx.myChatMember));
       bot.on("chat_member", (ctx) => member("member", ctx.chatMember));
       bot.on("chat_join_request", (ctx) => {
@@ -39039,6 +39997,7 @@ var Telegram = class {
 function isMissingThread(error) {
   return error instanceof import_grammy.GrammyError && error.error_code === 400 && /thread not found|topic.*(closed|deleted|not found)/i.test(error.description);
 }
+__name(isMissingThread, "isMissingThread");
 function classifyPollingError(error) {
   if (error instanceof import_grammy.GrammyError) {
     if (error.error_code === 409) {
@@ -39050,9 +40009,11 @@ function classifyPollingError(error) {
   }
   return { kind: "error", message: describeError(error) };
 }
+__name(classifyPollingError, "classifyPollingError");
 function describeError(error) {
   return error instanceof Error ? error.message : String(error);
 }
+__name(describeError, "describeError");
 function reactionTypes(reaction) {
   if (reaction === void 0) {
     return [];
@@ -39060,6 +40021,7 @@ function reactionTypes(reaction) {
   const customId = customEmojiIdOf(reaction);
   return customId !== void 0 ? [{ type: "custom_emoji", custom_emoji_id: customId }] : [{ type: "emoji", emoji: reaction }];
 }
+__name(reactionTypes, "reactionTypes");
 function customEmojiInfo(sticker) {
   if (sticker.custom_emoji_id === void 0) {
     return void 0;
@@ -39071,6 +40033,7 @@ function customEmojiInfo(sticker) {
     format: sticker.is_video ? "video" : sticker.is_animated ? "animated" : "static"
   };
 }
+__name(customEmojiInfo, "customEmojiInfo");
 function ephemeralParams(ephemeral) {
   if (ephemeral === void 0) {
     return {};
@@ -39082,6 +40045,7 @@ function ephemeralParams(ephemeral) {
     }
   };
 }
+__name(ephemeralParams, "ephemeralParams");
 function sentId(sent, ephemeral) {
   if (ephemeral === void 0) {
     return sent.message_id;
@@ -39092,11 +40056,13 @@ function sentId(sent, ephemeral) {
   }
   return id;
 }
+__name(sentId, "sentId");
 async function callApiAs(token, environment, method, params) {
   const api = new import_grammy.Api(token.reveal(), clientOptions(environment).client);
   const raw = api.raw;
   return raw[method]?.call(api.raw, params);
 }
+__name(callApiAs, "callApiAs");
 function clientOptions(environment, customFetch) {
   return {
     client: {
@@ -39106,10 +40072,12 @@ function clientOptions(environment, customFetch) {
     }
   };
 }
+__name(clientOptions, "clientOptions");
 function fileDownloadUrl(token, filePath, environment) {
   const prefix2 = environment === "test" ? "test/" : "";
   return `https://api.telegram.org/file/bot${token}/${prefix2}${filePath}`;
 }
+__name(fileDownloadUrl, "fileDownloadUrl");
 
 // src/sidecar/transcriber.ts
 import { execFile as execFile2 } from "node:child_process";
@@ -39131,6 +40099,9 @@ var DEFAULT_GRACE_MS = 1e4;
 var BREAK_STALE_MS = 1e4;
 var MAX_ATTEMPTS = 20;
 var Lock = class {
+  static {
+    __name(this, "Lock");
+  }
   #path;
   #pid;
   constructor(path13, pid) {
@@ -39150,7 +40121,7 @@ async function acquireLock(lockPath, options = {}) {
   const isAlive = options.isAlive ?? processExists;
   const isServing = options.isServing ?? (async () => false);
   const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
-  const holderIsLive = async () => {
+  const holderIsLive = /* @__PURE__ */ __name(async () => {
     const info2 = await stat5(lockPath).catch(() => void 0);
     if (info2 === void 0) {
       return false;
@@ -39164,7 +40135,7 @@ async function acquireLock(lockPath, options = {}) {
       return false;
     }
     return young || await isServing();
-  };
+  }, "holderIsLive");
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     if (await tryCreate(lockPath, pid)) {
       return new Lock(lockPath, pid);
@@ -39176,6 +40147,7 @@ async function acquireLock(lockPath, options = {}) {
   }
   throw new Error(`could not acquire ${lockPath}`);
 }
+__name(acquireLock, "acquireLock");
 function processExists(pid) {
   try {
     process.kill(pid, 0);
@@ -39184,19 +40156,21 @@ function processExists(pid) {
     return error.code === "EPERM";
   }
 }
+__name(processExists, "processExists");
 function socketIsServing(socketPath, timeoutMs = 500) {
   return new Promise((resolve2) => {
     const socket = connect2(socketPath);
-    const done = (serving) => {
+    const done = /* @__PURE__ */ __name((serving) => {
       clearTimeout(timer);
       socket.destroy();
       resolve2(serving);
-    };
+    }, "done");
     const timer = setTimeout(() => done(false), timeoutMs);
     socket.once("connect", () => done(true));
     socket.once("error", () => done(false));
   });
 }
+__name(socketIsServing, "socketIsServing");
 async function tryCreate(lockPath, pid) {
   let handle2;
   try {
@@ -39215,6 +40189,7 @@ async function tryCreate(lockPath, pid) {
   }
   return true;
 }
+__name(tryCreate, "tryCreate");
 async function breakStaleLock(lockPath, pid, holderIsLive) {
   const breakPath = `${lockPath}.break`;
   if (!await tryCreate(breakPath, pid)) {
@@ -39236,20 +40211,23 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
     });
   }
 }
+__name(breakStaleLock, "breakStaleLock");
 async function readPid(file) {
   const text2 = await readFile4(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text2.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
+__name(readPid, "readPid");
 function delay(ms) {
   return new Promise((resolve2) => setTimeout(resolve2, ms));
 }
+__name(delay, "delay");
 
 // src/shared/transcription-env.ts
 var MARKER = ".teleclaude-whisper";
 var PACKAGES = ["faster-whisper==1.2.1", "av<16"];
 var GPU_PACKAGES = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"];
-var runProgram = (program, args) => new Promise((resolve2) => {
+var runProgram = /* @__PURE__ */ __name((program, args) => new Promise((resolve2) => {
   execFile(
     program,
     [...args],
@@ -39263,8 +40241,11 @@ var runProgram = (program, args) => new Promise((resolve2) => {
       });
     }
   );
-});
+}), "runProgram");
 var TranscriptionEnvError = class extends Error {
+  static {
+    __name(this, "TranscriptionEnvError");
+  }
   name = "TranscriptionEnvError";
 };
 async function envState(dir) {
@@ -39303,6 +40284,7 @@ async function envState(dir) {
     };
   }
 }
+__name(envState, "envState");
 async function installEnv(config, deps = {}) {
   const run = deps.run ?? runProgram;
   const progress = deps.progress ?? (() => {
@@ -39317,7 +40299,7 @@ async function installEnv(config, deps = {}) {
     );
   }
   await mkdir3(path10.dirname(dir), { recursive: true });
-  const lock = await acquireLock(`${dir}.lock`, { isServing: async () => true });
+  const lock = await acquireLock(`${dir}.lock`, { isServing: /* @__PURE__ */ __name(async () => true, "isServing") });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
   }
@@ -39328,7 +40310,7 @@ async function installEnv(config, deps = {}) {
     gpuLibraries: gpu,
     installedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
-  const step = async (label, program, args) => {
+  const step = /* @__PURE__ */ __name(async (label, program, args) => {
     progress(label);
     const result = await run(program, args);
     if (result.code !== 0) {
@@ -39337,7 +40319,7 @@ async function installEnv(config, deps = {}) {
       );
     }
     return result;
-  };
+  }, "step");
   try {
     if (before.state !== "managed") {
       const check = await run(python, ["-c", "import venv, ensurepip"]);
@@ -39391,6 +40373,7 @@ async function installEnv(config, deps = {}) {
     await lock.release();
   }
 }
+__name(installEnv, "installEnv");
 function transcribeCommand(config, script = transcriberScript()) {
   if (config.kind === "command") {
     return [...config.command];
@@ -39407,6 +40390,7 @@ function transcribeCommand(config, script = transcriberScript()) {
     "{input}"
   ];
 }
+__name(transcribeCommand, "transcribeCommand");
 function transcriberScript(from = import.meta.url) {
   const here = path10.dirname(fileURLToPath2(from));
   const candidates = [
@@ -39415,20 +40399,24 @@ function transcriberScript(from = import.meta.url) {
   ];
   return candidates.find((file) => existsSync3(file)) ?? candidates[0];
 }
+__name(transcriberScript, "transcriberScript");
 async function hasNvidiaGpu(run = runProgram) {
   const result = await run("nvidia-smi", ["-L"]);
   return result.code === 0 && /GPU/.test(result.stdout);
 }
+__name(hasNvidiaGpu, "hasNvidiaGpu");
 async function writeMarker(dir, marker) {
   await writeFile(path10.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
+__name(writeMarker, "writeMarker");
 function lastLines(text2) {
   return text2.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
 }
+__name(lastLines, "lastLines");
 
 // src/sidecar/transcriber.ts
-var runCommand = (program, args, timeoutMs) => new Promise((resolve2) => {
+var runCommand = /* @__PURE__ */ __name((program, args, timeoutMs) => new Promise((resolve2) => {
   execFile2(
     program,
     [...args],
@@ -39444,7 +40432,7 @@ var runCommand = (program, args, timeoutMs) => new Promise((resolve2) => {
       });
     }
   );
-});
+}), "runCommand");
 var TranscribeError = class extends Error {
   /** Whether the transcriber ran and failed (worth storing), as opposed to a refusal before running. */
   constructor(message, ran = false) {
@@ -39452,9 +40440,15 @@ var TranscribeError = class extends Error {
     this.ran = ran;
   }
   ran;
+  static {
+    __name(this, "TranscribeError");
+  }
   name = "TranscribeError";
 };
 var Transcriber = class {
+  static {
+    __name(this, "Transcriber");
+  }
   #options;
   #run;
   #queue = Promise.resolve();
@@ -39559,6 +40553,9 @@ var Transcriber = class {
 // src/sidecar/transcription.ts
 import { stat as stat7 } from "node:fs/promises";
 var Transcription = class {
+  static {
+    __name(this, "Transcription");
+  }
   #config;
   #log;
   #deps;
@@ -39586,7 +40583,7 @@ var Transcription = class {
       this.#log(`transcription: installing into ${config.venv}`);
       this.#installing = installEnv(config, {
         ...this.#deps,
-        progress: (line) => this.#log(`transcription: ${line}`)
+        progress: /* @__PURE__ */ __name((line) => this.#log(`transcription: ${line}`), "progress")
       }).then(
         () => {
           this.#state = "ready";
@@ -39642,6 +40639,9 @@ var Transcription = class {
 var TYPING_INTERVAL_MS = 4e3;
 var TYPING_TIMEOUT_MS = CHAT_ACTION_MAX_MS;
 var TypingIndicator = class {
+  static {
+    __name(this, "TypingIndicator");
+  }
   #send;
   #timeoutMs;
   #log;
@@ -39659,11 +40659,11 @@ var TypingIndicator = class {
   start(chatId, threadId, action = "typing", timeoutMs = this.#timeoutMs) {
     const key = keyOf(chatId, threadId);
     this.#clear(key);
-    const send = () => {
+    const send = /* @__PURE__ */ __name(() => {
       this.#send(chatId, threadId, action).catch((error) => {
         this.#log(`showing "${action}" in chat ${chatId} failed: ${error.message}`);
       });
-    };
+    }, "send");
     send();
     const interval = setInterval(send, TYPING_INTERVAL_MS);
     const timeout = setTimeout(() => this.#clear(key), timeoutMs);
@@ -39704,6 +40704,7 @@ var TypingIndicator = class {
 function keyOf(chatId, threadId) {
   return threadId === void 0 ? `${chatId}` : `${chatId}:${threadId}`;
 }
+__name(keyOf, "keyOf");
 
 // src/sidecar/watch-github.ts
 var GITHUB_API = "https://api.github.com";
@@ -39713,11 +40714,12 @@ function fetchGet(timeoutMs = HTTP_TIMEOUT_MS) {
     const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
     return {
       status: response.status,
-      header: (name) => response.headers.get(name) ?? void 0,
-      json: () => response.json()
+      header: /* @__PURE__ */ __name((name) => response.headers.get(name) ?? void 0, "header"),
+      json: /* @__PURE__ */ __name(() => response.json(), "json")
     };
   };
 }
+__name(fetchGet, "fetchGet");
 var MAX_TITLE = 300;
 function isoTime(value) {
   if (typeof value !== "string") {
@@ -39726,6 +40728,7 @@ function isoTime(value) {
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : void 0;
 }
+__name(isoTime, "isoTime");
 function parseGithubItem(value) {
   if (value === null || typeof value !== "object") {
     return void 0;
@@ -39761,6 +40764,7 @@ function parseGithubItem(value) {
     ...mergedAt !== void 0 && { mergedAt }
   };
 }
+__name(parseGithubItem, "parseGithubItem");
 var HEADERS = {
   accept: "application/vnd.github+json",
   "x-github-api-version": "2022-11-28",
@@ -39856,8 +40860,9 @@ async function pollGithubRepo(repo, state, http, now, api = GITHUB_API) {
   });
   return { kind: "ok", events };
 }
+__name(pollGithubRepo, "pollGithubRepo");
 function changesOf(repo, item, before, baselineAt, sinceMs) {
-  const event = (action, at) => ({
+  const event = /* @__PURE__ */ __name((action, at) => ({
     source: "github",
     repo,
     kind: item.kind,
@@ -39870,8 +40875,8 @@ function changesOf(repo, item, before, baselineAt, sinceMs) {
     labels: item.labels,
     url: item.url,
     at
-  });
-  const ended = () => item.state === "merged" ? event("merged", item.mergedAt ?? item.updatedAt) : event("closed", item.closedAt ?? item.updatedAt);
+  }), "event");
+  const ended = /* @__PURE__ */ __name(() => item.state === "merged" ? event("merged", item.mergedAt ?? item.updatedAt) : event("closed", item.closedAt ?? item.updatedAt), "ended");
   if (before === void 0) {
     if (item.createdAt >= baselineAt) {
       return item.state === "open" ? [event("opened", item.createdAt)] : [event("opened", item.createdAt), ended()];
@@ -39887,6 +40892,7 @@ function changesOf(repo, item, before, baselineAt, sinceMs) {
   }
   return [ended()];
 }
+__name(changesOf, "changesOf");
 function retryAt(response, now) {
   const after = Number(response.header("retry-after"));
   if (Number.isFinite(after) && after > 0) {
@@ -39898,11 +40904,15 @@ function retryAt(response, now) {
   }
   return void 0;
 }
+__name(retryAt, "retryAt");
 
 // src/sidecar/watch.ts
 var MAX_WATCH_BACKOFF_MS = 60 * 60 * 1e3;
 var NOT_FOUND_RETRY_MS = 60 * 60 * 1e3;
 var WatchService = class {
+  static {
+    __name(this, "WatchService");
+  }
   #deps;
   #now;
   #runs = /* @__PURE__ */ new Map();
@@ -39977,10 +40987,10 @@ var WatchService = class {
     const outcome = await pollGithubRepo(
       repo,
       {
-        cursor: () => store.cursor("github", repo),
-        setCursor: (cursor) => store.setCursor("github", repo, cursor),
-        states: (items) => store.states("github", repo, items),
-        setStates: (items) => store.setStates("github", repo, items)
+        cursor: /* @__PURE__ */ __name(() => store.cursor("github", repo), "cursor"),
+        setCursor: /* @__PURE__ */ __name((cursor) => store.setCursor("github", repo, cursor), "setCursor"),
+        states: /* @__PURE__ */ __name((items) => store.states("github", repo, items), "states"),
+        setStates: /* @__PURE__ */ __name((items) => store.setStates("github", repo, items), "setStates")
       },
       this.#deps.http,
       this.#now(),
@@ -40234,6 +41244,9 @@ var WIDGET_INERT_AFTER_MS = 3e4;
 var WIDGET_REPORT_LIMIT = 50;
 var DELETE_WINDOW_MS = 48 * 60 * 60 * 1e3;
 var WidgetService = class {
+  static {
+    __name(this, "WidgetService");
+  }
   #deps;
   #now;
   #pending = /* @__PURE__ */ new Map();
@@ -40387,14 +41400,14 @@ var WidgetService = class {
       query_id: query.id,
       data_bytes: Buffer.byteLength(query.data ?? "")
     };
-    const routed = (to) => {
+    const routed = /* @__PURE__ */ __name((to) => {
       this.#deps.metrics?.query(to);
       this.#events.info(
         "widget.query",
         to === "session" ? "a widget request went to the attached session" : `a widget request was answered empty (${to})`,
         { ...queryAttributes, route: to, ...to === "session" && { session: this.#driver } }
       );
-    };
+    }, "routed");
     if (widget === void 0 || route2 !== "session") {
       routed(route2);
       await this.#answerQuietly(query.id, void 0);
@@ -40820,6 +41833,7 @@ async function readLayout(path13) {
   const text2 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text2;
 }
+__name(readLayout, "readLayout");
 
 // src/sidecar/app.ts
 var RECENT_JOINS = 5;
@@ -40833,6 +41847,7 @@ function recentJoins(events) {
     return [`${who2} (id ${event.user.id}), ${when2} UTC: ${describeJoinSource(event.source)}`];
   });
 }
+__name(recentJoins, "recentJoins");
 var BUTTON_NOT_ALLOWED = "Only people allowed to use this bot can press these buttons.";
 var BUTTON_OWNER_ONLY = "Only the bot's owner can do this.";
 var BUTTON_ALREADY_ANSWERED = "This was already answered.";
@@ -40844,22 +41859,24 @@ function pressUser(from) {
     ...from.username !== void 0 && { username: from.username }
   };
 }
+__name(pressUser, "pressUser");
 function threadOf(message) {
   return message.is_topic_message ? message.message_thread_id : void 0;
 }
+__name(threadOf, "threadOf");
 async function publishMenus(telegram, bot, commands, log2) {
   const sorted = [...commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0);
-  const configured = (inGroups) => sorted.map(([command, { description, ephemeral }]) => ({
+  const configured = /* @__PURE__ */ __name((inGroups) => sorted.map(([command, { description, ephemeral }]) => ({
     command,
     description,
     ...inGroups && ephemeral === true && { ephemeral: true }
-  }));
+  })), "configured");
   const entries = Object.entries(BOT_COMMANDS);
-  const toMenu = (list, inGroups) => list.map(([command, { description }]) => ({
+  const toMenu = /* @__PURE__ */ __name((list, inGroups) => list.map(([command, { description }]) => ({
     command,
     description,
     ...inGroups && { ephemeral: true }
-  }));
+  })), "toMenu");
   const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
   const menus = [
     {
@@ -40886,9 +41903,11 @@ async function publishMenus(telegram, bot, commands, log2) {
     }
   }
 }
+__name(publishMenus, "publishMenus");
 function mergeCommands(configured, project2) {
   return new Map([...configured, ...Object.entries(project2)]);
 }
+__name(mergeCommands, "mergeCommands");
 var COLLECTED_REACTION = "\u{1F440}";
 var READ_REACTION = "\u{1F44C}";
 var DELIVERED_REACTION = "\u{1F440}";
@@ -40910,6 +41929,7 @@ var LATE_DELIVERY_MS = 6e4;
 function staleNotice(count) {
   return `I was offline; ${count} earlier message${count === 1 ? " is" : "s are"} kept for the session, but not acted on automatically.`;
 }
+__name(staleNotice, "staleNotice");
 var PHOTO_CAPTION_CHARS = 1024;
 function topicLink(chatId, threadId, botUsername) {
   if (chatId > 0) {
@@ -40918,15 +41938,16 @@ function topicLink(chatId, threadId, botUsername) {
   const id = String(-chatId);
   return id.startsWith("100") && id.length > 3 ? `https://t.me/c/${id.slice(3)}/${threadId}` : void 0;
 }
+__name(topicLink, "topicLink");
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
   const { bot, telegram, store, log: log2 } = deps;
   const telemetry = deps.telemetry ?? new SidecarTelemetry();
   const adminSpans = /* @__PURE__ */ new Map();
-  const recordSent = (sent) => {
+  const recordSent = /* @__PURE__ */ __name((sent) => {
     store.recordSent(sent);
     telemetry.sent(sent.by === "sidecar" ? "sidecar" : "session", sent.messageIds.length);
-  };
+  }, "recordSent");
   const events = deps.logger ?? new Logger({ level: "debug", sinks: [(record) => log2(record.body)] });
   const now = deps.now ?? Date.now;
   const startedAt = now();
@@ -40936,10 +41957,10 @@ async function startSidecar(deps) {
   const identity = await telegram.identify();
   events.info("telegram.identity", "connected to Telegram", { bot_id: identity.id });
   const membership = new MembershipLearner({
-    lookup: (chatId) => telegram.describeGroup(chatId, identity.id),
-    membership: (chatId) => store.admin.membership(chatId),
-    setMembership: (m) => store.admin.setMembership(m),
-    report: (outcome) => {
+    lookup: /* @__PURE__ */ __name((chatId) => telegram.describeGroup(chatId, identity.id), "lookup"),
+    membership: /* @__PURE__ */ __name((chatId) => store.admin.membership(chatId), "membership"),
+    setMembership: /* @__PURE__ */ __name((m) => store.admin.setMembership(m), "setMembership"),
+    report: /* @__PURE__ */ __name((outcome) => {
       if (outcome.kind === "learned") {
         events.info("membership.learned", "learned the bot's membership of a group", {
           chat_id: outcome.chatId,
@@ -40955,14 +41976,14 @@ async function startSidecar(deps) {
           }
         );
       }
-    },
+    }, "report"),
     now
   });
-  const commands = () => mergeCommands(bot.commands, server.attachedCommands);
+  const commands = /* @__PURE__ */ __name(() => mergeCommands(bot.commands, server.attachedCommands), "commands");
   let menus = Promise.resolve();
-  const updateMenus = () => {
+  const updateMenus = /* @__PURE__ */ __name(() => {
     menus = menus.then(() => publishMenus(telegram, bot, commands(), log2));
-  };
+  }, "updateMenus");
   let recentForward;
   const transcription = new Transcription(bot.transcribe, log2, deps.transcriptionInstall);
   const typing = new TypingIndicator(
@@ -40978,13 +41999,13 @@ async function startSidecar(deps) {
   );
   const transcriber = new Transcriber({
     config: bot.transcribe,
-    state: () => transcription.state(),
-    download: (fileId, destination) => telegram.downloadFile(fileId, destination),
+    state: /* @__PURE__ */ __name(() => transcription.state(), "state"),
+    download: /* @__PURE__ */ __name((fileId, destination) => telegram.downloadFile(fileId, destination), "download"),
     ...deps.transcribeRun !== void 0 && { run: deps.transcribeRun },
     ...deps.transcribeCommand !== void 0 && { command: deps.transcribeCommand },
     log: log2
   });
-  const transcribeNote = async (chatId, messageId, retry, threadId = store.threadOf(chatId, messageId)) => {
+  const transcribeNote = /* @__PURE__ */ __name(async (chatId, messageId, retry, threadId = store.threadOf(chatId, messageId)) => {
     if (messageId === 0) {
       throw new TranscribeError("an ephemeral message's voice note cannot be transcribed");
     }
@@ -40992,14 +42013,14 @@ async function startSidecar(deps) {
     if (media === void 0) {
       throw new TranscribeError(`message ${messageId} in chat ${chatId} has no stored media`);
     }
-    const result = (text2, stored) => ({
+    const result = /* @__PURE__ */ __name((text2, stored) => ({
       chatId,
       messageId,
       kind: media.kind === "video_note" ? "video_note" : "voice",
       ...media.duration !== void 0 && { duration: media.duration },
       text: text2,
       stored
-    });
+    }), "result");
     if (media.transcript?.ok === true) {
       return result(media.transcript.text, true);
     }
@@ -41032,8 +42053,8 @@ async function startSidecar(deps) {
     } finally {
       recording.stop(chatId, threadId);
     }
-  };
-  const autoTranscribe = async (chatId, messageId, threadId, media) => {
+  }, "transcribeNote");
+  const autoTranscribe = /* @__PURE__ */ __name(async (chatId, messageId, threadId, media) => {
     const auto = bot.transcribe?.autoMaxMs;
     if (auto === void 0 || !transcriber.accepts(media, auto)) {
       return media;
@@ -41044,16 +42065,16 @@ async function startSidecar(deps) {
       log2(`transcribing a delivered note failed: ${error.message}`);
     }
     return store.mediaFor(chatId, messageId) ?? media;
-  };
-  const describeDelivered = (media) => {
+  }, "autoTranscribe");
+  const describeDelivered = /* @__PURE__ */ __name((media) => {
     const summary = toDescription(media);
     return media.transcript === void 0 && transcriber.accepts(media) ? { ...summary, transcribable: true } : summary;
-  };
-  const sessionBy = (via) => {
+  }, "describeDelivered");
+  const sessionBy = /* @__PURE__ */ __name((via) => {
     const session = `session ${server.attachedLabel ?? "(unknown)"}`;
     return via === void 0 ? session : `${via}, ${session}`;
-  };
-  const withButtons = async (chatId, options, ephemeral, send) => {
+  }, "sessionBy");
+  const withButtons = /* @__PURE__ */ __name(async (chatId, options, ephemeral, send) => {
     if (options?.buttons === void 0) {
       return send(void 0);
     }
@@ -41078,8 +42099,8 @@ async function startSidecar(deps) {
       store.attachButtons(ids, last, ephemeral);
     }
     return messageIds;
-  };
-  const sendText = async (chatId, text2, threadId, by, extras) => {
+  }, "withButtons");
+  const sendText = /* @__PURE__ */ __name(async (chatId, text2, threadId, by, extras) => {
     const messageIds = await withButtons(
       chatId,
       extras,
@@ -41092,9 +42113,9 @@ async function startSidecar(deps) {
     );
     recordSent({ chatId, threadId, messageIds, text: text2, by });
     return messageIds;
-  };
+  }, "sendText");
   const adminStatus = /* @__PURE__ */ new Map();
-  const isAdmin = async (chatId) => {
+  const isAdmin = /* @__PURE__ */ __name(async (chatId) => {
     const known = adminStatus.get(chatId);
     if (known !== void 0 && Date.now() - known.at < ADMIN_STATUS_TTL_MS) {
       return known.admin;
@@ -41108,8 +42129,8 @@ async function startSidecar(deps) {
     }
     adminStatus.set(chatId, { admin: admin2, at: Date.now() });
     return admin2;
-  };
-  const planEphemeral = async (chatId, target) => {
+  }, "isAdmin");
+  const planEphemeral = /* @__PURE__ */ __name(async (chatId, target) => {
     if (chatId > 0) {
       return { fallback: "a private chat is private already: sent there as an ordinary message" };
     }
@@ -41123,8 +42144,8 @@ async function startSidecar(deps) {
     return {
       fallback: "the bot is not an administrator in this chat, and Telegram allows an ephemeral answer only within 15 seconds of the message it answers: sent publicly instead"
     };
-  };
-  const sendEphemeralText = async (chatId, text2, threadId, target, by, extras) => {
+  }, "planEphemeral");
+  const sendEphemeralText = /* @__PURE__ */ __name(async (chatId, text2, threadId, target, by, extras) => {
     const plan = await planEphemeral(chatId, target);
     let fallback = "fallback" in plan ? plan.fallback : void 0;
     if ("ephemeral" in plan) {
@@ -41155,8 +42176,8 @@ async function startSidecar(deps) {
     }
     const messageIds = await sendText(chatId, text2, threadId, by, extras);
     return { messageIds, ...fallback !== void 0 && chatId < 0 && { fallback } };
-  };
-  const formatFor = (text2, format) => {
+  }, "sendEphemeralText");
+  const formatFor = /* @__PURE__ */ __name((text2, format) => {
     try {
       const formatted = formatText(text2, format);
       if (formatted.dropped !== void 0 && formatted.dropped.length > 0) {
@@ -41176,8 +42197,8 @@ async function startSidecar(deps) {
       }
       throw error;
     }
-  };
-  const withEntities = async (entities, run, onFallback) => {
+  }, "formatFor");
+  const withEntities = /* @__PURE__ */ __name(async (entities, run, onFallback) => {
     if (entities.length === 0) {
       return run(void 0);
     }
@@ -41192,12 +42213,12 @@ async function startSidecar(deps) {
       );
       return run(void 0);
     }
-  };
-  const sendStyled = async (chatId, text2, threadId, by, extras, target) => {
+  }, "withEntities");
+  const sendStyled = /* @__PURE__ */ __name(async (chatId, text2, threadId, by, extras, target) => {
     const styled = formatFor(text2, extras?.format);
     let formatFallback = styled.fallback;
     const linkPreview = linkPreviewOptions(extras?.linkPreview);
-    const sendWith = (ephemeral) => withButtons(
+    const sendWith = /* @__PURE__ */ __name((ephemeral) => withButtons(
       chatId,
       extras,
       ephemeral !== void 0,
@@ -41215,7 +42236,7 @@ async function startSidecar(deps) {
           formatFallback = reason;
         }
       )
-    );
+    ), "sendWith");
     let outcome;
     let fallback;
     if (target !== void 0) {
@@ -41266,8 +42287,8 @@ async function startSidecar(deps) {
       }
     }
     return outcome;
-  };
-  const ownOrFail = (chatId, ref) => {
+  }, "sendStyled");
+  const ownOrFail = /* @__PURE__ */ __name((chatId, ref) => {
     const key = ref.messageId !== void 0 ? { messageId: ref.messageId } : { ephemeralId: ref.ephemeralId };
     const own = store.ownMessage(chatId, key);
     const name = ref.messageId !== void 0 ? `#${ref.messageId}` : `#e${ref.ephemeralId}`;
@@ -41280,8 +42301,8 @@ async function startSidecar(deps) {
       throw new Error(`${name} was deleted`);
     }
     return { own, name };
-  };
-  const showDraft = async (request) => {
+  }, "ownOrFail");
+  const showDraft = /* @__PURE__ */ __name(async (request) => {
     await telegram.callApi("sendMessageDraft", {
       chat_id: request.chatId,
       draft_id: request.draftId,
@@ -41293,8 +42314,8 @@ async function startSidecar(deps) {
       draft_id: request.draftId,
       length: request.text.length
     });
-  };
-  const forwardMessages = async (request) => {
+  }, "showDraft");
+  const forwardMessages = /* @__PURE__ */ __name(async (request) => {
     const result = await telegram.callApi(request.copy ? "copyMessages" : "forwardMessages", {
       chat_id: request.chatId,
       from_chat_id: request.fromChatId,
@@ -41322,8 +42343,8 @@ async function startSidecar(deps) {
     });
     await answered(request.chatId);
     return messageIds;
-  };
-  const editOwn = async (chatId, request) => {
+  }, "forwardMessages");
+  const editOwn = /* @__PURE__ */ __name(async (chatId, request) => {
     const { own, name } = ownOrFail(chatId, request);
     const ephemeral = own.ephemeralId !== void 0;
     const target = ephemeral ? {
@@ -41343,7 +42364,7 @@ async function startSidecar(deps) {
     }
     const markup = created !== void 0 ? { reply_markup: created.keyboard } : request.removeButtons === true ? { reply_markup: { inline_keyboard: [] } } : {};
     const preview = linkPreviewOptions(request.linkPreview);
-    const method = (kind) => ephemeral ? `editEphemeralMessage${kind}` : `editMessage${kind}`;
+    const method = /* @__PURE__ */ __name((kind) => ephemeral ? `editEphemeralMessage${kind}` : `editMessage${kind}`, "method");
     try {
       await withEntities(
         styled?.formatted.entities ?? [],
@@ -41404,8 +42425,8 @@ async function startSidecar(deps) {
       summary: `edited ${name} (${changed.join(", ")})`,
       ...formatFallback !== void 0 && { formatFallback }
     };
-  };
-  const deleteOwn = async (chatId, request) => {
+  }, "editOwn");
+  const deleteOwn = /* @__PURE__ */ __name(async (chatId, request) => {
     if (request.ephemeralId !== void 0) {
       const { own, name } = ownOrFail(chatId, { ephemeralId: request.ephemeralId });
       await telegram.callApi("deleteEphemeralMessage", {
@@ -41429,8 +42450,8 @@ async function startSidecar(deps) {
     await telegram.callApi("deleteMessages", { chat_id: chatId, message_ids: ids });
     store.markDeleted(owns.map((own) => own.row));
     return { summary: `deleted ${ids.map((id) => `#${id}`).join(", ")}` };
-  };
-  const answerIn = async (message, text2) => {
+  }, "deleteOwn");
+  const answerIn = /* @__PURE__ */ __name(async (message, text2) => {
     if (isEphemeral(message) && message.from !== void 0) {
       await sendEphemeralText(
         message.chat.id,
@@ -41442,9 +42463,9 @@ async function startSidecar(deps) {
       return;
     }
     await sendText(message.chat.id, text2, threadOf(message), "sidecar");
-  };
+  }, "answerIn");
   const photoIds = /* @__PURE__ */ new Map();
-  const sendConfiguredPhoto = async (chatId, file, key, options) => {
+  const sendConfiguredPhoto = /* @__PURE__ */ __name(async (chatId, file, key, options) => {
     const cached = photoIds.get(key);
     if (cached !== void 0) {
       try {
@@ -41459,8 +42480,8 @@ async function startSidecar(deps) {
       photoIds.set(key, sent.fileId);
     }
     return sent.messageId;
-  };
-  const answerResponse = async (message, response) => {
+  }, "sendConfiguredPhoto");
+  const answerResponse = /* @__PURE__ */ __name(async (message, response) => {
     const { text: text2, photo } = response;
     if (photo === void 0) {
       if (text2 !== void 0) {
@@ -41531,8 +42552,8 @@ async function startSidecar(deps) {
     if (text2 !== void 0 && caption === void 0) {
       await answerIn(message, text2);
     }
-  };
-  const setReaction = async (chatId, messageId, reaction, auto) => {
+  }, "answerResponse");
+  const setReaction = /* @__PURE__ */ __name(async (chatId, messageId, reaction, auto) => {
     try {
       await telegram.react(chatId, messageId, reaction);
       store.setBotReaction(chatId, messageId, reaction, auto);
@@ -41545,9 +42566,9 @@ async function startSidecar(deps) {
       }
       log2(`setting a reaction in chat ${chatId} failed: ${error.message}`);
     }
-  };
+  }, "setReaction");
   const lookups = /* @__PURE__ */ new Map();
-  const lookUpCustomEmoji = (reactions) => {
+  const lookUpCustomEmoji = /* @__PURE__ */ __name((reactions) => {
     const ids = [
       ...new Set(reactions.map(customEmojiIdOf).filter((id) => id !== void 0))
     ];
@@ -41576,14 +42597,14 @@ async function startSidecar(deps) {
       pending3.push(lookup);
     }
     return Promise.all(pending3).then(() => void 0);
-  };
-  const answered = async (chatId) => {
+  }, "lookUpCustomEmoji");
+  const answered = /* @__PURE__ */ __name(async (chatId) => {
     typing.stop(chatId);
     for (const messageId of store.autoReacted(chatId, DELIVERED_REACTION)) {
       await setReaction(chatId, messageId, ANSWERED_REACTION, true);
     }
-  };
-  const answerBySidecar = async (message, decision) => {
+  }, "answered");
+  const answerBySidecar = /* @__PURE__ */ __name(async (message, decision) => {
     if (decision.action === "refuse") {
       events.info("message.refused", "refused a private message", {
         user_id: message.from?.id,
@@ -41613,10 +42634,10 @@ async function startSidecar(deps) {
     if (decision.command === "status" && message.from?.id === bot.ownerId) {
       await statusBoard?.refresh();
     }
-  };
+  }, "answerBySidecar");
   const backlogs = /* @__PURE__ */ new Map();
   const settleMs = deps.staleSettleMs ?? STALE_SETTLE_MS;
-  const holdStale = (message, decision) => {
+  const holdStale = /* @__PURE__ */ __name((message, decision) => {
     const chatId = message.chat.id;
     let backlog = backlogs.get(chatId);
     if (backlog === void 0) {
@@ -41637,8 +42658,8 @@ async function startSidecar(deps) {
       );
     }, settleMs);
     backlog.timer.unref();
-  };
-  const flushStale = async (backlog) => {
+  }, "holdStale");
+  const flushStale = /* @__PURE__ */ __name(async (backlog) => {
     for (const { message, decision } of backlog.answers.values()) {
       await answerBySidecar(message, decision);
     }
@@ -41677,8 +42698,8 @@ async function startSidecar(deps) {
     await sendText(chatId, staleNotice(forwards.length), threadId, "sidecar", {
       silent: noticeSilent("offline-backlog", bot.quietNotices)
     });
-  };
-  const pinCounts = (userId) => {
+  }, "flushStale");
+  const pinCounts = /* @__PURE__ */ __name((userId) => {
     if (bot.pinsFrom === "anyone") {
       return true;
     }
@@ -41686,8 +42707,8 @@ async function startSidecar(deps) {
       return false;
     }
     return bot.pinsFrom === "owner" ? userId === bot.ownerId : isAllowed(userId);
-  };
-  const storePin = (pinned, pin) => {
+  }, "pinCounts");
+  const storePin = /* @__PURE__ */ __name((pinned, pin) => {
     const chatId = pinned.chat.id;
     if (!store.hasMessage(chatId, pinned.message_id) && pinned.date > 0) {
       store.record(pinned, { action: "ignore", reason: "pinned" });
@@ -41708,15 +42729,15 @@ async function startSidecar(deps) {
         source: pin.source
       });
     }
-  };
-  const onPinned = (service) => {
+  }, "storePin");
+  const onPinned = /* @__PURE__ */ __name((service) => {
     const pinned = service.pinned_message;
     if (pinned === void 0 || !pinCounts(service.from?.id)) {
       return;
     }
     storePin(pinned, { at: service.date * 1e3, by: service.from, source: "service" });
-  };
-  const ownPin = (chatId, messageId) => {
+  }, "onPinned");
+  const ownPin = /* @__PURE__ */ __name((chatId, messageId) => {
     const marked = store.markPinned({
       chatId,
       messageId,
@@ -41728,8 +42749,8 @@ async function startSidecar(deps) {
     if (marked) {
       telemetry.pinRecorded("bot");
     }
-  };
-  const readTopPin = async (chatId) => {
+  }, "ownPin");
+  const readTopPin = /* @__PURE__ */ __name(async (chatId) => {
     const chat = await telegram.callApi("getChat", { chat_id: chatId });
     const pinned = chat?.pinned_message;
     if (pinned === void 0 || pinned.message_id === 0) {
@@ -41737,9 +42758,9 @@ async function startSidecar(deps) {
     }
     storePin(pinned, { at: Date.now(), source: "chat" });
     return pinned.message_id;
-  };
+  }, "readTopPin");
   const setupAnswered = /* @__PURE__ */ new Map();
-  const handleSetup = async (message) => {
+  const handleSetup = /* @__PURE__ */ __name(async (message) => {
     const from = message.from;
     if (message.chat.type !== "private" || from === void 0 || from.is_bot) {
       return;
@@ -41751,8 +42772,8 @@ async function startSidecar(deps) {
     }
     setupAnswered.set(from.id, now());
     await sendText(message.chat.id, setupReply(bot.name, from.id), void 0, "sidecar");
-  };
-  const incoming = async (message, text2, extra) => {
+  }, "handleSetup");
+  const incoming = /* @__PURE__ */ __name(async (message, text2, extra) => {
     const { chat, from } = message;
     if (chat.type === "channel") {
       throw new Error("channel posts are never delivered");
@@ -41797,13 +42818,13 @@ async function startSidecar(deps) {
       ...lateBy > LATE_DELIVERY_MS && { age: Math.round(lateBy / 1e3) },
       ...extra.tag !== void 0 && { tag: extra.tag }
     };
-  };
-  const tagWatches = () => server.tagWatches;
-  const allowedIn = (chatType, userId) => {
+  }, "incoming");
+  const tagWatches = /* @__PURE__ */ __name(() => server.tagWatches, "tagWatches");
+  const allowedIn = /* @__PURE__ */ __name((chatType, userId) => {
     const access = store.access(bot.ownerId);
     return userId === bot.ownerId || (chatType === "private" ? access.dmUsers : access.groupUsers).has(userId);
-  };
-  const keepTagged = (row, message, tagged) => {
+  }, "allowedIn");
+  const keepTagged = /* @__PURE__ */ __name((row, message, tagged) => {
     if (tagged.matched.length === 0) {
       return;
     }
@@ -41827,9 +42848,9 @@ async function startSidecar(deps) {
       target,
       ...retention !== void 0 && { kept_by: retention.tag }
     });
-  };
+  }, "keepTagged");
   const peerGuard = new PeerGuard(bot.peers ?? DEFAULT_PEER_LIMITS, bot.alerts.cooldownMs, now);
-  const guardPeer = (message, decision, tagged) => {
+  const guardPeer = /* @__PURE__ */ __name((message, decision, tagged) => {
     const bound = decision.action === "forward" && decision.peer === true || decision.action === "ignore" && decision.reason === "peer-not-addressed" && tagged.dispatch !== void 0;
     if (!bound) {
       return decision;
@@ -41855,8 +42876,8 @@ async function startSidecar(deps) {
       void noticePeerGuard(message, verdict);
     }
     return { action: "ignore", reason: verdict };
-  };
-  const noticePeerGuard = async (message, verdict) => {
+  }, "guardPeer");
+  const noticePeerGuard = /* @__PURE__ */ __name(async (message, verdict) => {
     const chat = message.chat.title !== void 0 ? `"${message.chat.title}"` : "a group";
     try {
       await sendText(bot.ownerId, peerGuardNotice(verdict, chat), void 0, "sidecar", {
@@ -41865,12 +42886,12 @@ async function startSidecar(deps) {
     } catch (error) {
       log2(`telling the owner about a peer loop guard failed: ${error.message}`);
     }
-  };
+  }, "noticePeerGuard");
   const strangerGate = new StrangerGate(now);
   const accessRequests = new AccessRequests({
     store,
     ownerId: bot.ownerId,
-    sendToOwner: async (text2, keyboard) => {
+    sendToOwner: /* @__PURE__ */ __name(async (text2, keyboard) => {
       const messageIds = await telegram.send(bot.ownerId, text2, { replyMarkup: keyboard });
       recordSent({ chatId: bot.ownerId, messageIds, text: text2, by: "sidecar" });
       const [id] = messageIds;
@@ -41878,23 +42899,23 @@ async function startSidecar(deps) {
         throw new Error("Telegram returned no message for the request");
       }
       return id;
-    },
-    editOwnerMessage: async (messageId, text2, keyboard) => {
+    }, "sendToOwner"),
+    editOwnerMessage: /* @__PURE__ */ __name(async (messageId, text2, keyboard) => {
       await telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
         message_id: messageId,
         text: text2,
         ...keyboard !== void 0 && { reply_markup: keyboard }
       });
-    },
-    answerPress: async (pressId, text2) => {
+    }, "editOwnerMessage"),
+    answerPress: /* @__PURE__ */ __name(async (pressId, text2) => {
       try {
         await telegram.answerCallback(pressId, text2);
       } catch (error) {
         log2(`answering an access request press failed: ${error.message}`);
       }
-    },
-    replyToUser: async (request, text2) => {
+    }, "answerPress"),
+    replyToUser: /* @__PURE__ */ __name(async (request, text2) => {
       const messageIds = await telegram.send(request.lastChatId, text2, {
         threadId: request.lastThreadId,
         replyTo: request.lastMessageId
@@ -41906,11 +42927,11 @@ async function startSidecar(deps) {
         text: text2,
         by: "sidecar"
       });
-    },
+    }, "replyToUser"),
     log: log2,
     now
   });
-  const onStranger = async (message, config) => {
+  const onStranger = /* @__PURE__ */ __name(async (message, config) => {
     const from = message.from;
     if (from === void 0) {
       return;
@@ -41973,9 +42994,9 @@ async function startSidecar(deps) {
         admitted
       );
     }
-  };
+  }, "onStranger");
   const moveWarned = /* @__PURE__ */ new Set();
-  const tagMovesIn = (chatId) => {
+  const tagMovesIn = /* @__PURE__ */ __name((chatId) => {
     const moving = tagWatches().filter(
       (watch2) => watch2.actions !== void 0 && (watch2.chats === void 0 || watch2.chats.includes(chatId))
     );
@@ -41984,12 +43005,12 @@ async function startSidecar(deps) {
     }
     const tags = moving.map((watch2) => `#${watch2.tag} \u2192 topic ${watch2.actions?.moveToTopic}`);
     return canDeleteIn(chatId) ? `active (${tags.join(", ")})` : `off: the bot is not an administrator with the delete messages right (${tags.join(", ")})`;
-  };
-  const canDeleteIn = (chatId) => {
+  }, "tagMovesIn");
+  const canDeleteIn = /* @__PURE__ */ __name((chatId) => {
     const membership2 = store.admin.membership(chatId);
     return membership2 !== void 0 && membership2.status === "administrator" && membership2.rights.includes("can_delete_messages");
-  };
-  const moveTagged = async (message) => {
+  }, "canDeleteIn");
+  const moveTagged = /* @__PURE__ */ __name(async (message) => {
     const { chat, from } = message;
     if (chat.type !== "supergroup" || chat.is_forum !== true || from === void 0 || from.is_bot === true || isEphemeral(message) || bot.staleAfterMs > 0 && Date.now() - message.date * 1e3 > bot.staleAfterMs) {
       return message;
@@ -42080,14 +43101,14 @@ async function startSidecar(deps) {
     }
     const { reply_to_message: _reply, ...rest } = message;
     return { ...rest, message_id: newId, message_thread_id: target, is_topic_message: true };
-  };
-  const withMovedReply = (message) => {
+  }, "moveTagged");
+  const withMovedReply = /* @__PURE__ */ __name((message) => {
     const reply = message.reply_to_message;
     const moved = reply === void 0 ? void 0 : store.movedTo(message.chat.id, reply.message_id);
     return reply === void 0 || moved === void 0 ? message : { ...message, reply_to_message: { ...reply, message_id: moved.newId } };
-  };
+  }, "withMovedReply");
   const unrecognised = new OncePerKind(UNRECOGNISED_WINDOW_MS);
-  const noteUnrecognised = (message) => {
+  const noteUnrecognised = /* @__PURE__ */ __name((message) => {
     const found = unrecognisedMessage(message);
     if (found === void 0) {
       return;
@@ -42106,8 +43127,8 @@ async function startSidecar(deps) {
         }
       );
     }
-  };
-  const handle2 = async (received) => {
+  }, "noteUnrecognised");
+  const handle2 = /* @__PURE__ */ __name(async (received) => {
     if (bot.setupMode) {
       return handleSetup(received);
     }
@@ -42124,7 +43145,7 @@ async function startSidecar(deps) {
       {
         ...access,
         // A reply to a message that reached the session continues the conversation.
-        wasAddressed: (chatId, messageId) => store.wasAddressed(chatId, messageId)
+        wasAddressed: /* @__PURE__ */ __name((chatId, messageId) => store.wasAddressed(chatId, messageId), "wasAddressed")
       },
       commands()
     );
@@ -42216,13 +43237,13 @@ async function startSidecar(deps) {
       typing.start(chat.id, threadId);
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
     }
-  };
-  const accessOf = (userId) => store.accessOf(userId, bot.ownerId);
-  const isAllowed = (userId) => {
+  }, "handle");
+  const accessOf = /* @__PURE__ */ __name((userId) => store.accessOf(userId, bot.ownerId), "accessOf");
+  const isAllowed = /* @__PURE__ */ __name((userId) => {
     const access = store.access(bot.ownerId);
     return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
-  };
-  const onReaction = async (update) => {
+  }, "isAllowed");
+  const onReaction = /* @__PURE__ */ __name(async (update) => {
     membership.observe(update.chatId);
     const at = update.date * 1e3;
     if (update.kind === "count") {
@@ -42283,19 +43304,19 @@ async function startSidecar(deps) {
         new: now2.map((text2) => store.describeReaction(text2))
       });
     }
-  };
-  const onCallback = async (press) => {
+  }, "onReaction");
+  const onCallback = /* @__PURE__ */ __name(async (press) => {
     const message = press.message;
     const ephemeral = message !== void 0 && message.message_id === 0 && message.ephemeral_message_id !== void 0;
     const messageId = ephemeral ? message?.ephemeral_message_id : message?.message_id;
     const button = message === void 0 || messageId === void 0 ? void 0 : store.pressedButton(press.data, message.chat.id, messageId, ephemeral);
-    const answer = async (text2) => {
+    const answer = /* @__PURE__ */ __name(async (text2) => {
       try {
         await telegram.answerCallback(press.id, text2);
       } catch (error) {
         log2(`answering a button press failed: ${error.message}`);
       }
-    };
+    }, "answer");
     if (button === void 0 || message === void 0 || messageId === void 0) {
       await answer();
       return;
@@ -42374,8 +43395,8 @@ async function startSidecar(deps) {
       user: { ...user, access: accessOf(user.id) },
       ...removed && { removed: true }
     });
-  };
-  const onEnd = (end) => {
+  }, "onCallback");
+  const onEnd = /* @__PURE__ */ __name((end) => {
     if (end.kind === "stopped") {
       return;
     }
@@ -42393,8 +43414,8 @@ async function startSidecar(deps) {
     if (!bot.setupMode) {
       void alerts.raise("polling", pollingStopDetail(end));
     }
-  };
-  const describe3 = async (chatId) => {
+  }, "onEnd");
+  const describe3 = /* @__PURE__ */ __name(async (chatId) => {
     if (chatId !== void 0) {
       const known = store.knownGroups().find((group) => group.id === chatId);
       try {
@@ -42447,13 +43468,13 @@ async function startSidecar(deps) {
         groups: store.knownGroups()
       }
     };
-  };
+  }, "describe");
   const polls = new PollManager({
-    optionReplies: (chatId, messageId) => store.optionReplies(chatId, messageId),
-    topicName: (chatId, threadId) => store.topicName(chatId, threadId),
+    optionReplies: /* @__PURE__ */ __name((chatId, messageId) => store.optionReplies(chatId, messageId), "optionReplies"),
+    topicName: /* @__PURE__ */ __name((chatId, threadId) => store.topicName(chatId, threadId), "topicName"),
     telegram: {
       // A poll is the session asking in the chat: recorded, and an answer there.
-      sendPoll: async (args) => {
+      sendPoll: /* @__PURE__ */ __name(async (args) => {
         const sent = await telegram.sendPoll(args);
         recordSent({
           chatId: args.chat_id,
@@ -42464,13 +43485,13 @@ async function startSidecar(deps) {
         });
         await answered(args.chat_id);
         return sent;
-      },
-      stopPoll: (chatId, messageId) => telegram.stopPoll(chatId, messageId)
+      }, "sendPoll"),
+      stopPoll: /* @__PURE__ */ __name((chatId, messageId) => telegram.stopPoll(chatId, messageId), "stopPoll")
     },
     store: store.polls,
     isAllowed,
     accessOf,
-    notify: (event) => {
+    notify: /* @__PURE__ */ __name((event) => {
       if (event.type === "admin-result") {
         const span = adminSpans.get(event.actionId);
         if (span !== void 0) {
@@ -42483,10 +43504,10 @@ async function startSidecar(deps) {
         }
       }
       server.notifyAttached(event);
-    },
+    }, "notify"),
     log: log2
   });
-  const startPolling = () => telegram.startPolling(
+  const startPolling = /* @__PURE__ */ __name(() => telegram.startPolling(
     handle2,
     onEnd,
     async (update) => {
@@ -42587,25 +43608,25 @@ async function startSidecar(deps) {
         );
       }
     }
-  );
+  ), "startPolling");
   const widgets = new WidgetService({
-    callApi: (method, params) => telegram.callApi(method, params),
+    callApi: /* @__PURE__ */ __name((method, params) => telegram.callApi(method, params), "callApi"),
     store: store.widgets,
-    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
-    accessOf: () => store.access(bot.ownerId),
+    canSendTo: /* @__PURE__ */ __name((chatId) => store.canReplyTo(chatId, bot.ownerId), "canSendTo"),
+    accessOf: /* @__PURE__ */ __name(() => store.access(bot.ownerId), "accessOf"),
     senderAccess: accessOf,
-    notify: (event) => {
+    notify: /* @__PURE__ */ __name((event) => {
       if (server.attachedLabel === void 0) {
         return false;
       }
       server.notifyAttached(event);
       return true;
-    },
+    }, "notify"),
     log: log2,
     events: events.child("widgets"),
     metrics: {
-      query: (route2) => telemetry.widgetQuery(route2),
-      answer: (by, seconds) => telemetry.widgetAnswer(by, seconds)
+      query: /* @__PURE__ */ __name((route2) => telemetry.widgetQuery(route2), "query"),
+      answer: /* @__PURE__ */ __name((by, seconds) => telemetry.widgetAnswer(by, seconds), "answer")
     },
     ...deps.widgetTiming !== void 0 && deps.widgetTiming
   });
@@ -42615,28 +43636,28 @@ async function startSidecar(deps) {
     botId: identity.id,
     ownerId: bot.ownerId,
     policy: bot.confirm,
-    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    canSendTo: /* @__PURE__ */ __name((chatId) => store.canReplyTo(chatId, bot.ownerId), "canSendTo"),
     topics: {
-      update: (chatId, threadId, change) => store.updateTopic(chatId, threadId, change),
-      forget: (chatId, threadId) => store.forgetTopic(chatId, threadId)
+      update: /* @__PURE__ */ __name((chatId, threadId, change) => store.updateTopic(chatId, threadId, change), "update"),
+      forget: /* @__PURE__ */ __name((chatId, threadId) => store.forgetTopic(chatId, threadId), "forget")
     },
     accessOf,
-    pinned: (chatId, messageId) => ownPin(chatId, messageId),
-    joined: (chatId) => {
+    pinned: /* @__PURE__ */ __name((chatId, messageId) => ownPin(chatId, messageId), "pinned"),
+    joined: /* @__PURE__ */ __name((chatId) => {
       readTopPin(chatId).catch((error) => {
         events.warn("store.top_pin_failed", "reading a group's pinned message failed", {
           chat_id: chatId,
           error: error.message
         });
       });
-    },
-    grantAccess: (grant) => applyGrant(store, grant),
-    managedBot: (action) => applyManagedAction(managed, action),
-    notify: (event) => server.notifyAttached(event),
+    }, "joined"),
+    grantAccess: /* @__PURE__ */ __name((grant) => applyGrant(store, grant), "grantAccess"),
+    managedBot: /* @__PURE__ */ __name((action) => applyManagedAction(managed, action), "managedBot"),
+    notify: /* @__PURE__ */ __name((event) => server.notifyAttached(event), "notify"),
     log: log2,
     ...deps.confirmTimeoutMs !== void 0 && { confirmTimeoutMs: deps.confirmTimeoutMs }
   });
-  const postWelcome = async (post) => {
+  const postWelcome = /* @__PURE__ */ __name(async (post) => {
     const ephemeral = post.ephemeralTo !== void 0 ? { receiverId: post.ephemeralTo } : void 0;
     const text2 = post.text;
     const ids = [];
@@ -42677,12 +43698,12 @@ async function startSidecar(deps) {
       ephemeralTo: post.ephemeralTo
     });
     return ids;
-  };
+  }, "postWelcome");
   const boosts = new BoostService({
-    config: () => bot.boosts,
+    config: /* @__PURE__ */ __name(() => bot.boosts, "config"),
     store: store.boosts,
     events: events.child("boosts"),
-    post: async (post) => {
+    post: /* @__PURE__ */ __name(async (post) => {
       const messageIds = await telegram.send(post.chatId, post.text.text, {
         threadId: post.threadId,
         entities: post.text.entities,
@@ -42696,84 +43717,84 @@ async function startSidecar(deps) {
         by: "sidecar",
         ephemeralTo: post.ephemeralTo
       });
-    },
-    tellOwner: async (text2) => {
+    }, "post"),
+    tellOwner: /* @__PURE__ */ __name(async (text2) => {
       await sendText(bot.ownerId, text2, void 0, "sidecar", {
         silent: noticeSilent("boost", bot.quietNotices)
       });
-    },
+    }, "tellOwner"),
     now
   });
   const watch = new WatchService({
-    config: () => bot.watch,
+    config: /* @__PURE__ */ __name(() => bot.watch, "config"),
     store: store.watch,
     http: deps.watchHttp ?? fetchGet(),
     events: events.child("watch"),
-    staleAfterMs: () => bot.staleAfterMs,
-    toSession: (event) => {
+    staleAfterMs: /* @__PURE__ */ __name(() => bot.staleAfterMs, "staleAfterMs"),
+    toSession: /* @__PURE__ */ __name((event) => {
       if (!server.isAttached) {
         return false;
       }
       server.notifyAttached(event);
       return true;
-    },
-    post: async (chatId, threadId, text2) => {
+    }, "toSession"),
+    post: /* @__PURE__ */ __name(async (chatId, threadId, text2) => {
       const messageIds = await telegram.send(chatId, text2.text, {
         threadId,
         entities: text2.entities,
         silent: true
       });
       recordSent({ chatId, threadId, messageIds, text: text2.text, by: "sidecar" });
-    },
+    }, "post"),
     now,
     ...deps.watchStartDelayMs !== void 0 && { startDelayMs: deps.watchStartDelayMs }
   });
   const welcome = new WelcomeService({
-    config: () => bot.welcome,
+    config: /* @__PURE__ */ __name(() => bot.welcome, "config"),
     ownerId: bot.ownerId,
-    access: () => store.access(bot.ownerId),
-    membership: (chatId) => store.admin.membership(chatId),
+    access: /* @__PURE__ */ __name(() => store.access(bot.ownerId), "access"),
+    membership: /* @__PURE__ */ __name((chatId) => store.admin.membership(chatId), "membership"),
     store: store.welcome,
-    wasMemberBefore: (chatId, userId, before) => store.admin.wasMemberBefore(chatId, userId, before),
+    wasMemberBefore: /* @__PURE__ */ __name((chatId, userId, before) => store.admin.wasMemberBefore(chatId, userId, before), "wasMemberBefore"),
     post: postWelcome,
-    deleteMessage: async (chatId, messageId) => {
+    deleteMessage: /* @__PURE__ */ __name(async (chatId, messageId) => {
       await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: messageId });
-    },
-    toHelpers: (event) => {
+    }, "deleteMessage"),
+    toHelpers: /* @__PURE__ */ __name((event) => {
       if (!server.isAttached) {
         return false;
       }
       server.notifyAttached(event);
       return true;
-    },
+    }, "toHelpers"),
     log: log2,
     now
   });
   welcome.start();
   const guard = new GuardService({
-    config: () => bot.guard,
+    config: /* @__PURE__ */ __name(() => bot.guard, "config"),
     ownerId: bot.ownerId,
-    access: () => store.access(bot.ownerId),
-    membership: (chatId) => store.admin.membership(chatId),
+    access: /* @__PURE__ */ __name(() => store.access(bot.ownerId), "access"),
+    membership: /* @__PURE__ */ __name((chatId) => store.admin.membership(chatId), "membership"),
     store: store.guard,
-    wasMemberBefore: (chatId, userId, before) => store.admin.wasMemberBefore(chatId, userId, before),
-    answerQuery: async (queryId, result) => {
+    wasMemberBefore: /* @__PURE__ */ __name((chatId, userId, before) => store.admin.wasMemberBefore(chatId, userId, before), "wasMemberBefore"),
+    answerQuery: /* @__PURE__ */ __name(async (queryId, result) => {
       await telegram.callApi("answerChatJoinRequestQuery", { query_id: queryId, result });
-    },
-    approve: async (chatId, userId) => {
+    }, "answerQuery"),
+    approve: /* @__PURE__ */ __name(async (chatId, userId) => {
       await telegram.callApi("approveChatJoinRequest", { chat_id: chatId, user_id: userId });
-    },
-    decline: async (chatId, userId) => {
+    }, "approve"),
+    decline: /* @__PURE__ */ __name(async (chatId, userId) => {
       await telegram.callApi("declineChatJoinRequest", { chat_id: chatId, user_id: userId });
-    },
-    toHelpers: (event) => {
+    }, "decline"),
+    toHelpers: /* @__PURE__ */ __name((event) => {
       if (!server.isAttached) {
         return false;
       }
       server.notifyAttached(event);
       return true;
-    },
-    notifySession: (notice) => {
+    }, "toHelpers"),
+    notifySession: /* @__PURE__ */ __name((notice) => {
       server.notifyAttached({
         type: "join-request",
         chatId: notice.chatId,
@@ -42783,8 +43804,8 @@ async function startSidecar(deps) {
         ...notice.inviteLink !== void 0 && { inviteLink: notice.inviteLink },
         guard: notice.guard
       });
-    },
-    tellOwner: async (text2, keyboard, queued, sound) => {
+    }, "notifySession"),
+    tellOwner: /* @__PURE__ */ __name(async (text2, keyboard, queued, sound) => {
       const messageIds = await telegram.send(bot.ownerId, text2, {
         ...keyboard !== void 0 && { replyMarkup: keyboard },
         silent: !sound && noticeSilent(queued ? "join-queued" : "join-decided", bot.quietNotices)
@@ -42795,22 +43816,22 @@ async function startSidecar(deps) {
         throw new Error("Telegram returned no message for the notice");
       }
       return id;
-    },
-    editOwnerMessage: async (messageId, text2, keyboard) => {
+    }, "tellOwner"),
+    editOwnerMessage: /* @__PURE__ */ __name(async (messageId, text2, keyboard) => {
       await telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
         message_id: messageId,
         text: text2,
         ...keyboard !== void 0 && { reply_markup: keyboard }
       });
-    },
-    answerPress: async (pressId, text2) => {
+    }, "editOwnerMessage"),
+    answerPress: /* @__PURE__ */ __name(async (pressId, text2) => {
       try {
         await telegram.answerCallback(pressId, text2);
       } catch (error) {
         log2(`answering a join request press failed: ${error.message}`);
       }
-    },
+    }, "answerPress"),
     events: events.child("guard"),
     now
   });
@@ -42822,22 +43843,22 @@ async function startSidecar(deps) {
       name: bot.name,
       environment: bot.environment,
       username: identity.username,
-      canManageBots: async () => (await telegram.describeBot()).canManageBots
+      canManageBots: /* @__PURE__ */ __name(async () => (await telegram.describeBot()).canManageBots, "canManageBots")
     },
-    callApi: (method, params) => telegram.callApi(method, params),
+    callApi: /* @__PURE__ */ __name((method, params) => telegram.callApi(method, params), "callApi"),
     callAs: deps.callAs ?? ((token, method, params) => callApiAs(token, bot.environment, method, params)),
-    askOwner: (action) => admin.request(void 0, action, sessionBy()),
-    sendLink: async (text2, button, url) => {
+    askOwner: /* @__PURE__ */ __name((action) => admin.request(void 0, action, sessionBy()), "askOwner"),
+    sendLink: /* @__PURE__ */ __name(async (text2, button, url) => {
       await sendText(bot.ownerId, text2, void 0, "sidecar", {
         buttons: [[{ text: button, url }]]
       });
-    },
-    tellOwner: async (text2) => {
+    }, "sendLink"),
+    tellOwner: /* @__PURE__ */ __name(async (text2) => {
       await sendText(bot.ownerId, text2, void 0, "sidecar", {
         silent: noticeSilent("managed-bot", bot.quietNotices)
       });
-    },
-    notify: (event) => server.notifyAttached(event),
+    }, "tellOwner"),
+    notify: /* @__PURE__ */ __name((event) => server.notifyAttached(event), "notify"),
     configFile,
     managedFile: managedBotsPath(configFile),
     restartBot: deps.restartBot ?? (async (name) => {
@@ -42858,11 +43879,11 @@ async function startSidecar(deps) {
     log: log2,
     events: events.child("permission"),
     metrics: {
-      asked: () => telemetry.permissionAsked(),
-      resolved: (outcome, seconds) => telemetry.permissionResolved(outcome, seconds)
+      asked: /* @__PURE__ */ __name(() => telemetry.permissionAsked(), "asked"),
+      resolved: /* @__PURE__ */ __name((outcome, seconds) => telemetry.permissionResolved(outcome, seconds), "resolved")
     }
   });
-  const prune = () => {
+  const prune = /* @__PURE__ */ __name(() => {
     const now2 = Date.now();
     const removed = store.pruneBefore(now2 - bot.retentionMs, {
       now: now2,
@@ -42880,13 +43901,13 @@ async function startSidecar(deps) {
         });
       }
     }
-  };
+  }, "prune");
   prune();
   const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
   pruneTimer.unref();
   const burst = { ...FORWARD_BURST, ...deps.forwardBurst };
-  const sleep = (ms) => new Promise((resolve2) => setTimeout(resolve2, ms));
-  const awaitBurst = async (chatId, threadId) => {
+  const sleep = /* @__PURE__ */ __name((ms) => new Promise((resolve2) => setTimeout(resolve2, ms)), "sleep");
+  const awaitBurst = /* @__PURE__ */ __name(async (chatId, threadId) => {
     for (; ; ) {
       const { lastAt, instructionAt } = store.activity(chatId, threadId);
       const now2 = Date.now();
@@ -42900,8 +43921,8 @@ async function startSidecar(deps) {
       }
       await sleep(Math.min(quietAt, deadline) - now2);
     }
-  };
-  const readHistory = async (query) => {
+  }, "awaitBurst");
+  const readHistory = /* @__PURE__ */ __name(async (query) => {
     if (query.range.kind === "after-instruction") {
       await awaitBurst(query.chatId, query.threadId);
     }
@@ -42917,8 +43938,8 @@ async function startSidecar(deps) {
       await setReaction(query.chatId, messageId, READ_REACTION, true);
     }
     return page;
-  };
-  const statusExtras = async () => {
+  }, "readHistory");
+  const statusExtras = /* @__PURE__ */ __name(async () => {
     const activity = telegram.activity;
     return {
       ...bot.setupMode && { setupMode: true },
@@ -42938,8 +43959,8 @@ async function startSidecar(deps) {
       ...deps.scope !== void 0 && { scope: deps.scope },
       ...bot.watch?.github !== void 0 && { watches: watch.describe() }
     };
-  };
-  const health = async () => {
+  }, "statusExtras");
+  const health = /* @__PURE__ */ __name(async () => {
     const p99 = loopDelay.percentile(99) / 1e6;
     loopDelay.reset();
     const transcriptionState = await transcription.state();
@@ -42952,12 +43973,12 @@ async function startSidecar(deps) {
       ...transcriptionState !== void 0 && { transcription: transcriptionState },
       ...Number.isFinite(p99) && p99 > 0 && { eventLoopDelayMs: p99 }
     });
-  };
+  }, "health");
   const alerts = new Alerts({
     config: bot.alerts,
     bot: bot.name,
     now,
-    send: async (text2, notice) => {
+    send: /* @__PURE__ */ __name(async (text2, notice) => {
       const messageIds = await telegram.send(bot.ownerId, text2, {
         silent: noticeSilent(notice, bot.quietNotices)
       });
@@ -42966,12 +43987,12 @@ async function startSidecar(deps) {
       } catch (error) {
         log2(`recording an alert failed: ${error.message}`);
       }
-    },
-    notify: (event) => server.notifyAttached(event),
-    log: (level, event, body, kind) => events[level](event, body, { kind }),
-    count: (kind, phase) => telemetry.alert(kind, phase)
+    }, "send"),
+    notify: /* @__PURE__ */ __name((event) => server.notifyAttached(event), "notify"),
+    log: /* @__PURE__ */ __name((level, event, body, kind) => events[level](event, body, { kind }), "log"),
+    count: /* @__PURE__ */ __name((kind, phase) => telemetry.alert(kind, phase), "count")
   });
-  const checkAlerts = async () => {
+  const checkAlerts = /* @__PURE__ */ __name(async () => {
     if (telegram.polling) {
       await alerts.clear("polling");
     }
@@ -42998,7 +44019,7 @@ async function startSidecar(deps) {
     } else if (state === "ready" || state === "not-configured") {
       await alerts.clear("transcription");
     }
-  };
+  }, "checkAlerts");
   let alertTimer;
   if (!bot.setupMode) {
     alertTimer = setInterval(() => {
@@ -43010,37 +44031,37 @@ async function startSidecar(deps) {
   }
   const statusConfig = bot.statusMessage;
   const statusBoard = statusConfig?.enabled === true && !bot.setupMode ? new StatusBoard({
-    send: async (text2) => {
+    send: /* @__PURE__ */ __name(async (text2) => {
       const [messageId] = await telegram.send(bot.ownerId, text2, { silent: true });
       if (messageId === void 0) {
         throw new Error("Telegram returned no message id");
       }
       telemetry.sent("sidecar", 1);
       return messageId;
-    },
-    edit: async (messageId, text2) => {
+    }, "send"),
+    edit: /* @__PURE__ */ __name(async (messageId, text2) => {
       await telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
         message_id: messageId,
         text: text2
       });
-    },
+    }, "edit"),
     ...statusConfig.pin && {
-      pin: async (messageId) => {
+      pin: /* @__PURE__ */ __name(async (messageId) => {
         await telegram.callApi("pinChatMessage", {
           chat_id: bot.ownerId,
           message_id: messageId,
           disable_notification: true
         });
-      },
-      unpin: async (messageId) => {
+      }, "pin"),
+      unpin: /* @__PURE__ */ __name(async (messageId) => {
         await telegram.callApi("unpinChatMessage", {
           chat_id: bot.ownerId,
           message_id: messageId
         });
-      }
+      }, "unpin")
     },
-    snapshot: async () => {
+    snapshot: /* @__PURE__ */ __name(async () => {
       const label = server.attachedLabel;
       const latest = label === void 0 ? void 0 : store.sessions.latest();
       const delegation = server.attachedDelegation;
@@ -43061,13 +44082,13 @@ async function startSidecar(deps) {
         },
         transcription: voice
       };
-    },
+    }, "snapshot"),
     store: {
-      current: () => store.statusMessage(bot.ownerId),
-      sent: (messageId, text2) => store.recordStatusMessage(bot.ownerId, messageId, text2),
-      edited: (row, text2) => store.updateStatusText(row, text2),
-      retired: (row) => store.retireStatusMessage(row),
-      pinned: (messageId) => {
+      current: /* @__PURE__ */ __name(() => store.statusMessage(bot.ownerId), "current"),
+      sent: /* @__PURE__ */ __name((messageId, text2) => store.recordStatusMessage(bot.ownerId, messageId, text2), "sent"),
+      edited: /* @__PURE__ */ __name((row, text2) => store.updateStatusText(row, text2), "edited"),
+      retired: /* @__PURE__ */ __name((row) => store.retireStatusMessage(row), "retired"),
+      pinned: /* @__PURE__ */ __name((messageId) => {
         store.markPinned({
           chatId: bot.ownerId,
           messageId,
@@ -43076,17 +44097,17 @@ async function startSidecar(deps) {
           byUsername: identity.username,
           source: "bot"
         });
-      }
+      }, "pinned")
     },
-    sendLine: async (text2) => {
+    sendLine: /* @__PURE__ */ __name(async (text2) => {
       const messageIds = await telegram.send(bot.ownerId, text2, { silent: true });
       recordSent({ chatId: bot.ownerId, messageIds, text: text2, by: "sidecar" });
-    },
+    }, "sendLine"),
     now,
     disconnectedAfterMs: statusConfig.disconnectedAfterMs,
-    attached: () => server.isAttached,
+    attached: /* @__PURE__ */ __name(() => server.isAttached, "attached"),
     ...deps.statusDebounceMs !== void 0 && { debounceMs: deps.statusDebounceMs },
-    log: (level, event, body, attributes) => events[level](event, body, attributes)
+    log: /* @__PURE__ */ __name((level, event, body, attributes) => events[level](event, body, attributes), "log")
   }) : void 0;
   const droppedAtStart = (() => {
     const latest = store.sessions.latest();
@@ -43099,15 +44120,15 @@ async function startSidecar(deps) {
     statusExtras,
     health,
     messenger: {
-      send: async (chatId, text2, threadId, from, extras) => {
+      send: /* @__PURE__ */ __name(async (chatId, text2, threadId, from, extras) => {
         if (from === "sidecar") {
           return sendText(chatId, text2, threadId, "sidecar", extras);
         }
         const messageIds = await sendText(chatId, text2, threadId, sessionBy(extras?.via), extras);
         await answered(chatId);
         return messageIds;
-      },
-      sendStyled: async (chatId, text2, threadId, extras, target) => {
+      }, "send"),
+      sendStyled: /* @__PURE__ */ __name(async (chatId, text2, threadId, extras, target) => {
         const sent = await sendStyled(
           chatId,
           text2,
@@ -43118,8 +44139,8 @@ async function startSidecar(deps) {
         );
         await answered(chatId);
         return sent;
-      },
-      sendEphemeral: async (chatId, text2, threadId, target, from = "session", extras) => {
+      }, "sendStyled"),
+      sendEphemeral: /* @__PURE__ */ __name(async (chatId, text2, threadId, target, from = "session", extras) => {
         const sent = await sendEphemeralText(
           chatId,
           text2,
@@ -43132,40 +44153,40 @@ async function startSidecar(deps) {
           await answered(chatId);
         }
         return sent;
-      }
+      }, "sendEphemeral")
     },
     ownMessages: {
-      edit: (chatId, request) => editOwn(chatId, request),
-      delete: (chatId, request) => deleteOwn(chatId, request)
+      edit: /* @__PURE__ */ __name((chatId, request) => editOwn(chatId, request), "edit"),
+      delete: /* @__PURE__ */ __name((chatId, request) => deleteOwn(chatId, request), "delete")
     },
-    forward: (request) => forwardMessages(request),
-    ...bot.streamDrafts === true && { draft: (request) => showDraft(request) },
-    buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
-    meter: (sessionId, attachedLabel, meter, message) => {
+    forward: /* @__PURE__ */ __name((request) => forwardMessages(request), "forward"),
+    ...bot.streamDrafts === true && { draft: /* @__PURE__ */ __name((request) => showDraft(request), "draft") },
+    buttonPresses: /* @__PURE__ */ __name((chatId, messageId) => store.buttonPresses(chatId, messageId), "buttonPresses"),
+    meter: /* @__PURE__ */ __name((sessionId, attachedLabel, meter, message) => {
       const label = attachedLabel ?? store.sessions.label(sessionId) ?? sessionId.slice(0, 8);
       store.usage.add(meter, { id: sessionId, label }, message);
       telemetry.metered(meter, label, message);
-    },
-    usage: (range, by) => store.usage.report(range, by),
-    bots: (ask) => handleBotsRequest(managed, ask),
-    welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
-    guardDecide: (d) => guard.decideFromHelper(d.requestId, d.decision, d.reason),
-    access: (ask) => handleAccessRequest(
+    }, "meter"),
+    usage: /* @__PURE__ */ __name((range, by) => store.usage.report(range, by), "usage"),
+    bots: /* @__PURE__ */ __name((ask) => handleBotsRequest(managed, ask), "bots"),
+    welcomePost: /* @__PURE__ */ __name((post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo), "welcomePost"),
+    guardDecide: /* @__PURE__ */ __name((d) => guard.decideFromHelper(d.requestId, d.decision, d.reason), "guardDecide"),
+    access: /* @__PURE__ */ __name((ask) => handleAccessRequest(
       {
         store,
         ownerId: bot.ownerId,
         botId: identity.id,
-        askOwner: (grant) => admin.request(void 0, grant, sessionBy()),
-        tellOwner: async (text2) => {
+        askOwner: /* @__PURE__ */ __name((grant) => admin.request(void 0, grant, sessionBy()), "askOwner"),
+        tellOwner: /* @__PURE__ */ __name(async (text2) => {
           await sendText(bot.ownerId, text2, void 0, "sidecar", {
             silent: noticeSilent("access-changed", bot.quietNotices)
           });
-        },
-        requestedBy: () => sessionBy()
+        }, "tellOwner"),
+        requestedBy: /* @__PURE__ */ __name(() => sessionBy(), "requestedBy")
       },
       ask
-    ),
-    admin: async (chatId, action) => {
+    ), "access"),
+    admin: /* @__PURE__ */ __name(async (chatId, action) => {
       const span = telemetry.tracer.start(`admin ${action.kind}`, {
         attributes: { "admin.kind": action.kind, ...chatId !== void 0 && { chat_id: chatId } }
       });
@@ -43186,25 +44207,25 @@ async function startSidecar(deps) {
         span.end();
         throw error;
       }
-    },
+    }, "admin"),
     telemetry,
-    metrics: () => telemetry.snapshot(),
-    widgets: (chatId, action) => widgets.run(chatId, action, sessionBy()),
-    permission: (sessionId, label, action) => permissions.handle(sessionId, label, action),
+    metrics: /* @__PURE__ */ __name(() => telemetry.snapshot(), "metrics"),
+    widgets: /* @__PURE__ */ __name((chatId, action) => widgets.run(chatId, action, sessionBy()), "widgets"),
+    permission: /* @__PURE__ */ __name((sessionId, label, action) => permissions.handle(sessionId, label, action), "permission"),
     chatActions: {
-      start: (chatId, threadId, action, ms) => typing.start(chatId, threadId, action, ms),
-      stop: (chatId, threadId) => typing.stop(chatId, threadId)
+      start: /* @__PURE__ */ __name((chatId, threadId, action, ms) => typing.start(chatId, threadId, action, ms), "start"),
+      stop: /* @__PURE__ */ __name((chatId, threadId) => typing.stop(chatId, threadId), "stop")
     },
     reactions: {
-      react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
-      subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),
-      unsubscribe: (chatId, messageId) => store.unsubscribeReactions(chatId, messageId)
+      react: /* @__PURE__ */ __name((chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false), "react"),
+      subscribe: /* @__PURE__ */ __name((chatId, messageId) => store.subscribeReactions(chatId, messageId), "subscribe"),
+      unsubscribe: /* @__PURE__ */ __name((chatId, messageId) => store.unsubscribeReactions(chatId, messageId), "unsubscribe")
     },
     ownerChatId: bot.ownerId,
     quietNotices: bot.quietNotices,
     ...statusBoard !== void 0 && { statusBoard },
     tagWatches: bot.tags,
-    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    canSendTo: /* @__PURE__ */ __name((chatId) => store.canReplyTo(chatId, bot.ownerId), "canSendTo"),
     polling: {
       get active() {
         return telegram.polling;
@@ -43218,28 +44239,28 @@ async function startSidecar(deps) {
     },
     describe: describe3,
     polls: {
-      create: (spec, chatId) => polls.create(spec, chatId),
-      close: (id) => polls.close(id, "session"),
-      results: (id) => polls.results(id),
-      list: (openOnly) => polls.list(openOnly)
+      create: /* @__PURE__ */ __name((spec, chatId) => polls.create(spec, chatId), "create"),
+      close: /* @__PURE__ */ __name((id) => polls.close(id, "session"), "close"),
+      results: /* @__PURE__ */ __name((id) => polls.results(id), "results"),
+      list: /* @__PURE__ */ __name((openOnly) => polls.list(openOnly), "list")
     },
-    topics: (chatId) => ({
+    topics: /* @__PURE__ */ __name((chatId) => ({
       chatId,
       topics: store.topics(chatId).map((topic) => {
         const link = topicLink(chatId, topic.threadId, identity.username);
         return link === void 0 ? topic : { ...topic, link };
       })
-    }),
-    logs: (query) => {
+    }), "topics"),
+    logs: /* @__PURE__ */ __name((query) => {
       const telemetry2 = bot.telemetry;
       const file = logFilePath(telemetry2.dir ?? defaultTelemetryDir(), bot.fileKey);
       return queryLogs(logFiles(file, telemetry2.logFiles), query, { bot: bot.name });
-    },
-    contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
+    }, "logs"),
+    contacts: /* @__PURE__ */ __name((kind, limit) => store.contacts(bot.ownerId, kind, limit), "contacts"),
     history: readHistory,
-    historyCount: (query) => store.historyCount(query),
+    historyCount: /* @__PURE__ */ __name((query) => store.historyCount(query), "historyCount"),
     retention: {
-      keep: ({ until, ...query }) => {
+      keep: /* @__PURE__ */ __name(({ until, ...query }) => {
         const keepUntil = until === "default" ? null : until === "forever" ? KEEP_FOREVER : Date.now() + until.ms;
         const changed = store.setKeep(query, keepUntil, "keep");
         telemetry.kept(changed);
@@ -43247,37 +44268,37 @@ async function startSidecar(deps) {
           changed,
           until: keepUntil === null ? "default" : until === "forever" ? "forever" : keepUntil
         };
-      },
-      pins: (chatId, limit, allowed) => store.pins(chatId !== void 0 ? [chatId] : store.pinnedChats().filter(allowed), limit),
-      refreshPins: async (chatId) => {
+      }, "keep"),
+      pins: /* @__PURE__ */ __name((chatId, limit, allowed) => store.pins(chatId !== void 0 ? [chatId] : store.pinnedChats().filter(allowed), limit), "pins"),
+      refreshPins: /* @__PURE__ */ __name(async (chatId) => {
         await readTopPin(chatId);
         return store.pins([chatId]);
-      },
-      prunePins: ({ chatIds, messageIds, before, action }) => {
+      }, "refreshPins"),
+      prunePins: /* @__PURE__ */ __name(({ chatIds, messageIds, before, action }) => {
         const changed = store.prunePins({ chatIds, messageIds, pinnedBefore: before, action });
         events.info("store.pins_pruned", `${action}d ${changed} pins in the store`, {
           action,
           count: changed
         });
         return changed;
-      },
-      pinnedChats: () => store.pinnedChats()
+      }, "prunePins"),
+      pinnedChats: /* @__PURE__ */ __name(() => store.pinnedChats(), "pinnedChats")
     },
-    transcribe: (request) => transcribeNote(request.chatId, request.messageId, request.retry === true),
+    transcribe: /* @__PURE__ */ __name((request) => transcribeNote(request.chatId, request.messageId, request.retry === true), "transcribe"),
     media: {
-      download: (request) => downloadMedia(store, telegram, request),
-      send: async (original) => {
+      download: /* @__PURE__ */ __name((request) => downloadMedia(store, telegram, request), "download"),
+      send: /* @__PURE__ */ __name(async (original) => {
         const captioned = original.caption === void 0 ? void 0 : formatFor(original.caption, original.format);
         let formatFallback = captioned?.fallback;
         const request = captioned === void 0 ? original : { ...original, caption: captioned.formatted.text };
         const entities = captioned?.formatted.entities ?? [];
-        const send = (ephemeral, keyboard) => withEntities(
+        const send = /* @__PURE__ */ __name((ephemeral, keyboard) => withEntities(
           entities,
           (captionEntities) => sendMedia(telegram, request, ephemeral, keyboard, captionEntities),
           (reason) => {
             formatFallback = reason;
           }
-        );
+        ), "send");
         const count = request.files.length;
         const text2 = `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`;
         let fallback;
@@ -43337,9 +44358,9 @@ async function startSidecar(deps) {
           ...fallback !== void 0 && request.chatId < 0 && { fallback },
           ...formatFallback !== void 0 && { formatFallback }
         };
-      }
+      }, "send")
     },
-    onAttachedChange: (label, sessionId) => {
+    onAttachedChange: /* @__PURE__ */ __name((label, sessionId) => {
       widgets.setDriver(label === void 0 ? void 0 : `session ${label}`);
       permissions.sessionChanged(sessionId);
       if (sessionId !== void 0) {
@@ -43351,30 +44372,30 @@ async function startSidecar(deps) {
           });
         }, 0).unref();
       }
-    },
-    onCommandsChange: (project2) => {
+    }, "onAttachedChange"),
+    onCommandsChange: /* @__PURE__ */ __name((project2) => {
       log2(`menu: ${Object.keys(project2).length} command(s) from the attached session's project`);
       updateMenus();
-    },
-    transcription: () => transcription.state(),
+    }, "onCommandsChange"),
+    transcription: /* @__PURE__ */ __name(() => transcription.state(), "transcription"),
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: deps.onIdle,
     ...deps.onShutdown !== void 0 && { onShutdown: deps.onShutdown },
     log: log2
   });
   telemetry.observe({
-    pollingActive: () => telegram.polling,
-    lastPollOkAt: () => telegram.activity?.lastPollOkAt,
-    lastUpdateAt: () => telegram.activity?.lastUpdateAt,
-    ipcConnections: () => server.connectionCount,
-    ipcSessions: () => server.sessions,
-    ipcAttached: () => server.isAttached,
-    transcriptionQueue: () => transcriber.queued,
-    pollsOpen: () => polls.list(true).length,
-    adminPending: () => store.admin.pendingActions().length,
-    widgets: () => store.widgets.list().length,
-    permissionsPending: () => permissions.pending,
-    typingActive: () => typing.activeChats
+    pollingActive: /* @__PURE__ */ __name(() => telegram.polling, "pollingActive"),
+    lastPollOkAt: /* @__PURE__ */ __name(() => telegram.activity?.lastPollOkAt, "lastPollOkAt"),
+    lastUpdateAt: /* @__PURE__ */ __name(() => telegram.activity?.lastUpdateAt, "lastUpdateAt"),
+    ipcConnections: /* @__PURE__ */ __name(() => server.connectionCount, "ipcConnections"),
+    ipcSessions: /* @__PURE__ */ __name(() => server.sessions, "ipcSessions"),
+    ipcAttached: /* @__PURE__ */ __name(() => server.isAttached, "ipcAttached"),
+    transcriptionQueue: /* @__PURE__ */ __name(() => transcriber.queued, "transcriptionQueue"),
+    pollsOpen: /* @__PURE__ */ __name(() => polls.list(true).length, "pollsOpen"),
+    adminPending: /* @__PURE__ */ __name(() => store.admin.pendingActions().length, "adminPending"),
+    widgets: /* @__PURE__ */ __name(() => store.widgets.list().length, "widgets"),
+    permissionsPending: /* @__PURE__ */ __name(() => permissions.pending, "permissionsPending"),
+    typingActive: /* @__PURE__ */ __name(() => typing.activeChats, "typingActive")
   });
   await server.listen(deps.socketPath);
   updateMenus();
@@ -43421,14 +44442,17 @@ async function startSidecar(deps) {
     }
   };
 }
+__name(startSidecar, "startSidecar");
 var SETUP_REPLY_INTERVAL_MS = 60 * 1e3;
 function setupReply(botName2, userId) {
   return `Setup mode: your Telegram id is ${userId}.
 Set it as owner-id for the bot ${botName2} in ~/.config/teleclaude/config.yaml (then restart its sidecar). Until then this bot only tells people their id.`;
 }
+__name(setupReply, "setupReply");
 function setupModeReason(botName2) {
   return `${botName2} is in setup mode: it has no owner-id yet, so it only tells people their id. Message the bot privately to learn yours, set it as owner-id in the config, then restart the sidecar.`;
 }
+__name(setupModeReason, "setupModeReason");
 
 // src/sidecar/main.ts
 var DEFAULT_IDLE_TIMEOUT_S = 15 * 60;
@@ -43459,6 +44483,7 @@ function pluginVersion() {
     return "unknown";
   }
 }
+__name(pluginVersion, "pluginVersion");
 async function main() {
   if (botName === "") {
     log("usage: sidecar --bot <name> [--config <path>] [--idle-timeout <seconds>]");
@@ -43487,7 +44512,7 @@ async function main() {
     "process.pid": process.pid
   });
   const scope = { name: "teleclaude.sidecar", version: pluginVersion() };
-  const otlpFile = (file) => {
+  const otlpFile = /* @__PURE__ */ __name((file) => {
     try {
       return new RotatingFile({ file, maxBytes: telemetry.logMaxBytes, keep: telemetry.logFiles });
     } catch (error) {
@@ -43497,7 +44522,7 @@ async function main() {
       );
       return void 0;
     }
-  };
+  }, "otlpFile");
   const logFile = otlpFile(logFilePath(dir, bot.fileKey));
   if (logFile !== void 0) {
     sinks.push(otlpFileSink(logFile, resource, scope));
@@ -43515,20 +44540,20 @@ async function main() {
   const metrics = new SidecarTelemetry({
     tracer: new Tracer({
       enabled: tracesFile !== void 0,
-      redact: (text2) => redactor.redact(text2),
+      redact: /* @__PURE__ */ __name((text2) => redactor.redact(text2), "redact"),
       ...tracesFile !== void 0 && {
-        sink: (span) => tracesFile.append(encodeSpanLine(span, resource, scope))
+        sink: /* @__PURE__ */ __name((span) => tracesFile.append(encodeSpanLine(span, resource, scope)), "sink")
       }
     })
   });
   metrics.observe({
-    storeBytes: () => {
+    storeBytes: /* @__PURE__ */ __name(() => {
       try {
         return statSync3(storePath(bot.fileKey)).size;
       } catch {
         return void 0;
       }
-    }
+    }, "storeBytes")
   });
   if (telemetry.metrics) {
     const metricsFile = otlpFile(metricsFilePath(dir, bot.fileKey));
@@ -43543,7 +44568,7 @@ async function main() {
   }
   await ensureRuntimeDir();
   const paths = botPaths(bot.fileKey);
-  const lock = await acquireLock(paths.lock, { isServing: () => socketIsServing(paths.socket) });
+  const lock = await acquireLock(paths.lock, { isServing: /* @__PURE__ */ __name(() => socketIsServing(paths.socket), "isServing") });
   if (lock === void 0) {
     logger.info("sidecar.duplicate", "another sidecar serves this bot; exiting");
     return 0;
@@ -43551,8 +44576,8 @@ async function main() {
   try {
     await rm5(paths.socket, { force: true });
     const store = MessageStore.open(storePath(bot.fileKey));
-    let shutdown = () => {
-    };
+    let shutdown = /* @__PURE__ */ __name(() => {
+    }, "shutdown");
     const stopped = new Promise((resolve2) => {
       shutdown = resolve2;
     });
@@ -43577,17 +44602,17 @@ async function main() {
       store,
       socketPath: paths.socket,
       idleTimeoutMs: idleTimeoutS * 1e3,
-      onIdle: () => {
+      onIdle: /* @__PURE__ */ __name(() => {
         logger.info("sidecar.idle", "no sessions; exiting");
         shutdown();
-      },
-      onShutdown: (by, reason) => {
+      }, "onIdle"),
+      onShutdown: /* @__PURE__ */ __name((by, reason) => {
         logger.info("sidecar.shutdown", "restart requested; exiting", {
           by,
           ...reason !== void 0 && { reason }
         });
         shutdown();
-      },
+      }, "onShutdown"),
       log: logger.child("app").line,
       logger: logger.child("app")
     });
@@ -43604,6 +44629,7 @@ async function main() {
     await lock.release();
   }
 }
+__name(main, "main");
 main().then(
   (code) => process.exit(code),
   (error) => {
