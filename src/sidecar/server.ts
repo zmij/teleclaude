@@ -138,6 +138,17 @@ export interface Messenger {
   ): Promise<SendOutcome>;
 }
 
+/** A forward request with both chats resolved (defaults filled in). */
+export interface ForwardRequest {
+  fromChatId: number;
+  messageIds: number[];
+  chatId: number;
+  threadId?: number | undefined;
+  copy: boolean;
+  protect: boolean;
+  silent: boolean;
+}
+
 /** Edits and deletes of the bot's own messages (never anyone else's). */
 export interface OwnMessages {
   edit(chatId: number, request: Extract<Request, { type: "edit" }>): Promise<OwnMessageOutcome>;
@@ -224,6 +235,11 @@ export interface SidecarServerOptions {
   messenger: Messenger;
   /** Edits and deletes of the bot's own messages. */
   ownMessages?: OwnMessages;
+  /**
+   * Forwards (or copies) messages between chats the caller already checked;
+   * returns the ids of the messages sent to the target chat.
+   */
+  forward?: (request: ForwardRequest) => Promise<number[]>;
   /** The owner's private chat: attachment notices go here, and sends default to it. */
   ownerChatId: number;
   /** The watched hashtags of the bot's config (`tags:`). */
@@ -1354,6 +1370,55 @@ export class SidecarServer {
           }
         }
         this.#write(connection, { type: "response", id, ok: true, sent });
+        return;
+      }
+      case "forward": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can forward");
+          return;
+        }
+        const fromChatId = request.fromChatId ?? this.#options.ownerChatId;
+        const chatId = request.chatId ?? this.#options.ownerChatId;
+        // The source is read (as history is), the target written to (as send is).
+        if (!this.#options.canSendTo(fromChatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "messages can be forwarded only from the owner's chat, chats where an allowed user addressed the bot, and groups the bot is in",
+          );
+          return;
+        }
+        if (!this.#options.canSendTo(chatId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "sessions may send only to the owner and to chats where an allowed user addressed the bot, and groups the bot is in",
+          );
+          return;
+        }
+        const forward = this.#options.forward;
+        if (forward === undefined) {
+          this.#respond(connection, id, "send-failed", "this sidecar cannot forward messages");
+          return;
+        }
+        let messageIds: number[];
+        try {
+          messageIds = await forward({
+            fromChatId,
+            messageIds: request.messageIds,
+            chatId,
+            threadId: request.threadId,
+            copy: request.copy === true,
+            protect: request.protect === true,
+            silent: request.silent === true,
+          });
+        } catch (error) {
+          this.#respond(connection, id, "send-failed", error as Error);
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
         return;
       }
       case "edit":

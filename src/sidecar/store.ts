@@ -24,12 +24,21 @@ import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import {
   type Access,
   isEphemeral,
+  messageText,
   originName,
   type Route,
+  replyTarget,
   senderName,
   type TgMessage,
 } from "./routing.js";
 import { SESSION_SETTINGS_SCHEMA, SESSIONS_SCHEMA, SessionStore } from "./session-store.js";
+
+/** The id of the message a message really replies to, for the store: none for an ephemeral target or a forum topic's first message. */
+function replyId(message: TgMessage): number | null {
+  const target = replyTarget(message);
+  return target !== undefined && !isEphemeral(target) ? target.message_id : null;
+}
+
 import type { InlineKeyboard } from "./telegram.js";
 import { upgradeWidgets, WIDGETS_SCHEMA, WidgetStore } from "./widget-store.js";
 
@@ -719,15 +728,14 @@ export class MessageStore {
       from?.id ?? null,
       from?.username ?? null,
       senderName(from) ?? null,
-      message.text ?? message.caption ?? null,
+      messageText(message) ?? null,
       route.action,
       route.action === "ignore" ? route.reason : null,
       message.is_topic_message ? (message.message_thread_id ?? null) : null,
       message.forward_origin !== undefined ? originName(message.forward_origin) : null,
-      // A reply to an ephemeral message has no message id to point at (it is 0).
-      message.reply_to_message !== undefined && !isEphemeral(message.reply_to_message)
-        ? message.reply_to_message.message_id
-        : null,
+      // A reply to an ephemeral message has no message id to point at (it is 0),
+      // and a forum topic's first message is not a reply target.
+      replyId(message),
       message.reply_to_message !== undefined ? (message.reply_to_poll_option_id ?? null) : null,
       isEphemeral(message) ? (message.ephemeral_message_id ?? null) : null,
       isEphemeral(message) ? (message.receiver_user?.id ?? null) : null,

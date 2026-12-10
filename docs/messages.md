@@ -260,6 +260,26 @@ record of what it sent.
 - **History keeps the record:** an edited message shows its latest text, marked edited, and the
   store keeps every earlier text; a deleted message stays in history, marked deleted.
 
+## Forwarding and copying
+
+- **`forward`:** sends up to 100 messages of one chat to another chat, or to a forum topic
+  (`thread_id`), with Telegram's "Forwarded from" header. `copy: true` sends copies without the
+  header instead; `protect: true` forbids forwarding and saving them; `silent: true` sends without
+  a sound.
+- **Which chats:** the source must be a chat Claude may read (as with history) and the target one
+  it may send to (as with `send`). Both default to the latest chat, so forwarding between two topics
+  of one group needs only `thread_id`.
+- **The record:** history shows what was sent as "[forwarded 2 messages from chat …: #14, #15]",
+  followed by the first original's text when the bot has it. Helper agents can't forward.
+
+## Links and replies in what Claude reads
+
+- **Link addresses are kept:** a text link (such as markdown `[Releases](https://t.me/c/…)` in a
+  message) reaches Claude, and history, as `Releases (https://t.me/c/…)`, so it can follow it. A
+  link whose text already is its address is left as it is.
+- **Topic messages aren't replies:** in a forum topic Telegram marks every message as a reply to
+  the topic's first message. Claude is told what a message replies to only when it is a real reply.
+
 ## The bot's own commands
 
 - Telegram commands for the bot's menu come from `commands` in the config, plus those of the

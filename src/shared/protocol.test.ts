@@ -740,6 +740,50 @@ describe("formatting and own-message requests", () => {
     expect(() => parseRequest({ ...base, type: "delete-own", messageIds: [] })).toThrow(/1 to 100/);
   });
 
+  it("validates forwards: ids sorted and unique, flags yes/no, chats optional", () => {
+    expect(
+      parseRequest({
+        ...base,
+        type: "forward",
+        fromChatId: -100,
+        messageIds: [9, 3, 9],
+        chatId: -200,
+        threadId: 10,
+        copy: true,
+        protect: true,
+        silent: true,
+      }),
+    ).toEqual({
+      ...base,
+      type: "forward",
+      fromChatId: -100,
+      messageIds: [3, 9],
+      chatId: -200,
+      threadId: 10,
+      copy: true,
+      protect: true,
+      silent: true,
+    });
+    expect(parseRequest({ ...base, type: "forward", messageIds: [1] })).toEqual({
+      ...base,
+      type: "forward",
+      messageIds: [1],
+    });
+    expect(() => parseRequest({ ...base, type: "forward" })).toThrow(/messageIds/);
+    expect(() => parseRequest({ ...base, type: "forward", messageIds: [] })).toThrow(/1-100/);
+    expect(() =>
+      parseRequest({
+        ...base,
+        type: "forward",
+        messageIds: Array.from({ length: 101 }, (_, i) => i + 1),
+      }),
+    ).toThrow(/1-100/);
+    expect(() => parseRequest({ ...base, type: "forward", messageIds: [0] })).toThrow(/positive/);
+    expect(() => parseRequest({ ...base, type: "forward", messageIds: [1], copy: "yes" })).toThrow(
+      /copy must be true or false/,
+    );
+  });
+
   it("accepts a private reply on callback buttons only", () => {
     expect(
       parseRequest({

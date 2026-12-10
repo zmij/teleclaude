@@ -2316,6 +2316,69 @@ describe("sidecar with Telegram, store and sessions", () => {
       );
     });
 
+    it("drops the topic-root reply, keeps a real reply inside a topic", async () => {
+      const events = await attachedSession("a");
+      const root: TgMessage = { ...inGroup(OWNER, "", false), message_id: 42, text: undefined };
+      await telegram.receive({
+        ...inGroup(OWNER, "@test_bot plain topic message"),
+        message_id: 50,
+        message_thread_id: 42,
+        is_topic_message: true,
+        reply_to_message: root,
+      });
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message" }));
+      expect(events.at(-1)).not.toHaveProperty("replyTo");
+
+      const earlier: TgMessage = { ...inGroup(FRIEND, "earlier", false), message_id: 48 };
+      await telegram.receive({
+        ...inGroup(OWNER, "@test_bot answering that"),
+        message_id: 51,
+        message_thread_id: 42,
+        is_topic_message: true,
+        reply_to_message: earlier,
+      });
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "message", replyTo: 48 }));
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        chatId: GROUP,
+        range: { kind: "list", ids: [50, 51] },
+      });
+      expect(history.history?.messages.map((m) => [m.id, m.replyTo])).toEqual([
+        [50, undefined],
+        [51, 48],
+      ]);
+    });
+
+    it("keeps link addresses in delivered text and in history", async () => {
+      const events = await attachedSession("a");
+      const text = "@test_bot 🗓 state is in Releases";
+      await telegram.receive({
+        ...inGroup(OWNER, text),
+        message_id: 60,
+        entities: [
+          { type: "mention", offset: 0, length: 9 },
+          // After "@test_bot 🗓 state is in " (the emoji is two UTF-16 units).
+          { type: "text_link", offset: 25, length: 8, url: "https://t.me/c/777/13/16" },
+        ],
+      });
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          type: "message",
+          text: "@test_bot 🗓 state is in Releases (https://t.me/c/777/13/16)",
+        }),
+      );
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        chatId: GROUP,
+        range: { kind: "list", ids: [60] },
+      });
+      expect(history.history?.messages[0]?.text).toBe(
+        "@test_bot 🗓 state is in Releases (https://t.me/c/777/13/16)",
+      );
+    });
+
     it("keeps a private-chat topic for answers, and links it through the bot", async () => {
       const events = await attachedSession("a");
       await telegram.receive({
@@ -2853,6 +2916,81 @@ describe("sidecar with Telegram, store and sessions", () => {
           text: "still private",
         },
       });
+    });
+
+    it("forwards messages into a group topic and records them, described from the originals", async () => {
+      await attachedSession("a");
+      await telegram.receive({ ...inGroup(OWNER, "@test_bot the source"), message_id: 14 });
+      telegram.apiResults.set("forwardMessages", [{ message_id: 900 }]);
+      const reply = await request({
+        type: "forward",
+        sessionId: "a",
+        fromChatId: GROUP,
+        messageIds: [14],
+        chatId: GROUP,
+        threadId: 10,
+        silent: true,
+      });
+      expect(reply.sent).toEqual({ messageIds: [900] });
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "forwardMessages",
+        params: {
+          chat_id: GROUP,
+          from_chat_id: GROUP,
+          message_ids: [14],
+          message_thread_id: 10,
+          disable_notification: true,
+        },
+      });
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        chatId: GROUP,
+        range: { kind: "list", ids: [900] },
+      });
+      expect(history.history?.messages[0]).toMatchObject({
+        threadId: 10,
+        text: `[forwarded 1 message from chat ${GROUP}: #14] @test_bot the source`,
+      });
+    });
+
+    it("copies without the header and protects when asked", async () => {
+      await attachedSession("a");
+      telegram.apiResults.set("copyMessages", [{ message_id: 901 }, { message_id: 902 }]);
+      const reply = await request({
+        type: "forward",
+        sessionId: "a",
+        messageIds: [5, 3],
+        copy: true,
+        protect: true,
+      });
+      expect(reply.sent).toEqual({ messageIds: [901, 902] });
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "copyMessages",
+        params: { chat_id: OWNER, from_chat_id: OWNER, message_ids: [3, 5], protect_content: true },
+      });
+    });
+
+    it("forwards only for the attached session, from chats it may read, to chats it may send to", async () => {
+      await attachedSession("a");
+      await expect(request({ type: "forward", sessionId: "b", messageIds: [1] })).rejects.toThrow(
+        /only the attached session can forward/,
+      );
+      await expect(
+        request({ type: "forward", sessionId: "a", fromChatId: -100555, messageIds: [1] }),
+      ).rejects.toThrow(/forwarded only from/);
+      await expect(
+        request({ type: "forward", sessionId: "a", messageIds: [1], chatId: -100555 }),
+      ).rejects.toThrow(/may send only to/);
+      expect(telegram.apiCalls.some((call) => call.method.endsWith("Messages"))).toBe(false);
+    });
+
+    it("reports Telegram's refusal of a forward", async () => {
+      await attachedSession("a");
+      telegram.apiErrors.set("forwardMessages", "Bad Request: message can't be forwarded");
+      await expect(request({ type: "forward", sessionId: "a", messageIds: [1] })).rejects.toThrow(
+        /can't be forwarded/,
+      );
     });
 
     it("deletes the bot's own messages and keeps them in history, marked deleted", async () => {

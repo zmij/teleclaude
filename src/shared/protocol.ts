@@ -433,6 +433,26 @@ export type Request =
       ButtonsOption &
       FormattingOption &
       DeliveryOption)
+  /**
+   * Forwards (or, with `copy`, copies without the "Forwarded from" header)
+   * messages of `fromChatId` to `chatId` (in `threadId`, if given); both
+   * default to the owner's private chat. Attached session only; the source
+   * must be a chat it may read and the target one it may send to.
+   */
+  | ({
+      id: number;
+      type: "forward";
+      sessionId: string;
+      fromChatId?: number;
+      /** 1-100 message ids of `fromChatId`, sent in increasing order. */
+      messageIds: number[];
+      chatId?: number;
+      threadId?: number;
+      /** Send copies (no "Forwarded from" header) instead of forwards. */
+      copy?: boolean;
+      /** Forbid forwarding and saving what is sent. */
+      protect?: boolean;
+    } & Pick<DeliveryOption, "silent">)
   /** Resumes polling after it stopped (for example after a conflict). */
   | { id: number; type: "resume-polling"; sessionId: string }
   /**
@@ -1821,6 +1841,41 @@ export function parseRequest(value: unknown): Request {
         ...viaOption(record),
       };
     }
+    case "forward": {
+      const fromChatId = optionalInteger(record, "fromChatId");
+      const chatId = optionalInteger(record, "chatId");
+      const threadId = optionalInteger(record, "threadId");
+      const ids = record.messageIds;
+      if (
+        !Array.isArray(ids) ||
+        ids.length === 0 ||
+        ids.length > MAX_FORWARD ||
+        !ids.every((value) => Number.isSafeInteger(value) && (value as number) > 0)
+      ) {
+        throw new ProtocolError(
+          `messageIds must be a list of 1-${MAX_FORWARD} positive message ids`,
+        );
+      }
+      for (const name of ["copy", "protect"] as const) {
+        if (record[name] !== undefined && typeof record[name] !== "boolean") {
+          throw new ProtocolError(`${name} must be true or false`);
+        }
+      }
+      // Telegram wants them unique and in increasing order.
+      const messageIds = [...new Set(ids as number[])].sort((a, b) => a - b);
+      return {
+        id,
+        type,
+        sessionId,
+        ...(fromChatId !== undefined && { fromChatId }),
+        messageIds,
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+        ...(record.copy === true && { copy: true }),
+        ...(record.protect === true && { protect: true }),
+        ...deliveryOption(record),
+      };
+    }
     case "edit": {
       const chatId = optionalInteger(record, "chatId");
       const ref = ownMessageRef(record);
@@ -2100,6 +2155,9 @@ function deliveryOption(record: Record<string, unknown>): DeliveryOption {
 
 /** The longest `via` label a send may carry. */
 const VIA_MAX = 80;
+
+/** The most messages one forward request may carry (Telegram's forwardMessages limit). */
+export const MAX_FORWARD = 100;
 
 function viaOption(record: Record<string, unknown>): Pick<DeliveryOption, "via"> {
   const via = record.via;
