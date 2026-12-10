@@ -8234,6 +8234,11 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DEFAULT_STATUS_MESSAGE = {
+  enabled: true,
+  pin: false,
+  disconnectedAfterMs: 10 * 60 * 1e3
+};
 var DEFAULT_PEER_LIMITS = { ratePerMinute: 10, maxChain: 6 };
 var ALERT_KINDS = [
   "polling",
@@ -8564,11 +8569,13 @@ function parseConfig(text2, source = "config", managed) {
           "sidecar",
           "alerts",
           "tags",
-          "peers"
+          "peers",
+          "status-message"
         ],
         where
       );
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
+      const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
       const tags = parseTags(bot.tags, `${where}.tags`);
       const quietNotices = bot["quiet-notices"] ?? true;
@@ -8631,6 +8638,7 @@ function parseConfig(text2, source = "config", managed) {
         alerts,
         tags,
         peers,
+        statusMessage,
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -8938,6 +8946,25 @@ function parsePeerLimits(value, where) {
   return {
     ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
     maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain)
+  };
+}
+function parseStatusMessage(value, where) {
+  if (value === void 0 || value === null || value === true) {
+    return DEFAULT_STATUS_MESSAGE;
+  }
+  if (value === false) {
+    return { ...DEFAULT_STATUS_MESSAGE, enabled: false };
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be true, false, or a map with pin and disconnected-after`);
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["enabled", "pin", "disconnected-after"], where);
+  const after = map["disconnected-after"];
+  return {
+    enabled: optionalBoolean(map.enabled, `${where}.enabled`) ?? true,
+    pin: optionalBoolean(map.pin, `${where}.pin`) ?? false,
+    disconnectedAfterMs: after === void 0 ? DEFAULT_STATUS_MESSAGE.disconnectedAfterMs : after === 0 || after === "0" || after === false || after === "off" ? 0 : parseShortDuration(after, `${where}.disconnected-after`)
   };
 }
 function parseStaleAfter(value, where) {

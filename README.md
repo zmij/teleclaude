@@ -146,6 +146,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     pins-from: allowed # optional: whose pins count: owner, allowed (people with access) or anyone; default allowed
     keep-reaction: off # optional: a reaction emoji (or true for ✍) that keeps a message for ever; default off
     quiet-notices: true # optional: attached/detached/disconnected/restarting/offline notes without a sound; default true
+    status-message: true # optional: one status message in your chat, edited in place, instead of a message per lifecycle event; false, or { pin, disconnected-after }; default true; see docs/messages.md#the-status-message
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     sidecar: { scope: true } # optional: overrides the top-level sidecar section for this bot

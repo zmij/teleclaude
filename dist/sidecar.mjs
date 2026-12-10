@@ -22896,6 +22896,11 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+var DEFAULT_STATUS_MESSAGE = {
+  enabled: true,
+  pin: false,
+  disconnectedAfterMs: 10 * 60 * 1e3
+};
 var DEFAULT_PEER_LIMITS = { ratePerMinute: 10, maxChain: 6 };
 var ALERT_KINDS = [
   "polling",
@@ -23226,11 +23231,13 @@ function parseConfig(text2, source = "config", managed) {
           "sidecar",
           "alerts",
           "tags",
-          "peers"
+          "peers",
+          "status-message"
         ],
         where
       );
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
+      const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
       const tags = parseTags(bot.tags, `${where}.tags`);
       const quietNotices = bot["quiet-notices"] ?? true;
@@ -23293,6 +23300,7 @@ function parseConfig(text2, source = "config", managed) {
         alerts,
         tags,
         peers,
+        statusMessage,
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -23565,6 +23573,25 @@ function parsePeerLimits(value, where) {
   return {
     ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
     maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain)
+  };
+}
+function parseStatusMessage(value, where) {
+  if (value === void 0 || value === null || value === true) {
+    return DEFAULT_STATUS_MESSAGE;
+  }
+  if (value === false) {
+    return { ...DEFAULT_STATUS_MESSAGE, enabled: false };
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be true, false, or a map with pin and disconnected-after`);
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["enabled", "pin", "disconnected-after"], where);
+  const after = map["disconnected-after"];
+  return {
+    enabled: optionalBoolean(map.enabled, `${where}.enabled`) ?? true,
+    pin: optionalBoolean(map.pin, `${where}.pin`) ?? false,
+    disconnectedAfterMs: after === void 0 ? DEFAULT_STATUS_MESSAGE.disconnectedAfterMs : after === 0 || after === "0" || after === false || after === "off" ? 0 : parseShortDuration(after, `${where}.disconnected-after`)
   };
 }
 function parseStaleAfter(value, where) {
@@ -30866,6 +30893,15 @@ var SidecarServer = class {
   }
   /** Sends one of the sidecar's own notices, as loudly as NOTICE_POLICY and `quiet-notices` say. */
   async #notice(kind, chatId, text2, threadId) {
+    const board = this.#options.statusBoard;
+    if (board !== void 0 && chatId === this.#options.ownerChatId && board.handles(kind)) {
+      try {
+        await board.event(kind, text2);
+      } catch (error) {
+        this.#log(`updating the status message failed: ${error.message}`);
+      }
+      return;
+    }
     const silent = noticeSilent(kind, this.#options.quietNotices ?? true);
     try {
       await this.#options.messenger.send(
@@ -30916,6 +30952,265 @@ var SidecarServer = class {
 function buttonsOf(request) {
   return request.buttons === void 0 ? void 0 : { buttons: request.buttons, ...request.once === true && { once: true } };
 }
+
+// src/sidecar/status-message.ts
+var STATUS_KINDS = /* @__PURE__ */ new Set([
+  "attached",
+  "reattached",
+  "detached",
+  "disconnected",
+  "restarting"
+]);
+var RECENT = 5;
+var RECENT_HEADER = "Recent:";
+var DEFAULT_DEBOUNCE_MS = 2e3;
+var GONE = /message to edit not found|message can't be edited|MESSAGE_ID_INVALID|message not found/i;
+var NOT_MODIFIED = /message is not modified/i;
+function timeOfDay(at) {
+  return new Date(at).toTimeString().slice(0, 5);
+}
+function recentLinesOf(text2) {
+  const lines = text2.split("\n");
+  const start = lines.indexOf(RECENT_HEADER);
+  if (start === -1) {
+    return [];
+  }
+  const recent = [];
+  for (const line of lines.slice(start + 1)) {
+    if (!line.startsWith("\u2022 ")) {
+      break;
+    }
+    recent.push(line.slice(2));
+  }
+  return recent;
+}
+function renderStatus(snapshot, recent, at, clock = timeOfDay) {
+  const lines = [
+    `\u{1F4DF} @${snapshot.username} status`,
+    `teleclaude ${snapshot.build}, started ${clock(snapshot.startedAt)}`,
+    `Telegram: ${snapshot.polling ? "polling" : "not polling"}`,
+    snapshot.session === void 0 ? "Session: none connected" : `Session: ${snapshot.session.label}${snapshot.session.since === void 0 ? "" : `, since ${clock(snapshot.session.since)}`}`
+  ];
+  if (snapshot.session !== void 0 && snapshot.delegation !== void 0) {
+    lines.push(`Delegation: ${snapshot.delegation}`);
+  }
+  if (snapshot.transcription !== void 0 && snapshot.transcription !== "not-configured") {
+    lines.push(
+      `Voice: ${snapshot.transcription.startsWith("failed") ? "failed" : snapshot.transcription}`
+    );
+  }
+  if (recent.length > 0) {
+    lines.push("", RECENT_HEADER, ...recent.map((line) => `\u2022 ${line}`));
+  }
+  lines.push("", `Updated ${clock(at)}`);
+  return lines.join("\n");
+}
+var StatusBoard = class {
+  #deps;
+  #clock;
+  #recent = [];
+  #timer;
+  #disconnectedTimer;
+  /** Updates run one at a time, so two can't both send a new message. */
+  #chain = Promise.resolve();
+  #closed = false;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#clock = deps.clock ?? timeOfDay;
+  }
+  /** Whether this notice updates the status message instead of being sent. */
+  handles(kind) {
+    return STATUS_KINDS.has(kind);
+  }
+  /**
+   * Starts with the sidecar: picks up the recent events of the message left
+   * by the previous sidecar and notes the start. `dropped` says a session was
+   * attached when the previous sidecar stopped: if it doesn't come back, the
+   * disconnected line follows as for any dropped session.
+   */
+  start(note, dropped) {
+    const stored = this.#safeCurrent();
+    if (stored !== void 0) {
+      this.#recent = recentLinesOf(stored.text);
+    }
+    this.#push(note);
+    if (dropped !== void 0) {
+      this.#armDisconnected(dropped);
+    }
+    this.#schedule();
+  }
+  /**
+   * A lifecycle notice: noted in the message. A restart is written at once
+   * (the sidecar is about to exit); the rest are coalesced.
+   */
+  async event(kind, text2) {
+    this.#push(text2);
+    if (kind === "attached" || kind === "reattached") {
+      this.#disarmDisconnected();
+    } else if (kind === "disconnected") {
+      this.#armDisconnected(text2);
+    } else if (kind === "detached") {
+      this.#disarmDisconnected();
+    }
+    if (kind === "restarting") {
+      await this.refresh();
+    } else {
+      this.#schedule();
+    }
+  }
+  /** Something the message shows changed (polling, transcription): update it soon. */
+  changed() {
+    this.#schedule();
+  }
+  /** Writes the message now (for /status, or before exiting). */
+  async refresh() {
+    clearTimeout(this.#timer);
+    this.#timer = void 0;
+    await this.#update();
+  }
+  /** Stops the timers; an update in flight finishes. */
+  async close() {
+    this.#closed = true;
+    clearTimeout(this.#timer);
+    this.#disarmDisconnected();
+    await this.#chain;
+  }
+  #push(text2) {
+    this.#recent.push(`${this.#clock(this.#deps.now())} ${text2}`);
+    if (this.#recent.length > RECENT) {
+      this.#recent = this.#recent.slice(-RECENT);
+    }
+  }
+  #schedule() {
+    if (this.#closed || this.#timer !== void 0) {
+      return;
+    }
+    this.#timer = setTimeout(() => {
+      this.#timer = void 0;
+      void this.#update();
+    }, this.#deps.debounceMs ?? DEFAULT_DEBOUNCE_MS);
+    this.#timer.unref?.();
+  }
+  #update() {
+    this.#chain = this.#chain.then(
+      () => this.#write(),
+      () => this.#write()
+    );
+    return this.#chain;
+  }
+  async #write() {
+    let text2;
+    try {
+      text2 = renderStatus(await this.#deps.snapshot(), this.#recent, this.#deps.now(), this.#clock);
+    } catch (error) {
+      this.#deps.log("warn", "status.failed", "reading the status failed", {
+        error: error.message
+      });
+      return;
+    }
+    const stored = this.#safeCurrent();
+    if (stored === void 0) {
+      await this.#sendNew(text2, "sent");
+      return;
+    }
+    if (stored.text === text2) {
+      return;
+    }
+    try {
+      await this.#deps.edit(stored.messageId, text2);
+    } catch (error) {
+      const message = error.message;
+      if (NOT_MODIFIED.test(message)) {
+        this.#deps.store.edited(stored.row, text2);
+        return;
+      }
+      if (!GONE.test(message)) {
+        this.#deps.log("warn", "status.failed", "editing the status message failed", {
+          message_id: stored.messageId,
+          error: message
+        });
+        return;
+      }
+      this.#safeStore(() => this.#deps.store.retired(stored.row));
+      await this.#sendNew(text2, "replaced");
+      return;
+    }
+    this.#safeStore(() => this.#deps.store.edited(stored.row, text2));
+    this.#deps.log("info", "status.edited", "status message edited", {
+      message_id: stored.messageId
+    });
+  }
+  async #sendNew(text2, how) {
+    let messageId;
+    try {
+      messageId = await this.#deps.send(text2);
+    } catch (error) {
+      this.#deps.log("warn", "status.failed", "sending the status message failed", {
+        error: error.message
+      });
+      return;
+    }
+    this.#safeStore(() => this.#deps.store.sent(messageId, text2));
+    this.#deps.log(
+      "info",
+      `status.${how}`,
+      how === "sent" ? "status message sent" : "status message replaced",
+      { message_id: messageId }
+    );
+    if (this.#deps.pin !== void 0) {
+      try {
+        await this.#deps.pin(messageId);
+      } catch (error) {
+        this.#deps.log("warn", "status.failed", "pinning the status message failed", {
+          message_id: messageId,
+          error: error.message
+        });
+      }
+    }
+  }
+  #armDisconnected(text2) {
+    this.#disarmDisconnected();
+    const after = this.#deps.disconnectedAfterMs;
+    if (after <= 0 || this.#closed) {
+      return;
+    }
+    this.#disconnectedTimer = setTimeout(() => {
+      this.#disconnectedTimer = void 0;
+      const minutes2 = Math.round(after / 6e4);
+      const line = `No session connected for ${minutes2 >= 1 ? `${minutes2} min` : `${Math.round(after / 1e3)}s`} (${text2.replace(/\.$/, "")}).`;
+      this.#deps.sendLine(line).catch((error) => {
+        this.#deps.log("warn", "status.failed", "sending the disconnected line failed", {
+          error: error.message
+        });
+      });
+      this.#deps.log("info", "status.disconnected", "a session stayed disconnected");
+    }, after);
+    this.#disconnectedTimer.unref?.();
+  }
+  #disarmDisconnected() {
+    clearTimeout(this.#disconnectedTimer);
+    this.#disconnectedTimer = void 0;
+  }
+  #safeCurrent() {
+    try {
+      return this.#deps.store.current();
+    } catch (error) {
+      this.#deps.log("warn", "status.failed", "reading the status message from the store failed", {
+        error: error.message
+      });
+      return void 0;
+    }
+  }
+  #safeStore(action) {
+    try {
+      action();
+    } catch (error) {
+      this.#deps.log("warn", "status.failed", "recording the status message failed", {
+        error: error.message
+      });
+    }
+  }
+};
 
 // src/sidecar/store.ts
 import { chmodSync as chmodSync2, closeSync, lstatSync as lstatSync2, mkdirSync as mkdirSync2, openSync } from "node:fs";
@@ -32171,6 +32466,36 @@ var MessageStore = class _MessageStore {
       );
       this.#db.prepare("UPDATE messages SET sent_by = ? WHERE id = last_insert_rowid()").run(sent.by);
     }
+  }
+  /**
+   * The bot's status message in a chat (#80): the latest message it sent as
+   * `status` that isn't known to be deleted.
+   */
+  statusMessage(chatId) {
+    const row = this.#db.prepare(
+      `SELECT id, message_id, text FROM messages
+         WHERE chat_id = ? AND sent_by = 'status' AND deleted_at IS NULL
+         ORDER BY id DESC LIMIT 1`
+    ).get(chatId);
+    return row === void 0 ? void 0 : { row: row.id, messageId: row.message_id, text: row.text ?? "" };
+  }
+  /** Records a new status message, kept past the bot's retention so a restart finds it. */
+  recordStatusMessage(chatId, messageId, text2, at = Date.now()) {
+    this.recordSent({ chatId, messageIds: [messageId], text: text2, by: "status" }, at);
+    this.#db.prepare(
+      `UPDATE messages SET keep_until = ?, keep_reason = 'status'
+         WHERE chat_id = ? AND message_id = ? AND sent_by = 'status'`
+    ).run(KEEP_FOREVER, chatId, messageId);
+  }
+  /** The status message's new text after an edit (no edit history: it changes often). */
+  updateStatusText(row, text2, at = Date.now()) {
+    this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text2, at, row);
+  }
+  /** A status message Telegram no longer lets the bot edit: an ordinary sidecar message again. */
+  retireStatusMessage(row) {
+    this.#db.prepare(
+      "UPDATE messages SET sent_by = 'sidecar', keep_until = NULL, keep_reason = NULL WHERE id = ?"
+    ).run(row);
   }
   /**
    * Stores the buttons for a message about to be sent and returns Telegram's
@@ -36478,6 +36803,9 @@ async function startSidecar(deps) {
       botId: identity.id
     });
     await answerIn(message, reply);
+    if (decision.command === "status" && message.from?.id === bot.ownerId) {
+      await statusBoard?.refresh();
+    }
   };
   const backlogs = /* @__PURE__ */ new Map();
   const settleMs = deps.staleSettleMs ?? STALE_SETTLE_MS;
@@ -37343,6 +37671,73 @@ async function startSidecar(deps) {
     }, deps.alertCheckIntervalMs ?? ALERT_CHECK_INTERVAL_MS);
     alertTimer.unref();
   }
+  const statusConfig = bot.statusMessage;
+  const statusBoard = statusConfig?.enabled === true && !bot.setupMode ? new StatusBoard({
+    send: async (text2) => {
+      const [messageId] = await telegram.send(bot.ownerId, text2, { silent: true });
+      if (messageId === void 0) {
+        throw new Error("Telegram returned no message id");
+      }
+      telemetry.sent("sidecar", 1);
+      return messageId;
+    },
+    edit: async (messageId, text2) => {
+      await telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: messageId,
+        text: text2
+      });
+    },
+    ...statusConfig.pin && {
+      pin: async (messageId) => {
+        await telegram.callApi("pinChatMessage", {
+          chat_id: bot.ownerId,
+          message_id: messageId,
+          disable_notification: true
+        });
+      }
+    },
+    snapshot: async () => {
+      const label = server.attachedLabel;
+      const latest = label === void 0 ? void 0 : store.sessions.latest();
+      const delegation = server.attachedDelegation;
+      const voice = await transcription.state();
+      return {
+        username: identity.username,
+        build: buildLabel(build),
+        startedAt,
+        polling: telegram.polling,
+        ...label !== void 0 && {
+          session: {
+            label,
+            since: latest !== void 0 && latest.ended === void 0 ? latest.attachedAt : void 0
+          }
+        },
+        ...delegation !== void 0 && delegation.mode !== "off" && {
+          delegation: `${delegation.mode}${delegation.model === void 0 ? "" : ` (${delegation.model})`}`
+        },
+        transcription: voice
+      };
+    },
+    store: {
+      current: () => store.statusMessage(bot.ownerId),
+      sent: (messageId, text2) => store.recordStatusMessage(bot.ownerId, messageId, text2),
+      edited: (row, text2) => store.updateStatusText(row, text2),
+      retired: (row) => store.retireStatusMessage(row)
+    },
+    sendLine: async (text2) => {
+      const messageIds = await telegram.send(bot.ownerId, text2, { silent: true });
+      recordSent({ chatId: bot.ownerId, messageIds, text: text2, by: "sidecar" });
+    },
+    now,
+    disconnectedAfterMs: statusConfig.disconnectedAfterMs,
+    ...deps.statusDebounceMs !== void 0 && { debounceMs: deps.statusDebounceMs },
+    log: (level, event, body, attributes) => events[level](event, body, attributes)
+  }) : void 0;
+  const droppedAtStart = (() => {
+    const latest = store.sessions.latest();
+    return latest !== void 0 && (latest.ended === void 0 || latest.ended === "dropped") ? `${latest.label} disconnected (the sidecar restarted).` : void 0;
+  })();
   store.sessions.dropOpen();
   const server = new SidecarServer({
     ...bot.setupMode && { setupMode: setupModeReason(bot.name) },
@@ -37439,6 +37834,7 @@ async function startSidecar(deps) {
     },
     ownerChatId: bot.ownerId,
     quietNotices: bot.quietNotices,
+    ...statusBoard !== void 0 && { statusBoard },
     tagWatches: bot.tags,
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
     polling: {
@@ -37608,6 +38004,7 @@ async function startSidecar(deps) {
   await menus;
   polls.restore();
   startPolling();
+  statusBoard?.start(`Sidecar started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
   membership.backfill(store.groupsWithoutMembership()).catch((error) => {
     log2(`learning group memberships failed: ${error.message}`);
   });
@@ -37636,6 +38033,7 @@ async function startSidecar(deps) {
       admin.stopAll();
       permissions.stopAll();
       widgets.stop();
+      await statusBoard?.close();
       await menus;
       await telegram.stopPolling();
       await server.close();
