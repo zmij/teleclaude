@@ -7447,7 +7447,9 @@ var ACTIONS = {
   "member-count": { read: true },
   "member-events": { read: true, local: true, privateOk: true },
   "watch-members": { read: true, local: true },
-  "unwatch-members": { read: true, local: true }
+  "unwatch-members": { read: true, local: true },
+  // Anything in a chat reaches the model as data; a crafted message could ask it to grant access.
+  "grant-access": { noChat: true, local: true, alwaysConfirm: true }
 };
 var AdminActionError = class extends Error {
   name = "AdminActionError";
@@ -7654,6 +7656,8 @@ function parseAdminAction(value) {
     }
     case "member-events":
       return { kind: "member-events", ...defined("limit", checkMax(optInt("limit"), 200)) };
+    case "grant-access":
+      throw new AdminActionError("grant access with the access request, not an admin action");
   }
 }
 function checkLimit(value) {
@@ -9508,6 +9512,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.admin !== void 0 && { admin: message.admin },
+        ...message.access !== void 0 && { access: message.access },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission }
@@ -10978,7 +10983,10 @@ var options = {
   "link-preview": { type: "string" },
   pin: { type: "boolean" },
   ephemeral: { type: "string" },
-  via: { type: "string" }
+  via: { type: "string" },
+  target: { type: "string" },
+  who: { type: "string" },
+  scope: { type: "string" }
 };
 function parseCommandLine() {
   const flags = new Set(
@@ -11121,6 +11129,15 @@ async function request(verb, sessionId) {
       }
       return { type: "tags", sessionId, overrides };
     }
+    case "access":
+      return {
+        type: "access",
+        sessionId,
+        action: values.action ?? "list",
+        ...values.target !== void 0 && { target: values.target },
+        ...values.who !== void 0 && { who: values.who },
+        ...values.scope !== void 0 && { scope: values.scope }
+      };
     case "settings": {
       let settings;
       try {
