@@ -5,13 +5,14 @@
  * without one (the session may be busy, or decide not to answer).
  */
 
+import { CHAT_ACTION_MAX_MS, type ChatAction } from "../shared/chat-actions.js";
+
 /** How often the status is resent. */
 export const TYPING_INTERVAL_MS = 4000;
 /** How long the status is shown at most without a reply. */
-export const TYPING_TIMEOUT_MS = 5 * 60 * 1000;
+export const TYPING_TIMEOUT_MS = CHAT_ACTION_MAX_MS;
 
-/** The chat action shown: "typing…", or "recording a voice/video message" while transcribing. */
-export type ChatAction = "typing" | "record_voice" | "record_video_note";
+export type { ChatAction } from "../shared/chat-actions.js";
 
 export type SendTyping = (chatId: number, threadId?: number, action?: ChatAction) => Promise<void>;
 
@@ -35,18 +36,26 @@ export class TypingIndicator {
     this.#log = options.log ?? (() => {});
   }
 
-  /** Starts (or extends) the status in a chat and thread. */
-  start(chatId: number, threadId?: number, action: ChatAction = "typing"): void {
+  /**
+   * Starts (or extends) the status in a chat and thread, replacing whatever
+   * status this indicator showed there; `timeoutMs` overrides its time limit.
+   */
+  start(
+    chatId: number,
+    threadId?: number,
+    action: ChatAction = "typing",
+    timeoutMs: number = this.#timeoutMs,
+  ): void {
     const key = keyOf(chatId, threadId);
     this.#clear(key);
     const send = () => {
       this.#send(chatId, threadId, action).catch((error: unknown) => {
-        this.#log(`showing "typing" in chat ${chatId} failed: ${(error as Error).message}`);
+        this.#log(`showing "${action}" in chat ${chatId} failed: ${(error as Error).message}`);
       });
     };
     send();
     const interval = setInterval(send, TYPING_INTERVAL_MS);
-    const timeout = setTimeout(() => this.#clear(key), this.#timeoutMs);
+    const timeout = setTimeout(() => this.#clear(key), timeoutMs);
     interval.unref();
     timeout.unref();
     this.#active.set(key, { interval, timeout });

@@ -435,12 +435,17 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   let recentForward: { message: TgMessage; at: number } | undefined;
 
   // "typing…" in a chat from the moment a message goes to the session until
-  // the session answers there, or the time limit passes.
+  // the session answers there, or the time limit passes. A chat action the
+  // session asks for (chat_action) uses the same indicator: one status per
+  // chat and thread, the latest wins, and the bot's next message ends it.
   const transcription = new Transcription(bot.transcribe, log, deps.transcriptionInstall);
-  const typing = new TypingIndicator((chatId, threadId) => telegram.sendTyping(chatId, threadId), {
-    ...(deps.typingTimeoutMs !== undefined && { timeoutMs: deps.typingTimeoutMs }),
-    log,
-  });
+  const typing = new TypingIndicator(
+    (chatId, threadId, action) => telegram.sendTyping(chatId, threadId, action),
+    {
+      ...(deps.typingTimeoutMs !== undefined && { timeoutMs: deps.typingTimeoutMs }),
+      log,
+    },
+  );
 
   // "recording a voice message…" while a note is being transcribed.
   const recording = new TypingIndicator(
@@ -3062,6 +3067,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     metrics: () => telemetry.snapshot(),
     widgets: (chatId, action) => widgets.run(chatId, action, sessionBy()),
     permission: (sessionId, label, action) => permissions.handle(sessionId, label, action),
+    chatActions: {
+      start: (chatId, threadId, action, ms) => typing.start(chatId, threadId, action, ms),
+      stop: (chatId, threadId) => typing.stop(chatId, threadId),
+    },
     reactions: {
       react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
       subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),

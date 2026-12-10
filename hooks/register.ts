@@ -977,6 +977,24 @@ const REACT_TOOL = "react";
 const REACT_TOOL_NAME = "mcp__teleclaude__react";
 const SUBSCRIBE_TOOL = "subscribe_reactions";
 const SUBSCRIBE_TOOL_NAME = "mcp__teleclaude__subscribe_reactions";
+const CHAT_ACTION_TOOL = "chat_action";
+const CHAT_ACTION_TOOL_NAME = "mcp__teleclaude__chat_action";
+/** Telegram's chat actions (Bot API sendChatAction; also checked by the sidecar). */
+const CHAT_ACTIONS = [
+  "typing",
+  "upload_photo",
+  "record_video",
+  "upload_video",
+  "record_voice",
+  "upload_voice",
+  "upload_document",
+  "choose_sticker",
+  "find_location",
+  "record_video_note",
+  "upload_video_note",
+];
+/** The longest a chat action may be shown, in seconds (the sidecar's own limit). */
+const CHAT_ACTION_MAX_SECONDS = 300;
 /** The emoji a bot may react with (Bot API ReactionTypeEmoji; also checked by the sidecar). */
 const REACTION_EMOJI = [
   "👍",
@@ -2521,6 +2539,42 @@ export const register: Register = (on, options) => {
         },
         isDeferred: false,
       });
+      await $.tool.register({
+        name: CHAT_ACTION_TOOL,
+        description:
+          "Show a status under the chat's name in Telegram, such as typing… or sending a " +
+          "photo…, for example before a slow send_media (upload_photo, upload_document, " +
+          "upload_video) or while working on a long task for another chat. teleclaude already " +
+          "shows typing… by itself while you work on a message, so you rarely need typing. The " +
+          "status replaces the one shown in that chat and thread, and lasts until the bot sends " +
+          "a message there, you stop it, or seconds pass (default 60, at most 300). Defaults " +
+          "to the chat and thread of the latest Telegram message.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            action: {
+              type: "string",
+              enum: CHAT_ACTIONS,
+              description: "The status to show; leave it out with stop.",
+            },
+            stop: {
+              type: "boolean",
+              description: "Stop the status shown in that chat and thread instead.",
+            },
+            seconds: {
+              type: "integer",
+              description: "How long to show it at most (1-300, default 60).",
+            },
+            chat_id: { type: "integer", description: "The chat; defaults to the latest one." },
+            thread_id: {
+              type: "integer",
+              description: "Thread or forum topic in that chat; defaults to the latest one's.",
+            },
+            bot: { type: "string", description: "The bot; defaults to the latest one." },
+          },
+        },
+        isDeferred: true,
+      });
       // Tools for the delegate agent only (refused to anyone else).
       await $.tool.register({
         name: "reply",
@@ -3961,6 +4015,64 @@ export const register: Register = (on, options) => {
       : { deny: failure(result) };
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: changing the reaction subscription failed" },
+  );
+
+  on("tool.run", { tool: CHAT_ACTION_TOOL_NAME }, async ($, e) => {
+    const input = e as unknown as Record<string, unknown>;
+    const { bot, fallback } = await pollTarget($, e.agentId, input.bot);
+    if (bot === undefined) {
+      return { deny: "no default bot for this project; name one" };
+    }
+    const stop = input.stop === true;
+    const action = input.action;
+    if (stop && action !== undefined) {
+      return { deny: "give action or stop, not both" };
+    }
+    if (!stop && (typeof action !== "string" || !CHAT_ACTIONS.includes(action))) {
+      return { deny: `action must be one of ${CHAT_ACTIONS.join(", ")} (or stop)` };
+    }
+    const seconds = input.seconds;
+    if (
+      seconds !== undefined &&
+      (typeof seconds !== "number" ||
+        !Number.isSafeInteger(seconds) ||
+        seconds < 1 ||
+        seconds > CHAT_ACTION_MAX_SECONDS)
+    ) {
+      return { deny: `seconds must be between 1 and ${CHAT_ACTION_MAX_SECONDS}` };
+    }
+    const chatId = typeof input.chat_id === "number" ? input.chat_id : fallback?.chatId;
+    const threadId =
+      typeof input.thread_id === "number"
+        ? input.thread_id
+        : typeof input.chat_id === "number"
+          ? undefined
+          : fallback?.threadId;
+    const args = ["chat-action"];
+    if (chatId !== undefined) {
+      args.push(`--chat=${chatId}`);
+    }
+    if (threadId !== undefined) {
+      args.push(`--thread=${threadId}`);
+    }
+    if (stop) {
+      args.push("--stop");
+    } else {
+      args.push(`--action=${action}`);
+      if (typeof seconds === "number") {
+        args.push(`--seconds=${seconds}`);
+      }
+    }
+    const result = await ctl($, args, bot);
+    return result.ok
+      ? {
+          result: stop
+            ? "Stopped the status in that chat."
+            : `Showing ${action} for up to ${typeof seconds === "number" ? seconds : 60}s, or until the bot sends there.`,
+        }
+      : { deny: failure(result) };
+  }).catch((_$, e, next) =>
+    next.called ? next(e) : { deny: "teleclaude: setting the chat action failed" },
   );
 
   on("tool.run", { tool: REPLY_TOOL_NAME }, async ($, e) => {
@@ -6810,6 +6922,7 @@ function delegateTools(escalation: Escalation): string[] {
         BUTTON_PRESSES_TOOL_NAME,
         REACT_TOOL_NAME,
         SUBSCRIBE_TOOL_NAME,
+        CHAT_ACTION_TOOL_NAME,
       ]
     : [
         REPLY_TOOL_NAME,
@@ -6823,6 +6936,7 @@ function delegateTools(escalation: Escalation): string[] {
         ...POLL_TOOL_NAMES,
         REACT_TOOL_NAME,
         SUBSCRIBE_TOOL_NAME,
+        CHAT_ACTION_TOOL_NAME,
         "SendMessage",
       ];
 }

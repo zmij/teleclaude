@@ -112,6 +112,9 @@ who has no access status.
   in that chat. Use `react` for other states (🤔 unsure, 👎 can't do, 👍 done); a reaction you set
   is left alone. A custom emoji (`custom_emoji_id`) works only where it is already on the message.
 - While you work, the chat shows "typing…" until you answer (for at most five minutes).
+  `chat_action` shows another status instead, such as `upload_photo` or `upload_document`
+  before a slow `send_media`, or `typing` in a chat you are working for without a message from
+  it; it ends when the bot sends there, on `stop`, or after `seconds` (default 60, at most 300).
 - **Live drafts:** when the bot's `stream-drafts` is on and you work on a private-chat message,
   the text you write between tool calls (never your thinking or tool output) shows in that chat as
   a live draft until you answer with `send`, which replaces it. So write it as if the person reads
