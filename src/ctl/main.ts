@@ -71,7 +71,7 @@
 //   node ctl.mjs access --session <id> [--bot <name>] [--action=list|allow|revoke]
 //       [--target=user|bot] [--who=<id|@username>] [--scope=dm|group|both]
 //       (allow only asks the owner, who confirms in Telegram)
-//   node ctl.mjs bots --session <id> [--bot <manager>]  < {"action":"list|create|rotate|access|profile",...}
+//   node ctl.mjs managed-bots --session <id> [--bot <manager>]  < {"action":"list|create|rotate|access|profile",...}
 //       (bots this bot manages; create sends the owner a creation link, rotate and
 //       changing access wait for the owner's confirmation)
 //   node ctl.mjs tags --session <id> [--bot <name>] [--set]   (watched hashtags; --set replaces
@@ -341,16 +341,16 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       // The sidecar validates them.
       return { type: "tags", sessionId, overrides } as RequestBody;
     }
-    case "bots": {
+    case "managed-bots": {
       // The whole ask comes as JSON on stdin (commands are a list); the sidecar validates it.
       let ask: unknown;
       try {
         ask = JSON.parse(await readStdin());
       } catch {
-        throw new Error('bots reads a JSON object on stdin, such as {"action":"list"}');
+        throw new Error('managed-bots reads a JSON object on stdin, such as {"action":"list"}');
       }
       if (ask === null || typeof ask !== "object" || Array.isArray(ask)) {
-        throw new Error('bots reads a JSON object on stdin, such as {"action":"list"}');
+        throw new Error('managed-bots reads a JSON object on stdin, such as {"action":"list"}');
       }
       return { ...(ask as object), type: "bots", sessionId } as RequestBody;
     }

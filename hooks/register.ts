@@ -354,6 +354,22 @@ type LogsReply =
     }
   | { kind: "file"; total: number; path: string };
 
+/** The outcome of a managed-bots request. */
+interface ManagedBotsOutcome {
+  status: "done" | "pending";
+  summary: string;
+  actionId?: number;
+  link?: string;
+  bots?: {
+    id: number;
+    username?: string;
+    name?: string;
+    createdBy?: number;
+    createdAt: number;
+    configured?: string;
+  }[];
+}
+
 interface CtlResult {
   ok: boolean;
   /** `ctl tags`: the watched hashtags (config, this session's changes, in force). */
@@ -387,21 +403,11 @@ interface CtlResult {
       since: number;
     }[];
   };
-  /** A bots request's outcome (bots this bot manages); never a token. */
-  bots?: {
-    status: "done" | "pending";
-    summary: string;
-    actionId?: number;
-    link?: string;
-    bots?: {
-      id: number;
-      username?: string;
-      name?: string;
-      createdBy?: number;
-      createdAt: number;
-      configured?: string;
-    }[];
-  };
+  /**
+   * `ctl bots`: the configured bot names; `ctl managed-bots`: that request's outcome (bots
+   * this bot manages, never a token). The two verbs never share a reply.
+   */
+  bots?: string[] | ManagedBotsOutcome;
   /** A logs query's result: a page of records, a summary, or a written file. */
   logs?: LogsReply;
   error?: string;
@@ -465,7 +471,6 @@ interface CtlResult {
       error?: string;
     };
   };
-  bots?: string[];
   default?: string | null;
   /** bots: the ones on Telegram's test server, and the ones in setup mode (no owner-id). */
   test?: string[];
@@ -3211,8 +3216,8 @@ export const register: Register = (on, options) => {
     if (input.short_description !== undefined && input.short_description !== "") {
       ask.shortDescription = input.short_description;
     }
-    const result = await ctl($, ["bots"], manager, JSON.stringify(ask));
-    return result.ok && result.bots
+    const result = await ctl($, ["managed-bots"], manager, JSON.stringify(ask));
+    return result.ok && result.bots !== undefined && !Array.isArray(result.bots)
       ? { result: formatBots(manager, result.bots) }
       : { deny: failure(result) };
   }).catch((_$, e, next) =>
@@ -3993,7 +3998,7 @@ async function describeGroupCommand($: EngineInterface, words: string[]): Promis
     return "Usage: /teleclaude group <chat id or title> [bot]";
   }
   const listing = await ctl($, ["bots"]);
-  const known = listing.bots ?? [];
+  const known = Array.isArray(listing.bots) ? listing.bots : [];
   const last = words.at(-1) ?? "";
   const bot = words.length > 1 && known.includes(last) ? last : (listing.default ?? undefined);
   const query = (bot === last && words.length > 1 ? words.slice(0, -1) : words).join(" ");
@@ -4913,7 +4918,7 @@ function formatAccess(bot: string, access: NonNullable<CtlResult["access"]>): st
   ].join("\n");
 }
 
-function formatBots(manager: string, bots: NonNullable<CtlResult["bots"]>): string {
+function formatBots(manager: string, bots: ManagedBotsOutcome): string {
   if (bots.status === "pending") {
     return bots.actionId !== undefined
       ? `${manager}: waiting for the owner to confirm in Telegram: ${bots.summary}. Nothing ` +
@@ -4991,7 +4996,7 @@ async function describeBots($: EngineInterface): Promise<string> {
   if (!result.ok) {
     return failure(result);
   }
-  const lines = (result.bots ?? []).map((bot) => {
+  const lines = (Array.isArray(result.bots) ? result.bots : []).map((bot) => {
     const marks = [
       bot === result.default ? "default" : "",
       result.test?.includes(bot) ? "test server" : "",
