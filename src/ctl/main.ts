@@ -3,7 +3,10 @@
 //
 //   node ctl.mjs attach|detach|status|resume --session <id> [--project <dir>] [--bot <name>]
 //       (attach --if-unattached: after a sidecar restart; attach --resume: after the session's own
-//        restart, only when the bot's latest attachment is this session's dropped one)
+//        restart, only when the bot's latest attachment is this session's dropped one; its reply
+//        carries the runtime settings the session recorded)
+//   node ctl.mjs settings --session <id> [--bot <name>] < {JSON object}   (the attached session's
+//       runtime settings, recorded for a resume after its restart)
 //   node ctl.mjs health [--session <id>] [--bot <name>]   (exit 0 ok, 1 degraded, 2 down)
 //   node ctl.mjs metrics [--bot <name>] [--format json|prometheus]   (a metrics snapshot)
 //   node ctl.mjs doctor [--bot <name>]   (local checks with fix hints; starts no sidecar;
@@ -322,6 +325,16 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       }
       // The sidecar validates them.
       return { type: "tags", sessionId, overrides } as RequestBody;
+    }
+    case "settings": {
+      let settings: unknown;
+      try {
+        settings = JSON.parse(await readStdin());
+      } catch {
+        throw new Error("settings reads a JSON object on stdin");
+      }
+      // The sidecar validates it.
+      return { type: "settings", sessionId, settings } as RequestBody;
     }
     case "commands": {
       const project = parseProjectFile(await readStdin(), projectFileName(), values.project);

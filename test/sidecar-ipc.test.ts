@@ -541,4 +541,71 @@ describe("sidecar IPC: resuming after a session restarts", () => {
       code: "not-resumable",
     });
   });
+
+  const SETTINGS = {
+    tagOverrides: [{ tag: "bug", watch: { to: "triage" } }],
+    delegation: { mode: "agent", model: "haiku" },
+  };
+
+  it("gives a resumed session back the settings it recorded", async () => {
+    const a = await session("a");
+    const fresh = await ctl({ type: "attach", sessionId: "a" });
+    expect(fresh.settings).toBeUndefined();
+    await ctl({ type: "settings", sessionId: "a", settings: { tagOverrides: [] } });
+    await ctl({ type: "settings", sessionId: "a", settings: SETTINGS });
+    a.close();
+    await vi.waitFor(() => expect(store.sessions.resumable("a")).toBe(true));
+
+    await session("a");
+    const resumed = await ctl({ type: "attach", sessionId: "a", resume: true });
+    expect(resumed.settings).toEqual(SETTINGS);
+  });
+
+  it("keeps the settings across a sidecar restart", async () => {
+    await session("a");
+    await ctl({ type: "attach", sessionId: "a" });
+    await ctl({ type: "settings", sessionId: "a", settings: SETTINGS });
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+
+    await startServer();
+    await session("a");
+    const resumed = await ctl({ type: "attach", sessionId: "a", resume: true });
+    expect(resumed.settings).toEqual(SETTINGS);
+  });
+
+  it("records settings only from the attached session", async () => {
+    await session("a");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "a" });
+    await expect(
+      ctl({ type: "settings", sessionId: "b", settings: SETTINGS }),
+    ).rejects.toMatchObject({ code: "not-attached" });
+    expect(store.sessions.settings("b")).toBeUndefined();
+  });
+
+  it("forgets the settings on a deliberate detach", async () => {
+    const a = await session("a");
+    await ctl({ type: "attach", sessionId: "a" });
+    await ctl({ type: "settings", sessionId: "a", settings: SETTINGS });
+    await ctl({ type: "detach", sessionId: "a" });
+    a.close();
+    await vi.waitFor(() => expect(server.sessions).toBe(0));
+    expect(store.sessions.settings("a")).toBeUndefined();
+
+    // A fresh attach afterwards starts with none.
+    await session("a");
+    expect((await ctl({ type: "attach", sessionId: "a" })).settings).toBeUndefined();
+  });
+
+  it("forgets the settings of a session another one took over from", async () => {
+    await session("a");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "a" });
+    await ctl({ type: "settings", sessionId: "a", settings: SETTINGS });
+    await ctl({ type: "attach", sessionId: "b" });
+    expect(store.sessions.settings("a")).toBeUndefined();
+  });
 });

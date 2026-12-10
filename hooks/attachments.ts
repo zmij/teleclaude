@@ -2,8 +2,10 @@
  * What this session remembers across plugin reloads: the bots it is attached
  * to, and how it delegates each one's messages. Kept in the session's
  * `$.state` (declared in types/index.d.ts; keep the two in step), which
- * outlives a reload while module variables start over. Pure functions only,
- * so they can be unit-tested.
+ * outlives a reload while module variables start over. A restart of the
+ * session loses `$.state`: each bot's entry is also recorded in the bot's
+ * store (`ctl settings`) and comes back when the session resumes its
+ * attachment. Pure functions only, so they can be unit-tested.
  */
 
 /** How a session delegated a bot's messages, as it asked for it. */

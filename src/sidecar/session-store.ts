@@ -22,6 +22,22 @@ export const SESSIONS_SCHEMA = `
   CREATE INDEX IF NOT EXISTS sessions_by_attached ON sessions (attached_at);
 `;
 
+/**
+ * The runtime settings of the attached session (schema 20): what it changed
+ * while attached (watched hashtags, delegation, widget handlers), as the
+ * plugin keeps them, so they come back when the session resumes its
+ * attachment after a restart. Only the latest attachment can resume, so only
+ * its session's settings are kept: another session attaching clears the rest,
+ * and a deliberate detach clears the session's own.
+ */
+export const SESSION_SETTINGS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS session_settings (
+    session_id TEXT    PRIMARY KEY,
+    settings   TEXT    NOT NULL,     -- JSON object, opaque to the sidecar
+    updated_at INTEGER NOT NULL
+  );
+`;
+
 /** How an attachment ended. */
 export type SessionEnd = "disconnected" | "taken-over" | "dropped";
 
@@ -68,6 +84,10 @@ export class SessionStore {
   readonly #endOpen;
   readonly #latest;
   readonly #prune;
+  readonly #saveSettings;
+  readonly #settings;
+  readonly #clearSettings;
+  readonly #clearOthersSettings;
 
   constructor(db: DatabaseSync) {
     this.#upsert = db.prepare(`
@@ -85,11 +105,20 @@ export class SessionStore {
       DELETE FROM sessions WHERE session_id NOT IN
         (SELECT session_id FROM sessions ORDER BY attached_at DESC, rowid DESC LIMIT ?)
     `);
+    this.#saveSettings = db.prepare(`
+      INSERT INTO session_settings (session_id, settings, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT (session_id) DO UPDATE SET
+        settings = excluded.settings, updated_at = excluded.updated_at
+    `);
+    this.#settings = db.prepare("SELECT settings FROM session_settings WHERE session_id = ?");
+    this.#clearSettings = db.prepare("DELETE FROM session_settings WHERE session_id = ?");
+    this.#clearOthersSettings = db.prepare("DELETE FROM session_settings WHERE session_id != ?");
   }
 
   /**
    * A session attached: its row opens (again), and any other open row ends
    * `taken-over` (a takeover) or `dropped` (left open by a sidecar that died).
+   * No other session can resume after this, so their settings go.
    */
   attached(sessionId: string, label: string, takenOverFrom?: string, at = Date.now()): void {
     if (takenOverFrom !== undefined && takenOverFrom !== sessionId) {
@@ -98,11 +127,29 @@ export class SessionStore {
     this.#endOpen.run("dropped", at);
     this.#upsert.run(sessionId, label, at);
     this.#prune.run(KEPT_SESSIONS);
+    this.#clearOthersSettings.run(sessionId);
   }
 
-  /** A session's attachment ended (only an open one; a later end never rewrites it). */
+  /**
+   * A session's attachment ended (only an open one; a later end never rewrites
+   * it). Its settings are kept only if it dropped, for it to resume them.
+   */
   ended(sessionId: string, end: SessionEnd, at = Date.now()): void {
     this.#end.run(end, at, sessionId);
+    if (end !== "dropped") {
+      this.#clearSettings.run(sessionId);
+    }
+  }
+
+  /** Records the session's runtime settings (a JSON object), replacing what it had. */
+  saveSettings(sessionId: string, settings: string, at = Date.now()): void {
+    this.#saveSettings.run(sessionId, settings, at);
+  }
+
+  /** The session's recorded runtime settings (JSON), if any. */
+  settings(sessionId: string): string | undefined {
+    const row = this.#settings.get(sessionId) as { settings: string } | undefined;
+    return row?.settings;
   }
 
   /** Ends whatever is still open as `dropped`: on start-up, after a sidecar that died. */

@@ -420,6 +420,12 @@ export type Request =
    */
   | { id: number; type: "commands"; sessionId: string; commands: Record<string, CommandConfig> }
   /**
+   * The attached session's runtime settings (a JSON object the plugin defines:
+   * watched-tag changes, delegation, widget handlers), replacing what it
+   * recorded, so a resumed attachment gets them back (see `attach`).
+   */
+  | { id: number; type: "settings"; sessionId: string; settings: Record<string, unknown> }
+  /**
    * Stored messages of a chat (the owner's private chat by default), for the
    * attached session: only chats it may send to.
    */
@@ -894,6 +900,9 @@ export interface HistoryResult {
 /** Telegram allows this many commands in a menu. */
 export const MAX_SESSION_COMMANDS = 50;
 
+/** The largest runtime settings a session may record, as JSON. */
+export const MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
+
 /** How a session handles a bot's messages: itself, or through cheaper helpers. */
 export type DelegationMode = "off" | "triage" | "agent" | "agent+triage";
 
@@ -966,6 +975,8 @@ export type ErrorCode =
   | "permission-failed"
   /** Keeping messages or managing pins failed, or this sidecar keeps no store. */
   | "retention-failed"
+  /** The session's runtime settings could not be recorded. */
+  | "settings-failed"
   /** The bot has no owner configured yet (setup mode): it only tells people their id. */
   | "setup-mode";
 
@@ -1102,6 +1113,8 @@ export type Response =
       health?: HealthReport;
       metrics?: MetricData[];
       tags?: TagsResult;
+      /** On a resumed attach: the runtime settings the session recorded, if any. */
+      settings?: Record<string, unknown>;
       info?: InfoResult;
       history?: HistoryResult;
       count?: HistoryCount;
@@ -1247,6 +1260,16 @@ export function parseRequest(value: unknown): Request {
       } catch (error) {
         throw new ProtocolError((error as Error).message);
       }
+    }
+    case "settings": {
+      const settings = record.settings;
+      if (typeof settings !== "object" || settings === null || Array.isArray(settings)) {
+        throw new ProtocolError("settings must be an object");
+      }
+      if (Buffer.byteLength(JSON.stringify(settings)) > MAX_SESSION_SETTINGS_BYTES) {
+        throw new ProtocolError(`settings must be at most ${MAX_SESSION_SETTINGS_BYTES} bytes`);
+      }
+      return { id, type, sessionId, settings: settings as Record<string, unknown> };
     }
     case "info": {
       const chatId = optionalInteger(record, "chatId");
