@@ -56,6 +56,7 @@ import {
 } from "../shared/tags.js";
 import type { MetricData } from "../shared/telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "../shared/telemetry/query.js";
+import type { WelcomeOutcome } from "../shared/welcome.js";
 import type { WidgetAction, WidgetOutcome } from "../shared/widgets.js";
 import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
@@ -228,6 +229,13 @@ export interface SidecarServerOptions {
   access?: (ask: AccessAsk) => Promise<AccessOutcome>;
   /** Bots this bot manages: list, create, rotate, access, profile. Throws to refuse. */
   bots?: (ask: BotsAsk) => Promise<BotsOutcome>;
+  /** Posts a helper's welcome for a pending join (welcome-request). Throws to refuse. */
+  welcomePost?: (post: {
+    welcomeId: number;
+    text: string;
+    by: "triage" | "agent";
+    photo?: string;
+  }) => Promise<WelcomeOutcome>;
   /** Metrics and spans for requests and session events (tests may leave it out). */
   telemetry?: SidecarTelemetry;
   /** The metrics snapshot for `metrics` requests. */
@@ -1231,6 +1239,29 @@ export class SidecarServer {
           this.#write(connection, { type: "response", id, ok: true, access });
         } catch (error) {
           this.#respond(connection, id, "access-failed", error as Error);
+        }
+        return;
+      }
+      case "welcome-post": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.welcomePost;
+        if (run === undefined) {
+          this.#respond(connection, id, "welcome-failed", "this sidecar posts no welcomes");
+          return;
+        }
+        try {
+          const welcome = await run({
+            welcomeId: request.welcomeId,
+            text: request.text,
+            by: request.by,
+            ...(request.photo !== undefined && { photo: request.photo }),
+          });
+          this.#write(connection, { type: "response", id, ok: true, welcome });
+        } catch (error) {
+          this.#respond(connection, id, "welcome-failed", error as Error);
         }
         return;
       }

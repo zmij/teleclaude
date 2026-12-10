@@ -290,6 +290,94 @@ ${text}`).bots.get("a");
     expect(() => bot("    strangers:\n      colour: red")).toThrow(/colour/);
   });
 
+  it("has no welcome settings unless configured", () => {
+    expect(bot("")?.welcome).toBeUndefined();
+  });
+
+  it("reads welcome settings: a default, and groups taking each key from it", () => {
+    const welcome = bot(
+      [
+        "    welcome:",
+        "      stranger:",
+        "        text: Hi {first_name}, welcome to {group}!",
+        "      visibility: ephemeral",
+        "      retention: 10m",
+        "      groups:",
+        "        -100123:",
+        "          owner: off",
+        "          stranger: off",
+        "          allowed:",
+        "            route: triage",
+        "            instructions: Greet them by name.",
+        "            text: Welcome back!",
+        "            model: sonnet",
+        "          topic: 12",
+        "          visibility: public",
+        "          max-per-minute: 2",
+      ].join("\n"),
+    )?.welcome;
+    expect(welcome?.default).toEqual({
+      levels: new Map([
+        [
+          "stranger",
+          {
+            route: "deterministic",
+            text: "Hi {first_name}, welcome to {group}!",
+            photos: [],
+            photoMode: "alternate",
+          },
+        ],
+      ]),
+      visibility: "ephemeral",
+      retentionMs: 10 * 60 * 1000,
+      maxPerMinute: 5,
+    });
+    expect(welcome?.groups.get(-100123)).toEqual({
+      levels: new Map([
+        [
+          "allowed",
+          {
+            route: "triage",
+            text: "Welcome back!",
+            photos: [],
+            photoMode: "alternate",
+            instructions: "Greet them by name.",
+            model: "sonnet",
+          },
+        ],
+      ]),
+      topic: 12,
+      visibility: "public",
+      retentionMs: 10 * 60 * 1000,
+      maxPerMinute: 2,
+    });
+  });
+
+  it("refuses bad welcome settings", () => {
+    expect(() => bot("    welcome:\n      stranger:\n        route: shout")).toThrow(/route/);
+    expect(() => bot("    welcome:\n      stranger:\n        route: deterministic")).toThrow(
+      /needs text or a photo/,
+    );
+    expect(() =>
+      bot("    welcome:\n      stranger:\n        route: agent\n        text: Hi"),
+    ).toThrow(/needs instructions/);
+    expect(() => bot("    welcome:\n      stranger:\n        text: Hi {nick}")).toThrow(
+      /unknown placeholder \{nick\}/,
+    );
+    expect(() =>
+      bot("    welcome:\n      stranger:\n        text: Hi\n        instructions: x"),
+    ).toThrow(/apply only to route triage or agent/);
+    expect(() => bot("    welcome:\n      retention: 3d")).toThrow(/48 hours/);
+    expect(() => bot("    welcome:\n      visibility: loud")).toThrow(/public or ephemeral/);
+    expect(() => bot("    welcome:\n      bot:\n        text: Hi")).toThrow(/bot/);
+    expect(() => bot("    welcome:\n      groups:\n        42:\n          owner: off")).toThrow(
+      /negative/,
+    );
+    expect(() =>
+      bot("    welcome:\n      stranger:\n        text: Hi\n        photo: pic.png"),
+    ).toThrow(/absolute or start with ~\//);
+  });
+
   it("limits peer-bot messages per chat with peers, 10 a minute and 6 in a row by default", () => {
     expect(bot("")?.peers).toEqual({ ratePerMinute: 10, maxChain: 6 });
     expect(bot("    peers:\n      rate-per-minute: 3\n      max-chain: 2")?.peers).toEqual({
@@ -744,6 +832,50 @@ describe("a bot's settings file", () => {
     expect(bot?.tags).toEqual([
       { tag: "idea", from: "all", to: "agent", instructions: "Move ideas to the Ideas topic." },
     ]);
+  });
+
+  it("reads welcome pictures and instructions from the settings file's folder", async () => {
+    await writeConfig("repo/tcldbot.yaml");
+    await mkdir(path.join(repo, "welcome"));
+    await writeFile(path.join(repo, "welcome", "a.png"), "png");
+    await writeFile(path.join(repo, "welcome", "b.png"), "png");
+    await writeFile(path.join(repo, "welcome", "allowed.md"), "Greet them warmly.\n");
+    await writeFile(
+      path.join(repo, "tcldbot.yaml"),
+      [
+        "welcome:",
+        "  groups:",
+        "    -100123:",
+        "      stranger:",
+        "        text: Hi!",
+        "        photos: [welcome/a.png, welcome/b.png]",
+        "        mode: album",
+        "      allowed:",
+        "        route: agent",
+        "        instructions-file: welcome/allowed.md",
+        "        photo: welcome/a.png",
+        "",
+      ].join("\n"),
+    );
+    const rules = (await loadConfig(file)).bots.get("a")?.welcome?.groups.get(-100123);
+    expect(rules?.levels.get("stranger")).toMatchObject({
+      photos: [path.join(repo, "welcome", "a.png"), path.join(repo, "welcome", "b.png")],
+      photoMode: "album",
+    });
+    expect(rules?.levels.get("allowed")).toMatchObject({
+      route: "agent",
+      instructions: "Greet them warmly.",
+      photos: [path.join(repo, "welcome", "a.png")],
+    });
+  });
+
+  it("refuses a welcome picture that isn't there", async () => {
+    await writeConfig("repo/tcldbot.yaml");
+    await writeFile(
+      path.join(repo, "tcldbot.yaml"),
+      "welcome:\n  stranger:\n    text: Hi\n    photo: missing.png\n",
+    );
+    await expect(loadConfig(file)).rejects.toThrow(/missing\.png is not a readable file/);
   });
 
   it("refuses the bot token in the settings file, without showing it", async () => {
