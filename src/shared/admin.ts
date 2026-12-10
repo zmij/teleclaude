@@ -120,7 +120,19 @@ export type AdminAction =
   | { kind: "member"; userId: number }
   | { kind: "member-count" }
   | { kind: "member-events"; limit?: number }
-  | { kind: "watch-members" | "unwatch-members" };
+  | { kind: "watch-members" | "unwatch-members" }
+  // Built by the sidecar for the access request, never parsed from a session's admin request.
+  | {
+      kind: "grant-access";
+      /** A person (dm and/or group access) or a peer bot (group only). */
+      target: "user" | "bot";
+      userId: number;
+      scopes: ("dm" | "group")[];
+      name?: string;
+      username?: string;
+      /** Stored messages show it is a bot. */
+      knownBot?: boolean;
+    };
 
 export type AdminKind = AdminAction["kind"];
 
@@ -137,6 +149,8 @@ interface ActionSpec {
   privateOk?: true;
   /** Handled by the sidecar itself rather than one Bot API call. */
   local?: true;
+  /** Always waits for the owner's confirmation, whatever the policy (even `never`). */
+  alwaysConfirm?: true;
 }
 
 export const ACTIONS: Record<AdminKind, ActionSpec> = {
@@ -182,11 +196,16 @@ export const ACTIONS: Record<AdminKind, ActionSpec> = {
   "member-events": { read: true, local: true, privateOk: true },
   "watch-members": { read: true, local: true },
   "unwatch-members": { read: true, local: true },
+  // Anything in a chat reaches the model as data; a crafted message could ask it to grant access.
+  "grant-access": { noChat: true, local: true, alwaysConfirm: true },
 };
 
 /** Whether an action waits for the owner's confirmation under a policy. */
 export function needsConfirmation(action: AdminAction, policy: ConfirmPolicy): boolean {
   const spec = ACTIONS[action.kind];
+  if (spec.alwaysConfirm === true) {
+    return true;
+  }
   if (spec.read === true || policy === "never") {
     return false;
   }
@@ -406,6 +425,25 @@ export function describeAction(action: AdminAction, chat: string): string {
     }
     case "bot-topic-settings":
       return "change the bot's private-chat topic settings";
+    case "grant-access": {
+      const handle = action.username !== undefined ? `@${action.username} ` : "";
+      const name = action.name !== undefined ? ` "${action.name}"` : "";
+      const who = `${handle}(id ${action.userId})${name}`;
+      if (action.target === "bot") {
+        const seen =
+          action.knownBot === true
+            ? "Telegram reported it as a bot"
+            : "not seen writing as a bot yet: check that it is one";
+        return (
+          `make ${who} a peer bot (${seen}); its group messages that mention or reply to ` +
+          "the bot will reach the session, as data"
+        );
+      }
+      const scopes = action.scopes
+        .map((scope) => (scope === "dm" ? "private-message" : "group"))
+        .join(" and ");
+      return `give ${who} ${scopes} access: their messages to the bot will reach the session`;
+    }
     default:
       return `${action.kind.replaceAll("-", " ")}${user} in ${chat}`;
   }
@@ -638,6 +676,9 @@ export function parseAdminAction(value: unknown): AdminAction {
     }
     case "member-events":
       return { kind: "member-events", ...defined("limit", checkMax(optInt("limit"), 200)) };
+    case "grant-access":
+      // Only the sidecar builds it, after resolving who it is for (the access request).
+      throw new AdminActionError("grant access with the access request, not an admin action");
   }
 }
 

@@ -5,6 +5,7 @@ import { encode, NdjsonDecoder } from "./ndjson.js";
 import type { PermissionOutcome } from "./permission.js";
 import type { PollState, PollSummary } from "./polls.js";
 import {
+  type AccessOutcome,
   type ContactsResult,
   type DownloadResult,
   type ErrorCode,
@@ -61,6 +62,7 @@ export interface Reply {
   topics?: TopicsResult;
   presses?: ButtonPress[];
   admin?: AdminOutcome;
+  access?: AccessOutcome;
   widget?: WidgetOutcome;
   own?: OwnMessageOutcome;
   permission?: PermissionOutcome;
@@ -171,6 +173,7 @@ export class SidecarConnection {
         ...(message.topics !== undefined && { topics: message.topics }),
         ...(message.presses !== undefined && { presses: message.presses }),
         ...(message.admin !== undefined && { admin: message.admin }),
+        ...(message.access !== undefined && { access: message.access }),
         ...(message.widget !== undefined && { widget: message.widget }),
         ...(message.own !== undefined && { own: message.own }),
         ...(message.permission !== undefined && { permission: message.permission }),

@@ -382,6 +382,21 @@ export type Request =
    */
   | { id: number; type: "admin"; sessionId: string; chatId?: number; action: AdminAction }
   /**
+   * Who may reach the session: list people with access and peer bots, revoke
+   * (at once), or ask to grant (only once the owner confirms in Telegram).
+   * Attached session only. `who` is a numeric id or an @username the bot has
+   * seen; `scope` is dm, group or both for people (bots: group only).
+   */
+  | {
+      id: number;
+      type: "access";
+      sessionId: string;
+      action: AccessAction;
+      target?: AccessTarget;
+      who?: string;
+      scope?: AccessScopeOption;
+    }
+  /**
    * A widget action (create from a layout file, update, answer, stop, resume,
    * list, remove, resend); attached session only, chats it may send to.
    */
@@ -987,6 +1002,8 @@ export type ErrorCode =
   | "transcribe-failed"
   /** An admin action was refused (missing right, not an administrator) or failed. */
   | "admin-failed"
+  /** An access request was refused (unknown person, the owner, the bot itself) or failed. */
+  | "access-failed"
   /** A widget action was refused (invalid layout or data, unknown widget) or failed. */
   | "widget-failed"
   /** The permission relay could not ask the owner. */
@@ -1150,6 +1167,7 @@ export type Response =
       topics?: TopicsResult;
       presses?: ButtonPress[];
       admin?: AdminOutcome;
+      access?: AccessOutcome;
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
       permission?: PermissionOutcome;
@@ -1157,6 +1175,42 @@ export type Response =
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
 export type ServerMessage = Response | { type: "event"; event: SessionEvent };
+
+export const ACCESS_ACTIONS = ["list", "allow", "revoke"] as const;
+export type AccessAction = (typeof ACCESS_ACTIONS)[number];
+export const ACCESS_TARGETS = ["user", "bot"] as const;
+export type AccessTarget = (typeof ACCESS_TARGETS)[number];
+export const ACCESS_SCOPES = ["dm", "group", "both"] as const;
+export type AccessScopeOption = (typeof ACCESS_SCOPES)[number];
+
+/** A person with access, or a peer bot, as the access request lists them. */
+export interface AccessEntry {
+  id: number;
+  name?: string;
+  username?: string;
+  /** People: dm and/or group; peer bots: group. */
+  scopes: ("dm" | "group")[];
+  bot?: true;
+  /** When it last changed (ms since epoch). */
+  since: number;
+}
+
+/** Outcome of an access request. */
+export type AccessOutcome =
+  | { status: "done"; summary: string; entries?: AccessEntry[] }
+  /** Allow: waiting for the owner; the session hears the result as an admin result. */
+  | { status: "pending"; actionId: number; summary: string };
+
+/** An access request without its envelope, as the sidecar handles it. */
+export interface AccessAsk {
+  action: AccessAction;
+  target?: AccessTarget;
+  who?: string;
+  scope?: AccessScopeOption;
+}
+
+/** Who an access request is about: a numeric id or an @username. */
+export const ACCESS_REF = /^(?:\d{1,15}|@\w{3,32})$/;
 
 export class ProtocolError extends Error {
   override name = "ProtocolError";
@@ -1678,6 +1732,39 @@ export function parseRequest(value: unknown): Request {
         throw error;
       }
       return { id, type, sessionId, ...(chatId !== undefined && { chatId }), action };
+    }
+    case "access": {
+      const { action, target, who, scope } = record;
+      const oneOf = <T extends string>(name: string, value: unknown, options: readonly T[]) => {
+        if (typeof value !== "string" || !(options as readonly string[]).includes(value)) {
+          throw new ProtocolError(`${name} must be one of ${options.join(", ")}`);
+        }
+        return value as T;
+      };
+      const act = oneOf("action", action, ACCESS_ACTIONS);
+      const tgt = target === undefined ? undefined : oneOf("target", target, ACCESS_TARGETS);
+      const scp = scope === undefined ? undefined : oneOf("scope", scope, ACCESS_SCOPES);
+      if (act === "list") {
+        if (who !== undefined || scp !== undefined) {
+          throw new ProtocolError("list takes no who or scope");
+        }
+        return { id, type, sessionId, action: act, ...(tgt !== undefined && { target: tgt }) };
+      }
+      if (typeof who !== "string" || !ACCESS_REF.test(who)) {
+        throw new ProtocolError("who must be a numeric Telegram id or an @username");
+      }
+      if (tgt === "bot" && (scp === "dm" || scp === "both")) {
+        throw new ProtocolError("bots can only be peers in groups (scope group)");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        action: act,
+        who,
+        ...(tgt !== undefined && { target: tgt }),
+        ...(scp !== undefined && { scope: scp }),
+      };
     }
     case "button-presses": {
       const chatId = optionalInteger(record, "chatId");

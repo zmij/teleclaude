@@ -39,6 +39,7 @@ import { queryLogs } from "../shared/telemetry/query.js";
 import type { Span } from "../shared/telemetry/traces.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
 import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
+import { applyGrant, handleAccessRequest } from "./access-requests.js";
 import { AdminService } from "./admin.js";
 import {
   ALERT_CHECK_INTERVAL_MS,
@@ -2005,6 +2006,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         });
       });
     },
+    grantAccess: (grant) => applyGrant(store, grant),
     notify: (event) => server.notifyAttached(event),
     log,
     ...(deps.confirmTimeoutMs !== undefined && { confirmTimeoutMs: deps.confirmTimeoutMs }),
@@ -2227,6 +2229,22 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       delete: (chatId, request) => deleteOwn(chatId, request),
     },
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
+    access: (ask) =>
+      handleAccessRequest(
+        {
+          store,
+          ownerId: bot.ownerId,
+          botId: identity.id,
+          askOwner: (grant) => admin.request(undefined, grant, sessionBy()),
+          tellOwner: async (text) => {
+            await sendText(bot.ownerId, text, undefined, "sidecar", {
+              silent: noticeSilent("access-changed", bot.quietNotices),
+            });
+          },
+          requestedBy: () => sessionBy(),
+        },
+        ask,
+      ),
     admin: async (chatId, action) => {
       const span = telemetry.tracer.start(`admin ${action.kind}`, {
         attributes: { "admin.kind": action.kind, ...(chatId !== undefined && { chat_id: chatId }) },

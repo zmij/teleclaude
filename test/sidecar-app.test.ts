@@ -4787,4 +4787,171 @@ describe("sidecar with Telegram, store and sessions", () => {
       );
     });
   });
+
+  describe("access requests from sessions", () => {
+    // The outer setup grants FRIEND group access and PEN_PAL DM access.
+    const PEER = 70;
+    const NEWCOMER = 1010;
+    const CONFIRM_MS = 300;
+    const access = (body: Record<string, unknown>, sessionId = "a") =>
+      request({ type: "access", sessionId, ...body } as never);
+    const results = (events: SessionEvent[]) => events.filter((e) => e.type === "admin-result");
+    /** The owner's confirmation: its id, text, labels and the callback data. */
+    const confirmation = () => {
+      const entry = [...telegram.keyboards.entries()].find(([, k]) =>
+        k.inline_keyboard[0]?.[0]?.callback_data?.startsWith("a:"),
+      );
+      const [messageId, keyboard] = entry ?? [0, { inline_keyboard: [[]] }];
+      const row = keyboard.inline_keyboard[0] ?? [];
+      return {
+        messageId,
+        labels: row.map((button) => button.text),
+        yes: row[0]?.callback_data as string,
+        no: row[1]?.callback_data as string,
+      };
+    };
+    const pressAs = (id: string, from: number, messageId: number, data: string): CallbackPress => ({
+      id,
+      from: { id: from, first_name: `user${from}` },
+      message: { message_id: messageId, chat: { id: OWNER } },
+      data,
+    });
+    const fromBot = (id: number, text: string): TgMessage => ({
+      ...inGroup(OWNER, text),
+      from: { id, is_bot: true, first_name: `bot${id}`, username: `bot${id}_bot` },
+    });
+
+    beforeEach(async () => {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        // Even a bot that never asks for confirmation asks for access grants.
+        bot: { ...bot, confirm: "never" },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        confirmTimeoutMs: CONFIRM_MS,
+        onIdle: () => {},
+        log: () => {},
+      });
+    });
+
+    it("lets only the attached session ask", async () => {
+      await attachedSession("a");
+      await expect(access({ action: "list" }, "b")).rejects.toThrow(/only the attached session/);
+    });
+
+    it("lists people with access and peer bots", async () => {
+      store.grant({ id: FRIEND, name: "Friend", username: "friend" }, "dm");
+      store.grantPeer({ id: PEER, username: "peer_bot" });
+      await attachedSession("a");
+      const entries = async (body: Record<string, unknown>) => {
+        const reply = await access(body);
+        return reply.access?.status === "done" ? reply.access.entries : undefined;
+      };
+      expect(await entries({ action: "list" })).toEqual([
+        expect.objectContaining({ id: FRIEND, username: "friend", scopes: ["dm", "group"] }),
+        expect.objectContaining({ id: PEN_PAL, scopes: ["dm"] }),
+        expect.objectContaining({ id: PEER, username: "peer_bot", scopes: ["group"], bot: true }),
+      ]);
+      const bots = await entries({ action: "list", target: "bot" });
+      expect(bots?.map((entry) => entry.id)).toEqual([PEER]);
+    });
+
+    it("asks the owner to allow a peer bot, and only the owner's Allow grants it", async () => {
+      await telegram.receive(fromBot(PEER, "@test_bot hi"));
+      const events = await attachedSession("a");
+      const reply = await access({ action: "allow", who: `@bot${PEER}_bot` });
+      expect(reply.access).toMatchObject({ status: "pending" });
+      expect(store.isPeer(PEER)).toBe(false);
+      expect(telegram.sent.at(-1)?.chatId).toBe(OWNER);
+      expect(telegram.sent.at(-1)?.text).toMatch(
+        /a asks to make @bot70_bot \(id 70\) .*a peer bot \(Telegram reported it as a bot\)/,
+      );
+      const { messageId, labels, yes } = confirmation();
+      expect(labels).toEqual(["✅ Allow", "✖ Decline"]);
+
+      await telegram.press(pressAs("p1", STRANGER, messageId, yes));
+      expect(store.isPeer(PEER)).toBe(false);
+      await telegram.press(pressAs("p2", OWNER, messageId, yes));
+      expect(store.isPeer(PEER)).toBe(true);
+      await vi.waitFor(() => expect(results(events)).toHaveLength(1));
+      expect(results(events)[0]).toMatchObject({ outcome: "done" });
+    });
+
+    it("asks the owner to give a person access by id, with the scope", async () => {
+      const events = await attachedSession("a");
+      const reply = await access({ action: "allow", who: String(NEWCOMER), scope: "both" });
+      expect(reply.access).toMatchObject({ status: "pending" });
+      expect(telegram.sent.at(-1)?.text).toMatch(
+        /give \(id 1010\) private-message and group access/,
+      );
+      const { messageId, yes } = confirmation();
+      await telegram.press(pressAs("u1", OWNER, messageId, yes));
+      await vi.waitFor(() => expect(results(events)).toHaveLength(1));
+      expect(store.grants()).toContainEqual(
+        expect.objectContaining({ userId: NEWCOMER, dm: true, group: true }),
+      );
+    });
+
+    it("asks only for the access a person lacks, and not at all when they have it", async () => {
+      await attachedSession("a");
+      const have = await access({ action: "allow", who: String(PEN_PAL), scope: "dm" });
+      expect(have.access).toMatchObject({ status: "done", summary: /already has that access/ });
+      const more = await access({ action: "allow", who: String(PEN_PAL), scope: "both" });
+      expect(more.access).toMatchObject({ status: "pending" });
+      expect(telegram.sent.at(-1)?.text).toMatch(/give \(id 1004\) group access/);
+    });
+
+    it("grants nothing when the owner declines or does not answer", async () => {
+      const events = await attachedSession("a");
+      await access({ action: "allow", who: String(NEWCOMER), scope: "dm" });
+      const first = confirmation();
+      await telegram.press(pressAs("d1", OWNER, first.messageId, first.no));
+      await vi.waitFor(() => expect(results(events)).toHaveLength(1));
+      expect(results(events)[0]).toMatchObject({ outcome: "cancelled" });
+      telegram.keyboards.clear();
+
+      await access({ action: "allow", who: String(PEER), target: "bot" });
+      await vi.waitFor(() => expect(results(events)).toHaveLength(2), { timeout: CONFIRM_MS * 5 });
+      expect(results(events)[1]).toMatchObject({ outcome: "expired" });
+      expect(store.grants().map((grant) => grant.userId)).not.toContain(NEWCOMER);
+      expect(store.isPeer(PEER)).toBe(false);
+    });
+
+    it("revokes at once and tells the owner quietly", async () => {
+      store.grant({ id: FRIEND, username: "friend" }, "dm");
+      store.grantPeer({ id: PEER, username: "peer_bot" });
+      await attachedSession("a");
+      const person = await access({ action: "revoke", who: String(FRIEND), scope: "dm" });
+      expect(person.access).toMatchObject({ status: "done" });
+      expect(store.grants()).toContainEqual(
+        expect.objectContaining({ userId: FRIEND, dm: false, group: true }),
+      );
+      const peer = await access({ action: "revoke", who: String(PEER) });
+      expect(peer.access?.summary).toMatch(/no longer a peer bot/);
+      expect(store.isPeer(PEER)).toBe(false);
+      expect(telegram.sent.at(-1)).toMatchObject({ chatId: OWNER });
+      expect(telegram.sent.at(-1)?.text).toBe(
+        "🔓 Changed by session a: @peer_bot (id 70) is no longer a peer bot.",
+      );
+      expect(telegram.silent.at(-1)).toBe(true);
+    });
+
+    it("refuses the owner, the bot itself, unknown usernames, and bots as people", async () => {
+      await telegram.receive(fromBot(PEER, "@test_bot hi"));
+      await attachedSession("a");
+      await expect(access({ action: "revoke", who: String(OWNER) })).rejects.toThrow(/owner/);
+      await expect(access({ action: "allow", who: "900", target: "bot" })).rejects.toThrow(
+        /this bot itself/,
+      );
+      await expect(access({ action: "allow", who: "@nobody_seen", scope: "dm" })).rejects.toThrow(
+        /has not seen @nobody_seen/,
+      );
+      await expect(
+        access({ action: "allow", who: String(PEER), target: "user", scope: "dm" }),
+      ).rejects.toThrow(/is a bot/);
+      await expect(access({ action: "allow", who: String(PEN_PAL) })).rejects.toThrow(/scope/);
+    });
+  });
 });

@@ -355,8 +355,51 @@ describe("admin requests", () => {
     [{ kind: "promote", userId: 5, rights: {}, customTitle: "boss 🦄" }, /emoji/],
     [{ kind: "bot-topic-settings" }, /needs hasTopics/],
     [{ kind: "member-events", limit: 500 }, /at most 200/],
+    // Only the sidecar builds grants, through the access request and the owner's confirmation.
+    [{ kind: "grant-access", target: "bot", userId: 7, scopes: ["group"] }, /access request/],
   ])("refuses %j", (action, error) => {
     expect(() => admin(action)).toThrow(error);
+  });
+});
+
+describe("access requests", () => {
+  const access = (body: Record<string, unknown>) =>
+    parseRequest({ id: 1, type: "access", sessionId: "s", ...body });
+
+  it("parses list, allow and revoke", () => {
+    expect(access({ action: "list" })).toEqual({
+      id: 1,
+      type: "access",
+      sessionId: "s",
+      action: "list",
+    });
+    expect(access({ action: "list", target: "bot" })).toMatchObject({ target: "bot" });
+    expect(access({ action: "allow", who: "@friend", scope: "dm" })).toEqual({
+      id: 1,
+      type: "access",
+      sessionId: "s",
+      action: "allow",
+      who: "@friend",
+      scope: "dm",
+    });
+    expect(access({ action: "revoke", who: "123", target: "bot" })).toMatchObject({
+      who: "123",
+      target: "bot",
+    });
+  });
+
+  it.each([
+    [{ action: "grant" }, /action must be one of/],
+    [{ action: "allow" }, /who must be/],
+    [{ action: "allow", who: "friend" }, /who must be/],
+    [{ action: "allow", who: "-5" }, /who must be/],
+    [{ action: "allow", who: "@x" }, /who must be/],
+    [{ action: "list", who: "@friend" }, /list takes no/],
+    [{ action: "allow", who: "1", scope: "all" }, /scope must be one of/],
+    [{ action: "allow", who: "1", target: "group" }, /target must be one of/],
+    [{ action: "allow", who: "1", target: "bot", scope: "dm" }, /only be peers in groups/],
+  ])("refuses %j", (body, error) => {
+    expect(() => access(body)).toThrow(error);
   });
 });
 

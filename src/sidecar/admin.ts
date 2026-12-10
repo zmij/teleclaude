@@ -45,6 +45,8 @@ export interface AdminDeps {
   pinned?: (chatId: number, messageId: number) => void;
   /** Called when the bot joins a group (the sidecar reads its top pin). */
   joined?: (chatId: number) => void;
+  /** Grants access to a person or allows a peer bot, once the owner confirmed; returns a summary. */
+  grantAccess?: (grant: Extract<AdminAction, { kind: "grant-access" }>) => string;
   /** Delivers an event to the attached session. */
   notify: (event: SessionEvent) => void;
   log: (line: string) => void;
@@ -130,7 +132,12 @@ export class AdminService {
         "pending",
         this.#now(),
       );
-      await this.#askOwner(id, summary, requestedBy);
+      await this.#askOwner(
+        id,
+        summary,
+        requestedBy,
+        action.kind === "grant-access" ? ["✅ Allow", "✖ Decline"] : undefined,
+      );
       return { status: "pending", actionId: id, summary };
     }
     const id = this.#deps.admin.recordAction(
@@ -236,7 +243,12 @@ export class AdminService {
     return rights;
   }
 
-  async #askOwner(id: number, summary: string, requestedBy: string): Promise<void> {
+  async #askOwner(
+    id: number,
+    summary: string,
+    requestedBy: string,
+    [yes, no]: [string, string] = ["✅ Confirm", "✖ Cancel"],
+  ): Promise<void> {
     const text =
       `🔐 ${requestedBy} asks to ${summary}.\n` +
       `Confirm within ${Math.round(this.#timeout() / 60000)} minutes, or it is dropped.`;
@@ -247,8 +259,8 @@ export class AdminService {
         replyMarkup: {
           inline_keyboard: [
             [
-              { text: "✅ Confirm", callback_data: `a:${id}:y` },
-              { text: "✖ Cancel", callback_data: `a:${id}:n` },
+              { text: yes, callback_data: `a:${id}:y` },
+              { text: no, callback_data: `a:${id}:n` },
             ],
           ],
         },
@@ -376,6 +388,13 @@ export class AdminService {
     action: AdminAction,
   ): Promise<{ summary: string; result?: unknown }> {
     const telegram = this.#deps.telegram;
+    if (action.kind === "grant-access") {
+      const grant = this.#deps.grantAccess;
+      if (grant === undefined) {
+        throw new Error("this sidecar cannot grant access");
+      }
+      return { summary: grant(action) };
+    }
     if (action.kind === "set-photo") {
       const info = await stat(action.path);
       if (!info.isFile() || info.size > MAX_PHOTO_BYTES) {

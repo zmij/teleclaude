@@ -254,6 +254,24 @@ it. If someone hides their account when forwarded, use their numeric ID instead:
 are allowed as peers instead (`/allow bot @their_bot`): see [Peer bots](peers.md). `/info` shows the bot's settings (privacy mode, groups, threads, bot
 management) and its role and admin rights in each group it has recently seen messages from.
 
+### From a session
+
+The attached session can manage the same list with the `access` tool (`ctl access`):
+
+- `list` shows the people with access (and their scopes) and the peer bots, at once.
+- `revoke` takes access away at once (`scope` dm, group or both, the default), and the bot tells you
+  with a silent message who changed what.
+- `allow` only asks: the bot sends you a message in your private chat naming the person (id and
+  @username), the access asked for and the session asking, with **Allow** and **Decline** buttons.
+  Nothing changes unless you press Allow; the request lapses after 10 minutes, like other
+  confirmations, and the session hears how it ended. This holds even with `confirm: never`: anything
+  in a chat reaches the model as data, and a crafted message could try to talk it into granting
+  access, so you stay in that decision.
+
+People are named by their numeric id or an `@username` the bot has seen write. The owner's own
+access can't be changed, and a bot the store knows as a bot can't be given access as a person (allow
+it as a peer instead).
+
 ## Topics
 
 In groups with topics (forum supergroups) and in the bot's own private chats with topics (BotFather's
