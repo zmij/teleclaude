@@ -32205,7 +32205,7 @@ var SCHEMA = `
     sender_username TEXT,
     sender_name     TEXT,
     text            TEXT,
-    action          TEXT    NOT NULL,  -- forward | collect | respond | command | refuse | ignore | sent
+    action          TEXT    NOT NULL,  -- forward | tagged | stale | collect | respond | command | refuse | ignore | sent
     reason          TEXT,              -- why it was ignored
     thread_id       INTEGER,           -- schema 2: topic or thread, when in one
     forward_from    TEXT,              -- schema 2: who a forwarded message came from
@@ -33688,13 +33688,14 @@ var MessageStore = class _MessageStore {
     };
   }
   /**
-   * Whether a stored message addressed the bot: delivered to the session, or
-   * held back as a backlog that would have been.
+   * Whether a stored message addressed the bot: delivered to the session (as
+   * an instruction, or for a watched hashtag), or held back as a backlog that
+   * would have been.
    */
   wasAddressed(chatId, messageId) {
     return this.#db.prepare(
       `SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ?
-             AND action IN ('forward', 'stale') LIMIT 1`
+             AND action IN ('forward', 'tagged', 'stale') LIMIT 1`
     ).get(chatId, messageId) !== void 0;
   }
   /** Allows a peer bot (or updates its name). */
@@ -37362,7 +37363,8 @@ async function startSidecar(deps) {
       peerGuard.human(message.chat.id);
     }
     const decision = stale ? routed : guardPeer(message, routed, tagged);
-    const recorded = stale && decision.action === "forward" ? { action: "stale" } : decision;
+    const forTag = decision.action === "ignore" && TAG_DISPATCH_REASONS.has(decision.reason) && message.chat.type !== "private" && message.chat.type !== "channel" && !stale && tagged.dispatch !== void 0;
+    const recorded = stale && decision.action === "forward" ? { action: "stale" } : forTag ? { action: "tagged" } : decision;
     const row = store.record(message, recorded, void 0, tags);
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
@@ -37386,7 +37388,7 @@ async function startSidecar(deps) {
         entities
       });
     }
-    if (decision.action === "ignore" && TAG_DISPATCH_REASONS.has(decision.reason) && message.chat.type !== "private" && message.chat.type !== "channel" && !stale && tagged.dispatch !== void 0) {
+    if (forTag) {
       const forwardedFrom = message.forward_origin !== void 0 ? originName(message.forward_origin) : void 0;
       await server.deliverMessage(
         await incoming(message, messageText(message) ?? "", {
