@@ -217,7 +217,29 @@ export interface BotConfig {
    * store and managed with /allow and /revoke. Defaults when absent.
    */
   peers?: PeerLimits;
+  /**
+   * One status message in the owner's chat, edited in place, instead of a
+   * message per lifecycle notice (`status-message`, default on). Absent means
+   * off (bots built in code, such as tests); the config file always sets it.
+   */
+  statusMessage?: StatusMessageConfig;
 }
+
+/** The `status-message` setting of a bot. */
+export interface StatusMessageConfig {
+  /** false sends a message per lifecycle notice, as before. */
+  enabled: boolean;
+  /** Pin the status message (silently) when the bot can. */
+  pin: boolean;
+  /** A session disconnected this long gets one silent line of its own (ms); 0 = never. */
+  disconnectedAfterMs: number;
+}
+
+export const DEFAULT_STATUS_MESSAGE: StatusMessageConfig = {
+  enabled: true,
+  pin: false,
+  disconnectedAfterMs: 10 * 60 * 1000,
+};
 
 /** The `peers:` section of a bot: how many peer-bot messages reach the session. */
 export interface PeerLimits {
@@ -673,10 +695,12 @@ export function parseConfig(text: string, source = "config"): Config {
           "alerts",
           "tags",
           "peers",
+          "status-message",
         ],
         where,
       );
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
+      const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
       const tags = parseTags(bot.tags, `${where}.tags`);
       const quietNotices = bot["quiet-notices"] ?? true;
@@ -768,6 +792,7 @@ export function parseConfig(text: string, source = "config"): Config {
         alerts,
         tags,
         peers,
+        statusMessage,
       });
     }
   }
@@ -1144,6 +1169,32 @@ function parsePeerLimits(value: unknown, where: string): PeerLimits {
   return {
     ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
     maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain),
+  };
+}
+
+/** `status-message`: true / false, or a map with `pin` and `disconnected-after` (on when given). */
+function parseStatusMessage(value: unknown, where: string): StatusMessageConfig {
+  if (value === undefined || value === null || value === true) {
+    return DEFAULT_STATUS_MESSAGE;
+  }
+  if (value === false) {
+    return { ...DEFAULT_STATUS_MESSAGE, enabled: false };
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be true, false, or a map with pin and disconnected-after`);
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["enabled", "pin", "disconnected-after"], where);
+  const after = map["disconnected-after"];
+  return {
+    enabled: optionalBoolean(map.enabled, `${where}.enabled`) ?? true,
+    pin: optionalBoolean(map.pin, `${where}.pin`) ?? false,
+    disconnectedAfterMs:
+      after === undefined
+        ? DEFAULT_STATUS_MESSAGE.disconnectedAfterMs
+        : after === 0 || after === "0" || after === false || after === "off"
+          ? 0
+          : parseShortDuration(after, `${where}.disconnected-after`),
   };
 }
 

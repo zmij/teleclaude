@@ -963,6 +963,48 @@ export class MessageStore {
   }
 
   /**
+   * The bot's status message in a chat (#80): the latest message it sent as
+   * `status` that isn't known to be deleted.
+   */
+  statusMessage(chatId: number): { row: number; messageId: number; text: string } | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT id, message_id, text FROM messages
+         WHERE chat_id = ? AND sent_by = 'status' AND deleted_at IS NULL
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId) as { id: number; message_id: number; text: string | null } | undefined;
+    return row === undefined
+      ? undefined
+      : { row: row.id, messageId: row.message_id, text: row.text ?? "" };
+  }
+
+  /** Records a new status message, kept past the bot's retention so a restart finds it. */
+  recordStatusMessage(chatId: number, messageId: number, text: string, at = Date.now()): void {
+    this.recordSent({ chatId, messageIds: [messageId], text, by: "status" }, at);
+    this.#db
+      .prepare(
+        `UPDATE messages SET keep_until = ?, keep_reason = 'status'
+         WHERE chat_id = ? AND message_id = ? AND sent_by = 'status'`,
+      )
+      .run(KEEP_FOREVER, chatId, messageId);
+  }
+
+  /** The status message's new text after an edit (no edit history: it changes often). */
+  updateStatusText(row: number, text: string, at = Date.now()): void {
+    this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text, at, row);
+  }
+
+  /** A status message Telegram no longer lets the bot edit: an ordinary sidecar message again. */
+  retireStatusMessage(row: number): void {
+    this.#db
+      .prepare(
+        "UPDATE messages SET sent_by = 'sidecar', keep_until = NULL, keep_reason = NULL WHERE id = ?",
+      )
+      .run(row);
+  }
+
+  /**
    * Stores the buttons for a message about to be sent and returns Telegram's
    * keyboard for them: callback buttons carry `b:<id>`, never the label.
    * The ids are attached to the message once it is sent ({@link attachButtons}).

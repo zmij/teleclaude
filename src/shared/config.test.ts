@@ -248,6 +248,27 @@ ${text}`).bots.get("a");
     expect(() => bot("    peers:\n      allow: [x]")).toThrow(/unknown key "allow"/);
   });
 
+  it("keeps one status message per bot by default; status-message turns it off or tunes it", () => {
+    const tenMinutes = 10 * 60 * 1000;
+    expect(bot("")?.statusMessage).toEqual({
+      enabled: true,
+      pin: false,
+      disconnectedAfterMs: tenMinutes,
+    });
+    expect(bot("    status-message: false")?.statusMessage?.enabled).toBe(false);
+    expect(
+      bot("    status-message:\n      pin: true\n      disconnected-after: 30m")?.statusMessage,
+    ).toEqual({ enabled: true, pin: true, disconnectedAfterMs: 30 * 60 * 1000 });
+    expect(bot("    status-message:\n      disconnected-after: off")?.statusMessage).toEqual({
+      enabled: true,
+      pin: false,
+      disconnectedAfterMs: 0,
+    });
+    expect(() => bot("    status-message: sometimes")).toThrow(/status-message must be/);
+    expect(() => bot("    status-message:\n      pin: maybe")).toThrow(/status-message\.pin/);
+    expect(() => bot("    status-message:\n      loud: true")).toThrow(/unknown key "loud"/);
+  });
+
   it("watches the hashtags under tags, in config order, case-insensitively", () => {
     expect(bot("")?.tags).toEqual([]);
     const tags = bot(`    tags:
