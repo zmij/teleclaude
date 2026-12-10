@@ -7437,6 +7437,20 @@ import { inspect } from "node:util";
 var BOOST_THANKS_ROUTES = ["deterministic"];
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
 
+// src/shared/join-source.ts
+var JOIN_SOURCE_KINDS = [
+  "added",
+  "link",
+  "request",
+  "folder",
+  "direct"
+];
+var OWNER_INVITED = "owner-invited";
+var WELCOME_SOURCE_KEYS = [
+  ...JOIN_SOURCE_KINDS,
+  OWNER_INVITED
+];
+
 // src/shared/reactions.ts
 var REACTION_EMOJI = [
   "\u{1F44D}",
@@ -7675,7 +7689,9 @@ var WELCOME_PLACEHOLDERS = [
   "first_name",
   "last_name",
   "username",
-  "group"
+  "group",
+  "added_by",
+  "link_name"
 ];
 var PLACEHOLDER = /\{(\w+)\}/g;
 function unknownPlaceholders(template, known = WELCOME_PLACEHOLDERS) {
@@ -8866,6 +8882,7 @@ var WELCOME_ANSWER_KEYS = [
   "photos",
   "mode",
   "visibility",
+  "sources",
   ...ROUTE_SPEC_KEYS
 ];
 function parseWelcome(value, where, baseDir) {
@@ -9010,9 +9027,38 @@ function readInstructionsFile(value, where, baseDir) {
     throw new ConfigError(`${where}: cannot read ${file}: ${error.message}`);
   }
 }
+function parseWelcomeSources(value, level, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...WELCOME_SOURCE_KEYS], where);
+  const sources = /* @__PURE__ */ new Map();
+  for (const key of WELCOME_SOURCE_KEYS) {
+    if (!(key in map)) {
+      continue;
+    }
+    const entry = map[key];
+    const at = `${where}.${key}`;
+    if (entry === "off" || entry === false || entry === null) {
+      sources.set(key, "off");
+      continue;
+    }
+    const own = expectMap(entry, at);
+    if ("sources" in own) {
+      throw new ConfigError(`${at}: sources cannot be nested`);
+    }
+    const ownRoute = ROUTE_SPEC_KEYS.some((k) => k in own);
+    const inherited = Object.fromEntries(
+      Object.entries(level).filter(
+        ([k]) => k !== "sources" && !(ownRoute && ROUTE_SPEC_KEYS.includes(k))
+      )
+    );
+    sources.set(key, parseWelcomeAnswer({ ...inherited, ...own }, at, baseDir));
+  }
+  return sources;
+}
 function parseWelcomeAnswer(value, where, baseDir) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
+  const sources = map.sources === void 0 ? void 0 : parseWelcomeSources(map.sources, map, `${where}.sources`, baseDir);
   const spec = parseWelcomeRoute(map, where, baseDir);
   let text;
   if (map.text !== void 0) {
@@ -9048,7 +9094,8 @@ function parseWelcomeAnswer(value, where, baseDir) {
     ...format !== void 0 && { format },
     photos,
     photoMode: mode,
-    ...visibility !== void 0 && { visibility }
+    ...visibility !== void 0 && { visibility },
+    ...sources !== void 0 && sources.size > 0 && { sources }
   };
 }
 function parseStatusMessage(value, where) {

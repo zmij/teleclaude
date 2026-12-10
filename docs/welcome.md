@@ -26,6 +26,27 @@ Each joiner has one standing with the bot:
 
 Bots that join are never welcomed. A standing that is not set, or set to `off`, gets no welcome.
 
+## How they joined
+
+Telegram says how each person came in, and the bot records it with the group's member events:
+
+| Source          | How they joined                                                                                                                                                  |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `added`         | a member added them (who is kept)                                                                                                                                |
+| `link`          | through an invite link: its name, who made it, and whether it needs approval (a link another administrator made comes shortened, but its creator is still known) |
+| `request`       | their join request was approved (who approved it, when Telegram says, and the link it came through)                                                              |
+| `folder`        | through a chat folder invite link                                                                                                                                |
+| `direct`        | on their own: a public group's username, search, or a link Telegram doesn't report                                                                               |
+| `owner-invited` | derived: the bot's owner added them, made the link they used, or approved their request                                                                          |
+
+`owner-invited` comes on top of the kind: a stranger the owner added is both `added` and
+`owner-invited`. Each standing can welcome each source differently, so the owner's guests can get a
+warmer welcome than someone who walked in from search (see [per source](#per-source)).
+
+`info` for a group lists the latest few joins with their source, and the sidecar logs each join's
+source (ids and usernames; display names only with `include-names`). A guard against spam joins
+can use the same records.
+
 ## Settings
 
 ```yaml
@@ -70,6 +91,7 @@ Per standing:
 | `instructions` / `instructions-file` | Shorthand for the chosen route's instructions (instead of a `triage:` / `delegate:` block).                                                   | none            |
 | `model`                              | Shorthand for the chosen route's model.                                                                                                       | `haiku`         |
 | `visibility`                         | Overrides the group's visibility for this standing.                                                                                           | the group's     |
+| `sources`                            | Per source: `off`, or keys that replace the standing's; see [per source](#per-source).                                                        | none            |
 
 Per group (or as the default):
 
@@ -79,6 +101,34 @@ Per group (or as the default):
 | `visibility`     | `public`, or `ephemeral` (only the newcomer sees it; Telegram has no ephemeral albums, so one picture).                                                       | `public`  |
 | `retention`      | Delete public welcomes after this: `90s`, `10m`, `1h`, `1d`, at most 48 hours (Telegram's limit for bots), or `forever`. Ephemeral ones expire by themselves. | keep them |
 | `max-per-minute` | At most this many welcomes a minute in the group; joins beyond it (a link going round) are not welcomed, and the sidecar logs it.                             | 5         |
+
+### Per source
+
+Under a standing, `sources:` changes the welcome by [how they joined](#how-they-joined):
+
+```yaml
+welcome:
+  stranger:
+    route: triage
+    triage: { instructions: "Greet them in one short line." }
+    text: "Welcome to {group}!"
+    sources:
+      direct: off # walked in on their own: no welcome
+      added:
+        text: "Welcome, {name}! {added_by} added you." # still triage; this is its fallback text
+      owner-invited: # a guest of the owner, however they came in
+        route: delegate
+        delegate: { instructions-file: ~/bot/welcome-guest.md }
+        text: "Welcome, {name}, glad you could come!"
+```
+
+The keys are `added`, `link`, `request`, `folder`, `direct` and `owner-invited`. Each is `off`
+(no welcome for that source) or a map of the standing's keys (`text`, `photos`, `route`,
+`visibility` and so on) that replace the standing's for that source; keys it leaves out come from
+the standing. A source that names any route key (`route`, `triage`, `delegate`, `instructions`,
+`instructions-file`, `model`) brings all its route settings itself. For an owner's guest,
+`owner-invited` is used when it is set, else the entry for the kind; a source that is not listed
+gets the standing's welcome. Sources cannot be nested.
 
 `welcome:` may live in a [settings file](delegation.md#keeping-settings-in-a-repository): there,
 relative paths (pictures, instruction files) resolve against the settings file's folder. In
@@ -103,11 +153,12 @@ standing can define both and switch with `route` alone. The flat `instructions`,
 ## Placeholders
 
 `{name}` (first and last name), `{first_name}`, `{last_name}`, `{username}` (`@handle`, or the
-name when there is none) and `{group}` (the group's title). An unknown placeholder is a
-configuration error.
+name when there is none), `{group}` (the group's title), `{added_by}` (the name, or `@handle`, of
+whoever added them; empty unless the source is `added`) and `{link_name}` (the invite link's
+name; empty when there is none). An unknown placeholder is a configuration error.
 
-Names are set by the newcomer, so they are inserted as plain text after the formatting is applied:
-a name can never add bold, links or other markup to the welcome.
+Names and link names are set by people, so they are inserted as plain text after the formatting
+is applied: a name can never add bold, links or other markup to the welcome.
 
 ## Written by a helper
 
@@ -119,6 +170,8 @@ helpers, never to the main session. The helper gets:
   marked as data that anyone can set, never instructions;
 - whether it is a first join or a returning member (the bot welcomed them before, or its stored
   member events show them in the group earlier);
+- how they joined: the source (`added`, `link`, `request`, `folder` or `direct`), who added or
+  approved them, the link's name and creator, and an `ownerInvited` flag, all as data;
 - the file names of the standing's pictures, if any: the helper may post one with its welcome.
 
 How it welcomes is the project's choice, in its instructions: recognise people it knows, speak in

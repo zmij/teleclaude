@@ -22389,6 +22389,107 @@ function boostRules(config, chatId) {
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
 var BOOST_SOURCES = ["premium", "gift_code", "giveaway"];
 
+// src/shared/join-source.ts
+var JOIN_SOURCE_KINDS = [
+  "added",
+  "link",
+  "request",
+  "folder",
+  "direct"
+];
+var OWNER_INVITED = "owner-invited";
+var WELCOME_SOURCE_KEYS = [
+  ...JOIN_SOURCE_KINDS,
+  OWNER_INVITED
+];
+function classifyJoin(facts, ownerId) {
+  const other = facts.from.id !== facts.joinerId ? facts.from : void 0;
+  const linkByOwner = facts.link?.creator?.id === ownerId;
+  const link = facts.link !== void 0 ? { link: facts.link } : {};
+  if (facts.viaJoinRequest === true) {
+    return {
+      kind: "request",
+      ...other !== void 0 && { by: other },
+      ...link,
+      ownerInvited: other?.id === ownerId || linkByOwner
+    };
+  }
+  if (facts.viaFolderLink === true) {
+    return { kind: "folder", ...link, ownerInvited: linkByOwner };
+  }
+  if (facts.link !== void 0) {
+    return { kind: "link", ...link, ownerInvited: linkByOwner };
+  }
+  if (other !== void 0) {
+    return { kind: "added", by: other, ownerInvited: other.id === ownerId };
+  }
+  return { kind: "direct", ownerInvited: false };
+}
+function person(p) {
+  if (p === void 0) {
+    return void 0;
+  }
+  return p.username !== void 0 ? `@${p.username}` : p.name ?? `user ${p.id}`;
+}
+function describeJoinSource(source) {
+  const link = source.link;
+  const linkText = link === void 0 ? "a link" : `${link.name !== void 0 ? `the link ${JSON.stringify(link.name)}` : "a link"}${link.creator !== void 0 ? ` (made by ${person(link.creator)})` : ""}`;
+  const owner = source.ownerInvited ? ", invited by the owner" : "";
+  switch (source.kind) {
+    case "added":
+      return `added by ${person(source.by)}${owner}`;
+    case "link":
+      return `via ${linkText}${owner}`;
+    case "request":
+      return `join request approved${source.by !== void 0 ? ` by ${person(source.by)}` : ""}${source.link !== void 0 ? `, via ${linkText}` : ""}${owner}`;
+    case "folder":
+      return `via a chat folder${source.link !== void 0 ? ` (${linkText})` : ""}${owner}`;
+    case "direct":
+      return "on their own (no link, nobody added them)";
+  }
+}
+function parseJoinSource(value) {
+  if (typeof value !== "object" || value === null) {
+    return void 0;
+  }
+  const v = value;
+  if (!JOIN_SOURCE_KINDS.includes(v.kind)) {
+    return void 0;
+  }
+  const personOf = (p) => {
+    if (typeof p !== "object" || p === null) {
+      return void 0;
+    }
+    const q = p;
+    if (typeof q.id !== "number" || !Number.isSafeInteger(q.id)) {
+      return void 0;
+    }
+    return {
+      id: q.id,
+      ...typeof q.username === "string" && { username: q.username },
+      ...typeof q.name === "string" && { name: q.name }
+    };
+  };
+  const by = personOf(v.by);
+  let link;
+  if (typeof v.link === "object" && v.link !== null) {
+    const l = v.link;
+    const creator = personOf(l.creator);
+    link = {
+      ...typeof l.link === "string" && { link: l.link },
+      ...typeof l.name === "string" && { name: l.name },
+      ...creator !== void 0 && { creator },
+      ...typeof l.approval === "boolean" && { approval: l.approval }
+    };
+  }
+  return {
+    kind: v.kind,
+    ...by !== void 0 && { by },
+    ...link !== void 0 && { link },
+    ownerInvited: v.ownerInvited === true
+  };
+}
+
 // src/shared/reactions.ts
 var REACTION_EMOJI = [
   "\u{1F44D}",
@@ -23118,6 +23219,16 @@ function isEntityError(error) {
 // src/shared/welcome.ts
 var WELCOME_LEVELS = ["owner", "allowed", "stranger"];
 var WELCOME_ROUTES = ["deterministic", "triage", "delegate"];
+function answerForSource(answer, source) {
+  if (answer.sources === void 0 || source === void 0) {
+    return answer;
+  }
+  const chosen = (source.ownerInvited ? answer.sources.get("owner-invited") : void 0) ?? answer.sources.get(source.kind);
+  if (chosen === "off") {
+    return void 0;
+  }
+  return chosen ?? answer;
+}
 var DEFAULT_WELCOME_MAX_PER_MINUTE = 5;
 var MAX_WELCOME_RETENTION_MS = 48 * 60 * 60 * 1e3;
 function welcomeRules(config, chatId) {
@@ -23131,7 +23242,9 @@ var WELCOME_PLACEHOLDERS = [
   "first_name",
   "last_name",
   "username",
-  "group"
+  "group",
+  "added_by",
+  "link_name"
 ];
 var PLACEHOLDER = /\{(\w+)\}/g;
 function unknownPlaceholders(template, known = WELCOME_PLACEHOLDERS) {
@@ -24531,6 +24644,7 @@ var WELCOME_ANSWER_KEYS = [
   "photos",
   "mode",
   "visibility",
+  "sources",
   ...ROUTE_SPEC_KEYS
 ];
 function parseWelcome(value, where, baseDir) {
@@ -24675,9 +24789,38 @@ function readInstructionsFile(value, where, baseDir) {
     throw new ConfigError(`${where}: cannot read ${file}: ${error.message}`);
   }
 }
+function parseWelcomeSources(value, level, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...WELCOME_SOURCE_KEYS], where);
+  const sources = /* @__PURE__ */ new Map();
+  for (const key of WELCOME_SOURCE_KEYS) {
+    if (!(key in map)) {
+      continue;
+    }
+    const entry = map[key];
+    const at = `${where}.${key}`;
+    if (entry === "off" || entry === false || entry === null) {
+      sources.set(key, "off");
+      continue;
+    }
+    const own = expectMap(entry, at);
+    if ("sources" in own) {
+      throw new ConfigError(`${at}: sources cannot be nested`);
+    }
+    const ownRoute = ROUTE_SPEC_KEYS.some((k) => k in own);
+    const inherited = Object.fromEntries(
+      Object.entries(level).filter(
+        ([k]) => k !== "sources" && !(ownRoute && ROUTE_SPEC_KEYS.includes(k))
+      )
+    );
+    sources.set(key, parseWelcomeAnswer({ ...inherited, ...own }, at, baseDir));
+  }
+  return sources;
+}
 function parseWelcomeAnswer(value, where, baseDir) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
+  const sources = map.sources === void 0 ? void 0 : parseWelcomeSources(map.sources, map, `${where}.sources`, baseDir);
   const spec = parseWelcomeRoute(map, where, baseDir);
   let text2;
   if (map.text !== void 0) {
@@ -24713,7 +24856,8 @@ function parseWelcomeAnswer(value, where, baseDir) {
     ...format !== void 0 && { format },
     photos,
     photoMode: mode,
-    ...visibility !== void 0 && { visibility }
+    ...visibility !== void 0 && { visibility },
+    ...sources !== void 0 && sources.size > 0 && { sources }
   };
 }
 function parseStatusMessage(value, where) {
@@ -28463,6 +28607,383 @@ function senderName(user) {
   return full || user.username;
 }
 
+// src/sidecar/welcome.ts
+import path6 from "node:path";
+var WELCOME_RIGHT = "can_send_welcome_messages";
+var WELCOME_HELPER_TIMEOUT_MS = 2 * 6e4;
+var DEDUPE_MS = 6e4;
+var IN = /* @__PURE__ */ new Set(["member", "administrator", "creator"]);
+function isJoin(oldMember, newMember) {
+  const inside = (m) => IN.has(m.status) || m.status === "restricted" && m.is_member === true;
+  return !inside(oldMember) && inside(newMember);
+}
+function joinSourceOf(update, ownerId) {
+  if (update.kind !== "member" || !isJoin(update.old, update.new)) {
+    return void 0;
+  }
+  const from = update.from;
+  const name = [from.first_name, from.last_name].filter((part) => part !== void 0 && part !== "").join(" ");
+  const person2 = {
+    id: from.id,
+    ...from.username !== void 0 && { username: from.username },
+    ...name !== "" && { name }
+  };
+  return classifyJoin(
+    {
+      joinerId: update.new.user.id,
+      from: person2,
+      ...update.link !== void 0 && { link: update.link },
+      ...update.viaJoinRequest === true && { viaJoinRequest: true },
+      ...update.viaFolderLink === true && { viaFolderLink: true }
+    },
+    ownerId
+  );
+}
+var WelcomeService = class {
+  #deps;
+  #now;
+  #helperTimeoutMs;
+  /** Joins seen lately (chat:user → when), so one join is welcomed once. */
+  #recent = /* @__PURE__ */ new Map();
+  /** Welcomes sent per chat in the last minute (times). */
+  #rate = /* @__PURE__ */ new Map();
+  /** Chats where welcomes are configured but Telegram's right is missing (logged once). */
+  #warned = /* @__PURE__ */ new Set();
+  /** Joins waiting for a helper's welcome, by welcome id. */
+  #pending = /* @__PURE__ */ new Map();
+  /** Turns of `alternate` pictures, per chat. */
+  #turn = /* @__PURE__ */ new Map();
+  #nextId = 1;
+  #deleteTimer;
+  #stopped = false;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+    this.#helperTimeoutMs = deps.helperTimeoutMs ?? WELCOME_HELPER_TIMEOUT_MS;
+  }
+  /** Starts deleting welcomes whose retention ended (also those left from before a restart). */
+  start() {
+    this.#armDeletes();
+  }
+  stop() {
+    this.#stopped = true;
+    if (this.#deleteTimer !== void 0) {
+      clearTimeout(this.#deleteTimer);
+      this.#deleteTimer = void 0;
+    }
+    for (const pending3 of this.#pending.values()) {
+      clearTimeout(pending3.timer);
+    }
+    this.#pending.clear();
+  }
+  /**
+   * Whether welcomes are on in a group, and why not, for `info`: a line for
+   * people, or undefined when the bot has no welcome settings for the group.
+   */
+  describe(chatId) {
+    const config = this.#deps.config();
+    const rules = config === void 0 ? void 0 : welcomeRules(config, chatId);
+    if (!welcomesAnyone(rules)) {
+      return void 0;
+    }
+    const levels = [...rules.levels.keys()].join(", ");
+    return this.#allowed(chatId) ? `active (${levels})` : `configured (${levels}) but off: the bot needs Telegram's "send welcome messages" admin right here`;
+  }
+  /** A membership update: welcomes the person when it is a join that should be welcomed. */
+  async onMembership(update) {
+    if (update.kind !== "member" || update.chat.id >= 0) {
+      return;
+    }
+    const user = update.new.user;
+    if (user.is_bot === true || !isJoin(update.old, update.new)) {
+      return;
+    }
+    const chatId = update.chat.id;
+    const config = this.#deps.config();
+    const rules = config === void 0 ? void 0 : welcomeRules(config, chatId);
+    if (rules === void 0 || !welcomesAnyone(rules)) {
+      return;
+    }
+    if (!this.#allowed(chatId)) {
+      if (!this.#warned.has(chatId)) {
+        this.#warned.add(chatId);
+        this.#deps.log(
+          `welcome: not welcoming in chat ${chatId}: the bot lacks Telegram's ${WELCOME_RIGHT} right there`
+        );
+      }
+      return;
+    }
+    this.#warned.delete(chatId);
+    const level = this.#levelOf(user.id);
+    const source = joinSourceOf(update, this.#deps.ownerId);
+    const levelAnswer = rules.levels.get(level);
+    const answer = levelAnswer === void 0 ? void 0 : answerForSource(levelAnswer, source);
+    if (answer === void 0) {
+      return;
+    }
+    const now = this.#now();
+    const key = `${chatId}:${user.id}`;
+    const seen = this.#recent.get(key);
+    if (seen !== void 0 && now - seen < DEDUPE_MS) {
+      return;
+    }
+    this.#recent.set(key, now);
+    this.#forgetOld(now);
+    if (!this.#underRate(chatId, rules.maxPerMinute, now)) {
+      this.#deps.log(
+        `welcome: not welcoming a join in chat ${chatId}: over ${rules.maxPerMinute} welcomes a minute`
+      );
+      return;
+    }
+    const joinedAt = update.date * 1e3;
+    const rejoin = this.#deps.store.welcomedBefore(chatId, user.id) > 0 || this.#deps.wasMemberBefore(chatId, user.id, joinedAt);
+    const joiner = {
+      id: user.id,
+      ...user.first_name !== void 0 && { firstName: user.first_name },
+      ...user.last_name !== void 0 && { lastName: user.last_name },
+      ...user.username !== void 0 && { username: user.username }
+    };
+    const values2 = welcomeValues(joiner, update.chat.title, source);
+    const visibility = answer.visibility ?? rules.visibility;
+    const where = {
+      chatId,
+      ...rules.topic !== void 0 && { threadId: rules.topic },
+      visibility,
+      ...rules.retentionMs !== void 0 && { retentionMs: rules.retentionMs }
+    };
+    if (answer.route === "deterministic") {
+      await this.#postFromSettings(answer, values2, where, user.id);
+      return;
+    }
+    const definition = answer[answer.route];
+    const welcomeId = this.#nextId++;
+    const event = {
+      type: "welcome-request",
+      welcomeId,
+      chatId,
+      ...update.chat.title !== void 0 && { title: update.chat.title },
+      route: answer.route,
+      level,
+      rejoin,
+      ...source !== void 0 && { source },
+      joiner,
+      instructions: definition?.instructions ?? "",
+      ...definition?.model !== void 0 && { model: definition.model },
+      ...answer.photos.length > 0 && { photos: answer.photos.map((p) => path6.basename(p)) },
+      deadline: now + this.#helperTimeoutMs
+    };
+    const timer = setTimeout(() => {
+      void this.#fallback(welcomeId, "the helper wrote no welcome in time");
+    }, this.#helperTimeoutMs);
+    timer.unref?.();
+    this.#pending.set(welcomeId, {
+      event,
+      answer,
+      values: values2,
+      ...where.threadId !== void 0 && { threadId: where.threadId },
+      visibility,
+      ...where.retentionMs !== void 0 && { retentionMs: where.retentionMs },
+      timer
+    });
+    if (!this.#deps.toHelpers(event)) {
+      await this.#fallback(welcomeId, "no session is attached to write it");
+    }
+  }
+  /**
+   * A helper's welcome for a pending join: posted once, where the settings
+   * say. `photo` must be the file name of one of the level's pictures.
+   */
+  async postFromHelper(welcomeId, text2, by, photo) {
+    const pending3 = this.#pending.get(welcomeId);
+    if (pending3 === void 0) {
+      throw new Error(`no welcome ${welcomeId} is waiting (already posted, or too late)`);
+    }
+    const trimmed = text2.trim();
+    if (trimmed === "") {
+      throw new Error("the welcome text is empty");
+    }
+    let photos = [];
+    if (photo !== void 0) {
+      const file = pending3.answer.photos.find((p) => path6.basename(p) === photo);
+      if (file === void 0) {
+        throw new Error(`${photo} is not one of this welcome's pictures`);
+      }
+      photos = [file];
+    }
+    this.#pending.delete(welcomeId);
+    clearTimeout(pending3.timer);
+    const chatId = pending3.event.chatId;
+    const userId = pending3.event.joiner.id;
+    const ids = await this.#send(
+      {
+        chatId,
+        ...pending3.threadId !== void 0 && { threadId: pending3.threadId },
+        ...pending3.visibility === "ephemeral" && { ephemeralTo: userId },
+        text: { text: trimmed, entities: [] },
+        photos,
+        by
+      },
+      pending3.retentionMs
+    );
+    this.#deps.store.noteWelcomed(chatId, userId, this.#now());
+    return {
+      summary: `welcomed ${userId} in chat ${chatId} (${ids.length} message${ids.length === 1 ? "" : "s"}${pending3.visibility === "ephemeral" ? ", ephemeral" : ""})`
+    };
+  }
+  /** Waiting welcomes (for tests). */
+  get pendingCount() {
+    return this.#pending.size;
+  }
+  #allowed(chatId) {
+    const membership = this.#deps.membership(chatId);
+    return membership !== void 0 && membership.status === "administrator" && membership.rights.includes(WELCOME_RIGHT);
+  }
+  #levelOf(userId) {
+    if (userId === this.#deps.ownerId) {
+      return "owner";
+    }
+    const access = this.#deps.access();
+    return access.dmUsers.has(userId) || access.groupUsers.has(userId) ? "allowed" : "stranger";
+  }
+  #underRate(chatId, max, now) {
+    const times = (this.#rate.get(chatId) ?? []).filter((t) => now - t < 6e4);
+    if (times.length >= max) {
+      this.#rate.set(chatId, times);
+      return false;
+    }
+    times.push(now);
+    this.#rate.set(chatId, times);
+    return true;
+  }
+  #forgetOld(now) {
+    for (const [key, at] of this.#recent) {
+      if (now - at >= DEDUPE_MS) {
+        this.#recent.delete(key);
+      }
+    }
+  }
+  async #postFromSettings(answer, values2, where, userId) {
+    const text2 = answer.text === void 0 ? void 0 : renderWelcome(answer.text, answer.format, values2);
+    let photos = [];
+    if (answer.photos.length > 0) {
+      if (answer.photoMode === "album" && where.visibility === "public") {
+        photos = answer.photos;
+      } else {
+        const turn = this.#turn.get(where.chatId) ?? 0;
+        this.#turn.set(where.chatId, turn + 1);
+        photos = [answer.photos[turn % answer.photos.length]];
+      }
+    }
+    try {
+      await this.#send(
+        {
+          chatId: where.chatId,
+          ...where.threadId !== void 0 && { threadId: where.threadId },
+          ...where.visibility === "ephemeral" && { ephemeralTo: userId },
+          ...text2 !== void 0 && { text: text2 },
+          photos,
+          by: "sidecar"
+        },
+        where.retentionMs
+      );
+    } catch (error) {
+      this.#deps.log(
+        `welcome: posting in chat ${where.chatId} failed: ${error.message}`
+      );
+      return false;
+    }
+    this.#deps.store.noteWelcomed(where.chatId, userId, this.#now());
+    return true;
+  }
+  /** A helper's welcome didn't come: the level's text from settings instead, if it has one. */
+  async #fallback(welcomeId, why) {
+    const pending3 = this.#pending.get(welcomeId);
+    if (pending3 === void 0) {
+      return;
+    }
+    this.#pending.delete(welcomeId);
+    clearTimeout(pending3.timer);
+    const chatId = pending3.event.chatId;
+    if (this.#stopped) {
+      return;
+    }
+    if (pending3.answer.text === void 0) {
+      this.#deps.log(
+        `welcome: no welcome in chat ${chatId}: ${why}, and no text is set to fall back on`
+      );
+      return;
+    }
+    this.#deps.log(`welcome: posting the settings' text in chat ${chatId}: ${why}`);
+    await this.#postFromSettings(
+      { ...pending3.answer, route: "deterministic" },
+      pending3.values,
+      {
+        chatId,
+        ...pending3.threadId !== void 0 && { threadId: pending3.threadId },
+        visibility: pending3.visibility,
+        ...pending3.retentionMs !== void 0 && { retentionMs: pending3.retentionMs }
+      },
+      pending3.event.joiner.id
+    );
+  }
+  async #send(post, retentionMs) {
+    const ids = await this.#deps.post(post);
+    if (retentionMs !== void 0 && post.ephemeralTo === void 0) {
+      const at = this.#now() + retentionMs;
+      for (const id of ids) {
+        this.#deps.store.scheduleDelete(post.chatId, id, at);
+      }
+      this.#armDeletes();
+    }
+    return ids;
+  }
+  #armDeletes() {
+    if (this.#stopped) {
+      return;
+    }
+    if (this.#deleteTimer !== void 0) {
+      clearTimeout(this.#deleteTimer);
+      this.#deleteTimer = void 0;
+    }
+    const next = this.#deps.store.nextDelete();
+    if (next === void 0) {
+      return;
+    }
+    const delay2 = Math.max(0, next - this.#now());
+    this.#deleteTimer = setTimeout(() => {
+      this.#deleteTimer = void 0;
+      void this.#deleteDue();
+    }, delay2);
+    this.#deleteTimer.unref?.();
+  }
+  async #deleteDue() {
+    const due = this.#deps.store.dueDeletes(this.#now());
+    for (const item of due) {
+      try {
+        await this.#deps.deleteMessage(item.chatId, item.messageId);
+      } catch (error) {
+        this.#deps.log(
+          `welcome: deleting welcome #${item.messageId} in chat ${item.chatId} failed: ${error.message}`
+        );
+      }
+      this.#deps.store.dropDelete(item.chatId, item.messageId);
+    }
+    this.#armDeletes();
+  }
+};
+function welcomeValues(joiner, group, source) {
+  const name = [joiner.firstName, joiner.lastName].filter((part) => part !== void 0 && part !== "").join(" ") || (joiner.username !== void 0 ? `@${joiner.username}` : `user ${joiner.id}`);
+  return {
+    name,
+    first_name: joiner.firstName ?? name,
+    last_name: joiner.lastName ?? "",
+    username: joiner.username !== void 0 ? `@${joiner.username}` : name,
+    group: group ?? "the group",
+    added_by: source?.kind === "added" && source.by !== void 0 ? source.by.name ?? (source.by.username !== void 0 ? `@${source.by.username}` : "") : "",
+    link_name: source?.link?.name ?? ""
+  };
+}
+
 // src/sidecar/admin.ts
 var CONFIRM_TIMEOUT_MS = 10 * 60 * 1e3;
 var RIGHTS_TTL_MS = 60 * 1e3;
@@ -28943,12 +29464,14 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
       return;
     }
     const user = this.#sender(update.new.user);
+    const source = joinSourceOf(update, this.#deps.ownerId);
     this.#deps.admin.recordMemberEvent(chat.id, {
       kind: "change",
       user,
       oldStatus,
       status,
       byId: update.from.id,
+      ...source !== void 0 && { source },
       at
     });
     if (this.#deps.admin.watchesMembers(chat.id)) {
@@ -29612,7 +30135,7 @@ function describeScope(scope) {
 var import_yaml2 = __toESM(require_dist(), 1);
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { chmod as chmod2, mkdir as mkdir2, open, readFile as readFile3, rename, rm } from "node:fs/promises";
-import path6 from "node:path";
+import path7 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
 function sectionOf(environment) {
   const found = ENVIRONMENT_SECTIONS.find(([, env]) => env === environment);
@@ -29646,9 +30169,9 @@ async function readMaps(file) {
   return raw;
 }
 async function writePrivate(file, text2) {
-  const dir = path6.dirname(file);
+  const dir = path7.dirname(file);
   await mkdir2(dir, { recursive: true, mode: 448 });
-  const temp = path6.join(dir, `.${path6.basename(file)}.${randomBytes2(6).toString("hex")}.tmp`);
+  const temp = path7.join(dir, `.${path7.basename(file)}.${randomBytes2(6).toString("hex")}.tmp`);
   const handle2 = await open(temp, "wx", 384);
   try {
     await handle2.writeFile(text2, "utf8");
@@ -29969,7 +30492,7 @@ async function applyManagedAction(deps, action) {
 
 // src/sidecar/media-service.ts
 import { lstat as lstat2, stat as stat4 } from "node:fs/promises";
-import path7 from "node:path";
+import path8 from "node:path";
 async function downloadMedia(store, telegram, request) {
   if (request.messageId === 0) {
     throw new Error("the media of an ephemeral message cannot be downloaded");
@@ -29986,14 +30509,14 @@ async function downloadMedia(store, telegram, request) {
       `the file is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
     );
   }
-  if (!path7.isAbsolute(request.dir)) {
+  if (!path8.isAbsolute(request.dir)) {
     throw new Error("dir must be an absolute path");
   }
   const info2 = await stat4(request.dir).catch(() => void 0);
   if (info2 === void 0 || !info2.isDirectory()) {
     throw new Error(`${request.dir} is not a directory`);
   }
-  const destination = path7.join(
+  const destination = path8.join(
     request.dir,
     downloadName(request.chatId, request.messageId, media)
   );
@@ -30011,7 +30534,7 @@ async function downloadMedia(store, telegram, request) {
 async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntities) {
   const files = [];
   for (const file of request.files) {
-    if (!path7.isAbsolute(file.path)) {
+    if (!path8.isAbsolute(file.path)) {
       throw new Error(`${file.path}: paths must be absolute`);
     }
     const info2 = await stat4(file.path).catch(() => void 0);
@@ -32581,7 +33104,7 @@ var StatusBoard = class {
 // src/sidecar/store.ts
 import { chmodSync as chmodSync2, closeSync, lstatSync as lstatSync2, mkdirSync as mkdirSync2, openSync } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import path8 from "node:path";
+import path9 from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
 // src/sidecar/admin-store.ts
@@ -32607,6 +33130,7 @@ var ADMIN_SCHEMA = `
     by_id       INTEGER,
     detail      TEXT,                  -- join requests: the invite link used
     at          INTEGER NOT NULL
+    -- source TEXT (JSON JoinSource, how a join happened) is added by the 27 \u2192 28 step
   );
   CREATE INDEX IF NOT EXISTS member_events_by_chat ON member_events (chat_id, at);
   CREATE TABLE IF NOT EXISTS member_watches (
@@ -32666,8 +33190,8 @@ var AdminStore = class {
   }
   recordMemberEvent(chatId, event) {
     this.#db.prepare(
-      `INSERT INTO member_events (chat_id, kind, user_id, user_name, username, old_status, status, by_id, detail, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO member_events (chat_id, kind, user_id, user_name, username, old_status, status, by_id, detail, source, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       chatId,
       event.kind,
@@ -32678,6 +33202,7 @@ var AdminStore = class {
       event.status ?? null,
       event.byId ?? null,
       event.detail ?? null,
+      event.source !== void 0 ? JSON.stringify(event.source) : null,
       event.at
     );
   }
@@ -32693,25 +33218,30 @@ var AdminStore = class {
            LIMIT 1`
     ).get(chatId, userId, before) !== void 0;
   }
-  /** The latest member events of a chat, newest first. */
-  memberEvents(chatId, limit) {
+  /** The latest member events of a chat, newest first; `joinsOnly`: only joins with a known source. */
+  memberEvents(chatId, limit, joinsOnly = false) {
     const rows = this.#db.prepare(
-      `SELECT kind, user_id, user_name, username, old_status, status, by_id, detail, at
-         FROM member_events WHERE chat_id = ? ORDER BY at DESC, id DESC LIMIT ?`
+      `SELECT kind, user_id, user_name, username, old_status, status, by_id, detail, source, at
+         FROM member_events WHERE chat_id = ? ${joinsOnly ? "AND source IS NOT NULL" : ""}
+         ORDER BY at DESC, id DESC LIMIT ?`
     ).all(chatId, limit);
-    return rows.map((r) => ({
-      kind: r.kind === "join-request" ? "join-request" : "change",
-      user: {
-        id: r.user_id,
-        ...r.user_name !== null && { name: r.user_name },
-        ...r.username !== null && { username: r.username }
-      },
-      ...r.old_status !== null && { oldStatus: r.old_status },
-      ...r.status !== null && { status: r.status },
-      ...r.by_id !== null && { byId: r.by_id },
-      ...r.detail !== null && { detail: r.detail },
-      at: r.at
-    }));
+    return rows.map((r) => {
+      const source = r.source === null ? void 0 : readSource(r.source);
+      return {
+        kind: r.kind === "join-request" ? "join-request" : "change",
+        user: {
+          id: r.user_id,
+          ...r.user_name !== null && { name: r.user_name },
+          ...r.username !== null && { username: r.username }
+        },
+        ...r.old_status !== null && { oldStatus: r.old_status },
+        ...r.status !== null && { status: r.status },
+        ...r.by_id !== null && { byId: r.by_id },
+        ...r.detail !== null && { detail: r.detail },
+        ...source !== void 0 && { source },
+        at: r.at
+      };
+    });
   }
   watchMembers(chatId, at = Date.now()) {
     this.#db.prepare("INSERT OR IGNORE INTO member_watches (chat_id, created_at) VALUES (?, ?)").run(chatId, at);
@@ -32792,6 +33322,13 @@ function toMembership(row) {
     ...row.by_id !== null && { byId: row.by_id },
     updatedAt: row.updated_at
   };
+}
+function readSource(json) {
+  try {
+    return parseJoinSource(JSON.parse(json));
+  } catch {
+    return void 0;
+  }
 }
 
 // src/sidecar/boost-store.ts
@@ -33594,13 +34131,13 @@ function replyId(message) {
   return target !== void 0 && !isEphemeral(target) ? target.message_id : null;
 }
 function dataDir(env = process.env) {
-  const base = env.XDG_DATA_HOME || path8.join(homedir3(), ".local", "share");
-  return path8.join(base, "teleclaude");
+  const base = env.XDG_DATA_HOME || path9.join(homedir3(), ".local", "share");
+  return path9.join(base, "teleclaude");
 }
 function storePath(bot, dir = dataDir()) {
-  return path8.join(dir, `${bot}.sqlite`);
+  return path9.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 27;
+var SCHEMA_VERSION = 28;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -33927,7 +34464,7 @@ var MessageStore = class _MessageStore {
   }
   /** Opens (creating if needed) a store file in a directory only this user can enter. */
   static open(file) {
-    const dir = path8.dirname(file);
+    const dir = path9.dirname(file);
     mkdirSync2(dir, { recursive: true, mode: 448 });
     const info2 = lstatSync2(dir);
     if (!info2.isDirectory()) {
@@ -34037,6 +34574,10 @@ var MessageStore = class _MessageStore {
       upgradeSessionSettings(db);
     }
     db.exec(BOOST_SCHEMA);
+    const memberEventColumns = db.prepare("PRAGMA table_info(member_events)").all();
+    if (!memberEventColumns.some((column) => column.name === "source")) {
+      db.exec("ALTER TABLE member_events ADD COLUMN source TEXT");
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -36486,6 +37027,32 @@ var SidecarTelemetry = class {
 
 // src/sidecar/telegram.ts
 var MAX_MESSAGE_LENGTH = 4096;
+function displayName(user) {
+  const name = [user.first_name, user.last_name].filter((part) => typeof part === "string" && part !== "").join(" ");
+  return name === "" ? void 0 : name;
+}
+function parseInviteLink(raw) {
+  if (typeof raw !== "object" || raw === null) {
+    return void 0;
+  }
+  const r = raw;
+  const creatorRaw = r.creator;
+  let creator;
+  if (typeof creatorRaw === "object" && creatorRaw !== null && typeof creatorRaw.id === "number") {
+    const name = displayName(creatorRaw);
+    creator = {
+      id: creatorRaw.id,
+      ...typeof creatorRaw.username === "string" && { username: creatorRaw.username },
+      ...name !== void 0 && { name }
+    };
+  }
+  return {
+    ...typeof r.invite_link === "string" && { link: r.invite_link },
+    ...typeof r.name === "string" && r.name !== "" && { name: r.name },
+    ...creator !== void 0 && { creator },
+    ...typeof r.creates_join_request === "boolean" && { approval: r.creates_join_request }
+  };
+}
 var EPHEMERAL_REPLY_WINDOW_MS = 15e3;
 function parseBoostUpdate(kind, raw) {
   if (raw === null || typeof raw !== "object") {
@@ -36976,12 +37543,16 @@ var Telegram = class {
     if (onMembership !== void 0) {
       const member = (kind, update) => {
         const u = update;
+        const link = parseInviteLink(u.invite_link);
         return onMembership({
           kind,
           chat: { id: u.chat.id, type: u.chat.type, ...u.chat.title && { title: u.chat.title } },
           from: u.from,
           old: u.old_chat_member,
           new: u.new_chat_member,
+          ...link !== void 0 && { link },
+          ...u.via_join_request === true && { viaJoinRequest: true },
+          ...u.via_chat_folder_invite_link === true && { viaFolderLink: true },
           date: u.date
         });
       };
@@ -36989,12 +37560,14 @@ var Telegram = class {
       bot.on("chat_member", (ctx) => member("member", ctx.chatMember));
       bot.on("chat_join_request", (ctx) => {
         const r = ctx.chatJoinRequest;
+        const link = parseInviteLink(r.invite_link);
         return onMembership({
           kind: "join-request",
           chat: { id: r.chat.id, type: r.chat.type, ...r.chat.title && { title: r.chat.title } },
           from: r.from,
           ...r.bio !== void 0 && { bio: r.bio },
           ...r.invite_link !== void 0 && { inviteLink: r.invite_link.invite_link },
+          ...link !== void 0 && { link },
           date: r.date
         });
       });
@@ -37116,13 +37689,13 @@ function fileDownloadUrl(token, filePath, environment) {
 import { execFile as execFile2 } from "node:child_process";
 import { mkdtemp, rm as rm4 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
-import path10 from "node:path";
+import path11 from "node:path";
 
 // src/shared/transcription-env.ts
 import { execFile } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
 import { mkdir as mkdir3, readdir, readFile as readFile5, rm as rm3, stat as stat6, writeFile } from "node:fs/promises";
-import path9 from "node:path";
+import path10 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/sidecar/lock.ts
@@ -37289,7 +37862,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile5(path9.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile5(path10.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -37317,7 +37890,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir3(path9.dirname(dir), { recursive: true });
+  await mkdir3(path10.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: async () => true });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -37350,28 +37923,28 @@ async function installEnv(config, deps = {}) {
       await step(`creating the environment in ${dir}`, python, ["-m", "venv", dir]);
       await writeMarker(dir, marker);
     }
-    const bin = path9.join(dir, "bin");
-    await step("installing faster-whisper", path9.join(bin, "pip"), [
+    const bin = path10.join(dir, "bin");
+    await step("installing faster-whisper", path10.join(bin, "pip"), [
       "install",
       "--disable-pip-version-check",
       ...PACKAGES
     ]);
     if (gpu) {
-      await step("installing the CUDA libraries (about 2.5 GB)", path9.join(bin, "pip"), [
+      await step("installing the CUDA libraries (about 2.5 GB)", path10.join(bin, "pip"), [
         "install",
         "--disable-pip-version-check",
         ...GPU_PACKAGES
       ]);
     }
-    await step(`downloading the ${config.model} model`, path9.join(bin, "python"), [
+    await step(`downloading the ${config.model} model`, path10.join(bin, "python"), [
       script,
       "--download-only",
       "--model",
       config.model,
       "--model-dir",
-      path9.join(dir, "models")
+      path10.join(dir, "models")
     ]);
-    const version = await run(path9.join(bin, "python"), [
+    const version = await run(path10.join(bin, "python"), [
       "-c",
       "import faster_whisper; print(faster_whisper.__version__)"
     ]);
@@ -37397,22 +37970,22 @@ function transcribeCommand(config, script = transcriberScript()) {
     return [...config.command];
   }
   return [
-    path9.join(config.venv, "bin", "python"),
+    path10.join(config.venv, "bin", "python"),
     script,
     "--model",
     config.model,
     "--model-dir",
-    path9.join(config.venv, "models"),
+    path10.join(config.venv, "models"),
     ...config.device !== "auto" ? ["--device", config.device] : [],
     ...config.language !== void 0 ? ["--language", config.language] : [],
     "{input}"
   ];
 }
 function transcriberScript(from = import.meta.url) {
-  const here = path9.dirname(fileURLToPath2(from));
+  const here = path10.dirname(fileURLToPath2(from));
   const candidates = [
-    path9.resolve(here, "..", "scripts", "transcribe.py"),
-    path9.resolve(here, "..", "..", "scripts", "transcribe.py")
+    path10.resolve(here, "..", "scripts", "transcribe.py"),
+    path10.resolve(here, "..", "..", "scripts", "transcribe.py")
   ];
   return candidates.find((file) => existsSync3(file)) ?? candidates[0];
 }
@@ -37421,7 +37994,7 @@ async function hasNvidiaGpu(run = runProgram) {
   return result.code === 0 && /GPU/.test(result.stdout);
 }
 async function writeMarker(dir, marker) {
-  await writeFile(path9.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+  await writeFile(path10.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
 function lastLines(text2) {
@@ -37522,9 +38095,9 @@ var Transcriber = class {
         `the note is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
       );
     }
-    const dir = await mkdtemp(path10.join(tmpdir2(), "teleclaude-transcribe-"));
+    const dir = await mkdtemp(path11.join(tmpdir2(), "teleclaude-transcribe-"));
     try {
-      const input = path10.join(dir, `note.${extensionFor(media)}`);
+      const input = path11.join(dir, `note.${extensionFor(media)}`);
       await this.#options.download(media.fileId, input);
       const [program, ...args] = (this.#options.command ?? transcribeCommand(config)).map(
         (arg) => arg.replaceAll("{input}", input)
@@ -37701,356 +38274,6 @@ var TypingIndicator = class {
 };
 function keyOf(chatId, threadId) {
   return threadId === void 0 ? `${chatId}` : `${chatId}:${threadId}`;
-}
-
-// src/sidecar/welcome.ts
-import path11 from "node:path";
-var WELCOME_RIGHT = "can_send_welcome_messages";
-var WELCOME_HELPER_TIMEOUT_MS = 2 * 6e4;
-var DEDUPE_MS = 6e4;
-var IN = /* @__PURE__ */ new Set(["member", "administrator", "creator"]);
-function isJoin(oldMember, newMember) {
-  const inside = (m) => IN.has(m.status) || m.status === "restricted" && m.is_member === true;
-  return !inside(oldMember) && inside(newMember);
-}
-var WelcomeService = class {
-  #deps;
-  #now;
-  #helperTimeoutMs;
-  /** Joins seen lately (chat:user → when), so one join is welcomed once. */
-  #recent = /* @__PURE__ */ new Map();
-  /** Welcomes sent per chat in the last minute (times). */
-  #rate = /* @__PURE__ */ new Map();
-  /** Chats where welcomes are configured but Telegram's right is missing (logged once). */
-  #warned = /* @__PURE__ */ new Set();
-  /** Joins waiting for a helper's welcome, by welcome id. */
-  #pending = /* @__PURE__ */ new Map();
-  /** Turns of `alternate` pictures, per chat. */
-  #turn = /* @__PURE__ */ new Map();
-  #nextId = 1;
-  #deleteTimer;
-  #stopped = false;
-  constructor(deps) {
-    this.#deps = deps;
-    this.#now = deps.now ?? Date.now;
-    this.#helperTimeoutMs = deps.helperTimeoutMs ?? WELCOME_HELPER_TIMEOUT_MS;
-  }
-  /** Starts deleting welcomes whose retention ended (also those left from before a restart). */
-  start() {
-    this.#armDeletes();
-  }
-  stop() {
-    this.#stopped = true;
-    if (this.#deleteTimer !== void 0) {
-      clearTimeout(this.#deleteTimer);
-      this.#deleteTimer = void 0;
-    }
-    for (const pending3 of this.#pending.values()) {
-      clearTimeout(pending3.timer);
-    }
-    this.#pending.clear();
-  }
-  /**
-   * Whether welcomes are on in a group, and why not, for `info`: a line for
-   * people, or undefined when the bot has no welcome settings for the group.
-   */
-  describe(chatId) {
-    const config = this.#deps.config();
-    const rules = config === void 0 ? void 0 : welcomeRules(config, chatId);
-    if (!welcomesAnyone(rules)) {
-      return void 0;
-    }
-    const levels = [...rules.levels.keys()].join(", ");
-    return this.#allowed(chatId) ? `active (${levels})` : `configured (${levels}) but off: the bot needs Telegram's "send welcome messages" admin right here`;
-  }
-  /** A membership update: welcomes the person when it is a join that should be welcomed. */
-  async onMembership(update) {
-    if (update.kind !== "member" || update.chat.id >= 0) {
-      return;
-    }
-    const user = update.new.user;
-    if (user.is_bot === true || !isJoin(update.old, update.new)) {
-      return;
-    }
-    const chatId = update.chat.id;
-    const config = this.#deps.config();
-    const rules = config === void 0 ? void 0 : welcomeRules(config, chatId);
-    if (rules === void 0 || !welcomesAnyone(rules)) {
-      return;
-    }
-    if (!this.#allowed(chatId)) {
-      if (!this.#warned.has(chatId)) {
-        this.#warned.add(chatId);
-        this.#deps.log(
-          `welcome: not welcoming in chat ${chatId}: the bot lacks Telegram's ${WELCOME_RIGHT} right there`
-        );
-      }
-      return;
-    }
-    this.#warned.delete(chatId);
-    const level = this.#levelOf(user.id);
-    const answer = rules.levels.get(level);
-    if (answer === void 0) {
-      return;
-    }
-    const now = this.#now();
-    const key = `${chatId}:${user.id}`;
-    const seen = this.#recent.get(key);
-    if (seen !== void 0 && now - seen < DEDUPE_MS) {
-      return;
-    }
-    this.#recent.set(key, now);
-    this.#forgetOld(now);
-    if (!this.#underRate(chatId, rules.maxPerMinute, now)) {
-      this.#deps.log(
-        `welcome: not welcoming a join in chat ${chatId}: over ${rules.maxPerMinute} welcomes a minute`
-      );
-      return;
-    }
-    const joinedAt = update.date * 1e3;
-    const rejoin = this.#deps.store.welcomedBefore(chatId, user.id) > 0 || this.#deps.wasMemberBefore(chatId, user.id, joinedAt);
-    const joiner = {
-      id: user.id,
-      ...user.first_name !== void 0 && { firstName: user.first_name },
-      ...user.last_name !== void 0 && { lastName: user.last_name },
-      ...user.username !== void 0 && { username: user.username }
-    };
-    const values2 = welcomeValues(joiner, update.chat.title);
-    const visibility = answer.visibility ?? rules.visibility;
-    const where = {
-      chatId,
-      ...rules.topic !== void 0 && { threadId: rules.topic },
-      visibility,
-      ...rules.retentionMs !== void 0 && { retentionMs: rules.retentionMs }
-    };
-    if (answer.route === "deterministic") {
-      await this.#postFromSettings(answer, values2, where, user.id);
-      return;
-    }
-    const definition = answer[answer.route];
-    const welcomeId = this.#nextId++;
-    const event = {
-      type: "welcome-request",
-      welcomeId,
-      chatId,
-      ...update.chat.title !== void 0 && { title: update.chat.title },
-      route: answer.route,
-      level,
-      rejoin,
-      joiner,
-      instructions: definition?.instructions ?? "",
-      ...definition?.model !== void 0 && { model: definition.model },
-      ...answer.photos.length > 0 && { photos: answer.photos.map((p) => path11.basename(p)) },
-      deadline: now + this.#helperTimeoutMs
-    };
-    const timer = setTimeout(() => {
-      void this.#fallback(welcomeId, "the helper wrote no welcome in time");
-    }, this.#helperTimeoutMs);
-    timer.unref?.();
-    this.#pending.set(welcomeId, {
-      event,
-      answer,
-      values: values2,
-      ...where.threadId !== void 0 && { threadId: where.threadId },
-      visibility,
-      ...where.retentionMs !== void 0 && { retentionMs: where.retentionMs },
-      timer
-    });
-    if (!this.#deps.toHelpers(event)) {
-      await this.#fallback(welcomeId, "no session is attached to write it");
-    }
-  }
-  /**
-   * A helper's welcome for a pending join: posted once, where the settings
-   * say. `photo` must be the file name of one of the level's pictures.
-   */
-  async postFromHelper(welcomeId, text2, by, photo) {
-    const pending3 = this.#pending.get(welcomeId);
-    if (pending3 === void 0) {
-      throw new Error(`no welcome ${welcomeId} is waiting (already posted, or too late)`);
-    }
-    const trimmed = text2.trim();
-    if (trimmed === "") {
-      throw new Error("the welcome text is empty");
-    }
-    let photos = [];
-    if (photo !== void 0) {
-      const file = pending3.answer.photos.find((p) => path11.basename(p) === photo);
-      if (file === void 0) {
-        throw new Error(`${photo} is not one of this welcome's pictures`);
-      }
-      photos = [file];
-    }
-    this.#pending.delete(welcomeId);
-    clearTimeout(pending3.timer);
-    const chatId = pending3.event.chatId;
-    const userId = pending3.event.joiner.id;
-    const ids = await this.#send(
-      {
-        chatId,
-        ...pending3.threadId !== void 0 && { threadId: pending3.threadId },
-        ...pending3.visibility === "ephemeral" && { ephemeralTo: userId },
-        text: { text: trimmed, entities: [] },
-        photos,
-        by
-      },
-      pending3.retentionMs
-    );
-    this.#deps.store.noteWelcomed(chatId, userId, this.#now());
-    return {
-      summary: `welcomed ${userId} in chat ${chatId} (${ids.length} message${ids.length === 1 ? "" : "s"}${pending3.visibility === "ephemeral" ? ", ephemeral" : ""})`
-    };
-  }
-  /** Waiting welcomes (for tests). */
-  get pendingCount() {
-    return this.#pending.size;
-  }
-  #allowed(chatId) {
-    const membership = this.#deps.membership(chatId);
-    return membership !== void 0 && membership.status === "administrator" && membership.rights.includes(WELCOME_RIGHT);
-  }
-  #levelOf(userId) {
-    if (userId === this.#deps.ownerId) {
-      return "owner";
-    }
-    const access = this.#deps.access();
-    return access.dmUsers.has(userId) || access.groupUsers.has(userId) ? "allowed" : "stranger";
-  }
-  #underRate(chatId, max, now) {
-    const times = (this.#rate.get(chatId) ?? []).filter((t) => now - t < 6e4);
-    if (times.length >= max) {
-      this.#rate.set(chatId, times);
-      return false;
-    }
-    times.push(now);
-    this.#rate.set(chatId, times);
-    return true;
-  }
-  #forgetOld(now) {
-    for (const [key, at] of this.#recent) {
-      if (now - at >= DEDUPE_MS) {
-        this.#recent.delete(key);
-      }
-    }
-  }
-  async #postFromSettings(answer, values2, where, userId) {
-    const text2 = answer.text === void 0 ? void 0 : renderWelcome(answer.text, answer.format, values2);
-    let photos = [];
-    if (answer.photos.length > 0) {
-      if (answer.photoMode === "album" && where.visibility === "public") {
-        photos = answer.photos;
-      } else {
-        const turn = this.#turn.get(where.chatId) ?? 0;
-        this.#turn.set(where.chatId, turn + 1);
-        photos = [answer.photos[turn % answer.photos.length]];
-      }
-    }
-    try {
-      await this.#send(
-        {
-          chatId: where.chatId,
-          ...where.threadId !== void 0 && { threadId: where.threadId },
-          ...where.visibility === "ephemeral" && { ephemeralTo: userId },
-          ...text2 !== void 0 && { text: text2 },
-          photos,
-          by: "sidecar"
-        },
-        where.retentionMs
-      );
-    } catch (error) {
-      this.#deps.log(
-        `welcome: posting in chat ${where.chatId} failed: ${error.message}`
-      );
-      return false;
-    }
-    this.#deps.store.noteWelcomed(where.chatId, userId, this.#now());
-    return true;
-  }
-  /** A helper's welcome didn't come: the level's text from settings instead, if it has one. */
-  async #fallback(welcomeId, why) {
-    const pending3 = this.#pending.get(welcomeId);
-    if (pending3 === void 0) {
-      return;
-    }
-    this.#pending.delete(welcomeId);
-    clearTimeout(pending3.timer);
-    const chatId = pending3.event.chatId;
-    if (this.#stopped) {
-      return;
-    }
-    if (pending3.answer.text === void 0) {
-      this.#deps.log(
-        `welcome: no welcome in chat ${chatId}: ${why}, and no text is set to fall back on`
-      );
-      return;
-    }
-    this.#deps.log(`welcome: posting the settings' text in chat ${chatId}: ${why}`);
-    await this.#postFromSettings(
-      { ...pending3.answer, route: "deterministic" },
-      pending3.values,
-      {
-        chatId,
-        ...pending3.threadId !== void 0 && { threadId: pending3.threadId },
-        visibility: pending3.visibility,
-        ...pending3.retentionMs !== void 0 && { retentionMs: pending3.retentionMs }
-      },
-      pending3.event.joiner.id
-    );
-  }
-  async #send(post, retentionMs) {
-    const ids = await this.#deps.post(post);
-    if (retentionMs !== void 0 && post.ephemeralTo === void 0) {
-      const at = this.#now() + retentionMs;
-      for (const id of ids) {
-        this.#deps.store.scheduleDelete(post.chatId, id, at);
-      }
-      this.#armDeletes();
-    }
-    return ids;
-  }
-  #armDeletes() {
-    if (this.#stopped) {
-      return;
-    }
-    if (this.#deleteTimer !== void 0) {
-      clearTimeout(this.#deleteTimer);
-      this.#deleteTimer = void 0;
-    }
-    const next = this.#deps.store.nextDelete();
-    if (next === void 0) {
-      return;
-    }
-    const delay2 = Math.max(0, next - this.#now());
-    this.#deleteTimer = setTimeout(() => {
-      this.#deleteTimer = void 0;
-      void this.#deleteDue();
-    }, delay2);
-    this.#deleteTimer.unref?.();
-  }
-  async #deleteDue() {
-    const due = this.#deps.store.dueDeletes(this.#now());
-    for (const item of due) {
-      try {
-        await this.#deps.deleteMessage(item.chatId, item.messageId);
-      } catch (error) {
-        this.#deps.log(
-          `welcome: deleting welcome #${item.messageId} in chat ${item.chatId} failed: ${error.message}`
-        );
-      }
-      this.#deps.store.dropDelete(item.chatId, item.messageId);
-    }
-    this.#armDeletes();
-  }
-};
-function welcomeValues(joiner, group) {
-  const name = [joiner.firstName, joiner.lastName].filter((part) => part !== void 0 && part !== "").join(" ") || (joiner.username !== void 0 ? `@${joiner.username}` : `user ${joiner.id}`);
-  return {
-    name,
-    first_name: joiner.firstName ?? name,
-    last_name: joiner.lastName ?? "",
-    username: joiner.username !== void 0 ? `@${joiner.username}` : name,
-    group: group ?? "the group"
-  };
 }
 
 // src/sidecar/widgets.ts
@@ -38649,6 +38872,17 @@ async function readLayout(path13) {
 }
 
 // src/sidecar/app.ts
+var RECENT_JOINS = 5;
+function recentJoins(events) {
+  return events.flatMap((event) => {
+    if (event.source === void 0) {
+      return [];
+    }
+    const who2 = event.user.username !== void 0 ? `@${event.user.username}` : event.user.name ?? `user ${event.user.id}`;
+    const when2 = new Date(event.at).toISOString().slice(0, 16).replace("T", " ");
+    return [`${who2} (id ${event.user.id}), ${when2} UTC: ${describeJoinSource(event.source)}`];
+  });
+}
 var BUTTON_NOT_ALLOWED = "Only people allowed to use this bot can press these buttons.";
 var BUTTON_ALREADY_ANSWERED = "This was already answered.";
 function pressUser(from) {
@@ -40181,13 +40415,15 @@ async function startSidecar(deps) {
         const welcoming = welcome.describe(chatId);
         const moves = tagMovesIn(chatId);
         const boosted = boosts.describe(chatId);
+        const joins = recentJoins(store.admin.memberEvents(chatId, RECENT_JOINS, true));
         return {
           kind: "group",
           group: {
             ...group,
             ...welcoming !== void 0 && { welcome: welcoming },
             ...moves !== void 0 && { tagMoves: moves },
-            ...boosted !== void 0 && { boosts: boosted }
+            ...boosted !== void 0 && { boosts: boosted },
+            ...joins.length > 0 && { recentJoins: joins }
           }
         };
       } catch (error) {
@@ -40288,6 +40524,27 @@ async function startSidecar(deps) {
       }
     },
     async (update) => {
+      const source = joinSourceOf(update, bot.ownerId);
+      if (source !== void 0 && update.kind === "member") {
+        const joiner = update.new.user;
+        events.info(
+          "member.join",
+          `someone joined a group ${source.kind === "direct" ? "on their own" : `(${source.kind})`}`,
+          {
+            chat_id: update.chat.id,
+            user_id: joiner.id,
+            username: joiner.username,
+            user_name: events.personName(senderName(joiner)),
+            join_source: source.kind,
+            owner_invited: source.ownerInvited,
+            by_id: source.by?.id,
+            by_username: source.by?.username,
+            link_name: events.personName(source.link?.name),
+            link_creator_id: source.link?.creator?.id,
+            link_creator_username: source.link?.creator?.username
+          }
+        );
+      }
       try {
         await admin.onMembership(update);
       } catch (error) {
