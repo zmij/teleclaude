@@ -241,6 +241,32 @@ describe("StatusBoard", () => {
     await t.board.close();
   });
 
+  it("does not watch a session that attached again before the board started", async () => {
+    // Seen live: the session reattached while the new sidecar set its menus,
+    // so its attach was noted before start() and nothing disarmed the timer.
+    let attached = true;
+    const t = setup({ attached: () => attached });
+    t.board.start("Sidecar started.", "teleclaude disconnected (the sidecar restarted).");
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(t.lines).toHaveLength(0);
+    // A later drop is still reported.
+    attached = false;
+    await t.board.event("disconnected", "teleclaude disconnected.");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(t.lines).toEqual(["No session connected for 10 min (teleclaude disconnected)."]);
+    await t.board.close();
+  });
+
+  it("stays quiet when a session is attached by the time the timer fires", async () => {
+    let attached = false;
+    const t = setup({ attached: () => attached });
+    await t.board.event("disconnected", "teleclaude disconnected.");
+    attached = true; // attached without an event reaching the board
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(t.lines).toHaveLength(0);
+    await t.board.close();
+  });
+
   it("pins a new status message when configured, and survives a refused pin", async () => {
     const pins: number[] = [];
     const t = setup({

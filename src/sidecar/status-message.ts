@@ -75,6 +75,11 @@ export interface StatusBoardDeps {
   now: () => number;
   /** 0 turns the disconnected line off. */
   disconnectedAfterMs: number;
+  /**
+   * Whether a session is attached right now. The disconnected line is never
+   * sent while one is, even when its attach was noted before the board started.
+   */
+  attached?: () => boolean;
   /** Updates coming close together are coalesced into one edit. */
   debounceMs?: number;
   log: (
@@ -185,7 +190,9 @@ export class StatusBoard {
       this.#recent = recentLinesOf(stored.text);
     }
     this.#push(note);
-    if (dropped !== undefined) {
+    // A session can attach again while the sidecar starts, before the board
+    // does: then nothing dropped.
+    if (dropped !== undefined && this.#deps.attached?.() !== true) {
       this.#armDisconnected(dropped);
     }
     this.#schedule();
@@ -363,6 +370,9 @@ export class StatusBoard {
     }
     this.#disconnectedTimer = setTimeout(() => {
       this.#disconnectedTimer = undefined;
+      if (this.#deps.attached?.() === true) {
+        return;
+      }
       const minutes = Math.round(after / 60_000);
       const line = `No session connected for ${minutes >= 1 ? `${minutes} min` : `${Math.round(after / 1000)}s`} (${text.replace(/\.$/, "")}).`;
       this.#deps.sendLine(line).catch((error: unknown) => {

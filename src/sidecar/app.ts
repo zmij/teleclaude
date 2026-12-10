@@ -2394,6 +2394,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           },
           now,
           disconnectedAfterMs: statusConfig.disconnectedAfterMs,
+          attached: () => server.isAttached,
           ...(deps.statusDebounceMs !== undefined && { debounceMs: deps.statusDebounceMs }),
           log: (level, event, body, attributes) => events[level](event, body, attributes),
         })
