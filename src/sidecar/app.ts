@@ -146,6 +146,8 @@ export function recentJoins(events: readonly MemberEvent[]): string[] {
 
 /** What someone without access is told when they press a button. */
 export const BUTTON_NOT_ALLOWED = "Only people allowed to use this bot can press these buttons.";
+/** What someone other than the owner is told when they press an owner-only button. */
+export const BUTTON_OWNER_ONLY = "Only the bot's owner can do this.";
 /** What a press on buttons already answered (sent with `once`) is told. */
 export const BUTTON_ALREADY_ANSWERED = "This was already answered.";
 
@@ -583,7 +585,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (options?.buttons === undefined) {
       return send(undefined);
     }
-    const { keyboard, ids } = store.createButtons(chatId, options.buttons, options.once === true);
+    const { keyboard, ids } = store.createButtons(
+      chatId,
+      options.buttons,
+      options.once === true,
+      Date.now(),
+      options.who,
+    );
     let messageIds: number[];
     try {
       messageIds = await send(keyboard);
@@ -953,7 +961,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     let created: { keyboard: InlineKeyboard; ids: number[] } | undefined;
     if (request.buttons !== undefined) {
-      created = store.createButtons(chatId, request.buttons, false);
+      created = store.createButtons(chatId, request.buttons, false, Date.now(), request.who);
     }
     const markup =
       created !== undefined
@@ -2223,6 +2231,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (!allowed) {
       await answer(BUTTON_NOT_ALLOWED);
       store.recordPress(button, pressUser(press.from), false);
+      return;
+    }
+    if (button.ownerOnly && press.from.id !== bot.ownerId) {
+      // Recorded for button_presses, never passed on, and it never uses up `once`.
+      await answer(BUTTON_OWNER_ONLY);
+      store.recordPress(button, pressUser(press.from), true, Date.now(), "owner-only");
       return;
     }
     if (button.removed) {

@@ -627,19 +627,19 @@ describe("WatchService", () => {
     expect(store.watch.queued("github")).toEqual([]);
   });
 
-  it("upgrades a schema 29 store with the watch tables", async () => {
+  it("upgrades a schema 30 store with the watch tables", async () => {
     store.close();
     const file = path.join(dir, "bot.sqlite");
     const db = new DatabaseSync(file);
     db.exec(
-      "DROP TABLE watch_cursors; DROP TABLE watch_items; DROP TABLE watch_queue; PRAGMA user_version = 29;",
+      "DROP TABLE watch_cursors; DROP TABLE watch_items; DROP TABLE watch_queue; PRAGMA user_version = 30;",
     );
     db.close();
     store = MessageStore.open(file);
     store.watch.setCursor("github", "a/b", { since: "x", baselineAt: T0 });
     expect(store.watch.cursor("github", "a/b")).toEqual({ since: "x", baselineAt: T0 });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 30 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 31 });
     check.close();
   });
 });

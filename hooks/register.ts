@@ -343,7 +343,8 @@ const BUTTONS_SCHEMA = {
     'row and 100 in all. A button is {"text":"Yes","label":"yes"} (pressing it tells you the ' +
     "label; label defaults to the text; toast: a short notice shown to the presser), " +
     '{"text":"Open PR","url":"https://…"} (a link), or {"text":"Copy","copy":"text to copy"}. ' +
-    "Only presses by people with access reach you. Use them for quick choices from the person " +
+    'Only presses by people with access reach you; who:"owner" (on the message or one button) ' +
+    "lets only the owner's presses through. Use them for quick choices from the person " +
     "you are talking to; use a poll to collect several people's votes.",
   items: {
     type: "array",
@@ -354,6 +355,7 @@ const BUTTONS_SCHEMA = {
         label: { type: "string" },
         toast: { type: "string" },
         reply: { type: "string" },
+        who: { type: "string", enum: ["owner", "access"] },
         url: { type: "string" },
         copy: { type: "string" },
       },
@@ -389,6 +391,16 @@ const LINK_PREVIEW_SCHEMA = {
       },
     },
   ],
+} as const;
+
+/** The who option that goes with buttons. */
+const WHO_SCHEMA = {
+  type: "string",
+  enum: ["owner", "access"],
+  description:
+    "Whose presses count (default access: anyone with access). owner: only the bot's owner; " +
+    "anyone else is told so, and their press does not reach you (button_presses still lists it). " +
+    "A button's own who overrides it.",
 } as const;
 
 /** The once option that goes with buttons. */
@@ -1297,6 +1309,7 @@ export const register: Register = (on, options) => {
             },
             buttons: BUTTONS_SCHEMA,
             once: ONCE_SCHEMA,
+            who: WHO_SCHEMA,
             format: FORMAT_SCHEMA,
             link_preview: LINK_PREVIEW_SCHEMA,
             pin: {
@@ -1332,6 +1345,7 @@ export const register: Register = (on, options) => {
             text: { type: "string", description: "The new text (for a text message)." },
             caption: { type: "string", description: "The new caption (for a file or picture)." },
             buttons: { ...BUTTONS_SCHEMA, description: "New buttons, replacing the old ones." },
+            who: WHO_SCHEMA,
             remove_buttons: { type: "boolean", description: "Take the buttons off." },
             format: FORMAT_SCHEMA,
             link_preview: LINK_PREVIEW_SCHEMA,
@@ -1816,6 +1830,7 @@ export const register: Register = (on, options) => {
               description: `The caption's format. ${FORMAT_SCHEMA.description}`,
             },
             once: ONCE_SCHEMA,
+            who: WHO_SCHEMA,
           },
           required: ["paths"],
         },
@@ -3010,6 +3025,7 @@ export const register: Register = (on, options) => {
       public?: unknown;
       buttons?: unknown;
       once?: unknown;
+      who?: unknown;
       format?: unknown;
       link_preview?: unknown;
       pin?: unknown;
@@ -3033,6 +3049,9 @@ export const register: Register = (on, options) => {
       args.push(`--buttons=${JSON.stringify(input.buttons)}`);
       if (input.once === true) {
         args.push("--once");
+      }
+      if (typeof input.who === "string") {
+        args.push(`--who=${input.who}`);
       }
     }
     let bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
@@ -3078,6 +3097,7 @@ export const register: Register = (on, options) => {
       text?: unknown;
       caption?: unknown;
       buttons?: unknown;
+      who?: unknown;
       remove_buttons?: unknown;
       format?: unknown;
       link_preview?: unknown;
@@ -3091,6 +3111,7 @@ export const register: Register = (on, options) => {
       ...(typeof input.text === "string" && { text: input.text }),
       ...(typeof input.caption === "string" && { caption: input.caption }),
       ...(input.buttons !== undefined && { buttons: input.buttons }),
+      ...(input.buttons !== undefined && typeof input.who === "string" && { who: input.who }),
       ...(input.remove_buttons === true && { removeButtons: true }),
       ...(typeof input.format === "string" && { format: input.format }),
       ...(input.link_preview !== undefined && { linkPreview: input.link_preview }),
@@ -3457,6 +3478,7 @@ export const register: Register = (on, options) => {
       ...(input.notify_reactions === true && { notifyReactions: true }),
       ...(input.buttons !== undefined && { buttons: input.buttons }),
       ...(input.buttons !== undefined && input.once === true && { once: true }),
+      ...(input.buttons !== undefined && typeof input.who === "string" && { who: input.who }),
       ...(typeof input.format === "string" && input.format !== "plain" && { format: input.format }),
     };
     const args = ["send-media"];
@@ -3799,7 +3821,11 @@ export const register: Register = (on, options) => {
                 (press) =>
                   `- ${new Date(press.at).toISOString().replace("T", " ").slice(0, 19)} ` +
                   `"${press.text}" (label: ${press.label}) by ${senderLabel(press.user)}` +
-                  (press.allowed ? "" : " [no access: not passed to you]"),
+                  (press.allowed
+                    ? press.refused === "owner-only"
+                      ? " [owner-only button: not passed to you]"
+                      : ""
+                    : " [no access: not passed to you]"),
               ),
             ].join("\n"),
     };

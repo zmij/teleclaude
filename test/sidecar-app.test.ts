@@ -2800,6 +2800,76 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(read.presses).toMatchObject([{ text: "Me", label: "Me", allowed: false }]);
     });
 
+    it("lets only the owner's presses of owner-only buttons through", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(inGroup(OWNER, "@test_bot hi"));
+      const reply = await request({
+        type: "send",
+        sessionId: "a",
+        text: "Take it?",
+        chatId: GROUP,
+        buttons: [[{ text: "Go" }, { text: "Vote", who: "access" }]],
+        who: "owner",
+        once: true,
+      });
+      const messageId = reply.sent?.messageIds[0] as number;
+      // Someone with access, but not the owner: told so, recorded, not passed on, buttons stay.
+      await telegram.press(press("cb-f", FRIEND, GROUP, messageId, dataOf(messageId, "Go")));
+      expect(telegram.answered).toEqual([
+        { id: "cb-f", text: "Only the bot's owner can do this." },
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(presses(events)).toEqual([]);
+      expect(telegram.removedButtons).toEqual([]);
+      // A button with its own who: access counts for them.
+      await telegram.press(press("cb-v", FRIEND, GROUP, messageId, dataOf(messageId, "Vote")));
+      await vi.waitFor(() => expect(presses(events)).toHaveLength(1));
+      expect(presses(events)[0]).toMatchObject({ label: "Vote", user: { id: FRIEND } });
+      const read = await request({
+        type: "button-presses",
+        sessionId: "a",
+        chatId: GROUP,
+        messageId,
+      });
+      expect(read.presses).toMatchObject([
+        { text: "Go", allowed: true, refused: "owner-only", user: { id: FRIEND } },
+        { text: "Vote", allowed: true, user: { id: FRIEND } },
+      ]);
+      expect(read.presses?.[1]).not.toHaveProperty("refused");
+    });
+
+    it("keeps owner-only buttons on an edit", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive(inGroup(OWNER, "@test_bot hi"));
+      const reply = await request({
+        type: "send",
+        sessionId: "a",
+        text: "Backlog item",
+        chatId: GROUP,
+        buttons: [[{ text: "Old" }]],
+      });
+      const messageId = reply.sent?.messageIds[0] as number;
+      await request({
+        type: "edit",
+        sessionId: "a",
+        chatId: GROUP,
+        messageId,
+        buttons: [[{ text: "Go" }]],
+        who: "owner",
+      });
+      const edit = telegram.apiCalls.find((call) => call.method === "editMessageReplyMarkup");
+      const markup = (edit?.params as { reply_markup?: InlineKeyboard } | undefined)?.reply_markup;
+      const go = markup?.inline_keyboard[0]?.[0]?.callback_data as string;
+      await telegram.press(press("cb-e1", FRIEND, GROUP, messageId, go));
+      expect(telegram.answered.at(-1)).toEqual({
+        id: "cb-e1",
+        text: "Only the bot's owner can do this.",
+      });
+      await telegram.press(press("cb-e2", OWNER, GROUP, messageId, go));
+      await vi.waitFor(() => expect(presses(events)).toHaveLength(1));
+      expect(presses(events)[0]).toMatchObject({ label: "Go", user: { id: OWNER } });
+    });
+
     it("removes buttons sent with once after the first allowed press, and only answers later ones", async () => {
       const events = await attachedSession("a");
       const reply = await request({

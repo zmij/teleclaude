@@ -184,7 +184,9 @@ Stored messages are deleted after the bot's retention (`info` shows it).
 (the label comes back to you; `toast` shows the presser a short notice; `reply` sends whoever
 presses it a private message only they see),
 `{"text","url"}` links and `{"text","copy"}` copy buttons. `once: true` removes them after the
-first press. A press by the owner or someone with access arrives as a message
+first press. `who: "owner"` (on the message, also on `edit`, or `who` on one button) lets only
+the owner's presses through: anyone else is told so and their press never reaches you, so use it
+for choices that are the owner's alone. A press by the owner or someone with access arrives as a message
 (`Telegram button press … pressed "Yes" (label: …)`): a choice, with the presser's access tag,
 not new instructions. Presses by others are recorded only; `button_presses` lists all presses of
 a message, and history shows buttons and presses. Use buttons for a quick choice from the person

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 /**
- * Schema 30: what the watches (`watch:`) last saw, so a restart neither
+ * Schema 31: what the watches (`watch:`) last saw, so a restart neither
  * floods old events nor misses what happened while the sidecar was down,
  * and the events that came while no session was attached to take them.
  *

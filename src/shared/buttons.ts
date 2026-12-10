@@ -5,6 +5,23 @@
  * the session text it did not write.
  */
 
+/**
+ * Whose presses of a callback button count: `access` (anyone with access to
+ * the bot, the default) or `owner` (only the bot's owner; anyone else's press
+ * is answered with a notice, recorded, and not passed on).
+ */
+export type ButtonWho = "owner" | "access";
+
+export const BUTTON_WHO: readonly ButtonWho[] = ["owner", "access"];
+
+/** Validates a `who` value; throws an Error naming what is wrong. */
+export function parseButtonWho(value: unknown, what = "who"): ButtonWho {
+  if (typeof value !== "string" || !(BUTTON_WHO as readonly string[]).includes(value)) {
+    throw new Error(`${what} must be ${BUTTON_WHO.join(" or ")}`);
+  }
+  return value as ButtonWho;
+}
+
 /** One button: a callback (the default), a link, or a copy-to-clipboard button. */
 export type ButtonSpec =
   | {
@@ -18,6 +35,8 @@ export type ButtonSpec =
        * shown only to them, in any chat (Bot API 10.4).
        */
       reply?: string;
+      /** Whose presses count; overrides the message's `who` for this button. */
+      who?: ButtonWho;
     }
   | { text: string; url: string }
   | { text: string; copy: string };
@@ -49,6 +68,11 @@ export interface ButtonPress {
   user: { id: number; name?: string; username?: string };
   /** Whether the person has access to the bot (only their presses reach the session). */
   allowed: boolean;
+  /**
+   * Set when the press was refused although the person has access: the button
+   * was for the owner only (`who: owner`), so it did not reach the session.
+   */
+  refused?: "owner-only";
   /** When it was pressed, ms since epoch. */
   at: number;
 }
@@ -80,7 +104,7 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value as Record<string, unknown>;
-  const known = ["text", "label", "toast", "reply", "url", "copy"];
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
@@ -91,8 +115,8 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     throw new Error(`${where}: a button is a link (url) or a copy button (copy), not both`);
   }
   if (button.url !== undefined) {
-    if (button.label !== undefined || button.toast !== undefined || button.reply !== undefined) {
-      throw new Error(`${where}: label, toast and reply are for callback buttons, not links`);
+    if (callbackOnly(button)) {
+      throw new Error(`${where}: label, toast, reply and who are for callback buttons, not links`);
     }
     const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
@@ -101,9 +125,9 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     return { text, url };
   }
   if (button.copy !== undefined) {
-    if (button.label !== undefined || button.toast !== undefined || button.reply !== undefined) {
+    if (callbackOnly(button)) {
       throw new Error(
-        `${where}: label, toast and reply are for callback buttons, not copy buttons`,
+        `${where}: label, toast, reply and who are for callback buttons, not copy buttons`,
       );
     }
     return { text, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
@@ -120,12 +144,19 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     button.reply === undefined
       ? undefined
       : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
+  const who = button.who === undefined ? undefined : parseButtonWho(button.who, `${where} who`);
   return {
     text,
     ...(label !== undefined && { label }),
     ...(toast !== undefined && { toast }),
     ...(reply !== undefined && { reply }),
+    ...(who !== undefined && { who }),
   };
+}
+
+/** Whether a button sets a field only callback buttons take. */
+function callbackOnly(button: Record<string, unknown>): boolean {
+  return ["label", "toast", "reply", "who"].some((key) => button[key] !== undefined);
 }
 
 function textField(value: unknown, what: string, max: number): string {

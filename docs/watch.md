@@ -100,7 +100,7 @@ That endpoint covers pull requests too, including whether one was merged.
   commented on is not an event.
 - **Unchanged repositories:** an unchanged request is repeated with its ETag, and GitHub answers
   `304`.
-- **Restarts:** the store keeps the cursor and the states seen (schema 30). After a restart, the
+- **Restarts:** the store keeps the cursor and the states seen (schema 31). After a restart, the
   sidecar reports what happened while it was down, without a second first look.
 
 ## GitHub's limit

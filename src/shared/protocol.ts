@@ -4,7 +4,13 @@ import {
   type AdminOutcome,
   parseAdminAction,
 } from "./admin.js";
-import { type ButtonPress, type ButtonRows, parseButtons } from "./buttons.js";
+import {
+  type ButtonPress,
+  type ButtonRows,
+  type ButtonWho,
+  parseButtons,
+  parseButtonWho,
+} from "./buttons.js";
 import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, type ChatAction, isChatAction } from "./chat-actions.js";
 import { type CommandConfig, parseCommandEntries, parseTagWatch } from "./config.js";
 import { type LinkPreview, parseLinkPreview, TEXT_FORMATS, type TextFormat } from "./format.js";
@@ -850,6 +856,8 @@ export interface ButtonsOption {
   buttons?: ButtonRows;
   /** Remove the buttons after the first press by someone with access. */
   once?: boolean;
+  /** Whose presses count, for every button that does not set its own (default `access`). */
+  who?: ButtonWho;
 }
 
 /**
@@ -2509,15 +2517,24 @@ function buttonsOption(record: Record<string, unknown>): ButtonsOption {
     if (record.once === true) {
       throw new ProtocolError("once needs buttons");
     }
+    if (record.who !== undefined) {
+      throw new ProtocolError("who needs buttons");
+    }
     return {};
   }
   let buttons: ButtonRows;
+  let who: ButtonWho | undefined;
   try {
     buttons = parseButtons(record.buttons);
+    who = record.who === undefined ? undefined : parseButtonWho(record.who);
   } catch (error) {
     throw new ProtocolError((error as Error).message);
   }
-  return { buttons, ...(record.once === true && { once: true }) };
+  return {
+    buttons,
+    ...(record.once === true && { once: true }),
+    ...(who !== undefined && { who }),
+  };
 }
 
 function deliveryOption(record: Record<string, unknown>): DeliveryOption {
