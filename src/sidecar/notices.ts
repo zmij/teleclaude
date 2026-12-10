@@ -33,7 +33,7 @@ export type NoticeKind =
   | "managed-bot"
   /** A group was boosted, or a boost removed (boosts: notify-owner). */
   | "boost"
-  /** The guard queued a join request: the owner is asked to decide. */
+  /** The guard queued a join request: the owner is asked to decide (guard: notify-sound for a sound). */
   | "join-queued"
   /** The guard approved or declined a join request (guard: notify-owner all). */
   | "join-decided";
@@ -65,7 +65,7 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   "access-changed": { quiet: true },
   "managed-bot": { quiet: true },
   boost: { quiet: true },
-  "join-queued": { quiet: false },
+  "join-queued": { quiet: true },
   "join-decided": { quiet: true },
 };
 

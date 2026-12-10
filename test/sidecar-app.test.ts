@@ -6264,8 +6264,8 @@ describe("sidecar with Telegram, store and sessions", () => {
       user: { id, first_name: `Name${id}` },
       ...extra,
     });
-    const guardConfig = (levels: GuardRules["levels"]): GuardConfig => ({
-      groups: new Map([[GROUP, { levels, notifyOwner: "queued", maxPerMinute: 20 }]]),
+    const guardConfig = (levels: GuardRules["levels"], notifySound = false): GuardConfig => ({
+      groups: new Map([[GROUP, { levels, notifyOwner: "queued", notifySound, maxPerMinute: 20 }]]),
     });
 
     async function restartWith(guard: GuardConfig) {
@@ -6300,6 +6300,17 @@ describe("sidecar with Telegram, store and sessions", () => {
         date: 1_700_000_100,
       });
 
+    it("rings for queued requests with notify-sound", async () => {
+      await restartWith(
+        guardConfig(new Map([["stranger", { route: "deterministic", decision: "queue" }]]), true),
+      );
+      await attachedSession("a");
+      await promote({ can_invite_users: true });
+      await asks(5101);
+      await vi.waitFor(() => expect(telegram.sent.at(-1)?.text).toMatch(/Join request waiting/));
+      expect(telegram.silent.at(-1)).toBe(false);
+    });
+
     it("answers guard queries, queues the rest for the owner, and approves on a press", async () => {
       await restartWith(
         guardConfig(
@@ -6328,6 +6339,8 @@ describe("sidecar with Telegram, store and sessions", () => {
       await asks(5002);
       const notice = telegram.sent.at(-1);
       expect(notice?.text).toMatch(/Join request waiting/);
+      // Queued notices go silently by default.
+      expect(telegram.silent.at(-1)).toBe(true);
       const info = await request({ type: "info", sessionId: "a", chatId: GROUP });
       expect(info.info).toMatchObject({
         kind: "group",

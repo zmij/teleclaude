@@ -77,7 +77,9 @@ The session also hears of queued requests, as before, and can approve or decline
 show a toast.
 
 `notify-owner` chooses which decisions the owner hears of: `queued` (the default), `all` (also
-every approval and refusal, silently, without buttons) or `off`.
+every approval and refusal, silently, without buttons) or `off`. Queued-request notices go
+silently too, like the bot's other quiet notices (`quiet-notices`); `notify-sound: true` makes them
+ring, for a group whose requests you want to hear about at once.
 
 ## Settings
 
@@ -99,6 +101,7 @@ telegram:
         -1001234567890:
           stranger: decline
           notify-owner: all # queued (default), all or off
+          notify-sound: true # queued-request notices ring; default false (silent)
           max-per-minute: 5 # triage calls a minute in the group; default 20
 ```
 

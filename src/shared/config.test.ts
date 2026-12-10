@@ -447,6 +447,7 @@ ${text}`).bots.get("a");
         "          stranger: queue",
         "          notify-owner: all",
         "          max-per-minute: 3",
+        "          notify-sound: true",
       ].join("\n"),
     )?.guard;
     const stranger = guard?.default?.levels.get("stranger");
@@ -465,14 +466,19 @@ ${text}`).bots.get("a");
     });
     expect(guard?.default?.notifyOwner).toBe("queued");
     expect(guard?.default?.maxPerMinute).toBe(20);
+    expect(guard?.default?.notifySound).toBe(false);
     const group = guard?.groups.get(-100123);
     expect(group?.levels.get("owner")).toEqual({ route: "deterministic", decision: "approve" });
     expect(group?.levels.get("stranger")).toEqual({ route: "deterministic", decision: "queue" });
     expect(group?.notifyOwner).toBe("all");
     expect(group?.maxPerMinute).toBe(3);
+    expect(group?.notifySound).toBe(true);
   });
 
   it("refuses bad guard settings", () => {
+    expect(() => bot("    guard:\n      notify-sound: loud")).toThrow(
+      /notify-sound must be true or false/,
+    );
     expect(() => bot("    guard:\n      stranger: maybe")).toThrow(/approve, decline, queue/);
     expect(() => bot("    guard:\n      stranger:\n        route: deterministic")).toThrow(
       /needs a decision/,
