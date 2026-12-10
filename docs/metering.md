@@ -53,13 +53,13 @@ The metrics follow a subset of the
 version **0.1.0** (status: Development, so names may still change). teleclaude's own dimensions
 are under `teleclaude.`.
 
-| Metric                                                 | Type    | Unit        | What                                         |
-| ------------------------------------------------------ | ------- | ----------- | -------------------------------------------- |
-| `gen_ai.client.inference.usage.input_tokens`           | counter | `{token}`   | Input tokens, cached ones included           |
-| `gen_ai.client.inference.usage.output_tokens`          | counter | `{token}`   | Output tokens                                |
-| `gen_ai.client.inference.usage.cache_read.input_tokens`  | counter | `{token}`   | Input tokens served from the prompt cache    |
-| `gen_ai.client.inference.usage.cache_write.input_tokens` | counter | `{token}`   | Input tokens written to the prompt cache     |
-| `teleclaude.meters`                                    | counter | `{request}` | Meters received, by route and `teleclaude.message` |
+| Metric                                                   | Type    | Unit        | What                                               |
+| -------------------------------------------------------- | ------- | ----------- | -------------------------------------------------- |
+| `gen_ai.client.inference.usage.input_tokens`             | counter | `{token}`   | Input tokens, cached ones included                 |
+| `gen_ai.client.inference.usage.output_tokens`            | counter | `{token}`   | Output tokens                                      |
+| `gen_ai.client.inference.usage.cache_read.input_tokens`  | counter | `{token}`   | Input tokens served from the prompt cache          |
+| `gen_ai.client.inference.usage.cache_write.input_tokens` | counter | `{token}`   | Input tokens written to the prompt cache           |
+| `teleclaude.meters`                                      | counter | `{request}` | Meters received, by route and `teleclaude.message` |
 
 The token counters carry `gen_ai.operation.name` (`chat`), `gen_ai.provider.name` (`anthropic`),
 `gen_ai.token.modality` (`unknown`), `gen_ai.response.model`, `teleclaude.session` (the session's
