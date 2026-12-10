@@ -362,6 +362,60 @@ describe("admin requests", () => {
   });
 });
 
+describe("bots requests", () => {
+  const bots = (body: Record<string, unknown>) =>
+    parseRequest({ id: 1, type: "bots", sessionId: "s", ...body });
+
+  it("parses each action with its own fields", () => {
+    expect(bots({ action: "list" })).toEqual({
+      id: 1,
+      type: "bots",
+      sessionId: "s",
+      action: "list",
+    });
+    expect(bots({ action: "create", username: "@helper_bot", name: "Helper" })).toMatchObject({
+      action: "create",
+      username: "helper_bot",
+      name: "Helper",
+    });
+    expect(bots({ action: "rotate", bot: "@helper_bot" })).toMatchObject({ bot: "@helper_bot" });
+    expect(bots({ action: "access", bot: "42", restricted: true, users: [5, 6] })).toMatchObject({
+      restricted: true,
+      users: [5, 6],
+    });
+    expect(
+      bots({
+        action: "profile",
+        bot: "helper_bot",
+        shortDescription: "Helps",
+        commands: [{ command: "start", description: "Begin", extra: 1 }],
+      }),
+    ).toMatchObject({
+      shortDescription: "Helps",
+      commands: [{ command: "start", description: "Begin" }],
+    });
+  });
+
+  it("refuses bad usernames, fields of other actions and bad values", () => {
+    expect(() => bots({ action: "create", username: "helper" })).toThrow(/end in "bot"/);
+    expect(() => bots({ action: "create", username: "1helper_bot" })).toThrow(
+      /start with a letter/,
+    );
+    expect(() => bots({ action: "create", username: `a${"b".repeat(29)}bot` })).toThrow(/5-32/);
+    expect(() => bots({ action: "list", bot: "@x_bot" })).toThrow(/list takes no bot/);
+    expect(() => bots({ action: "rotate" })).toThrow(/numeric id or @username/);
+    expect(() => bots({ action: "access", bot: "1", users: [5] })).toThrow(/restricted true/);
+    expect(() =>
+      bots({ action: "access", bot: "1", restricted: true, users: Array(11).fill(5) }),
+    ).toThrow(/up to 10/);
+    expect(() => bots({ action: "profile", bot: "1" })).toThrow(/profile needs/);
+    expect(() =>
+      bots({ action: "profile", bot: "1", commands: [{ command: "Start!", description: "x" }] }),
+    ).toThrow(/commands must be/);
+    expect(() => bots({ action: "nuke" })).toThrow(/action must be one of/);
+  });
+});
+
 describe("access requests", () => {
   const access = (body: Record<string, unknown>) =>
     parseRequest({ id: 1, type: "access", sessionId: "s", ...body });

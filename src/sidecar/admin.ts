@@ -47,6 +47,10 @@ export interface AdminDeps {
   joined?: (chatId: number) => void;
   /** Grants access to a person or allows a peer bot, once the owner confirmed; returns a summary. */
   grantAccess?: (grant: Extract<AdminAction, { kind: "grant-access" }>) => string;
+  /** Carries out a managed-bot change (new token, access), once the owner confirmed. */
+  managedBot?: (
+    action: Extract<AdminAction, { kind: "managed-token" | "managed-access" }>,
+  ) => Promise<string>;
   /** Delivers an event to the attached session. */
   notify: (event: SessionEvent) => void;
   log: (line: string) => void;
@@ -394,6 +398,13 @@ export class AdminService {
         throw new Error("this sidecar cannot grant access");
       }
       return { summary: grant(action) };
+    }
+    if (action.kind === "managed-token" || action.kind === "managed-access") {
+      const managed = this.#deps.managedBot;
+      if (managed === undefined) {
+        throw new Error("this sidecar cannot manage bots");
+      }
+      return { summary: await managed(action) };
     }
     if (action.kind === "set-photo") {
       const info = await stat(action.path);

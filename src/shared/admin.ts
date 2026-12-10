@@ -132,6 +132,15 @@ export type AdminAction =
       username?: string;
       /** Stored messages show it is a bot. */
       knownBot?: boolean;
+    }
+  // Built by the sidecar for the bots request (managed bots), never parsed from an admin request.
+  | { kind: "managed-token"; botId: number; username?: string }
+  | {
+      kind: "managed-access";
+      botId: number;
+      username?: string;
+      restricted: boolean;
+      users?: number[];
     };
 
 export type AdminKind = AdminAction["kind"];
@@ -198,6 +207,9 @@ export const ACTIONS: Record<AdminKind, ActionSpec> = {
   "unwatch-members": { read: true, local: true },
   // Anything in a chat reaches the model as data; a crafted message could ask it to grant access.
   "grant-access": { noChat: true, local: true, alwaysConfirm: true },
+  // A new token, or who may use a bot the owner owns: the owner's call, whatever the policy.
+  "managed-token": { noChat: true, local: true, alwaysConfirm: true },
+  "managed-access": { noChat: true, local: true, alwaysConfirm: true },
 };
 
 /** Whether an action waits for the owner's confirmation under a policy. */
@@ -444,6 +456,24 @@ export function describeAction(action: AdminAction, chat: string): string {
         .join(" and ");
       return `give ${who} ${scopes} access: their messages to the bot will reach the session`;
     }
+    case "managed-token": {
+      const bot = action.username !== undefined ? `@${action.username}` : `bot ${action.botId}`;
+      return (
+        `replace the token of ${bot} (id ${action.botId}): the old one stops working and ` +
+        "teleclaude stores the new one in managed-bots.yaml"
+      );
+    }
+    case "managed-access": {
+      const bot = action.username !== undefined ? `@${action.username}` : `bot ${action.botId}`;
+      if (!action.restricted) {
+        return `let anyone use ${bot} (id ${action.botId})`;
+      }
+      const users = action.users ?? [];
+      return (
+        `limit ${bot} (id ${action.botId}) to its owner` +
+        (users.length > 0 ? ` and the users ${users.join(", ")}` : "")
+      );
+    }
     default:
       return `${action.kind.replaceAll("-", " ")}${user} in ${chat}`;
   }
@@ -679,6 +709,10 @@ export function parseAdminAction(value: unknown): AdminAction {
     case "grant-access":
       // Only the sidecar builds it, after resolving who it is for (the access request).
       throw new AdminActionError("grant access with the access request, not an admin action");
+    case "managed-token":
+    case "managed-access":
+      // Only the sidecar builds them (the bots request).
+      throw new AdminActionError("manage bots with the bots request, not an admin action");
   }
 }
 
