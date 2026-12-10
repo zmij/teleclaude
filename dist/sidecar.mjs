@@ -22539,7 +22539,7 @@ function parseRouteSpec(map, where, options) {
     }
     spec[spec.route] = flat;
   }
-  if (isHelperRoute(spec.route) && spec[spec.route] === void 0) {
+  if (isHelperRoute(spec.route) && spec[spec.route] === void 0 && !options.definitionOptional) {
     throw new RouteError(
       `${where}: route ${spec.route} needs instructions (under ${spec.route}:, or instructions / instructions-file)`
     );
@@ -22602,10 +22602,36 @@ function parseFlatDefinition(map, where, options) {
   }
   return { instructions, ...model !== void 0 && { model } };
 }
+function parseLooseRouteSpec(map, where, options) {
+  const loose = { ...options, definitionOptional: true };
+  const modelOnly = map.model !== void 0 && map.instructions === void 0 && map["instructions-file"] === void 0;
+  if (!modelOnly) {
+    return parseRouteSpec(map, where, loose);
+  }
+  if (typeof map.model !== "string" || map.model.trim() === "") {
+    throw new RouteError(`${where}.model must be a model name`);
+  }
+  const { model, ...rest } = map;
+  const spec = parseRouteSpec(rest, where, loose);
+  if (!isHelperRoute(spec.route)) {
+    throw new RouteError(`${where}: model applies only to route triage or delegate`);
+  }
+  if (spec[spec.route] !== void 0) {
+    throw new RouteError(
+      `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat model`
+    );
+  }
+  spec[spec.route] = { model: model.trim() };
+  return spec;
+}
+function looseRouteDefinition(spec) {
+  return isHelperRoute(spec.route) ? spec[spec.route] : void 0;
+}
 
 // src/shared/tags.ts
-var TAG_TARGETS = ["session", "triage", "agent"];
+var TAG_ROUTES = ["agent", "delegate", "triage"];
 var TAG_FROM = ["allowed", "all"];
+var MOVED_NOTES = ["ephemeral", "public", "none"];
 var TAG = /^[\p{L}\p{N}_]{1,64}$/u;
 function normalizeTag(value) {
   const tag = (value.startsWith("#") ? value.slice(1) : value).toLowerCase();
@@ -22636,7 +22662,11 @@ function applyTagOverrides(config, overrides) {
     if (change === void 0) {
       watches.push(watch);
     } else if (change.watch !== void 0) {
-      watches.push(change.watch);
+      watches.push({
+        ...change.watch,
+        ...watch.stranger !== void 0 && { stranger: watch.stranger },
+        ...watch.actions !== void 0 && { actions: watch.actions }
+      });
     }
   }
   const configured = new Set(config.map((watch) => watch.tag));
@@ -22650,15 +22680,19 @@ function applyTagOverrides(config, overrides) {
 function describeTagWatch(watch) {
   const day = 24 * 60 * 60 * 1e3;
   const parts = [
-    watch.to === void 0 ? `#${watch.tag} (kept only)` : `#${watch.tag} \u2192 ${watch.to}${watch.model !== void 0 ? ` (${watch.model})` : ""}`,
+    watch.route === void 0 ? `#${watch.tag} (kept only)` : `#${watch.tag} \u2192 ${watch.route}${watch.model !== void 0 ? ` (${watch.model})` : ""}`,
     ...watch.from === "allowed" ? ["from allowed"] : [],
     ...watch.chats !== void 0 ? [`${watch.chats.length} chat${watch.chats.length === 1 ? "" : "s"}`] : [],
     ...watch.retention !== void 0 ? [
       watch.retention === "forever" ? "kept for ever" : `kept ${Math.max(1, Math.round(watch.retention / day))}d`
     ] : [],
     ...watch.priority !== void 0 ? [`priority ${watch.priority}`] : [],
+    ...watch.stranger !== void 0 ? [`strangers \u2192 ${watch.stranger.route ?? "kept only"}`] : [],
+    ...watch.actions !== void 0 ? [
+      `moved to topic ${watch.actions.moveToTopic}${watch.actions.movedNote === "none" ? "" : ` (${watch.actions.movedNote} note)`}`
+    ] : [],
     // A helper with nothing to answer from passes nearly every message on.
-    ...(watch.to === "triage" || watch.to === "agent") && watch.instructions === void 0 ? ["no instructions: passes nearly everything on"] : []
+    ...(watch.route === "triage" || watch.route === "delegate") && watch.instructions === void 0 ? ["no instructions: passes nearly everything on"] : []
   ];
   return parts.join(", ");
 }
@@ -23155,10 +23189,14 @@ var WIDGET_LIMITS = {
   caption: 1024
 };
 var WIDGET_QUERY_TIMEOUT_MS = 15e3;
-var WIDGET_HANDLER_MODES = ["session", "triage", "agent"];
+var WIDGET_ROUTES = ["agent", "triage", "delegate"];
+var DEFAULT_WIDGETS_CONFIG = {
+  default: { route: "agent" },
+  types: {}
+};
 var WIDGET_TYPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-function isHandlerMode(value) {
-  return typeof value === "string" && WIDGET_HANDLER_MODES.includes(value);
+function isWidgetRoute(value) {
+  return typeof value === "string" && WIDGET_ROUTES.includes(value);
 }
 function isWidgetType(value) {
   return typeof value === "string" && WIDGET_TYPE.test(value);
@@ -23301,8 +23339,8 @@ function parseWidgetAction(value) {
       if (typeof queryId !== "string" || queryId === "" || queryId.length > 256) {
         throw new WidgetError("queryId is required: the id of the widget's request");
       }
-      if (record.by !== void 0 && !isHandlerMode(record.by)) {
-        throw new WidgetError(`by must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
+      if (record.by !== void 0 && !isWidgetRoute(record.by)) {
+        throw new WidgetError(`by must be one of ${WIDGET_ROUTES.join(", ")}`);
       }
       return {
         kind: "answer",
@@ -23310,7 +23348,7 @@ function parseWidgetAction(value) {
         ...record.data !== void 0 && {
           data: checkData("data", record.data, WIDGET_LIMITS.answer)
         },
-        ...isHandlerMode(record.by) && { by: record.by }
+        ...isWidgetRoute(record.by) && { by: record.by }
       };
     }
     case "handler": {
@@ -23318,11 +23356,9 @@ function parseWidgetAction(value) {
       if (type !== "*" && !isWidgetType(type)) {
         throw new WidgetError("type must be a widget type, or * for types without their own");
       }
-      const handler = record.handler;
-      if (handler !== "config" && !isHandlerMode(handler)) {
-        throw new WidgetError(
-          `handler must be one of ${WIDGET_HANDLER_MODES.join(", ")} or config`
-        );
+      const route2 = record.route;
+      if (route2 !== "config" && !isWidgetRoute(route2)) {
+        throw new WidgetError(`route must be one of ${WIDGET_ROUTES.join(", ")} or config`);
       }
       const model = record.model;
       if (model !== void 0 && (typeof model !== "string" || model === "" || model.length > 128)) {
@@ -23331,7 +23367,7 @@ function parseWidgetAction(value) {
       return {
         kind: "handler",
         type,
-        handler,
+        route: route2,
         ...typeof model === "string" && { model }
       };
     }
@@ -23343,51 +23379,67 @@ function parseWidgetAction(value) {
       );
   }
 }
-var HANDLER_KEYS = ["handler", "model", "instructions"];
-function parseHandlerConfig(record, where, fallback) {
-  const given = record.handler ?? fallback;
-  const handler = given === "off" ? "session" : given;
-  if (typeof handler !== "string" || !WIDGET_HANDLER_MODES.includes(handler)) {
-    throw new WidgetError(`${where}.handler must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
+var HANDLER_KEYS = ROUTE_SPEC_KEYS;
+var OLD_HANDLERS = {
+  session: "agent",
+  off: "agent",
+  agent: "delegate",
+  triage: "triage"
+};
+function parseHandlerConfig(record, where, fallback, readInstructions) {
+  if (record.handler !== void 0) {
+    const route2 = typeof record.handler === "string" ? OLD_HANDLERS[record.handler] : void 0;
+    throw new WidgetError(
+      route2 !== void 0 ? `${where}: handler: ${record.handler} is now route: ${route2}` : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`
+    );
   }
-  for (const key of ["model", "instructions"]) {
-    const v = record[key];
-    if (v !== void 0 && (typeof v !== "string" || v.trim() === "")) {
-      throw new WidgetError(`${where}.${key} must be non-empty text`);
+  const extra = Object.keys(record).filter((key) => !HANDLER_KEYS.includes(key));
+  if (extra.length > 0) {
+    throw new WidgetError(`${where}: unknown key(s): ${extra.join(", ")}`);
+  }
+  let spec;
+  try {
+    spec = parseLooseRouteSpec(record, where, {
+      allowed: WIDGET_ROUTES,
+      default: fallback,
+      refused: { deterministic: "a widget's requests need an answer made for them" },
+      readInstructions
+    });
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new WidgetError(error.message);
     }
+    throw error;
   }
   return {
-    handler,
-    ...typeof record.model === "string" && { model: record.model.trim() },
-    ...typeof record.instructions === "string" && { instructions: record.instructions.trim() }
+    route: spec.route,
+    ...spec.triage !== void 0 && { triage: spec.triage },
+    ...spec.delegate !== void 0 && { delegate: spec.delegate }
   };
 }
 function isMap(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-function parseWidgetsConfig(value, where) {
+var noInstructionFiles = (_value, where) => {
+  throw new WidgetError(`${where}: instruction files need a config file to resolve them against`);
+};
+function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles) {
   if (!isMap(value)) {
+    throw new WidgetError(`${where} must be a map (default, types)`);
+  }
+  const unknown = Object.keys(value).filter((key) => !["default", "types"].includes(key));
+  if (unknown.length > 0) {
+    const old = unknown.find((key) => ["handler", "model", "instructions"].includes(key));
     throw new WidgetError(
-      `${where} must be a map (default, types; or handler, model, instructions)`
+      old !== void 0 ? `${where}.${old}: the default handler's settings go under default: (with route: instead of handler:)` : `${where}: unknown key(s): ${unknown.join(", ")}`
     );
   }
-  const unknown = Object.keys(value).filter(
-    (key) => ![...HANDLER_KEYS, "default", "types"].includes(key)
-  );
-  if (unknown.length > 0) {
-    throw new WidgetError(`${where}: unknown key(s): ${unknown.join(", ")}`);
-  }
-  const legacy = parseHandlerConfig(value, where, "session");
-  let base = legacy;
+  let base = DEFAULT_WIDGETS_CONFIG.default;
   if (value.default !== void 0) {
     if (!isMap(value.default)) {
-      throw new WidgetError(`${where}.default must be a map (handler, model, instructions)`);
+      throw new WidgetError(`${where}.default must be a map (route, triage, delegate, ...)`);
     }
-    const extra = Object.keys(value.default).filter((key) => !HANDLER_KEYS.includes(key));
-    if (extra.length > 0) {
-      throw new WidgetError(`${where}.default: unknown key(s): ${extra.join(", ")}`);
-    }
-    base = { ...legacy, ...parseHandlerConfig(value.default, `${where}.default`, legacy.handler) };
+    base = parseHandlerConfig(value.default, `${where}.default`, "agent", readInstructions);
   }
   const types = {};
   if (value.types !== void 0) {
@@ -23402,16 +23454,12 @@ function parseWidgetsConfig(value, where) {
         );
       }
       if (!isMap(entry)) {
-        throw new WidgetError(`${at} must be a map (handler, model, instructions)`);
+        throw new WidgetError(`${at} must be a map (route, triage, delegate, ...)`);
       }
-      const extra = Object.keys(entry).filter((key) => !HANDLER_KEYS.includes(key));
-      if (extra.length > 0) {
-        throw new WidgetError(`${at}: unknown key(s): ${extra.join(", ")}`);
+      if (entry.route === void 0 && entry.handler === void 0) {
+        throw new WidgetError(`${at}.route is required (${WIDGET_ROUTES.join(", ")})`);
       }
-      if (entry.handler === void 0) {
-        throw new WidgetError(`${at}.handler is required (${WIDGET_HANDLER_MODES.join(", ")})`);
-      }
-      types[type] = parseHandlerConfig(entry, at, void 0);
+      types[type] = parseHandlerConfig(entry, at, base.route, readInstructions);
     }
   }
   return { default: base, types };
@@ -23541,9 +23589,9 @@ function parseKeepReaction(value, where) {
   }
   return emoji;
 }
-function parseWidgets(value, where) {
+function parseWidgets(value, where, baseDir) {
   try {
-    return parseWidgetsConfig(value, where);
+    return parseWidgetsConfig(value, where, (file, at) => readInstructionsFile(file, at, baseDir));
   } catch (error) {
     if (error instanceof WidgetError) {
       throw new ConfigError(error.message);
@@ -23674,8 +23722,16 @@ var RESERVED_COMMANDS = [
   "info"
 ];
 var DEFAULT_START_DESCRIPTION = "Start talking to the bot";
-var DELEGATE_MODES = ["off", "triage", "agent", "agent+triage"];
-var DEFAULT_DELEGATE_MODEL = "haiku";
+var DELEGATE_MODES = [
+  "off",
+  "triage",
+  "delegate",
+  "delegate+triage"
+];
+var OLD_DELEGATE_MODES = {
+  agent: "delegate",
+  "agent+triage": "delegate+triage"
+};
 function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
@@ -23808,6 +23864,11 @@ function parseConfig(text2, source = "config", managed, options = {}) {
       const settings = withSettings(expectMap(value, where), where, source, readSettings);
       const bot = settings.bot;
       const baseOf = (key) => settings.keys.has(key) ? settings.dir : void 0;
+      if (bot.delegate !== void 0) {
+        throw new ConfigError(
+          `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`
+        );
+      }
       rejectUnknownKeys(
         bot,
         [
@@ -23815,7 +23876,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
           "owner-id",
           "retention",
           "stale-after",
-          "delegate",
+          "delegation",
           "commands",
           "transcribe",
           "confirm",
@@ -23873,7 +23934,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
         throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
       }
       const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
-      const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`, baseOf("delegate"));
+      const delegate = bot.delegation === void 0 ? void 0 : parseDelegate(bot.delegation, `${where}.delegation`, baseOf("delegation"));
       const pinnedRetentionMs = parsePinnedRetention(
         bot["pinned-retention"],
         `${where}: pinned-retention`
@@ -23898,7 +23959,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
         ...transcribe !== void 0 && { transcribe },
         confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
         ...bot.widgets !== void 0 && {
-          widgets: parseWidgets(bot.widgets, `${where}.widgets`)
+          widgets: parseWidgets(bot.widgets, `${where}.widgets`, baseOf("widgets"))
         },
         // A bot's own telemetry keys override the top-level ones, key by key.
         telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
@@ -24019,27 +24080,44 @@ function checkPhoto(value, where, baseDir) {
 }
 function parseDelegate(value, where, baseDir) {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["model", "mode", "instructions"], where);
-  const model = map.model ?? DEFAULT_DELEGATE_MODEL;
-  if (typeof model !== "string" || model.trim() === "") {
-    throw new ConfigError(`${where}.model must be a model name such as haiku`);
+  if (map.model !== void 0) {
+    throw new ConfigError(
+      `${where}.model is now a model per helper: ${where}.delegate.model and ${where}.triage.model`
+    );
   }
-  const mode = map.mode ?? "agent";
+  if (map.instructions !== void 0) {
+    throw new ConfigError(
+      `${where}.instructions is now an instructions-file per helper: ${where}.delegate.instructions-file and ${where}.triage.instructions-file`
+    );
+  }
+  rejectUnknownKeys(map, ["mode", "triage", "delegate"], where);
+  const mode = map.mode ?? "delegate";
+  if (typeof mode === "string" && OLD_DELEGATE_MODES[mode] !== void 0) {
+    throw new ConfigError(`${where}: mode: ${mode} is now mode: ${OLD_DELEGATE_MODES[mode]}`);
+  }
   if (typeof mode !== "string" || !DELEGATE_MODES.includes(mode)) {
     throw new ConfigError(`${where}.mode must be one of ${DELEGATE_MODES.join(", ")}`);
   }
-  let instructionsFile;
-  if (map.instructions !== void 0) {
-    if (typeof map.instructions !== "string" || map.instructions === "") {
-      throw new ConfigError(`${where}.instructions must be the path of a file`);
+  const definitions = {};
+  for (const helper of ["triage", "delegate"]) {
+    const given = map[helper];
+    if (given === void 0 || given === null) {
+      continue;
     }
-    instructionsFile = resolvePath(map.instructions, `${where}.instructions`, baseDir);
+    const at = `${where}.${helper}`;
+    const definition = expectMap(given, at);
+    rejectUnknownKeys(definition, ["instructions", "instructions-file", "model"], at);
+    const spec = looseRouteSpecOf({ ...definition, route: helper }, at, {
+      allowed: [helper],
+      default: helper,
+      readInstructions: (file, fileAt) => readInstructionsFile(file, fileAt, baseDir)
+    });
+    const parsed = spec[helper];
+    if (parsed !== void 0) {
+      definitions[helper] = parsed;
+    }
   }
-  return {
-    model: model.trim(),
-    mode,
-    ...instructionsFile !== void 0 && { instructionsFile }
-  };
+  return { mode, ...definitions };
 }
 function expectMap(value, where) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -24075,7 +24153,13 @@ function parseShortDuration(value, where) {
   }
   return amount * unit;
 }
-var TAG_KEYS = ["to", "instructions", "model", "from", "chats", "retention", "priority"];
+var TAG_KEYS = ["route", "instructions", "model", "from", "chats", "retention", "priority"];
+var TAG_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger", "actions"];
+var OLD_TAG_TARGETS = {
+  session: "agent",
+  agent: "delegate",
+  triage: "triage"
+};
 function parseTags(value, where, options = {}) {
   if (value === void 0 || value === null) {
     return [];
@@ -24098,53 +24182,51 @@ function parseTags(value, where, options = {}) {
   return watches;
 }
 function parseTagWatch(tag, value, where, options = {}) {
-  const map = { ...expectMap(value, where) };
+  const map = expectMap(value, where);
+  if (map.to !== void 0) {
+    const route2 = typeof map.to === "string" ? OLD_TAG_TARGETS[map.to] : void 0;
+    throw new ConfigError(
+      route2 !== void 0 ? `${where}: to: ${map.to} is now route: ${route2}` : `${where}: to: is now route: (agent, delegate or triage)`
+    );
+  }
   rejectUnknownKeys(
     map,
-    options.files === true ? [...TAG_KEYS, "instructions-file"] : TAG_KEYS,
+    options.files === true ? [...TAG_KEYS, ...TAG_FILE_KEYS] : TAG_KEYS,
     where
   );
-  if (map["instructions-file"] !== void 0) {
-    if (map.instructions !== void 0) {
-      throw new ConfigError(`${where}: set instructions or instructions-file, not both`);
-    }
-    const file = resolvePath(
-      map["instructions-file"],
-      `${where}.instructions-file`,
-      options.baseDir
-    );
-    let text2;
+  const readInstructions = (file, at) => {
+    const resolved = resolvePath(file, at, options.baseDir);
     try {
-      text2 = readFileSync(file, "utf8");
+      return readFileSync(resolved, "utf8");
     } catch (error) {
-      throw new ConfigError(
-        `${where}.instructions-file: cannot read ${file}: ${error.message}`
-      );
+      throw new ConfigError(`${at}: cannot read ${resolved}: ${error.message}`);
     }
-    if (text2.trim() === "") {
-      throw new ConfigError(`${where}.instructions-file: ${file} is empty`);
-    }
-    map.instructions = text2;
-  }
+  };
   const watch = { tag, from: "all" };
-  if (map.to !== void 0) {
-    if (typeof map.to !== "string" || !TAG_TARGETS.includes(map.to)) {
-      throw new ConfigError(`${where}.to must be one of ${TAG_TARGETS.join(", ")}`);
+  if (map.route !== void 0) {
+    const spec = looseRouteSpecOf(map, where, {
+      allowed: TAG_ROUTES,
+      default: "agent",
+      refused: {
+        deterministic: "a tag has no fixed answer; leave route out to only keep tagged messages"
+      },
+      readInstructions
+    });
+    watch.route = spec.route;
+    const definition = looseRouteDefinition(spec);
+    if (definition?.instructions !== void 0) {
+      watch.instructions = definition.instructions;
     }
-    watch.to = map.to;
-  }
-  for (const key of ["instructions", "model"]) {
-    const text2 = map[key];
-    if (text2 === void 0) {
-      continue;
+    if (definition?.model !== void 0) {
+      watch.model = definition.model;
     }
-    if (typeof text2 !== "string" || text2.trim() === "") {
-      throw new ConfigError(`${where}.${key} must be a non-empty string`);
+  } else {
+    const given = ["instructions", "instructions-file", "model", "triage", "delegate"].find(
+      (key) => map[key] !== void 0
+    );
+    if (given !== void 0) {
+      throw new ConfigError(`${where}.${given} needs route: triage or route: delegate`);
     }
-    if (watch.to !== "triage" && watch.to !== "agent") {
-      throw new ConfigError(`${where}.${key} applies only to: to: triage or to: agent`);
-    }
-    watch[key] = text2.trim();
   }
   if (map.from !== void 0) {
     if (typeof map.from !== "string" || !TAG_FROM.includes(map.from)) {
@@ -24167,7 +24249,79 @@ function parseTagWatch(tag, value, where, options = {}) {
     }
     watch.priority = map.priority;
   }
+  if (map.stranger !== void 0) {
+    watch.stranger = parseTagStranger(map.stranger, `${where}.stranger`, readInstructions);
+  }
+  if (map.actions !== void 0) {
+    if (watch.chats === void 0) {
+      throw new ConfigError(
+        `${where}.actions needs chats: a topic id belongs to a group, so list the group`
+      );
+    }
+    watch.actions = parseTagActions(map.actions, `${where}.actions`);
+  }
   return watch;
+}
+function routeKeysOf(map) {
+  const spec = {};
+  for (const key of ROUTE_SPEC_KEYS) {
+    if (map[key] !== void 0) {
+      spec[key] = map[key];
+    }
+  }
+  return spec;
+}
+function asConfigError(parse3) {
+  try {
+    return parse3();
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+}
+function looseRouteSpecOf(map, where, options) {
+  return asConfigError(() => parseLooseRouteSpec(routeKeysOf(map), where, options));
+}
+function parseTagStranger(value, where, readInstructions) {
+  if (value === "off") {
+    return {};
+  }
+  const map = expectMap(value, where);
+  if (map.to !== void 0) {
+    throw new ConfigError(`${where}: to: is now route: (only triage for strangers)`);
+  }
+  rejectUnknownKeys(map, [...ROUTE_SPEC_KEYS], where);
+  const spec = looseRouteSpecOf(map, where, {
+    allowed: ["triage"],
+    default: "triage",
+    refused: {
+      agent: "strangers never reach the main session",
+      delegate: "not yet for strangers: their helper would need narrower tools than the delegate has",
+      deterministic: "a tag has no fixed answer; use stranger: off to only keep the messages"
+    },
+    readInstructions
+  });
+  const definition = looseRouteDefinition(spec);
+  return {
+    route: "triage",
+    ...definition?.instructions !== void 0 && { instructions: definition.instructions },
+    ...definition?.model !== void 0 && { model: definition.model }
+  };
+}
+function parseTagActions(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["move-to-topic", "moved-note"], where);
+  const topic = map["move-to-topic"];
+  if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0) {
+    throw new ConfigError(`${where}.move-to-topic must be a forum topic's thread id`);
+  }
+  const note = map["moved-note"] ?? "ephemeral";
+  if (typeof note !== "string" || !MOVED_NOTES.includes(note)) {
+    throw new ConfigError(`${where}.moved-note must be one of ${MOVED_NOTES.join(", ")}`);
+  }
+  return { moveToTopic: topic, movedNote: note };
 }
 function parseAlerts(value, where) {
   if (value === void 0 || value === true) {
@@ -24246,8 +24400,15 @@ function parseStrangers(value, where) {
 }
 function parseStrangerRules(map, fallback, where) {
   const route2 = map.route ?? fallback.route;
-  if (route2 === "triage" || route2 === "agent") {
-    throw new ConfigError(`${where}.route: ${route2} is not supported yet; use refuse or ignore`);
+  if (route2 === "agent") {
+    throw new ConfigError(
+      `${where}.route: agent is not allowed (strangers never reach the main session); use refuse or ignore`
+    );
+  }
+  if (route2 === "triage" || route2 === "delegate" || route2 === "deterministic") {
+    throw new ConfigError(
+      `${where}.route: ${route2} is not supported here yet; use refuse (a fixed answer) or ignore, or a tag's stranger: route (triage)`
+    );
   }
   if (!STRANGER_ROUTES.includes(route2)) {
     throw new ConfigError(`${where}.route must be refuse or ignore`);
@@ -26074,7 +26235,7 @@ var MAX_HISTORY_MESSAGES = 200;
 var SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 };
 var MAX_SESSION_COMMANDS = 50;
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
-var DELEGATION_MODES = ["off", "triage", "agent", "agent+triage"];
+var DELEGATION_MODES = ["off", "triage", "delegate", "delegate+triage"];
 var METER_ROUTES = ["agent", "triage", "delegate"];
 var MAX_METER_MODELS = 16;
 var MAX_METER_TOKENS = 1e12;
@@ -32577,6 +32738,69 @@ var SESSION_SETTINGS_SCHEMA = `
     updated_at INTEGER NOT NULL
   );
 `;
+var RENAMED_DELEGATION_MODES = {
+  agent: "delegate",
+  "agent+triage": "delegate+triage"
+};
+var RENAMED_WIDGET_HANDLERS = {
+  session: "agent",
+  off: "agent",
+  agent: "delegate",
+  triage: "triage"
+};
+var RENAMED_TAG_TARGETS = {
+  session: "agent",
+  agent: "delegate",
+  triage: "triage"
+};
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function renameRouteSettings(text2) {
+  let settings;
+  try {
+    settings = JSON.parse(text2);
+  } catch {
+    return text2;
+  }
+  if (!isRecord(settings)) {
+    return text2;
+  }
+  const delegation = settings.delegation;
+  if (isRecord(delegation) && typeof delegation.mode === "string") {
+    delegation.mode = RENAMED_DELEGATION_MODES[delegation.mode] ?? delegation.mode;
+  }
+  const handlers = settings.widgetHandlers;
+  if (isRecord(handlers)) {
+    for (const handler of Object.values(handlers)) {
+      if (isRecord(handler) && typeof handler.mode === "string" && handler.route === void 0) {
+        handler.route = RENAMED_WIDGET_HANDLERS[handler.mode] ?? handler.mode;
+        delete handler.mode;
+      }
+    }
+  }
+  const overrides = settings.tagOverrides;
+  if (Array.isArray(overrides)) {
+    for (const override of overrides) {
+      const watch = isRecord(override) ? override.watch : void 0;
+      if (isRecord(watch) && typeof watch.to === "string" && watch.route === void 0) {
+        watch.route = RENAMED_TAG_TARGETS[watch.to] ?? watch.to;
+        delete watch.to;
+      }
+    }
+  }
+  return JSON.stringify(settings);
+}
+function upgradeSessionSettings(db) {
+  const rows = db.prepare("SELECT session_id, settings FROM session_settings").all();
+  const update = db.prepare("UPDATE session_settings SET settings = ? WHERE session_id = ?");
+  for (const row of rows) {
+    const renamed = renameRouteSettings(row.settings);
+    if (renamed !== row.settings) {
+      update.run(renamed, row.session_id);
+    }
+  }
+}
 var KEPT_SESSIONS = 50;
 function toRecord(row) {
   return {
@@ -33035,7 +33259,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path8.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 25;
+var SCHEMA_VERSION = 26;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -33214,6 +33438,18 @@ var ACCESS_REQUESTS_SCHEMA = `
     owner_message_id INTEGER,
     decided_at       INTEGER                -- ms since epoch, when denied
   );
+`;
+var MOVED_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS moved_messages (
+    chat_id     INTEGER NOT NULL,
+    old_id      INTEGER NOT NULL,
+    new_id      INTEGER NOT NULL,
+    thread_id   INTEGER NOT NULL,          -- the topic it was moved to
+    tag         TEXT NOT NULL,
+    moved_at    INTEGER NOT NULL,          -- ms since epoch
+    PRIMARY KEY (chat_id, old_id)
+  );
+  CREATE INDEX IF NOT EXISTS moved_messages_new ON moved_messages (chat_id, new_id);
 `;
 var UNREAD = "action = 'collect' AND read_at IS NULL";
 function upgradeTags(db) {
@@ -33452,6 +33688,10 @@ var MessageStore = class _MessageStore {
     db.exec(ACCESS_REQUESTS_SCHEMA);
     db.exec(WELCOME_SCHEMA);
     db.exec(USAGE_SCHEMA);
+    db.exec(MOVED_SCHEMA);
+    if (version > 0 && version < 26) {
+      upgradeSessionSettings(db);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -33565,6 +33805,18 @@ var MessageStore = class _MessageStore {
   /** Forgets a topic the bot deleted. */
   forgetTopic(chatId, threadId) {
     this.#db.prepare("DELETE FROM topics WHERE chat_id = ? AND thread_id = ?").run(chatId, threadId);
+  }
+  /** Notes that a tag's action moved a message: the original and its forward in the topic. */
+  recordMove(chatId, oldId, newId, threadId, tag, at = Date.now()) {
+    this.#db.prepare(
+      `INSERT OR REPLACE INTO moved_messages (chat_id, old_id, new_id, thread_id, tag, moved_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(chatId, oldId, newId, threadId, tag, at);
+  }
+  /** Where a moved message went: the forward's id and topic, if it was moved. */
+  movedTo(chatId, oldId) {
+    const row = this.#db.prepare("SELECT new_id, thread_id FROM moved_messages WHERE chat_id = ? AND old_id = ?").get(chatId, oldId);
+    return row === void 0 ? void 0 : { newId: row.new_id, threadId: row.thread_id };
   }
   /** A topic's name, when the bot has seen it named. */
   topicName(chatId, threadId) {
@@ -35099,13 +35351,34 @@ function matchTags(tags, watches, chatId, allowed, stranger = false) {
   const matched = byPriority(watches).filter(
     (watch) => tags.includes(watch.tag) && (watch.chats === void 0 || watch.chats.includes(chatId))
   );
-  const primary = matched.find((watch) => watch.to !== void 0);
-  const dispatch = primary === void 0 || primary.from === "allowed" && !allowed || primary.to === "session" && stranger ? void 0 : primary;
+  const primary = matched.find(
+    (watch) => watch.route !== void 0 || stranger && watch.stranger?.route !== void 0
+  );
+  let dispatch;
+  if (primary !== void 0 && !(primary.from === "allowed" && !allowed)) {
+    if (!stranger) {
+      dispatch = primary.route !== void 0 ? primary : void 0;
+    } else if (primary.stranger !== void 0) {
+      dispatch = primary.stranger.route === void 0 ? void 0 : strangerWatch(primary, primary.stranger);
+    } else if (primary.route === "triage") {
+      dispatch = primary;
+    }
+  }
   const lead = dispatch ?? primary ?? matched[0];
   return {
     matched,
     ...dispatch !== void 0 && { dispatch },
-    others: matched.filter((watch) => watch !== lead).map((watch) => watch.tag)
+    others: matched.filter((watch) => watch !== lead).map((watch) => watch.tag),
+    ...stranger && { stranger: true }
+  };
+}
+function strangerWatch(watch, route2) {
+  const { instructions: _instructions, model: _model, ...rest } = watch;
+  return {
+    ...rest,
+    ...route2.route !== void 0 && { route: route2.route },
+    ...route2.instructions !== void 0 && { instructions: route2.instructions },
+    ...route2.model !== void 0 && { model: route2.model }
   };
 }
 function tagRetention(matched) {
@@ -35129,12 +35402,13 @@ function tagDelivery(match, addressed, forwardedFrom) {
   const dispatch = match.dispatch;
   return {
     name: lead.tag,
-    ...dispatch?.to !== void 0 && { to: dispatch.to },
+    ...dispatch?.route !== void 0 && { route: dispatch.route },
     ...dispatch?.instructions !== void 0 && { instructions: dispatch.instructions },
     ...dispatch?.model !== void 0 && { model: dispatch.model },
     ...match.others.length > 0 && { others: match.others },
     addressed,
-    ...forwardedFrom !== void 0 && { forwardedFrom }
+    ...forwardedFrom !== void 0 && { forwardedFrom },
+    ...match.stranger === true && { noSession: true }
   };
 }
 
@@ -37504,12 +37778,12 @@ var WidgetService = class {
         const types = action.type === "*" ? "types without their own" : `type ${action.type}`;
         this.#events.info("widget.handler", "a session changed a widget type's handler", {
           widget_type: action.type,
-          handler: action.handler,
+          route: action.route,
           ...action.model !== void 0 && { model: action.model },
           by: createdBy
         });
         return {
-          summary: `noted: requests of widgets of ${types} ${action.handler === "config" ? "follow the bot's config" : `go to ${action.handler}`}`
+          summary: `noted: requests of widgets of ${types} ${action.route === "config" ? "follow the bot's config" : `go to ${action.route}`}`
         };
       }
       case "list": {
@@ -38941,7 +39215,7 @@ async function startSidecar(deps) {
       return;
     }
     const lead = tagged.dispatch ?? tagged.matched[0];
-    const target = tagged.dispatch?.to ?? "none";
+    const target = tagged.dispatch?.route ?? "none";
     if (lead !== void 0) {
       telemetry.tagged(lead.tag, target);
     }
@@ -39107,11 +39381,124 @@ async function startSidecar(deps) {
       );
     }
   };
-  const handle2 = async (message) => {
-    if (bot.setupMode) {
-      return handleSetup(message);
+  const moveWarned = /* @__PURE__ */ new Set();
+  const tagMovesIn = (chatId) => {
+    const moving = tagWatches().filter(
+      (watch) => watch.actions !== void 0 && (watch.chats === void 0 || watch.chats.includes(chatId))
+    );
+    if (moving.length === 0) {
+      return void 0;
     }
-    membership.observe(message.chat.id);
+    const tags = moving.map((watch) => `#${watch.tag} \u2192 topic ${watch.actions?.moveToTopic}`);
+    return canDeleteIn(chatId) ? `active (${tags.join(", ")})` : `off: the bot is not an administrator with the delete messages right (${tags.join(", ")})`;
+  };
+  const canDeleteIn = (chatId) => {
+    const membership2 = store.admin.membership(chatId);
+    return membership2 !== void 0 && membership2.status === "administrator" && membership2.rights.includes("can_delete_messages");
+  };
+  const moveTagged = async (message) => {
+    const { chat, from } = message;
+    if (chat.type !== "supergroup" || chat.is_forum !== true || from === void 0 || from.is_bot === true || isEphemeral(message) || bot.staleAfterMs > 0 && Date.now() - message.date * 1e3 > bot.staleAfterMs) {
+      return message;
+    }
+    const tags = hashtagsOf(message);
+    if (tags.length === 0) {
+      return message;
+    }
+    const watch = byPriority(tagWatches()).find(
+      (candidate) => candidate.actions !== void 0 && tags.includes(candidate.tag) && (candidate.chats === void 0 || candidate.chats.includes(chat.id))
+    );
+    const actions = watch?.actions;
+    if (watch === void 0 || actions === void 0) {
+      return message;
+    }
+    const target = actions.moveToTopic;
+    const fromThread = message.is_topic_message === true ? message.message_thread_id : void 0;
+    if (fromThread === target) {
+      return message;
+    }
+    if (!canDeleteIn(chat.id)) {
+      if (!moveWarned.has(chat.id)) {
+        moveWarned.add(chat.id);
+        log2(
+          `tags: not moving #${watch.tag} messages in chat ${chat.id}: the bot is not an administrator with the delete messages right there`
+        );
+      }
+      return message;
+    }
+    moveWarned.delete(chat.id);
+    let newId;
+    try {
+      const result = await telegram.callApi("forwardMessage", {
+        chat_id: chat.id,
+        from_chat_id: chat.id,
+        message_id: message.message_id,
+        message_thread_id: target,
+        disable_notification: true
+      });
+      if (typeof result?.message_id !== "number") {
+        throw new Error("Telegram returned no message id");
+      }
+      newId = result.message_id;
+    } catch (error) {
+      log2(
+        `tags: moving #${watch.tag} message ${message.message_id} in chat ${chat.id} failed: ${error.message}`
+      );
+      return message;
+    }
+    try {
+      await telegram.callApi("deleteMessage", { chat_id: chat.id, message_id: message.message_id });
+    } catch (error) {
+      log2(
+        `tags: forwarded #${watch.tag} message ${message.message_id} in chat ${chat.id}, but deleting the original failed: ${error.message}`
+      );
+    }
+    store.recordMove(chat.id, message.message_id, newId, target, watch.tag);
+    events.info("tag.moved", "moved a tagged message into its topic", {
+      chat_id: chat.id,
+      message_id: message.message_id,
+      moved_to: newId,
+      thread_id: target,
+      tag: watch.tag
+    });
+    if (actions.movedNote !== "none") {
+      const topic = store.topicName(chat.id, target) ?? "its topic";
+      const link = topicLink(chat.id, target, identity.username);
+      const text2 = `Your #${watch.tag} message was moved to ${topic}${link !== void 0 ? `: ${link}/${newId}` : "."}`;
+      const ephemeral = actions.movedNote === "ephemeral" ? { receiverId: from.id } : void 0;
+      try {
+        const ids = await telegram.send(chat.id, text2, {
+          ...fromThread !== void 0 && { threadId: fromThread },
+          ...ephemeral !== void 0 && { ephemeral }
+        });
+        recordSent({
+          chatId: chat.id,
+          threadId: fromThread,
+          messageIds: ids,
+          text: text2,
+          by: "sidecar",
+          ...ephemeral !== void 0 && { ephemeralTo: from.id }
+        });
+      } catch (error) {
+        log2(
+          `tags: telling ${from.id} about the moved #${watch.tag} message failed: ${error.message}`
+        );
+      }
+    }
+    const { reply_to_message: _reply, ...rest } = message;
+    return { ...rest, message_id: newId, message_thread_id: target, is_topic_message: true };
+  };
+  const withMovedReply = (message) => {
+    const reply = message.reply_to_message;
+    const moved = reply === void 0 ? void 0 : store.movedTo(message.chat.id, reply.message_id);
+    return reply === void 0 || moved === void 0 ? message : { ...message, reply_to_message: { ...reply, message_id: moved.newId } };
+  };
+  const handle2 = async (received) => {
+    if (bot.setupMode) {
+      return handleSetup(received);
+    }
+    membership.observe(received.chat.id);
+    const message = await moveTagged(withMovedReply(received));
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
     }
@@ -39130,13 +39517,18 @@ async function startSidecar(deps) {
     const lateBy = Date.now() - message.date * 1e3;
     const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
     const tags = hashtagsOf(message);
-    const tagged = matchTags(
+    const matchedTags = matchTags(
       tags,
       tagWatches(),
       message.chat.id,
       message.from !== void 0 && allowedIn(message.chat.type, message.from.id),
       stranger
     );
+    const { dispatch: _limited, ...undispatched } = matchedTags;
+    const tagged = stranger && matchedTags.dispatch !== void 0 && message.from !== void 0 && !strangerGate.admit(
+      message.from.id,
+      bot.strangers !== void 0 ? strangerRules(bot.strangers, message.chat.id).ratePerHour : DEFAULT_STRANGERS.ratePerHour
+    ) ? undispatched : matchedTags;
     if (message.from !== void 0 && message.from.is_bot !== true) {
       peerGuard.human(message.chat.id);
     }
@@ -39385,9 +39777,14 @@ async function startSidecar(deps) {
       try {
         const group = await telegram.describeGroup(chatId, identity.id);
         const welcoming = welcome.describe(chatId);
+        const moves = tagMovesIn(chatId);
         return {
           kind: "group",
-          group: { ...group, ...welcoming !== void 0 && { welcome: welcoming } }
+          group: {
+            ...group,
+            ...welcoming !== void 0 && { welcome: welcoming },
+            ...moves !== void 0 && { tagMoves: moves }
+          }
         };
       } catch (error) {
         return {

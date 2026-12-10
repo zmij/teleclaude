@@ -4,7 +4,7 @@
 
 /** How a session delegated a bot's messages, as it asked for it. */
 export interface PersistedDelegation {
-  mode: "triage" | "agent" | "agent+triage";
+  mode: "triage" | "delegate" | "delegate+triage";
   model?: string;
   instructions?: string;
   replaceInstructions?: boolean;
@@ -13,7 +13,7 @@ export interface PersistedDelegation {
 
 /** Who answers one widget type's requests, as the session chose it. */
 export interface PersistedWidgetHandler {
-  mode: "session" | "triage" | "agent";
+  route: "agent" | "triage" | "delegate";
   model?: string;
   instructions?: string;
 }
@@ -25,7 +25,7 @@ export interface PersistedWidgetHandler {
 export interface PersistedTagOverride {
   tag: string;
   watch?: {
-    to?: "session" | "triage" | "agent";
+    route?: "agent" | "delegate" | "triage";
     instructions?: string;
     model?: string;
     from?: "allowed" | "all";

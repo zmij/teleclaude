@@ -7562,7 +7562,7 @@ function parseRouteSpec(map, where, options) {
     }
     spec[spec.route] = flat;
   }
-  if (isHelperRoute(spec.route) && spec[spec.route] === void 0) {
+  if (isHelperRoute(spec.route) && spec[spec.route] === void 0 && !options.definitionOptional) {
     throw new RouteError(
       `${where}: route ${spec.route} needs instructions (under ${spec.route}:, or instructions / instructions-file)`
     );
@@ -7625,10 +7625,36 @@ function parseFlatDefinition(map, where, options) {
   }
   return { instructions, ...model !== void 0 && { model } };
 }
+function parseLooseRouteSpec(map, where, options) {
+  const loose = { ...options, definitionOptional: true };
+  const modelOnly = map.model !== void 0 && map.instructions === void 0 && map["instructions-file"] === void 0;
+  if (!modelOnly) {
+    return parseRouteSpec(map, where, loose);
+  }
+  if (typeof map.model !== "string" || map.model.trim() === "") {
+    throw new RouteError(`${where}.model must be a model name`);
+  }
+  const { model, ...rest } = map;
+  const spec = parseRouteSpec(rest, where, loose);
+  if (!isHelperRoute(spec.route)) {
+    throw new RouteError(`${where}: model applies only to route triage or delegate`);
+  }
+  if (spec[spec.route] !== void 0) {
+    throw new RouteError(
+      `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat model`
+    );
+  }
+  spec[spec.route] = { model: model.trim() };
+  return spec;
+}
+function looseRouteDefinition(spec) {
+  return isHelperRoute(spec.route) ? spec[spec.route] : void 0;
+}
 
 // src/shared/tags.ts
-var TAG_TARGETS = ["session", "triage", "agent"];
+var TAG_ROUTES = ["agent", "delegate", "triage"];
 var TAG_FROM = ["allowed", "all"];
+var MOVED_NOTES = ["ephemeral", "public", "none"];
 var TAG = /^[\p{L}\p{N}_]{1,64}$/u;
 function normalizeTag(value) {
   const tag = (value.startsWith("#") ? value.slice(1) : value).toLowerCase();
@@ -7660,7 +7686,11 @@ function unknownPlaceholders(template) {
 }
 
 // src/shared/widgets.ts
-var WIDGET_HANDLER_MODES = ["session", "triage", "agent"];
+var WIDGET_ROUTES = ["agent", "triage", "delegate"];
+var DEFAULT_WIDGETS_CONFIG = {
+  default: { route: "agent" },
+  types: {}
+};
 var WIDGET_TYPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 function isWidgetType(value) {
   return typeof value === "string" && WIDGET_TYPE.test(value);
@@ -7668,51 +7698,67 @@ function isWidgetType(value) {
 var WidgetError = class extends Error {
   name = "WidgetError";
 };
-var HANDLER_KEYS = ["handler", "model", "instructions"];
-function parseHandlerConfig(record, where, fallback) {
-  const given = record.handler ?? fallback;
-  const handler = given === "off" ? "session" : given;
-  if (typeof handler !== "string" || !WIDGET_HANDLER_MODES.includes(handler)) {
-    throw new WidgetError(`${where}.handler must be one of ${WIDGET_HANDLER_MODES.join(", ")}`);
+var HANDLER_KEYS = ROUTE_SPEC_KEYS;
+var OLD_HANDLERS = {
+  session: "agent",
+  off: "agent",
+  agent: "delegate",
+  triage: "triage"
+};
+function parseHandlerConfig(record, where, fallback, readInstructions) {
+  if (record.handler !== void 0) {
+    const route = typeof record.handler === "string" ? OLD_HANDLERS[record.handler] : void 0;
+    throw new WidgetError(
+      route !== void 0 ? `${where}: handler: ${record.handler} is now route: ${route}` : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`
+    );
   }
-  for (const key of ["model", "instructions"]) {
-    const v = record[key];
-    if (v !== void 0 && (typeof v !== "string" || v.trim() === "")) {
-      throw new WidgetError(`${where}.${key} must be non-empty text`);
+  const extra = Object.keys(record).filter((key) => !HANDLER_KEYS.includes(key));
+  if (extra.length > 0) {
+    throw new WidgetError(`${where}: unknown key(s): ${extra.join(", ")}`);
+  }
+  let spec;
+  try {
+    spec = parseLooseRouteSpec(record, where, {
+      allowed: WIDGET_ROUTES,
+      default: fallback,
+      refused: { deterministic: "a widget's requests need an answer made for them" },
+      readInstructions
+    });
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new WidgetError(error.message);
     }
+    throw error;
   }
   return {
-    handler,
-    ...typeof record.model === "string" && { model: record.model.trim() },
-    ...typeof record.instructions === "string" && { instructions: record.instructions.trim() }
+    route: spec.route,
+    ...spec.triage !== void 0 && { triage: spec.triage },
+    ...spec.delegate !== void 0 && { delegate: spec.delegate }
   };
 }
 function isMap(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-function parseWidgetsConfig(value, where) {
+var noInstructionFiles = (_value, where) => {
+  throw new WidgetError(`${where}: instruction files need a config file to resolve them against`);
+};
+function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles) {
   if (!isMap(value)) {
+    throw new WidgetError(`${where} must be a map (default, types)`);
+  }
+  const unknown = Object.keys(value).filter((key) => !["default", "types"].includes(key));
+  if (unknown.length > 0) {
+    const old = unknown.find((key) => ["handler", "model", "instructions"].includes(key));
     throw new WidgetError(
-      `${where} must be a map (default, types; or handler, model, instructions)`
+      old !== void 0 ? `${where}.${old}: the default handler's settings go under default: (with route: instead of handler:)` : `${where}: unknown key(s): ${unknown.join(", ")}`
     );
   }
-  const unknown = Object.keys(value).filter(
-    (key) => ![...HANDLER_KEYS, "default", "types"].includes(key)
-  );
-  if (unknown.length > 0) {
-    throw new WidgetError(`${where}: unknown key(s): ${unknown.join(", ")}`);
-  }
-  const legacy = parseHandlerConfig(value, where, "session");
-  let base = legacy;
+  let base = DEFAULT_WIDGETS_CONFIG.default;
   if (value.default !== void 0) {
     if (!isMap(value.default)) {
-      throw new WidgetError(`${where}.default must be a map (handler, model, instructions)`);
+      throw new WidgetError(`${where}.default must be a map (route, triage, delegate, ...)`);
     }
-    const extra = Object.keys(value.default).filter((key) => !HANDLER_KEYS.includes(key));
-    if (extra.length > 0) {
-      throw new WidgetError(`${where}.default: unknown key(s): ${extra.join(", ")}`);
-    }
-    base = { ...legacy, ...parseHandlerConfig(value.default, `${where}.default`, legacy.handler) };
+    base = parseHandlerConfig(value.default, `${where}.default`, "agent", readInstructions);
   }
   const types = {};
   if (value.types !== void 0) {
@@ -7727,16 +7773,12 @@ function parseWidgetsConfig(value, where) {
         );
       }
       if (!isMap(entry)) {
-        throw new WidgetError(`${at} must be a map (handler, model, instructions)`);
+        throw new WidgetError(`${at} must be a map (route, triage, delegate, ...)`);
       }
-      const extra = Object.keys(entry).filter((key) => !HANDLER_KEYS.includes(key));
-      if (extra.length > 0) {
-        throw new WidgetError(`${at}: unknown key(s): ${extra.join(", ")}`);
+      if (entry.route === void 0 && entry.handler === void 0) {
+        throw new WidgetError(`${at}.route is required (${WIDGET_ROUTES.join(", ")})`);
       }
-      if (entry.handler === void 0) {
-        throw new WidgetError(`${at}.handler is required (${WIDGET_HANDLER_MODES.join(", ")})`);
-      }
-      types[type] = parseHandlerConfig(entry, at, void 0);
+      types[type] = parseHandlerConfig(entry, at, base.route, readInstructions);
     }
   }
   return { default: base, types };
@@ -7854,9 +7896,9 @@ function parseKeepReaction(value, where) {
   }
   return emoji;
 }
-function parseWidgets(value, where) {
+function parseWidgets(value, where, baseDir) {
   try {
-    return parseWidgetsConfig(value, where);
+    return parseWidgetsConfig(value, where, (file, at) => readInstructionsFile(file, at, baseDir));
   } catch (error) {
     if (error instanceof WidgetError) {
       throw new ConfigError(error.message);
@@ -7987,8 +8029,16 @@ var RESERVED_COMMANDS = [
   "info"
 ];
 var DEFAULT_START_DESCRIPTION = "Start talking to the bot";
-var DELEGATE_MODES = ["off", "triage", "agent", "agent+triage"];
-var DEFAULT_DELEGATE_MODEL = "haiku";
+var DELEGATE_MODES = [
+  "off",
+  "triage",
+  "delegate",
+  "delegate+triage"
+];
+var OLD_DELEGATE_MODES = {
+  agent: "delegate",
+  "agent+triage": "delegate+triage"
+};
 function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
@@ -8121,6 +8171,11 @@ function parseConfig(text, source = "config", managed, options = {}) {
       const settings = withSettings(expectMap(value, where), where, source, readSettings);
       const bot = settings.bot;
       const baseOf = (key) => settings.keys.has(key) ? settings.dir : void 0;
+      if (bot.delegate !== void 0) {
+        throw new ConfigError(
+          `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`
+        );
+      }
       rejectUnknownKeys(
         bot,
         [
@@ -8128,7 +8183,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
           "owner-id",
           "retention",
           "stale-after",
-          "delegate",
+          "delegation",
           "commands",
           "transcribe",
           "confirm",
@@ -8186,7 +8241,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
         throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
       }
       const retentionMs = bot.retention === void 0 ? defaultRetentionMs : parseDuration(bot.retention, `${where}: retention`);
-      const delegate = bot.delegate === void 0 ? void 0 : parseDelegate(bot.delegate, `${where}.delegate`, baseOf("delegate"));
+      const delegate = bot.delegation === void 0 ? void 0 : parseDelegate(bot.delegation, `${where}.delegation`, baseOf("delegation"));
       const pinnedRetentionMs = parsePinnedRetention(
         bot["pinned-retention"],
         `${where}: pinned-retention`
@@ -8211,7 +8266,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
         ...transcribe !== void 0 && { transcribe },
         confirm: bot.confirm === void 0 ? defaultConfirm : parseConfirm(bot.confirm, `${where}: confirm`),
         ...bot.widgets !== void 0 && {
-          widgets: parseWidgets(bot.widgets, `${where}.widgets`)
+          widgets: parseWidgets(bot.widgets, `${where}.widgets`, baseOf("widgets"))
         },
         // A bot's own telemetry keys override the top-level ones, key by key.
         telemetry: bot.telemetry === void 0 ? defaultTelemetry : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
@@ -8367,27 +8422,44 @@ function checkPhoto(value, where, baseDir) {
 }
 function parseDelegate(value, where, baseDir) {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["model", "mode", "instructions"], where);
-  const model = map.model ?? DEFAULT_DELEGATE_MODEL;
-  if (typeof model !== "string" || model.trim() === "") {
-    throw new ConfigError(`${where}.model must be a model name such as haiku`);
+  if (map.model !== void 0) {
+    throw new ConfigError(
+      `${where}.model is now a model per helper: ${where}.delegate.model and ${where}.triage.model`
+    );
   }
-  const mode = map.mode ?? "agent";
+  if (map.instructions !== void 0) {
+    throw new ConfigError(
+      `${where}.instructions is now an instructions-file per helper: ${where}.delegate.instructions-file and ${where}.triage.instructions-file`
+    );
+  }
+  rejectUnknownKeys(map, ["mode", "triage", "delegate"], where);
+  const mode = map.mode ?? "delegate";
+  if (typeof mode === "string" && OLD_DELEGATE_MODES[mode] !== void 0) {
+    throw new ConfigError(`${where}: mode: ${mode} is now mode: ${OLD_DELEGATE_MODES[mode]}`);
+  }
   if (typeof mode !== "string" || !DELEGATE_MODES.includes(mode)) {
     throw new ConfigError(`${where}.mode must be one of ${DELEGATE_MODES.join(", ")}`);
   }
-  let instructionsFile;
-  if (map.instructions !== void 0) {
-    if (typeof map.instructions !== "string" || map.instructions === "") {
-      throw new ConfigError(`${where}.instructions must be the path of a file`);
+  const definitions = {};
+  for (const helper of ["triage", "delegate"]) {
+    const given = map[helper];
+    if (given === void 0 || given === null) {
+      continue;
     }
-    instructionsFile = resolvePath(map.instructions, `${where}.instructions`, baseDir);
+    const at = `${where}.${helper}`;
+    const definition = expectMap(given, at);
+    rejectUnknownKeys(definition, ["instructions", "instructions-file", "model"], at);
+    const spec = looseRouteSpecOf({ ...definition, route: helper }, at, {
+      allowed: [helper],
+      default: helper,
+      readInstructions: (file, fileAt) => readInstructionsFile(file, fileAt, baseDir)
+    });
+    const parsed = spec[helper];
+    if (parsed !== void 0) {
+      definitions[helper] = parsed;
+    }
   }
-  return {
-    model: model.trim(),
-    mode,
-    ...instructionsFile !== void 0 && { instructionsFile }
-  };
+  return { mode, ...definitions };
 }
 function expectMap(value, where) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -8423,7 +8495,13 @@ function parseShortDuration(value, where) {
   }
   return amount * unit;
 }
-var TAG_KEYS = ["to", "instructions", "model", "from", "chats", "retention", "priority"];
+var TAG_KEYS = ["route", "instructions", "model", "from", "chats", "retention", "priority"];
+var TAG_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger", "actions"];
+var OLD_TAG_TARGETS = {
+  session: "agent",
+  agent: "delegate",
+  triage: "triage"
+};
 function parseTags(value, where, options = {}) {
   if (value === void 0 || value === null) {
     return [];
@@ -8446,53 +8524,51 @@ function parseTags(value, where, options = {}) {
   return watches;
 }
 function parseTagWatch(tag, value, where, options = {}) {
-  const map = { ...expectMap(value, where) };
+  const map = expectMap(value, where);
+  if (map.to !== void 0) {
+    const route = typeof map.to === "string" ? OLD_TAG_TARGETS[map.to] : void 0;
+    throw new ConfigError(
+      route !== void 0 ? `${where}: to: ${map.to} is now route: ${route}` : `${where}: to: is now route: (agent, delegate or triage)`
+    );
+  }
   rejectUnknownKeys(
     map,
-    options.files === true ? [...TAG_KEYS, "instructions-file"] : TAG_KEYS,
+    options.files === true ? [...TAG_KEYS, ...TAG_FILE_KEYS] : TAG_KEYS,
     where
   );
-  if (map["instructions-file"] !== void 0) {
-    if (map.instructions !== void 0) {
-      throw new ConfigError(`${where}: set instructions or instructions-file, not both`);
-    }
-    const file = resolvePath(
-      map["instructions-file"],
-      `${where}.instructions-file`,
-      options.baseDir
-    );
-    let text;
+  const readInstructions = (file, at) => {
+    const resolved = resolvePath(file, at, options.baseDir);
     try {
-      text = readFileSync(file, "utf8");
+      return readFileSync(resolved, "utf8");
     } catch (error) {
-      throw new ConfigError(
-        `${where}.instructions-file: cannot read ${file}: ${error.message}`
-      );
+      throw new ConfigError(`${at}: cannot read ${resolved}: ${error.message}`);
     }
-    if (text.trim() === "") {
-      throw new ConfigError(`${where}.instructions-file: ${file} is empty`);
-    }
-    map.instructions = text;
-  }
+  };
   const watch = { tag, from: "all" };
-  if (map.to !== void 0) {
-    if (typeof map.to !== "string" || !TAG_TARGETS.includes(map.to)) {
-      throw new ConfigError(`${where}.to must be one of ${TAG_TARGETS.join(", ")}`);
+  if (map.route !== void 0) {
+    const spec = looseRouteSpecOf(map, where, {
+      allowed: TAG_ROUTES,
+      default: "agent",
+      refused: {
+        deterministic: "a tag has no fixed answer; leave route out to only keep tagged messages"
+      },
+      readInstructions
+    });
+    watch.route = spec.route;
+    const definition = looseRouteDefinition(spec);
+    if (definition?.instructions !== void 0) {
+      watch.instructions = definition.instructions;
     }
-    watch.to = map.to;
-  }
-  for (const key of ["instructions", "model"]) {
-    const text = map[key];
-    if (text === void 0) {
-      continue;
+    if (definition?.model !== void 0) {
+      watch.model = definition.model;
     }
-    if (typeof text !== "string" || text.trim() === "") {
-      throw new ConfigError(`${where}.${key} must be a non-empty string`);
+  } else {
+    const given = ["instructions", "instructions-file", "model", "triage", "delegate"].find(
+      (key) => map[key] !== void 0
+    );
+    if (given !== void 0) {
+      throw new ConfigError(`${where}.${given} needs route: triage or route: delegate`);
     }
-    if (watch.to !== "triage" && watch.to !== "agent") {
-      throw new ConfigError(`${where}.${key} applies only to: to: triage or to: agent`);
-    }
-    watch[key] = text.trim();
   }
   if (map.from !== void 0) {
     if (typeof map.from !== "string" || !TAG_FROM.includes(map.from)) {
@@ -8515,7 +8591,79 @@ function parseTagWatch(tag, value, where, options = {}) {
     }
     watch.priority = map.priority;
   }
+  if (map.stranger !== void 0) {
+    watch.stranger = parseTagStranger(map.stranger, `${where}.stranger`, readInstructions);
+  }
+  if (map.actions !== void 0) {
+    if (watch.chats === void 0) {
+      throw new ConfigError(
+        `${where}.actions needs chats: a topic id belongs to a group, so list the group`
+      );
+    }
+    watch.actions = parseTagActions(map.actions, `${where}.actions`);
+  }
   return watch;
+}
+function routeKeysOf(map) {
+  const spec = {};
+  for (const key of ROUTE_SPEC_KEYS) {
+    if (map[key] !== void 0) {
+      spec[key] = map[key];
+    }
+  }
+  return spec;
+}
+function asConfigError(parse3) {
+  try {
+    return parse3();
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+}
+function looseRouteSpecOf(map, where, options) {
+  return asConfigError(() => parseLooseRouteSpec(routeKeysOf(map), where, options));
+}
+function parseTagStranger(value, where, readInstructions) {
+  if (value === "off") {
+    return {};
+  }
+  const map = expectMap(value, where);
+  if (map.to !== void 0) {
+    throw new ConfigError(`${where}: to: is now route: (only triage for strangers)`);
+  }
+  rejectUnknownKeys(map, [...ROUTE_SPEC_KEYS], where);
+  const spec = looseRouteSpecOf(map, where, {
+    allowed: ["triage"],
+    default: "triage",
+    refused: {
+      agent: "strangers never reach the main session",
+      delegate: "not yet for strangers: their helper would need narrower tools than the delegate has",
+      deterministic: "a tag has no fixed answer; use stranger: off to only keep the messages"
+    },
+    readInstructions
+  });
+  const definition = looseRouteDefinition(spec);
+  return {
+    route: "triage",
+    ...definition?.instructions !== void 0 && { instructions: definition.instructions },
+    ...definition?.model !== void 0 && { model: definition.model }
+  };
+}
+function parseTagActions(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["move-to-topic", "moved-note"], where);
+  const topic = map["move-to-topic"];
+  if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0) {
+    throw new ConfigError(`${where}.move-to-topic must be a forum topic's thread id`);
+  }
+  const note = map["moved-note"] ?? "ephemeral";
+  if (typeof note !== "string" || !MOVED_NOTES.includes(note)) {
+    throw new ConfigError(`${where}.moved-note must be one of ${MOVED_NOTES.join(", ")}`);
+  }
+  return { moveToTopic: topic, movedNote: note };
 }
 function parseAlerts(value, where) {
   if (value === void 0 || value === true) {
@@ -8594,8 +8742,15 @@ function parseStrangers(value, where) {
 }
 function parseStrangerRules(map, fallback, where) {
   const route = map.route ?? fallback.route;
-  if (route === "triage" || route === "agent") {
-    throw new ConfigError(`${where}.route: ${route} is not supported yet; use refuse or ignore`);
+  if (route === "agent") {
+    throw new ConfigError(
+      `${where}.route: agent is not allowed (strangers never reach the main session); use refuse or ignore`
+    );
+  }
+  if (route === "triage" || route === "delegate" || route === "deterministic") {
+    throw new ConfigError(
+      `${where}.route: ${route} is not supported here yet; use refuse (a fixed answer) or ignore, or a tag's stranger: route (triage)`
+    );
   }
   if (!STRANGER_ROUTES.includes(route)) {
     throw new ConfigError(`${where}.route must be refuse or ignore`);

@@ -94,7 +94,7 @@ reasons, never chat or user ids, names or content. Outcomes of Bot API calls are
 | `teleclaude.transcription.duration`    | histogram | s       |                                           | Transcription time                                                     |
 | `teleclaude.store.pruned`              | counter   |         |                                           | Messages deleted past the retention period                             |
 | `teleclaude.widget.queries`            | counter   |         | `route`                                   | Widget requests: `session`, or why answered empty at once              |
-| `teleclaude.widget.answers`            | counter   |         | `by`                                      | Widget requests answered (`session`, `triage`, `agent`, `auto-empty`)  |
+| `teleclaude.widget.answers`            | counter   |         | `by`                                      | Widget requests answered (`agent`, `triage`, `delegate`, `auto-empty`) |
 | `teleclaude.widget.answer.duration`    | histogram | s       | `by`                                      | From a widget request to its answer                                    |
 | `teleclaude.permission.requests`       | counter   |         |                                           | Permission prompts put to the owner in Telegram                        |
 | `teleclaude.permission.outcomes`       | counter   |         | `outcome`                                 | Relayed prompts decided (`allowed`, `denied`, `timed-out`, `closed-*`) |
@@ -166,8 +166,8 @@ Each widget request gives one `widget.query` record: the widget's id and type, t
 and viewer ids, the size of the request's data, and its `route`: `session` (it went to the
 attached session, whose handler answers it), or why the sidecar answered it empty at once
 (`display-only`, `stopped`, `inert`, `no-driver`, `not-allowed`, `unknown-widget`,
-`undelivered`). Then `widget.answered` says who answered (`answered_by`: `session`, `triage` or
-`agent`) and how long it took (`latency_ms`), or `widget.auto_answered` that nobody did within
+`undelivered`). Then `widget.answered` says who answered (`answered_by`: `agent` (the session),
+`triage` or `delegate`) and how long it took (`latency_ms`), or `widget.auto_answered` that nobody did within
 about 12 seconds. `widget.created`, `widget.removed`, `widget.resent`, `widget.stopped`,
 `widget.resumed`, `widget.inert`, `widget.live`, `widget.taken_over` and `widget.handler` (a
 session chose another handler for a type) record the rest at `info`; `widget.updated` (each data
