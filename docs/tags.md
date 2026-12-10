@@ -110,6 +110,9 @@ It did not address the bot; it came because the bot watches #bug: ...
   exactly as for any message: the owner's words may instruct the session, people with access only
   as far as the instructions allow, and anyone else's text is data. With `from: allowed`, messages
   from people without access are not delivered at all (they are still stored and kept).
+- **Strangers never reach the session.** A tagged message from someone without any access (a person,
+  not a peer bot) goes to a `triage` or `agent` watch's helper, but never to the session itself:
+  with `to: session` it is only stored and kept. See [People without access](messages.md#people-without-access).
 - **Forwarded messages stay data.** A forwarded tagged message is delivered as someone else's words,
   with who it came from, whoever forwarded it.
 - **One message, one delivery.** A message that addresses the bot (a mention or a reply) and also

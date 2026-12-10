@@ -9,6 +9,8 @@ import {
   defaultConfigPath,
   managedBotsPath,
   type Secret,
+  type StrangersConfig,
+  strangerRules,
 } from "../shared/config.js";
 import {
   FormatError,
@@ -96,6 +98,7 @@ import {
 } from "./server.js";
 import { StatusBoard } from "./status-message.js";
 import { KEEP_FOREVER, type MessageStore } from "./store.js";
+import { AccessRequests, StrangerGate } from "./strangers.js";
 import { hashtagsOf, matchTags, type TagMatch, tagDelivery, tagRetention } from "./tags.js";
 import {
   type CallbackPress,
@@ -1622,6 +1625,123 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
   };
 
+  const strangerGate = new StrangerGate(now);
+  const accessRequests = new AccessRequests({
+    store,
+    ownerId: bot.ownerId,
+    sendToOwner: async (text, keyboard) => {
+      const messageIds = await telegram.send(bot.ownerId, text, { replyMarkup: keyboard });
+      recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
+      const [id] = messageIds;
+      if (id === undefined) {
+        throw new Error("Telegram returned no message for the request");
+      }
+      return id;
+    },
+    editOwnerMessage: async (messageId, text, keyboard) => {
+      await telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: messageId,
+        text,
+        ...(keyboard !== undefined && { reply_markup: keyboard }),
+      });
+    },
+    answerPress: async (pressId, text) => {
+      try {
+        await telegram.answerCallback(pressId, text);
+      } catch (error) {
+        log(`answering an access request press failed: ${(error as Error).message}`);
+      }
+    },
+    replyToUser: async (request, text) => {
+      const messageIds = await telegram.send(request.lastChatId, text, {
+        threadId: request.lastThreadId,
+        replyTo: request.lastMessageId,
+      });
+      recordSent({
+        chatId: request.lastChatId,
+        threadId: request.lastThreadId,
+        messageIds,
+        text,
+        by: "sidecar",
+      });
+    },
+    log,
+    now,
+  });
+
+  /**
+   * A message from someone without access that addressed the bot: a fixed
+   * refusal (ephemeral in groups, so nobody else sees it; none when Telegram
+   * won't send one ephemerally) or nothing, at most rate-per-hour times per
+   * person, and the owner's access request. Never the session, never a model.
+   */
+  const onStranger = async (message: TgMessage, config: StrangersConfig): Promise<void> => {
+    const from = message.from;
+    if (from === undefined) {
+      return;
+    }
+    const { chat } = message;
+    const rules = strangerRules(config, chat.id);
+    const admitted = strangerGate.admit(from.id, rules.ratePerHour);
+    const attributes = { chat_id: chat.id, chat_type: chat.type, user_id: from.id };
+    if (!admitted) {
+      events.debug("stranger.limited", "a stranger is over the rate limit: no answer", attributes);
+    } else if (rules.route === "refuse") {
+      const text = rules.refusal ?? REFUSAL;
+      const threadId = threadOf(message);
+      try {
+        if (chat.type === "private") {
+          await sendText(chat.id, text, threadId, "sidecar");
+          events.info("message.refused", "refused a private message", attributes);
+        } else {
+          const plan = await planEphemeral(chat.id, {
+            toUserId: from.id,
+            replyToEphemeral: message.ephemeral_message_id,
+          });
+          if ("ephemeral" in plan) {
+            const ephemeralIds = await telegram.send(chat.id, text, {
+              threadId,
+              ephemeral: plan.ephemeral,
+            });
+            recordSent({
+              chatId: chat.id,
+              threadId,
+              messageIds: ephemeralIds,
+              text,
+              by: "sidecar",
+              ephemeralTo: from.id,
+            });
+            events.info("stranger.refused", "refused a stranger ephemerally", attributes);
+          } else {
+            // Never a public refusal: the group would see it.
+            events.info("stranger.unanswered", `no refusal: ${plan.fallback}`, attributes);
+          }
+        }
+      } catch (error) {
+        log(`refusing a stranger in chat ${chat.id} failed: ${(error as Error).message}`);
+      }
+    }
+    if (config.askOwner) {
+      await accessRequests.attempt(
+        {
+          user: {
+            id: from.id,
+            ...(senderName(from) !== undefined && { name: senderName(from) }),
+            ...(from.username !== undefined && { username: from.username }),
+          },
+          chatId: chat.id,
+          chatType: chat.type,
+          chatTitle: chat.title,
+          threadId: threadOf(message),
+          messageId: isEphemeral(message) ? undefined : message.message_id,
+          text: messageText(message),
+        },
+        admitted,
+      );
+    }
+  };
+
   const handle = async (message: TgMessage): Promise<void> => {
     if (bot.setupMode) {
       return handleSetup(message);
@@ -1634,16 +1754,24 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     ) {
       recentForward = { message, at: Date.now() };
     }
+    const access = store.access(bot.ownerId);
     const routed = route(
       message,
       identity,
       {
-        ...store.access(bot.ownerId),
+        ...access,
         // A reply to a message that reached the session continues the conversation.
         wasAddressed: (chatId, messageId) => store.wasAddressed(chatId, messageId),
       },
       commands(),
     );
+    // No access at all (and not a bot: peers are let in by the owner): never the session.
+    const stranger =
+      message.from !== undefined &&
+      message.from.is_bot !== true &&
+      message.from.id !== bot.ownerId &&
+      !access.dmUsers.has(message.from.id) &&
+      !access.groupUsers.has(message.from.id);
     // A message older than stale-after is a backlog Telegram kept while the
     // bot was offline: stored, but not acted on as if it were new.
     const lateBy = Date.now() - message.date * 1000;
@@ -1654,6 +1782,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       tagWatches(),
       message.chat.id,
       message.from !== undefined && allowedIn(message.chat.type, message.from.id),
+      stranger,
     );
     if (message.from !== undefined && message.from.is_bot !== true) {
       // A person wrote: peer bots may talk in this chat again.
@@ -1682,6 +1811,17 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     if (stale && decision.action === "forward" && decision.peer === true) {
       // A peer bot's backlog: stored only, never answered later.
+      return;
+    }
+    if (
+      bot.strangers !== undefined &&
+      stranger &&
+      !forTag &&
+      (decision.action === "refuse" ||
+        (decision.action === "ignore" && decision.reason === "not-allowed"))
+    ) {
+      // Addressed the bot without access: the sidecar's answer, and the owner's request.
+      await onStranger(message, bot.strangers);
       return;
     }
     if (
@@ -2047,7 +2187,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         try {
           // Confirmation buttons of admin actions and permission prompts first;
           // every other press as usual.
-          if (!(await admin.onPress(press)) && !(await permissions.onPress(press))) {
+          if (
+            !(await admin.onPress(press)) &&
+            !(await permissions.onPress(press)) &&
+            !(await accessRequests.onPress(press))
+          ) {
             await onCallback(press);
           }
         } catch (error) {

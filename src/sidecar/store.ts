@@ -60,7 +60,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 22;
+const SCHEMA_VERSION = 23;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -293,6 +293,32 @@ const MANAGED_BOTS_SCHEMA = `
   );
 `;
 
+/**
+ * Schema 23: people without access who addressed the bot, one row each, for
+ * the owner's access request: how often they asked, where last, the owner's
+ * request message, and whether the owner denied them. A grant (or Forget)
+ * removes the row, so asking again after a revoke starts a new request.
+ * Never their messages' text.
+ */
+const ACCESS_REQUESTS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS access_requests (
+    user_id          INTEGER PRIMARY KEY,
+    name             TEXT,
+    username         TEXT,
+    status           TEXT NOT NULL,         -- pending | denied
+    count            INTEGER NOT NULL,
+    first_at         INTEGER NOT NULL,      -- ms since epoch
+    last_at          INTEGER NOT NULL,      -- ms since epoch
+    last_chat_id     INTEGER NOT NULL,
+    last_chat_type   TEXT NOT NULL,
+    last_chat_title  TEXT,
+    last_thread_id   INTEGER,
+    last_message_id  INTEGER,
+    owner_message_id INTEGER,
+    decided_at       INTEGER                -- ms since epoch, when denied
+  );
+`;
+
 /** Unread: a forwarded (collected) message that no history request has returned yet. */
 const UNREAD = "action = 'collect' AND read_at IS NULL";
 
@@ -497,6 +523,36 @@ export interface ReactionChange {
 
 /** What a grant covers: private messages, or mentions in groups. */
 export type AccessScope = "dm" | "group";
+
+/** One attempt by someone without access to reach the bot. */
+export interface AccessAttempt {
+  user: Grantee;
+  chatId: number;
+  chatType: string;
+  chatTitle?: string | undefined;
+  threadId?: number | undefined;
+  /** Their message (none for ephemeral ones, which have no message id). */
+  messageId?: number | undefined;
+  at: number;
+}
+
+/** A person's standing access request (see ACCESS_REQUESTS_SCHEMA). */
+export interface AccessRequest {
+  userId: number;
+  name?: string;
+  username?: string;
+  status: "pending" | "denied";
+  count: number;
+  firstAt: number;
+  lastAt: number;
+  lastChatId: number;
+  lastChatType: string;
+  lastChatTitle?: string;
+  lastThreadId?: number;
+  lastMessageId?: number;
+  ownerMessageId?: number;
+  decidedAt?: number;
+}
 
 export interface AccessGrant {
   userId: number;
@@ -703,6 +759,7 @@ export class MessageStore {
     db.exec(SESSION_SETTINGS_SCHEMA); // 19 → 20: the attached session's runtime settings
     db.exec(PEERS_SCHEMA); // 20 → 21: peer bots
     db.exec(MANAGED_BOTS_SCHEMA); // 21 → 22: bots this bot manages
+    db.exec(ACCESS_REQUESTS_SCHEMA); // 22 → 23: access requests from people without access
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -2377,6 +2434,104 @@ export class MessageStore {
       groupUsers: new Set(grants.filter((g) => g.group).map((g) => g.userId)),
       peerBots: new Set(this.peers().map((peer) => peer.botId)),
     };
+  }
+
+  /**
+   * Counts one more attempt by someone without access (creating their request
+   * on the first) and returns the request as it is now.
+   */
+  noteAccessAttempt(attempt: AccessAttempt): AccessRequest {
+    this.#db
+      .prepare(
+        `INSERT INTO access_requests (user_id, name, username, status, count, first_at, last_at,
+           last_chat_id, last_chat_type, last_chat_title, last_thread_id, last_message_id)
+         VALUES (?, ?, ?, 'pending', 1, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET
+           name = coalesce(excluded.name, name),
+           username = coalesce(excluded.username, username),
+           count = count + 1,
+           last_at = excluded.last_at,
+           last_chat_id = excluded.last_chat_id,
+           last_chat_type = excluded.last_chat_type,
+           last_chat_title = excluded.last_chat_title,
+           last_thread_id = excluded.last_thread_id,
+           last_message_id = excluded.last_message_id`,
+      )
+      .run(
+        attempt.user.id,
+        attempt.user.name ?? null,
+        attempt.user.username ?? null,
+        attempt.at,
+        attempt.at,
+        attempt.chatId,
+        attempt.chatType,
+        attempt.chatTitle ?? null,
+        attempt.threadId ?? null,
+        attempt.messageId ?? null,
+      );
+    return this.accessRequest(attempt.user.id) as AccessRequest;
+  }
+
+  /** Someone's access request, if they have one. */
+  accessRequest(userId: number): AccessRequest | undefined {
+    const row = this.#db.prepare("SELECT * FROM access_requests WHERE user_id = ?").get(userId) as
+      | {
+          user_id: number;
+          name: string | null;
+          username: string | null;
+          status: string;
+          count: number;
+          first_at: number;
+          last_at: number;
+          last_chat_id: number;
+          last_chat_type: string;
+          last_chat_title: string | null;
+          last_thread_id: number | null;
+          last_message_id: number | null;
+          owner_message_id: number | null;
+          decided_at: number | null;
+        }
+      | undefined;
+    if (row === undefined) {
+      return undefined;
+    }
+    return {
+      userId: row.user_id,
+      ...(row.name !== null && { name: row.name }),
+      ...(row.username !== null && { username: row.username }),
+      status: row.status === "denied" ? "denied" : "pending",
+      count: row.count,
+      firstAt: row.first_at,
+      lastAt: row.last_at,
+      lastChatId: row.last_chat_id,
+      lastChatType: row.last_chat_type,
+      ...(row.last_chat_title !== null && { lastChatTitle: row.last_chat_title }),
+      ...(row.last_thread_id !== null && { lastThreadId: row.last_thread_id }),
+      ...(row.last_message_id !== null && { lastMessageId: row.last_message_id }),
+      ...(row.owner_message_id !== null && { ownerMessageId: row.owner_message_id }),
+      ...(row.decided_at !== null && { decidedAt: row.decided_at }),
+    };
+  }
+
+  /** The owner's message about a request, once it is sent. */
+  setAccessRequestMessage(userId: number, messageId: number): void {
+    this.#db
+      .prepare("UPDATE access_requests SET owner_message_id = ? WHERE user_id = ?")
+      .run(messageId, userId);
+  }
+
+  /** The owner denied a request: later attempts are refused without asking again. */
+  denyAccessRequest(userId: number, at = Date.now()): boolean {
+    const result = this.#db
+      .prepare("UPDATE access_requests SET status = 'denied', decided_at = ? WHERE user_id = ?")
+      .run(at, userId);
+    return Number(result.changes) > 0;
+  }
+
+  /** Drops a request (after a grant, or Forget): the next attempt asks the owner again. */
+  dropAccessRequest(userId: number): boolean {
+    const result = this.#db.prepare("DELETE FROM access_requests WHERE user_id = ?").run(userId);
+    return Number(result.changes) > 0;
   }
 
   /**

@@ -236,6 +236,47 @@ export interface BotConfig {
   statusMessage?: StatusMessageConfig;
   /** The manager bot that created it, for bots that come from `managed-bots.yaml`. */
   managedBy?: string;
+  /**
+   * Messages from people without access that address the bot (`strangers:`):
+   * a fixed refusal or silence, never the session, and a request to the owner.
+   * Absent means as before (bots built in code, such as tests): a refusal in
+   * private chats, silence in groups, no request; the config file always sets it.
+   */
+  strangers?: StrangersConfig;
+}
+
+/** What happens to a message from someone without access that addresses the bot. */
+export type StrangerRoute = "refuse" | "ignore";
+export const STRANGER_ROUTES: readonly StrangerRoute[] = ["refuse", "ignore"];
+
+/** The settings of `strangers:` that a group may override. */
+export interface StrangerRules {
+  /** refuse (default): a fixed answer, ephemeral in groups; ignore: nothing. */
+  route: StrangerRoute;
+  /** The refusal; the sidecar's default text when absent. */
+  refusal?: string;
+  /** At most this many refusals per person per hour; after that, silence. */
+  ratePerHour: number;
+}
+
+/** The `strangers:` section of a bot. */
+export interface StrangersConfig extends StrangerRules {
+  /** Ask the owner, once per person, whether to give them access (`ask-owner`, default true). */
+  askOwner: boolean;
+  /** Per-group overrides (`groups:`), by chat id. */
+  groups: ReadonlyMap<number, StrangerRules>;
+}
+
+export const DEFAULT_STRANGERS: StrangersConfig = {
+  route: "refuse",
+  ratePerHour: 3,
+  askOwner: true,
+  groups: new Map(),
+};
+
+/** The rules for strangers in one chat: the group's override, else the bot's. */
+export function strangerRules(config: StrangersConfig, chatId: number): StrangerRules {
+  return config.groups.get(chatId) ?? config;
 }
 
 /** The `status-message` setting of a bot. */
@@ -796,9 +837,11 @@ export function parseConfig(
           "tags",
           "peers",
           "status-message",
+          "strangers",
         ],
         where,
       );
+      const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
       const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
@@ -898,6 +941,7 @@ export function parseConfig(
         tags,
         peers,
         statusMessage,
+        strangers,
         ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
       });
     }
@@ -1275,6 +1319,64 @@ function parsePeerLimits(value: unknown, where: string): PeerLimits {
   return {
     ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
     maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain),
+  };
+}
+
+/**
+ * `strangers:`: route (refuse | ignore), refusal, rate-per-hour and ask-owner,
+ * and `groups:` overriding route, refusal and rate-per-hour per chat id.
+ */
+function parseStrangers(value: unknown, where: string): StrangersConfig {
+  if (value === undefined || value === null) {
+    return DEFAULT_STRANGERS;
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["route", "refusal", "rate-per-hour", "ask-owner", "groups"], where);
+  const base = parseStrangerRules(map, DEFAULT_STRANGERS, where);
+  const groups = new Map<number, StrangerRules>();
+  if (map.groups !== undefined && map.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+      const chatId = Number(key);
+      const at = `${where}.groups.${key}`;
+      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+        throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
+      }
+      const rules = entry === null ? {} : expectMap(entry, at);
+      rejectUnknownKeys(rules, ["route", "refusal", "rate-per-hour"], at);
+      groups.set(chatId, parseStrangerRules(rules, base, at));
+    }
+  }
+  return {
+    ...base,
+    askOwner: optionalBoolean(map["ask-owner"], `${where}.ask-owner`) ?? DEFAULT_STRANGERS.askOwner,
+    groups,
+  };
+}
+
+function parseStrangerRules(
+  map: Record<string, unknown>,
+  fallback: StrangerRules,
+  where: string,
+): StrangerRules {
+  const route = map.route ?? fallback.route;
+  if (route === "triage" || route === "agent") {
+    throw new ConfigError(`${where}.route: ${route} is not supported yet; use refuse or ignore`);
+  }
+  if (!STRANGER_ROUTES.includes(route as StrangerRoute)) {
+    throw new ConfigError(`${where}.route must be refuse or ignore`);
+  }
+  const refusal = map.refusal ?? fallback.refusal;
+  if (refusal !== undefined && (typeof refusal !== "string" || refusal.trim() === "")) {
+    throw new ConfigError(`${where}.refusal must be a non-empty text`);
+  }
+  const rate = map["rate-per-hour"] ?? fallback.ratePerHour;
+  if (typeof rate !== "number" || !Number.isSafeInteger(rate) || rate <= 0) {
+    throw new ConfigError(`${where}.rate-per-hour must be a positive whole number`);
+  }
+  return {
+    route: route as StrangerRoute,
+    ...(refusal !== undefined && { refusal: (refusal as string).trim() }),
+    ratePerHour: rate,
   };
 }
 
