@@ -76,15 +76,18 @@ import {
   BOT_COMMANDS,
   type IgnoreReason,
   isEphemeral,
+  messageText,
   originName,
   REFUSAL,
   type Route,
+  replyTarget,
   route,
   senderName,
   type TgMessage,
   type TgUser,
 } from "./routing.js";
 import {
+  type ForwardRequest,
   type HistoryLookup,
   type IncomingMessage,
   NO_SESSION_REPLY,
@@ -820,6 +823,46 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     return { own, name };
   };
 
+  /**
+   * Forwards (or copies) messages with Telegram's batch methods and records
+   * what was sent in the audit trail, described from the stored originals.
+   */
+  const forwardMessages = async (request: ForwardRequest): Promise<number[]> => {
+    const result = await telegram.callApi(request.copy ? "copyMessages" : "forwardMessages", {
+      chat_id: request.chatId,
+      from_chat_id: request.fromChatId,
+      message_ids: request.messageIds,
+      ...(request.threadId !== undefined && { message_thread_id: request.threadId }),
+      ...(request.silent && { disable_notification: true }),
+      ...(request.protect && { protect_content: true }),
+    });
+    const messageIds = Array.isArray(result)
+      ? result
+          .map((entry) => (entry as { message_id?: unknown }).message_id)
+          .filter((value): value is number => typeof value === "number")
+      : [];
+    const originals = store.history({
+      chatId: request.fromChatId,
+      range: { kind: "list", ids: request.messageIds },
+      limit: request.messageIds.length,
+    }).messages;
+    const first = originals.find((message) => message.text !== undefined)?.text;
+    const label = request.copy ? "copied" : "forwarded";
+    const count = request.messageIds.length;
+    const head =
+      `[${label} ${count} message${count === 1 ? "" : "s"} from chat ${request.fromChatId}: ` +
+      `${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
+    recordSent({
+      chatId: request.chatId,
+      threadId: request.threadId,
+      messageIds,
+      text: first === undefined ? head : `${head} ${first}`,
+      by: sessionBy(),
+    });
+    await answered(request.chatId);
+    return messageIds;
+  };
+
   /** Edits one of the bot's own messages: its text or caption, and its buttons. */
   const editOwn = async (
     chatId: number,
@@ -1409,7 +1452,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     // "typing…" (the whole chat would see it), and their media is described
     // only (it cannot be told apart by message id for download).
     const ephemeral = isEphemeral(message) ? message.ephemeral_message_id : undefined;
-    const target = message.reply_to_message;
+    // A forum topic's first message is not a reply target: every topic message "replies" to it.
+    const target = replyTarget(message);
     const replyToEphemeral =
       target !== undefined && isEphemeral(target) ? target.ephemeral_message_id : undefined;
     const replyTo =
@@ -1627,7 +1671,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       const forwardedFrom =
         message.forward_origin !== undefined ? originName(message.forward_origin) : undefined;
       await server.deliverMessage(
-        await incoming(message, message.text ?? message.caption ?? "", {
+        await incoming(message, messageText(message) ?? "", {
           tag: tagDelivery(tagged, false, forwardedFrom),
         }),
       );
@@ -2300,6 +2344,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       edit: (chatId, request) => editOwn(chatId, request),
       delete: (chatId, request) => deleteOwn(chatId, request),
     },
+    forward: (request) => forwardMessages(request),
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
     bots: (ask) => handleBotsRequest(managed, ask),
     access: (ask) =>

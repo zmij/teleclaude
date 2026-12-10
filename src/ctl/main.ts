@@ -21,6 +21,9 @@
 //          "buttons":[[…]] | "removeButtons":true, "linkPreview":false}   (the bot's own messages only)
 //   node ctl.mjs delete-own --session <id> [--bot <name>] [--chat <id>] (--ids 42,43 | --ephemeral <id>)
 //       (--to-user: ephemeral in a group, only that user sees it; --buttons: [[{"text":"Yes","label":"yes"}]])
+//   node ctl.mjs forward --session <id> [--bot <name>] [--from-chat <id>] --ids 42,43
+//       [--chat <id>] [--thread <id>] [--copy] [--protect] [--silent]
+//       (--copy: without the "Forwarded from" header; both chats default to the owner's)
 //   node ctl.mjs button-presses --session <id> [--bot <name>] [--chat <id>] --message <id>
 //   node ctl.mjs react --session <id> [--bot <name>] [--chat <id>] --message <id> [--emoji 👍 | --custom-emoji <id>]
 //       (no --emoji clears the bot's reaction)
@@ -172,6 +175,9 @@ const options = {
   target: { type: "string" },
   who: { type: "string" },
   scope: { type: "string" },
+  "from-chat": { type: "string" },
+  copy: { type: "boolean" },
+  protect: { type: "boolean" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -663,6 +669,26 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(chatId !== undefined && { chatId }),
         ...(ids !== undefined && { messageIds: ids }),
         ...(ephemeralId !== undefined && { ephemeralId }),
+      };
+    }
+    case "forward": {
+      if (values.ids === undefined) {
+        throw new Error("--ids is required: the message ids to forward, such as 42,43");
+      }
+      const fromChatId = integer("from-chat", values["from-chat"]);
+      const chatId = integer("chat", values.chat);
+      const threadId = integer("thread", values.thread);
+      const messageIds = values.ids.split(",").map((id) => integer("ids", id.trim()) as number);
+      return {
+        type: "forward",
+        sessionId,
+        messageIds,
+        ...(fromChatId !== undefined && { fromChatId }),
+        ...(chatId !== undefined && { chatId }),
+        ...(threadId !== undefined && { threadId }),
+        ...(values.copy === true && { copy: true }),
+        ...(values.protect === true && { protect: true }),
+        ...(values.silent === true && { silent: true }),
       };
     }
     case "admin": {

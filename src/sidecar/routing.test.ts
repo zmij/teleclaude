@@ -4,9 +4,12 @@ import {
   isEphemeral,
   isEphemeralToBot,
   mentionsBot,
+  messageText,
+  replyTarget,
   route,
   senderName,
   type TgMessage,
+  textWithLinks,
 } from "./routing.js";
 
 const bot = { id: 900, username: "Test_Bot" };
@@ -474,5 +477,68 @@ describe("senderName", () => {
     expect(senderName({ id: 1, first_name: "Ada", last_name: "L" })).toBe("Ada L");
     expect(senderName({ id: 1, username: "ada" })).toBe("ada");
     expect(senderName(undefined)).toBeUndefined();
+  });
+});
+
+describe("textWithLinks", () => {
+  it("writes each text link's address after its text", () => {
+    const text = "See Releases and docs.";
+    expect(
+      textWithLinks(text, [
+        { type: "text_link", offset: 4, length: 8, url: "https://t.me/c/1/13/16" },
+        { type: "text_link", offset: 17, length: 4, url: "https://example.com/docs" },
+        { type: "bold", offset: 0, length: 3 },
+      ]),
+    ).toBe("See Releases (https://t.me/c/1/13/16) and docs (https://example.com/docs).");
+  });
+
+  it("counts offsets in UTF-16 units, so emoji before a link keep it in place", () => {
+    // "🗓" is two UTF-16 units; the link covers "Roadmap".
+    const text = "🗓 Roadmap sync";
+    expect(
+      textWithLinks(text, [{ type: "text_link", offset: 3, length: 7, url: "https://x.y" }]),
+    ).toBe("🗓 Roadmap (https://x.y) sync");
+  });
+
+  it("leaves a link whose text is its address, and text without links, as they are", () => {
+    expect(
+      textWithLinks("https://x.y", [
+        { type: "text_link", offset: 0, length: 11, url: "https://x.y" },
+      ]),
+    ).toBe("https://x.y");
+    expect(textWithLinks("plain", undefined)).toBe("plain");
+  });
+
+  it("is used for captions too", () => {
+    expect(
+      messageText({
+        message_id: 1,
+        date: 1,
+        chat: { id: 1, type: "private" },
+        caption: "photo of Releases",
+        caption_entities: [{ type: "text_link", offset: 9, length: 8, url: "https://r" }],
+      }),
+    ).toBe("photo of Releases (https://r)");
+  });
+});
+
+describe("replyTarget", () => {
+  const root: TgMessage = { message_id: 7, date: 1, chat: { id: -1, type: "supergroup" } };
+  const inTopic = (reply: TgMessage): TgMessage => ({
+    message_id: 20,
+    date: 1,
+    chat: { id: -1, type: "supergroup" },
+    is_topic_message: true,
+    message_thread_id: 7,
+    reply_to_message: reply,
+  });
+
+  it("is none for the topic's first message, which every topic message replies to", () => {
+    expect(replyTarget(inTopic(root))).toBeUndefined();
+  });
+
+  it("is the replied-to message for a real reply inside a topic", () => {
+    const earlier: TgMessage = { message_id: 15, date: 1, chat: { id: -1, type: "supergroup" } };
+    expect(replyTarget(inTopic(earlier))?.message_id).toBe(15);
   });
 });

@@ -58,6 +58,8 @@ export interface TgEntity {
   offset: number;
   length: number;
   user?: TgUser | undefined;
+  /** Set on text_link entities: where the link goes. */
+  url?: string | undefined;
 }
 
 /** Where a forwarded message came from (Bot API `MessageOrigin`, simplified). */
@@ -238,7 +240,7 @@ export function route(
   if (from.is_bot) {
     return routePeer(message, bot, access);
   }
-  const text = message.text ?? message.caption;
+  const text = messageText(message);
 
   // Forwarded messages are someone else's words: never a command or an
   // instruction, whatever they contain.
@@ -345,7 +347,7 @@ function routePeer(message: TgMessage, bot: BotIdentity, access: Access): Route 
   if (!addressed) {
     return { action: "ignore", reason: "peer-not-addressed" };
   }
-  const routed = deliverable(message, message.text ?? message.caption);
+  const routed = deliverable(message, messageText(message));
   return routed.action === "forward" ? { ...routed, peer: true } : routed;
 }
 
@@ -412,11 +414,59 @@ export function isEphemeralToBot(message: TgMessage, bot: BotIdentity): boolean 
  * the topic's first message, which is not a reply to the bot.
  */
 export function repliesToBot(message: TgMessage, bot: BotIdentity): boolean {
+  const target = replyTarget(message);
+  return target !== undefined && target.from?.id === bot.id;
+}
+
+/**
+ * The message this one really replies to: none when it only "replies" to its
+ * forum topic's first message, as every message in a topic does.
+ */
+export function replyTarget(message: TgMessage): TgMessage | undefined {
   const target = message.reply_to_message;
-  if (target === undefined || target.from?.id !== bot.id) {
-    return false;
+  if (target === undefined) {
+    return undefined;
   }
-  return !(message.is_topic_message === true && target.message_id === message.message_thread_id);
+  return message.is_topic_message === true && target.message_id === message.message_thread_id
+    ? undefined
+    : target;
+}
+
+/**
+ * A message's text (or caption) with the address of each text link written
+ * after it, "Releases (https://…)", since the delivered text has no markup and
+ * the address would be lost otherwise. A link whose text already is its
+ * address is left as it is. Offsets are UTF-16 code units, as JavaScript
+ * strings are.
+ */
+export function textWithLinks(text: string, entities: readonly TgEntity[] | undefined): string {
+  const links = (entities ?? [])
+    .filter(
+      (entity): entity is TgEntity & { url: string } =>
+        entity.type === "text_link" && typeof entity.url === "string" && entity.url !== "",
+    )
+    .filter((entity) => text.slice(entity.offset, entity.offset + entity.length) !== entity.url)
+    .sort((a, b) => b.offset + b.length - (a.offset + a.length));
+  let out = text;
+  // From the end, so the earlier offsets stay valid.
+  for (const link of links) {
+    const end = link.offset + link.length;
+    if (end > out.length) {
+      continue;
+    }
+    out = `${out.slice(0, end)} (${link.url})${out.slice(end)}`;
+  }
+  return out;
+}
+
+/** A message's text, else its caption, with text links' addresses kept (see textWithLinks). */
+export function messageText(message: TgMessage): string | undefined {
+  if (message.text !== undefined) {
+    return textWithLinks(message.text, message.entities);
+  }
+  return message.caption === undefined
+    ? undefined
+    : textWithLinks(message.caption, message.caption_entities);
 }
 
 /** Whether the message mentions the bot by @username or as a text mention. */

@@ -629,6 +629,8 @@ const EDIT_TOOL = "edit";
 const EDIT_TOOL_NAME = "mcp__teleclaude__edit";
 const UNSEND_TOOL = "unsend";
 const UNSEND_TOOL_NAME = "mcp__teleclaude__unsend";
+const FORWARD_TOOL = "forward";
+const FORWARD_TOOL_NAME = "mcp__teleclaude__forward";
 const TOOL_NAME = "mcp__teleclaude__send";
 const INFO_TOOL = "info";
 const INFO_TOOL_NAME = "mcp__teleclaude__info";
@@ -1153,6 +1155,43 @@ export const register: Register = (on, options) => {
             bot: { type: "string", description: "The bot; defaults to the latest one." },
             chat_id: { type: "integer", description: "Its chat; defaults to the latest one." },
           },
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
+        name: FORWARD_TOOL,
+        description:
+          "Forward Telegram messages to another chat or forum topic through a teleclaude bot, or " +
+          "copy them (copy: true) so they arrive without the 'Forwarded from' header. The source " +
+          "must be a chat the bot may read (as history), the target one it may send to (as send). " +
+          "Without from_chat_id it forwards from the latest chat; without chat_id, to it as well " +
+          "(give thread_id for another topic of the same group).",
+        inputSchema: {
+          type: "object",
+          properties: {
+            message_ids: {
+              type: "array",
+              items: { type: "integer" },
+              description: "1 to 100 message ids of the source chat.",
+            },
+            from_chat_id: {
+              type: "integer",
+              description: "Chat the messages are in; defaults to the latest one.",
+            },
+            chat_id: {
+              type: "integer",
+              description: "Chat to send to; defaults to the latest one.",
+            },
+            thread_id: { type: "integer", description: "Forum topic in the target chat." },
+            copy: {
+              type: "boolean",
+              description: "Send copies without the 'Forwarded from' header (default: forward).",
+            },
+            protect: { type: "boolean", description: "Forbid forwarding and saving them." },
+            silent: { type: "boolean", description: "Send without a notification sound." },
+            bot: { type: "string", description: "The bot; defaults to the latest one." },
+          },
+          required: ["message_ids"],
         },
         isDeferred: true,
       });
@@ -2746,6 +2785,60 @@ export const register: Register = (on, options) => {
       ? { result: `teleclaude: ${result.own.summary}.` }
       : { deny: failure(result) };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: deleting failed" }));
+
+  on("tool.run", { tool: FORWARD_TOOL_NAME }, async ($, e) => {
+    if (botOfAgent(e.agentId) !== undefined) {
+      return { deny: "the Telegram agent cannot forward messages" };
+    }
+    const input = e as unknown as {
+      message_ids?: unknown;
+      from_chat_id?: unknown;
+      chat_id?: unknown;
+      thread_id?: unknown;
+      copy?: unknown;
+      protect?: unknown;
+      silent?: unknown;
+      bot?: unknown;
+    };
+    const ids = Array.isArray(input.message_ids)
+      ? input.message_ids.filter((id) => Number.isSafeInteger(id))
+      : [];
+    if (ids.length === 0) {
+      return { deny: "message_ids must list the messages to forward" };
+    }
+    // The target defaults to the latest chat, like send; so does the source.
+    const target = ownMessageTarget(input.bot, input.chat_id);
+    const args = ["forward", ...target.args, `--ids=${ids.join(",")}`];
+    const from =
+      typeof input.from_chat_id === "number"
+        ? input.from_chat_id
+        : lastChat !== undefined && (target.bot === undefined || target.bot === lastChat.bot)
+          ? lastChat.chatId
+          : undefined;
+    if (from !== undefined) {
+      args.push(`--from-chat=${from}`);
+    }
+    if (typeof input.thread_id === "number") {
+      args.push(`--thread=${input.thread_id}`);
+    }
+    for (const flag of ["copy", "protect", "silent"] as const) {
+      if (input[flag] === true) {
+        args.push(`--${flag}`);
+      }
+    }
+    const bot = target.bot ?? (await defaultBot($));
+    const result = await ctl($, args, bot);
+    if (!result.ok) {
+      return { deny: failure(result) };
+    }
+    const sent = result.sent?.messageIds ?? [];
+    const verb = input.copy === true ? "Copied" : "Forwarded";
+    return {
+      result:
+        `${verb} ${ids.length} message${ids.length === 1 ? "" : "s"} via ${bot ?? "the bot"}` +
+        (sent.length > 0 ? ` (sent as ${sent.map((id) => `#${id}`).join(", ")}).` : "."),
+    };
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: forwarding failed" }));
 
   on("tool.run", { tool: INFO_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as { bot?: unknown; chat_id?: unknown };
