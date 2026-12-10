@@ -542,3 +542,109 @@ describe("replyTarget", () => {
     expect(replyTarget(inTopic(earlier))?.message_id).toBe(15);
   });
 });
+
+describe("route: replies that continue a conversation with the bot", () => {
+  const PEER = 70;
+  const OTHER_BOT = 71;
+  const chat = { id: -100123, type: "supergroup" as const, title: "Team" };
+  /** A message someone wrote earlier that mentions @Test_Bot (or another bot). */
+  const mentioning = (handle = "@test_bot"): TgMessage => ({
+    message_id: 20,
+    date: 1_700_000_000,
+    chat,
+    from: { id: 55, first_name: "Someone" },
+    text: `${handle} can you check`,
+    entities: [{ type: "mention", offset: 0, length: handle.length }],
+  });
+  const plain: TgMessage = {
+    message_id: 21,
+    date: 1_700_000_000,
+    chat,
+    from: { id: OWNER, first_name: "Owner" },
+    text: "a follow-up",
+  };
+  const replyTo = (from: number, target: TgMessage): TgMessage => ({
+    ...group(from, "and one more thing"),
+    reply_to_message: target,
+  });
+  const asBot = (message: TgMessage, id: number): TgMessage => ({
+    ...message,
+    from: { id, is_bot: true, first_name: "B", username: `b${id}` },
+  });
+  /** This bot's store says message 21 of the chat reached the session. */
+  const delivered = (ids: number[]): Access["wasAddressed"] => {
+    return (chatId, messageId) => chatId === chat.id && ids.includes(messageId);
+  };
+
+  it("addresses the bot when the replied-to message mentions it, under the usual access", () => {
+    const target = mentioning();
+    expect(route(replyTo(OWNER, target), bot, access)).toEqual({
+      action: "forward",
+      text: "and one more thing",
+    });
+    expect(route(replyTo(FRIEND, target), bot, access)).toEqual({
+      action: "forward",
+      text: "and one more thing",
+    });
+    expect(route(replyTo(STRANGER, target), bot, access)).toEqual({
+      action: "ignore",
+      reason: "not-allowed",
+    });
+  });
+
+  it("does not address the bot for a reply to a message that mentions another bot", () => {
+    expect(route(replyTo(OWNER, mentioning("@other_bot")), bot, access)).toEqual({
+      action: "ignore",
+      reason: "not-addressed",
+    });
+  });
+
+  it("follows a reply chain: a reply to a message that reached the session addresses the bot", () => {
+    // #27 the bot's message, #28 a reply to it (delivered), #29 a reply to #28.
+    const withStore: Access = { ...access, wasAddressed: delivered([21]) };
+    expect(route(replyTo(OWNER, plain), bot, withStore)).toEqual({
+      action: "forward",
+      text: "and one more thing",
+    });
+    expect(route(replyTo(FRIEND, plain), bot, withStore)).toEqual({
+      action: "forward",
+      text: "and one more thing",
+    });
+    expect(route(replyTo(STRANGER, plain), bot, withStore)).toEqual({
+      action: "ignore",
+      reason: "not-allowed",
+    });
+  });
+
+  it("does not follow a reply to a message that never reached the session through this bot", () => {
+    // Ignored here (or delivered only through another bot, whose store this isn't).
+    const withStore: Access = { ...access, wasAddressed: delivered([]) };
+    expect(route(replyTo(OWNER, plain), bot, withStore)).toEqual({
+      action: "ignore",
+      reason: "not-addressed",
+    });
+    // Without a store lookup, only the replied-to message itself is checked.
+    expect(route(replyTo(OWNER, plain), bot, access)).toEqual({
+      action: "ignore",
+      reason: "not-addressed",
+    });
+  });
+
+  it("lets an allowed peer bot continue the same way, and no other bot", () => {
+    const peers: Access = { ...access, peerBots: new Set([PEER]), wasAddressed: delivered([21]) };
+    expect(route(asBot(replyTo(OWNER, mentioning()), PEER), bot, peers)).toEqual({
+      action: "forward",
+      text: "and one more thing",
+      peer: true,
+    });
+    expect(route(asBot(replyTo(OWNER, plain), PEER), bot, peers)).toEqual({
+      action: "forward",
+      text: "and one more thing",
+      peer: true,
+    });
+    expect(route(asBot(replyTo(OWNER, mentioning()), OTHER_BOT), bot, peers)).toEqual({
+      action: "ignore",
+      reason: "from-bot",
+    });
+  });
+});

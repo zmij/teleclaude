@@ -44,6 +44,8 @@ export interface StoredStatus {
   row: number;
   messageId: number;
   text: string;
+  /** Whether the store knows it pinned. */
+  pinned?: boolean | undefined;
 }
 
 export interface StatusBoardDeps {
@@ -51,20 +53,33 @@ export interface StatusBoardDeps {
   send: (text: string) => Promise<number>;
   /** Edits the status message in place. */
   edit: (messageId: number, text: string) => Promise<void>;
-  /** Pins it silently (only when configured). */
+  /**
+   * Pins it silently (only when configured). The current message is pinned
+   * whenever the store doesn't know it pinned, so turning pinning on later
+   * pins the message already there.
+   */
   pin?: ((messageId: number) => Promise<void>) | undefined;
+  /** Unpins a replaced status message (best effort, only when pinning). */
+  unpin?: ((messageId: number) => Promise<void>) | undefined;
   snapshot: () => Promise<StatusSnapshot>;
   store: {
     current: () => StoredStatus | undefined;
     sent: (messageId: number, text: string) => void;
     edited: (row: number, text: string) => void;
     retired: (row: number) => void;
+    /** Records that the status message is pinned. */
+    pinned?: (messageId: number) => void;
   };
   /** One silent line of its own, for a session that stays disconnected. */
   sendLine: (text: string) => Promise<void>;
   now: () => number;
   /** 0 turns the disconnected line off. */
   disconnectedAfterMs: number;
+  /**
+   * Whether a session is attached right now. The disconnected line is never
+   * sent while one is, even when its attach was noted before the board started.
+   */
+  attached?: () => boolean;
   /** Updates coming close together are coalesced into one edit. */
   debounceMs?: number;
   log: (
@@ -150,6 +165,8 @@ export class StatusBoard {
   /** Updates run one at a time, so two can't both send a new message. */
   #chain: Promise<void> = Promise.resolve();
   #closed = false;
+  /** Pinning failed once (no right, ...): logged, and not tried again until the next start. */
+  #pinFailed = false;
 
   constructor(deps: StatusBoardDeps) {
     this.#deps = deps;
@@ -173,7 +190,9 @@ export class StatusBoard {
       this.#recent = recentLinesOf(stored.text);
     }
     this.#push(note);
-    if (dropped !== undefined) {
+    // A session can attach again while the sidecar starts, before the board
+    // does: then nothing dropped.
+    if (dropped !== undefined && this.#deps.attached?.() !== true) {
       this.#armDisconnected(dropped);
     }
     this.#schedule();
@@ -247,6 +266,11 @@ export class StatusBoard {
   }
 
   async #write(): Promise<void> {
+    await this.#writeText();
+    await this.#ensurePinned();
+  }
+
+  async #writeText(): Promise<void> {
     let text: string;
     try {
       text = renderStatus(await this.#deps.snapshot(), this.#recent, this.#deps.now(), this.#clock);
@@ -281,6 +305,10 @@ export class StatusBoard {
         return;
       }
       this.#safeStore(() => this.#deps.store.retired(stored.row));
+      if (stored.pinned === true && this.#deps.unpin !== undefined) {
+        // The old pin would linger above the new message; dropping it is best effort.
+        await this.#deps.unpin(stored.messageId).catch(() => undefined);
+      }
       await this.#sendNew(text, "replaced");
       return;
     }
@@ -307,16 +335,31 @@ export class StatusBoard {
       how === "sent" ? "status message sent" : "status message replaced",
       { message_id: messageId },
     );
-    if (this.#deps.pin !== undefined) {
-      try {
-        await this.#deps.pin(messageId);
-      } catch (error) {
-        this.#deps.log("warn", "status.failed", "pinning the status message failed", {
-          message_id: messageId,
-          error: (error as Error).message,
-        });
-      }
+  }
+
+  /** Pins the current status message when configured and not yet pinned. */
+  async #ensurePinned(): Promise<void> {
+    if (this.#deps.pin === undefined || this.#pinFailed) {
+      return;
     }
+    const stored = this.#safeCurrent();
+    if (stored === undefined || stored.pinned === true) {
+      return;
+    }
+    try {
+      await this.#deps.pin(stored.messageId);
+    } catch (error) {
+      this.#pinFailed = true;
+      this.#deps.log("warn", "status.failed", "pinning the status message failed", {
+        message_id: stored.messageId,
+        error: (error as Error).message,
+      });
+      return;
+    }
+    this.#safeStore(() => this.#deps.store.pinned?.(stored.messageId));
+    this.#deps.log("info", "status.pinned", "status message pinned", {
+      message_id: stored.messageId,
+    });
   }
 
   #armDisconnected(text: string): void {
@@ -327,6 +370,9 @@ export class StatusBoard {
     }
     this.#disconnectedTimer = setTimeout(() => {
       this.#disconnectedTimer = undefined;
+      if (this.#deps.attached?.() === true) {
+        return;
+      }
       const minutes = Math.round(after / 60_000);
       const line = `No session connected for ${minutes >= 1 ? `${minutes} min` : `${Math.round(after / 1000)}s`} (${text.replace(/\.$/, "")}).`;
       this.#deps.sendLine(line).catch((error: unknown) => {

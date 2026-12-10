@@ -2350,6 +2350,53 @@ describe("sidecar with Telegram, store and sessions", () => {
       ]);
     });
 
+    it("delivers a follow-up reply to a reply that reached the session", async () => {
+      const events = await attachedSession("a");
+      // #27: the bot's message; #28: the owner replies to it (delivered: a reply to the bot).
+      const botMessage: TgMessage = {
+        ...inGroup(OWNER, "", false),
+        message_id: 27,
+        from: { id: 900, is_bot: true, first_name: "Bot", username: "test_bot" },
+        text: "the plan",
+      };
+      const first: TgMessage = {
+        ...inGroup(OWNER, "looks good", false),
+        message_id: 28,
+        reply_to_message: botMessage,
+      };
+      await telegram.receive(first);
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({ type: "message", text: "looks good" }),
+      );
+      // #29: the owner replies to #28, not to the bot: still the same conversation.
+      await telegram.receive({
+        ...inGroup(OWNER, "humans often do that for follow-ups", false),
+        message_id: 29,
+        reply_to_message: first,
+      });
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          type: "message",
+          text: "humans often do that for follow-ups",
+        }),
+      );
+      // A reply to a message that never reached the session stays unaddressed.
+      const chatter: TgMessage = { ...inGroup(FRIEND, "unrelated", false), message_id: 30 };
+      await telegram.receive(chatter);
+      await telegram.receive({
+        ...inGroup(OWNER, "replying to chatter", false),
+        message_id: 31,
+        reply_to_message: chatter,
+      });
+      await telegram.receive({ ...inGroup(OWNER, "@test_bot marker"), message_id: 32 });
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({ type: "message", text: "@test_bot marker" }),
+      );
+      expect(events.some((e) => e.type === "message" && e.text === "replying to chatter")).toBe(
+        false,
+      );
+    });
+
     it("keeps link addresses in delivered text and in history", async () => {
       const events = await attachedSession("a");
       const text = "@test_bot 🗓 state is in Releases";

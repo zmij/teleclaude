@@ -53,6 +53,11 @@ function setup(overrides: Partial<StatusBoardDeps> = {}) {
       retired: () => {
         stored = undefined;
       },
+      pinned: (messageId) => {
+        if (stored?.messageId === messageId) {
+          stored = { ...stored, pinned: true };
+        }
+      },
     },
     sendLine: async (text) => {
       lines.push(text);
@@ -236,6 +241,32 @@ describe("StatusBoard", () => {
     await t.board.close();
   });
 
+  it("does not watch a session that attached again before the board started", async () => {
+    // Seen live: the session reattached while the new sidecar set its menus,
+    // so its attach was noted before start() and nothing disarmed the timer.
+    let attached = true;
+    const t = setup({ attached: () => attached });
+    t.board.start("Sidecar started.", "teleclaude disconnected (the sidecar restarted).");
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(t.lines).toHaveLength(0);
+    // A later drop is still reported.
+    attached = false;
+    await t.board.event("disconnected", "teleclaude disconnected.");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(t.lines).toEqual(["No session connected for 10 min (teleclaude disconnected)."]);
+    await t.board.close();
+  });
+
+  it("stays quiet when a session is attached by the time the timer fires", async () => {
+    let attached = false;
+    const t = setup({ attached: () => attached });
+    await t.board.event("disconnected", "teleclaude disconnected.");
+    attached = true; // attached without an event reaching the board
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(t.lines).toHaveLength(0);
+    await t.board.close();
+  });
+
   it("pins a new status message when configured, and survives a refused pin", async () => {
     const pins: number[] = [];
     const t = setup({
@@ -247,6 +278,89 @@ describe("StatusBoard", () => {
     await t.board.refresh();
     expect(pins).toEqual([100]);
     expect(t.stored?.messageId).toBe(100);
+    await t.board.close();
+  });
+
+  it("pins a status message that was there before pinning was turned on, once", async () => {
+    const pins: number[] = [];
+    const t = setup({
+      pin: async (messageId) => {
+        pins.push(messageId);
+      },
+    });
+    t.setStored({ row: 7, messageId: 42, text: "old" });
+    t.board.start("Sidecar started.");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(t.sends).toEqual([]);
+    expect(pins).toEqual([42]);
+    expect(t.stored?.pinned).toBe(true);
+    expect(t.logs).toContain("status.pinned");
+    // Recorded: later updates don't pin again.
+    await t.board.event("attached", "Attached.");
+    await vi.advanceTimersByTimeAsync(2000);
+    await t.board.refresh();
+    expect(pins).toEqual([42]);
+    await t.board.close();
+  });
+
+  it("logs a refused pin once and doesn't retry it on every edit", async () => {
+    const pins: number[] = [];
+    const t = setup({
+      pin: async (messageId) => {
+        pins.push(messageId);
+        throw new Error("not enough rights");
+      },
+    });
+    t.setStored({ row: 7, messageId: 42, text: "old" });
+    await t.board.refresh();
+    await t.board.event("attached", "Attached.");
+    await vi.advanceTimersByTimeAsync(2000);
+    await t.board.event("detached", "Detached.");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(pins).toEqual([42]);
+    expect(t.logs.filter((event) => event === "status.failed")).toHaveLength(1);
+    await t.board.close();
+  });
+
+  it("leaves a message already known pinned alone", async () => {
+    const pins: number[] = [];
+    const t = setup({
+      pin: async (messageId) => {
+        pins.push(messageId);
+      },
+    });
+    t.setStored({ row: 7, messageId: 42, text: "old", pinned: true });
+    await t.board.refresh();
+    expect(pins).toEqual([]);
+    await t.board.close();
+  });
+
+  it("drops the old pin and pins the new message when it has to replace one", async () => {
+    const pins: number[] = [];
+    const unpins: number[] = [];
+    const t = setup({
+      pin: async (messageId) => {
+        pins.push(messageId);
+      },
+      unpin: async (messageId) => {
+        unpins.push(messageId);
+      },
+    });
+    t.setStored({ row: 7, messageId: 42, text: "old", pinned: true });
+    t.failEdits("Bad Request: message to edit not found");
+    await t.board.refresh();
+    expect(unpins).toEqual([42]);
+    expect(t.sends).toHaveLength(1);
+    expect(pins).toEqual([100]);
+    expect(t.stored).toMatchObject({ messageId: 100, pinned: true });
+    await t.board.close();
+  });
+
+  it("pins nothing when pinning is off", async () => {
+    const t = setup();
+    t.setStored({ row: 7, messageId: 42, text: "old" });
+    await t.board.refresh();
+    expect(t.logs).not.toContain("status.pinned");
     await t.board.close();
   });
 });
