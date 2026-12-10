@@ -4,6 +4,7 @@ import {
   isSenderAccess,
   LIMITS,
   ProtocolError,
+  parseMeter,
   parseRequest,
   parseServerMessage,
   type Request,
@@ -993,5 +994,79 @@ describe("keep and pins requests", () => {
     expect(() => pins({ action: "release", messageIds: [3] })).toThrow(ProtocolError);
     expect(() => pins({ action: "release", chatId: 1, messageIds: [] })).toThrow(ProtocolError);
     expect(() => pins({ limit: 0 })).toThrow(ProtocolError);
+  });
+});
+
+describe("meters", () => {
+  const meter = {
+    route: "agent",
+    models: [{ model: "claude-opus-5-5", input: 10, output: 20, cacheRead: 3000, cacheWrite: 40 }],
+  };
+
+  it("carries a meter on any request, and needs one on a meter request", () => {
+    expect(parseRequest({ id: 1, type: "send", sessionId: "s", text: "hi", meter })).toEqual({
+      id: 1,
+      type: "send",
+      sessionId: "s",
+      text: "hi",
+      meter,
+    });
+    expect(parseRequest({ id: 2, type: "meter", sessionId: "s", meter })).toEqual({
+      id: 2,
+      type: "meter",
+      sessionId: "s",
+      meter,
+    });
+    expect(() => parseRequest({ id: 3, type: "meter", sessionId: "s" })).toThrow(ProtocolError);
+  });
+
+  it("fills missing counts with zero", () => {
+    expect(parseMeter({ route: "triage", models: [{ model: "haiku", output: 5 }] })).toEqual({
+      route: "triage",
+      models: [{ model: "haiku", input: 0, output: 5, cacheRead: 0, cacheWrite: 0 }],
+    });
+  });
+
+  it.each([
+    ["not an object", "meter"],
+    ["an unknown route", { route: "main", models: meter.models }],
+    ["no models", { route: "agent", models: [] }],
+    [
+      "too many models",
+      { route: "agent", models: Array.from({ length: 17 }, (_, i) => ({ model: `m${i}` })) },
+    ],
+    ["a bad model id", { route: "agent", models: [{ model: "rm -rf /; x" }] }],
+    ["a negative count", { route: "agent", models: [{ model: "m", input: -1 }] }],
+    ["a fractional count", { route: "agent", models: [{ model: "m", output: 1.5 }] }],
+    ["an absurd count", { route: "agent", models: [{ model: "m", output: 1e13 }] }],
+    ["a string count", { route: "agent", models: [{ model: "m", output: "5" }] }],
+  ])("refuses %s", (_what, value) => {
+    expect(() => parseMeter(value)).toThrow(ProtocolError);
+    expect(() =>
+      parseRequest({ id: 1, type: "send", sessionId: "s", text: "x", meter: value }),
+    ).toThrow(ProtocolError);
+  });
+
+  it("reads usage requests with defaults and checks range and grouping", () => {
+    expect(parseRequest({ id: 1, type: "usage", sessionId: "s" })).toEqual({
+      id: 1,
+      type: "usage",
+      sessionId: "s",
+      range: "today",
+      by: "model",
+    });
+    expect(parseRequest({ id: 1, type: "usage", sessionId: "s", range: "7d", by: "day" })).toEqual({
+      id: 1,
+      type: "usage",
+      sessionId: "s",
+      range: "7d",
+      by: "day",
+    });
+    expect(() => parseRequest({ id: 1, type: "usage", sessionId: "s", range: "1y" })).toThrow(
+      ProtocolError,
+    );
+    expect(() => parseRequest({ id: 1, type: "usage", sessionId: "s", by: "chat" })).toThrow(
+      ProtocolError,
+    );
   });
 });

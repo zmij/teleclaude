@@ -29,6 +29,7 @@ import {
   type KeepResult,
   type KeepUntil,
   type MediaSummary,
+  type Meter,
   type OwnMessageOutcome,
   type PinInfo,
   type PinsAction,
@@ -46,6 +47,9 @@ import {
   type TopicsResult,
   type TranscribeRequest,
   type TranscribeResult,
+  type UsageBy,
+  type UsageRange,
+  type UsageReport,
 } from "../shared/protocol.js";
 import { customReaction } from "../shared/reactions.js";
 import {
@@ -223,6 +227,14 @@ export interface SidecarServerOptions {
   health?: () => Promise<HealthReport>;
   /** Presses of the buttons under one of the bot's messages. */
   buttonPresses?: (chatId: number, messageId: number) => ButtonPress[];
+  /**
+   * A request carried a meter (what its session spent since its previous
+   * metered request): `label` is the session's when it is the attached one,
+   * `message` whether the request makes a message (not a turn's end).
+   */
+  meter?: (sessionId: string, label: string | undefined, meter: Meter, message: boolean) => void;
+  /** The bot's token roll-up for `usage` requests. */
+  usage?: (range: UsageRange, by: UsageBy) => UsageReport;
   /** Carries out an admin action; rejects with the reason when refused or failed. */
   admin?: (chatId: number | undefined, action: AdminAction) => Promise<AdminOutcome>;
   /** Who may reach the session: list, revoke, or ask the owner to grant. Throws to refuse. */
@@ -564,8 +576,11 @@ export class SidecarServer {
     }
     // A bounded label: the request's type only once it parses, else "invalid".
     let type = "invalid";
+    let usage: Record<string, string | number> = {};
     try {
-      type = parseRequest(value).type;
+      const parsed = parseRequest(value);
+      type = parsed.type;
+      usage = meterSpanAttributes(parsed.meter);
     } catch {
       // Counted as invalid; #handleRequest answers it.
     }
@@ -573,7 +588,7 @@ export class SidecarServer {
     const started = performance.now();
     await telemetry.tracer.withSpan(
       `ipc ${type}`,
-      { kind: "server", parent: null, attributes: { "ipc.request.type": type } },
+      { kind: "server", parent: null, attributes: { "ipc.request.type": type, ...usage } },
       (span) =>
         this.#requestContext.run(context, async () => {
           await this.#handleRequest(connection, value);
@@ -596,11 +611,33 @@ export class SidecarServer {
       return;
     }
     const { id, sessionId } = request;
+    if (request.meter !== undefined) {
+      // Spent whatever becomes of the request: recorded before it is handled.
+      const attached = this.#attachments.attached;
+      this.#options.meter?.(
+        sessionId,
+        attached?.sessionId === sessionId ? attached.label : undefined,
+        request.meter,
+        request.type !== "meter",
+      );
+    }
     if (this.#options.setupMode !== undefined && !SETUP_MODE_REQUESTS.has(request.type)) {
       this.#respond(connection, id, "setup-mode", this.#options.setupMode);
       return;
     }
     switch (request.type) {
+      case "meter":
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      case "usage": {
+        const report = this.#options.usage?.(request.range, request.by);
+        if (report === undefined) {
+          this.#respond(connection, id, "usage-failed", "this sidecar keeps no usage");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true, usage: report });
+        return;
+      }
       case "register": {
         let effects: Effect[];
         try {
@@ -1693,6 +1730,35 @@ export class SidecarServer {
   #log(line: string): void {
     this.#options.log?.(line);
   }
+}
+
+/**
+ * A meter's totals as GenAI span attributes (OpenTelemetry GenAI semantic
+ * conventions v0.1.0): input counts cached tokens too, as the conventions do.
+ */
+function meterSpanAttributes(meter: Meter | undefined): Record<string, string | number> {
+  if (meter === undefined) {
+    return {};
+  }
+  let input = 0;
+  let output = 0;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  for (const model of meter.models) {
+    input += model.input + model.cacheRead + model.cacheWrite;
+    output += model.output;
+    cacheRead += model.cacheRead;
+    cacheWrite += model.cacheWrite;
+  }
+  return {
+    "gen_ai.provider.name": "anthropic",
+    "gen_ai.response.model": meter.models.map((model) => model.model).join(","),
+    "gen_ai.usage.input_tokens": input,
+    "gen_ai.usage.output_tokens": output,
+    "gen_ai.usage.cache_read.input_tokens": cacheRead,
+    "gen_ai.usage.cache_write.input_tokens": cacheWrite,
+    "teleclaude.route": meter.route,
+  };
 }
 
 /** The buttons a send request asks for, if any. */

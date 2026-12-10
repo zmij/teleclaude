@@ -191,6 +191,11 @@ export const BOT_COMMANDS = {
   },
   users: { description: "List who has access", ownerOnly: true },
   info: { description: "Show the bot's settings and its rights in groups", ownerOnly: true },
+  usage: {
+    description:
+      "Tokens sessions spent through the bot: /usage [today|7d|30d] [model|session|route|day]",
+    ownerOnly: true,
+  },
 } as const;
 
 export type BotCommand = keyof typeof BOT_COMMANDS;

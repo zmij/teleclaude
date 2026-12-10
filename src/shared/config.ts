@@ -205,6 +205,8 @@ export interface BotConfig {
   widgets?: WidgetsConfig;
   /** How long pinned messages are kept in the store (ms); undefined = forever. */
   pinnedRetentionMs?: number;
+  /** How long daily token roll-ups (metering) are kept (ms); undefined = forever. */
+  usageRetentionMs?: number;
   /** Whose pins mark messages as pinned: the owner, people with access, or anyone. */
   pinsFrom: PinsFrom;
   /** A reaction emoji that marks a message to keep forever (opt-in; owner and allowed users only). */
@@ -354,6 +356,9 @@ export const DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1000;
 /** Whose pins count (`pins-from`). */
 export type PinsFrom = "owner" | "allowed" | "anyone";
 export const PINS_FROM: readonly PinsFrom[] = ["owner", "allowed", "anyone"];
+
+/** How long daily token roll-ups are kept by default (`usage-retention`). */
+export const DEFAULT_USAGE_RETENTION_MS = 365 * DAY_MS;
 
 /** `pinned-retention`: a duration, or `forever` (the default). */
 function parsePinnedRetention(value: unknown, where: string): number | undefined {
@@ -867,6 +872,7 @@ export function parseConfig(
           "widgets",
           "telemetry",
           "pinned-retention",
+          "usage-retention",
           "pins-from",
           "keep-reaction",
           "quiet-notices",
@@ -938,6 +944,12 @@ export function parseConfig(
         bot["pinned-retention"],
         `${where}: pinned-retention`,
       );
+      const usageRetentionMs =
+        bot["usage-retention"] === "forever"
+          ? undefined
+          : bot["usage-retention"] === undefined
+            ? DEFAULT_USAGE_RETENTION_MS
+            : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
       const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
       const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
       // A bot's own transcribe section replaces the top-level one; `false` turns it off.
@@ -977,6 +989,7 @@ export function parseConfig(
             ? defaultTelemetry
             : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
         ...(pinnedRetentionMs !== undefined && { pinnedRetentionMs }),
+        ...(usageRetentionMs !== undefined && { usageRetentionMs }),
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...(keepReaction !== undefined && { keepReaction }),
         quietNotices,

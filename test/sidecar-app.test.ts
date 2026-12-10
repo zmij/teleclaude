@@ -1081,7 +1081,7 @@ describe("sidecar with Telegram, store and sessions", () => {
       { scope: "all_group_chats", commands: ["start", "hello", "help", "status"] },
       {
         scope: `chat:${OWNER}`,
-        commands: ["start", "hello", "help", "status", "allow", "revoke", "users", "info"],
+        commands: ["start", "hello", "help", "status", "allow", "revoke", "users", "info", "usage"],
       },
     ]);
   });
@@ -2024,6 +2024,37 @@ describe("sidecar with Telegram, store and sessions", () => {
       const text = telegram.sent.at(-1)?.text ?? "";
       expect(text).toContain("@test_bot (900)");
       expect(text).toContain("• Team: administrator (pin messages)");
+    });
+
+    it("answers /usage to the owner only, with the range and grouping asked for", async () => {
+      store.usage.add(
+        {
+          route: "agent",
+          models: [
+            { model: "claude-opus-5-5", input: 1, output: 1500, cacheRead: 0, cacheWrite: 0 },
+          ],
+        },
+        { id: "s", label: "project" },
+        true,
+      );
+      const usage = (text: string): TgMessage => ({
+        ...dm(OWNER, text),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      await telegram.receive(usage("/usage"));
+      expect(telegram.sent.at(-1)?.text).toMatch(
+        /^Today \(UTC, [\d-]+\), by model\n• claude-opus-5-5: 1\.5k out · 1 in \(0% cached\) · 1 message\n/,
+      );
+      await telegram.receive(usage("/usage session 7d"));
+      expect(telegram.sent.at(-1)?.text).toMatch(/^Last 7 days .*by session\n• project: /);
+      await telegram.receive(usage("/usage forever"));
+      expect(telegram.sent.at(-1)?.text).toMatch(/^Usage: \/usage/);
+      const before = telegram.sent.length;
+      await telegram.receive({
+        ...dm(FRIEND, "/usage"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      expect(telegram.sent.slice(before).some((sent) => /claude-opus/.test(sent.text))).toBe(false);
     });
   });
 
@@ -4338,6 +4369,67 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(sends[0]?.error).toBeUndefined();
       expect(sends[1]?.error).toBe("not-attached");
       expect(JSON.stringify(spans)).not.toMatch(/secret words|more words/);
+    });
+
+    it("records meters in the store, as GenAI token counters and on the request's span", async () => {
+      await restartWithTelemetry(true);
+      await attachedSession("a");
+      const meter = {
+        route: "agent" as const,
+        models: [
+          { model: "claude-opus-5-5", input: 10, output: 200, cacheRead: 5000, cacheWrite: 300 },
+          { model: "claude-haiku-5-5", input: 40, output: 0, cacheRead: 0, cacheWrite: 0 },
+        ],
+      };
+      await request({ type: "send", sessionId: "a", text: "hi", chatId: OWNER, meter });
+      // A turn's remainder comes alone; a refused request is still metered.
+      await request({
+        type: "meter",
+        sessionId: "a",
+        meter: { route: "agent", models: [meter.models[0] as (typeof meter.models)[number]] },
+      });
+      await expect(
+        request({ type: "send", sessionId: "a", text: "x", chatId: STRANGER, meter }),
+      ).rejects.toThrow();
+
+      const report = store.usage.report("today", "model");
+      expect(report.rows[0]).toMatchObject({ key: "claude-opus-5-5", output: 600, messages: 2 });
+      expect(report.rows[1]).toMatchObject({ key: "claude-haiku-5-5", input: 80, messages: 0 });
+      expect(store.usage.report("today", "session").rows.map((row) => row.key)).toEqual(["a"]);
+
+      const opus = {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": "anthropic",
+        "gen_ai.response.model": "claude-opus-5-5",
+        "teleclaude.session": "a",
+        "teleclaude.route": "agent",
+      };
+      // Input includes the cache, as the conventions count it.
+      expect(value("gen_ai.client.inference.usage.input_tokens", opus)).toBe(3 * 5310);
+      expect(value("gen_ai.client.inference.usage.output_tokens", opus)).toBe(600);
+      expect(value("gen_ai.client.inference.usage.cache_read.input_tokens", opus)).toBe(15000);
+      expect(value("gen_ai.client.inference.usage.cache_write.input_tokens", opus)).toBe(900);
+      // Zero counts are not recorded.
+      expect(
+        value("gen_ai.client.inference.usage.output_tokens", {
+          "gen_ai.response.model": "claude-haiku-5-5",
+        }),
+      ).toBeUndefined();
+      expect(value("teleclaude.meters", { "teleclaude.message": true })).toBe(2);
+      expect(value("teleclaude.meters", { "teleclaude.message": false })).toBe(1);
+
+      const send = spans.find((span) => span.name === "ipc send");
+      expect(send?.attributes).toMatchObject({
+        "gen_ai.provider.name": "anthropic",
+        "gen_ai.usage.output_tokens": 200,
+        "gen_ai.usage.cache_read.input_tokens": 5000,
+        "teleclaude.route": "agent",
+      });
+
+      const reply = await request({ type: "usage", sessionId: "ctl", range: "7d", by: "route" });
+      expect(reply.usage?.rows).toEqual([
+        expect.objectContaining({ key: "agent", output: 600, messages: 2 }),
+      ]);
     });
   });
 

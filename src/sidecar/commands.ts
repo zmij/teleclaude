@@ -1,5 +1,15 @@
 import { formatDuration } from "../shared/config.js";
-import type { BotInfo, Delegation, GroupInfo, InfoResult } from "../shared/protocol.js";
+import {
+  type BotInfo,
+  type Delegation,
+  type GroupInfo,
+  type InfoResult,
+  USAGE_BYS,
+  USAGE_RANGES,
+  type UsageBy,
+  type UsageRange,
+} from "../shared/protocol.js";
+import { formatUsage } from "../shared/usage.js";
 import { ago } from "./health.js";
 import {
   BOT_COMMANDS,
@@ -90,7 +100,25 @@ export async function answerCommand(
       return revoke(args, message, context);
     case "info":
       return info(context);
+    case "usage":
+      return usageCommand(args, context.store);
   }
+}
+
+/** /usage [today|7d|30d] [model|session|route|day]: the token roll-up, any order. */
+function usageCommand(args: string, store: MessageStore): string {
+  let range: UsageRange = "today";
+  let by: UsageBy = "model";
+  for (const word of args.trim().toLowerCase().split(/\s+/).filter(Boolean)) {
+    if ((USAGE_RANGES as readonly string[]).includes(word)) {
+      range = word as UsageRange;
+    } else if ((USAGE_BYS as readonly string[]).includes(word)) {
+      by = word as UsageBy;
+    } else {
+      return `Usage: /usage [${USAGE_RANGES.join("|")}] [${USAGE_BYS.join("|")}]`;
+    }
+  }
+  return formatUsage(store.usage.report(range, by));
 }
 
 /** What /help tells people: how to talk to the session, and the commands they may use. */
@@ -116,6 +144,7 @@ export function helpText(owner: boolean): string {
       "/revoke [dm|group|bot]: take access away the same way",
       "/users: who has access, and the peer bots",
       "/info: the bot's settings and its rights in groups",
+      "/usage [today|7d|30d] [model|session|route|day]: tokens sessions spent through the bot",
     );
   }
   return lines.join("\n");

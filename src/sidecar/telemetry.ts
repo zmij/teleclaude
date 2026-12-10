@@ -9,6 +9,7 @@
  * single operations.
  */
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import type { Meter } from "../shared/protocol.js";
 import {
   type Counter,
   encodeMetricsLine,
@@ -119,6 +120,8 @@ export class SidecarTelemetry {
   readonly #permissionOutcomes: Counter;
   readonly #permissionDuration: Histogram;
   readonly #alerts: Counter;
+  readonly #tokens: { input: Counter; output: Counter; cacheRead: Counter; cacheWrite: Counter };
+  readonly #metered: Counter;
 
   constructor(options: SidecarTelemetryOptions = {}) {
     this.#now = options.now ?? Date.now;
@@ -276,6 +279,23 @@ export class SidecarTelemetry {
       description:
         "Owner alerts by kind and phase (raised, sent, suppressed by the cooldown, recovered, failed to send)",
       unit: "{alert}",
+    });
+
+    // Metering: what sessions spent on the bot's messages, as their plugin
+    // measured it. Names from the OpenTelemetry GenAI semantic conventions
+    // (v0.1.0, Development); teleclaude's own dimensions under teleclaude.*.
+    const token = (name: string, description: string) =>
+      r.counter({ name: `gen_ai.client.inference.usage.${name}`, description, unit: "{token}" });
+    this.#tokens = {
+      input: token("input_tokens", "Input (prompt) tokens used, including cached tokens"),
+      output: token("output_tokens", "Output tokens used"),
+      cacheRead: token("cache_read.input_tokens", "Input tokens served from the prompt cache"),
+      cacheWrite: token("cache_write.input_tokens", "Input tokens written to the prompt cache"),
+    };
+    this.#metered = r.counter({
+      name: "teleclaude.meters",
+      description: "Requests that carried a meter, by route and whether they made a message",
+      unit: "{request}",
     });
 
     // Permission relay.
@@ -459,6 +479,36 @@ export class SidecarTelemetry {
   /** A peer bot's message that would reach the session: delivered or held back by a guard. */
   peer(outcome: "deliver" | "peer-rate-limited" | "peer-loop"): void {
     this.#peers.add(1, { outcome });
+  }
+
+  /**
+   * A session's meter: its tokens per model on the GenAI usage counters
+   * (strictly positive measurements only, as the conventions ask), and the
+   * request itself. The modality is `unknown`: usage reports don't split it.
+   */
+  metered(meter: Meter, session: string, message: boolean): void {
+    this.#metered.add(1, { "teleclaude.route": meter.route, "teleclaude.message": message });
+    for (const model of meter.models) {
+      const attributes = {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": "anthropic",
+        "gen_ai.token.modality": "unknown",
+        "gen_ai.response.model": model.model,
+        "teleclaude.session": session,
+        "teleclaude.route": meter.route,
+      };
+      const counts: [Counter, number][] = [
+        [this.#tokens.input, model.input + model.cacheRead + model.cacheWrite],
+        [this.#tokens.output, model.output],
+        [this.#tokens.cacheRead, model.cacheRead],
+        [this.#tokens.cacheWrite, model.cacheWrite],
+      ];
+      for (const [counter, count] of counts) {
+        if (count > 0) {
+          counter.add(count, attributes);
+        }
+      }
+    }
   }
 
   sent(by: "session" | "sidecar", count: number): void {

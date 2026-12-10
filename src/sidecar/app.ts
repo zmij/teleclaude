@@ -2415,6 +2415,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (removed > 0) {
       events.info("store.pruned", "deleted messages past the retention period", { count: removed });
     }
+    if (bot.usageRetentionMs !== undefined) {
+      const rollups = store.usage.pruneBefore(now - bot.usageRetentionMs);
+      if (rollups > 0) {
+        events.info("store.usage-pruned", "deleted token roll-ups past their retention", {
+          count: rollups,
+        });
+      }
+    }
   };
   prune();
   const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
@@ -2709,6 +2717,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     forward: (request) => forwardMessages(request),
     ...(bot.streamDrafts === true && { draft: (request: DraftRequest) => showDraft(request) }),
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
+    meter: (sessionId, attachedLabel, meter, message) => {
+      const label = attachedLabel ?? store.sessions.label(sessionId) ?? sessionId.slice(0, 8);
+      store.usage.add(meter, { id: sessionId, label }, message);
+      telemetry.metered(meter, label, message);
+    },
+    usage: (range, by) => store.usage.report(range, by),
     bots: (ask) => handleBotsRequest(managed, ask),
     welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
     access: (ask) =>

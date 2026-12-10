@@ -87,14 +87,15 @@ session can be connected to several bots at once.
 
 In Telegram, the bot answers these itself, without involving Claude:
 
-| Command                  | Who            | What it does                                             |
-| ------------------------ | -------------- | -------------------------------------------------------- |
-| `/help`                  | anyone allowed | What the bot does and how to use it                      |
-| `/status`                | anyone allowed | Whether a Claude session is connected, and which         |
-| `/allow dm\|group\|both` | you, privately | On a forwarded message (or with a user id): grant access |
-| `/revoke [dm\|group]`    | you, privately | Remove access the same way                               |
-| `/users`                 | you, privately | Who has access                                           |
-| `/info`                  | you, privately | The bot's settings and its rights in groups              |
+| Command                  | Who            | What it does                                                             |
+| ------------------------ | -------------- | ------------------------------------------------------------------------ |
+| `/help`                  | anyone allowed | What the bot does and how to use it                                      |
+| `/status`                | anyone allowed | Whether a Claude session is connected, and which                         |
+| `/allow dm\|group\|both` | you, privately | On a forwarded message (or with a user id): grant access                 |
+| `/revoke [dm\|group]`    | you, privately | Remove access the same way                                               |
+| `/users`                 | you, privately | Who has access                                                           |
+| `/info`                  | you, privately | The bot's settings and its rights in groups                              |
+| `/usage [range] [by]`    | you, privately | Tokens the sessions spent through the bot ([Metering](docs/metering.md)) |
 
 Your own Telegram commands come from `commands` in the config and from the project file; see
 [Messages](docs/messages.md#the-bots-own-commands).
@@ -126,6 +127,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
   permission prompts from Telegram while they stay open in the app; the first answer counts.
 - [Running Claude Code as a service](docs/running-as-a-service.md).
 - [Telegram's test server](docs/test-server.md): test accounts and bots, `telegram-test`, setup mode.
+- [Metering](docs/metering.md): tokens per message, model and session, measured by the plugin;
+  `/usage`, the `usage` tool, and the OpenTelemetry GenAI metrics.
 - [Observability](docs/observability.md): the sidecar's OpenTelemetry log files, what they may
   contain, collecting them, and the `logs` tool for sessions.
 - [Troubleshooting](docs/troubleshooting.md).
@@ -146,6 +149,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     stale-after: 30m # optional: overrides the top-level stale-after for this bot
     confirm: never # optional: overrides the top-level confirm for this bot
     pinned-retention: forever # optional: how long pinned messages are kept (a duration or forever); default forever
+    usage-retention: 1y # optional: how long daily token roll-ups are kept (a duration or forever); default 1y; see docs/metering.md
     pins-from: allowed # optional: whose pins count: owner, allowed (people with access) or anyone; default allowed
     keep-reaction: off # optional: a reaction emoji (or true for ✍) that keeps a message for ever; default off
     quiet-notices: true # optional: attached/detached/disconnected/restarting/offline notes without a sound; default true

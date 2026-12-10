@@ -24,6 +24,7 @@ import {
   type StatusResult,
   type TopicsResult,
   type TranscribeResult,
+  type UsageReport,
 } from "./protocol.js";
 import type { TagsResult } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
@@ -63,6 +64,7 @@ export interface Reply {
   logs?: LogsResult;
   topics?: TopicsResult;
   presses?: ButtonPress[];
+  usage?: UsageReport;
   admin?: AdminOutcome;
   access?: AccessOutcome;
   bots?: BotsOutcome;
@@ -176,6 +178,7 @@ export class SidecarConnection {
         ...(message.logs !== undefined && { logs: message.logs }),
         ...(message.topics !== undefined && { topics: message.topics }),
         ...(message.presses !== undefined && { presses: message.presses }),
+        ...(message.usage !== undefined && { usage: message.usage }),
         ...(message.admin !== undefined && { admin: message.admin }),
         ...(message.access !== undefined && { access: message.access }),
         ...(message.bots !== undefined && { bots: message.bots }),
