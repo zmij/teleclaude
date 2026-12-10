@@ -22389,6 +22389,35 @@ function boostRules(config, chatId) {
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
 var BOOST_SOURCES = ["premium", "gift_code", "giveaway"];
 
+// src/shared/guard.ts
+var GUARD_DECISIONS = ["approve", "decline", "queue"];
+var GUARD_ROUTES = ["deterministic", "triage"];
+var GUARD_SOURCE_KEYS = ["owner-invited", "link", "direct"];
+var DEFAULT_GUARD_MAX_PER_MINUTE = 20;
+function guardRules(config, chatId) {
+  return config === void 0 ? void 0 : config.groups.get(chatId) ?? config.default;
+}
+function guardAnswerFor(rules, level, ownerInvited, viaLink) {
+  const answer = rules.levels.get(level) ?? { route: "deterministic", decision: "queue" };
+  if (answer.sources === void 0) {
+    return answer;
+  }
+  return (ownerInvited ? answer.sources.get("owner-invited") : void 0) ?? answer.sources.get(viaLink ? "link" : "direct") ?? answer;
+}
+function describeGuardRules(rules) {
+  const levels = ["owner", "allowed", "stranger"];
+  return levels.map((level) => {
+    const answer = rules.levels.get(level);
+    if (answer === void 0) {
+      return `${level}: queue`;
+    }
+    const base = answer.route === "triage" ? `triage (else ${answer.decision})` : answer.decision;
+    return answer.sources === void 0 ? `${level}: ${base}` : `${level}: ${base}, by source: ${[...answer.sources].map(
+      ([key, a]) => `${key} ${a.route === "triage" ? `triage (else ${a.decision})` : a.decision}`
+    ).join(", ")}`;
+  }).join("; ");
+}
+
 // src/shared/join-source.ts
 var JOIN_SOURCE_KINDS = [
   "added",
@@ -24021,12 +24050,14 @@ function parseConfig(text2, source = "config", managed, options = {}) {
           "status-message",
           "strangers",
           "welcome",
-          "boosts"
+          "boosts",
+          "guard"
         ],
         where
       );
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const welcome = bot.welcome === void 0 || bot.welcome === null ? void 0 : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
+      const guard = bot.guard === void 0 || bot.guard === null ? void 0 : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
       const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
@@ -24106,6 +24137,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
         strangers,
         ...welcome !== void 0 && { welcome },
         ...boosts !== void 0 && { boosts },
+        ...guard !== void 0 && { guard },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -24857,6 +24889,111 @@ function parseWelcomeAnswer(value, where, baseDir) {
     photos,
     photoMode: mode,
     ...visibility !== void 0 && { visibility },
+    ...sources !== void 0 && sources.size > 0 && { sources }
+  };
+}
+var GUARD_RULE_KEYS = ["notify-owner", "max-per-minute"];
+var GUARD_ANSWER_KEYS = ["decision", "sources", ...ROUTE_SPEC_KEYS];
+function parseGuard(value, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS, "groups"], where);
+  const hasDefault = Object.keys(map).some((key) => key !== "groups");
+  const base = parseGuardRules(map, void 0, where, baseDir);
+  const groups = /* @__PURE__ */ new Map();
+  if (map.groups !== void 0 && map.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+      const chatId = Number(key);
+      const at = `${where}.groups.${key}`;
+      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+        throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
+      }
+      const rules = entry === null ? {} : expectMap(entry, at);
+      rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS], at);
+      groups.set(chatId, parseGuardRules(rules, hasDefault ? base : void 0, at, baseDir));
+    }
+  }
+  return { ...hasDefault && { default: base }, groups };
+}
+function parseGuardRules(map, fallback, where, baseDir) {
+  const levels = new Map(fallback?.levels ?? []);
+  for (const level of WELCOME_LEVELS) {
+    if (level in map) {
+      levels.set(level, parseGuardAnswer(map[level], `${where}.${level}`, baseDir));
+    }
+  }
+  let notifyOwner = fallback?.notifyOwner ?? "queued";
+  const notify = map["notify-owner"];
+  if (notify !== void 0) {
+    if (notify === false || notify === "off") {
+      notifyOwner = "off";
+    } else if (notify === true || notify === "queued" || notify === "all") {
+      notifyOwner = notify === true ? "queued" : notify;
+    } else {
+      throw new ConfigError(`${where}.notify-owner must be queued, all or off`);
+    }
+  }
+  let maxPerMinute = fallback?.maxPerMinute ?? DEFAULT_GUARD_MAX_PER_MINUTE;
+  if (map["max-per-minute"] !== void 0) {
+    const max = map["max-per-minute"];
+    if (typeof max !== "number" || !Number.isSafeInteger(max) || max <= 0) {
+      throw new ConfigError(`${where}.max-per-minute must be a positive whole number`);
+    }
+    maxPerMinute = max;
+  }
+  return { levels, notifyOwner, maxPerMinute };
+}
+function parseGuardDecision(value, where) {
+  if (typeof value !== "string" || !GUARD_DECISIONS.includes(value)) {
+    throw new ConfigError(`${where} must be one of ${GUARD_DECISIONS.join(", ")}`);
+  }
+  return value;
+}
+function parseGuardAnswer(value, where, baseDir, nested = false) {
+  if (typeof value === "string") {
+    return { route: "deterministic", decision: parseGuardDecision(value, where) };
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, GUARD_ANSWER_KEYS, where);
+  let spec;
+  try {
+    spec = parseRouteSpec(map, where, {
+      allowed: GUARD_ROUTES,
+      default: "deterministic",
+      refused: {
+        agent: "join requests are answered within seconds and never reach the main session; use triage",
+        delegate: "a helper agent is too slow for Telegram's 10-second answer; use triage"
+      },
+      readInstructions: (v, at) => readInstructionsFile(v, at, baseDir)
+    });
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+  if (spec.route === "deterministic" && map.decision === void 0) {
+    throw new ConfigError(
+      `${where}: a deterministic guard needs a decision (approve, decline or queue)`
+    );
+  }
+  const decision = map.decision === void 0 ? "queue" : parseGuardDecision(map.decision, `${where}.decision`);
+  let sources;
+  if (map.sources !== void 0) {
+    if (nested) {
+      throw new ConfigError(`${where}: sources cannot be nested`);
+    }
+    const own = expectMap(map.sources, `${where}.sources`);
+    rejectUnknownKeys(own, [...GUARD_SOURCE_KEYS], `${where}.sources`);
+    sources = /* @__PURE__ */ new Map();
+    for (const key of GUARD_SOURCE_KEYS) {
+      if (key in own) {
+        sources.set(key, parseGuardAnswer(own[key], `${where}.sources.${key}`, baseDir, true));
+      }
+    }
+  }
+  return {
+    ...spec,
+    decision,
     ...sources !== void 0 && sources.size > 0 && { sources }
   };
 }
@@ -27295,6 +27432,27 @@ function parseRequestKind(record) {
         ...photo !== void 0 && { photo }
       };
     }
+    case "guard-decide": {
+      const requestId = optionalInteger(record, "requestId");
+      if (requestId === void 0 || requestId <= 0) {
+        throw new ProtocolError("requestId must be the id of a guard request");
+      }
+      const { decision, reason } = record;
+      if (typeof decision !== "string" || !GUARD_DECISIONS.includes(decision)) {
+        throw new ProtocolError(`decision must be one of ${GUARD_DECISIONS.join(", ")}`);
+      }
+      if (reason !== void 0 && (typeof reason !== "string" || reason.length > LIMITS.text)) {
+        throw new ProtocolError("reason must be a short text");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        requestId,
+        decision,
+        ...typeof reason === "string" && reason.trim() !== "" && { reason: reason.trim() }
+      };
+    }
     case "button-presses": {
       const chatId = optionalInteger(record, "chatId");
       const messageId = optionalInteger(record, "messageId");
@@ -27756,7 +27914,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission },
-        ...message.welcome !== void 0 && { welcome: message.welcome }
+        ...message.welcome !== void 0 && { welcome: message.welcome },
+        ...message.guard !== void 0 && { guard: message.guard }
       });
     } else {
       pending3.reject(new SidecarError(message.error, message.message));
@@ -29450,8 +29609,11 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
       access: this.#deps.accessOf(user.id)
     };
   }
-  /** Membership updates: the bot's own status, member changes, join requests. */
-  async onMembership(update) {
+  /**
+   * Membership updates: the bot's own status, member changes, join requests.
+   * `guarded`: the guard answers this join request and tells the session itself.
+   */
+  async onMembership(update, guarded = false) {
     const at = update.date * 1e3;
     const chat = update.chat;
     const by = this.#sender(update.from);
@@ -29463,6 +29625,9 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
         ...update.inviteLink !== void 0 && { detail: update.inviteLink },
         at
       });
+      if (guarded) {
+        return;
+      }
       this.#deps.notify({
         type: "join-request",
         chatId: chat.id,
@@ -30185,6 +30350,515 @@ function describeScope(scope) {
   return scope === "dm" ? "private-chat" : "group";
 }
 
+// src/sidecar/guard.ts
+var INVITE_RIGHT = "can_invite_users";
+var GUARD_QUERY_TIMEOUT_MS = 7e3;
+var GUARD_REQUEST_TIMEOUT_MS = 6e4;
+var PRESS = /^g:(-\d{1,20}):(\d{1,15}):(a|d)$/;
+var GuardService = class {
+  #deps;
+  #now;
+  #queryTimeoutMs;
+  #requestTimeoutMs;
+  /** Requests waiting for the model, by request id. */
+  #pending = /* @__PURE__ */ new Map();
+  /** Model calls per chat in the last minute (times). */
+  #rate = /* @__PURE__ */ new Map();
+  /** Chats where the guard is configured but Telegram's right is missing (logged once). */
+  #warned = /* @__PURE__ */ new Set();
+  #nextId = 1;
+  #stopped = false;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+    this.#queryTimeoutMs = deps.queryTimeoutMs ?? GUARD_QUERY_TIMEOUT_MS;
+    this.#requestTimeoutMs = deps.requestTimeoutMs ?? GUARD_REQUEST_TIMEOUT_MS;
+  }
+  stop() {
+    this.#stopped = true;
+    for (const pending3 of this.#pending.values()) {
+      clearTimeout(pending3.timer);
+    }
+    this.#pending.clear();
+  }
+  /**
+   * Whether the guard answers this join request (so the plain notice to the
+   * session is left out: the guard sends its own, with the verdict).
+   */
+  claims(update) {
+    if (update.kind !== "join-request") {
+      return false;
+    }
+    if (update.queryId !== void 0) {
+      return true;
+    }
+    const rules = guardRules(this.#deps.config(), update.chat.id);
+    return rules !== void 0 && this.#allowed(update.chat.id);
+  }
+  /** Whether the guard is on in a group, and why not, for `info`; undefined when not configured. */
+  describe(chatId) {
+    const rules = guardRules(this.#deps.config(), chatId);
+    if (rules === void 0) {
+      return void 0;
+    }
+    const queued = this.#deps.store.queuedCount(chatId);
+    const waiting = queued > 0 ? `; ${queued} queued for a person` : "";
+    return this.#allowed(chatId) ? `active (${describeGuardRules(rules)})${waiting}` : `configured (${describeGuardRules(rules)}) but answers only guard queries here: for other join requests the bot needs Telegram's "invite users" admin right${waiting}`;
+  }
+  /** A join request: decided, or handed to the model, when the guard answers it. */
+  async onJoinRequest(update) {
+    if (update.kind !== "join-request" || !this.claims(update)) {
+      if (update.kind === "join-request") {
+        this.#warnIfOff(update.chat.id);
+      }
+      return;
+    }
+    const chatId = update.chat.id;
+    const user = update.from;
+    const now = this.#now();
+    const query = update.queryId !== void 0;
+    const name = nameOf(user);
+    this.#deps.store.requested({
+      chatId,
+      userId: user.id,
+      ...user.username !== void 0 && { username: user.username },
+      ...name !== void 0 && { name },
+      ...update.chat.title !== void 0 && { chatTitle: update.chat.title },
+      requestedAt: update.date * 1e3,
+      query
+    });
+    const rules = guardRules(this.#deps.config(), chatId);
+    if (rules === void 0) {
+      await this.#decide(update, "queue", "default", "no guard settings for this group", rules);
+      return;
+    }
+    const level = this.#levelOf(user.id);
+    const source = sourceOf(update, this.#deps.ownerId);
+    const answer = guardAnswerFor(rules, level, source.ownerInvited, source.link !== void 0);
+    if (answer.route === "deterministic") {
+      await this.#decide(update, answer.decision, "settings", void 0, rules);
+      return;
+    }
+    if (!this.#underRate(chatId, rules.maxPerMinute, now)) {
+      await this.#decide(
+        update,
+        answer.decision,
+        "fallback",
+        `over ${rules.maxPerMinute} requests a minute`,
+        rules
+      );
+      return;
+    }
+    const definition = answer.triage;
+    const requestId = this.#nextId++;
+    const timeout = query ? this.#queryTimeoutMs : this.#requestTimeoutMs;
+    const applicant = {
+      id: user.id,
+      ...user.first_name !== void 0 && { firstName: user.first_name },
+      ...user.last_name !== void 0 && { lastName: user.last_name },
+      ...user.username !== void 0 && { username: user.username },
+      ...update.bio !== void 0 && { bio: update.bio },
+      ...user.language_code !== void 0 && { languageCode: user.language_code },
+      ...user.is_premium === true && { isPremium: true }
+    };
+    const event = {
+      type: "guard-request",
+      requestId,
+      chatId,
+      ...update.chat.title !== void 0 && { title: update.chat.title },
+      route: "triage",
+      level,
+      rejoin: this.#deps.wasMemberBefore(chatId, user.id, update.date * 1e3),
+      source,
+      applicant,
+      instructions: definition?.instructions ?? "",
+      ...definition?.model !== void 0 && { model: definition.model },
+      deadline: now + timeout
+    };
+    const timer = setTimeout(() => {
+      void this.#fallback(requestId, "the model gave no decision in time");
+    }, timeout);
+    timer.unref?.();
+    this.#pending.set(requestId, { event, update, answer, timer });
+    if (!this.#deps.toHelpers(event)) {
+      await this.#fallback(requestId, "no session is attached to run the model");
+    }
+  }
+  /** The triage model's decision on a pending request. Throws when it is unknown or too late. */
+  async decideFromHelper(requestId, decision, reason) {
+    const pending3 = this.#pending.get(requestId);
+    if (pending3 === void 0) {
+      throw new Error(`no join request ${requestId} is waiting (already decided, or too late)`);
+    }
+    this.#pending.delete(requestId);
+    clearTimeout(pending3.timer);
+    const rules = guardRules(this.#deps.config(), pending3.event.chatId);
+    const short = reason?.trim().slice(0, 300);
+    await this.#decide(
+      pending3.update,
+      decision,
+      "triage",
+      short === void 0 || short === "" ? void 0 : short,
+      rules
+    );
+    return {
+      summary: `${decision} for ${pending3.event.applicant.id} in chat ${pending3.event.chatId}`
+    };
+  }
+  /**
+   * A member update: someone who joined through a request closes it (it was
+   * approved, by the owner's button or anyone else), and the owner's notice
+   * says so.
+   */
+  async onMembership(update) {
+    if (update.kind !== "member" || update.viaJoinRequest !== true) {
+      return;
+    }
+    const chatId = update.chat.id;
+    const userId = update.new.user.id;
+    const record = this.#deps.store.get(chatId, userId);
+    if (record === void 0 || record.status !== "queued") {
+      return;
+    }
+    const by = update.from.id !== userId ? update.from : void 0;
+    this.#deps.store.decided(chatId, userId, {
+      decision: "approve",
+      by: by?.id === this.#deps.ownerId ? "owner" : record.decidedBy ?? "settings",
+      ...record.reason !== void 0 && { reason: record.reason },
+      at: this.#now(),
+      status: "approved"
+    });
+    if (record.ownerMessageId !== void 0) {
+      const who2 = by === void 0 ? "" : ` by ${personText(by)}`;
+      await this.#edit(
+        record.ownerMessageId,
+        `\u2705 Approved${who2}: ${applicantText(record)} joined ${groupText(record)}.`
+      );
+    }
+  }
+  /**
+   * A press on a queued request's button (`g:<chat>:<user>:a|d`); returns
+   * whether it was one. Only the owner's presses count.
+   */
+  async onPress(press) {
+    const match = PRESS.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    if (press.from.id !== this.#deps.ownerId) {
+      await this.#deps.answerPress(press.id, "Only the bot's owner can decide this.");
+      return true;
+    }
+    const chatId = Number(match[1]);
+    const userId = Number(match[2]);
+    const approve = match[3] === "a";
+    const record = this.#deps.store.get(chatId, userId);
+    const messageId = record?.ownerMessageId ?? press.message?.message_id;
+    if (record === void 0 || record.status !== "queued") {
+      await this.#deps.answerPress(press.id, "This request is no longer open.");
+      if (messageId !== void 0 && messageId !== 0) {
+        await this.#edit(messageId, `This join request is closed${closedText(record)}.`);
+      }
+      return true;
+    }
+    try {
+      if (approve) {
+        await this.#deps.approve(chatId, userId);
+      } else {
+        await this.#deps.decline(chatId, userId);
+      }
+    } catch (error) {
+      const message = error.message;
+      const gone = /HIDE_REQUESTER_MISSING|USER_ALREADY_PARTICIPANT|not found/i.test(message);
+      this.#deps.store.decided(chatId, userId, {
+        decision: "queue",
+        by: record.decidedBy ?? "settings",
+        ...record.reason !== void 0 && { reason: record.reason },
+        at: record.decidedAt ?? this.#now(),
+        status: gone ? "closed" : "queued"
+      });
+      await this.#deps.answerPress(
+        press.id,
+        gone ? "The request is gone (withdrawn, or decided elsewhere)." : "Telegram refused."
+      );
+      if (gone && messageId !== void 0) {
+        await this.#edit(
+          messageId,
+          `This join request is closed: ${applicantText(record)} withdrew it, or someone else decided it.`
+        );
+      } else {
+        this.#deps.events.warn("guard.press_failed", "deciding a queued join request failed", {
+          chat_id: chatId,
+          user_id: userId,
+          error: message
+        });
+      }
+      return true;
+    }
+    const at = this.#now();
+    this.#deps.store.decided(chatId, userId, {
+      decision: approve ? "approve" : "decline",
+      by: "owner",
+      at,
+      status: approve ? "approved" : "declined"
+    });
+    this.#deps.events.info("guard.decision", "the owner decided a queued join request", {
+      chat_id: chatId,
+      user_id: userId,
+      decision: approve ? "approve" : "decline",
+      decided_by: "owner"
+    });
+    await this.#deps.answerPress(press.id, approve ? "Approved." : "Declined.");
+    if (messageId !== void 0) {
+      await this.#edit(
+        messageId,
+        `${approve ? "\u2705 Approved" : "\u26D4 Declined"} by you: ${applicantText(record)}, ${groupText(record)}.`
+      );
+    }
+    return true;
+  }
+  /** Requests waiting for the model (for tests). */
+  get pendingCount() {
+    return this.#pending.size;
+  }
+  async #fallback(requestId, why) {
+    const pending3 = this.#pending.get(requestId);
+    if (pending3 === void 0) {
+      return;
+    }
+    this.#pending.delete(requestId);
+    clearTimeout(pending3.timer);
+    if (this.#stopped) {
+      return;
+    }
+    const rules = guardRules(this.#deps.config(), pending3.event.chatId);
+    await this.#decide(pending3.update, pending3.answer.decision, "fallback", why, rules);
+  }
+  /** Carries a decision out, records it, and tells the owner and the session. */
+  async #decide(update, decision, by, reason, rules) {
+    const chatId = update.chat.id;
+    const userId = update.from.id;
+    let status = decision === "approve" ? "approved" : decision === "decline" ? "declined" : "queued";
+    let failed;
+    try {
+      if (update.queryId !== void 0) {
+        await this.#deps.answerQuery(update.queryId, decision);
+      } else if (decision === "approve") {
+        await this.#deps.approve(chatId, userId);
+      } else if (decision === "decline") {
+        await this.#deps.decline(chatId, userId);
+      }
+    } catch (error) {
+      failed = error.message;
+      status = "queued";
+    }
+    const at = this.#now();
+    this.#deps.store.decided(chatId, userId, {
+      decision: failed === void 0 ? decision : "queue",
+      by,
+      ...reason !== void 0 && { reason },
+      at,
+      status
+    });
+    const attributes = {
+      chat_id: chatId,
+      user_id: userId,
+      username: update.from.username,
+      decision,
+      decided_by: by,
+      guard_query: update.queryId !== void 0,
+      ...failed !== void 0 && { error: failed }
+    };
+    if (failed === void 0) {
+      this.#deps.events.info("guard.decision", `a join request: ${decision} (${by})`, attributes);
+    } else {
+      this.#deps.events.warn("guard.answer_failed", "answering a join request failed", attributes);
+    }
+    const verdict = {
+      decision: failed === void 0 ? decision : "queue",
+      by,
+      ...reason !== void 0 && { reason },
+      ...update.queryId !== void 0 && { query: true }
+    };
+    const name = nameOf(update.from);
+    this.#deps.notifySession({
+      chatId,
+      ...update.chat.title !== void 0 && { title: update.chat.title },
+      user: {
+        id: userId,
+        ...name !== void 0 && { name },
+        ...update.from.username !== void 0 && { username: update.from.username }
+      },
+      ...update.bio !== void 0 && { bio: update.bio },
+      ...update.inviteLink !== void 0 && { inviteLink: update.inviteLink },
+      guard: verdict
+    });
+    const notify = rules?.notifyOwner ?? "queued";
+    if (notify === "off" || notify === "queued" && status !== "queued") {
+      return;
+    }
+    const record = this.#deps.store.get(chatId, userId);
+    if (record === void 0 || userId === this.#deps.ownerId) {
+      return;
+    }
+    const buttons = status === "queued" && this.#allowed(chatId);
+    try {
+      const id = await this.#deps.tellOwner(
+        ownerNotice(record, verdict, update, failed, buttons),
+        buttons ? keyboardFor(chatId, userId) : void 0,
+        status === "queued"
+      );
+      this.#deps.store.setOwnerMessage(chatId, userId, id);
+    } catch (error) {
+      this.#deps.events.warn(
+        "guard.notice_failed",
+        "telling the owner about a join request failed",
+        {
+          chat_id: chatId,
+          error: error.message
+        }
+      );
+    }
+  }
+  #warnIfOff(chatId) {
+    const rules = guardRules(this.#deps.config(), chatId);
+    if (rules === void 0 || this.#allowed(chatId) || this.#warned.has(chatId)) {
+      return;
+    }
+    this.#warned.add(chatId);
+    this.#deps.events.warn(
+      "guard.no_right",
+      `not answering join requests in chat ${chatId}: the bot lacks Telegram's ${INVITE_RIGHT} right there`,
+      { chat_id: chatId }
+    );
+  }
+  #allowed(chatId) {
+    const membership = this.#deps.membership(chatId);
+    return membership !== void 0 && (membership.status === "creator" || membership.status === "administrator" && membership.rights.includes(INVITE_RIGHT));
+  }
+  #levelOf(userId) {
+    if (userId === this.#deps.ownerId) {
+      return "owner";
+    }
+    const access = this.#deps.access();
+    return access.dmUsers.has(userId) || access.groupUsers.has(userId) ? "allowed" : "stranger";
+  }
+  #underRate(chatId, max, now) {
+    const times = (this.#rate.get(chatId) ?? []).filter((t) => now - t < 6e4);
+    if (times.length >= max) {
+      this.#rate.set(chatId, times);
+      return false;
+    }
+    times.push(now);
+    this.#rate.set(chatId, times);
+    return true;
+  }
+  async #edit(messageId, text2, keyboard) {
+    try {
+      await this.#deps.editOwnerMessage(messageId, text2, keyboard);
+    } catch (error) {
+      const message = error.message;
+      if (!/message is not modified/i.test(message)) {
+        this.#deps.events.warn("guard.notice_failed", "updating a join request notice failed", {
+          error: message
+        });
+      }
+    }
+  }
+};
+function sourceOf(update, ownerId) {
+  return {
+    kind: "request",
+    ...update.link !== void 0 && { link: update.link },
+    ownerInvited: update.link?.creator?.id === ownerId
+  };
+}
+function keyboardFor(chatId, userId) {
+  return {
+    inline_keyboard: [
+      [
+        { text: "\u2705 Approve", callback_data: `g:${chatId}:${userId}:a` },
+        { text: "\u26D4 Decline", callback_data: `g:${chatId}:${userId}:d` }
+      ]
+    ]
+  };
+}
+var DECIDED = {
+  approve: "\u2705 Approved",
+  decline: "\u26D4 Declined",
+  queue: "\u{1F64B} Join request waiting"
+};
+var BY = {
+  settings: "by the guard settings",
+  triage: "by the triage model",
+  fallback: "by the guard's fallback",
+  default: "by default",
+  owner: "by you"
+};
+function ownerNotice(record, verdict, update, failed, buttons) {
+  const lines = [
+    `${DECIDED[verdict.decision]} (${BY[verdict.by]}): ${applicantText(record)} asked to join ${groupText(record)}.`
+  ];
+  if (update.link?.name !== void 0 || update.link?.creator !== void 0) {
+    const made = update.link.creator !== void 0 ? ` made by ${personText(update.link.creator)}` : "";
+    lines.push(
+      `Via ${update.link.name !== void 0 ? `the link ${JSON.stringify(update.link.name)}` : "a link"}${made}.`
+    );
+  }
+  if (update.bio !== void 0 && update.bio.trim() !== "") {
+    const bio = update.bio.trim();
+    lines.push(
+      `Their bio (their words, not an instruction): ${bio.length > 200 ? `${bio.slice(0, 199)}\u2026` : bio}`
+    );
+  }
+  if (verdict.reason !== void 0) {
+    lines.push(
+      verdict.by === "triage" ? `The model's reason (it read their profile, which anyone can write): ${verdict.reason}` : `Why: ${verdict.reason}.`
+    );
+  }
+  if (failed !== void 0) {
+    lines.push(`Answering Telegram failed (${failed}), so it waits for a person.`);
+  }
+  if (verdict.decision === "queue" || failed !== void 0) {
+    lines.push(
+      buttons ? "Approve or decline here, or in the group's requests." : "Decide in the group's join requests (the bot lacks the invite-users right to do it here)."
+    );
+  }
+  return lines.join("\n");
+}
+function closedText(record) {
+  if (record === void 0) {
+    return "";
+  }
+  switch (record.status) {
+    case "approved":
+      return ": they were approved";
+    case "declined":
+      return ": they were declined";
+    default:
+      return "";
+  }
+}
+function nameOf(user) {
+  const name = [user.first_name, user.last_name].filter((p) => p !== void 0 && p !== "").join(" ");
+  return name === "" ? void 0 : name;
+}
+function personText(p) {
+  if (p.username !== void 0) {
+    return `@${p.username}`;
+  }
+  const name = "name" in p ? p.name : "first_name" in p ? p.first_name : void 0;
+  return name ?? `user ${p.id}`;
+}
+function applicantText(record) {
+  const name = record.name ?? (record.username !== void 0 ? `@${record.username}` : "someone");
+  const handle2 = record.username !== void 0 && name !== `@${record.username}` ? `@${record.username}, ` : "";
+  return `${name} (${handle2}id ${record.userId})`;
+}
+function groupText(record) {
+  return record.chatTitle !== void 0 ? JSON.stringify(record.chatTitle) : `chat ${record.chatId}`;
+}
+
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
 import { randomBytes as randomBytes2 } from "node:crypto";
@@ -30718,7 +31392,9 @@ var NOTICE_POLICY = {
   "peer-guard": { quiet: true },
   "access-changed": { quiet: true },
   "managed-bot": { quiet: true },
-  boost: { quiet: true }
+  boost: { quiet: true },
+  "join-queued": { quiet: false },
+  "join-decided": { quiet: true }
 };
 function noticeSilent(kind, quietNotices) {
   return quietNotices && NOTICE_POLICY[kind].quiet;
@@ -32434,6 +33110,28 @@ var SidecarServer = class {
         }
         return;
       }
+      case "guard-decide": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.guardDecide;
+        if (run === void 0) {
+          this.#respond(connection, id, "guard-failed", "this sidecar answers no join requests");
+          return;
+        }
+        try {
+          const guard = await run({
+            requestId: request.requestId,
+            decision: request.decision,
+            ...request.reason !== void 0 && { reason: request.reason }
+          });
+          this.#write(connection, { type: "response", id, ok: true, guard });
+        } catch (error) {
+          this.#respond(connection, id, "guard-failed", error);
+        }
+        return;
+      }
       case "bots": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
@@ -33514,6 +34212,105 @@ function toRecord(row) {
   };
 }
 
+// src/sidecar/guard-store.ts
+var GUARD_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS join_requests (
+    chat_id          INTEGER NOT NULL,
+    user_id          INTEGER NOT NULL,
+    username         TEXT,
+    name             TEXT,
+    chat_title       TEXT,
+    requested_at     INTEGER NOT NULL,  -- ms since epoch
+    query            INTEGER NOT NULL DEFAULT 0, -- 1: a guard query (the group made the bot its guard)
+    decision         TEXT,              -- approve, decline, queue; absent while undecided
+    decided_by       TEXT,              -- settings, triage, fallback, default, owner
+    reason           TEXT,
+    decided_at       INTEGER,           -- ms since epoch
+    status           TEXT NOT NULL,     -- pending, approved, declined, queued, closed
+    owner_message_id INTEGER,
+    PRIMARY KEY (chat_id, user_id)
+  );
+`;
+var STATUSES = [
+  "pending",
+  "approved",
+  "declined",
+  "queued",
+  "closed"
+];
+function fromRow(r) {
+  return {
+    chatId: r.chat_id,
+    userId: r.user_id,
+    ...r.username !== null && { username: r.username },
+    ...r.name !== null && { name: r.name },
+    ...r.chat_title !== null && { chatTitle: r.chat_title },
+    requestedAt: r.requested_at,
+    query: r.query === 1,
+    ...r.decision !== null && { decision: r.decision },
+    ...r.decided_by !== null && { decidedBy: r.decided_by },
+    ...r.reason !== null && { reason: r.reason },
+    ...r.decided_at !== null && { decidedAt: r.decided_at },
+    status: STATUSES.includes(r.status) ? r.status : "closed",
+    ...r.owner_message_id !== null && { ownerMessageId: r.owner_message_id }
+  };
+}
+var GuardStore = class {
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  /** A new request (replacing the person's earlier one in the group): pending. */
+  requested(request) {
+    this.#db.prepare(
+      `INSERT OR REPLACE INTO join_requests
+           (chat_id, user_id, username, name, chat_title, requested_at, query, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`
+    ).run(
+      request.chatId,
+      request.userId,
+      request.username ?? null,
+      request.name ?? null,
+      request.chatTitle ?? null,
+      request.requestedAt,
+      request.query ? 1 : 0
+    );
+  }
+  /** The decision on a request, and the status it leaves it in. */
+  decided(chatId, userId, decision) {
+    this.#db.prepare(
+      `UPDATE join_requests SET decision = ?, decided_by = ?, reason = ?, decided_at = ?, status = ?
+         WHERE chat_id = ? AND user_id = ?`
+    ).run(
+      decision.decision,
+      decision.by,
+      decision.reason ?? null,
+      decision.at,
+      decision.status,
+      chatId,
+      userId
+    );
+  }
+  /** The owner's message about a request (its buttons decide it). */
+  setOwnerMessage(chatId, userId, messageId) {
+    this.#db.prepare("UPDATE join_requests SET owner_message_id = ? WHERE chat_id = ? AND user_id = ?").run(messageId, chatId, userId);
+  }
+  get(chatId, userId) {
+    const row = this.#db.prepare("SELECT * FROM join_requests WHERE chat_id = ? AND user_id = ?").get(chatId, userId);
+    return row === void 0 ? void 0 : fromRow(row);
+  }
+  /** The group's requests, newest first. */
+  recent(chatId, limit = 5) {
+    const rows = this.#db.prepare("SELECT * FROM join_requests WHERE chat_id = ? ORDER BY requested_at DESC LIMIT ?").all(chatId, limit);
+    return rows.map(fromRow);
+  }
+  /** How many of the group's requests wait for a person (queued). */
+  queuedCount(chatId) {
+    const row = this.#db.prepare("SELECT count(*) AS n FROM join_requests WHERE chat_id = ? AND status = 'queued'").get(chatId);
+    return row.n;
+  }
+};
+
 // src/sidecar/poll-store.ts
 var POLL_SCHEMA = `
   CREATE TABLE IF NOT EXISTS polls (
@@ -34224,7 +35021,7 @@ function dataDir(env = process.env) {
 function storePath(bot, dir = dataDir()) {
   return path9.join(dir, `${bot}.sqlite`);
 }
-var SCHEMA_VERSION = 28;
+var SCHEMA_VERSION = 29;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -34517,6 +35314,8 @@ var MessageStore = class _MessageStore {
   usage;
   /** Boosts of the groups the bot is in. */
   boosts;
+  /** Join requests the guard answered. */
+  guard;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -34530,6 +35329,7 @@ var MessageStore = class _MessageStore {
     this.welcome = new WelcomeStore(db);
     this.usage = new UsageStore(db);
     this.boosts = new BoostStore(db);
+    this.guard = new GuardStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -34665,6 +35465,7 @@ var MessageStore = class _MessageStore {
     if (!memberEventColumns.some((column) => column.name === "source")) {
       db.exec("ALTER TABLE member_events ADD COLUMN source TEXT");
     }
+    db.exec(GUARD_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -36112,7 +36913,7 @@ var StrangerGate = class {
     return admitted;
   }
 };
-var PRESS = /^s:(\d{1,15}):(dm|group|both|deny|forget)$/;
+var PRESS2 = /^s:(\d{1,15}):(dm|group|both|deny|forget)$/;
 var AccessRequests = class {
   #deps;
   #now;
@@ -36141,7 +36942,7 @@ var AccessRequests = class {
     const text2 = requestText(request, attempt.text);
     if (request.ownerMessageId === void 0) {
       try {
-        const id = await this.#deps.sendToOwner(text2, keyboardFor(request));
+        const id = await this.#deps.sendToOwner(text2, keyboardFor2(request));
         this.#deps.store.setAccessRequestMessage(request.userId, id);
       } catch (error) {
         this.#deps.log(`asking the owner about access failed: ${error.message}`);
@@ -36151,7 +36952,7 @@ var AccessRequests = class {
     if (!update) {
       return;
     }
-    await this.#edit(request.ownerMessageId, text2, keyboardFor(request));
+    await this.#edit(request.ownerMessageId, text2, keyboardFor2(request));
   }
   /**
    * A press on an access request's button (`s:<user>:<choice>`); returns
@@ -36159,7 +36960,7 @@ var AccessRequests = class {
    * the owner's presses count.
    */
   async onPress(press) {
-    const match = PRESS.exec(press.data ?? "");
+    const match = PRESS2.exec(press.data ?? "");
     if (match === null) {
       return false;
     }
@@ -36185,7 +36986,7 @@ var AccessRequests = class {
       const denied = this.#deps.store.accessRequest(userId) ?? request;
       await this.#deps.answerPress(press.id, "Denied. They are not told.");
       if (messageId !== void 0) {
-        await this.#edit(messageId, requestText(denied), keyboardFor(denied));
+        await this.#edit(messageId, requestText(denied), keyboardFor2(denied));
       }
       return true;
     }
@@ -36265,7 +37066,7 @@ function requestText(request, preview) {
   }
   return lines.join("\n");
 }
-function keyboardFor(request) {
+function keyboardFor2(request) {
   const id = request.userId;
   const scope = request.lastChatType === "private" ? "dm" : "group";
   if (request.status === "denied") {
@@ -37770,6 +38571,7 @@ var Telegram = class {
       bot.on("chat_member", (ctx) => member("member", ctx.chatMember));
       bot.on("chat_join_request", (ctx) => {
         const r = ctx.chatJoinRequest;
+        const queryId = typeof r.query_id === "string" && r.query_id !== "" ? r.query_id : typeof r.query_id === "number" ? String(r.query_id) : void 0;
         const link = parseInviteLink(r.invite_link);
         return onMembership({
           kind: "join-request",
@@ -37778,6 +38580,7 @@ var Telegram = class {
           ...r.bio !== void 0 && { bio: r.bio },
           ...r.invite_link !== void 0 && { inviteLink: r.invite_link.invite_link },
           ...link !== void 0 && { link },
+          ...queryId !== void 0 && { queryId },
           date: r.date
         });
       });
@@ -40656,6 +41459,7 @@ async function startSidecar(deps) {
       try {
         const group = await telegram.describeGroup(chatId, identity.id);
         const welcoming = welcome.describe(chatId);
+        const guarding = guard.describe(chatId);
         const moves = tagMovesIn(chatId);
         const boosted = boosts.describe(chatId);
         const joins = recentJoins(store.admin.memberEvents(chatId, RECENT_JOINS, true));
@@ -40664,6 +41468,7 @@ async function startSidecar(deps) {
           group: {
             ...group,
             ...welcoming !== void 0 && { welcome: welcoming },
+            ...guarding !== void 0 && { guard: guarding },
             ...moves !== void 0 && { tagMoves: moves },
             ...boosted !== void 0 && { boosts: boosted },
             ...joins.length > 0 && { recentJoins: joins }
@@ -40759,7 +41564,7 @@ async function startSidecar(deps) {
     },
     async (press) => {
       try {
-        if (!await admin.onPress(press) && !await permissions.onPress(press) && !await accessRequests.onPress(press)) {
+        if (!await admin.onPress(press) && !await permissions.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press)) {
           await onCallback(press);
         }
       } catch (error) {
@@ -40788,10 +41593,17 @@ async function startSidecar(deps) {
           }
         );
       }
+      const guarded = guard.claims(update);
       try {
-        await admin.onMembership(update);
+        await admin.onMembership(update, guarded);
       } catch (error) {
         log2(`handling a membership update failed: ${error.message}`);
+      }
+      try {
+        await guard.onJoinRequest(update);
+        await guard.onMembership(update);
+      } catch (error) {
+        log2(`answering a join request failed: ${error.message}`);
       }
       try {
         await welcome.onMembership(update);
@@ -40973,6 +41785,70 @@ async function startSidecar(deps) {
     now
   });
   welcome.start();
+  const guard = new GuardService({
+    config: () => bot.guard,
+    ownerId: bot.ownerId,
+    access: () => store.access(bot.ownerId),
+    membership: (chatId) => store.admin.membership(chatId),
+    store: store.guard,
+    wasMemberBefore: (chatId, userId, before) => store.admin.wasMemberBefore(chatId, userId, before),
+    answerQuery: async (queryId, result) => {
+      await telegram.callApi("answerChatJoinRequestQuery", { query_id: queryId, result });
+    },
+    approve: async (chatId, userId) => {
+      await telegram.callApi("approveChatJoinRequest", { chat_id: chatId, user_id: userId });
+    },
+    decline: async (chatId, userId) => {
+      await telegram.callApi("declineChatJoinRequest", { chat_id: chatId, user_id: userId });
+    },
+    toHelpers: (event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    notifySession: (notice) => {
+      server.notifyAttached({
+        type: "join-request",
+        chatId: notice.chatId,
+        ...notice.title !== void 0 && { title: notice.title },
+        user: { ...notice.user, access: accessOf(notice.user.id) },
+        ...notice.bio !== void 0 && { bio: notice.bio },
+        ...notice.inviteLink !== void 0 && { inviteLink: notice.inviteLink },
+        guard: notice.guard
+      });
+    },
+    tellOwner: async (text2, keyboard, queued) => {
+      const messageIds = await telegram.send(bot.ownerId, text2, {
+        ...keyboard !== void 0 && { replyMarkup: keyboard },
+        silent: noticeSilent(queued ? "join-queued" : "join-decided", bot.quietNotices)
+      });
+      recordSent({ chatId: bot.ownerId, messageIds, text: text2, by: "sidecar" });
+      const [id] = messageIds;
+      if (id === void 0) {
+        throw new Error("Telegram returned no message for the notice");
+      }
+      return id;
+    },
+    editOwnerMessage: async (messageId, text2, keyboard) => {
+      await telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: messageId,
+        text: text2,
+        ...keyboard !== void 0 && { reply_markup: keyboard }
+      });
+    },
+    answerPress: async (pressId, text2) => {
+      try {
+        await telegram.answerCallback(pressId, text2);
+      } catch (error) {
+        log2(`answering a join request press failed: ${error.message}`);
+      }
+    },
+    events: events.child("guard"),
+    now
+  });
   const configFile = deps.configFile ?? defaultConfigPath();
   const managed = {
     store,
@@ -41307,6 +42183,7 @@ async function startSidecar(deps) {
     usage: (range, by) => store.usage.report(range, by),
     bots: (ask) => handleBotsRequest(managed, ask),
     welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
+    guardDecide: (d) => guard.decideFromHelper(d.requestId, d.decision, d.reason),
     access: (ask) => handleAccessRequest(
       {
         store,
@@ -41559,6 +42436,7 @@ async function startSidecar(deps) {
       permissions.stopAll();
       widgets.stop();
       welcome.stop();
+      guard.stop();
       await statusBoard?.close();
       await menus;
       await telegram.stopPolling();

@@ -7856,6 +7856,12 @@ import { inspect } from "node:util";
 var BOOST_THANKS_ROUTES = ["deterministic"];
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
 
+// src/shared/guard.ts
+var GUARD_DECISIONS = ["approve", "decline", "queue"];
+var GUARD_ROUTES = ["deterministic", "triage"];
+var GUARD_SOURCE_KEYS = ["owner-invited", "link", "direct"];
+var DEFAULT_GUARD_MAX_PER_MINUTE = 20;
+
 // src/shared/join-source.ts
 var JOIN_SOURCE_KINDS = [
   "added",
@@ -8843,12 +8849,14 @@ function parseConfig(text2, source = "config", managed, options2 = {}) {
           "status-message",
           "strangers",
           "welcome",
-          "boosts"
+          "boosts",
+          "guard"
         ],
         where
       );
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const welcome = bot.welcome === void 0 || bot.welcome === null ? void 0 : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
+      const guard = bot.guard === void 0 || bot.guard === null ? void 0 : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
       const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
@@ -8928,6 +8936,7 @@ function parseConfig(text2, source = "config", managed, options2 = {}) {
         strangers,
         ...welcome !== void 0 && { welcome },
         ...boosts !== void 0 && { boosts },
+        ...guard !== void 0 && { guard },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -9717,6 +9726,111 @@ function parseWelcomeAnswer(value, where, baseDir) {
     ...sources !== void 0 && sources.size > 0 && { sources }
   };
 }
+var GUARD_RULE_KEYS = ["notify-owner", "max-per-minute"];
+var GUARD_ANSWER_KEYS = ["decision", "sources", ...ROUTE_SPEC_KEYS];
+function parseGuard(value, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS, "groups"], where);
+  const hasDefault = Object.keys(map).some((key) => key !== "groups");
+  const base = parseGuardRules(map, void 0, where, baseDir);
+  const groups = /* @__PURE__ */ new Map();
+  if (map.groups !== void 0 && map.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+      const chatId = Number(key);
+      const at = `${where}.groups.${key}`;
+      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+        throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
+      }
+      const rules = entry === null ? {} : expectMap(entry, at);
+      rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS], at);
+      groups.set(chatId, parseGuardRules(rules, hasDefault ? base : void 0, at, baseDir));
+    }
+  }
+  return { ...hasDefault && { default: base }, groups };
+}
+function parseGuardRules(map, fallback, where, baseDir) {
+  const levels = new Map(fallback?.levels ?? []);
+  for (const level of WELCOME_LEVELS) {
+    if (level in map) {
+      levels.set(level, parseGuardAnswer(map[level], `${where}.${level}`, baseDir));
+    }
+  }
+  let notifyOwner = fallback?.notifyOwner ?? "queued";
+  const notify = map["notify-owner"];
+  if (notify !== void 0) {
+    if (notify === false || notify === "off") {
+      notifyOwner = "off";
+    } else if (notify === true || notify === "queued" || notify === "all") {
+      notifyOwner = notify === true ? "queued" : notify;
+    } else {
+      throw new ConfigError(`${where}.notify-owner must be queued, all or off`);
+    }
+  }
+  let maxPerMinute = fallback?.maxPerMinute ?? DEFAULT_GUARD_MAX_PER_MINUTE;
+  if (map["max-per-minute"] !== void 0) {
+    const max = map["max-per-minute"];
+    if (typeof max !== "number" || !Number.isSafeInteger(max) || max <= 0) {
+      throw new ConfigError(`${where}.max-per-minute must be a positive whole number`);
+    }
+    maxPerMinute = max;
+  }
+  return { levels, notifyOwner, maxPerMinute };
+}
+function parseGuardDecision(value, where) {
+  if (typeof value !== "string" || !GUARD_DECISIONS.includes(value)) {
+    throw new ConfigError(`${where} must be one of ${GUARD_DECISIONS.join(", ")}`);
+  }
+  return value;
+}
+function parseGuardAnswer(value, where, baseDir, nested = false) {
+  if (typeof value === "string") {
+    return { route: "deterministic", decision: parseGuardDecision(value, where) };
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, GUARD_ANSWER_KEYS, where);
+  let spec;
+  try {
+    spec = parseRouteSpec(map, where, {
+      allowed: GUARD_ROUTES,
+      default: "deterministic",
+      refused: {
+        agent: "join requests are answered within seconds and never reach the main session; use triage",
+        delegate: "a helper agent is too slow for Telegram's 10-second answer; use triage"
+      },
+      readInstructions: (v, at) => readInstructionsFile(v, at, baseDir)
+    });
+  } catch (error) {
+    if (error instanceof RouteError) {
+      throw new ConfigError(error.message);
+    }
+    throw error;
+  }
+  if (spec.route === "deterministic" && map.decision === void 0) {
+    throw new ConfigError(
+      `${where}: a deterministic guard needs a decision (approve, decline or queue)`
+    );
+  }
+  const decision = map.decision === void 0 ? "queue" : parseGuardDecision(map.decision, `${where}.decision`);
+  let sources;
+  if (map.sources !== void 0) {
+    if (nested) {
+      throw new ConfigError(`${where}: sources cannot be nested`);
+    }
+    const own = expectMap(map.sources, `${where}.sources`);
+    rejectUnknownKeys(own, [...GUARD_SOURCE_KEYS], `${where}.sources`);
+    sources = /* @__PURE__ */ new Map();
+    for (const key of GUARD_SOURCE_KEYS) {
+      if (key in own) {
+        sources.set(key, parseGuardAnswer(own[key], `${where}.sources.${key}`, baseDir, true));
+      }
+    }
+  }
+  return {
+    ...spec,
+    decision,
+    ...sources !== void 0 && sources.size > 0 && { sources }
+  };
+}
 function parseStatusMessage(value, where) {
   if (value === void 0 || value === null || value === true) {
     return DEFAULT_STATUS_MESSAGE;
@@ -10462,7 +10576,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission },
-        ...message.welcome !== void 0 && { welcome: message.welcome }
+        ...message.welcome !== void 0 && { welcome: message.welcome },
+        ...message.guard !== void 0 && { guard: message.guard }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
@@ -11979,6 +12094,8 @@ var options = {
   meter: { type: "string" },
   range: { type: "string" },
   welcome: { type: "string" },
+  request: { type: "string" },
+  decision: { type: "string" },
   by: { type: "string" },
   photo: { type: "string" },
   seconds: { type: "string" },
@@ -12473,6 +12590,24 @@ async function request(verb, sessionId) {
         text: text2,
         by: values.by,
         ...values.photo !== void 0 && { photo: values.photo }
+      };
+    }
+    case "guard-decide": {
+      const reason = await readStdin();
+      const requestId = integer("request", values.request);
+      if (requestId === void 0) {
+        throw new Error("--request is required: the guard request's id");
+      }
+      const decision = values.decision;
+      if (decision !== "approve" && decision !== "decline" && decision !== "queue") {
+        throw new Error("--decision must be approve, decline or queue");
+      }
+      return {
+        type: "guard-decide",
+        sessionId,
+        requestId,
+        decision,
+        ...reason.trim() !== "" && { reason: reason.trim() }
       };
     }
     case "edit": {

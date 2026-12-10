@@ -118,6 +118,9 @@ Your own Telegram commands come from `commands` in the config and from the proje
   a helper, by their standing with the bot (needs Telegram's "send welcome messages" right).
 - [Group boosts](docs/boosts.md): boosts recorded and shown in `info`; optional thanks to the
   booster and a notice to the owner.
+- [The guard](docs/guard.md): answer requests to join a group (approve, decline or queue for you)
+  by the applicant's standing, from settings or by a small model; answers Telegram's guard queries
+  within their 10 seconds.
 - [Administering groups and topics](docs/admin.md): what a session can do where the bot is an
   administrator, and the owner's confirmations (`confirm`).
 - [Polls](docs/polls.md), [Media](docs/media.md), [Reactions](docs/reactions.md); buttons
@@ -195,6 +198,18 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
         -1001234567890:
           thanks: { text: "Thanks, {name}!", visibility: public, topic: 12 } # route: deterministic (default; never agent, triage/delegate not yet); visibility: ephemeral (default, only the booster sees it) or public; topic: default General
           notify-owner: true # optional: a silent notice to you of each boost and removal; default false
+    guard: # optional: answer join requests; where the group made the bot its guard, or it is an admin with the "invite users" right; see docs/guard.md
+      owner: approve # per standing (owner, allowed, stranger): approve, decline or queue (a person decides); not set: queue
+      stranger: {
+          route: triage,
+          instructions-file: ~/bot/guard.md,
+          decision: queue,
+          sources: { owner-invited: approve },
+        } # deterministic (default) or triage (never agent or delegate: too slow); decision: the fallback when triage can't answer; sources: owner-invited, link, direct
+      groups: # optional: per group, by chat id; each key falls back to the ones above
+        -1001234567890:
+          notify-owner: all # optional: queued (default, with Approve/Decline buttons), all or off
+          max-per-minute: 5 # optional: triage calls per minute in the group, then the fallback; default 20
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
       max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6
