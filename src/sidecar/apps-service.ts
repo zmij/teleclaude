@@ -10,6 +10,7 @@ import {
   type AppsAction,
   type AppsConfig,
   type AppsOutcome,
+  BEARER_TTL_MS,
   checkMount,
   DAY_MS,
   DEFAULT_STORAGE_BYTES,
@@ -25,6 +26,7 @@ import {
   SESSION_IDLE_MS,
   SESSION_MAX_MS,
   STORAGE_WRITES,
+  TC_SEGMENT,
   TICKET_TTL_MS,
 } from "../shared/apps.js";
 import type { SenderAccess } from "../shared/protocol.js";
@@ -33,6 +35,14 @@ import { AppEvents, type EventAudience } from "./app-events.js";
 import { AppRequests, answerResponse } from "./app-requests.js";
 import { runStorage, type StorageAnswer, type StorageRequest } from "./app-storage.js";
 import type { AppRecord, AppSession, AppStore } from "./app-store.js";
+import {
+  type Bearer,
+  fileCapability,
+  randomTokenKey,
+  readBearer,
+  readCapability,
+  signBearer,
+} from "./app-tokens.js";
 import {
   checkFolder,
   copyFiles,
@@ -128,6 +138,11 @@ export interface AppsDeps {
    * bot's key); without it, Mini App launches are refused.
    */
   checkInitData?: (raw: string, now: number) => InitDataCheck;
+  /**
+   * Signs sandboxed apps' bearer tokens and file capabilities (app-tokens.ts,
+   * from the bot token); without it a random key, so they end with the sidecar.
+   */
+  tokenKey?: Buffer;
   events: Logger;
   now?: () => number;
   /** The home directory, which is never an app folder (tests set it). */
@@ -178,9 +193,12 @@ export class AppsService {
   readonly channels: AppEvents;
   /** Named channels' access, per app, as the session set it (kept until the sidecar restarts). */
 
+  readonly #tokenKey: Buffer;
+
   constructor(deps: AppsDeps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    this.#tokenKey = deps.tokenKey ?? randomTokenKey();
     this.channels = new AppEvents({
       now: () => this.#now(),
       ...(deps.heartbeatMs !== undefined && { heartbeatMs: deps.heartbeatMs }),
@@ -1434,7 +1452,14 @@ export class AppsService {
     app: AppRecord,
     token: string,
   ): Promise<{ session: AppSession; access: OpenerAccess; hash: string } | undefined> {
-    const hash = hashToken(token);
+    return this.identifyHash(app, hashToken(token));
+  }
+
+  /** As identify, by the session's hash (what bearer tokens and file capabilities carry). */
+  async identifyHash(
+    app: AppRecord,
+    hash: string,
+  ): Promise<{ session: AppSession; access: OpenerAccess; hash: string } | undefined> {
     const session = this.#deps.store.session(hash);
     const now = this.#now();
     if (session === undefined || session.app !== app.id) {
@@ -1455,6 +1480,36 @@ export class AppsService {
       this.#deps.store.slideSession(hash, now);
     }
     return { session, access, hash };
+  }
+
+  /** A sandboxed app's bearer token for a session, for the app's current version. */
+  bearer(app: AppRecord, hash: string): { token: string; expiresAt: number } {
+    const expiresAt = this.#now() + BEARER_TTL_MS;
+    return {
+      token: signBearer(this.#tokenKey, {
+        app: app.id,
+        version: app.version,
+        session: hash,
+        expiresAt,
+      }),
+      expiresAt,
+    };
+  }
+
+  /** A bearer token's contents when it is signed, current and this app's. */
+  readBearer(app: AppRecord, token: string): Bearer | undefined {
+    const bearer = readBearer(this.#tokenKey, token, this.#now());
+    return bearer?.app === app.id ? bearer : undefined;
+  }
+
+  /** Where a session's view of a sandboxed app is served: `<base><mount>_tc/s/<capability>/`. */
+  sandboxPage(app: AppRecord, hash: string): string {
+    return `${this.#deps.basePath}${app.mount}${TC_SEGMENT}/s/${fileCapability(this.#tokenKey, app.id, hash)}/`;
+  }
+
+  /** The session hash a file capability names, when it is this app's. */
+  readCapability(app: AppRecord, capability: string): string | undefined {
+    return readCapability(this.#tokenKey, app.id, capability);
   }
 
   endSession(hash: string): void {

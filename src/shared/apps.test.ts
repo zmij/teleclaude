@@ -130,7 +130,7 @@ describe("parseAppSpec", () => {
         live: true,
         files: ["../x"],
         csp: { script: ["http://evil.test", "*"], connect: ["https://*.ok.test"] },
-        isolation: "sandbox",
+        isolation: "origin",
         routes: {
           data: { method: "GET", handler: { type: "static-json", file: "data.txt" } },
           ext: { handler: { type: "external", handler: "x" } },
@@ -148,7 +148,7 @@ describe("parseAppSpec", () => {
     expect(errors).toMatch(/files: "..\/x"/);
     expect(errors).toMatch(/http:\/\/evil.test/);
     expect(errors).toMatch(/csp.script: "\*"/);
-    expect(errors).toMatch(/isolation sandbox is not available yet/);
+    expect(errors).toMatch(/isolation origin is not available yet/);
     expect(errors).toMatch(/routes.data.handler.file/);
     expect(errors).toMatch(/external handlers/);
     expect(errors).toMatch(/route names/);
@@ -539,6 +539,25 @@ describe("appCsp", () => {
     );
     expect(csp).toContain("frame-ancestors https://web.telegram.org https://*.telegram.org");
     expect(csp).not.toContain("'self'");
+  });
+
+  it("puts a sandboxed app's pages in an opaque origin", () => {
+    const spec = parseAppSpec(
+      { isolation: "sandbox" },
+      {},
+      {
+        folder: "demo",
+        now: NOW,
+        allowPublic: false,
+      },
+    ) as AppSpec;
+    expect(spec.isolation).toBe("sandbox");
+    const csp = appCsp("https://h.test/tlc", "/apps/demo/", spec.csp, spec.isolation);
+    expect(
+      csp.startsWith("sandbox allow-scripts allow-forms allow-popups; default-src 'none'"),
+    ).toBe(true);
+    expect(csp).not.toContain("allow-same-origin");
+    expect(appCsp("https://h.test/tlc", "/apps/demo/", spec.csp)).not.toContain("sandbox");
   });
 });
 

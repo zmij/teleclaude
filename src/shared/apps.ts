@@ -12,8 +12,12 @@ export type AppAccess =
   | "public"
   | { users: number[]; dm: boolean; group: boolean; chats: number[] };
 
-/** Only `path` is served so far; `sandbox` comes with #160, `origin` later. */
-export type AppIsolation = "path";
+/**
+ * How an app is kept apart from the other apps on the origin: `path` (the
+ * default: path-scoped CSP and cookies) or `sandbox` (an opaque origin, a
+ * bearer token instead of cookies; #160). `origin` comes later.
+ */
+export type AppIsolation = "path" | "sandbox";
 
 /** Extra CSP sources an app's manifest asks for. */
 export interface AppCsp {
@@ -245,6 +249,8 @@ export const AUTH_RATE = { count: 20, windowMs: 60_000 };
 export const TICKET_TTL_MS = 10 * 60 * 1000;
 export const SESSION_IDLE_MS = DAY_MS;
 export const SESSION_MAX_MS = 7 * DAY_MS;
+/** A sandboxed app's bearer token lives this long; the client library renews it before then. */
+export const BEARER_TTL_MS = 15 * 60 * 1000;
 
 /** Entry links per person per hour (app_link and app commands together); the owner gets more. */
 export const LINKS_PER_HOUR = 5;
@@ -650,11 +656,11 @@ export function parseAppSpec(
     errors.push("access public is only for permanent apps declared in the config");
   }
   const isolation = overrides.isolation ?? map.isolation ?? "path";
-  if (isolation !== "path") {
+  if (isolation !== "path" && isolation !== "sandbox") {
     errors.push(
-      isolation === "sandbox" || isolation === "origin"
-        ? `isolation ${isolation} is not available yet; use path (the default)`
-        : "isolation must be path",
+      isolation === "origin"
+        ? "isolation origin is not available yet; use path (the default) or sandbox"
+        : "isolation must be path or sandbox",
     );
   }
   const storage = parseStorage(map.storage, errors);
@@ -692,7 +698,7 @@ export function parseAppSpec(
     ...(expiresAt !== undefined && { expiresAt }),
     csp,
     access: access as AppAccess,
-    isolation: "path",
+    isolation: isolation as AppIsolation,
     routes,
     storage,
     ...(storageBytes !== undefined && { storageBytes }),
@@ -1131,11 +1137,18 @@ function parseModelHandler(
  * The Content-Security-Policy of a `path` app's documents: its own mount,
  * the SDK and Telegram's script, plus what its manifest allows.
  */
-export function appCsp(publicUrl: string, mount: string, csp: AppCsp): string {
+export function appCsp(
+  publicUrl: string,
+  mount: string,
+  csp: AppCsp,
+  isolation: AppIsolation = "path",
+): string {
   const own = `${publicUrl}${mount}`;
   const list = (...sources: (string | false)[]): string =>
     sources.filter((source): source is string => source !== false).join(" ");
   const directives = [
+    // No allow-same-origin: the app runs in an opaque origin, out of other apps' reach.
+    ...(isolation === "sandbox" ? ["sandbox allow-scripts allow-forms allow-popups"] : []),
     "default-src 'none'",
     `script-src ${list(own, `${publicUrl}/_tc/sdk/`, "https://telegram.org/js/telegram-web-app.js", ...csp.script, csp.inlineScripts && "'unsafe-inline'")}`,
     `style-src ${list(own, ...csp.style, csp.inlineStyles && "'unsafe-inline'")}`,
