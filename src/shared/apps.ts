@@ -1210,6 +1210,18 @@ export type AppsAction =
       /** A named channel's access; required the first time it is used. */
       access?: RouteAccess;
     }
+  | {
+      /**
+       * A private chat's menu button opens the app as a Mini App; without an
+       * app, Telegram's default menu comes back.
+       */
+      kind: "menu";
+      app?: string;
+      /** Whose private chat; defaults to the owner. */
+      userId?: number;
+      /** The button's text; defaults to the app's title. */
+      text?: string;
+    }
   | { kind: "discard"; app: string }
   | { kind: "list" }
   | { kind: "reload"; app?: string }
@@ -1406,6 +1418,26 @@ export function parseAppsAction(value: unknown): AppsAction {
         ...(map.shared === true && { shared: true }),
       };
     }
+    case "menu": {
+      const userId = integer("userId");
+      if (userId !== undefined && userId <= 0) {
+        throw new Error("userId must be a Telegram user id: menu buttons are for private chats");
+      }
+      const id = text("app", 40);
+      const menuText = text("text", 64);
+      if (menuText !== undefined && menuText.trim() === "") {
+        throw new Error("text must not be empty");
+      }
+      if (id === undefined && menuText !== undefined) {
+        throw new Error("text is the app button's; without an app the default menu comes back");
+      }
+      return {
+        kind: "menu",
+        ...(id !== undefined && { app: id }),
+        ...(userId !== undefined && { userId }),
+        ...(menuText !== undefined && { text: menuText }),
+      };
+    }
     case "discard":
       return { kind: "discard", app: app() };
     case "list":
@@ -1533,6 +1565,8 @@ export function parseAppsAction(value: unknown): AppsAction {
       };
     }
     default:
-      throw new Error("kind must be publish, link, discard, list, reload, storage, push or answer");
+      throw new Error(
+        "kind must be publish, link, menu, discard, list, reload, storage, push or answer",
+      );
   }
 }

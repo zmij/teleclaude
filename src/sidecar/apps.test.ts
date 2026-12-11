@@ -63,6 +63,8 @@ interface Harness {
   links: LinkDelivery[];
   /** Direct links posted in groups (a chat the bot may not post in: -999). */
   shared: SharedLinkPost[];
+  /** Menu buttons set: whose chat, and the app (none: the default menu). */
+  menus: { chatId: number; app?: { text: string; url: string } }[];
   notices: string[];
   logs: string[];
   clock: { now: number };
@@ -82,6 +84,7 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
   store.grant({ id: FRIEND, name: "Friend" }, "dm");
   const links: LinkDelivery[] = [];
   const shared: SharedLinkPost[] = [];
+  const menus: Harness["menus"] = [];
   const notices: string[] = [];
   const logs: string[] = [];
   const clock = { now: T0 };
@@ -114,6 +117,9 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
       shared.push(post);
     },
     botUsername: () => "test_bot",
+    setMenuButton: async (chatId, app) => {
+      menus.push({ chatId, ...(app !== undefined && { app }) });
+    },
     notifyOwner: async (text) => {
       notices.push(text);
     },
@@ -151,6 +157,7 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
     base,
     links,
     shared,
+    menus,
     notices,
     logs,
     clock,
@@ -1880,6 +1887,55 @@ describe("direct links", () => {
     const put = await fetch(`${h.base}/tlc/_tc/launch`, { method: "PUT" });
     expect(put.status).toBe(405);
     expect((await launch(data)).status).toBe(200);
+  });
+});
+
+describe("app buttons and menu buttons", () => {
+  it("opens the Mini App from a private chat, and leaves groups a press", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    expect(h.service.appButton("demo", OWNER)).toEqual({
+      web_app: { url: `${PUBLIC_URL}/apps/demo/` },
+    });
+    expect(h.service.appButton("demo", -100)).toBe("press");
+    expect(() => h.service.appButton("nope", OWNER)).toThrow(/no app nope/);
+    await h.service.run({ kind: "discard", app: "demo" }, "s");
+    expect(() => h.service.appButton("demo", OWNER)).toThrow(/no app demo/);
+  });
+
+  it("uses the direct link in groups once there is one", async () => {
+    await withDirectLink();
+    await publish(await folder("demo", { "index.html": "x" }));
+    expect(h.service.appButton("demo", -100)).toEqual({
+      url: "https://t.me/test_bot/apps?startapp=demo",
+    });
+    // Private chats still open the app from its own button.
+    expect(h.service.appButton("demo", OWNER)).toEqual({
+      web_app: { url: `${PUBLIC_URL}/apps/demo/` },
+    });
+  });
+
+  it("sets and resets a private chat's menu button", async () => {
+    await publish(await folder("demo", { "index.html": "x" }), { title: "Demo board" });
+    const set = await h.service.run({ kind: "menu", app: "demo" }, "s");
+    expect(h.menus.at(-1)).toEqual({
+      chatId: OWNER,
+      app: { text: "Demo board", url: `${PUBLIC_URL}/apps/demo/` },
+    });
+    expect(set.summary).toMatch(/owner's menu button "Demo board" now opens demo/);
+    await h.service.run({ kind: "menu", app: "demo", text: "Board" }, "s");
+    expect(h.menus.at(-1)?.app?.text).toBe("Board");
+    const reset = await h.service.run({ kind: "menu" }, "s");
+    expect(h.menus.at(-1)).toEqual({ chatId: OWNER });
+    expect(reset.summary).toMatch(/default/);
+  });
+
+  it("refuses a menu button for someone who may not open the app, or an unknown app", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    await expect(h.service.run({ kind: "menu", app: "demo", userId: FRIEND }, "s")).rejects.toThrow(
+      /may not open demo/,
+    );
+    await expect(h.service.run({ kind: "menu", app: "nope" }, "s")).rejects.toThrow(/no app nope/);
+    expect(h.menus).toEqual([]);
   });
 });
 

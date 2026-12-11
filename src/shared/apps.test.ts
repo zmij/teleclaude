@@ -623,3 +623,23 @@ describe("parseAppsAction", () => {
     ).toThrow(/limit/);
   });
 });
+
+describe("parseAppsAction menu", () => {
+  it("reads the app, whose chat and the text, or a reset", () => {
+    expect(parseAppsAction({ kind: "menu", app: "board", userId: 7, text: "Board" })).toEqual({
+      kind: "menu",
+      app: "board",
+      userId: 7,
+      text: "Board",
+    });
+    expect(parseAppsAction({ kind: "menu" })).toEqual({ kind: "menu" });
+  });
+
+  it("refuses groups, empty text, and text without an app", () => {
+    expect(() => parseAppsAction({ kind: "menu", app: "board", userId: -100 })).toThrow(
+      /private chats/,
+    );
+    expect(() => parseAppsAction({ kind: "menu", app: "board", text: " " })).toThrow(/empty/);
+    expect(() => parseAppsAction({ kind: "menu", text: "Board" })).toThrow(/default menu/);
+  });
+});

@@ -211,6 +211,12 @@ describe("buttons on sends", () => {
     ).toMatchObject({ buttons: [[{ text: "OK" }]] });
   });
 
+  it("takes app buttons", () => {
+    expect(send({ buttons: [[{ text: "Board", app: "board" }]] })).toMatchObject({
+      buttons: [[{ text: "Board", app: "board" }]],
+    });
+  });
+
   it("reads whose presses count, for the message and per button", () => {
     expect(
       send({ buttons: [[{ text: "Go" }, { text: "Vote", who: "access" }]], who: "owner" }),
@@ -236,7 +242,10 @@ describe("buttons on sends", () => {
     [{ buttons: [[{ label: "x" }]] }, /text must be a non-empty text/],
     [{ buttons: [[{ text: "x".repeat(65) }]] }, /up to 64/],
     [{ buttons: [[{ text: "a", url: "http://x.dev" }]] }, /https:\/\/ or tg:\/\//],
-    [{ buttons: [[{ text: "a", url: "https://x.dev", copy: "b" }]] }, /not both/],
+    [{ buttons: [[{ text: "a", url: "https://x.dev", copy: "b" }]] }, /one of a link/],
+    [{ buttons: [[{ text: "a", url: "https://x.dev", app: "demo" }]] }, /one of a link/],
+    [{ buttons: [[{ text: "a", app: "Demo!" }]] }, /app must be an app's id/],
+    [{ buttons: [[{ text: "a", app: "demo", toast: "b" }]] }, /not app buttons/],
     [{ buttons: [[{ text: "a", url: "https://x.dev", label: "b" }]] }, /for callback buttons/],
     [{ buttons: [[{ text: "a", callback_data: "b" }]] }, /unknown field/],
     [{ buttons: [Array.from({ length: 9 }, () => ({ text: "a" }))] }, /more than 8/],

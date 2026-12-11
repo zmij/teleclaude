@@ -21,6 +21,7 @@ isolation come next. The design is in [design/apps-sdk.md](design/apps-sdk.md).
 - [Publishing](#publishing)
 - [Opening an app: entry links](#opening-an-app-entry-links)
 - [Opening an app inside Telegram](#opening-an-app-inside-telegram)
+  - [App buttons and the menu button](#app-buttons-and-the-menu-button)
 - [Direct links: apps in groups](#direct-links-apps-in-groups)
 - [Who may open an app](#who-may-open-an-app)
 - [The manifest](#the-manifest)
@@ -125,6 +126,32 @@ posts `Telegram.WebApp.initData` before asking `whoami`), and `whoami` says `tel
 a session from a launch. Sign-ins are limited to 20 a minute per address per app. No BotFather
 step is needed for this; nothing is sent to Telegram but the button.
 
+### App buttons and the menu button
+
+Any message the bot sends can carry a button that opens an app: an `app` button in `buttons`
+(`send`, `send_media` and `edit`, and code commands), next to callback, link and copy buttons:
+
+```json
+[[{ "text": "Open the board", "app": "board" }]]
+```
+
+- In a private chat it is a Mini App button: the app opens inside Telegram and signs in from the
+  launch data, as above.
+- In a group, where Telegram allows no Mini App buttons, it is the app's
+  [direct link](#direct-links-apps-in-groups) when the bot has one: a `t.me` button anyone there
+  may tap, which opens the app inside Telegram, each person checked against its access as they
+  open it.
+- In a group without a direct link, it is a button whose press sends the presser their own entry
+  link (ephemerally in the group, else in their private chat), exactly as the app's
+  [bot command](#bot-commands-that-open-an-app) does: access, the hourly link limit and the
+  refusals are the same. The press never reaches the session.
+- An unknown or discarded app is refused before anything is sent.
+
+The `apps` tool's `menu` action sets a private chat's **menu button** (the button left of the text
+field) to open an app inside Telegram: the owner's chat by default, or `user`'s. `text` is the
+button's label (default the app's title). Only someone who may open the app can get it; without
+`app`, Telegram's default menu comes back.
+
 ## Direct links: apps in groups
 
 A direct link, `https://t.me/<bot>/<name>?startapp=<app>`, opens an app as a Mini App from any chat,
@@ -160,7 +187,9 @@ When someone taps the button, Telegram opens the launcher with its signed launch
 - the app's session cookie is set as for a Mini App button, and the launcher opens the app with
   the launch data kept for its `telegram-web-app.js`.
 
-Without `direct-link` the launcher answers 404 and `shared` links are refused.
+An [app button](#app-buttons-and-the-menu-button) in a group is the same direct link. Without
+`direct-link` the launcher answers 404, `shared` links are refused, and app buttons in groups fall
+back to a press that sends the presser their own entry link.
 
 ## Who may open an app
 

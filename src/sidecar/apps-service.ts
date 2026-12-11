@@ -42,6 +42,7 @@ import {
   versionDigest,
 } from "./apps-snapshot.js";
 import { type InitDataCheck, splitStartParam, startParamOf } from "./init-data.js";
+import type { AppButtonTarget } from "./store.js";
 
 /**
  * Mini Apps (#154): scratch apps sessions publish and permanent apps from
@@ -106,6 +107,11 @@ export interface AppsDeps {
   postShared?: (post: SharedLinkPost) => Promise<void>;
   /** The bot's username, for direct links (unknown until it has asked Telegram). */
   botUsername?: () => string | undefined;
+  /**
+   * Sets a private chat's menu button (Bot API setChatMenuButton): the app as
+   * a Mini App, or Telegram's default menu without one.
+   */
+  setMenuButton?: (chatId: number, app: { text: string; url: string } | undefined) => Promise<void>;
   /** A notice to the owner (an app about to go, or gone). */
   notifyOwner: (text: string) => Promise<void>;
   /** Why a bot command name can't be an app's (configured, teleclaude's, the project's), or undefined. */
@@ -303,6 +309,8 @@ export class AppsService {
         return this.#serial(() => this.#publish(action, by));
       case "link":
         return this.link(action);
+      case "menu":
+        return this.#menu(action);
       case "discard":
         return this.#serial(() => this.#discardBySession(action.app));
       case "list":
@@ -1359,6 +1367,61 @@ export class AppsService {
     }
     const outcome = await this.launch(app, raw);
     return "status" in outcome ? outcome : { app, ...outcome };
+  }
+
+  /**
+   * How an app button (`{text, app}` in `buttons`) goes out in a chat: the
+   * Mini App itself in a private chat; elsewhere the app's direct link when
+   * one is set up, else a button whose press sends the presser their own
+   * entry link (as the app's command does). Throws AppsError for an unknown app.
+   */
+  appButton(appId: string, chatId: number): AppButtonTarget {
+    const app = this.#apps.get(appId);
+    if (app === undefined || app.discardedAt !== undefined) {
+      throw new AppsError(`there is no app ${appId}`);
+    }
+    if (chatId > 0 && this.launches) {
+      return { web_app: { url: this.url(app) } };
+    }
+    const direct = this.directLink(app);
+    return direct === undefined ? "press" : { url: direct };
+  }
+
+  /** Sets (or, without an app, resets) a private chat's menu button. */
+  async #menu(action: Extract<AppsAction, { kind: "menu" }>): Promise<AppsOutcome> {
+    const setMenuButton = this.#deps.setMenuButton;
+    if (setMenuButton === undefined) {
+      throw new AppsError("this bot can't set menu buttons");
+    }
+    const userId = action.userId ?? this.#deps.ownerId;
+    const who = userId === this.#deps.ownerId ? "the owner's" : `${userId}'s`;
+    if (action.app === undefined) {
+      await setMenuButton(userId, undefined);
+      return { summary: `Reset ${who} menu button to Telegram's default.` };
+    }
+    const app = this.#apps.get(action.app);
+    if (app === undefined || app.discardedAt !== undefined) {
+      throw new AppsError(`there is no app ${action.app}`);
+    }
+    if (!this.launches) {
+      throw new AppsError(
+        "Mini App launches aren't set up, so a menu button couldn't sign anyone in",
+      );
+    }
+    if ((await this.openerAccess(app.spec.access, userId)) === undefined) {
+      throw new AppsError(
+        `${userId} may not open ${app.id} (access: ${describeAccess(app.spec.access)}); change its access first`,
+      );
+    }
+    const text = action.text ?? app.title.slice(0, 64);
+    await setMenuButton(userId, { text, url: this.url(app) });
+    this.#deps.events.info("apps.menu_set", "a chat's menu button opens an app", {
+      app: app.id,
+      user_id: userId,
+    });
+    return {
+      summary: `${who[0]?.toUpperCase()}${who.slice(1)} menu button "${text}" now opens ${app.id} inside Telegram.`,
+    };
   }
 
   /** Whether Mini App launches can sign people in. */

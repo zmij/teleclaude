@@ -22,7 +22,10 @@ export function parseButtonWho(value: unknown, what = "who"): ButtonWho {
   return value as ButtonWho;
 }
 
-/** One button: a callback (the default), a link, or a copy-to-clipboard button. */
+/**
+ * One button: a callback (the default), a link, a copy-to-clipboard button, or
+ * an app button (`app`: an app's id), which opens that Mini App.
+ */
 export type ButtonSpec =
   | {
       text: string;
@@ -39,7 +42,8 @@ export type ButtonSpec =
       who?: ButtonWho;
     }
   | { text: string; url: string }
-  | { text: string; copy: string };
+  | { text: string; copy: string }
+  | { text: string; app: string };
 
 /** Rows of buttons, top to bottom. */
 export type ButtonRows = ButtonSpec[][];
@@ -104,15 +108,28 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value as Record<string, unknown>;
-  const known = ["text", "label", "toast", "reply", "who", "url", "copy"];
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
   const text = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
-  const kinds = ["url", "copy"].filter((key) => button[key] !== undefined);
+  const kinds = ["url", "copy", "app"].filter((key) => button[key] !== undefined);
   if (kinds.length > 1) {
-    throw new Error(`${where}: a button is a link (url) or a copy button (copy), not both`);
+    throw new Error(
+      `${where}: a button is one of a link (url), a copy button (copy) or an app button (app)`,
+    );
+  }
+  if (button.app !== undefined) {
+    if (callbackOnly(button)) {
+      throw new Error(
+        `${where}: label, toast, reply and who are for callback buttons, not app buttons`,
+      );
+    }
+    if (typeof button.app !== "string" || !APP_ID.test(button.app)) {
+      throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
+    }
+    return { text, app: button.app };
   }
   if (button.url !== undefined) {
     if (callbackOnly(button)) {
@@ -154,6 +171,9 @@ function parseButton(value: unknown, where: string): ButtonSpec {
   };
 }
 
+/** An app's id, as `checkAppId` (shared/apps.ts) takes it. */
+const APP_ID = /^[a-z][a-z0-9-]{2,39}$/;
+
 /** Whether a button sets a field only callback buttons take. */
 function callbackOnly(button: Record<string, unknown>): boolean {
   return ["label", "toast", "reply", "who"].some((key) => button[key] !== undefined);
@@ -170,5 +190,10 @@ function textField(value: unknown, what: string, max: number): string {
 export function isCallbackButton(
   button: ButtonSpec,
 ): button is Extract<ButtonSpec, { label?: string }> {
-  return !("url" in button) && !("copy" in button);
+  return !("url" in button) && !("copy" in button) && !("app" in button);
+}
+
+/** Whether a button is an app button (it opens a Mini App). */
+export function isAppButton(button: ButtonSpec): button is Extract<ButtonSpec, { app: string }> {
+  return "app" in button;
 }
