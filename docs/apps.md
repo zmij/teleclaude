@@ -65,7 +65,9 @@ two tested apps, `hello` and `dice`, are in
 4. **The button:** `send` to the group with `buttons: [[{"text": "Open", "app": "<id>"}]]`. Every
    member who taps it gets the app inside Telegram, checked against its access as they open it.
    In a private chat the same button opens it directly ([app buttons](#app-buttons-and-the-menu-button)).
-5. **Iterate:** publish again. Pages that `connect({ reload: "auto" })` reload themselves.
+5. **Iterate:** keep the app open, edit the files, and publish again with the same `id` **and
+   `access`**. A publish without `access` makes the app owner-only, unless `app.json` sets it.
+   Pages that `connect({ reload: "auto" })` reload into the new version by themselves.
 
 ## Setting it up
 

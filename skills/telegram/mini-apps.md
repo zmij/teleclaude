@@ -159,8 +159,16 @@ body {
 
 - The files are a **snapshot**: edit, then publish again. The same id replaces the app; an
   unchanged folder is a no-op.
+- **Republishing resets what you don't pass.** A publish takes `access`, `expires` and `title`
+  from its own arguments or the folder's `app.json`, never from the previous version. Only the
+  mount carries over. Publishing again without `access` makes the app owner-only, and group
+  members lose it silently. Pass the same `access` (and `expires`) on every republish, or put
+  them in `app.json`, and check the result's access line.
 - Each publish is a new **version**. Open pages with `reload: "auto"` reload themselves, so
   don't send new links for new versions.
+- **The fast loop:** keep the app open on the phone, edit the files, and `app_publish` again with
+  the same id and `access`. The open page reloads into the new version within a second or two:
+  publish, look, adjust. No new link and no new button are needed.
 - `replace: true` takes a mount another scratch app holds, and discards that app.
 - **Scratch apps** (from `app_publish`) last until `expires`, or 7 days without a visit; the owner
   is warned a day before. `app_discard` removes one. **Permanent apps** are declared in the bot's
@@ -224,7 +232,8 @@ these in BotFather. Don't ask for one unless they want the nicer URL.
       sign in (`app.telegram` is true).
 - [ ] Group: post the app button. A member's tap should open it inside Telegram. Without a direct
       link it only sends an entry link: tell the owner about step 5, rather than calling it broken.
-- [ ] Publish a change: open pages reload by themselves (`reload: "auto"`).
+- [ ] Publish a change, with the same `access`: open pages reload by themselves
+      (`reload: "auto"`), and the result still shows the access you meant.
 - [ ] Storage writes from a non-owner: an app-scope namespace without `"write": "access"` answers
       `forbidden`.
 
@@ -233,6 +242,8 @@ Pitfalls:
 - **Mini App buttons are private-chat only** (Telegram's rule). Groups need the direct link.
 - **Group members only:** `{"chats": [...]}` admits members of those groups. Someone who isn't a
   member gets "you may not open this".
+- **Republishing without `access`** makes the app owner-only again (see step 3): pass it every
+  time, or keep it in `app.json`.
 - **Entry links** are single use and last 10 minutes. Send a new one only to someone who has no
   session; for new versions, just tell them to reload.
 - **Sandboxed apps** (`isolation: "sandbox"`):
