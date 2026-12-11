@@ -31,6 +31,8 @@ import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.j
  * Serves the apps on the webhook listener, under its base path:
  *
  * - `/_tc/sdk/teleclaude.js` (and `.d.ts`): the client library;
+ * - `/_tc/launch`: the bot's Mini App for direct links (`t.me/<bot>/<name>`),
+ *   which signs the person in to the app the launch names and opens it;
  * - `/_tc/enter/<ticket>`: redeems an entry link with a small page that sets
  *   the app's session cookie and then navigates to the app (not a redirect:
  *   a SameSite=Strict cookie isn't sent on a redirect a cross-site click
@@ -154,7 +156,117 @@ export class AppsHttp {
       await this.#enter(req, res, rest.slice("enter/".length));
       return;
     }
+    if (rest === "launch") {
+      await this.#directLaunch(req, res);
+      return;
+    }
     plain(res, 404, "not found");
+  }
+
+  /**
+   * `/_tc/launch`: the bot's Mini App (BotFather's Web App URL), which
+   * direct links `t.me/<bot>/<name>?startapp=<app>` open. GET is a small
+   * page that posts Telegram's launch data back here; POST checks it (the
+   * signed start_param names the app, the person is checked against the
+   * app's access), sets that app's session cookie and answers with the
+   * app's address, which the page then opens with the launch fragment kept.
+   * A sandboxed app gets no cookie: the answer is the session's page and a
+   * bearer token, which the page passes on in the fragment.
+   */
+  async #directLaunch(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const method = req.method ?? "GET";
+    const base = `${this.#apps.basePath}/${TC_SEGMENT}/launch`;
+    if (method === "GET" || method === "HEAD") {
+      if (this.#apps.config.directLink === undefined) {
+        page(res, 404, "Direct links are not set up for this bot.");
+        return;
+      }
+      const nonce = randomBytes(16).toString("base64");
+      const script =
+        `<script nonce="${nonce}">(function(){` +
+        `var p=document.getElementById("m");` +
+        `var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);` +
+        `if(!m){p.textContent="Open this from a link in Telegram.";return;}` +
+        `fetch(${JSON.stringify(base)},{method:"POST",credentials:"same-origin",` +
+        `headers:{"Content-Type":"application/json","X-Teleclaude":"1"},` +
+        `body:JSON.stringify({initData:decodeURIComponent(m[1])})})` +
+        `.then(function(r){return r.json().then(function(b){` +
+        `if(r.ok&&b&&typeof b.url==="string"){` +
+        // A sandboxed app: its token goes along in the fragment (it gets no cookie).
+        `location.replace(b.url+(b.token?(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token):location.hash));}` +
+        `else{p.textContent=(b&&b.error&&b.error.message)||"Opening the app failed.";}});})` +
+        `.catch(function(){p.textContent="Opening the app failed; try again.";});})();</script>`;
+      const body =
+        `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
+        `<meta name="referrer" content="no-referrer"><title>Opening…</title>` +
+        `<p id="m" style="font:16px system-ui;margin:2em">Opening…</p>${script}`;
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#origin}${base}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+      });
+      res.end(method === "HEAD" ? undefined : body);
+      return;
+    }
+    const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+    if (method !== "POST") {
+      json(res, 405, headers, error("bad_request", "GET or POST only"));
+      return;
+    }
+    if (req.headers["x-teleclaude"] !== "1" || req.headers.origin !== this.#origin) {
+      json(
+        res,
+        403,
+        headers,
+        error("forbidden", "missing X-Teleclaude header or a foreign Origin"),
+      );
+      return;
+    }
+    const wait = this.#limit("launch", req, { access: "public" }, AUTH_RATE);
+    if (wait !== undefined) {
+      json(res, 429, headers, error("rate_limited", "too many sign-ins"), {
+        "retry-after": String(wait),
+      });
+      return;
+    }
+    const body = await readJson(req, 8192);
+    if (!body.ok) {
+      json(res, body.status, headers, error(body.code, body.message));
+      return;
+    }
+    const initData = (body.value as { initData?: unknown } | undefined)?.initData;
+    if (typeof initData !== "string") {
+      json(res, 400, headers, error("bad_request", 'expected {"initData": string}'));
+      return;
+    }
+    const outcome = await this.#apps.launchByLink(initData);
+    if ("status" in outcome) {
+      json(res, outcome.status, headers, error(outcome.code, outcome.message));
+      return;
+    }
+    if (outcome.app.spec.isolation === "sandbox") {
+      const hash = hashToken(outcome.token);
+      const bearer = this.#apps.bearer(outcome.app, hash);
+      json(res, 200, headers, {
+        url: this.#apps.sandboxPage(outcome.app, hash),
+        token: bearer.token,
+        expiresAt: bearer.expiresAt,
+        user: { id: outcome.userId },
+      });
+      return;
+    }
+    const target = `${this.#apps.basePath}${outcome.app.mount}`;
+    json(
+      res,
+      200,
+      headers,
+      { url: target, user: { id: outcome.userId } },
+      {
+        "set-cookie": `tc_${outcome.app.id}=${outcome.token}; Path=${target}; Max-Age=${Math.floor(SESSION_MAX_MS / 1000)}; HttpOnly; Secure; SameSite=None; Partitioned`,
+      },
+    );
   }
 
   async #enter(req: IncomingMessage, res: ServerResponse, ticket: string): Promise<void> {

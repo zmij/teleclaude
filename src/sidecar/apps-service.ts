@@ -51,7 +51,8 @@ import {
   tempName,
   versionDigest,
 } from "./apps-snapshot.js";
-import { type InitDataCheck, splitStartParam } from "./init-data.js";
+import { type InitDataCheck, splitStartParam, startParamOf } from "./init-data.js";
+import type { AppButtonTarget } from "./store.js";
 
 /**
  * Mini Apps (#154): scratch apps sessions publish and permanent apps from
@@ -82,6 +83,20 @@ export interface LinkDelivery {
   webApp?: { url: string; text: string };
 }
 
+/**
+ * A direct link posted in a group (`app_link` with shared): one button
+ * anyone there can tap; Telegram opens the app as a Mini App and each person
+ * is checked when they sign in.
+ */
+export interface SharedLinkPost {
+  chatId: number;
+  threadId?: number;
+  text: string;
+  button: string;
+  /** `https://t.me/<bot>/<name>?startapp=<app>[__<param>]`. */
+  url: string;
+}
+
 export interface AppsDeps {
   config: AppsConfig;
   /** The listener's base path ("" or such as /tlc). */
@@ -95,6 +110,18 @@ export interface AppsDeps {
   isMember?: (chatId: number, userId: number) => Promise<boolean>;
   /** Sends an entry link; resolves with where it went, rejects with why not. */
   sendLink: (link: LinkDelivery) => Promise<string>;
+  /**
+   * Posts a shared direct link in a group; throws when the bot may not post
+   * there. Without it (or without `direct-link`), shared links are refused.
+   */
+  postShared?: (post: SharedLinkPost) => Promise<void>;
+  /** The bot's username, for direct links (unknown until it has asked Telegram). */
+  botUsername?: () => string | undefined;
+  /**
+   * Sets a private chat's menu button (Bot API setChatMenuButton): the app as
+   * a Mini App, or Telegram's default menu without one.
+   */
+  setMenuButton?: (chatId: number, app: { text: string; url: string } | undefined) => Promise<void>;
   /** A notice to the owner (an app about to go, or gone). */
   notifyOwner: (text: string) => Promise<void>;
   /** Why a bot command name can't be an app's (configured, teleclaude's, the project's), or undefined. */
@@ -261,6 +288,20 @@ export class AppsService {
     return `${this.#deps.config.publicUrl}${app.mount}`;
   }
 
+  /**
+   * The app's direct link (`t.me/<bot>/<name>?startapp=...`), which opens it
+   * as a Mini App from any chat; undefined without `direct-link` or before
+   * the bot knows its username.
+   */
+  directLink(app: { id: string }, param?: string): string | undefined {
+    const name = this.#deps.config.directLink;
+    const bot = this.#deps.botUsername?.();
+    if (name === undefined || bot === undefined || bot === "") {
+      return undefined;
+    }
+    return `https://t.me/${bot}/${name}?startapp=${startParamOf(app.id, param)}`;
+  }
+
   /** Bot commands of scratch apps: name → description and app. */
   commands(): Map<string, { description: string; app: string }> {
     const out = new Map<string, { description: string; app: string }>();
@@ -286,6 +327,8 @@ export class AppsService {
         return this.#serial(() => this.#publish(action, by));
       case "link":
         return this.link(action);
+      case "menu":
+        return this.#menu(action);
       case "discard":
         return this.#serial(() => this.#discardBySession(action.app));
       case "list":
@@ -1020,6 +1063,9 @@ export class AppsService {
     if (app === undefined || app.discardedAt !== undefined) {
       throw new AppsError(`there is no app ${action.app}`);
     }
+    if (action.shared === true) {
+      return this.#linkShared(app, action);
+    }
     const userId = action.userId ?? this.#deps.ownerId;
     if (action.chatId !== undefined && action.chatId > 0 && action.chatId !== userId) {
       throw new AppsError(
@@ -1044,6 +1090,56 @@ export class AppsService {
     });
     return {
       summary: `Sent ${userId === this.#deps.ownerId ? "the owner" : userId} an entry link to ${app.id} (${where}); it works once, for 10 minutes.`,
+    };
+  }
+
+  /** `app_link` with shared: one direct link in a group, for whoever there may open the app. */
+  async #linkShared(
+    app: AppRecord,
+    action: Extract<AppsAction, { kind: "link" }>,
+  ): Promise<AppsOutcome> {
+    const chatId = action.chatId;
+    if (chatId === undefined || chatId >= 0) {
+      throw new AppsError("a shared link goes in a group: give the group's chat_id");
+    }
+    const post = this.#deps.postShared;
+    const url = this.directLink(app, action.param);
+    if (post === undefined || url === undefined) {
+      throw new AppsError(
+        this.#deps.config.directLink === undefined
+          ? "shared links need the bot's Mini App: set apps.direct-link to its BotFather short name (docs/apps.md)"
+          : "the bot doesn't know its username yet; try again in a moment",
+      );
+    }
+    if (app.spec.access === "owner") {
+      throw new AppsError(
+        `only the owner may open ${app.id}; change its access before sharing it in a group`,
+      );
+    }
+    // Shared links count against the group, like a person's links.
+    const wait = this.#rateLimit(chatId);
+    if (wait !== undefined) {
+      throw new AppsError(`too many shared links in ${chatId}; try again in ${wait} min`);
+    }
+    try {
+      await post({
+        chatId,
+        ...(action.threadId !== undefined && { threadId: action.threadId }),
+        text:
+          action.text ??
+          `${app.title}: tap the button to open it here in Telegram (for those who may open it).`,
+        button: `Open ${app.title}`.slice(0, 64),
+        url,
+      });
+    } catch (error) {
+      throw new AppsError(`the link could not be posted: ${(error as Error).message}`);
+    }
+    this.#deps.events.info("apps.link_shared", "a direct link was posted in a group", {
+      app: app.id,
+      chat_id: chatId,
+    });
+    return {
+      summary: `Posted a direct link to ${app.id} in ${chatId}: anyone there may tap it, and each person is checked against its access (${describeAccess(app.spec.access)}) when it opens.`,
     };
   }
 
@@ -1251,6 +1347,99 @@ export class AppsService {
       user_id: userId,
     });
     return { token, userId };
+  }
+
+  /**
+   * Signs a person in from a direct link (`/_tc/launch`): the launch's
+   * signed `start_param` names the app (it can name nothing else), and the
+   * person is checked as by launch().
+   */
+  async launchByLink(
+    raw: string,
+  ): Promise<
+    | { app: AppRecord; token: string; userId: number }
+    | { status: number; code: string; message: string }
+  > {
+    const check = this.#deps.checkInitData;
+    if (check === undefined || this.#deps.config.directLink === undefined) {
+      return { status: 404, code: "not_found", message: "direct links are not set up" };
+    }
+    const checked = check(raw, this.#now());
+    if (!checked.ok) {
+      this.#deps.events.info("apps.launch_refused", "a direct-link launch was refused", {
+        reason: checked.reason,
+      });
+      return {
+        status: 401,
+        code: "unauthorized",
+        message: `launch data refused: ${checked.reason}`,
+      };
+    }
+    const startParam = checked.data.startParam;
+    if (startParam === undefined) {
+      return { status: 404, code: "not_found", message: "this link names no app" };
+    }
+    const app = this.#apps.get(splitStartParam(startParam).app);
+    if (app === undefined || app.discardedAt !== undefined) {
+      return { status: 404, code: "not_found", message: "there is no such app (any more)" };
+    }
+    const outcome = await this.launch(app, raw);
+    return "status" in outcome ? outcome : { app, ...outcome };
+  }
+
+  /**
+   * How an app button (`{text, app}` in `buttons`) goes out in a chat: the
+   * Mini App itself in a private chat; elsewhere the app's direct link when
+   * one is set up, else a button whose press sends the presser their own
+   * entry link (as the app's command does). Throws AppsError for an unknown app.
+   */
+  appButton(appId: string, chatId: number): AppButtonTarget {
+    const app = this.#apps.get(appId);
+    if (app === undefined || app.discardedAt !== undefined) {
+      throw new AppsError(`there is no app ${appId}`);
+    }
+    if (chatId > 0 && this.launches) {
+      return { web_app: { url: this.url(app) } };
+    }
+    const direct = this.directLink(app);
+    return direct === undefined ? "press" : { url: direct };
+  }
+
+  /** Sets (or, without an app, resets) a private chat's menu button. */
+  async #menu(action: Extract<AppsAction, { kind: "menu" }>): Promise<AppsOutcome> {
+    const setMenuButton = this.#deps.setMenuButton;
+    if (setMenuButton === undefined) {
+      throw new AppsError("this bot can't set menu buttons");
+    }
+    const userId = action.userId ?? this.#deps.ownerId;
+    const who = userId === this.#deps.ownerId ? "the owner's" : `${userId}'s`;
+    if (action.app === undefined) {
+      await setMenuButton(userId, undefined);
+      return { summary: `Reset ${who} menu button to Telegram's default.` };
+    }
+    const app = this.#apps.get(action.app);
+    if (app === undefined || app.discardedAt !== undefined) {
+      throw new AppsError(`there is no app ${action.app}`);
+    }
+    if (!this.launches) {
+      throw new AppsError(
+        "Mini App launches aren't set up, so a menu button couldn't sign anyone in",
+      );
+    }
+    if ((await this.openerAccess(app.spec.access, userId)) === undefined) {
+      throw new AppsError(
+        `${userId} may not open ${app.id} (access: ${describeAccess(app.spec.access)}); change its access first`,
+      );
+    }
+    const text = action.text ?? app.title.slice(0, 64);
+    await setMenuButton(userId, { text, url: this.url(app) });
+    this.#deps.events.info("apps.menu_set", "a chat's menu button opens an app", {
+      app: app.id,
+      user_id: userId,
+    });
+    return {
+      summary: `${who[0]?.toUpperCase()}${who.slice(1)} menu button "${text}" now opens ${app.id} inside Telegram.`,
+    };
   }
 
   /** Whether Mini App launches can sign people in. */

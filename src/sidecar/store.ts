@@ -145,7 +145,7 @@ const BUTTONS_SCHEMA = `
     message_id  INTEGER,            -- set once sent: the Telegram id, or the ephemeral id
     ephemeral   INTEGER NOT NULL DEFAULT 0,
     position    INTEGER NOT NULL,   -- row * 100 + column
-    kind        TEXT    NOT NULL,   -- callback | url | copy
+    kind        TEXT    NOT NULL,   -- callback | url | copy | app
     text        TEXT    NOT NULL,
     label       TEXT,               -- callback buttons: what the session gets back
     toast       TEXT,
@@ -183,7 +183,19 @@ export interface StoredButton {
   /** Only the bot's owner's presses count (`who: owner`). */
   ownerOnly: boolean;
   removed: boolean;
+  /**
+   * An app button pressed where it couldn't open the Mini App directly (a
+   * group): the app's id. Its press sends the presser an entry link.
+   */
+  app?: string;
 }
+
+/**
+ * How an app button goes out in a chat: a Mini App button (`web_app`, private
+ * chats), a link (such as a direct `t.me` link), or `press`, a callback button
+ * whose press sends the presser an entry link.
+ */
+export type AppButtonTarget = { web_app: { url: string } } | { url: string } | "press";
 
 const EDITS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS message_edits (
@@ -1275,6 +1287,8 @@ export class MessageStore {
    * Stores the buttons for a message about to be sent and returns Telegram's
    * keyboard for them: callback buttons carry `b:<id>`, never the label.
    * The ids are attached to the message once it is sent ({@link attachButtons}).
+   * App buttons go out as `appButton` says for this chat; without it they are
+   * refused (apps aren't set up).
    */
   createButtons(
     chatId: number,
@@ -1282,7 +1296,18 @@ export class MessageStore {
     once: boolean,
     at = Date.now(),
     who: ButtonWho = "access",
+    appButton?: (appId: string) => AppButtonTarget,
   ): { keyboard: InlineKeyboard; ids: number[] } {
+    // Resolved before anything is stored, so a refused app leaves no rows behind.
+    const targets = new Map<string, AppButtonTarget>();
+    for (const button of rows.flat()) {
+      if ("app" in button && !targets.has(button.app)) {
+        if (appButton === undefined) {
+          throw new Error("app buttons need Mini Apps, which aren't set up for this bot");
+        }
+        targets.set(button.app, appButton(button.app));
+      }
+    }
     const insert = this.#db.prepare(
       `INSERT INTO buttons (chat_id, position, kind, text, label, toast, private_reply, once,
                             who, created_at)
@@ -1291,8 +1316,19 @@ export class MessageStore {
     const ids: number[] = [];
     const keyboard = rows.map((row, r) =>
       row.map((button, c) => {
-        const kind = "url" in button ? "url" : "copy" in button ? "copy" : "callback";
-        const label = isCallbackButton(button) ? (button.label ?? button.text) : null;
+        const kind =
+          "url" in button
+            ? "url"
+            : "copy" in button
+              ? "copy"
+              : "app" in button
+                ? "app"
+                : "callback";
+        const label = isCallbackButton(button)
+          ? (button.label ?? button.text)
+          : "app" in button
+            ? button.app
+            : null;
         const toast = isCallbackButton(button) ? (button.toast ?? null) : null;
         const reply = isCallbackButton(button) ? (button.reply ?? null) : null;
         const buttonWho = isCallbackButton(button) ? (button.who ?? who) : "access";
@@ -1315,6 +1351,12 @@ export class MessageStore {
         }
         if ("copy" in button) {
           return { text: button.text, copy_text: { text: button.copy } };
+        }
+        if ("app" in button) {
+          const target = targets.get(button.app);
+          if (target !== undefined && target !== "press") {
+            return { text: button.text, ...target };
+          }
         }
         return { text: button.text, callback_data: `b:${id}` };
       }),
@@ -1357,9 +1399,9 @@ export class MessageStore {
     }
     const row = this.#db
       .prepare(
-        `SELECT id, chat_id, message_id, ephemeral, text, label, toast, private_reply, once,
+        `SELECT id, chat_id, message_id, ephemeral, kind, text, label, toast, private_reply, once,
                 who, removed_at
-         FROM buttons WHERE id = ? AND kind = 'callback'`,
+         FROM buttons WHERE id = ? AND kind IN ('callback', 'app')`,
       )
       .get(Number(match[1])) as
       | {
@@ -1367,6 +1409,7 @@ export class MessageStore {
           chat_id: number;
           message_id: number | null;
           ephemeral: number;
+          kind: string;
           text: string;
           label: string | null;
           toast: string | null;
@@ -1396,6 +1439,7 @@ export class MessageStore {
       once: row.once === 1,
       ownerOnly: row.who === "owner",
       removed: row.removed_at !== null,
+      ...(row.kind === "app" && row.label !== null && { app: row.label }),
     };
   }
 

@@ -117,7 +117,7 @@ import {
 } from "./server.js";
 import { StatusBoard } from "./status-message.js";
 import { StickerService } from "./stickers.js";
-import { dataDir, KEEP_FOREVER, type MessageStore } from "./store.js";
+import { type AppButtonTarget, dataDir, KEEP_FOREVER, type MessageStore } from "./store.js";
 import { AccessRequests, StrangerGate } from "./strangers.js";
 import { hashtagsOf, matchTags, type TagMatch, tagDelivery, tagRetention } from "./tags.js";
 import {
@@ -655,6 +655,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     return via === undefined ? session : `${via}, ${session}`;
   };
 
+  /** How app buttons go out in a chat, when apps are set up (AppsService.appButton). */
+  const appButtonsIn = (chatId: number): ((appId: string) => AppButtonTarget) | undefined => {
+    const service = apps;
+    return service === undefined ? undefined : (appId) => service.appButton(appId, chatId);
+  };
+
   /**
    * Runs a send with buttons under its message, when there are any: stores
    * them first (Telegram only sees their ids), ties them to the last message
@@ -675,6 +681,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       options.once === true,
       Date.now(),
       options.who,
+      appButtonsIn(chatId),
     );
     let messageIds: number[];
     try {
@@ -1046,7 +1053,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     let created: { keyboard: InlineKeyboard; ids: number[] } | undefined;
     if (request.buttons !== undefined) {
-      created = store.createButtons(chatId, request.buttons, false, Date.now(), request.who);
+      created = store.createButtons(
+        chatId,
+        request.buttons,
+        false,
+        Date.now(),
+        request.who,
+        appButtonsIn(chatId),
+      );
     }
     const markup =
       created !== undefined
@@ -2422,6 +2436,30 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return;
     }
     const threadOfPress = message.is_topic_message === true ? message.message_thread_id : undefined;
+    if (button.app !== undefined) {
+      // An app button where the Mini App can't open from a button (a group):
+      // the presser gets their own entry link, as with the app's command. The
+      // press never reaches the session.
+      let notice: string | undefined;
+      if (apps === undefined) {
+        notice = "Apps are not set up for this bot.";
+      } else {
+        await apps.answerCommand(
+          button.app,
+          {
+            userId: press.from.id,
+            chatId: message.chat.id,
+            ...(threadOfPress !== undefined && { threadId: threadOfPress }),
+          },
+          async (text) => {
+            notice = text;
+          },
+        );
+      }
+      await answer(notice);
+      store.recordPress(button, pressUser(press.from), true);
+      return;
+    }
     if (button.privateReply !== undefined) {
       // Shown only to the person who pressed (Bot API 10.4), in any chat but
       // channel direct messages; sent before the press is answered, which
@@ -3059,6 +3097,32 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           await telegram.memberStatus(chatId, userId),
         ),
       sendLink: sendAppLink,
+      postShared: async (post) => {
+        if (!store.canReplyTo(post.chatId, bot.ownerId)) {
+          throw new Error("the bot may not post in that chat");
+        }
+        const messageIds = await telegram.send(post.chatId, post.text, {
+          threadId: post.threadId,
+          replyMarkup: { inline_keyboard: [[{ text: post.button, url: post.url }]] },
+        });
+        recordSent({
+          chatId: post.chatId,
+          threadId: post.threadId,
+          messageIds,
+          text: post.text,
+          by: "sidecar",
+        });
+      },
+      botUsername: () => identity.username,
+      setMenuButton: async (chatId, app) => {
+        await telegram.callApi("setChatMenuButton", {
+          chat_id: chatId,
+          menu_button:
+            app === undefined
+              ? { type: "default" }
+              : { type: "web_app", text: app.text, web_app: { url: app.url } },
+        });
+      },
       checkInitData: (raw, now) => checkInitData(raw, appsKey, now),
       tokenKey: appTokenKey(bot.token),
       notifyOwner: async (text) => {

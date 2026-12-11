@@ -159,8 +159,17 @@ export interface AppsConfig {
   unusedAfterMs: number;
   /** Storage bytes per app (keys and values); default DEFAULT_STORAGE_BYTES. */
   storageBytes?: number;
+  /**
+   * The short name of the bot's Mini App from BotFather (`/newapp`, Web App
+   * URL `<public-url>/_tc/launch`), for direct links `t.me/<bot>/<name>`
+   * that open apps from groups.
+   */
+  directLink?: string;
   permanent: PermanentAppConfig[];
 }
+
+/** A BotFather Mini App short name. */
+export const DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
 
 export const DEFAULT_MAX_APPS = 30;
 export const DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
@@ -1193,6 +1202,12 @@ export type AppsAction =
       threadId?: number;
       text?: string;
       param?: string;
+      /**
+       * In a group (chatId): one direct link (`t.me/<bot>/<name>`) anyone
+       * there can tap, instead of a person's ephemeral entry link. Needs
+       * `direct-link`; each person who taps is checked against the app's access.
+       */
+      shared?: boolean;
     }
   | {
       /** An event to the app's open pages (#157). */
@@ -1207,6 +1222,18 @@ export type AppsAction =
       user?: number;
       /** A named channel's access; required the first time it is used. */
       access?: RouteAccess;
+    }
+  | {
+      /**
+       * A private chat's menu button opens the app as a Mini App; without an
+       * app, Telegram's default menu comes back.
+       */
+      kind: "menu";
+      app?: string;
+      /** Whose private chat; defaults to the owner. */
+      userId?: number;
+      /** The button's text; defaults to the app's title. */
+      text?: string;
     }
   | { kind: "discard"; app: string }
   | { kind: "list" }
@@ -1387,6 +1414,12 @@ export function parseAppsAction(value: unknown): AppsAction {
       if (param !== undefined && !/^[A-Za-z0-9_-]+$/.test(param)) {
         throw new Error("param must be up to 64 of A-Z, a-z, 0-9, _ and -");
       }
+      if (map.shared !== undefined && typeof map.shared !== "boolean") {
+        throw new Error("shared must be true or false");
+      }
+      if (map.shared === true && (chatId === undefined || chatId >= 0 || userId !== undefined)) {
+        throw new Error("shared goes with a group's chatId and no userId: anyone there may tap it");
+      }
       return {
         kind: "link",
         app: app(),
@@ -1395,6 +1428,27 @@ export function parseAppsAction(value: unknown): AppsAction {
         ...(threadId !== undefined && { threadId }),
         ...(linkText !== undefined && { text: linkText }),
         ...(param !== undefined && { param }),
+        ...(map.shared === true && { shared: true }),
+      };
+    }
+    case "menu": {
+      const userId = integer("userId");
+      if (userId !== undefined && userId <= 0) {
+        throw new Error("userId must be a Telegram user id: menu buttons are for private chats");
+      }
+      const id = text("app", 40);
+      const menuText = text("text", 64);
+      if (menuText !== undefined && menuText.trim() === "") {
+        throw new Error("text must not be empty");
+      }
+      if (id === undefined && menuText !== undefined) {
+        throw new Error("text is the app button's; without an app the default menu comes back");
+      }
+      return {
+        kind: "menu",
+        ...(id !== undefined && { app: id }),
+        ...(userId !== undefined && { userId }),
+        ...(menuText !== undefined && { text: menuText }),
       };
     }
     case "discard":
@@ -1524,6 +1578,8 @@ export function parseAppsAction(value: unknown): AppsAction {
       };
     }
     default:
-      throw new Error("kind must be publish, link, discard, list, reload, storage, push or answer");
+      throw new Error(
+        "kind must be publish, link, menu, discard, list, reload, storage, push or answer",
+      );
   }
 }

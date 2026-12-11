@@ -13,14 +13,17 @@ So far ([#153](https://github.com/zmij/teleclaude/issues/153), parts
 [#157](https://github.com/zmij/teleclaude/issues/157)): static files, `static-json` routes,
 per-app **storage** with deterministic routes over it, **model routes** that triage, a helper
 agent or the session answers, and **live events** pushed to open pages. Apps also open **inside
-Telegram** as Mini Apps from a private chat ([#160](https://github.com/zmij/teleclaude/issues/160),
-first part), and an app can run **sandboxed**, out of the other apps' reach; `app` buttons in
-messages, the menu button and direct links for groups come next. The design is in [design/apps-sdk.md](design/apps-sdk.md).
+Telegram** as Mini Apps ([#160](https://github.com/zmij/teleclaude/issues/160)): from a private
+chat, from `app` buttons in any message and the chat's menu button, and in groups through a direct
+link; and an app can run **sandboxed**, out of the other apps' reach. The design is in
+[design/apps-sdk.md](design/apps-sdk.md).
 
 - [Setting it up](#setting-it-up)
 - [Publishing](#publishing)
 - [Opening an app: entry links](#opening-an-app-entry-links)
 - [Opening an app inside Telegram](#opening-an-app-inside-telegram)
+  - [App buttons and the menu button](#app-buttons-and-the-menu-button)
+- [Direct links: apps in groups](#direct-links-apps-in-groups)
 - [Sandboxed apps](#sandboxed-apps)
 - [Who may open an app](#who-may-open-an-app)
 - [The manifest](#the-manifest)
@@ -55,7 +58,8 @@ settings file; `webhooks:` stays in `config.yaml`. Restart the sidecar after cha
 
 Optional limits: `max-apps` (scratch apps at once, default 30), `max-app-bytes` (the files of one
 version, default 20MiB), `storage-bytes` (what one app's [storage](#storage) may hold, default
-5MiB) and `unused-after` (see [Lifetime](#lifetime)).
+5MiB) and `unused-after` (see [Lifetime](#lifetime)). `direct-link` turns on
+[direct links](#direct-links-apps-in-groups), which open apps from groups.
 
 ## Publishing
 
@@ -102,15 +106,16 @@ A person gets at most 5 links an hour (the owner 30).
 
 In a private chat the link message has two buttons: **Open** with the app's title opens the app as a
 Telegram Mini App, in Telegram itself, and **Open in browser** is the entry link above. A link
-with a `param` has only the entry link, since a Mini App launch can't carry one of ours yet. In a
-group the link stays an entry link (Telegram allows Mini App buttons only in private chats).
+with a `param` has only the entry link, since a Mini App button can't carry one of ours. In a
+group the link stays an entry link (Telegram allows Mini App buttons only in private chats), unless
+the bot has a [direct link](#direct-links-apps-in-groups).
 
 The Mini App button points at the app's own URL. Opened there without a session, the page signs
 in with Telegram's launch data (`initData`, which Telegram signs with the bot's token):
 
 - it posts it to `<mount>_tc/auth`, which checks the signature as Telegram specifies, refuses data
   older than an hour (or more than 5 minutes ahead), and binds a link launch's `start_param`
-  (`<id>` or `<id>--<param>`) to that app;
+  (`<id>` or `<id>__<param>`) to that app;
 - access is decided as for an entry link, for the Telegram user in the data, and the session is
   the same kind: 24 hours since last use, at most 7 days. Its cookie is
   `HttpOnly; Secure; SameSite=None; Partitioned`, because Telegram Web opens Mini Apps in a frame;
@@ -123,6 +128,72 @@ posts `Telegram.WebApp.initData` before asking `whoami`), and `whoami` says `tel
 a session from a launch. Sign-ins are limited to 20 a minute per address per app. No BotFather
 step is needed for this; nothing is sent to Telegram but the button.
 
+### App buttons and the menu button
+
+Any message the bot sends can carry a button that opens an app: an `app` button in `buttons`
+(`send`, `send_media` and `edit`, and code commands), next to callback, link and copy buttons:
+
+```json
+[[{ "text": "Open the board", "app": "board" }]]
+```
+
+- In a private chat it is a Mini App button: the app opens inside Telegram and signs in from the
+  launch data, as above.
+- In a group, where Telegram allows no Mini App buttons, it is the app's
+  [direct link](#direct-links-apps-in-groups) when the bot has one: a `t.me` button anyone there
+  may tap, which opens the app inside Telegram, each person checked against its access as they
+  open it.
+- In a group without a direct link, it is a button whose press sends the presser their own entry
+  link (ephemerally in the group, else in their private chat), exactly as the app's
+  [bot command](#bot-commands-that-open-an-app) does: access, the hourly link limit and the
+  refusals are the same. The press never reaches the session.
+- An unknown or discarded app is refused before anything is sent.
+
+The `apps` tool's `menu` action sets a private chat's **menu button** (the button left of the text
+field) to open an app inside Telegram: the owner's chat by default, or `user`'s. `text` is the
+button's label (default the app's title). Only someone who may open the app can get it; without
+`app`, Telegram's default menu comes back.
+
+## Direct links: apps in groups
+
+A direct link, `https://t.me/<bot>/<name>?startapp=<app>`, opens an app as a Mini App from any chat,
+groups included. It needs the bot's own Mini App, registered once with BotFather, whose address is
+teleclaude's launcher at `<public-url>/_tc/launch`:
+
+1. In [@BotFather](https://t.me/BotFather), send `/newapp` and pick the bot.
+2. Give a title and a short description, and upload a 640×360 photo (BotFather asks for one;
+   `/empty` skips the GIF after it).
+3. As the Web App URL, send the launcher: `<public-url>/_tc/launch`, such as
+   `https://example.com/tlc/_tc/launch`.
+4. Choose the short name (3-30 of A-Z, a-z, 0-9 and `_`), such as `apps`. The links become
+   `https://t.me/<bot>/apps`.
+5. Put it in the bot's config and restart the sidecar:
+
+   ```yaml
+   apps:
+     public-url: https://example.com/tlc
+     direct-link: apps # the short name from BotFather
+   ```
+
+Then `app_link` with `shared: true` and a group's `chat_id` (and `thread_id` for a topic) posts one
+**Open** button in the group that anyone there may tap; there is no entry link and nothing personal
+in it. A `param` travels in the link as `startapp=<app>__<param>`. Apps whose access is `owner`
+can't be shared this way; change the app's access first.
+
+When someone taps the button, Telegram opens the launcher with its signed launch data:
+
+- the launcher posts the data back to `/_tc/launch`, which checks it as above; the signed
+  `start_param` names the app, and can name nothing else (an edited link changes the signature);
+- the person who tapped is checked against the app's access, as for an entry link, so a shared
+  button opens the app only for those who may open it, and the others are told they may not;
+- the app's session cookie is set as for a Mini App button, and the launcher opens the app with
+  the launch data kept for its `telegram-web-app.js`. A [sandboxed app](#sandboxed-apps) gets no
+  cookie: the launcher opens the session's own page with a bearer token in the fragment.
+
+An [app button](#app-buttons-and-the-menu-button) in a group is the same direct link. Without
+`direct-link` the launcher answers 404, `shared` links are refused, and app buttons in groups fall
+back to a press that sends the presser their own entry link.
+
 ## Sandboxed apps
 
 All apps share the tunnel's origin. With `isolation: "path"` (the default) cookies and the CSP are
@@ -132,10 +203,11 @@ another app. `"isolation": "sandbox"` in the manifest makes it a real boundary:
 - every response of the app carries CSP `sandbox allow-scripts allow-forms allow-popups`, without
   `allow-same-origin`, so its pages run in an **opaque origin**: other apps can't script them or
   read what they fetch, and they can't script other apps;
-- such a page sends no cookies, and the app gets none: opening an entry link (or a Mini App
-  launch) takes the person to the session's own page, `<mount>_tc/s/<capability>/`, where the
-  app's files are served. The capability is signed, names the session and reads the app's files
-  only;
+- such a page sends no cookies, and the app gets none: an entry link, a Mini App button, an
+  [app button](#app-buttons-and-the-menu-button), the menu button or a
+  [direct link](#direct-links-apps-in-groups) takes the person to the session's own page,
+  `<mount>_tc/s/<capability>/`, where the app's files are served. The capability is signed,
+  names the session and reads the app's files only;
 - the API (`_tc/whoami`, storage, routes, events, ...) takes only a **bearer token**
   (`Authorization: Bearer ...`), never a cookie. It arrives in the URL fragment (`#tc_token=...`);
   the client library takes it out of the address at once and keeps it in memory. It lasts 15
