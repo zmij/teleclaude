@@ -6,6 +6,10 @@ import {
   type AppRoute,
   appCsp,
   contentTypeOf,
+  MAX_ROUTE_INSTRUCTIONS,
+  type ModelHandler,
+  REQUEST_ID,
+  REQUESTS_POLL_RATE,
   type RouteAccess,
   SESSION_MAX_MS,
   STORAGE_API_RATE,
@@ -14,6 +18,7 @@ import {
   type StorageRight,
   TC_SEGMENT,
 } from "../shared/apps.js";
+import type { AppAnswer } from "./app-requests.js";
 import { SDK_DTS, SDK_JS } from "./app-sdk.js";
 import type { StorageRequest } from "./app-storage.js";
 import type { AppRecord } from "./app-store.js";
@@ -374,14 +379,13 @@ export class AppsHttp {
           await this.#storageRoute(req, res, app, route, restPath, person, headers);
           return;
         default:
-          json(
-            res,
-            501,
-            headers,
-            error("unavailable", `${route.handler.type} routes are not available yet`),
-          );
+          await this.#modelRoute(req, res, app, name, route, restPath, person, headers);
           return;
       }
+    }
+    if (sub.startsWith("requests/")) {
+      this.#collect(req, res, app, sub.slice("requests/".length), person, headers);
+      return;
     }
     json(res, 404, headers, error("not_found", "not found"));
   }
@@ -534,6 +538,143 @@ export class AppsHttp {
       },
       headers,
     );
+  }
+
+  /**
+   * A route a model answers (#156): the request goes to the attached session
+   * as an app-request event (the body and query as the person's data, the
+   * route's instructions from the manifest). Sync: waits for the answer up to
+   * the route's timeout (then 504). Async: 202 with the request id at once.
+   */
+  async #modelRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    name: string,
+    route: AppRoute,
+    restPath: string[],
+    person: Person,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    const handler = route.handler as ModelHandler;
+    if (person.userId === undefined) {
+      json(res, 403, headers, error("forbidden", "public visitors may only read"));
+      return;
+    }
+    let body: unknown;
+    if (route.method === "POST") {
+      const read = await readJson(req, route.limits.bodyBytes);
+      if (!read.ok) {
+        json(res, read.status, headers, error(read.code, read.message));
+        return;
+      }
+      body = read.value;
+    }
+    const query = Object.fromEntries(queryOf(req));
+    let instructions = handler.instructions;
+    if (handler.instructionsFile !== undefined) {
+      instructions = await this.#readInstructions(app, handler.instructionsFile);
+      if (instructions === undefined) {
+        json(res, 503, headers, error("unavailable", "the route's instructions can't be read"));
+        return;
+      }
+    }
+    const opened = this.#apps.requests.open(
+      {
+        app: {
+          id: app.id,
+          title: app.title,
+          mount: `${this.#apps.basePath}${app.mount}`,
+          url: this.#apps.url(app),
+          version: app.version,
+        },
+        route: name,
+        handler: handler.type,
+        ...(handler.model !== undefined && { model: handler.model }),
+        ...(instructions !== undefined && { instructions }),
+        mode: handler.mode,
+        method: route.method,
+        ...(restPath.length > 0 && { path: restPath.join("/") }),
+        ...(Object.keys(query).length > 0 && { query }),
+        user: { id: person.userId, access: person.access },
+        ...(body !== undefined && { body }),
+      },
+      route.limits.timeoutMs,
+    );
+    if (!opened.ok) {
+      json(res, opened.status, headers, error(opened.code, opened.message));
+      return;
+    }
+    if (handler.mode === "async") {
+      json(
+        res,
+        202,
+        headers,
+        { request: opened.id, pending: true },
+        {
+          "x-teleclaude-request": opened.id,
+        },
+      );
+      return;
+    }
+    const answer = await opened.answer;
+    if (answer === undefined) {
+      json(res, 504, headers, error("timeout", "no answer in time"));
+      return;
+    }
+    sendAnswer(res, headers, answer);
+  }
+
+  /** `_tc/requests/<id>`: an async request's answer, for the person who made it. */
+  #collect(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    id: string,
+    person: Person,
+    headers: Record<string, string>,
+  ): void {
+    const method = req.method ?? "GET";
+    if (method !== "GET" && method !== "HEAD") {
+      json(res, 405, headers, error("bad_request", "GET only"));
+      return;
+    }
+    if (person.userId === undefined || !REQUEST_ID.test(id)) {
+      json(res, 404, headers, error("not_found", "no such request"));
+      return;
+    }
+    const wait = this.#limit(`${app.id}:requests`, req, person, REQUESTS_POLL_RATE);
+    if (wait !== undefined) {
+      json(res, 429, headers, error("rate_limited", "too many requests"), {
+        "retry-after": String(wait),
+      });
+      return;
+    }
+    const state = this.#apps.requests.collect(id, app.id, person.userId);
+    if (state === undefined) {
+      json(res, 404, headers, error("not_found", "no such request (or its answer expired)"));
+      return;
+    }
+    if (state === "pending") {
+      json(res, 202, headers, { request: id, pending: true }, { "x-teleclaude-request": id });
+      return;
+    }
+    sendAnswer(res, headers, state);
+  }
+
+  /** A route's instructions file, from the version served; undefined when it can't be read. */
+  async #readInstructions(app: AppRecord, rel: string): Promise<string | undefined> {
+    const root = this.#apps.versionDir(app);
+    const absolute = path.join(root, rel);
+    if (app.files[rel] === undefined || !absolute.startsWith(`${root}${path.sep}`)) {
+      return undefined;
+    }
+    try {
+      const text = (await readFile(absolute, "utf8")).trim();
+      return text === "" ? undefined : text.slice(0, MAX_ROUTE_INSTRUCTIONS);
+    } catch {
+      return undefined;
+    }
   }
 
   #answerStorage(
@@ -699,6 +840,43 @@ function cookie(req: IncomingMessage, name: string): string | undefined {
     }
   }
   return undefined;
+}
+
+const ANSWER_CODES: Record<number, string> = {
+  400: "bad_request",
+  403: "forbidden",
+  404: "not_found",
+  422: "unprocessable",
+};
+
+/**
+ * A model's answer as the HTTP response: 200 with its body as is; another
+ * status with an error object (the model's own, if its body has one; else
+ * one made from the status, the body kept under `body`).
+ */
+function sendAnswer(res: ServerResponse, headers: Record<string, string>, answer: AppAnswer): void {
+  if (answer.status === 200) {
+    json(res, 200, headers, answer.body ?? null);
+    return;
+  }
+  const own = answer.body as { error?: { code?: unknown; message?: unknown } } | undefined;
+  const ownError =
+    own !== null && typeof own === "object" && own.error !== null && typeof own.error === "object"
+      ? own.error
+      : undefined;
+  const code = ANSWER_CODES[answer.status] ?? "server";
+  json(res, answer.status, headers, {
+    error: {
+      code: typeof ownError?.code === "string" ? ownError.code : code,
+      message:
+        typeof ownError?.message === "string"
+          ? ownError.message
+          : typeof answer.body === "string"
+            ? answer.body
+            : code,
+    },
+    ...(ownError === undefined && answer.body !== undefined && { body: answer.body }),
+  });
 }
 
 function error(code: string, message: string): { error: { code: string; message: string } } {

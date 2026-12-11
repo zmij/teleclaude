@@ -281,7 +281,10 @@ describe("parseAppSpec", () => {
           b: { handler: { type: "storage", ns: "nope", op: "get" } },
           c: { handler: { type: "storage", ns: "votes", op: "drop" } },
           d: { handler: { type: "static-json", file: "d.json" }, mode: "async", access: "all" },
-          e: { handler: { type: "triage" }, limits: { body: "2MiB", rate: "lots", timeout: "5m" } },
+          e: {
+            handler: { type: "triage", instructions: "x" },
+            limits: { body: "2MiB", rate: "lots", timeout: "5m" },
+          },
         },
       },
       {},
@@ -305,7 +308,7 @@ describe("parseAppSpec", () => {
         storage: { notes: {} },
         routes: {
           data: { method: "GET", handler: { type: "static-json", file: "d.json" } },
-          ask: { handler: { type: "triage" } },
+          ask: { handler: { type: "triage", instructions: "x" } },
         },
       },
       { access: "public" },
@@ -342,6 +345,102 @@ describe("parseAppSpec", () => {
     expect(spec.routes.data?.access).toBe("app");
     expect(spec.routes.vote?.handler).toEqual({ type: "storage", ns: "votes", op: "incr" });
     expect(normalizeSpec(spec)).toEqual(spec);
+  });
+
+  it("parses model routes a schema 34 spec kept as written", () => {
+    const limits = { bodyBytes: 65536, rate: { count: 6, windowMs: 60_000 }, timeoutMs: 15_000 };
+    const old = {
+      id: "demo",
+      title: "demo",
+      entry: "index.html",
+      csp: {},
+      access: "owner",
+      isolation: "path",
+      storage: {},
+      routes: {
+        ask: {
+          method: "POST",
+          access: "app",
+          limits,
+          handler: {
+            type: "delegate",
+            spec: {
+              handler: { type: "delegate", model: "sonnet", instructions: "Do it." },
+              mode: "async",
+              limits: { timeout: "30s" },
+            },
+          },
+        },
+        broken: {
+          method: "POST",
+          access: "app",
+          limits,
+          handler: { type: "triage", spec: { handler: { type: "triage" } } },
+        },
+      },
+    } as unknown as AppSpec;
+    const spec = normalizeSpec(old);
+    expect(spec.routes.ask).toEqual({
+      method: "POST",
+      access: "app",
+      limits: { ...limits, timeoutMs: 30_000 },
+      handler: { type: "delegate", model: "sonnet", instructions: "Do it.", mode: "async" },
+    });
+    expect(spec.routes.broken).toBeUndefined();
+    expect(normalizeSpec(spec)).toEqual(spec);
+  });
+
+  it("checks model routes' handlers", () => {
+    const result = parseAppSpec(
+      {
+        routes: {
+          a: { handler: { type: "triage" } },
+          b: { handler: { type: "agent", model: "haiku" } },
+          c: { handler: { type: "delegate", instructions: "x", model: "Big Model!" } },
+          d: { handler: { type: "triage", instructions: "x", "instructions-file": "x.txt" } },
+          e: { handler: { type: "agent", prompt: "x" }, mode: "later" },
+          f: { handler: { type: "agent" }, mode: "async" },
+        },
+      },
+      {},
+      options,
+    );
+    expect("errors" in result && result.errors).toEqual([
+      "routes.a.handler: a triage route needs instructions (or instructions-file): what its requests mean and how to answer them",
+      "routes.b.handler.model is for triage and delegate routes; the session answers agent routes",
+      "routes.c.handler.model must be a model such as haiku or sonnet",
+      "routes.d.handler: instructions or instructions-file, not both",
+      "routes.e.handler: unknown prompt (type, instructions, instructions-file, model)",
+      "routes.e.mode must be sync or async",
+    ]);
+    const ok = parseAppSpec(
+      { routes: { f: { handler: { type: "agent" }, mode: "async" } } },
+      {},
+      options,
+    ) as AppSpec;
+    expect(ok.routes.f?.handler).toEqual({ type: "agent", mode: "async" });
+  });
+});
+
+describe("parseAppsAction answer", () => {
+  it("validates an answer", () => {
+    expect(
+      parseAppsAction({ kind: "answer", request: "rAAAAAAAAAAAAAAAA", body: { a: 1 } }),
+    ).toEqual({ kind: "answer", request: "rAAAAAAAAAAAAAAAA", status: 200, body: { a: 1 } });
+    expect(() => parseAppsAction({ kind: "answer", request: "x" })).toThrow(/request is required/);
+    expect(() =>
+      parseAppsAction({ kind: "answer", request: "rAAAAAAAAAAAAAAAA", status: 500 }),
+    ).toThrow(/status must be one of 200, 400, 403, 404, 422/);
+    expect(() =>
+      parseAppsAction({
+        kind: "answer",
+        request: "rAAAAAAAAAAAAAAAA",
+        body: "x".repeat(300 * 1024),
+      }),
+    ).toThrow(/at most 262144/);
+    expect(() =>
+      parseAppsAction({ kind: "answer", request: "rAAAAAAAAAAAAAAAA", by: "robot" }),
+    ).toThrow(/by must be/);
   });
 });
 

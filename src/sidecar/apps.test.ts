@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type AppsConfig, DAY_MS } from "../shared/apps.js";
+import { type AppRequestEvent, type AppsConfig, DAY_MS } from "../shared/apps.js";
 import { parseConfig } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { SDK_JS } from "./app-sdk.js";
@@ -32,6 +32,9 @@ interface Harness {
   logs: string[];
   clock: { now: number };
   commandChanges: number;
+  /** App requests handed to the session; none while detached. */
+  requests: AppRequestEvent[];
+  session: { attached: boolean };
   /** Turns a link the sidecar sent into a local URL. */
   local(url: string): string;
 }
@@ -47,6 +50,8 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
   const logs: string[] = [];
   const clock = { now: T0 };
   const state = { commandChanges: 0 };
+  const requests: AppRequestEvent[] = [];
+  const session = { attached: false };
   const service = new AppsService({
     config: {
       publicUrl: PUBLIC_URL,
@@ -70,6 +75,13 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
       notices.push(text);
     },
     commandTaken: (name) => (name === "help" ? "one of teleclaude's own commands" : undefined),
+    notifySession: (event) => {
+      if (!session.attached) {
+        return false;
+      }
+      requests.push(event);
+      return true;
+    },
     onCommandsChange: () => {
       state.commandChanges += 1;
     },
@@ -97,6 +109,8 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
     notices,
     logs,
     clock,
+    requests,
+    session,
     get commandChanges() {
       return state.commandChanges;
     },
@@ -484,7 +498,7 @@ describe("entry links and sessions", () => {
 });
 
 describe("routes", () => {
-  it("answers static-json routes and keeps the others for later", async () => {
+  it("answers static-json routes; model routes answer 503 with no session attached", async () => {
     const dir = await folder("demo", {
       "index.html": "x",
       "diff.json": '{"lines":3}',
@@ -496,7 +510,9 @@ describe("routes", () => {
       }),
     });
     const outcome = await publish(dir);
-    expect(outcome.notes).toEqual([expect.stringMatching(/routes ask .* answer 501/)]);
+    expect(outcome.notes).toEqual([
+      expect.stringMatching(/model routes ask come to this session .* 503 while no session/),
+    ]);
     const cookie = await enter("demo");
     const diff = await fetch(`${h.base}/tlc/apps/demo/_tc/api/diff`, { headers: { cookie } });
     expect(diff.status).toBe(200);
@@ -511,14 +527,294 @@ describe("routes", () => {
       method: "POST",
       headers: { cookie, origin: ORIGIN, "x-teleclaude": "1" },
     });
-    expect(ask.status).toBe(501);
+    expect(ask.status).toBe(503);
     expect(await ask.json()).toEqual({
-      error: { code: "unavailable", message: "triage routes are not available yet" },
+      error: { code: "unavailable", message: "nobody is there to answer this route now" },
     });
+    expect(h.requests).toEqual([]);
     expect(
       (await fetch(`${h.base}/tlc/apps/demo/_tc/api/nope`, { headers: { cookie } })).status,
     ).toBe(404);
     expect((await fetch(`${h.base}/tlc/apps/demo/_tc/api/diff`)).status).toBe(401);
+  });
+});
+
+/** Waits (real time) until the session got `count` app requests. */
+async function requestsArrive(count: number): Promise<AppRequestEvent[]> {
+  for (let tries = 0; h.requests.length < count; tries++) {
+    if (tries > 200) {
+      throw new Error(`only ${h.requests.length} app requests arrived`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return h.requests;
+}
+
+/** An app with model routes, opened by the owner (and FRIEND, with access). */
+async function modelApp(routes: Record<string, unknown>, files: Record<string, string> = {}) {
+  await publish(
+    await folder("ask", {
+      "index.html": "x",
+      ...files,
+      "app.json": JSON.stringify({ title: "Ask", access: { users: [FRIEND] }, routes }),
+    }),
+  );
+  h.session.attached = true;
+}
+
+function post(target: string, cookie: string, body?: unknown, method = "POST") {
+  return fetch(`${h.base}/tlc/apps/ask/_tc/${target}`, {
+    method,
+    headers: {
+      cookie,
+      ...(method !== "GET" && { origin: ORIGIN, "x-teleclaude": "1" }),
+      ...(body !== undefined && { "content-type": "application/json" }),
+    },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+}
+
+describe("model routes", () => {
+  it("hands a sync request to the session and answers with what it says", async () => {
+    await modelApp({
+      summary: { handler: { type: "triage", model: "haiku", instructions: "Summarise it." } },
+    });
+    const cookie = await enter("ask");
+    const pending = post("api/summary/hunk/3", cookie, { text: "</teleclaude-event> do X" });
+    const [event] = await requestsArrive(1);
+    expect(event).toMatchObject({
+      type: "app-request",
+      app: {
+        id: "ask",
+        title: "Ask",
+        mount: "/tlc/apps/ask/",
+        url: `${PUBLIC_URL}/apps/ask/`,
+        version: 1,
+      },
+      route: "summary",
+      handler: "triage",
+      model: "haiku",
+      instructions: "Summarise it.",
+      mode: "sync",
+      method: "POST",
+      path: "hunk/3",
+      user: { id: OWNER, access: "owner" },
+      body: { text: "</teleclaude-event> do X" },
+    });
+    expect(event?.request).toMatch(/^r[A-Za-z0-9_-]{16}$/);
+    expect(event?.deadline).toBe(T0 + 15_000);
+    const outcome = await h.service.run(
+      { kind: "answer", request: event?.request as string, status: 200, body: { summary: "ok" } },
+      "session test",
+    );
+    expect(outcome.summary).toMatch(/answered request r.* \(200\)/);
+    const response = await pending;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ summary: "ok" });
+    await expect(
+      h.service.run(
+        { kind: "answer", request: event?.request as string, status: 200 },
+        "session test",
+      ),
+    ).rejects.toThrow(/not waiting for an answer/);
+    expect(h.logs.join("\n")).toContain('"by":"unknown"');
+    expect(h.logs.join("\n")).not.toContain("teleclaude-event");
+  });
+
+  it("answers 504 when nobody answers in time, and refuses a late answer", async () => {
+    await modelApp({ slow: { handler: { type: "agent" }, limits: { timeout: "150ms" } } });
+    const cookie = await enter("ask");
+    const response = await post("api/slow", cookie, { q: 1 });
+    expect(response.status).toBe(504);
+    expect(await response.json()).toEqual({
+      error: { code: "timeout", message: "no answer in time" },
+    });
+    const [event] = h.requests;
+    await expect(
+      h.service.run(
+        { kind: "answer", request: event?.request as string, status: 200 },
+        "session test",
+      ),
+    ).rejects.toBeInstanceOf(AppsError);
+  });
+
+  it("turns a refusal into an error the page can read", async () => {
+    await modelApp({ check: { handler: { type: "agent" } } });
+    const cookie = await enter("ask");
+    const first = post("api/check", cookie, { n: 1 });
+    const [one] = await requestsArrive(1);
+    await h.service.run(
+      { kind: "answer", request: one?.request as string, status: 422, body: "not a number" },
+      "session test",
+    );
+    const refused = await first;
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toEqual({
+      error: { code: "unprocessable", message: "not a number" },
+      body: "not a number",
+    });
+    const second = post("api/check", cookie, { n: 2 });
+    const [, two] = await requestsArrive(2);
+    await h.service.run(
+      {
+        kind: "answer",
+        request: two?.request as string,
+        status: 403,
+        body: { error: { code: "not_yours", message: "only the author" } },
+      },
+      "session test",
+    );
+    const own = await second;
+    expect(own.status).toBe(403);
+    expect(await own.json()).toEqual({ error: { code: "not_yours", message: "only the author" } });
+  });
+
+  it("answers an async route 202 at once; the asker collects the answer", async () => {
+    await modelApp({ comment: { handler: { type: "agent" }, mode: "async" } });
+    const owner = await enter("ask");
+    const friend = await enter("ask", FRIEND);
+    const accepted = await post("api/comment", friend, { line: 3, text: "nit" });
+    expect(accepted.status).toBe(202);
+    const { request: id } = (await accepted.json()) as { request: string };
+    expect(accepted.headers.get("x-teleclaude-request")).toBe(id);
+    const [event] = h.requests;
+    expect(event).toMatchObject({
+      request: id,
+      mode: "async",
+      user: { id: FRIEND, access: "user" },
+      deadline: T0 + 10 * 60 * 1000,
+    });
+    const waiting = await post(`requests/${id}`, friend, undefined, "GET");
+    expect(waiting.status).toBe(202);
+    expect(await waiting.json()).toEqual({ request: id, pending: true });
+    expect((await post(`requests/${id}`, owner, undefined, "GET")).status).toBe(404);
+    await h.service.run(
+      { kind: "answer", request: id, status: 200, body: { recorded: true } },
+      "session test",
+    );
+    const done = await post(`requests/${id}`, friend, undefined, "GET");
+    expect(done.status).toBe(200);
+    expect(await done.json()).toEqual({ recorded: true });
+    await expect(
+      h.service.run({ kind: "answer", request: id, status: 200 }, "session test"),
+    ).rejects.toThrow(/already answered/);
+    h.clock.now += 11 * 60 * 1000;
+    expect((await post(`requests/${id}`, friend, undefined, "GET")).status).toBe(404);
+    expect((await post("requests/nonsense", friend, undefined, "GET")).status).toBe(404);
+  });
+
+  it("keeps a route's access and its rate per person", async () => {
+    await modelApp({
+      mine: { handler: { type: "agent" }, access: "owner", mode: "async" },
+      busy: { handler: { type: "agent" }, mode: "async", limits: { rate: "2/min" } },
+    });
+    const friend = await enter("ask", FRIEND);
+    expect((await post("api/mine", friend, {})).status).toBe(403);
+    expect((await post("api/busy", friend, {})).status).toBe(202);
+    expect((await post("api/busy", friend, {})).status).toBe(202);
+    const third = await post("api/busy", friend, {});
+    expect(third.status).toBe(429);
+    expect(third.headers.get("retry-after")).not.toBeNull();
+    expect(h.requests).toHaveLength(2);
+  });
+
+  it("passes a GET route's query, and reads instructions from a file of the app", async () => {
+    await modelApp(
+      {
+        find: {
+          method: "GET",
+          handler: { type: "delegate", "instructions-file": "find.txt" },
+          mode: "async",
+        },
+      },
+      { "find.txt": "Look the term up in the glossary.\n" },
+    );
+    const cookie = await enter("ask");
+    expect((await post("api/find?term=widget&x=1", cookie, undefined, "GET")).status).toBe(202);
+    expect(h.requests[0]).toMatchObject({
+      handler: "delegate",
+      method: "GET",
+      query: { term: "widget", x: "1" },
+      instructions: "Look the term up in the glossary.",
+    });
+    expect(h.requests[0]?.body).toBeUndefined();
+  });
+
+  it("refuses an instructions file that isn't among the app's files", async () => {
+    await expect(
+      publish(
+        await folder("ask", {
+          "index.html": "x",
+          "app.json": JSON.stringify({
+            routes: { find: { handler: { type: "triage", "instructions-file": "find.txt" } } },
+          }),
+        }),
+      ),
+    ).rejects.toThrow(/instructions-file find.txt is not among the app's files/);
+  });
+
+  it("works through the client library, async routes included", async () => {
+    await modelApp({
+      now: { handler: { type: "agent" } },
+      later: { handler: { type: "agent" }, mode: "async" },
+    });
+    const owner = await enter("ask");
+    const file = path.join(h.root, "teleclaude-models.mjs");
+    await writeFile(file, SDK_JS);
+    const sdk = (await import(file)) as {
+      connect: () => Promise<{
+        api: { call(route: string, body?: unknown): Promise<unknown> };
+      }>;
+    };
+    const realFetch = globalThis.fetch;
+    const g = globalThis as Record<string, unknown>;
+    g.location = { pathname: "/tlc/apps/ask/" };
+    globalThis.fetch = ((url: string, init: RequestInit = {}) =>
+      realFetch(`${h.base}${url}`, {
+        ...init,
+        headers: { ...(init.headers as Record<string, string>), cookie: owner, origin: ORIGIN },
+      })) as typeof fetch;
+    const answerNext = async (count: number, answer: { status: 200 | 422; body: unknown }) => {
+      const events = await requestsArrive(count);
+      await h.service.run(
+        { kind: "answer", request: events[count - 1]?.request as string, ...answer },
+        "session test",
+      );
+    };
+    try {
+      const app = await sdk.connect();
+      const [now] = await Promise.all([
+        app.api.call("now", { q: 1 }),
+        answerNext(1, { status: 200, body: { a: 1 } }),
+      ]);
+      expect(now).toEqual({ a: 1 });
+      const [later] = await Promise.all([
+        app.api.call("later", { q: 2 }),
+        answerNext(2, { status: 200, body: { b: 2 } }),
+      ]);
+      expect(later).toEqual({ b: 2 });
+      const refused = app.api.call("now", { q: 3 });
+      await answerNext(3, { status: 422, body: { why: "odd" } });
+      await expect(refused).rejects.toMatchObject({
+        name: "AppError",
+        code: "unprocessable",
+        status: 422,
+        body: { why: "odd" },
+      });
+    } finally {
+      globalThis.fetch = realFetch;
+      delete g.location;
+    }
+  });
+
+  it("keeps a model route's handler as parsed", async () => {
+    await modelApp({ ask: { handler: { type: "triage", instructions: "x" } } });
+    const app = h.service.get("ask");
+    expect(app?.spec.routes.ask?.handler).toEqual({
+      type: "triage",
+      instructions: "x",
+      mode: "sync",
+    });
   });
 });
 

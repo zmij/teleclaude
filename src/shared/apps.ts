@@ -72,11 +72,33 @@ export interface RouteLimits {
   bodyBytes: number;
   /** Requests per person in a window. */
   rate: { count: number; windowMs: number };
-  /** How long a model route may take (#156); deterministic routes answer at once. */
+  /** How long a sync model route waits for its answer; deterministic routes answer at once. */
   timeoutMs: number;
 }
 
-/** A route an app declares. Model routes (#156) are parsed and kept, and answer 501. */
+/** Who answers a model route, in the shared route vocabulary (docs/delegation.md#routes). */
+export type ModelRouteType = "triage" | "delegate" | "agent";
+export const MODEL_ROUTE_TYPES: readonly ModelRouteType[] = ["triage", "delegate", "agent"];
+
+/**
+ * A route a model answers (#156): `triage` (a small model, from the
+ * instructions), `delegate` (a helper agent with only `app_answer`) or
+ * `agent` (the main session). `sync` routes answer in the HTTP response
+ * within their timeout; `async` ones answer 202 with a request id at once,
+ * and the page collects the answer later (`_tc/requests/<id>`).
+ */
+export interface ModelHandler {
+  type: ModelRouteType;
+  /** What the requests mean and how to answer them: guidance from the manifest, never the request. */
+  instructions?: string;
+  /** Or one of the app's files holding them, read from the version served. */
+  instructionsFile?: string;
+  /** The helper's model (triage and delegate); default haiku. */
+  model?: string;
+  mode: "sync" | "async";
+}
+
+/** A route an app declares. */
 export interface AppRoute {
   method: "GET" | "POST";
   access: RouteAccess;
@@ -84,7 +106,12 @@ export interface AppRoute {
   handler:
     | { type: "static-json"; file: string }
     | { type: "storage"; ns: string; op: StorageOp }
-    | { type: "triage" | "delegate" | "agent"; spec: Record<string, unknown> };
+    | ModelHandler;
+}
+
+/** Whether a route is answered by a model. */
+export function isModelHandler(handler: AppRoute["handler"]): handler is ModelHandler {
+  return (MODEL_ROUTE_TYPES as readonly string[]).includes(handler.type);
 }
 
 /** An app's settings, as validated from its manifest and the publish request. */
@@ -164,6 +191,20 @@ export const DEFAULT_MODEL_ROUTE_RATE = { count: 6, windowMs: 60_000 };
 export const DEFAULT_ROUTE_TIMEOUT_MS = 5_000;
 export const DEFAULT_MODEL_ROUTE_TIMEOUT_MS = 15_000;
 export const MAX_ROUTE_TIMEOUT_MS = 120_000;
+/** Model routes: instructions' length, the answer's status and size, how long an async answer is kept. */
+export const MAX_ROUTE_INSTRUCTIONS = 8000;
+export const ANSWER_STATUSES = [200, 400, 403, 404, 422] as const;
+export type AnswerStatus = (typeof ANSWER_STATUSES)[number];
+export const MAX_ANSWER_BYTES = 256 * 1024;
+export const ASYNC_ANSWER_TTL_MS = 10 * 60 * 1000;
+/** Model requests waiting for an answer, per app and in all. */
+export const MAX_PENDING_PER_APP = 20;
+export const MAX_PENDING = 200;
+/** Requests per person per minute polling for async answers (`_tc/requests`). */
+export const REQUESTS_POLL_RATE = { count: 120, windowMs: 60_000 };
+/** A helper model's name: a family (haiku, sonnet, opus) or a model id. */
+const MODEL_NAME = /^[a-z][a-z0-9.-]{0,63}$/;
+
 /** Requests per person per minute to an app's storage API (`_tc/storage`). */
 export const STORAGE_API_RATE = { count: 120, windowMs: 60_000 };
 
@@ -807,7 +848,9 @@ export function normalizeSpec(spec: AppSpec): AppSpec {
   const storage = parsedStorage ? (spec.storage ?? {}) : parseStorage(rawStorage, ignored);
   const routes: Record<string, AppRoute> = {};
   for (const [name, route] of Object.entries(spec.routes ?? {})) {
-    if (route.access !== undefined && route.limits !== undefined) {
+    // Schema 34 kept model routes as written (`spec`): parse those too.
+    const written = (route.handler as { spec?: unknown }).spec;
+    if (route.access !== undefined && route.limits !== undefined && written === undefined) {
       routes[name] = route;
       continue;
     }
@@ -972,9 +1015,13 @@ function parseRoutes(
       }
       case "triage":
       case "delegate":
-      case "agent":
-        routes[name] = { method, access, limits, handler: { type: handler.type, spec: route } };
+      case "agent": {
+        const parsed = parseModelHandler(handler, route.mode, at, errors);
+        if (parsed !== undefined) {
+          routes[name] = { method, access, limits, handler: parsed };
+        }
         break;
+      }
       case "external":
         errors.push(`${at}: external handlers are not available yet`);
         break;
@@ -983,6 +1030,68 @@ function parseRoutes(
     }
   }
   return routes;
+}
+
+const MODEL_HANDLER_KEYS = ["type", "instructions", "instructions-file", "model"];
+
+function parseModelHandler(
+  handler: Record<string, unknown>,
+  mode: unknown,
+  at: string,
+  errors: string[],
+): ModelHandler | undefined {
+  const type = handler.type as ModelRouteType;
+  const before = errors.length;
+  for (const key of Object.keys(handler)) {
+    if (!MODEL_HANDLER_KEYS.includes(key)) {
+      errors.push(`${at}.handler: unknown ${key} (${MODEL_HANDLER_KEYS.join(", ")})`);
+    }
+  }
+  const { instructions, model } = handler;
+  const file = handler["instructions-file"];
+  if (
+    instructions !== undefined &&
+    (typeof instructions !== "string" ||
+      instructions.trim() === "" ||
+      instructions.length > MAX_ROUTE_INSTRUCTIONS)
+  ) {
+    errors.push(
+      `${at}.handler.instructions must be a text of up to ${MAX_ROUTE_INSTRUCTIONS} characters`,
+    );
+  }
+  if (file !== undefined && (typeof file !== "string" || checkFilePath(file) !== undefined)) {
+    errors.push(`${at}.handler.instructions-file must be one of the app's files`);
+  }
+  if (instructions !== undefined && file !== undefined) {
+    errors.push(`${at}.handler: instructions or instructions-file, not both`);
+  }
+  if (type !== "agent" && instructions === undefined && file === undefined) {
+    errors.push(
+      `${at}.handler: a ${type} route needs instructions (or instructions-file): what its requests mean and how to answer them`,
+    );
+  }
+  if (model !== undefined) {
+    if (type === "agent") {
+      errors.push(
+        `${at}.handler.model is for triage and delegate routes; the session answers agent routes`,
+      );
+    } else if (typeof model !== "string" || !MODEL_NAME.test(model)) {
+      errors.push(`${at}.handler.model must be a model such as haiku or sonnet`);
+    }
+  }
+  if (mode !== undefined && mode !== "sync" && mode !== "async") {
+    errors.push(`${at}.mode must be sync or async`);
+  }
+  if (errors.length > before) {
+    return undefined;
+  }
+  return {
+    type,
+    ...(typeof instructions === "string" && { instructions: instructions.trim() }),
+    ...(typeof file === "string" && { instructionsFile: file }),
+    ...(typeof model === "string" && { model }),
+    mode: mode === "async" ? "async" : "sync",
+  };
 }
 
 /**
@@ -1012,6 +1121,16 @@ export function appCsp(publicUrl: string, mount: string, csp: AppCsp): string {
 
 /** What a session asks of the apps (the `apps` request). */
 export type AppsAction =
+  | {
+      kind: "answer";
+      /** The request id an app-request event gave. */
+      request: string;
+      status: AnswerStatus;
+      /** JSON, at most MAX_ANSWER_BYTES. */
+      body?: unknown;
+      /** Who answered, for the logs. */
+      by?: ModelRouteType;
+    }
   | {
       kind: "publish";
       /** The app folder (absolute). */
@@ -1099,6 +1218,32 @@ export interface AppsOutcome {
 }
 
 const COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
+/** A model request's id, as the sidecar makes them. */
+export const REQUEST_ID = /^r[A-Za-z0-9_-]{16}$/;
+
+/**
+ * A request to a model route, for the attached session (#156). The body,
+ * the query and the path are data the person wrote; the instructions come
+ * from the app's manifest (the session's own), never from the request.
+ */
+export interface AppRequestEvent {
+  type: "app-request";
+  request: string;
+  app: { id: string; title: string; mount: string; url: string; version: number };
+  route: string;
+  handler: ModelRouteType;
+  model?: string;
+  instructions?: string;
+  mode: "sync" | "async";
+  method: "GET" | "POST";
+  /** What followed the route's name in the URL. */
+  path?: string;
+  query?: Record<string, string>;
+  user: { id: number; access: string };
+  body?: unknown;
+  /** When an answer is refused (ms since epoch). */
+  deadline: number;
+}
 
 /** Validates an `apps` action from the wire. Throws Error with a reason. */
 export function parseAppsAction(value: unknown): AppsAction {
@@ -1247,7 +1392,34 @@ export function parseAppsAction(value: unknown): AppsAction {
         ...(limit !== undefined && { limit }),
       };
     }
+    case "answer": {
+      const request = text("request", 64);
+      if (request === undefined || !REQUEST_ID.test(request)) {
+        throw new Error("request is required: the request id the app request gave");
+      }
+      const status = map.status ?? 200;
+      if (!(ANSWER_STATUSES as readonly unknown[]).includes(status)) {
+        throw new Error(`status must be one of ${ANSWER_STATUSES.join(", ")}`);
+      }
+      if (map.body !== undefined) {
+        const size = Buffer.byteLength(JSON.stringify(map.body) ?? "");
+        if (size > MAX_ANSWER_BYTES) {
+          throw new Error(`body is ${size} bytes as JSON; at most ${MAX_ANSWER_BYTES}`);
+        }
+      }
+      const by = map.by;
+      if (by !== undefined && !(MODEL_ROUTE_TYPES as readonly unknown[]).includes(by)) {
+        throw new Error("by must be triage, delegate or agent");
+      }
+      return {
+        kind: "answer",
+        request,
+        status: status as AnswerStatus,
+        ...(map.body !== undefined && { body: map.body }),
+        ...(by !== undefined && { by: by as ModelRouteType }),
+      };
+    }
     default:
-      throw new Error("kind must be publish, link, discard, list, reload or storage");
+      throw new Error("kind must be publish, link, discard, list, reload, storage or answer");
   }
 }
