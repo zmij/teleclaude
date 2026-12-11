@@ -402,6 +402,27 @@ describe("StickerService", () => {
       params: { chat_id: -100, sticker: "b", message_thread_id: 3 },
     });
     expect(sent.messageId).toBe(77);
+    await service.run(
+      {
+        kind: "pack",
+        op: "send",
+        name: "cats",
+        position: 0,
+        chatId: -100,
+        threadId: 4,
+        replyTo: 55,
+      },
+      owner,
+    );
+    expect(calls.at(-1)).toEqual({
+      method: "sendSticker",
+      params: {
+        chat_id: -100,
+        sticker: "a",
+        message_thread_id: 4,
+        reply_parameters: { message_id: 55, allow_sending_without_reply: true },
+      },
+    });
     const info = await service.run({ kind: "pack", op: "info", name: "cats" }, owner);
     expect(info.set?.stickers).toEqual([
       { position: 0, fileUniqueId: "ua", emoji: "🐈" },

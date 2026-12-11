@@ -108,8 +108,8 @@ Everything a run does stays in the chat (and thread) it was run in.
   see [Topics by name](#topics-by-name).
 - `edit(message, {text, format, buttons, removeButtons})`, `react(message, emoji?)`,
   `delete(message or [messages])`: only the bot's own messages, in this chat.
-- `media(files, {caption, format, buttons, silent})`: 1 to 10 files by absolute path, as
-  `send_media` takes them.
+- `media(files, {caption, format, buttons, silent, reply, topic})`: 1 to 10 files by absolute
+  path, as `send_media` takes them. `reply` and `topic` work as for `send`.
 - `history(last)`: the chat's latest stored messages (up to 50), people's words included.
 - `storage.get/set/delete/list/incr/append(key, …, scope?)`: the command's own data. `scope`
   `command` (the default) is shared by every run; `user` is the caller's own. Up to 10,000 keys
@@ -147,9 +147,10 @@ runs the command again with `kind: "button"`, and never reaches the session. The
 
 `stickers(action)` passes a sticker action (as the `stickers` tool takes it) to the sidecar's
 sticker operations, with the run's chat filled in where the action sends a sticker or reads a
-source message. Actions naming another chat are refused; deleting a set needs the owner. The
-actions and their results are in [Stickers](stickers.md); [/cat](#a-worked-example-cat) below
-uses them.
+source message. Actions naming another chat are refused; deleting a set needs the owner. Sending
+a sticker (`{kind: "pack", op: "send", name, position}`) also takes `topic` and `reply` as `send`
+does, and then returns `thread` and `note` as well. The actions and their results are in
+[Stickers](stickers.md); [/cat](#a-worked-example-cat) below uses them.
 
 ### Topics by name
 
@@ -166,7 +167,28 @@ the chat has topics, and the result says where the message went.
   chat itself.
 
 The result is `{messages, thread?, note?}`: `thread` when it went to the topic, `note` saying why
-it did not. `topic` does not go with `reply` or `ephemeral`.
+it did not. `topic` works the same for `media` and for sending a sticker; it does not go with
+`ephemeral`.
+
+**Answering from another topic.** With `reply: true` as well, the message answers the command's
+message from the named topic: someone types `/cat` in a work topic, and the sticker lands in a
+"Playground" topic as a reply to it, so the work topic stays clean. Telegram allows replies across
+the topics of one forum (Bot API 7.0, `reply_parameters`); a reply to a message that is gone goes
+out as a plain message. If Telegram refuses the reply, the message is sent without it and `note`
+says so.
+
+```js
+// /cat typed in any topic; the sticker lands in Playground, answering the command.
+const sent = await tc.stickers({
+  kind: "pack",
+  op: "send",
+  name: "my_cats",
+  position: -1,
+  topic: "Playground",
+  reply: true,
+});
+// sent.thread: the Playground topic; sent.note: why not, when it went elsewhere.
+```
 
 ### Writing to the owner
 

@@ -38,7 +38,9 @@ export interface SendOptions {
    * A topic's name. Where the chat has topics (a forum group, the owner's
    * private chat with topics), the message goes to that topic, made when it
    * is missing and the bot may; otherwise to the usual place, with a `note`.
-   * Not with `reply` or `ephemeral`.
+   * With `reply`, it answers the command's message from that topic (a reply
+   * across topics); if Telegram refuses that, it goes without the reply, with
+   * a `note`. Not with `ephemeral`.
    */
   topic?: string;
 }
@@ -76,10 +78,13 @@ export interface Client {
     },
   ): Promise<{ summary: string }>;
   react(message: number, emoji?: string): Promise<void>;
+  /** Files, as send: `topic` and `reply` work the same way. */
   media(
     files: (string | { path: string; kind?: string })[],
-    options?: Pick<SendOptions, "format" | "buttons" | "silent"> & { caption?: string },
-  ): Promise<{ messages: number[] }>;
+    options?: Pick<SendOptions, "format" | "buttons" | "silent" | "reply" | "topic"> & {
+      caption?: string;
+    },
+  ): Promise<Pick<Sent, "messages" | "thread" | "note">>;
   delete(messages: number | number[]): Promise<{ summary: string }>;
   /** The chat's latest messages, as the sidecar stored them (people's data). */
   history(last?: number): Promise<unknown>;
@@ -102,7 +107,11 @@ export interface Client {
     incr(key: string, by?: number, scope?: StorageScope): Promise<unknown>;
     append(key: string, value: unknown, scope?: StorageScope): Promise<unknown>;
   };
-  /** Sticker operations (docs/stickers.md), kept to this chat. */
+  /**
+   * Sticker operations (docs/stickers.md), kept to this chat. Sending one
+   * (`kind: "pack", op: "send"`) also takes `topic` and `reply` as send does,
+   * and its result then says where it went (`thread`, `note`).
+   */
   stickers(action: Record<string, unknown>): Promise<unknown>;
   /**
    * Shows a status under the chat's title while the run works, such as
@@ -204,7 +213,7 @@ export function connect(
         await call("react", { message, ...(emoji !== undefined && { emoji }) });
       },
       media: (files, options = {}) =>
-        call("media", { files, ...options }) as Promise<{ messages: number[] }>,
+        call("media", { files, ...options }) as Promise<Pick<Sent, "messages" | "thread" | "note">>,
       delete: (messages) =>
         call("delete", Array.isArray(messages) ? { messages } : { message: messages }) as Promise<{
           summary: string;

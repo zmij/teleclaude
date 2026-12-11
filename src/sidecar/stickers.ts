@@ -267,6 +267,9 @@ export class StickerService {
           chat_id: chatId,
           sticker: sticker.file_id,
           ...(action.threadId !== undefined && { message_thread_id: action.threadId }),
+          ...(action.replyTo !== undefined && {
+            reply_parameters: { message_id: action.replyTo, allow_sending_without_reply: true },
+          }),
         })) as { message_id?: number } | undefined;
         const messageId = sent?.message_id;
         return {

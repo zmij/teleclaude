@@ -3257,6 +3257,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           ...(captioned !== undefined && { caption: captioned.formatted.text }),
           ...(options.silent === true && { silent: true }),
           ...(options.buttons !== undefined && { buttons: options.buttons }),
+          ...(options.replyTo !== undefined && { replyTo: options.replyTo }),
         };
         const messageIds = await withButtons(target.chatId, request, false, (keyboard) =>
           withEntities(
