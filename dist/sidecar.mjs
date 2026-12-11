@@ -22831,6 +22831,11 @@ var CSP_DIRECTIVES = [
 ];
 var STORAGE_OPS = ["get", "set", "delete", "list", "incr", "append"];
 var STORAGE_WRITES = ["set", "delete", "incr", "append"];
+var MODEL_ROUTE_TYPES = ["triage", "delegate", "agent"];
+function isModelHandler(handler) {
+  return MODEL_ROUTE_TYPES.includes(handler.type);
+}
+__name(isModelHandler, "isModelHandler");
 var DEFAULT_MAX_APPS = 30;
 var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
@@ -22854,6 +22859,14 @@ var DEFAULT_MODEL_ROUTE_RATE = { count: 6, windowMs: 6e4 };
 var DEFAULT_ROUTE_TIMEOUT_MS = 5e3;
 var DEFAULT_MODEL_ROUTE_TIMEOUT_MS = 15e3;
 var MAX_ROUTE_TIMEOUT_MS = 12e4;
+var MAX_ROUTE_INSTRUCTIONS = 8e3;
+var ANSWER_STATUSES = [200, 400, 403, 404, 422];
+var MAX_ANSWER_BYTES = 256 * 1024;
+var ASYNC_ANSWER_TTL_MS = 10 * 60 * 1e3;
+var MAX_PENDING_PER_APP = 20;
+var MAX_PENDING = 200;
+var REQUESTS_POLL_RATE = { count: 120, windowMs: 6e4 };
+var MODEL_NAME = /^[a-z][a-z0-9.-]{0,63}$/;
 var STORAGE_API_RATE = { count: 120, windowMs: 6e4 };
 var TICKET_TTL_MS = 10 * 60 * 1e3;
 var SESSION_IDLE_MS = DAY_MS;
@@ -23401,7 +23414,8 @@ function normalizeSpec(spec) {
   const storage = parsedStorage ? spec.storage ?? {} : parseStorage(rawStorage, ignored);
   const routes = {};
   for (const [name, route2] of Object.entries(spec.routes ?? {})) {
-    if (route2.access !== void 0 && route2.limits !== void 0) {
+    const written = route2.handler.spec;
+    if (route2.access !== void 0 && route2.limits !== void 0 && written === void 0) {
       routes[name] = route2;
       continue;
     }
@@ -23552,9 +23566,13 @@ function parseRoutes(value, storage, errors) {
       }
       case "triage":
       case "delegate":
-      case "agent":
-        routes[name] = { method, access, limits, handler: { type: handler.type, spec: route2 } };
+      case "agent": {
+        const parsed = parseModelHandler(handler, route2.mode, at, errors);
+        if (parsed !== void 0) {
+          routes[name] = { method, access, limits, handler: parsed };
+        }
         break;
+      }
       case "external":
         errors.push(`${at}: external handlers are not available yet`);
         break;
@@ -23565,6 +23583,57 @@ function parseRoutes(value, storage, errors) {
   return routes;
 }
 __name(parseRoutes, "parseRoutes");
+var MODEL_HANDLER_KEYS = ["type", "instructions", "instructions-file", "model"];
+function parseModelHandler(handler, mode, at, errors) {
+  const type = handler.type;
+  const before = errors.length;
+  for (const key of Object.keys(handler)) {
+    if (!MODEL_HANDLER_KEYS.includes(key)) {
+      errors.push(`${at}.handler: unknown ${key} (${MODEL_HANDLER_KEYS.join(", ")})`);
+    }
+  }
+  const { instructions, model } = handler;
+  const file = handler["instructions-file"];
+  if (instructions !== void 0 && (typeof instructions !== "string" || instructions.trim() === "" || instructions.length > MAX_ROUTE_INSTRUCTIONS)) {
+    errors.push(
+      `${at}.handler.instructions must be a text of up to ${MAX_ROUTE_INSTRUCTIONS} characters`
+    );
+  }
+  if (file !== void 0 && (typeof file !== "string" || checkFilePath(file) !== void 0)) {
+    errors.push(`${at}.handler.instructions-file must be one of the app's files`);
+  }
+  if (instructions !== void 0 && file !== void 0) {
+    errors.push(`${at}.handler: instructions or instructions-file, not both`);
+  }
+  if (type !== "agent" && instructions === void 0 && file === void 0) {
+    errors.push(
+      `${at}.handler: a ${type} route needs instructions (or instructions-file): what its requests mean and how to answer them`
+    );
+  }
+  if (model !== void 0) {
+    if (type === "agent") {
+      errors.push(
+        `${at}.handler.model is for triage and delegate routes; the session answers agent routes`
+      );
+    } else if (typeof model !== "string" || !MODEL_NAME.test(model)) {
+      errors.push(`${at}.handler.model must be a model such as haiku or sonnet`);
+    }
+  }
+  if (mode !== void 0 && mode !== "sync" && mode !== "async") {
+    errors.push(`${at}.mode must be sync or async`);
+  }
+  if (errors.length > before) {
+    return void 0;
+  }
+  return {
+    type,
+    ...typeof instructions === "string" && { instructions: instructions.trim() },
+    ...typeof file === "string" && { instructionsFile: file },
+    ...typeof model === "string" && { model },
+    mode: mode === "async" ? "async" : "sync"
+  };
+}
+__name(parseModelHandler, "parseModelHandler");
 function appCsp(publicUrl, mount, csp) {
   const own = `${publicUrl}${mount}`;
   const list = /* @__PURE__ */ __name((...sources) => sources.filter((source) => source !== false).join(" "), "list");
@@ -23586,6 +23655,7 @@ function appCsp(publicUrl, mount, csp) {
 }
 __name(appCsp, "appCsp");
 var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
+var REQUEST_ID = /^r[A-Za-z0-9_-]{16}$/;
 function parseAppsAction(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("action must be an object with kind");
@@ -23725,8 +23795,35 @@ function parseAppsAction(value) {
         ...limit !== void 0 && { limit }
       };
     }
+    case "answer": {
+      const request = text2("request", 64);
+      if (request === void 0 || !REQUEST_ID.test(request)) {
+        throw new Error("request is required: the request id the app request gave");
+      }
+      const status = map.status ?? 200;
+      if (!ANSWER_STATUSES.includes(status)) {
+        throw new Error(`status must be one of ${ANSWER_STATUSES.join(", ")}`);
+      }
+      if (map.body !== void 0) {
+        const size = Buffer.byteLength(JSON.stringify(map.body) ?? "");
+        if (size > MAX_ANSWER_BYTES) {
+          throw new Error(`body is ${size} bytes as JSON; at most ${MAX_ANSWER_BYTES}`);
+        }
+      }
+      const by = map.by;
+      if (by !== void 0 && !MODEL_ROUTE_TYPES.includes(by)) {
+        throw new Error("by must be triage, delegate or agent");
+      }
+      return {
+        kind: "answer",
+        request,
+        status,
+        ...map.body !== void 0 && { body: map.body },
+        ...by !== void 0 && { by }
+      };
+    }
     default:
-      throw new Error("kind must be publish, link, discard, list, reload or storage");
+      throw new Error("kind must be publish, link, discard, list, reload, storage or answer");
   }
 }
 __name(parseAppsAction, "parseAppsAction");
@@ -32164,21 +32261,31 @@ import path7 from "node:path";
 // src/sidecar/app-sdk.ts
 var SDK_JS = `// teleclaude Mini Apps SDK. Served by the teleclaude sidecar; see docs/apps.md.
 export class AppError extends Error {
-  constructor(code, status, message, retryAfter) {
+  constructor(code, status, message, retryAfter, body) {
     super(message || code);
     this.name = "AppError";
     this.code = code;
     this.status = status;
     if (retryAfter !== undefined) this.retryAfter = retryAfter;
+    if (body !== undefined) this.body = body;
   }
 }
 
 const CODES = {
   400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 410: "gone",
-  413: "too_large", 429: "rate_limited", 501: "unavailable", 503: "unavailable", 504: "timeout",
+  413: "too_large", 422: "unprocessable", 429: "rate_limited", 501: "unavailable",
+  503: "unavailable", 504: "timeout",
 };
 
-async function request(url, init, timeoutMs, signal) {
+/** How long api.call waits for an async route's answer, and how often it asks. */
+const ASYNC_WAIT_MS = 10 * 60 * 1000;
+const sleep = (ms, signal) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    if (signal) signal.addEventListener("abort", () => { clearTimeout(timer); reject(new AppError("timeout", 0, "aborted")); }, { once: true });
+  });
+
+async function request(url, init, timeoutMs, signal, onAccepted) {
   const controller = new AbortController();
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   if (signal) signal.addEventListener("abort", () => controller.abort(), { once: true });
@@ -32206,8 +32313,11 @@ async function request(url, init, timeoutMs, signal) {
       response.status,
       error.message || response.statusText,
       retry || undefined,
+      body && body.body,
     );
   }
+  const pending = response.status === 202 && response.headers.get("x-teleclaude-request");
+  if (pending && onAccepted) return onAccepted(pending);
   return body;
 }
 
@@ -32238,6 +32348,17 @@ export async function connect(options = {}) {
       call(route, body, callOptions = {}) {
         const method = callOptions.method || (body === undefined ? "GET" : "POST");
         const path = callOptions.path ? "/" + String(callOptions.path).replace(/^\\/+/, "") : "";
+        // An async model route answers 202 with a request id: wait for the
+        // answer by asking _tc/requests/<id>, every 1 s at first, then 5 s.
+        const collect = async (id) => {
+          const until = Date.now() + Math.min(callOptions.timeoutMs || ASYNC_WAIT_MS, ASYNC_WAIT_MS);
+          for (let wait = 1000; ; wait = Math.min(wait + 1000, 5000)) {
+            if (Date.now() + wait > until) throw new AppError("timeout", 504, "no answer in time");
+            await sleep(wait, callOptions.signal);
+            const answer = await request(mount + "_tc/requests/" + encodeURIComponent(id), { method: "GET" }, undefined, callOptions.signal, () => undefined);
+            if (answer !== undefined) return answer;
+          }
+        };
         return request(
           mount + "_tc/api/" + encodeURIComponent(route) + path,
           method === "GET"
@@ -32245,6 +32366,7 @@ export async function connect(options = {}) {
             : { method, body: JSON.stringify(body === undefined ? null : body), headers: { "Content-Type": "application/json" } },
           callOptions.timeoutMs,
           callOptions.signal,
+          collect,
         );
       },
     },
@@ -32344,6 +32466,7 @@ export interface AppContext {
 export interface CallOptions {
   method?: "GET" | "POST";
   path?: string;
+  /** How long to wait: one request, or (async model routes) the whole wait for the answer, at most 10 minutes. */
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -32365,12 +32488,15 @@ export type ErrorCode =
   | "timeout"
   | "unavailable"
   | "bad_request"
+  | "unprocessable"
   | "server";
 
 export declare class AppError extends Error {
   readonly code: ErrorCode;
   readonly status: number;
   readonly retryAfter?: number;
+  /** What a model route answered with an error status (its own body, when not an error object). */
+  readonly body?: unknown;
 }
 
 export interface TeleclaudeApp extends AppContext {
@@ -32706,14 +32832,13 @@ var AppsHttp = class {
           await this.#storageRoute(req, res, app, route2, restPath, person2, headers);
           return;
         default:
-          json(
-            res,
-            501,
-            headers,
-            error("unavailable", `${route2.handler.type} routes are not available yet`)
-          );
+          await this.#modelRoute(req, res, app, name, route2, restPath, person2, headers);
           return;
       }
+    }
+    if (sub.startsWith("requests/")) {
+      this.#collect(req, res, app, sub.slice("requests/".length), person2, headers);
+      return;
     }
     json(res, 404, headers, error("not_found", "not found"));
   }
@@ -32849,6 +32974,124 @@ var AppsHttp = class {
       },
       headers
     );
+  }
+  /**
+   * A route a model answers (#156): the request goes to the attached session
+   * as an app-request event (the body and query as the person's data, the
+   * route's instructions from the manifest). Sync: waits for the answer up to
+   * the route's timeout (then 504). Async: 202 with the request id at once.
+   */
+  async #modelRoute(req, res, app, name, route2, restPath, person2, headers) {
+    const handler = route2.handler;
+    if (person2.userId === void 0) {
+      json(res, 403, headers, error("forbidden", "public visitors may only read"));
+      return;
+    }
+    let body;
+    if (route2.method === "POST") {
+      const read = await readJson(req, route2.limits.bodyBytes);
+      if (!read.ok) {
+        json(res, read.status, headers, error(read.code, read.message));
+        return;
+      }
+      body = read.value;
+    }
+    const query = Object.fromEntries(queryOf(req));
+    let instructions = handler.instructions;
+    if (handler.instructionsFile !== void 0) {
+      instructions = await this.#readInstructions(app, handler.instructionsFile);
+      if (instructions === void 0) {
+        json(res, 503, headers, error("unavailable", "the route's instructions can't be read"));
+        return;
+      }
+    }
+    const opened = this.#apps.requests.open(
+      {
+        app: {
+          id: app.id,
+          title: app.title,
+          mount: `${this.#apps.basePath}${app.mount}`,
+          url: this.#apps.url(app),
+          version: app.version
+        },
+        route: name,
+        handler: handler.type,
+        ...handler.model !== void 0 && { model: handler.model },
+        ...instructions !== void 0 && { instructions },
+        mode: handler.mode,
+        method: route2.method,
+        ...restPath.length > 0 && { path: restPath.join("/") },
+        ...Object.keys(query).length > 0 && { query },
+        user: { id: person2.userId, access: person2.access },
+        ...body !== void 0 && { body }
+      },
+      route2.limits.timeoutMs
+    );
+    if (!opened.ok) {
+      json(res, opened.status, headers, error(opened.code, opened.message));
+      return;
+    }
+    if (handler.mode === "async") {
+      json(
+        res,
+        202,
+        headers,
+        { request: opened.id, pending: true },
+        {
+          "x-teleclaude-request": opened.id
+        }
+      );
+      return;
+    }
+    const answer2 = await opened.answer;
+    if (answer2 === void 0) {
+      json(res, 504, headers, error("timeout", "no answer in time"));
+      return;
+    }
+    sendAnswer(res, headers, answer2);
+  }
+  /** `_tc/requests/<id>`: an async request's answer, for the person who made it. */
+  #collect(req, res, app, id, person2, headers) {
+    const method = req.method ?? "GET";
+    if (method !== "GET" && method !== "HEAD") {
+      json(res, 405, headers, error("bad_request", "GET only"));
+      return;
+    }
+    if (person2.userId === void 0 || !REQUEST_ID.test(id)) {
+      json(res, 404, headers, error("not_found", "no such request"));
+      return;
+    }
+    const wait = this.#limit(`${app.id}:requests`, req, person2, REQUESTS_POLL_RATE);
+    if (wait !== void 0) {
+      json(res, 429, headers, error("rate_limited", "too many requests"), {
+        "retry-after": String(wait)
+      });
+      return;
+    }
+    const state = this.#apps.requests.collect(id, app.id, person2.userId);
+    if (state === void 0) {
+      json(res, 404, headers, error("not_found", "no such request (or its answer expired)"));
+      return;
+    }
+    if (state === "pending") {
+      json(res, 202, headers, { request: id, pending: true }, { "x-teleclaude-request": id });
+      return;
+    }
+    sendAnswer(res, headers, state);
+  }
+  /** A route's instructions file, from the version served; undefined when it can't be read. */
+  async #readInstructions(app, rel) {
+    const root = this.#apps.versionDir(app);
+    const absolute = path7.join(root, rel);
+    if (app.files[rel] === void 0 || !absolute.startsWith(`${root}${path7.sep}`)) {
+      return void 0;
+    }
+    try {
+      const text2 = (await readFile3(absolute, "utf8")).trim();
+      return text2 === "" ? void 0 : text2.slice(0, MAX_ROUTE_INSTRUCTIONS);
+    } catch {
+      return void 0;
+    }
   }
   #answerStorage(res, app, ns, scope, person2, request, headers) {
     const scopeKey = scope === "user" ? String(person2.userId) : "";
@@ -32987,6 +33230,29 @@ function cookie(req, name) {
   return void 0;
 }
 __name(cookie, "cookie");
+var ANSWER_CODES = {
+  400: "bad_request",
+  403: "forbidden",
+  404: "not_found",
+  422: "unprocessable"
+};
+function sendAnswer(res, headers, answer2) {
+  if (answer2.status === 200) {
+    json(res, 200, headers, answer2.body ?? null);
+    return;
+  }
+  const own = answer2.body;
+  const ownError = own !== null && typeof own === "object" && own.error !== null && typeof own.error === "object" ? own.error : void 0;
+  const code = ANSWER_CODES[answer2.status] ?? "server";
+  json(res, answer2.status, headers, {
+    error: {
+      code: typeof ownError?.code === "string" ? ownError.code : code,
+      message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code
+    },
+    ...ownError === void 0 && answer2.body !== void 0 && { body: answer2.body }
+  });
+}
+__name(sendAnswer, "sendAnswer");
 function error(code, message) {
   return { error: { code, message } };
 }
@@ -33031,10 +33297,158 @@ function escapeHtml(text2) {
 __name(escapeHtml, "escapeHtml");
 
 // src/sidecar/apps-service.ts
-import { createHash as createHash3, randomBytes as randomBytes4 } from "node:crypto";
+import { createHash as createHash3, randomBytes as randomBytes5 } from "node:crypto";
 import { readdir as readdir2, rename, rm as rm2 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
 import path9 from "node:path";
+
+// src/sidecar/app-requests.ts
+import { randomBytes as randomBytes3 } from "node:crypto";
+var AppRequests = class {
+  static {
+    __name(this, "AppRequests");
+  }
+  #deps;
+  #pending = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** How many wait (or, async, keep their answer). */
+  get size() {
+    this.#prune();
+    return this.#pending.size;
+  }
+  /**
+   * Opens a request and hands it to the session. `timeoutMs` bounds a sync
+   * request; an async one may be answered (and collected) for
+   * ASYNC_ANSWER_TTL_MS. The promise settles with the answer, or undefined
+   * when a sync request timed out (an async one's settles at once).
+   */
+  open(event, timeoutMs) {
+    this.#prune();
+    if (this.#pending.size >= MAX_PENDING) {
+      return {
+        ok: false,
+        status: 429,
+        code: "rate_limited",
+        message: "too many requests are waiting for an answer"
+      };
+    }
+    let forApp = 0;
+    for (const entry2 of this.#pending.values()) {
+      if (entry2.app === event.app.id && entry2.answer === void 0) {
+        forApp += 1;
+      }
+    }
+    if (forApp >= MAX_PENDING_PER_APP) {
+      return {
+        ok: false,
+        status: 429,
+        code: "rate_limited",
+        message: "too many of this app's requests are waiting for an answer"
+      };
+    }
+    const now = this.#deps.now();
+    const id = `r${randomBytes3(12).toString("base64url")}`;
+    const deadline = now + (event.mode === "async" ? ASYNC_ANSWER_TTL_MS : timeoutMs);
+    const entry = {
+      id,
+      app: event.app.id,
+      userId: event.user.id,
+      mode: event.mode,
+      deadline,
+      opened: now
+    };
+    const answer2 = new Promise((resolve2) => {
+      if (event.mode === "sync") {
+        entry.resolve = resolve2;
+        entry.timer = setTimeout(() => {
+          this.#pending.delete(id);
+          resolve2(void 0);
+        }, timeoutMs);
+      } else {
+        resolve2(void 0);
+      }
+    });
+    this.#pending.set(id, entry);
+    const delivered = this.#deps.notify({ type: "app-request", request: id, deadline, ...event });
+    if (!delivered) {
+      this.#drop(id);
+      return {
+        ok: false,
+        status: 503,
+        code: "unavailable",
+        message: "nobody is there to answer this route now"
+      };
+    }
+    return { ok: true, id, answer: answer2 };
+  }
+  /** Records an answer; throws with why it can't be (unknown, too late, answered). */
+  answer(id, answer2, by) {
+    this.#prune();
+    const entry = this.#pending.get(id);
+    if (entry === void 0) {
+      throw new Error(
+        `request ${id} is not waiting for an answer: unknown, already timed out (the page got 504) or expired`
+      );
+    }
+    if (entry.answer !== void 0) {
+      throw new Error(`request ${id} was already answered`);
+    }
+    entry.answer = answer2;
+    this.#deps.answered?.({
+      app: entry.app,
+      by: by ?? "unknown",
+      ms: this.#deps.now() - entry.opened
+    });
+    if (entry.mode === "sync") {
+      if (entry.timer !== void 0) {
+        clearTimeout(entry.timer);
+      }
+      this.#pending.delete(id);
+      entry.resolve?.(answer2);
+      return `answered request ${id} (${answer2.status})`;
+    }
+    return `answered request ${id} (${answer2.status}); the page collects it`;
+  }
+  /**
+   * An async request's state, for the person who made it: the answer,
+   * "pending", or undefined (unknown, someone else's, or expired).
+   */
+  collect(id, app, userId) {
+    this.#prune();
+    const entry = this.#pending.get(id);
+    if (entry === void 0 || entry.mode !== "async" || entry.app !== app || entry.userId !== userId) {
+      return void 0;
+    }
+    return entry.answer ?? "pending";
+  }
+  /** Ends every wait (the sidecar stops): sync requests answer 504. */
+  stop() {
+    for (const id of [...this.#pending.keys()]) {
+      this.#drop(id);
+    }
+  }
+  #drop(id) {
+    const entry = this.#pending.get(id);
+    if (entry === void 0) {
+      return;
+    }
+    this.#pending.delete(id);
+    if (entry.timer !== void 0) {
+      clearTimeout(entry.timer);
+    }
+    entry.resolve?.(void 0);
+  }
+  #prune() {
+    const now = this.#deps.now();
+    for (const [id, entry] of this.#pending) {
+      if (entry.mode === "async" && entry.deadline <= now) {
+        this.#pending.delete(id);
+      }
+    }
+  }
+};
 
 // src/sidecar/app-storage.ts
 var PREFIX = /^[A-Za-z0-9._~-]{0,128}$/;
@@ -33149,7 +33563,7 @@ function write(store, target, key, existing, value, result) {
 __name(write, "write");
 
 // src/sidecar/apps-snapshot.ts
-import { createHash as createHash2, randomBytes as randomBytes3 } from "node:crypto";
+import { createHash as createHash2, randomBytes as randomBytes4 } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat as lstat2, mkdir as mkdir2, open, readdir, readFile as readFile4, rm } from "node:fs/promises";
 import path8 from "node:path";
@@ -33289,6 +33703,11 @@ async function selectFiles(dir, spec, limits) {
     if (route2.handler.type === "static-json" && !chosen.has(route2.handler.file)) {
       errors.push(`routes.${name}: ${route2.handler.file} is not among the app's files`);
     }
+    if ("instructionsFile" in route2.handler && route2.handler.instructionsFile !== void 0 && !chosen.has(route2.handler.instructionsFile)) {
+      errors.push(
+        `routes.${name}: instructions-file ${route2.handler.instructionsFile} is not among the app's files (a .txt file, say)`
+      );
+    }
   }
   if (chosen.size > MAX_APP_FILES) {
     errors.push(`${chosen.size} files; an app may have at most ${MAX_APP_FILES}`);
@@ -33360,7 +33779,7 @@ function versionDigest(files, spec) {
 }
 __name(versionDigest, "versionDigest");
 function tempName() {
-  return `.tmp-${randomBytes3(6).toString("hex")}`;
+  return `.tmp-${randomBytes4(6).toString("hex")}`;
 }
 __name(tempName, "tempName");
 
@@ -33381,7 +33800,7 @@ function hashToken(token) {
 }
 __name(hashToken, "hashToken");
 function newToken() {
-  return randomBytes4(32).toString("base64url");
+  return randomBytes5(32).toString("base64url");
 }
 __name(newToken, "newToken");
 var AppsService = class {
@@ -33399,9 +33818,16 @@ var AppsService = class {
   #sweepTimer;
   /** Publishes run one at a time. */
   #queue = Promise.resolve();
+  /** Requests to model routes waiting for their answer (#156). */
+  requests;
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    this.requests = new AppRequests({
+      notify: /* @__PURE__ */ __name((event) => deps.notifySession?.(event) ?? false, "notify"),
+      now: /* @__PURE__ */ __name(() => this.#now(), "now"),
+      answered: /* @__PURE__ */ __name(({ app, by, ms }) => deps.events.info("apps.answered", "a model route was answered", { app, by, ms }), "answered")
+    });
     for (const app of deps.store.all()) {
       this.#apps.set(app.id, app);
     }
@@ -33433,6 +33859,7 @@ var AppsService = class {
     this.#sweepTimer.unref();
   }
   stop() {
+    this.requests.stop();
     clearInterval(this.#sweepTimer);
     for (const timer of this.#timers) {
       clearTimeout(timer);
@@ -33489,6 +33916,18 @@ var AppsService = class {
         return this.#serial(() => this.#reload(action.app));
       case "storage":
         return this.#storageBySession(action);
+      case "answer":
+        try {
+          return {
+            summary: this.requests.answer(
+              action.request,
+              { status: action.status, ...action.body !== void 0 && { body: action.body } },
+              action.by
+            )
+          };
+        } catch (error2) {
+          throw new AppsError(error2.message);
+        }
     }
   }
   /** The bytes an app's storage may hold: the config's cap, or the app's own lower one. */
@@ -33747,12 +34186,12 @@ var AppsService = class {
       files: Object.keys(files).length
     });
     const notes = [];
-    const unserved = Object.entries(spec.routes).filter(
-      ([, route2]) => route2.handler.type !== "static-json" && route2.handler.type !== "storage"
+    const modelRoutes = Object.entries(spec.routes).filter(
+      ([, route2]) => isModelHandler(route2.handler)
     );
-    if (unserved.length > 0) {
+    if (modelRoutes.length > 0) {
       notes.push(
-        `routes ${unserved.map(([name]) => name).join(", ")} are kept but answer 501 until model routes are available`
+        `model routes ${modelRoutes.map(([name]) => name).join(", ")} come to this session (or its helpers) as app requests; answer each with app_answer. They answer 503 while no session is attached`
       );
     }
     if (Object.values(spec.storage).some((ns) => ns.notify)) {
@@ -37153,7 +37592,7 @@ __name(groupText, "groupText");
 
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes5 } from "node:crypto";
+import { randomBytes as randomBytes6 } from "node:crypto";
 import { chmod as chmod2, mkdir as mkdir3, open as open2, readFile as readFile5, rename as rename3, rm as rm4 } from "node:fs/promises";
 import path10 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
@@ -37193,7 +37632,7 @@ __name(readMaps, "readMaps");
 async function writePrivate(file, text2) {
   const dir = path10.dirname(file);
   await mkdir3(dir, { recursive: true, mode: 448 });
-  const temp = path10.join(dir, `.${path10.basename(file)}.${randomBytes5(6).toString("hex")}.tmp`);
+  const temp = path10.join(dir, `.${path10.basename(file)}.${randomBytes6(6).toString("hex")}.tmp`);
   const handle2 = await open2(temp, "wx", 384);
   try {
     await handle2.writeFile(text2, "utf8");
@@ -37813,7 +38252,7 @@ function peerGuardNotice(verdict, chat) {
 __name(peerGuardNotice, "peerGuardNotice");
 
 // src/sidecar/permission-relay.ts
-import { randomBytes as randomBytes6 } from "node:crypto";
+import { randomBytes as randomBytes7 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
 var VERDICTS = {
@@ -37920,7 +38359,7 @@ var PermissionRelay = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes6(6).toString("base64url");
+    const nonce = randomBytes7(6).toString("base64url");
     const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
     const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten(action.preview);
@@ -48673,6 +49112,13 @@ async function startSidecar(deps) {
       }, "notifyOwner"),
       commandTaken: /* @__PURE__ */ __name((name) => Object.hasOwn(BOT_COMMANDS, name) || RESERVED_COMMANDS.includes(name) ? "one of teleclaude's own commands" : bot.commands.has(name) ? "a command of the bot's configuration" : Object.hasOwn(server.attachedCommands, name) ? "a command of the session's project" : void 0, "commandTaken"),
       onCommandsChange: /* @__PURE__ */ __name(() => updateMenus(), "onCommandsChange"),
+      notifySession: /* @__PURE__ */ __name((event) => {
+        if (server.attachedLabel === void 0) {
+          return false;
+        }
+        server.notifyAttached(event);
+        return true;
+      }, "notifySession"),
       events: events.child("apps"),
       now
     });

@@ -375,6 +375,77 @@ export function buttonPressEnvelope(
   return buildEnvelope(attributes, guidance, payload);
 }
 
+// ---------------------------------------------------------------------------
+// Requests to apps' model routes (#156)
+
+/** Characters of a request body shown; a longer one is cut (and says so). */
+const MAX_SHOWN_BODY = 32 * 1024;
+
+export interface EnvelopeAppRequest {
+  request: string;
+  app: { id: string; title: string; mount: string; url: string; version: number };
+  route: string;
+  handler: string;
+  instructions?: string;
+  mode: "sync" | "async";
+  method: string;
+  path?: string;
+  query?: Record<string, string>;
+  user: { id: number; access: string };
+  body?: unknown;
+  deadline: number;
+}
+
+/**
+ * A request to an app's model route, for the main session. The route's
+ * instructions come from the app's manifest (the session's own writing), so
+ * they go in the guidance; the request's path, query and body are the
+ * person's data, in the payload.
+ */
+export function appRequestEnvelope(
+  bot: string,
+  request: EnvelopeAppRequest,
+  answerTool: string,
+  now: number = Date.now(),
+): string {
+  const seconds = Math.max(0, Math.round((request.deadline - now) / 1000));
+  const attributes: EnvelopeAttributes = {
+    source: "app",
+    kind: "app-request",
+    bot,
+    app: request.app.id,
+    route: request.route,
+    request: request.request,
+    mode: request.mode,
+    from: request.user.id,
+    access: request.user.access,
+  };
+  const guidance = [
+    "A request from a page of one of your apps, to a route you answer.",
+    DATA_ONLY,
+    WHO_DECIDES,
+    `Answer with ${answerTool} (the request id; status 200 with a JSON body, or 400, 403, 404 or 422 with a reason), ` +
+      (request.mode === "sync"
+        ? `within ${seconds} s, or the page gets 504.`
+        : `within ${Math.round(seconds / 60)} min (async).`),
+    request.instructions !== undefined
+      ? `The route's instructions, from the app's manifest: ${request.instructions}`
+      : "The route has no instructions: answer as the app needs.",
+  ];
+  const bodyJson = request.body === undefined ? undefined : JSON.stringify(request.body);
+  const payload = {
+    app: { title: request.app.title, url: request.app.url, version: request.app.version },
+    method: request.method,
+    path: request.path,
+    query: request.query,
+    body:
+      bodyJson !== undefined && bodyJson.length > MAX_SHOWN_BODY
+        ? { cut: true, characters: bodyJson.length, start: bodyJson.slice(0, MAX_SHOWN_BODY) }
+        : request.body,
+  };
+  return buildEnvelope(attributes, guidance, payload);
+}
+
 /** A tag name in guidance: our watched tags are words; anything else reads as "?". */
 function safeWord(word: string | undefined): string {
   return word !== undefined && /^[\p{L}\p{N}_]{1,64}$/u.test(word) ? word : "?";

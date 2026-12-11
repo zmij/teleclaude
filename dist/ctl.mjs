@@ -22819,6 +22819,7 @@ import { inspect } from "node:util";
 
 // src/shared/apps.ts
 var STORAGE_OPS = ["get", "set", "delete", "list", "incr", "append"];
+var MODEL_ROUTE_TYPES = ["triage", "delegate", "agent"];
 var DEFAULT_MAX_APPS = 30;
 var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
@@ -22829,6 +22830,9 @@ var MAX_MAX_VALUE = 64 * 1024;
 var STORAGE_LIST_LIMIT = 200;
 var DEFAULT_ROUTE_BODY = 64 * 1024;
 var MAX_ROUTE_BODY = 1024 * 1024;
+var ANSWER_STATUSES = [200, 400, 403, 404, 422];
+var MAX_ANSWER_BYTES = 256 * 1024;
+var ASYNC_ANSWER_TTL_MS = 10 * 60 * 1e3;
 var TICKET_TTL_MS = 10 * 60 * 1e3;
 var SESSION_MAX_MS = 7 * DAY_MS;
 var RESERVED_MOUNTS = ["/webhooks/", "/health/", "/_tc/"];
@@ -22956,6 +22960,7 @@ function parseAccess(value) {
 }
 __name(parseAccess, "parseAccess");
 var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
+var REQUEST_ID = /^r[A-Za-z0-9_-]{16}$/;
 function parseAppsAction(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("action must be an object with kind");
@@ -23095,8 +23100,35 @@ function parseAppsAction(value) {
         ...limit !== void 0 && { limit }
       };
     }
+    case "answer": {
+      const request2 = text2("request", 64);
+      if (request2 === void 0 || !REQUEST_ID.test(request2)) {
+        throw new Error("request is required: the request id the app request gave");
+      }
+      const status = map.status ?? 200;
+      if (!ANSWER_STATUSES.includes(status)) {
+        throw new Error(`status must be one of ${ANSWER_STATUSES.join(", ")}`);
+      }
+      if (map.body !== void 0) {
+        const size = Buffer.byteLength(JSON.stringify(map.body) ?? "");
+        if (size > MAX_ANSWER_BYTES) {
+          throw new Error(`body is ${size} bytes as JSON; at most ${MAX_ANSWER_BYTES}`);
+        }
+      }
+      const by = map.by;
+      if (by !== void 0 && !MODEL_ROUTE_TYPES.includes(by)) {
+        throw new Error("by must be triage, delegate or agent");
+      }
+      return {
+        kind: "answer",
+        request: request2,
+        status,
+        ...map.body !== void 0 && { body: map.body },
+        ...by !== void 0 && { by }
+      };
+    }
     default:
-      throw new Error("kind must be publish, link, discard, list, reload or storage");
+      throw new Error("kind must be publish, link, discard, list, reload, storage or answer");
   }
 }
 __name(parseAppsAction, "parseAppsAction");
