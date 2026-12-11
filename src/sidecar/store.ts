@@ -24,7 +24,7 @@ import type {
 import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
 import { hashtagsInText, tagsColumn } from "../shared/tags.js";
 import { ADMIN_SCHEMA, AdminStore } from "./admin-store.js";
-import { APPS_SCHEMA, AppStore } from "./app-store.js";
+import { APP_STORAGE_SCHEMA, APPS_SCHEMA, AppStore } from "./app-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
@@ -78,7 +78,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 33;
+const SCHEMA_VERSION = 34;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -845,6 +845,7 @@ export class MessageStore {
     db.exec(WATCH_SCHEMA); // 30 → 31: what the watches last saw
     db.exec(DM_TOPICS_SCHEMA); // 31 → 32: standing topics of private chats
     db.exec(APPS_SCHEMA); // 32 → 33: Mini Apps, their sessions and entry-link tickets
+    db.exec(APP_STORAGE_SCHEMA); // 33 → 34: Mini Apps' storage
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

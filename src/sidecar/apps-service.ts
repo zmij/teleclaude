@@ -11,6 +11,7 @@ import {
   type AppsOutcome,
   checkMount,
   DAY_MS,
+  DEFAULT_STORAGE_BYTES,
   DEFAULT_UNUSED_AFTER_MS,
   defaultMount,
   describeAccess,
@@ -21,10 +22,12 @@ import {
   parseAppSpec,
   SESSION_IDLE_MS,
   SESSION_MAX_MS,
+  STORAGE_WRITES,
   TICKET_TTL_MS,
 } from "../shared/apps.js";
 import type { SenderAccess } from "../shared/protocol.js";
 import type { Logger } from "../shared/telemetry/logger.js";
+import { runStorage, type StorageAnswer, type StorageRequest } from "./app-storage.js";
 import type { AppRecord, AppSession, AppStore } from "./app-store.js";
 import {
   checkFolder,
@@ -222,11 +225,95 @@ export class AppsService {
         return { summary: this.#listSummary(), apps: this.live().map((app) => this.info(app)) };
       case "reload":
         return this.#serial(() => this.#reload(action.app));
+      case "storage":
+        return this.#storageBySession(action);
     }
+  }
+
+  /** The bytes an app's storage may hold: the config's cap, or the app's own lower one. */
+  storageCap(app: AppRecord): number {
+    const config = this.#deps.config.storageBytes ?? DEFAULT_STORAGE_BYTES;
+    return Math.min(config, app.spec.storageBytes ?? config);
+  }
+
+  /** Runs a storage operation on an app's namespace, for a scope (see runStorage). */
+  storage(
+    app: AppRecord,
+    ns: string,
+    scopeKey: string | undefined,
+    request: StorageRequest,
+  ): StorageAnswer {
+    const spec = app.spec.storage[ns];
+    if (spec === undefined) {
+      return { ok: false, status: 404, code: "not_found", message: `no storage namespace ${ns}` };
+    }
+    const answer = runStorage(
+      this.#deps.store,
+      { app: app.id, ns, spec, scopeKey, capBytes: this.storageCap(app), now: this.#now() },
+      request,
+    );
+    if (answer.ok && STORAGE_WRITES.includes(request.op)) {
+      this.#deps.events.debug("apps.storage_written", "an app's storage changed", {
+        app: app.id,
+        ns,
+        op: request.op,
+      });
+    }
+    return answer;
+  }
+
+  /** The session reads or writes an app's storage, in any scope (the owner's agent). */
+  #storageBySession(action: Extract<AppsAction, { kind: "storage" }>): AppsOutcome {
+    const app = this.#apps.get(action.app);
+    if (app === undefined || app.discardedAt !== undefined) {
+      throw new AppsError(`there is no app ${action.app}`);
+    }
+    const spec = app.spec.storage[action.ns];
+    if (spec === undefined) {
+      const declared = Object.keys(app.spec.storage);
+      throw new AppsError(
+        `${app.id} has no storage namespace ${action.ns}` +
+          (declared.length > 0 ? ` (it has ${declared.join(", ")})` : ""),
+      );
+    }
+    let scopeKey: string | undefined = "";
+    if (spec.scope === "user") {
+      scopeKey = action.user === undefined ? undefined : String(action.user);
+      if (scopeKey === undefined && action.op !== "list") {
+        throw new AppsError(`${action.ns} is per person: give user, whose key it is`);
+      }
+    } else if (action.user !== undefined) {
+      throw new AppsError(`${action.ns} is shared by the app: leave out user`);
+    }
+    const answer = this.storage(app, action.ns, scopeKey, {
+      op: action.op,
+      ...(action.key !== undefined && { key: action.key }),
+      ...(action.value !== undefined && { value: action.value }),
+      ...(action.by !== undefined && { by: action.by }),
+      ...(action.prefix !== undefined && { prefix: action.prefix }),
+      ...(action.limit !== undefined && { limit: action.limit }),
+    });
+    if (!answer.ok) {
+      if (answer.status === 404 && action.op === "get") {
+        return { summary: `${action.ns}/${action.key} is not set`, storage: { found: false } };
+      }
+      throw new AppsError(answer.message);
+    }
+    const where = `${app.id} ${action.ns}${scopeKey !== undefined && scopeKey !== "" ? ` (user ${scopeKey})` : ""}`;
+    const summaries: Record<string, string> = {
+      get: `${where}: ${action.key}`,
+      set: `Set ${action.key} in ${where}`,
+      delete: `Deleted ${action.key} from ${where}`,
+      list: `${answer.result.items?.length ?? 0} key(s) in ${where}`,
+      incr: `${action.key} in ${where} is now ${String(answer.result.value)}`,
+      append: `Appended to ${action.key} in ${where}: ${answer.result.length} entries`,
+    };
+    return { summary: summaries[action.op] as string, storage: answer.result };
   }
 
   info(app: AppRecord): AppInfo {
     const bytes = Object.values(app.files).reduce((sum, file) => sum + file.size, 0);
+    const storageBytes = this.#deps.store.storageBytes(app.id);
     const discardAt =
       app.kind === "config"
         ? undefined
@@ -244,6 +331,7 @@ export class AppsService {
       access: describeAccess(app.spec.access),
       files: Object.keys(app.files).length,
       bytes,
+      ...(storageBytes > 0 && { storageBytes }),
       ...(app.command !== undefined && { command: `/${app.command.name}` }),
       ...(app.createdBy !== undefined && { createdBy: app.createdBy }),
       updatedAt: app.updatedAt,
@@ -424,12 +512,15 @@ export class AppsService {
     });
     const notes: string[] = [];
     const unserved = Object.entries(spec.routes).filter(
-      ([, route]) => route.handler.type !== "static-json",
+      ([, route]) => route.handler.type !== "static-json" && route.handler.type !== "storage",
     );
     if (unserved.length > 0) {
       notes.push(
-        `routes ${unserved.map(([name]) => name).join(", ")} are kept but answer 501 until storage and model routes are available`,
+        `routes ${unserved.map(([name]) => name).join(", ")} are kept but answer 501 until model routes are available`,
       );
+    }
+    if (Object.values(spec.storage).some((ns) => ns.notify)) {
+      notes.push("storage notify takes effect once live updates are available");
     }
     if (moved) {
       notes.push(`moved from ${existing.mount}: earlier links and sessions ended`);

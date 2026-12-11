@@ -39,13 +39,52 @@ export const CSP_DIRECTIVES = [
 ] as const;
 type CspDirective = (typeof CSP_DIRECTIVES)[number];
 
-/** A route an app declares; only `static-json` is answered so far. */
+/** Who may use a namespace's reads or writes from a page. */
+export type StorageRight = "owner" | "access" | "none";
+
+/**
+ * A storage namespace an app declares: `app` (one set of keys shared by
+ * everyone) or `user` (a set per person). `chat` (per Telegram chat
+ * instance) comes with the Telegram launch (#160).
+ */
+export interface StorageNamespace {
+  scope: "app" | "user";
+  read: StorageRight;
+  write: StorageRight;
+  /** Keys per scope (the app, or each person). */
+  maxKeys: number;
+  /** Bytes of one value, as JSON. */
+  maxValue: number;
+  /** Writes emit an event (#157); kept, not acted on yet. */
+  notify: boolean;
+}
+
+export const STORAGE_OPS = ["get", "set", "delete", "list", "incr", "append"] as const;
+export type StorageOp = (typeof STORAGE_OPS)[number];
+/** Operations that change storage: never on GET. */
+export const STORAGE_WRITES: readonly StorageOp[] = ["set", "delete", "incr", "append"];
+
+/** Narrows who may call a route: the app's people, the owner, or listed ids (and the owner). */
+export type RouteAccess = "app" | "owner" | number[];
+
+export interface RouteLimits {
+  /** Bytes of a request body. */
+  bodyBytes: number;
+  /** Requests per person in a window. */
+  rate: { count: number; windowMs: number };
+  /** How long a model route may take (#156); deterministic routes answer at once. */
+  timeoutMs: number;
+}
+
+/** A route an app declares. Model routes (#156) are parsed and kept, and answer 501. */
 export interface AppRoute {
   method: "GET" | "POST";
+  access: RouteAccess;
+  limits: RouteLimits;
   handler:
     | { type: "static-json"; file: string }
-    /** Parsed and kept; answered 501 until their parts land (#155, #156). */
-    | { type: "storage" | "triage" | "delegate" | "agent"; spec: Record<string, unknown> };
+    | { type: "storage"; ns: string; op: StorageOp }
+    | { type: "triage" | "delegate" | "agent"; spec: Record<string, unknown> };
 }
 
 /** An app's settings, as validated from its manifest and the publish request. */
@@ -61,8 +100,10 @@ export interface AppSpec {
   access: AppAccess;
   isolation: AppIsolation;
   routes: Record<string, AppRoute>;
-  /** Declared namespaces, kept for #155; not served yet. */
-  storage?: Record<string, unknown>;
+  /** Declared storage namespaces. */
+  storage: Record<string, StorageNamespace>;
+  /** The app's own storage cap, when lower than the config's `storage-bytes`. */
+  storageBytes?: number;
 }
 
 /** A permanent app in the config (`apps.permanent`). */
@@ -85,6 +126,8 @@ export interface AppsConfig {
   maxAppBytes: number;
   /** Scratch apps nobody opened (or republished) for this long are discarded. */
   unusedAfterMs: number;
+  /** Storage bytes per app (keys and values); default DEFAULT_STORAGE_BYTES. */
+  storageBytes?: number;
   permanent: PermanentAppConfig[];
 }
 
@@ -98,6 +141,31 @@ export const MAX_APP_FILES = 500;
 export const MAX_APP_DEPTH = 8;
 /** Routes an app may declare. */
 export const MAX_APP_ROUTES = 50;
+
+/** Storage: bytes per app (keys and values as JSON), namespaces, keys and values. */
+export const DEFAULT_STORAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_STORAGE_NAMESPACES = 20;
+export const DEFAULT_MAX_KEYS = 1000;
+export const MAX_MAX_KEYS = 10_000;
+export const DEFAULT_MAX_VALUE = 4 * 1024;
+export const MAX_MAX_VALUE = 64 * 1024;
+/** Items a list answers at most. */
+export const STORAGE_LIST_LIMIT = 200;
+/** Entries an appended list holds at most. */
+export const APPEND_MAX_ENTRIES = 1000;
+/** The largest step of an incr. */
+export const INCR_MAX_STEP = 1000;
+
+/** Route limits: body bytes, requests per person, timeouts. */
+export const DEFAULT_ROUTE_BODY = 64 * 1024;
+export const MAX_ROUTE_BODY = 1024 * 1024;
+export const DEFAULT_ROUTE_RATE = { count: 60, windowMs: 60_000 };
+export const DEFAULT_MODEL_ROUTE_RATE = { count: 6, windowMs: 60_000 };
+export const DEFAULT_ROUTE_TIMEOUT_MS = 5_000;
+export const DEFAULT_MODEL_ROUTE_TIMEOUT_MS = 15_000;
+export const MAX_ROUTE_TIMEOUT_MS = 120_000;
+/** Requests per person per minute to an app's storage API (`_tc/storage`). */
+export const STORAGE_API_RATE = { count: 120, windowMs: 60_000 };
 
 /** An entry link's lifetime, and a session's (sliding, and at most). */
 export const TICKET_TTL_MS = 10 * 60 * 1000;
@@ -118,6 +186,24 @@ const MOUNT_SEGMENT = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const APP_ID = /^[a-z][a-z0-9-]{2,39}$/;
 const ROUTE_NAME = /^[a-z0-9-]{1,40}$/;
 const FILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const NAMESPACE = /^[a-z0-9-]{1,40}$/;
+const STORAGE_KEY = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,127}$/;
+
+/** Why a storage key is refused, or undefined: 1-128 URL-safe characters, not starting with a dot. */
+export function checkStorageKey(key: unknown): string | undefined {
+  if (typeof key !== "string" || !STORAGE_KEY.test(key)) {
+    return "key must be 1-128 of A-Z, a-z, 0-9, ., _, ~ and -, not starting with a dot";
+  }
+  return undefined;
+}
+
+/** Why a storage namespace's name is refused, or undefined. */
+export function checkNamespace(name: unknown): string | undefined {
+  if (typeof name !== "string" || !NAMESPACE.test(name)) {
+    return "namespace names are 1-40 of a-z, 0-9 and -";
+  }
+  return undefined;
+}
 
 /** Content types by extension; anything else is refused. */
 export const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -394,6 +480,7 @@ const MANIFEST_KEYS = [
   "access",
   "isolation",
   "storage",
+  "storage-bytes",
   "routes",
 ];
 
@@ -496,15 +583,30 @@ export function parseAppSpec(
         : "isolation must be path",
     );
   }
-  let storage: Record<string, unknown> | undefined;
-  if (map.storage !== undefined) {
-    if (map.storage === null || typeof map.storage !== "object" || Array.isArray(map.storage)) {
-      errors.push("storage must be an object of namespaces");
-    } else {
-      storage = map.storage as Record<string, unknown>;
+  const storage = parseStorage(map.storage, errors);
+  let storageBytes: number | undefined;
+  if (map["storage-bytes"] !== undefined) {
+    storageBytes = parseBytes(map["storage-bytes"]);
+    if (storageBytes === undefined) {
+      errors.push("storage-bytes must be a size such as 256KiB");
     }
   }
-  const routes = parseRoutes(map.routes, errors);
+  const routes = parseRoutes(map.routes, storage, errors);
+  if (access === "public") {
+    // Public visitors are nobody in particular: with path isolation they get
+    // files and GET static-json only, so an app that needs more can't be public.
+    const needy = Object.entries(routes)
+      .filter(([, route]) => route.handler.type !== "static-json" || route.method !== "GET")
+      .map(([name]) => name);
+    if (Object.keys(storage).length > 0) {
+      errors.push("a public app can't declare storage: visitors are unidentified");
+    }
+    if (needy.length > 0) {
+      errors.push(
+        `a public app can only have GET static-json routes (visitors are unidentified): ${needy.join(", ")}`,
+      );
+    }
+  }
   if (errors.length > 0) {
     return { errors };
   }
@@ -518,8 +620,207 @@ export function parseAppSpec(
     access: access as AppAccess,
     isolation: "path",
     routes,
-    ...(storage !== undefined && { storage }),
+    storage,
+    ...(storageBytes !== undefined && { storageBytes }),
   };
+}
+
+const NAMESPACE_KEYS = ["scope", "read", "write", "max-keys", "max-value", "notify"];
+
+function parseStorage(value: unknown, errors: string[]): Record<string, StorageNamespace> {
+  const out: Record<string, StorageNamespace> = {};
+  if (value === undefined) {
+    return out;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    errors.push("storage must be an object of namespaces");
+    return out;
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > MAX_STORAGE_NAMESPACES) {
+    errors.push(`at most ${MAX_STORAGE_NAMESPACES} storage namespaces`);
+  }
+  for (const [name, raw] of entries) {
+    const at = `storage.${name}`;
+    const badName = checkNamespace(name);
+    if (badName !== undefined) {
+      errors.push(`${at}: ${badName}`);
+      continue;
+    }
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      errors.push(`${at} must be an object such as {"scope": "user"}`);
+      continue;
+    }
+    const map = raw as Record<string, unknown>;
+    const before = errors.length;
+    for (const key of Object.keys(map)) {
+      if (!NAMESPACE_KEYS.includes(key)) {
+        errors.push(`${at}: unknown ${key} (${NAMESPACE_KEYS.join(", ")})`);
+      }
+    }
+    const scope = map.scope ?? "app";
+    if (scope === "chat") {
+      errors.push(`${at}.scope chat needs the Telegram launch, which isn't available yet`);
+    } else if (scope !== "app" && scope !== "user") {
+      errors.push(`${at}.scope must be app or user`);
+    }
+    const right = (key: "read" | "write", fallback: StorageRight): StorageRight => {
+      const entry = map[key] ?? fallback;
+      if (entry !== "owner" && entry !== "access" && entry !== "none") {
+        errors.push(`${at}.${key} must be owner, access or none`);
+        return fallback;
+      }
+      return entry;
+    };
+    const read = right("read", "access");
+    // Per-person data is the person's to write; shared data the owner's, unless widened.
+    const write = right("write", scope === "user" ? "access" : "owner");
+    const count = (key: string, fallback: number, max: number, sizes: boolean): number => {
+      const entry = map[key];
+      if (entry === undefined) {
+        return fallback;
+      }
+      const parsed =
+        sizes || typeof entry === "string"
+          ? parseBytes(entry)
+          : typeof entry === "number" && Number.isSafeInteger(entry) && entry > 0
+            ? entry
+            : undefined;
+      if (parsed === undefined || parsed > max) {
+        errors.push(`${at}.${key} must be from 1 to ${max}`);
+        return fallback;
+      }
+      return parsed;
+    };
+    const maxKeys = count("max-keys", DEFAULT_MAX_KEYS, MAX_MAX_KEYS, false);
+    const maxValue = count("max-value", DEFAULT_MAX_VALUE, MAX_MAX_VALUE, true);
+    if (map.notify !== undefined && typeof map.notify !== "boolean") {
+      errors.push(`${at}.notify must be true or false`);
+    }
+    if (errors.length === before) {
+      out[name] = {
+        scope: scope as "app" | "user",
+        read,
+        write,
+        maxKeys,
+        maxValue,
+        notify: map.notify === true,
+      };
+    }
+  }
+  return out;
+}
+
+/** Rates such as `60/min`, `5/s`, `100/h`. */
+export function parseRate(value: unknown): { count: number; windowMs: number } | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const match = /^\s*(\d{1,6})\s*\/\s*(s|sec|min|m|h|hour)\s*$/.exec(value);
+  if (match === null || Number(match[1]) < 1) {
+    return undefined;
+  }
+  const unit = match[2] as string;
+  const windowMs = unit.startsWith("s") ? 1000 : unit.startsWith("h") ? 3_600_000 : 60_000;
+  return { count: Number(match[1]), windowMs };
+}
+
+function parseRouteAccess(value: unknown, at: string, errors: string[]): RouteAccess {
+  if (value === undefined || value === "app") {
+    return "app";
+  }
+  if (value === "owner") {
+    return "owner";
+  }
+  if (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= 200 &&
+    value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)
+  ) {
+    return value as number[];
+  }
+  errors.push(`${at}.access must be app, owner or a list of Telegram user ids`);
+  return "owner";
+}
+
+function parseLimits(value: unknown, model: boolean, at: string, errors: string[]): RouteLimits {
+  const limits: RouteLimits = {
+    bodyBytes: DEFAULT_ROUTE_BODY,
+    rate: model ? DEFAULT_MODEL_ROUTE_RATE : DEFAULT_ROUTE_RATE,
+    timeoutMs: model ? DEFAULT_MODEL_ROUTE_TIMEOUT_MS : DEFAULT_ROUTE_TIMEOUT_MS,
+  };
+  if (value === undefined) {
+    return limits;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    errors.push(`${at}.limits must be an object of body, rate and timeout`);
+    return limits;
+  }
+  const map = value as Record<string, unknown>;
+  for (const key of Object.keys(map)) {
+    if (!["body", "rate", "timeout"].includes(key)) {
+      errors.push(`${at}.limits: unknown ${key} (body, rate, timeout)`);
+    }
+  }
+  if (map.body !== undefined) {
+    const bytes = parseBytes(map.body);
+    if (bytes === undefined || bytes > MAX_ROUTE_BODY) {
+      errors.push(`${at}.limits.body must be a size of at most 1MiB, such as 8KiB`);
+    } else {
+      limits.bodyBytes = bytes;
+    }
+  }
+  if (map.rate !== undefined) {
+    const rate = parseRate(map.rate);
+    if (rate === undefined) {
+      errors.push(`${at}.limits.rate must be a rate such as 60/min, 5/s or 100/h`);
+    } else {
+      limits.rate = rate;
+    }
+  }
+  if (map.timeout !== undefined) {
+    const match =
+      typeof map.timeout === "string" ? /^\s*(\d+)\s*(ms|s)\s*$/.exec(map.timeout) : null;
+    const ms = match === null ? undefined : Number(match[1]) * (match[2] === "s" ? 1000 : 1);
+    if (ms === undefined || ms < 100 || ms > MAX_ROUTE_TIMEOUT_MS) {
+      errors.push(`${at}.limits.timeout must be a time such as 15s, at most 120s`);
+    } else {
+      limits.timeoutMs = ms;
+    }
+  }
+  return limits;
+}
+
+/**
+ * Fills what a spec stored by an earlier version (schema 33) lacks: routes'
+ * access and limits, parsed storage namespaces. Leaves a current spec as it is.
+ */
+export function normalizeSpec(spec: AppSpec): AppSpec {
+  // Earlier specs kept the manifest's storage and non-static routes as written:
+  // parse them now, dropping what doesn't pass.
+  const ignored: string[] = [];
+  const rawStorage = (spec.storage ?? {}) as Record<string, unknown>;
+  const parsedStorage = Object.values(rawStorage).every(
+    (entry) => entry !== null && typeof entry === "object" && "maxKeys" in entry,
+  );
+  const storage = parsedStorage ? (spec.storage ?? {}) : parseStorage(rawStorage, ignored);
+  const routes: Record<string, AppRoute> = {};
+  for (const [name, route] of Object.entries(spec.routes ?? {})) {
+    if (route.access !== undefined && route.limits !== undefined) {
+      routes[name] = route;
+      continue;
+    }
+    const raw =
+      route.handler.type === "static-json"
+        ? { method: route.method, handler: route.handler }
+        : (route.handler as { spec?: unknown }).spec;
+    const parsed = parseRoutes({ [name]: raw }, storage, ignored)[name];
+    if (parsed !== undefined) {
+      routes[name] = parsed;
+    }
+  }
+  return { ...spec, routes, storage };
 }
 
 const CSP_SOURCE = /^https:\/\/(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*(:\d{1,5})?(\/[A-Za-z0-9._~/-]*)?$/;
@@ -577,7 +878,13 @@ function parseCsp(value: unknown, errors: string[]): AppCsp {
   return csp;
 }
 
-function parseRoutes(value: unknown, errors: string[]): Record<string, AppRoute> {
+const ROUTE_KEYS = ["method", "handler", "access", "limits", "mode"];
+
+function parseRoutes(
+  value: unknown,
+  storage: Record<string, StorageNamespace>,
+  errors: string[],
+): Record<string, AppRoute> {
   const routes: Record<string, AppRoute> = {};
   if (value === undefined) {
     return routes;
@@ -601,6 +908,11 @@ function parseRoutes(value: unknown, errors: string[]): Record<string, AppRoute>
       continue;
     }
     const route = raw as Record<string, unknown>;
+    for (const key of Object.keys(route)) {
+      if (!ROUTE_KEYS.includes(key)) {
+        errors.push(`${at}: unknown ${key} (${ROUTE_KEYS.join(", ")})`);
+      }
+    }
     const method = route.method ?? "POST";
     if (method !== "GET" && method !== "POST") {
       errors.push(`${at}.method must be GET or POST`);
@@ -611,6 +923,13 @@ function parseRoutes(value: unknown, errors: string[]): Record<string, AppRoute>
       errors.push(`${at}.handler must be an object with a type`);
       continue;
     }
+    const model =
+      handler.type === "triage" || handler.type === "delegate" || handler.type === "agent";
+    if (route.mode !== undefined && !model) {
+      errors.push(`${at}.mode is for model routes (triage, delegate, agent)`);
+    }
+    const access = parseRouteAccess(route.access, at, errors);
+    const limits = parseLimits(route.limits, model, at, errors);
     switch (handler.type) {
       case "static-json": {
         const file = handler.file;
@@ -622,14 +941,39 @@ function parseRoutes(value: unknown, errors: string[]): Record<string, AppRoute>
           errors.push(`${at}.handler.file must be one of the app's .json files`);
           continue;
         }
-        routes[name] = { method, handler: { type: "static-json", file } };
+        routes[name] = { method, access, limits, handler: { type: "static-json", file } };
         break;
       }
-      case "storage":
+      case "storage": {
+        const { ns, op } = handler;
+        const known = Object.keys(handler).filter((key) => !["type", "ns", "op"].includes(key));
+        if (known.length > 0) {
+          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, ns, op)`);
+        }
+        if (typeof ns !== "string" || storage[ns] === undefined) {
+          errors.push(`${at}.handler.ns must name a namespace declared under storage`);
+          continue;
+        }
+        if (typeof op !== "string" || !(STORAGE_OPS as readonly string[]).includes(op)) {
+          errors.push(`${at}.handler.op must be one of ${STORAGE_OPS.join(", ")}`);
+          continue;
+        }
+        if (method === "GET" && STORAGE_WRITES.includes(op as StorageOp)) {
+          errors.push(`${at}: ${op} changes storage, so the route must be POST`);
+          continue;
+        }
+        routes[name] = {
+          method,
+          access,
+          limits,
+          handler: { type: "storage", ns, op: op as StorageOp },
+        };
+        break;
+      }
       case "triage":
       case "delegate":
       case "agent":
-        routes[name] = { method, handler: { type: handler.type, spec: route } };
+        routes[name] = { method, access, limits, handler: { type: handler.type, spec: route } };
         break;
       case "external":
         errors.push(`${at}: external handlers are not available yet`);
@@ -696,7 +1040,29 @@ export type AppsAction =
     }
   | { kind: "discard"; app: string }
   | { kind: "list" }
-  | { kind: "reload"; app?: string };
+  | { kind: "reload"; app?: string }
+  | {
+      kind: "storage";
+      app: string;
+      ns: string;
+      op: StorageOp;
+      key?: string;
+      /** For user-scoped namespaces: whose keys (list without it: everyone's). */
+      user?: number;
+      /** JSON value for set and append. */
+      value?: unknown;
+      by?: number;
+      prefix?: string;
+      limit?: number;
+    };
+
+/** What a storage operation answered. Values are people's data. */
+export interface StorageResult {
+  value?: unknown;
+  found?: boolean;
+  length?: number;
+  items?: { key: string; value: unknown; user?: number }[];
+}
 
 /** An app as `apps list` and the other actions report it. */
 export interface AppInfo {
@@ -710,6 +1076,8 @@ export interface AppInfo {
   access: string;
   files: number;
   bytes: number;
+  /** Bytes its storage holds (keys and values), when it has any. */
+  storageBytes?: number;
   command?: string;
   createdBy?: string;
   updatedAt: number;
@@ -726,6 +1094,8 @@ export interface AppsOutcome {
   skipped?: string[];
   /** Notes for the session, such as routes not served yet. */
   notes?: string[];
+  /** The answer of a storage action. */
+  storage?: StorageResult;
 }
 
 const COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
@@ -837,7 +1207,47 @@ export function parseAppsAction(value: unknown): AppsAction {
       const id = text("app", 40);
       return { kind: "reload", ...(id !== undefined && { app: id }) };
     }
+    case "storage": {
+      const ns = text("ns", 40);
+      const nsError = checkNamespace(ns);
+      if (nsError !== undefined) {
+        throw new Error(`ns: ${nsError}`);
+      }
+      const op = map.op;
+      if (typeof op !== "string" || !(STORAGE_OPS as readonly string[]).includes(op)) {
+        throw new Error(`op must be one of ${STORAGE_OPS.join(", ")}`);
+      }
+      const key = text("key", 128);
+      if (op !== "list" && checkStorageKey(key) !== undefined) {
+        throw new Error(checkStorageKey(key));
+      }
+      const user = integer("user");
+      if (user !== undefined && user <= 0) {
+        throw new Error("user must be a Telegram user id");
+      }
+      if ((op === "set" || op === "append") && map.value === undefined) {
+        throw new Error(`${op} needs a value (any JSON)`);
+      }
+      const by = integer("by");
+      const prefix = text("prefix", 128);
+      const limit = integer("limit");
+      if (limit !== undefined && (limit < 1 || limit > STORAGE_LIST_LIMIT)) {
+        throw new Error(`limit must be from 1 to ${STORAGE_LIST_LIMIT}`);
+      }
+      return {
+        kind: "storage",
+        app: app(),
+        ns: ns as string,
+        op: op as StorageOp,
+        ...(op !== "list" && { key: key as string }),
+        ...(user !== undefined && { user }),
+        ...(map.value !== undefined && { value: map.value }),
+        ...(by !== undefined && { by }),
+        ...(prefix !== undefined && { prefix }),
+        ...(limit !== undefined && { limit }),
+      };
+    }
     default:
-      throw new Error("kind must be publish, link, discard, list or reload");
+      throw new Error("kind must be publish, link, discard, list, reload or storage");
   }
 }

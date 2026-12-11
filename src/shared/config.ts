@@ -11,6 +11,7 @@ import {
   checkMount,
   DEFAULT_MAX_APP_BYTES,
   DEFAULT_MAX_APPS,
+  DEFAULT_STORAGE_BYTES,
   DEFAULT_UNUSED_AFTER_MS,
   mountsOverlap,
   type PermanentAppConfig,
@@ -2652,7 +2653,14 @@ function parseWebhooks(value: unknown, where: string): WebhooksConfig {
   return { host, port, basePath, ...(github !== undefined && { github }) };
 }
 
-const APPS_KEYS = ["public-url", "max-apps", "max-app-bytes", "unused-after", "permanent"];
+const APPS_KEYS = [
+  "public-url",
+  "max-apps",
+  "max-app-bytes",
+  "storage-bytes",
+  "unused-after",
+  "permanent",
+];
 const PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
 
 /**
@@ -2685,6 +2693,11 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
     map["max-app-bytes"] === undefined ? DEFAULT_MAX_APP_BYTES : parseBytes(map["max-app-bytes"]);
   if (maxAppBytes === undefined || maxAppBytes > 512 * 1024 * 1024) {
     throw new ConfigError(`${where}.max-app-bytes must be a size such as 20MiB (at most 512MiB)`);
+  }
+  const storageBytes =
+    map["storage-bytes"] === undefined ? DEFAULT_STORAGE_BYTES : parseBytes(map["storage-bytes"]);
+  if (storageBytes === undefined || storageBytes > 1024 * 1024 * 1024) {
+    throw new ConfigError(`${where}.storage-bytes must be a size such as 5MiB (at most 1GiB)`);
   }
   const unusedAfterMs =
     map["unused-after"] === undefined
@@ -2740,7 +2753,14 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
       });
     }
   }
-  return { publicUrl: publicUrl.trim(), maxApps, maxAppBytes, unusedAfterMs, permanent };
+  return {
+    publicUrl: publicUrl.trim(),
+    maxApps,
+    maxAppBytes,
+    storageBytes,
+    unusedAfterMs,
+    permanent,
+  };
 }
 
 /** One process can bind an address: two bots may not listen on the same one. */
