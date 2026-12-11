@@ -147,9 +147,9 @@ runs the command again with `kind: "button"`, and never reaches the session. The
 
 `stickers(action)` passes a sticker action (as the `stickers` tool takes it) to the sidecar's
 sticker operations, with the run's chat filled in where the action sends a sticker or reads a
-source message. Actions naming another chat are refused; deleting a set needs the owner. Until the
-sidecar has sticker operations (#163), the call fails with "this sidecar has no sticker operations
-yet".
+source message. Actions naming another chat are refused; deleting a set needs the owner. The
+actions and their results are in [Stickers](stickers.md); [/cat](#a-worked-example-cat) below
+uses them.
 
 ### Topics by name
 
@@ -180,6 +180,157 @@ fails. People's words in such a notice are still people's words.
 // One call: in an "Errors" topic when the owner's chat has topics, else in the chat.
 await tc.owner.send(`/mycommand failed: ${error.message}`, { topic: "Errors" });
 ```
+
+## A worked example: /cat
+
+[`/cat`](https://github.com/zmij/teleclaude-examples/tree/master/commands/cat) in
+[zmij/teleclaude-examples](https://github.com/zmij/teleclaude-examples) is a complete code
+command, meant to be read and copied. Each use finds an openly licensed cat picture, adds it as a
+sticker to a pack and sends it. When the pack is full, it sends the pack's stickers in turn. It
+also fails on purpose now and then, with a joke. It shows most of what a real handler needs:
+settings, the sticker calls, files in the state folder, a lock, a rate limit of its own, and errors
+that the person sees as jokes but the owner sees in full.
+
+### Declaring it
+
+```yaml
+commands:
+  cat:
+    description: "A cat sticker, freshly found"
+    handler:
+      type: code
+      dir: ~/teleclaude-examples/commands/cat
+      run: main.mjs
+      args: [--config=/home/me/settings/cat.json]
+    access: access
+    limits: { rate: 10/min, timeout: 2m }
+```
+
+The timeout is longer than the default because a run sometimes downloads the next batch of
+pictures before it ends.
+
+### Settings: arguments, environment, a file
+
+A handler has three ways in for its settings, and /cat reads all three, later ones winning:
+
+1. **A file**, named by `--config=PATH` in `args`. It's the place for anything that shouldn't
+   be in the example's public folder: the pack's name and title, the owner's user id, your own
+   joke lists. Keep it with your config, in your settings repository.
+2. **The environment** (`CAT_PACK`, `CAT_RATE_PER_HOUR`, ...). A run's environment is the
+   sidecar's, so these are set where the sidecar is started, and apply to every run.
+3. **Arguments** (`--failure-rate=0.05`), from `args`. No shell is involved, so each item of
+   `args` arrives as one argument, exactly as written: `--key=value` needs no quoting.
+
+/cat checks the result before doing anything (a valid set name, numbers in range, absolute
+paths). On a mistake it logs why and gives the person a short apology, rather than failing
+halfway.
+
+### The calls it makes
+
+```js
+const { run } = await import(process.env.TELECLAUDE_SDK);
+
+await run(async (tc) => {
+  const settings = loadSettings({
+    argv: process.argv.slice(2),
+    env: process.env,
+    invocation: tc.invocation,
+  });
+  await handleCat(tc, settings); // never throws: see "Errors" below
+});
+```
+
+In one run, `handleCat` makes these calls:
+
+- **Look up the pack:** `tc.stickers({ kind: "pack", op: "info", name })`. It gives the set's
+  `count`. A set that doesn't exist yet fails with Telegram's `STICKERSET_INVALID`.
+- **Add the cat:** the first run creates the set, with
+  `{ kind: "pack", op: "create", name, title, stickers: [{ source: { path }, emoji, keywords }], userId }`.
+  Every later run adds to it, with `{ kind: "pack", op: "add", name, sticker }`. The sidecar makes
+  the sticker from the downloaded file: stills are fitted, and GIFs become video stickers when
+  ffmpeg is installed. `name` is given without the `_by_<bot>` suffix, which the sidecar adds.
+- **Send the new sticker:** `{ kind: "pack", op: "send", name, position: -1 }` sends the last one.
+  The run's chat and thread are filled in for you.
+- **When the pack is full:** `{ kind: "pack", op: "send", name, position }` sends an older
+  sticker, with a joke sent by `tc.reply` first.
+- **Talk to people:** `tc.reply(text)`, for the jokes.
+- **Tell the owner:** `tc.log(text)`, for everything that went wrong.
+
+### Files or storage
+
+/cat keeps its state as files in `tc.invocation.stateDir`:
+
+- the downloaded pictures;
+- the finder's record of what it has used, and of where each search got to;
+- the rate-limit bucket;
+- the place in the rotation.
+
+Files suit it: the pictures are large, and the rest is read and written as a whole under its own
+lock. Each JSON file is written to a temporary file and renamed into place, so a run stopped
+mid-write leaves the old version intact.
+
+`tc.storage` is the better choice for small values, and for anything per person (`scope: "user"`).
+It lives in the bot's database, counts against `storage-bytes`, and needs no locking of your own
+for a single `incr` or `append`.
+
+### One run at a time
+
+The sidecar runs up to 8 commands at once, so two people typing `/cat` together get two runs. /cat
+must not hand the same picture to both, or read and write its bucket twice. So a run takes a lock
+on its state folder before anything else: an `owner.lock` file, created exclusively, with the
+run's process id in it. A lock left by a process that is no longer running is taken over. A
+second run retries for up to `busyWaitSeconds` (20 by default), then gives up with a joke. Keep
+that wait well inside the command's `timeout`.
+
+### Rate limits: the sidecar's and your own
+
+`limits.rate` is the sidecar's limit, and it is **per person**: each person may run the command
+that often. The sidecar checks it before starting the program, and tells the person when they
+are over it.
+
+/cat also wants a **global** budget: 15 cats at once and 10 an hour across everyone, so a busy
+group can't empty the sources or fill the pack in an afternoon. That is the handler's own job, and
+/cat does it with a token bucket:
+
+- The bucket is kept in the state folder (`bucket.json`) and read and written under the lock above.
+- Only a sent cat uses up a token. Jokes and errors don't.
+- An empty bucket is answered by the handler itself, with a joke and a rough wait: "Next cat in
+  ~6 minutes".
+
+Use both: the sidecar's limit keeps one person from flooding the handler, and your own limit
+protects whatever the handler spends.
+
+### Errors: a joke for the person, the details for the owner
+
+A failed SDK call rejects with `CallFailed`, carrying the sidecar's reason. Sticker reasons quote
+Telegram, such as `Telegram refused addStickerToSet: Bad Request: STICKERS_TOO_MUCH`. /cat reads
+some of them as answers rather than failures:
+
+| The reason contains  | /cat takes it as                              |
+| -------------------- | --------------------------------------------- |
+| `STICKERSET_INVALID` | No pack yet: create it.                       |
+| `STICKERS_TOO_MUCH`  | The pack is full: rotate.                     |
+| `ffmpeg`             | No video stickers here: take a still instead. |
+
+Anything else is a real error:
+
+- The person gets a joke, from the same list as the deliberate failures, so a broken run looks
+  like any other joke.
+- The owner gets the full error, stack included, through `tc.log`.
+- Optionally (`notifyOwner`, off by default), the owner also gets a short notice in their chat
+  with the bot: one `tc.owner.send(text, {topic: "Errors"})`, which lands in an Errors topic when
+  that chat has topics and in the chat itself when it doesn't. /cat tells each distinct error at
+  most once every 30 minutes, keeping the times in its state folder.
+
+Nothing is swallowed. The handler catches its own errors instead of throwing. A thrown error
+would end the run with exit code 1, and the person would hear nothing from /cat.
+
+### Testing it
+
+The handler takes `tc` as an argument, so its tests pass a fake: an object with `reply`, `log`
+and a `stickers` that mimics Telegram's answers. The tests also pass the clock, the dice and the
+picture finder. They run with `node --test`, with no network and no Telegram. See
+[`test/handler.test.mjs`](https://github.com/zmij/teleclaude-examples/blob/master/commands/cat/test/handler.test.mjs).
 
 ## The wire protocol
 
