@@ -3096,6 +3096,23 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           await telegram.memberStatus(chatId, userId),
         ),
       sendLink: sendAppLink,
+      postShared: async (post) => {
+        if (!store.canReplyTo(post.chatId, bot.ownerId)) {
+          throw new Error("the bot may not post in that chat");
+        }
+        const messageIds = await telegram.send(post.chatId, post.text, {
+          threadId: post.threadId,
+          replyMarkup: { inline_keyboard: [[{ text: post.button, url: post.url }]] },
+        });
+        recordSent({
+          chatId: post.chatId,
+          threadId: post.threadId,
+          messageIds,
+          text: post.text,
+          by: "sidecar",
+        });
+      },
+      botUsername: () => identity.username,
       setMenuButton: async (chatId, app) => {
         await telegram.callApi("setChatMenuButton", {
           chat_id: chatId,

@@ -4,13 +4,13 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type AppRequestEvent, type AppsConfig, DAY_MS } from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { SDK_JS } from "./app-sdk.js";
 import { AppsHttp } from "./apps-http.js";
-import { AppsError, AppsService, type LinkDelivery } from "./apps-service.js";
+import { AppsError, AppsService, type LinkDelivery, type SharedLinkPost } from "./apps-service.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { route } from "./routing.js";
 import { MessageStore } from "./store.js";
@@ -61,6 +61,8 @@ interface Harness {
   server: WebhookServer;
   base: string;
   links: LinkDelivery[];
+  /** Direct links posted in groups (a chat the bot may not post in: -999). */
+  shared: SharedLinkPost[];
   /** Menu buttons set: whose chat, and the app (none: the default menu). */
   menus: { chatId: number; app?: { text: string; url: string } }[];
   notices: string[];
@@ -81,6 +83,7 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
   const store = MessageStore.open(path.join(root, "bot.sqlite"));
   store.grant({ id: FRIEND, name: "Friend" }, "dm");
   const links: LinkDelivery[] = [];
+  const shared: SharedLinkPost[] = [];
   const menus: Harness["menus"] = [];
   const notices: string[] = [];
   const logs: string[] = [];
@@ -107,6 +110,13 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
       links.push(link);
       return "in their private chat";
     },
+    postShared: async (post) => {
+      if (post.chatId === -999) {
+        throw new Error("the bot may not post in that chat");
+      }
+      shared.push(post);
+    },
+    botUsername: () => "test_bot",
     setMenuButton: async (chatId, app) => {
       menus.push({ chatId, ...(app !== undefined && { app }) });
     },
@@ -146,6 +156,7 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
     server,
     base,
     links,
+    shared,
     menus,
     notices,
     logs,
@@ -1699,7 +1710,7 @@ describe("Telegram Mini App launches", () => {
     await publish(await folder("other", { "index.html": "x" }));
     const elsewhere = initData(OWNER, { start_param: "other" });
     expect((await auth("/apps/demo/", elsewhere)).status).toBe(403);
-    const response = await auth("/apps/demo/", initData(OWNER, { start_param: "demo--line-42" }));
+    const response = await auth("/apps/demo/", initData(OWNER, { start_param: "demo__line-42" }));
     expect(response.status).toBe(200);
     const cookie = (response.headers.get("set-cookie") as string).split(";")[0] as string;
     const who = await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
@@ -1742,6 +1753,143 @@ describe("Telegram Mini App launches", () => {
   });
 });
 
+/** Starts the harness again with a direct link (`apps.direct-link: apps`). */
+async function withDirectLink(): Promise<void> {
+  h.service.stop();
+  await h.server.close();
+  h.store.close();
+  await rm(h.root, { recursive: true, force: true });
+  h = await harness({ directLink: "apps" });
+}
+
+/** Signs in through the direct-link launcher; the response. */
+function launch(data: string, headers: Record<string, string> = {}) {
+  return fetch(`${h.base}/tlc/_tc/launch`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-teleclaude": "1",
+      origin: ORIGIN,
+      ...headers,
+    },
+    body: JSON.stringify({ initData: data }),
+  });
+}
+
+describe("direct links", () => {
+  it("posts one shared direct link in a group, naming the app and its parameter", async () => {
+    await withDirectLink();
+    await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
+    const outcome = await h.service.run(
+      { kind: "link", app: "demo", chatId: -100, threadId: 7, shared: true },
+      "s",
+    );
+    expect(outcome.summary).toMatch(/Posted a direct link to demo in -100/);
+    expect(h.shared).toEqual([
+      {
+        chatId: -100,
+        threadId: 7,
+        text: expect.stringMatching(/open it here in Telegram/),
+        button: "Open demo",
+        url: "https://t.me/test_bot/apps?startapp=demo",
+      },
+    ]);
+    await h.service.run(
+      { kind: "link", app: "demo", chatId: -100, shared: true, param: "line_42" },
+      "s",
+    );
+    expect(h.shared.at(-1)?.url).toBe("https://t.me/test_bot/apps?startapp=demo__line_42");
+    // No entry link (ticket) was made for anyone.
+    expect(h.links).toEqual([]);
+  });
+
+  it("refuses shared links without a direct link, for owner-only apps and where the bot may not post", async () => {
+    await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
+    await expect(
+      h.service.run({ kind: "link", app: "demo", chatId: -100, shared: true }, "s"),
+    ).rejects.toThrow(/apps.direct-link/);
+    await withDirectLink();
+    await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
+    await publish(await folder("mine", { "index.html": "x" }));
+    await expect(
+      h.service.run({ kind: "link", app: "mine", chatId: -100, shared: true }, "s"),
+    ).rejects.toThrow(/only the owner may open mine/);
+    await expect(
+      h.service.run({ kind: "link", app: "demo", chatId: -999, shared: true }, "s"),
+    ).rejects.toThrow(/may not post in that chat/);
+    expect(h.shared).toEqual([]);
+  });
+
+  it("serves the launcher page only with a direct link", async () => {
+    const off = await fetch(`${h.base}/tlc/_tc/launch`);
+    expect(off.status).toBe(404);
+    expect((await launch(initData(OWNER, { start_param: "demo" }))).status).toBe(404);
+    await withDirectLink();
+    const page = await fetch(`${h.base}/tlc/_tc/launch`);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("tgWebAppData");
+    expect(html).toContain('"/tlc/_tc/launch"');
+    const csp = page.headers.get("content-security-policy") as string;
+    expect(csp).toMatch(/script-src 'nonce-[A-Za-z0-9+/=]+'/);
+    expect(csp).toContain(`connect-src ${ORIGIN}/tlc/_tc/launch`);
+    expect(csp).toContain("frame-ancestors https://web.telegram.org https://*.telegram.org");
+  });
+
+  it("signs a person in to the app the launch names and answers with its address", async () => {
+    await withDirectLink();
+    await publish(await folder("demo", { "index.html": "<h1>hi</h1>" }), { access: { dm: true } });
+    const response = await launch(
+      initData(FRIEND, { start_param: "demo__p-1", chat_type: "supergroup" }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ url: "/tlc/apps/demo/", user: { id: FRIEND } });
+    const setCookie = response.headers.get("set-cookie") as string;
+    expect(setCookie).toMatch(/^tc_demo=[A-Za-z0-9_-]{43}; Path=\/tlc\/apps\/demo\/;/);
+    expect(setCookie).toContain("HttpOnly; Secure; SameSite=None; Partitioned");
+    const cookie = setCookie.split(";")[0] as string;
+    const who = await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
+    expect(await who.json()).toMatchObject({
+      user: { id: FRIEND, access: "dm" },
+      param: "p-1",
+      telegram: true,
+    });
+    expect(h.logs.join("\n")).not.toContain(cookie.split("=")[1]);
+  });
+
+  it("checks every person who taps, and refuses links that name no live app", async () => {
+    await withDirectLink();
+    await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
+    expect((await launch(initData(STRANGER, { start_param: "demo" }))).status).toBe(403);
+    expect((await launch(initData(FRIEND))).status).toBe(404);
+    expect((await launch(initData(FRIEND, { start_param: "nope" }))).status).toBe(404);
+    const forged = initData(FRIEND, { start_param: "demo" }).replace(
+      /hash=[0-9a-f]+/,
+      `hash=${"0".repeat(64)}`,
+    );
+    expect((await launch(forged)).status).toBe(401);
+    // The signed start_param can't be swapped for another app's.
+    const swapped = initData(FRIEND, { start_param: "demo" }).replace(
+      "start_param=demo",
+      "start_param=mine",
+    );
+    expect((await launch(swapped)).status).toBe(401);
+    await h.service.run({ kind: "discard", app: "demo" }, "s");
+    expect((await launch(initData(FRIEND, { start_param: "demo" }))).status).toBe(404);
+  });
+
+  it("needs the header, the origin and POST", async () => {
+    await withDirectLink();
+    await publish(await folder("demo", { "index.html": "x" }));
+    const data = initData(OWNER, { start_param: "demo" });
+    expect((await launch(data, { "x-teleclaude": "" })).status).toBe(403);
+    expect((await launch(data, { origin: "https://evil.example" })).status).toBe(403);
+    const put = await fetch(`${h.base}/tlc/_tc/launch`, { method: "PUT" });
+    expect(put.status).toBe(405);
+    expect((await launch(data)).status).toBe(200);
+  });
+});
+
 describe("app buttons and menu buttons", () => {
   it("opens the Mini App from a private chat, and leaves groups a press", async () => {
     await publish(await folder("demo", { "index.html": "x" }));
@@ -1755,10 +1903,11 @@ describe("app buttons and menu buttons", () => {
   });
 
   it("uses the direct link in groups once there is one", async () => {
+    await withDirectLink();
     await publish(await folder("demo", { "index.html": "x" }));
-    const direct = "https://t.me/example_bot/demo?startapp=demo";
-    vi.spyOn(h.service, "directLink").mockReturnValue(direct);
-    expect(h.service.appButton("demo", -100)).toEqual({ url: direct });
+    expect(h.service.appButton("demo", -100)).toEqual({
+      url: "https://t.me/test_bot/apps?startapp=demo",
+    });
     // Private chats still open the app from its own button.
     expect(h.service.appButton("demo", OWNER)).toEqual({
       web_app: { url: `${PUBLIC_URL}/apps/demo/` },
@@ -1973,6 +2122,15 @@ ${entries}`),
         "        one: { mount: /site/, dir: /srv/a }\n        two: { mount: /site/two/, dir: /srv/b }",
       ),
     ).toThrow(/nests with \/site\/ of permanent app one/);
+  });
+
+  it("takes a direct link's short name, and refuses a bad one", () => {
+    const apps = (extra: string) =>
+      parseConfig(bot(`${listener}    apps: { public-url: https://wip.example.test/tlc${extra} }`));
+    expect(apps(", direct-link: apps").bots.get("alpha_bot")?.apps?.directLink).toBe("apps");
+    expect(apps("").bots.get("alpha_bot")?.apps?.directLink).toBeUndefined();
+    expect(() => apps(", direct-link: a-b")).toThrow(/short name/);
+    expect(() => apps(", direct-link: ab")).toThrow(/short name/);
   });
 
   it("refuses app commands without apps, and with a response", () => {

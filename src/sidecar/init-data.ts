@@ -100,10 +100,17 @@ export function checkInitData(raw: string, key: Buffer, nowMs: number): InitData
 }
 
 /**
- * Splits a link launch's `start_param` (`<id>` or `<id>--<param>`); the
- * id names the app, the rest is the app's own parameter.
+ * A direct link's `startapp`: the app's id, then `__` and the app's own
+ * parameter, if any. App ids have no `_`, so the first `__` always ends the
+ * id. Telegram allows A-Z, a-z, 0-9, _ and - (up to 512), which ids and
+ * params keep to.
  */
+export function startParamOf(app: string, param?: string): string {
+  return param === undefined || param === "" ? app : `${app}__${param}`;
+}
+
+/** Splits a link launch's `start_param` (`<id>` or `<id>__<param>`), as startParamOf builds it. */
 export function splitStartParam(value: string): { app: string; param?: string } {
-  const at = value.indexOf("--");
+  const at = value.indexOf("__");
   return at < 0 ? { app: value } : { app: value.slice(0, at), param: value.slice(at + 2) };
 }

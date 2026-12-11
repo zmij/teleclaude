@@ -13,6 +13,7 @@ import {
   DEFAULT_MAX_APPS,
   DEFAULT_STORAGE_BYTES,
   DEFAULT_UNUSED_AFTER_MS,
+  DIRECT_LINK_NAME,
   mountsOverlap,
   type PermanentAppConfig,
   parseAccess,
@@ -2866,6 +2867,7 @@ const APPS_KEYS = [
   "max-app-bytes",
   "storage-bytes",
   "unused-after",
+  "direct-link",
   "permanent",
 ];
 const PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
@@ -2912,6 +2914,16 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
       : parseDuration(map["unused-after"], `${where}.unused-after`);
   if (unusedAfterMs < 2 * APP_DAY_MS) {
     throw new ConfigError(`${where}.unused-after must be at least 2d`);
+  }
+  const directLink = map["direct-link"];
+  if (
+    directLink !== undefined &&
+    directLink !== null &&
+    (typeof directLink !== "string" || !DIRECT_LINK_NAME.test(directLink))
+  ) {
+    throw new ConfigError(
+      `${where}.direct-link must be the short name of the bot's Mini App from BotFather (3-30 of A-Z, a-z, 0-9 and _)`,
+    );
   }
   const permanent: PermanentAppConfig[] = [];
   if (map.permanent !== undefined && map.permanent !== null) {
@@ -2966,6 +2978,7 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
     maxAppBytes,
     storageBytes,
     unusedAfterMs,
+    ...(typeof directLink === "string" && { directLink }),
     permanent,
   };
 }

@@ -564,6 +564,19 @@ describe("parseAppsAction", () => {
     expect(() => parseAppsAction({ kind: "publish", dir: "relative" })).toThrow(/absolute/);
     expect(() => parseAppsAction({ kind: "link" })).toThrow(/app is required/);
     expect(() => parseAppsAction({ kind: "link", app: "x", param: "a b" })).toThrow(/param/);
+    expect(parseAppsAction({ kind: "link", app: "x", chatId: -5, shared: true })).toEqual({
+      kind: "link",
+      app: "x",
+      chatId: -5,
+      shared: true,
+    });
+    expect(() => parseAppsAction({ kind: "link", app: "x", shared: true })).toThrow(/shared/);
+    expect(() =>
+      parseAppsAction({ kind: "link", app: "x", chatId: -5, userId: 3, shared: true }),
+    ).toThrow(/shared/);
+    expect(() => parseAppsAction({ kind: "link", app: "x", chatId: -5, shared: "yes" })).toThrow(
+      /shared/,
+    );
     expect(() =>
       parseAppsAction({
         kind: "publish",

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AppsConfig } from "../src/shared/apps.js";
 import { SidecarConnection } from "../src/shared/client.js";
 import {
   type BotConfig,
@@ -7653,6 +7654,60 @@ lines.on("line", async (line) => {
           buttons: [[{ text: "Open", app: "demo" }]],
         }),
       ).rejects.toThrow(/Mini Apps, which aren't set up/);
+    });
+
+    it("with a direct link: shared links and app buttons in groups are t.me buttons", async () => {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...appsBot, apps: { ...(appsBot.apps as AppsConfig), directLink: "apps" } },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        appsDir: path.join(dir, "apps"),
+      });
+      await attachedSession("s1");
+      const app = path.join(dir, "board");
+      await mkdir(app, { recursive: true });
+      await writeFile(path.join(app, "index.html"), "<p>board</p>");
+      await request({
+        type: "apps",
+        sessionId: "s1",
+        action: { kind: "publish", dir: app, access: { dm: true } },
+      });
+      const share = { kind: "link", app: "board", chatId: GROUP, shared: true } as const;
+      await expect(request({ type: "apps", sessionId: "s1", action: share })).rejects.toThrow(
+        /may not post in that chat/,
+      );
+      store.admin.setMembership({
+        chatId: GROUP,
+        chatType: "supergroup",
+        title: "Team",
+        status: "member",
+        rights: [],
+        byId: OWNER,
+        updatedAt: 1000,
+      });
+      const reply = await request({ type: "apps", sessionId: "s1", action: share });
+      expect(reply.apps?.summary).toMatch(/Posted a direct link to board/);
+      expect(telegram.sent.at(-1)?.chatId).toBe(GROUP);
+      const t_me = "https://t.me/test_bot/apps?startapp=board";
+      expect([...telegram.keyboards.values()].at(-1)?.inline_keyboard).toEqual([
+        [{ text: "Open board", url: t_me }],
+      ]);
+      // An app button in the group is the same shared link, not a press.
+      const sent = await request({
+        type: "send",
+        sessionId: "s1",
+        text: "The board",
+        chatId: GROUP,
+        buttons: [[{ text: "Board", app: "board" }]],
+      });
+      const button = telegram.keyboards.get(sent.sent?.messageIds[0] as number)
+        ?.inline_keyboard[0]?.[0];
+      expect(button).toEqual({ text: "Board", url: t_me });
     });
 
     it("refuses apps requests from a session that isn't attached", async () => {
