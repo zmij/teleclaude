@@ -7607,10 +7607,6 @@ function parseLine(line) {
 }
 __name(parseLine, "parseLine");
 
-// src/shared/chat-actions.ts
-var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
-var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
-
 // src/shared/config.ts
 var import_yaml = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";
@@ -7881,6 +7877,9 @@ function normalizeTag(value) {
   return TAG.test(tag) ? tag : void 0;
 }
 __name(normalizeTag, "normalizeTag");
+
+// src/shared/topic-watch.ts
+var TOPIC_EVENTS = ["message", "topic-closed", "topic-reopened", "topic-renamed"];
 
 // src/shared/watch.ts
 var GITHUB_EVENTS = [
@@ -9544,19 +9543,99 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
   };
 }
 __name(parseGuardAnswer, "parseGuardAnswer");
-var WATCH_KEYS = ["github"];
+var WATCH_KEYS = ["github", "topics"];
 var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 var REPO_WATCH_KEYS = ["source", "events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
 var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseWatch(value, where, baseDir) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, WATCH_KEYS, where);
-  if (map.github === void 0 || map.github === null) {
-    return {};
-  }
-  return { github: parseGithubWatch(map.github, `${where}.github`, baseDir) };
+  const topics = map.topics === void 0 || map.topics === null ? [] : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
+  return {
+    ...map.github !== void 0 && map.github !== null && { github: parseGithubWatch(map.github, `${where}.github`, baseDir) },
+    ...topics.length > 0 && { topics }
+  };
 }
 __name(parseWatch, "parseWatch");
+function parseTopicWatches(value, where, baseDir) {
+  const watches = [];
+  for (const [chatKey, topics] of Object.entries(expectMap(value, where))) {
+    const at = `${where}.${chatKey}`;
+    const chatId = Number(chatKey);
+    if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      throw new ConfigError(`${at}: topics are keyed by a group's chat id (negative)`);
+    }
+    for (const [threadKey, entry] of Object.entries(expectMap(topics, at))) {
+      const entryAt = `${at}.${threadKey}`;
+      const threadId = Number(threadKey);
+      if (!Number.isSafeInteger(threadId) || threadId <= 0) {
+        throw new ConfigError(`${entryAt}: a topic is keyed by its thread id`);
+      }
+      watches.push(
+        parseTopicWatch(chatId, threadId, entry ?? {}, entryAt, { files: true, baseDir })
+      );
+    }
+  }
+  return watches;
+}
+__name(parseTopicWatches, "parseTopicWatches");
+var TOPIC_WATCH_KEYS = ["route", "instructions", "model", "from", "events"];
+var TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
+function parseTopicWatch(chatId, threadId, value, where, options = {}) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(
+    map,
+    options.files === true ? [...TOPIC_WATCH_KEYS, ...TOPIC_WATCH_FILE_KEYS] : TOPIC_WATCH_KEYS,
+    where
+  );
+  const readInstructions = /* @__PURE__ */ __name((file, at) => readInstructionsFile(file, at, options.baseDir), "readInstructions");
+  const spec = looseRouteSpecOf(map, where, {
+    allowed: TAG_ROUTES,
+    default: "agent",
+    refused: {
+      deterministic: "a topic's messages have no fixed answer; route them to agent, delegate or triage"
+    },
+    readInstructions
+  });
+  const definition = looseRouteDefinition(spec);
+  const watch = {
+    chatId,
+    threadId,
+    route: spec.route,
+    from: "all",
+    events: [...TOPIC_EVENTS],
+    ...definition?.instructions !== void 0 && { instructions: definition.instructions },
+    ...definition?.model !== void 0 && { model: definition.model }
+  };
+  if (map.from !== void 0) {
+    if (typeof map.from !== "string" || !TAG_FROM.includes(map.from)) {
+      throw new ConfigError(`${where}.from must be one of ${TAG_FROM.join(", ")}`);
+    }
+    watch.from = map.from;
+  }
+  if (map.events !== void 0) {
+    if (!Array.isArray(map.events) || map.events.length === 0) {
+      throw new ConfigError(`${where}.events must list events: ${TOPIC_EVENTS.join(", ")}`);
+    }
+    const events = [];
+    for (const event of map.events) {
+      if (!TOPIC_EVENTS.includes(event)) {
+        throw new ConfigError(
+          `${where}.events: unknown event ${String(event)}; known: ${TOPIC_EVENTS.join(", ")}`
+        );
+      }
+      if (!events.includes(event)) {
+        events.push(event);
+      }
+    }
+    watch.events = events;
+  }
+  if (map.stranger !== void 0) {
+    watch.stranger = parseTagStranger(map.stranger, `${where}.stranger`, readInstructions);
+  }
+  return watch;
+}
+__name(parseTopicWatch, "parseTopicWatch");
 function parseGithubWatch(value, where, baseDir) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, GITHUB_WATCH_KEYS, where);
@@ -9935,6 +10014,10 @@ function botList(config) {
 }
 __name(botList, "botList");
 
+// src/shared/chat-actions.ts
+var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
+var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
+
 // src/shared/protocol.ts
 var LIMITS = {
   sessionId: 256,
@@ -10062,6 +10145,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
+        ...message.topicWatches !== void 0 && { topicWatches: message.topicWatches },
         ...message.settings !== void 0 && { settings: message.settings },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },

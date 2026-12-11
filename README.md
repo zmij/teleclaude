@@ -227,6 +227,15 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
             topic: 57 # optional
             text: "{icon} {repo}#{number} {action}: {title}\n{url}" # optional; placeholders in docs/watch.md
             source: poll # optional: poll (default) or webhook (needs webhooks.github; never polled)
+      topics: # forum topics whose every message is routed without an @mention; sessions add their own with topic_watch
+        -1001234567890: # a group chat id
+          57: # a topic's thread id
+            route: triage # optional: agent (default), delegate or triage (not deterministic)
+            instructions: "Thank people for ideas." # optional: for triage and delegate (or instructions-file, triage:, delegate:)
+            model: haiku # optional
+            from: all # optional: all (default) or allowed (only people with access)
+            events: [message, topic-closed] # optional: message, topic-closed, topic-reopened, topic-renamed; default all
+            stranger: { route: triage } # optional: people without access go to triage; default dropped (stored only)
     webhooks: # optional, config.yaml only (never a settings file); one bot per machine; see docs/watch.md#webhooks
       listen: 127.0.0.1:8470 # optional: default 127.0.0.1:8470; loopback only unless public: true
       base-path: /tlc # optional: a prefix for every route; GitHub delivers to <base-path>/webhooks/github

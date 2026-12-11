@@ -23301,6 +23301,41 @@ function describeTagWatch(watch) {
 }
 __name(describeTagWatch, "describeTagWatch");
 
+// src/shared/topic-watch.ts
+var TOPIC_EVENTS = ["message", "topic-closed", "topic-reopened", "topic-renamed"];
+var MAX_SESSION_TOPIC_WATCHES = 20;
+var MAX_QUEUED_TOPIC_EVENTS = 100;
+function topicKey(chatId, threadId) {
+  return `${chatId}:${threadId}`;
+}
+__name(topicKey, "topicKey");
+function topicWatchName(chatId, threadId) {
+  return `topic_${Math.abs(chatId)}_${threadId}`;
+}
+__name(topicWatchName, "topicWatchName");
+function findTopicWatch(watches, chatId, threadId) {
+  return threadId === void 0 ? void 0 : watches.find((watch) => watch.chatId === chatId && watch.threadId === threadId);
+}
+__name(findTopicWatch, "findTopicWatch");
+function applySessionTopicWatches(config, session) {
+  const configured = new Set(config.map((watch) => topicKey(watch.chatId, watch.threadId)));
+  return [
+    ...config,
+    ...session.filter((watch) => !configured.has(topicKey(watch.chatId, watch.threadId)))
+  ];
+}
+__name(applySessionTopicWatches, "applySessionTopicWatches");
+function describeTopicWatch(watch, name) {
+  const all = TOPIC_EVENTS.every((event) => watch.events.includes(event));
+  return [
+    `topic ${watch.threadId}${name !== void 0 ? ` "${name}"` : ""} of ${watch.chatId} \u2192 ${watch.route}${watch.model !== void 0 ? ` (${watch.model})` : ""}`,
+    ...watch.from === "allowed" ? ["only from people with access"] : [],
+    ...all ? [] : [`events ${watch.events.join(", ")}`],
+    ...watch.stranger?.route !== void 0 ? ["strangers \u2192 triage"] : []
+  ].join("; ");
+}
+__name(describeTopicWatch, "describeTopicWatch");
+
 // src/shared/watch.ts
 var GITHUB_EVENTS = [
   "issue-opened",
@@ -25674,19 +25709,99 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
   };
 }
 __name(parseGuardAnswer, "parseGuardAnswer");
-var WATCH_KEYS = ["github"];
+var WATCH_KEYS = ["github", "topics"];
 var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 var REPO_WATCH_KEYS = ["source", "events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
 var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseWatch(value, where, baseDir) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, WATCH_KEYS, where);
-  if (map.github === void 0 || map.github === null) {
-    return {};
-  }
-  return { github: parseGithubWatch(map.github, `${where}.github`, baseDir) };
+  const topics = map.topics === void 0 || map.topics === null ? [] : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
+  return {
+    ...map.github !== void 0 && map.github !== null && { github: parseGithubWatch(map.github, `${where}.github`, baseDir) },
+    ...topics.length > 0 && { topics }
+  };
 }
 __name(parseWatch, "parseWatch");
+function parseTopicWatches(value, where, baseDir) {
+  const watches = [];
+  for (const [chatKey, topics] of Object.entries(expectMap(value, where))) {
+    const at = `${where}.${chatKey}`;
+    const chatId = Number(chatKey);
+    if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      throw new ConfigError(`${at}: topics are keyed by a group's chat id (negative)`);
+    }
+    for (const [threadKey, entry] of Object.entries(expectMap(topics, at))) {
+      const entryAt = `${at}.${threadKey}`;
+      const threadId = Number(threadKey);
+      if (!Number.isSafeInteger(threadId) || threadId <= 0) {
+        throw new ConfigError(`${entryAt}: a topic is keyed by its thread id`);
+      }
+      watches.push(
+        parseTopicWatch(chatId, threadId, entry ?? {}, entryAt, { files: true, baseDir })
+      );
+    }
+  }
+  return watches;
+}
+__name(parseTopicWatches, "parseTopicWatches");
+var TOPIC_WATCH_KEYS = ["route", "instructions", "model", "from", "events"];
+var TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
+function parseTopicWatch(chatId, threadId, value, where, options = {}) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(
+    map,
+    options.files === true ? [...TOPIC_WATCH_KEYS, ...TOPIC_WATCH_FILE_KEYS] : TOPIC_WATCH_KEYS,
+    where
+  );
+  const readInstructions = /* @__PURE__ */ __name((file, at) => readInstructionsFile(file, at, options.baseDir), "readInstructions");
+  const spec = looseRouteSpecOf(map, where, {
+    allowed: TAG_ROUTES,
+    default: "agent",
+    refused: {
+      deterministic: "a topic's messages have no fixed answer; route them to agent, delegate or triage"
+    },
+    readInstructions
+  });
+  const definition = looseRouteDefinition(spec);
+  const watch = {
+    chatId,
+    threadId,
+    route: spec.route,
+    from: "all",
+    events: [...TOPIC_EVENTS],
+    ...definition?.instructions !== void 0 && { instructions: definition.instructions },
+    ...definition?.model !== void 0 && { model: definition.model }
+  };
+  if (map.from !== void 0) {
+    if (typeof map.from !== "string" || !TAG_FROM.includes(map.from)) {
+      throw new ConfigError(`${where}.from must be one of ${TAG_FROM.join(", ")}`);
+    }
+    watch.from = map.from;
+  }
+  if (map.events !== void 0) {
+    if (!Array.isArray(map.events) || map.events.length === 0) {
+      throw new ConfigError(`${where}.events must list events: ${TOPIC_EVENTS.join(", ")}`);
+    }
+    const events = [];
+    for (const event of map.events) {
+      if (!TOPIC_EVENTS.includes(event)) {
+        throw new ConfigError(
+          `${where}.events: unknown event ${String(event)}; known: ${TOPIC_EVENTS.join(", ")}`
+        );
+      }
+      if (!events.includes(event)) {
+        events.push(event);
+      }
+    }
+    watch.events = events;
+  }
+  if (map.stranger !== void 0) {
+    watch.stranger = parseTagStranger(map.stranger, `${where}.stranger`, readInstructions);
+  }
+  return watch;
+}
+__name(parseTopicWatch, "parseTopicWatch");
 function parseGithubWatch(value, where, baseDir) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, GITHUB_WATCH_KEYS, where);
@@ -27085,11 +27200,21 @@ function parseAdminAction(value) {
       if (iconColor !== void 0 && !TOPIC_COLORS.includes(iconColor)) {
         throw new AdminActionError(`iconColor must be one of ${TOPIC_COLORS.join(", ")}`);
       }
+      let watch;
+      if (r.watch !== void 0 && r.watch !== null) {
+        try {
+          const { chatId: _c, threadId: _t, ...spec } = parseTopicWatch(-1, 1, r.watch, "watch");
+          watch = spec;
+        } catch (error) {
+          throw new AdminActionError(error.message);
+        }
+      }
       return {
         kind: "topic-create",
         name: text2("name", 1, 128),
         ...defined("iconColor", iconColor),
-        ...defined("iconEmoji", emoji())
+        ...defined("iconEmoji", emoji()),
+        ...defined("watch", watch)
       };
     }
     case "topic-edit":
@@ -27886,6 +28011,40 @@ function parseRequestKind(record) {
         }
       }
       return { id, type, sessionId, overrides };
+    }
+    case "topic-watches": {
+      if (record.watches === void 0) {
+        return { id, type, sessionId };
+      }
+      if (!Array.isArray(record.watches) || record.watches.length > MAX_SESSION_TOPIC_WATCHES) {
+        throw new ProtocolError(`watches must be a list of at most ${MAX_SESSION_TOPIC_WATCHES}`);
+      }
+      const watches = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const entry of record.watches) {
+        const item = entry;
+        if (item === null || typeof item !== "object" || Array.isArray(item)) {
+          throw new ProtocolError("each watch must be an object with chat and topic");
+        }
+        const { chat, topic, ...rest } = item;
+        if (typeof chat !== "number" || !Number.isSafeInteger(chat) || chat >= 0) {
+          throw new ProtocolError("each watch needs chat: a group's chat id");
+        }
+        if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0) {
+          throw new ProtocolError("each watch needs topic: a forum topic's thread id");
+        }
+        const key = topicKey(chat, topic);
+        if (seen.has(key)) {
+          throw new ProtocolError(`topic ${topic} of ${chat} is listed twice`);
+        }
+        seen.add(key);
+        try {
+          watches.push(parseTopicWatch(chat, topic, rest, `topic ${topic} of ${chat}`));
+        } catch (error) {
+          throw new ProtocolError(error.message);
+        }
+      }
+      return { id, type, sessionId, watches };
     }
     case "commands": {
       if (typeof record.commands !== "object" || record.commands === null || Array.isArray(record.commands)) {
@@ -28906,6 +29065,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
+        ...message.topicWatches !== void 0 && { topicWatches: message.topicWatches },
         ...message.settings !== void 0 && { settings: message.settings },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
@@ -30605,7 +30765,7 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
         });
         return {
           summary: `created the topic "${topic.name}" (topic ${topic.message_thread_id})`,
-          result: { threadId: topic.message_thread_id, name: topic.name }
+          result: { chatId: id, threadId: topic.message_thread_id, name: topic.name }
         };
       }
       case "topic-edit":
@@ -35331,6 +35491,8 @@ var SidecarServer = class {
   #delegations = /* @__PURE__ */ new Map();
   /** Each registered session's changes to the watched hashtags. */
   #tagOverrides = /* @__PURE__ */ new Map();
+  /** The forum topics each registered session watches (`topic_watch`). */
+  #topicWatches = /* @__PURE__ */ new Map();
   /** The Telegram commands each registered session's project adds. */
   #commands = /* @__PURE__ */ new Map();
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
@@ -35434,6 +35596,78 @@ var SidecarServer = class {
   get tagWatches() {
     return applyTagOverrides(this.#options.tagWatches ?? [], this.attachedTagOverrides);
   }
+  /** The forum topics the attached session watches (none when no session is attached). */
+  get attachedTopicWatches() {
+    const attached = this.#attachments.attached;
+    return (attached === void 0 ? void 0 : this.#topicWatches.get(attached.sessionId)) ?? [];
+  }
+  /**
+   * The watched forum topics in force: the config's, then the attached
+   * session's. A session's watch ends when its topic is closed, so the
+   * session's stay with the last registered session, but only while attached.
+   */
+  get topicWatches() {
+    return applySessionTopicWatches(this.#options.topicWatches ?? [], this.attachedTopicWatches);
+  }
+  /**
+   * Ends every session's watch on a topic (it was closed); returns whether
+   * the attached session had one, so it can be told.
+   */
+  endSessionTopicWatch(chatId, threadId) {
+    const key = topicKey(chatId, threadId);
+    const attached = this.#attachments.attached?.sessionId;
+    let hadAttached = false;
+    for (const [sessionId, watches] of this.#topicWatches) {
+      const kept = watches.filter((watch) => topicKey(watch.chatId, watch.threadId) !== key);
+      if (kept.length === watches.length) {
+        continue;
+      }
+      if (sessionId === attached) {
+        hadAttached = true;
+      }
+      if (kept.length === 0) {
+        this.#topicWatches.delete(sessionId);
+      } else {
+        this.#topicWatches.set(sessionId, kept);
+      }
+    }
+    return hadAttached;
+  }
+  /**
+   * manage_topics create with a route: the session that created the topic
+   * watches it (in place of a watch it had on that topic). The outcome then
+   * carries the watch; one that waits for the owner's confirmation has no
+   * topic yet, so nothing is watched.
+   */
+  #watchCreatedTopic(sessionId, outcome, spec) {
+    if (outcome.status !== "done") {
+      return outcome;
+    }
+    const result = outcome.result;
+    if (typeof result?.chatId !== "number" || typeof result.threadId !== "number") {
+      return outcome;
+    }
+    if (result.chatId > 0) {
+      return { ...outcome, summary: `${outcome.summary}; not watched: only group topics are` };
+    }
+    const watch = { chatId: result.chatId, threadId: result.threadId, ...spec };
+    const key = topicKey(watch.chatId, watch.threadId);
+    const current = (this.#topicWatches.get(sessionId) ?? []).filter(
+      (other) => topicKey(other.chatId, other.threadId) !== key
+    );
+    if (current.length >= MAX_SESSION_TOPIC_WATCHES) {
+      return {
+        ...outcome,
+        summary: `${outcome.summary}; not watched: this session already watches ${MAX_SESSION_TOPIC_WATCHES} topics`
+      };
+    }
+    this.#topicWatches.set(sessionId, [...current, watch]);
+    return {
+      ...outcome,
+      summary: `${outcome.summary}, watched (${describeTopicWatch(watch)})`,
+      result: { ...outcome.result, watch }
+    };
+  }
   /** The Telegram commands the attached session's project adds. */
   get attachedCommands() {
     const attached = this.#attachments.attached;
@@ -35487,6 +35721,7 @@ var SidecarServer = class {
       if (sessionId !== void 0 && !this.#attachments.status(sessionId).registered) {
         this.#delegations.delete(sessionId);
         this.#tagOverrides.delete(sessionId);
+        this.#topicWatches.delete(sessionId);
         this.#commands.delete(sessionId);
       }
       this.#checkCommands();
@@ -35656,6 +35891,9 @@ var SidecarServer = class {
                 changed: this.attachedTagOverrides.length > 0
               }
             },
+            ...this.topicWatches.length > 0 && {
+              topicWatches: this.topicWatches.map((watch) => describeTopicWatch(watch))
+            },
             ...transcription !== void 0 && { transcription },
             connections: this.#connections.size,
             sessions: this.#attachments.size
@@ -35716,6 +35954,36 @@ var SidecarServer = class {
           id,
           ok: true,
           tags: { config, overrides, effective: applyTagOverrides(config, overrides) }
+        });
+        return;
+      }
+      case "topic-watches": {
+        if (!this.#attachments.status(sessionId).registered) {
+          this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
+        }
+        if (request.watches !== void 0) {
+          const closed = this.#options.topicClosed;
+          const watches = request.watches.filter(
+            (watch) => closed === void 0 || !closed(watch.chatId, watch.threadId)
+          );
+          if (watches.length === 0) {
+            this.#topicWatches.delete(sessionId);
+          } else {
+            this.#topicWatches.set(sessionId, watches);
+          }
+        }
+        const session = this.#topicWatches.get(sessionId) ?? [];
+        const config = [...this.#options.topicWatches ?? []];
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          topicWatches: {
+            config,
+            session,
+            effective: applySessionTopicWatches(config, session)
+          }
         });
         return;
       }
@@ -36162,6 +36430,11 @@ var SidecarServer = class {
         }
         try {
           const admin = await run(request.chatId, request.action);
+          if (request.action.kind === "topic-create" && request.action.watch !== void 0) {
+            const watched = this.#watchCreatedTopic(sessionId, admin, request.action.watch);
+            this.#write(connection, { type: "response", id, ok: true, admin: watched });
+            return;
+          }
           this.#write(connection, { type: "response", id, ok: true, admin });
         } catch (error) {
           this.#respond(connection, id, "admin-failed", error);
@@ -38960,6 +39233,11 @@ var MessageStore = class _MessageStore {
     const row = this.#db.prepare("SELECT name FROM topics WHERE chat_id = ? AND thread_id = ?").get(chatId, threadId);
     return row?.name ?? void 0;
   }
+  /** Whether the bot has seen a topic closed (and not reopened since). */
+  topicClosed(chatId, threadId) {
+    const row = this.#db.prepare("SELECT closed FROM topics WHERE chat_id = ? AND thread_id = ?").get(chatId, threadId);
+    return row?.closed === 1;
+  }
   /** The topics the bot has seen in a chat, most recently active first. */
   topics(chatId) {
     const rows = this.#db.prepare(
@@ -40576,6 +40854,177 @@ function tagDelivery(match, addressed, forwardedFrom) {
   };
 }
 __name(tagDelivery, "tagDelivery");
+
+// src/sidecar/topic-watch.ts
+var TOPIC_SOURCE = "topic";
+function matchTopic(watch, allowed, stranger) {
+  const asTag = {
+    tag: topicWatchName(watch.chatId, watch.threadId),
+    route: watch.route,
+    from: watch.from,
+    ...watch.instructions !== void 0 && { instructions: watch.instructions },
+    ...watch.model !== void 0 && { model: watch.model }
+  };
+  const match = { matched: [asTag], others: [], ...stranger && { stranger: true } };
+  if (!watch.events.includes("message") || watch.from === "allowed" && !allowed) {
+    return match;
+  }
+  if (!stranger) {
+    return { ...match, dispatch: asTag };
+  }
+  const route2 = watch.stranger;
+  if (route2?.route === void 0) {
+    return match;
+  }
+  return {
+    ...match,
+    dispatch: {
+      tag: asTag.tag,
+      from: asTag.from,
+      route: route2.route,
+      ...route2.instructions !== void 0 && { instructions: route2.instructions },
+      ...route2.model !== void 0 && { model: route2.model }
+    }
+  };
+}
+__name(matchTopic, "matchTopic");
+function asTopicDelivery(delivery, threadId, title) {
+  return { ...delivery, topic: { threadId, ...title !== void 0 && { title } } };
+}
+__name(asTopicDelivery, "asTopicDelivery");
+var TopicQueue = class {
+  static {
+    __name(this, "TopicQueue");
+  }
+  #deps;
+  #flushing;
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** Keeps a routed message for the next session. */
+  message(message, at) {
+    this.#enqueue(message.chat.id, message.chat.threadId ?? 0, { kind: "message", message, at });
+  }
+  /** Keeps a topic event for the next session. */
+  event(event) {
+    this.#enqueue(event.chatId, event.threadId, { kind: "event", event });
+  }
+  #enqueue(chatId, threadId, item) {
+    const dropped = this.#deps.store.enqueue(
+      TOPIC_SOURCE,
+      topicKey(chatId, threadId),
+      JSON.stringify(item),
+      this.#deps.now(),
+      MAX_QUEUED_TOPIC_EVENTS
+    );
+    this.#deps.events.info("topic_watch.queued", "no session attached: kept for the next one", {
+      chat_id: chatId,
+      thread_id: threadId,
+      kind: item.kind,
+      ...dropped > 0 && { dropped }
+    });
+  }
+  /** How many are queued, and dropped, per topic key. */
+  counts() {
+    return this.#deps.store.queueCounts(TOPIC_SOURCE);
+  }
+  /**
+   * Hands what was queued to the session that attached: each message to its
+   * route as the watch is now, except those older than stale-after, which
+   * the main session gets as one backlog per topic; a topic no longer watched
+   * drops its queue.
+   */
+  async flush() {
+    if (this.#flushing !== void 0) {
+      return this.#flushing;
+    }
+    this.#flushing = this.#flush().finally(() => {
+      this.#flushing = void 0;
+    });
+    return this.#flushing;
+  }
+  async #flush() {
+    const deps = this.#deps;
+    const queued = deps.store.queued(TOPIC_SOURCE);
+    if (queued.length === 0) {
+      return;
+    }
+    const watches = new Map(
+      deps.watches().map((watch) => [topicKey(watch.chatId, watch.threadId), watch])
+    );
+    const staleAfterMs = deps.staleAfterMs();
+    const now = deps.now();
+    const gone = [];
+    const stale = /* @__PURE__ */ new Map();
+    const fresh = [];
+    for (const row of queued) {
+      let item;
+      try {
+        item = JSON.parse(row.event);
+      } catch {
+        gone.push(row.id);
+        continue;
+      }
+      const watch = watches.get(row.target);
+      const wanted = watch !== void 0 && (item.kind === "message" ? watch.events.includes("message") : watch.events.includes(item.event.event));
+      if (!wanted) {
+        gone.push(row.id);
+      } else if (item.kind === "message" && staleAfterMs > 0 && now - item.at > staleAfterMs) {
+        const group = stale.get(row.target) ?? { ids: [], messages: [], at: [] };
+        group.ids.push(row.id);
+        group.messages.push(item.message);
+        group.at.push(item.at);
+        stale.set(row.target, group);
+      } else {
+        fresh.push({ id: row.id, item });
+      }
+    }
+    deps.store.unqueue(gone);
+    for (const group of stale.values()) {
+      const last = group.messages.at(-1);
+      if (last === void 0) {
+        continue;
+      }
+      const chat = last.chat;
+      const told = deps.notify({
+        type: "backlog",
+        chat,
+        count: group.messages.length,
+        oldest: Math.min(...group.at),
+        newest: Math.max(...group.at),
+        ids: group.messages.flatMap((m) => m.messageId !== void 0 ? [m.messageId] : [])
+      });
+      if (!told) {
+        return;
+      }
+      deps.store.unqueue(group.ids);
+      deps.events.info(
+        "topic_watch.backlog",
+        "queued topic messages past stale-after, summarised",
+        {
+          chat_id: chat.id,
+          count: group.messages.length
+        }
+      );
+    }
+    for (const { id, item } of fresh) {
+      let delivered;
+      if (item.kind === "message") {
+        const age = Math.round((now - item.at) / 1e3);
+        delivered = await deps.deliver({
+          ...item.message,
+          ...age >= 60 && { age }
+        });
+      } else {
+        delivered = deps.notify(item.event);
+      }
+      if (!delivered) {
+        return;
+      }
+      deps.store.unqueue([id]);
+    }
+  }
+};
 
 // src/sidecar/transcriber.ts
 import { execFile as execFile2 } from "node:child_process";
@@ -42765,6 +43214,10 @@ var ANSWERED_REACTION = "\u{1F44C}";
 var FORWARD_BURST = { quietMs: 700, maxMs: 5e3 };
 var CUSTOM_EMOJI_WAIT_MS = 3e3;
 var CUSTOM_REACTION_REFUSED = "Telegram refused this custom emoji here: it must already be on the message or be allowed in the chat";
+function isTopicService(message) {
+  return message.forum_topic_created !== void 0 || message.forum_topic_edited !== void 0 || message.forum_topic_closed !== void 0 || message.forum_topic_reopened !== void 0;
+}
+__name(isTopicService, "isTopicService");
 var TAG_DISPATCH_REASONS = /* @__PURE__ */ new Set([
   "not-addressed",
   "not-allowed",
@@ -44048,16 +44501,50 @@ async function startSidecar(deps) {
       message.from.id,
       bot.strangers !== void 0 ? strangerRules(bot.strangers, message.chat.id).ratePerHour : DEFAULT_STRANGERS.ratePerHour
     ) ? undispatched : matchedTags;
+    const threadId = threadOf(message);
+    const topicWatch = message.chat.type === "supergroup" && tagged.dispatch === void 0 ? findTopicWatch(server.topicWatches, message.chat.id, threadId) : void 0;
+    let topicMatch;
+    if (topicWatch !== void 0 && !store.topicClosed(topicWatch.chatId, topicWatch.threadId) && !isTopicService(message)) {
+      const matched = matchTopic(
+        topicWatch,
+        message.from !== void 0 && allowedIn(message.chat.type, message.from.id),
+        stranger
+      );
+      const { dispatch: _gated, ...gated } = matched;
+      topicMatch = stranger && matched.dispatch !== void 0 && message.from !== void 0 && !strangerGate.admit(
+        message.from.id,
+        bot.strangers !== void 0 ? strangerRules(bot.strangers, message.chat.id).ratePerHour : DEFAULT_STRANGERS.ratePerHour
+      ) ? gated : matched;
+    }
+    const forTopic = topicMatch?.dispatch !== void 0;
+    const watched = forTopic && topicMatch !== void 0 ? topicMatch : tagged;
     if (message.from !== void 0 && message.from.is_bot !== true) {
       peerGuard.human(message.chat.id);
     }
-    const decision = stale ? routed : guardPeer(message, routed, tagged);
-    const forTag = decision.action === "ignore" && TAG_DISPATCH_REASONS.has(decision.reason) && message.chat.type !== "private" && message.chat.type !== "channel" && !stale && tagged.dispatch !== void 0;
+    const decision = stale ? routed : guardPeer(message, routed, watched);
+    const forTag = decision.action === "ignore" && TAG_DISPATCH_REASONS.has(decision.reason) && message.chat.type !== "private" && message.chat.type !== "channel" && !stale && watched.dispatch !== void 0;
+    const deliveryTag = /* @__PURE__ */ __name((addressed, forwardedFrom) => {
+      if (tagged.matched.length > 0 && (addressed || !forTopic)) {
+        return tagDelivery(tagged, addressed, forwardedFrom);
+      }
+      if (topicMatch === void 0 || topicWatch === void 0 || !forTopic) {
+        return void 0;
+      }
+      const delivery2 = tagDelivery(topicMatch, addressed, forwardedFrom);
+      return delivery2 === void 0 ? void 0 : asTopicDelivery(
+        delivery2,
+        topicWatch.threadId,
+        store.topicName(topicWatch.chatId, topicWatch.threadId)
+      );
+    }, "deliveryTag");
     const recorded = stale && decision.action === "forward" ? { action: "stale" } : forTag ? { action: "tagged" } : decision;
     const row = store.record(message, recorded, void 0, tags);
     if (message.chat.type === "private") {
-      ownerTopic.seen(message.chat.id, message.from?.id, threadOf(message));
+      ownerTopic.seen(message.chat.id, message.from?.id, threadId);
       void dmTopics.ensure(message.chat.id);
+    }
+    if (message.chat.type === "supergroup" && threadId !== void 0 && isTopicService(message)) {
+      onTopicService(message, threadId);
     }
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
@@ -44090,11 +44577,12 @@ async function startSidecar(deps) {
     }
     if (forTag) {
       const forwardedFrom = message.forward_origin !== void 0 ? originName(message.forward_origin) : void 0;
-      await server.deliverMessage(
-        await incoming(message, messageText(message) ?? "", {
-          tag: tagDelivery(tagged, false, forwardedFrom)
-        })
-      );
+      const delivery2 = await incoming(message, messageText(message) ?? "", {
+        tag: deliveryTag(false, forwardedFrom)
+      });
+      if (!await server.deliverMessage(delivery2) && forTopic) {
+        topicQueue.message(delivery2, message.date * 1e3);
+      }
       return;
     }
     if (decision.action === "command" || decision.action === "respond") {
@@ -44115,13 +44603,12 @@ async function startSidecar(deps) {
     }
     const delivery = await incoming(message, decision.text, {
       ...decision.command !== void 0 && { command: decision.command },
-      ...tagged.matched.length > 0 && { tag: tagDelivery(tagged, true) }
+      ...deliveryTag(true) !== void 0 && { tag: deliveryTag(true) }
     });
-    const threadId = delivery.chat.threadId;
     const ephemeral = delivery.ephemeral?.id;
     const delivered = await server.deliverMessage(delivery);
     if (delivered && ephemeral === void 0) {
-      typing.start(chat.id, threadId);
+      typing.start(chat.id, delivery.chat.threadId);
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
     }
   }, "handle");
@@ -44636,6 +45123,64 @@ async function startSidecar(deps) {
     now,
     ...deps.watchStartDelayMs !== void 0 && { startDelayMs: deps.watchStartDelayMs }
   });
+  const topicQueue = new TopicQueue({
+    store: store.watch,
+    events: events.child("topic_watch"),
+    watches: /* @__PURE__ */ __name(() => server.topicWatches, "watches"),
+    staleAfterMs: /* @__PURE__ */ __name(() => bot.staleAfterMs, "staleAfterMs"),
+    deliver: /* @__PURE__ */ __name((message) => server.deliverMessage(message), "deliver"),
+    notify: /* @__PURE__ */ __name((event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    }, "notify"),
+    now
+  });
+  const onTopicService = /* @__PURE__ */ __name((message, threadId) => {
+    const chatId = message.chat.id;
+    const watch2 = findTopicWatch(server.topicWatches, chatId, threadId);
+    const event = message.forum_topic_closed !== void 0 ? "topic-closed" : message.forum_topic_reopened !== void 0 ? "topic-reopened" : message.forum_topic_edited?.name !== void 0 ? "topic-renamed" : void 0;
+    if (event === void 0) {
+      return;
+    }
+    const topic = store.topicName(chatId, threadId);
+    if (event === "topic-closed" && server.endSessionTopicWatch(chatId, threadId)) {
+      server.notifyAttached({
+        type: "topic-watch-ended",
+        chatId,
+        threadId,
+        ...topic !== void 0 && { topic },
+        reason: "closed"
+      });
+    }
+    if (watch2 === void 0 || !watch2.events.includes(event)) {
+      return;
+    }
+    const by = message.from;
+    const name = senderName(by);
+    const sessionEvent = {
+      type: "topic-watch-event",
+      chatId,
+      ...message.chat.title !== void 0 && { chatTitle: message.chat.title },
+      threadId,
+      ...topic !== void 0 && { topic },
+      event,
+      ...by !== void 0 && { by: { id: by.id, ...name !== void 0 && { name } } },
+      at: message.date * 1e3
+    };
+    events.info("topic_watch.event", "a watched topic changed", {
+      chat_id: chatId,
+      thread_id: threadId,
+      event
+    });
+    if (server.isAttached) {
+      server.notifyAttached(sessionEvent);
+    } else {
+      topicQueue.event(sessionEvent);
+    }
+  }, "onTopicService");
   const webhooks = bot.webhooks === void 0 ? void 0 : new WebhookServer({
     config: bot.webhooks,
     events: events.child("webhook"),
@@ -45151,6 +45696,8 @@ async function startSidecar(deps) {
     quietNotices: bot.quietNotices,
     ...statusBoard !== void 0 && { statusBoard },
     tagWatches: bot.tags,
+    ...bot.watch?.topics !== void 0 && { topicWatches: bot.watch.topics },
+    topicClosed: /* @__PURE__ */ __name((chatId, threadId) => store.topicClosed(chatId, threadId), "topicClosed"),
     canSendTo: /* @__PURE__ */ __name((chatId) => store.canReplyTo(chatId, bot.ownerId), "canSendTo"),
     polling: {
       get active() {
@@ -45293,6 +45840,11 @@ async function startSidecar(deps) {
         setTimeout(() => {
           watch.flushQueue().catch((error) => {
             events.warn("watch.flush_failed", "handing queued watch events over failed", {
+              error: error.message
+            });
+          });
+          topicQueue.flush().catch((error) => {
+            events.warn("topic_watch.flush_failed", "handing queued topic messages over failed", {
               error: error.message
             });
           });

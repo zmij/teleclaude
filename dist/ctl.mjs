@@ -22809,513 +22809,6 @@ import { homedir as homedir4 } from "node:os";
 import path9 from "node:path";
 import { parseArgs } from "node:util";
 
-// src/shared/admin.ts
-var TOPIC_COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047];
-var MEMBER_PERMISSIONS = [
-  "can_send_messages",
-  "can_send_audios",
-  "can_send_documents",
-  "can_send_photos",
-  "can_send_videos",
-  "can_send_video_notes",
-  "can_send_voice_notes",
-  "can_send_polls",
-  "can_send_other_messages",
-  "can_add_web_page_previews",
-  "can_change_info",
-  "can_invite_users",
-  "can_pin_messages",
-  "can_manage_topics"
-];
-var ADMIN_RIGHTS = [
-  "is_anonymous",
-  "can_manage_chat",
-  "can_delete_messages",
-  "can_manage_video_chats",
-  "can_restrict_members",
-  "can_promote_members",
-  "can_change_info",
-  "can_invite_users",
-  "can_post_stories",
-  "can_edit_stories",
-  "can_delete_stories",
-  "can_post_messages",
-  "can_edit_messages",
-  "can_pin_messages",
-  "can_manage_topics"
-];
-var ACTIONS = {
-  "topic-create": { right: "can_manage_topics", privateOk: true },
-  // Telegram lets the bot edit, close and reopen topics it created without the right.
-  "topic-edit": { privateOk: true },
-  "topic-close": {},
-  "topic-reopen": {},
-  "topic-delete": { right: "can_delete_messages", destructive: true, privateOk: true },
-  "topic-unpin-all": { right: "can_pin_messages", privateOk: true },
-  "general-edit": { right: "can_manage_topics" },
-  "general-close": { right: "can_manage_topics" },
-  "general-reopen": { right: "can_manage_topics" },
-  "general-hide": { right: "can_manage_topics" },
-  "general-unhide": { right: "can_manage_topics" },
-  "general-unpin-all": { right: "can_pin_messages" },
-  "topic-icons": { read: true, noChat: true },
-  "bot-topic-settings": { noChat: true },
-  pin: { right: "can_pin_messages" },
-  unpin: { right: "can_pin_messages" },
-  "unpin-all": { right: "can_pin_messages" },
-  // The bot may delete its own messages without the right; Telegram decides.
-  "delete-messages": { destructive: true, privateOk: true },
-  "invite-create": { right: "can_invite_users" },
-  "invite-edit": { right: "can_invite_users" },
-  "invite-revoke": { right: "can_invite_users" },
-  // Exporting makes a new primary link and revokes the old one.
-  "invite-export": { right: "can_invite_users", destructive: true },
-  "join-approve": { right: "can_invite_users" },
-  "join-decline": { right: "can_invite_users" },
-  "set-title": { right: "can_change_info" },
-  "set-description": { right: "can_change_info" },
-  "set-photo": { right: "can_change_info", destructive: true },
-  "delete-photo": { right: "can_change_info", destructive: true },
-  "set-permissions": { right: "can_restrict_members", destructive: true },
-  ban: { right: "can_restrict_members", destructive: true },
-  unban: { right: "can_restrict_members" },
-  restrict: { right: "can_restrict_members", destructive: true },
-  promote: { right: "can_promote_members", destructive: true },
-  admins: { read: true },
-  member: { read: true },
-  "member-count": { read: true },
-  "member-events": { read: true, local: true, privateOk: true },
-  "watch-members": { read: true, local: true },
-  "unwatch-members": { read: true, local: true },
-  // Anything in a chat reaches the model as data; a crafted message could ask it to grant access.
-  "grant-access": { noChat: true, local: true, alwaysConfirm: true },
-  // A new token, or who may use a bot the owner owns: the owner's call, whatever the policy.
-  "managed-token": { noChat: true, local: true, alwaysConfirm: true },
-  "managed-access": { noChat: true, local: true, alwaysConfirm: true }
-};
-var AdminActionError = class extends Error {
-  static {
-    __name(this, "AdminActionError");
-  }
-  name = "AdminActionError";
-};
-function parseAdminAction(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new AdminActionError("action must be an object");
-  }
-  const r = value;
-  const kind = r.kind;
-  if (typeof kind !== "string" || !Object.hasOwn(ACTIONS, kind)) {
-    throw new AdminActionError(`unknown action kind ${JSON.stringify(kind)}`);
-  }
-  const int = /* @__PURE__ */ __name((name, min = 1) => {
-    const v = r[name];
-    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < min) {
-      throw new AdminActionError(`${name} must be an integer of at least ${min}`);
-    }
-    return v;
-  }, "int");
-  const optInt = /* @__PURE__ */ __name((name, min = 1) => r[name] === void 0 ? void 0 : int(name, min), "optInt");
-  const userId = /* @__PURE__ */ __name(() => {
-    const v = r.userId;
-    if (typeof v !== "number" || !Number.isSafeInteger(v) || v === 0) {
-      throw new AdminActionError("userId must be a Telegram user id");
-    }
-    return v;
-  }, "userId");
-  const text2 = /* @__PURE__ */ __name((name, min, max) => {
-    const v = r[name];
-    if (typeof v !== "string" || v.length < min || v.length > max) {
-      throw new AdminActionError(`${name} must be a text of ${min}-${max} characters`);
-    }
-    return v;
-  }, "text");
-  const optText = /* @__PURE__ */ __name((name, min, max) => r[name] === void 0 ? void 0 : text2(name, min, max), "optText");
-  const optBool = /* @__PURE__ */ __name((name) => {
-    const v = r[name];
-    if (v === void 0) {
-      return void 0;
-    }
-    if (typeof v !== "boolean") {
-      throw new AdminActionError(`${name} must be true or false`);
-    }
-    return v;
-  }, "optBool");
-  const rights = /* @__PURE__ */ __name((name, allowed) => {
-    const v = r[name];
-    if (v === null || typeof v !== "object" || Array.isArray(v)) {
-      throw new AdminActionError(`${name} must be a map of rights to true or false`);
-    }
-    const out = {};
-    for (const [key, on] of Object.entries(v)) {
-      if (!allowed.includes(key) || typeof on !== "boolean") {
-        throw new AdminActionError(
-          `${name}: ${key} is not one of ${allowed.join(", ")} (each true or false)`
-        );
-      }
-      out[key] = on;
-    }
-    return out;
-  }, "rights");
-  const emoji = /* @__PURE__ */ __name(() => {
-    const v = r.iconEmoji;
-    if (v === void 0) {
-      return void 0;
-    }
-    if (typeof v !== "string" || !/^\d{0,32}$/.test(v)) {
-      throw new AdminActionError("iconEmoji must be a custom emoji id (digits), or empty");
-    }
-    return v;
-  }, "emoji");
-  const link = /* @__PURE__ */ __name(() => {
-    const v = text2("link", 1, 256);
-    if (!/^https:\/\/t\.me\/\S+$/.test(v)) {
-      throw new AdminActionError("link must be a https://t.me/\u2026 invite link");
-    }
-    return v;
-  }, "link");
-  const inviteOptions = /* @__PURE__ */ __name(() => ({
-    ...defined("name", optText("name", 0, 32)),
-    ...defined("expireDate", optInt("expireDate")),
-    ...defined("memberLimit", checkLimit(optInt("memberLimit"))),
-    ...defined("joinRequest", optBool("joinRequest"))
-  }), "inviteOptions");
-  switch (kind) {
-    case "topic-create": {
-      const iconColor = optInt("iconColor");
-      if (iconColor !== void 0 && !TOPIC_COLORS.includes(iconColor)) {
-        throw new AdminActionError(`iconColor must be one of ${TOPIC_COLORS.join(", ")}`);
-      }
-      return {
-        kind: "topic-create",
-        name: text2("name", 1, 128),
-        ...defined("iconColor", iconColor),
-        ...defined("iconEmoji", emoji())
-      };
-    }
-    case "topic-edit":
-      return {
-        kind: "topic-edit",
-        threadId: int("threadId"),
-        ...defined("name", optText("name", 0, 128)),
-        ...defined("iconEmoji", emoji())
-      };
-    case "topic-close":
-    case "topic-reopen":
-    case "topic-delete":
-    case "topic-unpin-all":
-      return { kind, threadId: int("threadId") };
-    case "general-edit":
-      return { kind: "general-edit", name: text2("name", 1, 128) };
-    case "general-close":
-    case "general-reopen":
-    case "general-hide":
-    case "general-unhide":
-    case "general-unpin-all":
-    case "topic-icons":
-    case "unpin-all":
-    case "invite-export":
-    case "delete-photo":
-    case "admins":
-    case "member-count":
-    case "watch-members":
-    case "unwatch-members":
-      return { kind };
-    case "bot-topic-settings": {
-      const settings = {
-        ...defined("hasTopics", optBool("hasTopics")),
-        ...defined("usersCreateTopics", optBool("usersCreateTopics")),
-        ...defined("sidebar", optBool("sidebar"))
-      };
-      if (Object.keys(settings).length === 0) {
-        throw new AdminActionError(
-          "bot-topic-settings needs hasTopics, usersCreateTopics or sidebar"
-        );
-      }
-      return { kind: "bot-topic-settings", ...settings };
-    }
-    case "pin":
-      return {
-        kind: "pin",
-        messageId: int("messageId"),
-        ...defined("silent", optBool("silent"))
-      };
-    case "unpin":
-      return { kind: "unpin", ...defined("messageId", optInt("messageId")) };
-    case "delete-messages": {
-      const ids = r.messageIds;
-      if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || !ids.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
-        throw new AdminActionError("messageIds must be 1-100 message ids");
-      }
-      return { kind: "delete-messages", messageIds: [...new Set(ids)] };
-    }
-    case "invite-create":
-      return { kind: "invite-create", ...inviteOptions() };
-    case "invite-edit":
-      return { kind: "invite-edit", link: link(), ...inviteOptions() };
-    case "invite-revoke":
-      return { kind: "invite-revoke", link: link() };
-    case "join-approve":
-    case "join-decline":
-    case "unban":
-    case "member":
-      return { kind, userId: userId() };
-    case "set-title":
-      return { kind: "set-title", title: text2("title", 1, 128) };
-    case "set-description":
-      return { kind: "set-description", description: text2("description", 0, 255) };
-    case "set-photo": {
-      const path10 = text2("path", 1, 4096);
-      if (!path10.startsWith("/")) {
-        throw new AdminActionError("path must be an absolute path");
-      }
-      return { kind: "set-photo", path: path10 };
-    }
-    case "set-permissions":
-      return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
-    case "ban":
-      return {
-        kind: "ban",
-        userId: userId(),
-        ...defined("untilDate", optInt("untilDate")),
-        ...defined("revokeMessages", optBool("revokeMessages"))
-      };
-    case "restrict":
-      return {
-        kind: "restrict",
-        userId: userId(),
-        permissions: rights("permissions", MEMBER_PERMISSIONS),
-        ...defined("untilDate", optInt("untilDate"))
-      };
-    case "promote": {
-      const title = optText("customTitle", 0, 16);
-      if (title !== void 0 && new RegExp("\\p{Extended_Pictographic}", "u").test(title)) {
-        throw new AdminActionError("customTitle may not contain emoji");
-      }
-      return {
-        kind: "promote",
-        userId: userId(),
-        rights: rights("rights", ADMIN_RIGHTS),
-        ...defined("customTitle", title)
-      };
-    }
-    case "member-events":
-      return { kind: "member-events", ...defined("limit", checkMax(optInt("limit"), 200)) };
-    case "grant-access":
-      throw new AdminActionError("grant access with the access request, not an admin action");
-    case "managed-token":
-    case "managed-access":
-      throw new AdminActionError("manage bots with the bots request, not an admin action");
-  }
-}
-__name(parseAdminAction, "parseAdminAction");
-function checkLimit(value) {
-  if (value !== void 0 && value > 99999) {
-    throw new AdminActionError("memberLimit must be 1-99999");
-  }
-  return value;
-}
-__name(checkLimit, "checkLimit");
-function checkMax(value, max) {
-  if (value !== void 0 && value > max) {
-    throw new AdminActionError(`limit must be at most ${max}`);
-  }
-  return value;
-}
-__name(checkMax, "checkMax");
-function defined(key, value) {
-  return value === void 0 ? {} : { [key]: value };
-}
-__name(defined, "defined");
-
-// src/shared/buttons.ts
-var BUTTON_WHO = ["owner", "access"];
-function parseButtonWho(value, what = "who") {
-  if (typeof value !== "string" || !BUTTON_WHO.includes(value)) {
-    throw new Error(`${what} must be ${BUTTON_WHO.join(" or ")}`);
-  }
-  return value;
-}
-__name(parseButtonWho, "parseButtonWho");
-var BUTTON_LIMITS = {
-  /** Buttons in one row. */
-  perRow: 8,
-  /** Buttons under one message. */
-  total: 100,
-  text: 64,
-  label: 256,
-  /** Telegram's limit for answerCallbackQuery text. */
-  toast: 200,
-  /** A private reply to a press: one message. */
-  reply: 4096,
-  url: 2048,
-  /** Telegram's limit for copy_text. */
-  copy: 256
-};
-function parseButtons(value) {
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error("buttons must be a list of rows, each a list of buttons");
-  }
-  let total = 0;
-  const rows = value.map((row, r) => {
-    if (!Array.isArray(row) || row.length === 0) {
-      throw new Error(`buttons row ${r + 1} must be a non-empty list of buttons`);
-    }
-    if (row.length > BUTTON_LIMITS.perRow) {
-      throw new Error(`buttons row ${r + 1} has more than ${BUTTON_LIMITS.perRow} buttons`);
-    }
-    total += row.length;
-    return row.map((button, b) => parseButton(button, `button ${b + 1} of row ${r + 1}`));
-  });
-  if (total > BUTTON_LIMITS.total) {
-    throw new Error(`at most ${BUTTON_LIMITS.total} buttons under one message`);
-  }
-  return rows;
-}
-__name(parseButtons, "parseButtons");
-function parseButton(value, where) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${where} must be an object with a text`);
-  }
-  const button = value;
-  const known = ["text", "label", "toast", "reply", "who", "url", "copy"];
-  const unknown = Object.keys(button).filter((key) => !known.includes(key));
-  if (unknown.length > 0) {
-    throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
-  }
-  const text2 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
-  const kinds = ["url", "copy"].filter((key) => button[key] !== void 0);
-  if (kinds.length > 1) {
-    throw new Error(`${where}: a button is a link (url) or a copy button (copy), not both`);
-  }
-  if (button.url !== void 0) {
-    if (callbackOnly(button)) {
-      throw new Error(`${where}: label, toast, reply and who are for callback buttons, not links`);
-    }
-    const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
-    if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
-      throw new Error(`${where}: url must start with https:// or tg://`);
-    }
-    return { text: text2, url };
-  }
-  if (button.copy !== void 0) {
-    if (callbackOnly(button)) {
-      throw new Error(
-        `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
-      );
-    }
-    return { text: text2, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
-  }
-  const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
-  const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
-  const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
-  const who = button.who === void 0 ? void 0 : parseButtonWho(button.who, `${where} who`);
-  return {
-    text: text2,
-    ...label !== void 0 && { label },
-    ...toast !== void 0 && { toast },
-    ...reply !== void 0 && { reply },
-    ...who !== void 0 && { who }
-  };
-}
-__name(parseButton, "parseButton");
-function callbackOnly(button) {
-  return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);
-}
-__name(callbackOnly, "callbackOnly");
-function textField(value, what, max) {
-  if (typeof value !== "string" || value.trim() === "" || value.length > max) {
-    throw new Error(`${what} must be a non-empty text of up to ${max} characters`);
-  }
-  return value;
-}
-__name(textField, "textField");
-
-// src/shared/chat-actions.ts
-var CHAT_ACTIONS = [
-  "typing",
-  "upload_photo",
-  "record_video",
-  "upload_video",
-  "record_voice",
-  "upload_voice",
-  "upload_document",
-  "choose_sticker",
-  "find_location",
-  "record_video_note",
-  "upload_video_note"
-];
-function isChatAction(value) {
-  return typeof value === "string" && CHAT_ACTIONS.includes(value);
-}
-__name(isChatAction, "isChatAction");
-var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
-var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
-
-// src/shared/client.ts
-import { connect } from "node:net";
-
-// src/shared/ndjson.ts
-var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
-var NdjsonError = class extends Error {
-  static {
-    __name(this, "NdjsonError");
-  }
-  name = "NdjsonError";
-};
-function encode(message) {
-  return `${JSON.stringify(message)}
-`;
-}
-__name(encode, "encode");
-var NdjsonDecoder = class {
-  static {
-    __name(this, "NdjsonDecoder");
-  }
-  #buffer = "";
-  #maxLineLength;
-  constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
-    this.#maxLineLength = maxLineLength;
-  }
-  /**
-   * Feeds a chunk and returns the values of every line it completes.
-   * Blank lines are skipped. Throws {@link NdjsonError} on a malformed line or
-   * when a line exceeds the length limit; the decoder must then be discarded.
-   */
-  push(chunk) {
-    this.#buffer += chunk;
-    const values2 = [];
-    let newline = this.#buffer.indexOf("\n");
-    while (newline !== -1) {
-      const line = this.#buffer.slice(0, newline).trim();
-      this.#buffer = this.#buffer.slice(newline + 1);
-      if (line.length > this.#maxLineLength) {
-        throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
-      }
-      if (line !== "") {
-        values2.push(parseLine(line));
-      }
-      newline = this.#buffer.indexOf("\n");
-    }
-    if (this.#buffer.length > this.#maxLineLength) {
-      throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
-    }
-    return values2;
-  }
-  /** True when a partial line is buffered (the stream ended mid-message). */
-  get hasPartialLine() {
-    return this.#buffer.trim() !== "";
-  }
-};
-function parseLine(line) {
-  try {
-    return JSON.parse(line);
-  } catch (error) {
-    throw new NdjsonError(`malformed JSON line: ${error.message}`);
-  }
-}
-__name(parseLine, "parseLine");
-
 // src/shared/config.ts
 var import_yaml = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";
@@ -23587,6 +23080,9 @@ function normalizeTag(value) {
   return TAG.test(tag) ? tag : void 0;
 }
 __name(normalizeTag, "normalizeTag");
+
+// src/shared/topic-watch.ts
+var TOPIC_EVENTS = ["message", "topic-closed", "topic-reopened", "topic-renamed"];
 
 // src/shared/watch.ts
 var GITHUB_EVENTS = [
@@ -25455,19 +24951,99 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
   };
 }
 __name(parseGuardAnswer, "parseGuardAnswer");
-var WATCH_KEYS = ["github"];
+var WATCH_KEYS = ["github", "topics"];
 var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 var REPO_WATCH_KEYS = ["source", "events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
 var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseWatch(value, where, baseDir) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, WATCH_KEYS, where);
-  if (map.github === void 0 || map.github === null) {
-    return {};
-  }
-  return { github: parseGithubWatch(map.github, `${where}.github`, baseDir) };
+  const topics = map.topics === void 0 || map.topics === null ? [] : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
+  return {
+    ...map.github !== void 0 && map.github !== null && { github: parseGithubWatch(map.github, `${where}.github`, baseDir) },
+    ...topics.length > 0 && { topics }
+  };
 }
 __name(parseWatch, "parseWatch");
+function parseTopicWatches(value, where, baseDir) {
+  const watches = [];
+  for (const [chatKey, topics] of Object.entries(expectMap(value, where))) {
+    const at = `${where}.${chatKey}`;
+    const chatId = Number(chatKey);
+    if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      throw new ConfigError(`${at}: topics are keyed by a group's chat id (negative)`);
+    }
+    for (const [threadKey, entry] of Object.entries(expectMap(topics, at))) {
+      const entryAt = `${at}.${threadKey}`;
+      const threadId = Number(threadKey);
+      if (!Number.isSafeInteger(threadId) || threadId <= 0) {
+        throw new ConfigError(`${entryAt}: a topic is keyed by its thread id`);
+      }
+      watches.push(
+        parseTopicWatch(chatId, threadId, entry ?? {}, entryAt, { files: true, baseDir })
+      );
+    }
+  }
+  return watches;
+}
+__name(parseTopicWatches, "parseTopicWatches");
+var TOPIC_WATCH_KEYS = ["route", "instructions", "model", "from", "events"];
+var TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
+function parseTopicWatch(chatId, threadId, value, where, options2 = {}) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(
+    map,
+    options2.files === true ? [...TOPIC_WATCH_KEYS, ...TOPIC_WATCH_FILE_KEYS] : TOPIC_WATCH_KEYS,
+    where
+  );
+  const readInstructions = /* @__PURE__ */ __name((file, at) => readInstructionsFile(file, at, options2.baseDir), "readInstructions");
+  const spec = looseRouteSpecOf(map, where, {
+    allowed: TAG_ROUTES,
+    default: "agent",
+    refused: {
+      deterministic: "a topic's messages have no fixed answer; route them to agent, delegate or triage"
+    },
+    readInstructions
+  });
+  const definition = looseRouteDefinition(spec);
+  const watch = {
+    chatId,
+    threadId,
+    route: spec.route,
+    from: "all",
+    events: [...TOPIC_EVENTS],
+    ...definition?.instructions !== void 0 && { instructions: definition.instructions },
+    ...definition?.model !== void 0 && { model: definition.model }
+  };
+  if (map.from !== void 0) {
+    if (typeof map.from !== "string" || !TAG_FROM.includes(map.from)) {
+      throw new ConfigError(`${where}.from must be one of ${TAG_FROM.join(", ")}`);
+    }
+    watch.from = map.from;
+  }
+  if (map.events !== void 0) {
+    if (!Array.isArray(map.events) || map.events.length === 0) {
+      throw new ConfigError(`${where}.events must list events: ${TOPIC_EVENTS.join(", ")}`);
+    }
+    const events = [];
+    for (const event of map.events) {
+      if (!TOPIC_EVENTS.includes(event)) {
+        throw new ConfigError(
+          `${where}.events: unknown event ${String(event)}; known: ${TOPIC_EVENTS.join(", ")}`
+        );
+      }
+      if (!events.includes(event)) {
+        events.push(event);
+      }
+    }
+    watch.events = events;
+  }
+  if (map.stranger !== void 0) {
+    watch.stranger = parseTagStranger(map.stranger, `${where}.stranger`, readInstructions);
+  }
+  return watch;
+}
+__name(parseTopicWatch, "parseTopicWatch");
 function parseGithubWatch(value, where, baseDir) {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, GITHUB_WATCH_KEYS, where);
@@ -25845,6 +25421,523 @@ function botList(config) {
   return [...config.bots.keys()].join(", ");
 }
 __name(botList, "botList");
+
+// src/shared/admin.ts
+var TOPIC_COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047];
+var MEMBER_PERMISSIONS = [
+  "can_send_messages",
+  "can_send_audios",
+  "can_send_documents",
+  "can_send_photos",
+  "can_send_videos",
+  "can_send_video_notes",
+  "can_send_voice_notes",
+  "can_send_polls",
+  "can_send_other_messages",
+  "can_add_web_page_previews",
+  "can_change_info",
+  "can_invite_users",
+  "can_pin_messages",
+  "can_manage_topics"
+];
+var ADMIN_RIGHTS = [
+  "is_anonymous",
+  "can_manage_chat",
+  "can_delete_messages",
+  "can_manage_video_chats",
+  "can_restrict_members",
+  "can_promote_members",
+  "can_change_info",
+  "can_invite_users",
+  "can_post_stories",
+  "can_edit_stories",
+  "can_delete_stories",
+  "can_post_messages",
+  "can_edit_messages",
+  "can_pin_messages",
+  "can_manage_topics"
+];
+var ACTIONS = {
+  "topic-create": { right: "can_manage_topics", privateOk: true },
+  // Telegram lets the bot edit, close and reopen topics it created without the right.
+  "topic-edit": { privateOk: true },
+  "topic-close": {},
+  "topic-reopen": {},
+  "topic-delete": { right: "can_delete_messages", destructive: true, privateOk: true },
+  "topic-unpin-all": { right: "can_pin_messages", privateOk: true },
+  "general-edit": { right: "can_manage_topics" },
+  "general-close": { right: "can_manage_topics" },
+  "general-reopen": { right: "can_manage_topics" },
+  "general-hide": { right: "can_manage_topics" },
+  "general-unhide": { right: "can_manage_topics" },
+  "general-unpin-all": { right: "can_pin_messages" },
+  "topic-icons": { read: true, noChat: true },
+  "bot-topic-settings": { noChat: true },
+  pin: { right: "can_pin_messages" },
+  unpin: { right: "can_pin_messages" },
+  "unpin-all": { right: "can_pin_messages" },
+  // The bot may delete its own messages without the right; Telegram decides.
+  "delete-messages": { destructive: true, privateOk: true },
+  "invite-create": { right: "can_invite_users" },
+  "invite-edit": { right: "can_invite_users" },
+  "invite-revoke": { right: "can_invite_users" },
+  // Exporting makes a new primary link and revokes the old one.
+  "invite-export": { right: "can_invite_users", destructive: true },
+  "join-approve": { right: "can_invite_users" },
+  "join-decline": { right: "can_invite_users" },
+  "set-title": { right: "can_change_info" },
+  "set-description": { right: "can_change_info" },
+  "set-photo": { right: "can_change_info", destructive: true },
+  "delete-photo": { right: "can_change_info", destructive: true },
+  "set-permissions": { right: "can_restrict_members", destructive: true },
+  ban: { right: "can_restrict_members", destructive: true },
+  unban: { right: "can_restrict_members" },
+  restrict: { right: "can_restrict_members", destructive: true },
+  promote: { right: "can_promote_members", destructive: true },
+  admins: { read: true },
+  member: { read: true },
+  "member-count": { read: true },
+  "member-events": { read: true, local: true, privateOk: true },
+  "watch-members": { read: true, local: true },
+  "unwatch-members": { read: true, local: true },
+  // Anything in a chat reaches the model as data; a crafted message could ask it to grant access.
+  "grant-access": { noChat: true, local: true, alwaysConfirm: true },
+  // A new token, or who may use a bot the owner owns: the owner's call, whatever the policy.
+  "managed-token": { noChat: true, local: true, alwaysConfirm: true },
+  "managed-access": { noChat: true, local: true, alwaysConfirm: true }
+};
+var AdminActionError = class extends Error {
+  static {
+    __name(this, "AdminActionError");
+  }
+  name = "AdminActionError";
+};
+function parseAdminAction(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new AdminActionError("action must be an object");
+  }
+  const r = value;
+  const kind = r.kind;
+  if (typeof kind !== "string" || !Object.hasOwn(ACTIONS, kind)) {
+    throw new AdminActionError(`unknown action kind ${JSON.stringify(kind)}`);
+  }
+  const int = /* @__PURE__ */ __name((name, min = 1) => {
+    const v = r[name];
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < min) {
+      throw new AdminActionError(`${name} must be an integer of at least ${min}`);
+    }
+    return v;
+  }, "int");
+  const optInt = /* @__PURE__ */ __name((name, min = 1) => r[name] === void 0 ? void 0 : int(name, min), "optInt");
+  const userId = /* @__PURE__ */ __name(() => {
+    const v = r.userId;
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v === 0) {
+      throw new AdminActionError("userId must be a Telegram user id");
+    }
+    return v;
+  }, "userId");
+  const text2 = /* @__PURE__ */ __name((name, min, max) => {
+    const v = r[name];
+    if (typeof v !== "string" || v.length < min || v.length > max) {
+      throw new AdminActionError(`${name} must be a text of ${min}-${max} characters`);
+    }
+    return v;
+  }, "text");
+  const optText = /* @__PURE__ */ __name((name, min, max) => r[name] === void 0 ? void 0 : text2(name, min, max), "optText");
+  const optBool = /* @__PURE__ */ __name((name) => {
+    const v = r[name];
+    if (v === void 0) {
+      return void 0;
+    }
+    if (typeof v !== "boolean") {
+      throw new AdminActionError(`${name} must be true or false`);
+    }
+    return v;
+  }, "optBool");
+  const rights = /* @__PURE__ */ __name((name, allowed) => {
+    const v = r[name];
+    if (v === null || typeof v !== "object" || Array.isArray(v)) {
+      throw new AdminActionError(`${name} must be a map of rights to true or false`);
+    }
+    const out = {};
+    for (const [key, on] of Object.entries(v)) {
+      if (!allowed.includes(key) || typeof on !== "boolean") {
+        throw new AdminActionError(
+          `${name}: ${key} is not one of ${allowed.join(", ")} (each true or false)`
+        );
+      }
+      out[key] = on;
+    }
+    return out;
+  }, "rights");
+  const emoji = /* @__PURE__ */ __name(() => {
+    const v = r.iconEmoji;
+    if (v === void 0) {
+      return void 0;
+    }
+    if (typeof v !== "string" || !/^\d{0,32}$/.test(v)) {
+      throw new AdminActionError("iconEmoji must be a custom emoji id (digits), or empty");
+    }
+    return v;
+  }, "emoji");
+  const link = /* @__PURE__ */ __name(() => {
+    const v = text2("link", 1, 256);
+    if (!/^https:\/\/t\.me\/\S+$/.test(v)) {
+      throw new AdminActionError("link must be a https://t.me/\u2026 invite link");
+    }
+    return v;
+  }, "link");
+  const inviteOptions = /* @__PURE__ */ __name(() => ({
+    ...defined("name", optText("name", 0, 32)),
+    ...defined("expireDate", optInt("expireDate")),
+    ...defined("memberLimit", checkLimit(optInt("memberLimit"))),
+    ...defined("joinRequest", optBool("joinRequest"))
+  }), "inviteOptions");
+  switch (kind) {
+    case "topic-create": {
+      const iconColor = optInt("iconColor");
+      if (iconColor !== void 0 && !TOPIC_COLORS.includes(iconColor)) {
+        throw new AdminActionError(`iconColor must be one of ${TOPIC_COLORS.join(", ")}`);
+      }
+      let watch;
+      if (r.watch !== void 0 && r.watch !== null) {
+        try {
+          const { chatId: _c, threadId: _t, ...spec } = parseTopicWatch(-1, 1, r.watch, "watch");
+          watch = spec;
+        } catch (error) {
+          throw new AdminActionError(error.message);
+        }
+      }
+      return {
+        kind: "topic-create",
+        name: text2("name", 1, 128),
+        ...defined("iconColor", iconColor),
+        ...defined("iconEmoji", emoji()),
+        ...defined("watch", watch)
+      };
+    }
+    case "topic-edit":
+      return {
+        kind: "topic-edit",
+        threadId: int("threadId"),
+        ...defined("name", optText("name", 0, 128)),
+        ...defined("iconEmoji", emoji())
+      };
+    case "topic-close":
+    case "topic-reopen":
+    case "topic-delete":
+    case "topic-unpin-all":
+      return { kind, threadId: int("threadId") };
+    case "general-edit":
+      return { kind: "general-edit", name: text2("name", 1, 128) };
+    case "general-close":
+    case "general-reopen":
+    case "general-hide":
+    case "general-unhide":
+    case "general-unpin-all":
+    case "topic-icons":
+    case "unpin-all":
+    case "invite-export":
+    case "delete-photo":
+    case "admins":
+    case "member-count":
+    case "watch-members":
+    case "unwatch-members":
+      return { kind };
+    case "bot-topic-settings": {
+      const settings = {
+        ...defined("hasTopics", optBool("hasTopics")),
+        ...defined("usersCreateTopics", optBool("usersCreateTopics")),
+        ...defined("sidebar", optBool("sidebar"))
+      };
+      if (Object.keys(settings).length === 0) {
+        throw new AdminActionError(
+          "bot-topic-settings needs hasTopics, usersCreateTopics or sidebar"
+        );
+      }
+      return { kind: "bot-topic-settings", ...settings };
+    }
+    case "pin":
+      return {
+        kind: "pin",
+        messageId: int("messageId"),
+        ...defined("silent", optBool("silent"))
+      };
+    case "unpin":
+      return { kind: "unpin", ...defined("messageId", optInt("messageId")) };
+    case "delete-messages": {
+      const ids = r.messageIds;
+      if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || !ids.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
+        throw new AdminActionError("messageIds must be 1-100 message ids");
+      }
+      return { kind: "delete-messages", messageIds: [...new Set(ids)] };
+    }
+    case "invite-create":
+      return { kind: "invite-create", ...inviteOptions() };
+    case "invite-edit":
+      return { kind: "invite-edit", link: link(), ...inviteOptions() };
+    case "invite-revoke":
+      return { kind: "invite-revoke", link: link() };
+    case "join-approve":
+    case "join-decline":
+    case "unban":
+    case "member":
+      return { kind, userId: userId() };
+    case "set-title":
+      return { kind: "set-title", title: text2("title", 1, 128) };
+    case "set-description":
+      return { kind: "set-description", description: text2("description", 0, 255) };
+    case "set-photo": {
+      const path10 = text2("path", 1, 4096);
+      if (!path10.startsWith("/")) {
+        throw new AdminActionError("path must be an absolute path");
+      }
+      return { kind: "set-photo", path: path10 };
+    }
+    case "set-permissions":
+      return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
+    case "ban":
+      return {
+        kind: "ban",
+        userId: userId(),
+        ...defined("untilDate", optInt("untilDate")),
+        ...defined("revokeMessages", optBool("revokeMessages"))
+      };
+    case "restrict":
+      return {
+        kind: "restrict",
+        userId: userId(),
+        permissions: rights("permissions", MEMBER_PERMISSIONS),
+        ...defined("untilDate", optInt("untilDate"))
+      };
+    case "promote": {
+      const title = optText("customTitle", 0, 16);
+      if (title !== void 0 && new RegExp("\\p{Extended_Pictographic}", "u").test(title)) {
+        throw new AdminActionError("customTitle may not contain emoji");
+      }
+      return {
+        kind: "promote",
+        userId: userId(),
+        rights: rights("rights", ADMIN_RIGHTS),
+        ...defined("customTitle", title)
+      };
+    }
+    case "member-events":
+      return { kind: "member-events", ...defined("limit", checkMax(optInt("limit"), 200)) };
+    case "grant-access":
+      throw new AdminActionError("grant access with the access request, not an admin action");
+    case "managed-token":
+    case "managed-access":
+      throw new AdminActionError("manage bots with the bots request, not an admin action");
+  }
+}
+__name(parseAdminAction, "parseAdminAction");
+function checkLimit(value) {
+  if (value !== void 0 && value > 99999) {
+    throw new AdminActionError("memberLimit must be 1-99999");
+  }
+  return value;
+}
+__name(checkLimit, "checkLimit");
+function checkMax(value, max) {
+  if (value !== void 0 && value > max) {
+    throw new AdminActionError(`limit must be at most ${max}`);
+  }
+  return value;
+}
+__name(checkMax, "checkMax");
+function defined(key, value) {
+  return value === void 0 ? {} : { [key]: value };
+}
+__name(defined, "defined");
+
+// src/shared/buttons.ts
+var BUTTON_WHO = ["owner", "access"];
+function parseButtonWho(value, what = "who") {
+  if (typeof value !== "string" || !BUTTON_WHO.includes(value)) {
+    throw new Error(`${what} must be ${BUTTON_WHO.join(" or ")}`);
+  }
+  return value;
+}
+__name(parseButtonWho, "parseButtonWho");
+var BUTTON_LIMITS = {
+  /** Buttons in one row. */
+  perRow: 8,
+  /** Buttons under one message. */
+  total: 100,
+  text: 64,
+  label: 256,
+  /** Telegram's limit for answerCallbackQuery text. */
+  toast: 200,
+  /** A private reply to a press: one message. */
+  reply: 4096,
+  url: 2048,
+  /** Telegram's limit for copy_text. */
+  copy: 256
+};
+function parseButtons(value) {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error("buttons must be a list of rows, each a list of buttons");
+  }
+  let total = 0;
+  const rows = value.map((row, r) => {
+    if (!Array.isArray(row) || row.length === 0) {
+      throw new Error(`buttons row ${r + 1} must be a non-empty list of buttons`);
+    }
+    if (row.length > BUTTON_LIMITS.perRow) {
+      throw new Error(`buttons row ${r + 1} has more than ${BUTTON_LIMITS.perRow} buttons`);
+    }
+    total += row.length;
+    return row.map((button, b) => parseButton(button, `button ${b + 1} of row ${r + 1}`));
+  });
+  if (total > BUTTON_LIMITS.total) {
+    throw new Error(`at most ${BUTTON_LIMITS.total} buttons under one message`);
+  }
+  return rows;
+}
+__name(parseButtons, "parseButtons");
+function parseButton(value, where) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be an object with a text`);
+  }
+  const button = value;
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy"];
+  const unknown = Object.keys(button).filter((key) => !known.includes(key));
+  if (unknown.length > 0) {
+    throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
+  }
+  const text2 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
+  const kinds = ["url", "copy"].filter((key) => button[key] !== void 0);
+  if (kinds.length > 1) {
+    throw new Error(`${where}: a button is a link (url) or a copy button (copy), not both`);
+  }
+  if (button.url !== void 0) {
+    if (callbackOnly(button)) {
+      throw new Error(`${where}: label, toast, reply and who are for callback buttons, not links`);
+    }
+    const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
+    if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
+      throw new Error(`${where}: url must start with https:// or tg://`);
+    }
+    return { text: text2, url };
+  }
+  if (button.copy !== void 0) {
+    if (callbackOnly(button)) {
+      throw new Error(
+        `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
+      );
+    }
+    return { text: text2, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
+  }
+  const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
+  const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
+  const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
+  const who = button.who === void 0 ? void 0 : parseButtonWho(button.who, `${where} who`);
+  return {
+    text: text2,
+    ...label !== void 0 && { label },
+    ...toast !== void 0 && { toast },
+    ...reply !== void 0 && { reply },
+    ...who !== void 0 && { who }
+  };
+}
+__name(parseButton, "parseButton");
+function callbackOnly(button) {
+  return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);
+}
+__name(callbackOnly, "callbackOnly");
+function textField(value, what, max) {
+  if (typeof value !== "string" || value.trim() === "" || value.length > max) {
+    throw new Error(`${what} must be a non-empty text of up to ${max} characters`);
+  }
+  return value;
+}
+__name(textField, "textField");
+
+// src/shared/chat-actions.ts
+var CHAT_ACTIONS = [
+  "typing",
+  "upload_photo",
+  "record_video",
+  "upload_video",
+  "record_voice",
+  "upload_voice",
+  "upload_document",
+  "choose_sticker",
+  "find_location",
+  "record_video_note",
+  "upload_video_note"
+];
+function isChatAction(value) {
+  return typeof value === "string" && CHAT_ACTIONS.includes(value);
+}
+__name(isChatAction, "isChatAction");
+var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
+var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
+
+// src/shared/client.ts
+import { connect } from "node:net";
+
+// src/shared/ndjson.ts
+var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
+var NdjsonError = class extends Error {
+  static {
+    __name(this, "NdjsonError");
+  }
+  name = "NdjsonError";
+};
+function encode(message) {
+  return `${JSON.stringify(message)}
+`;
+}
+__name(encode, "encode");
+var NdjsonDecoder = class {
+  static {
+    __name(this, "NdjsonDecoder");
+  }
+  #buffer = "";
+  #maxLineLength;
+  constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
+    this.#maxLineLength = maxLineLength;
+  }
+  /**
+   * Feeds a chunk and returns the values of every line it completes.
+   * Blank lines are skipped. Throws {@link NdjsonError} on a malformed line or
+   * when a line exceeds the length limit; the decoder must then be discarded.
+   */
+  push(chunk) {
+    this.#buffer += chunk;
+    const values2 = [];
+    let newline = this.#buffer.indexOf("\n");
+    while (newline !== -1) {
+      const line = this.#buffer.slice(0, newline).trim();
+      this.#buffer = this.#buffer.slice(newline + 1);
+      if (line.length > this.#maxLineLength) {
+        throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
+      }
+      if (line !== "") {
+        values2.push(parseLine(line));
+      }
+      newline = this.#buffer.indexOf("\n");
+    }
+    if (this.#buffer.length > this.#maxLineLength) {
+      throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
+    }
+    return values2;
+  }
+  /** True when a partial line is buffered (the stream ended mid-message). */
+  get hasPartialLine() {
+    return this.#buffer.trim() !== "";
+  }
+};
+function parseLine(line) {
+  try {
+    return JSON.parse(line);
+  } catch (error) {
+    throw new NdjsonError(`malformed JSON line: ${error.message}`);
+  }
+}
+__name(parseLine, "parseLine");
 
 // src/shared/permission.ts
 var MAX_TOOL_LENGTH = 200;
@@ -26424,6 +26517,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
+        ...message.topicWatches !== void 0 && { topicWatches: message.topicWatches },
         ...message.settings !== void 0 && { settings: message.settings },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
@@ -28248,6 +28342,18 @@ async function request(verb, sessionId) {
         throw new Error("tags --set reads a JSON list of overrides on stdin");
       }
       return { type: "tags", sessionId, overrides };
+    }
+    case "topic-watches": {
+      if (values.set !== true) {
+        return { type: "topic-watches", sessionId };
+      }
+      let watches;
+      try {
+        watches = JSON.parse(await readStdin());
+      } catch {
+        throw new Error("topic-watches --set reads a JSON list of watches on stdin");
+      }
+      return { type: "topic-watches", sessionId, watches };
     }
     case "managed-bots": {
       let ask;

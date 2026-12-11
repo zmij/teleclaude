@@ -3,6 +3,9 @@
 A bot can watch hashtags: a message tagged `#bug` in a team group reaches the attached session even
 when nobody addressed the bot, and tagged messages can be kept longer than the bot's retention.
 
+To route every message of a forum topic instead, tagged or not, watch the topic: see
+[topic watches](watch.md#topics). A routed hashtag wins over a topic watch on the same message.
+
 ## Setting it up
 
 Watched tags are configured per bot, under `tags:` in `~/.config/teleclaude/config.yaml`:
