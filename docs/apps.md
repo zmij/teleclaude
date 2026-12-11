@@ -156,28 +156,52 @@ button's label (default the app's title). Only someone who may open the app can 
 
 ## Direct links: apps in groups
 
-A direct link, `https://t.me/<bot>/<name>?startapp=<app>`, opens an app as a Mini App from any chat,
-groups included. It needs the bot's own Mini App, registered once with BotFather, whose address is
-teleclaude's launcher at `<public-url>/_tc/launch`:
+A direct link opens an app as a Mini App from any chat, groups included. It needs a Mini App of the
+bot's own, registered once with BotFather, whose URL is teleclaude's launcher,
+`<public-url>/_tc/launch`. Telegram offers two kinds, and either works
+([Telegram's docs](https://core.telegram.org/bots/webapps#launching-the-main-mini-app)):
 
-1. In [@BotFather](https://t.me/BotFather), send `/newapp` and pick the bot.
-2. Give a title and a short description, and upload a 640×360 photo (BotFather asks for one;
-   `/empty` skips the GIF after it).
-3. As the Web App URL, send the launcher: `<public-url>/_tc/launch`, such as
-   `https://example.com/tlc/_tc/launch`.
-4. Choose the short name (3-30 of A-Z, a-z, 0-9 and `_`), such as `apps`. The links become
-   `https://t.me/<bot>/apps`.
-5. Put it in the bot's config and restart the sidecar:
+- **The main Mini App** (recommended: one setting, no `/newapp`). Links are
+  `https://t.me/<bot>?startapp=<app>`.
+  1. In [@BotFather](https://t.me/BotFather), send `/mybots`, pick the bot, then **Bot Settings** →
+     **Configure Mini App** → **Enable Mini App**.
+  2. As its URL, send the launcher: `<public-url>/_tc/launch`, such as
+     `https://example.com/tlc/_tc/launch`.
+  3. In the bot's config, `direct-link: main-app`.
 
-   ```yaml
-   apps:
-     public-url: https://example.com/tlc
-     direct-link: apps # the short name from BotFather
-   ```
+  The bot's profile then also shows a **Launch app** button. Opened from there (or from the
+  menu), the launch names no app, so the launcher lists the apps that person may open, checked
+  from Telegram's launch data as any launch; tapping one opens it. Apps they may not open aren't
+  listed, and someone who may open none is told there's nothing to open.
+- **A `/newapp` Mini App**, with a short name. Links are `https://t.me/<bot>/<name>?startapp=<app>`.
+  1. In @BotFather, send `/newapp` and pick the bot.
+  2. Give a title and a short description, and upload a 640×360 photo (BotFather asks for one;
+     `/empty` skips the GIF after it).
+  3. As the Web App URL, send the launcher: `<public-url>/_tc/launch`.
+  4. Choose the short name (3-30 of A-Z, a-z, 0-9 and `_`), such as `apps`. The links become
+     `https://t.me/<bot>/apps`.
+  5. In the bot's config, `direct-link: <short name>`, such as `direct-link: apps`.
+
+Then restart the sidecar:
+
+```yaml
+apps:
+  public-url: https://example.com/tlc
+  direct-link: main-app # or the short name of a /newapp Mini App, such as apps
+```
+
+`main-app` can't be a short name (they have no `-`), so it always means the main Mini App.
+
+**Fullscreen.** BotFather can open the main Mini App in fullscreen (its launch mode), and a link
+can ask for `mode=fullscreen`. Telegram's own buttons then sit over the top of the page. The
+launcher keeps clear of them, and apps opened this way should too: load `telegram-web-app.js` and
+pad with its safe-area variables, the device's (`--tg-safe-area-inset-top`, `-right`, `-bottom`,
+`-left`) plus Telegram's controls (`--tg-content-safe-area-inset-*`), for example
+`padding-top: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px))`.
 
 Then `app_link` with `shared: true` and a group's `chat_id` (and `thread_id` for a topic) posts one
 **Open** button in the group that anyone there may tap; there is no entry link and nothing personal
-in it. A `param` travels in the link as `startapp=<app>__<param>`. Apps whose access is `owner`
+in it. A `param` travels in the link as `startapp=<app>__<param>`, with either kind. Apps whose access is `owner`
 can't be shared this way; change the app's access first.
 
 When someone taps the button, Telegram opens the launcher with its signed launch data:

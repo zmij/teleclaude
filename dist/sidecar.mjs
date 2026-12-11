@@ -25032,6 +25032,11 @@ function isModelHandler(handler) {
 }
 __name(isModelHandler, "isModelHandler");
 var DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
+var DIRECT_LINK_MAIN = "main-app";
+function isDirectLink(value) {
+  return value === DIRECT_LINK_MAIN || DIRECT_LINK_NAME.test(value);
+}
+__name(isDirectLink, "isDirectLink");
 var DEFAULT_MAX_APPS = 30;
 var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
@@ -29552,9 +29557,9 @@ function parseApps(value, where, baseDir) {
     throw new ConfigError(`${where}.unused-after must be at least 2d`);
   }
   const directLink = map["direct-link"];
-  if (directLink !== void 0 && directLink !== null && (typeof directLink !== "string" || !DIRECT_LINK_NAME.test(directLink))) {
+  if (directLink !== void 0 && directLink !== null && (typeof directLink !== "string" || !isDirectLink(directLink))) {
     throw new ConfigError(
-      `${where}.direct-link must be the short name of the bot's Mini App from BotFather (3-30 of A-Z, a-z, 0-9 and _)`
+      `${where}.direct-link must be main-app (the bot's main Mini App) or the short name of a Mini App from BotFather's /newapp (3-30 of A-Z, a-z, 0-9 and _)`
     );
   }
   const permanent = [];
@@ -36648,9 +36653,11 @@ var AppsService = class {
     return `${this.#deps.config.publicUrl}${app.mount}`;
   }
   /**
-   * The app's direct link (`t.me/<bot>/<name>?startapp=...`), which opens it
-   * as a Mini App from any chat; undefined without `direct-link` or before
-   * the bot knows its username.
+   * The app's direct link, which opens it as a Mini App from any chat:
+   * `t.me/<bot>?startapp=...` through the bot's main Mini App
+   * (`direct-link: main-app`), or `t.me/<bot>/<name>?startapp=...` through a
+   * `/newapp` Mini App; undefined without `direct-link` or before the bot
+   * knows its username.
    */
   directLink(app, param) {
     const name = this.#deps.config.directLink;
@@ -36658,7 +36665,8 @@ var AppsService = class {
     if (name === void 0 || bot === void 0 || bot === "") {
       return void 0;
     }
-    return `https://t.me/${bot}/${name}?startapp=${startParamOf(app.id, param)}`;
+    const start = startParamOf(app.id, param);
+    return name === DIRECT_LINK_MAIN ? `https://t.me/${bot}?startapp=${start}` : `https://t.me/${bot}/${name}?startapp=${start}`;
   }
   /** Bot commands of scratch apps: name → description and app. */
   commands() {
@@ -37398,7 +37406,7 @@ var AppsService = class {
     const url = this.directLink(app, action.param);
     if (post === void 0 || url === void 0) {
       throw new AppsError(
-        this.#deps.config.directLink === void 0 ? "shared links need the bot's Mini App: set apps.direct-link to its BotFather short name (docs/apps.md)" : "the bot doesn't know its username yet; try again in a moment"
+        this.#deps.config.directLink === void 0 ? "shared links need the bot's Mini App: set apps.direct-link to main-app (the main Mini App) or a /newapp short name (docs/apps.md)" : "the bot doesn't know its username yet; try again in a moment"
       );
     }
     if (app.spec.access === "owner") {
@@ -37601,9 +37609,12 @@ var AppsService = class {
   /**
    * Signs a person in from a direct link (`/_tc/launch`): the launch's
    * signed `start_param` names the app (it can name nothing else), and the
-   * person is checked as by launch().
+   * person is checked as by launch(). A launch without one (the main Mini
+   * App opened from the bot's profile or menu) names no app: without
+   * `chosen` the answer is the apps this person may open (none they may
+   * not), and with it, that app is opened, checked as by launch().
    */
-  async launchByLink(raw) {
+  async launchByLink(raw, chosen) {
     const check = this.#deps.checkInitData;
     if (check === void 0 || this.#deps.config.directLink === void 0) {
       return { status: 404, code: "not_found", message: "direct links are not set up" };
@@ -37619,11 +37630,26 @@ var AppsService = class {
         message: `launch data refused: ${checked.reason}`
       };
     }
-    const startParam = checked.data.startParam;
-    if (startParam === void 0) {
-      return { status: 404, code: "not_found", message: "this link names no app" };
+    const { startParam, userId } = checked.data;
+    let appId;
+    if (startParam !== void 0) {
+      appId = splitStartParam(startParam).app;
+      if (chosen !== void 0 && chosen !== appId) {
+        return { status: 403, code: "forbidden", message: "this launch is for another app" };
+      }
+    } else if (chosen === void 0) {
+      const choose = [];
+      for (const app2 of this.live()) {
+        if (await this.openerAccess(app2.spec.access, userId) !== void 0) {
+          choose.push({ id: app2.id, title: app2.title });
+        }
+      }
+      choose.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+      return { choose, userId };
+    } else {
+      appId = chosen;
     }
-    const app = this.#apps.get(splitStartParam(startParam).app);
+    const app = this.#apps.get(appId);
     if (app === void 0 || app.discardedAt !== void 0) {
       return { status: 404, code: "not_found", message: "there is no such app (any more)" };
     }
@@ -37762,6 +37788,7 @@ var AppsService = class {
 };
 
 // src/sidecar/apps-http.ts
+var TELEGRAM_SCRIPT = "https://telegram.org/js/telegram-web-app.js";
 var PUBLIC_REQUESTS_PER_MINUTE = 600;
 var REQUEST_PATH = /^(\/[A-Za-z0-9._~-]+)*\/?$/;
 var TICKET = /^[A-Za-z0-9_-]{43}$/;
@@ -37869,12 +37896,14 @@ var AppsHttp = class {
         return;
       }
       const nonce = randomBytes7(16).toString("base64");
-      const script = `<script nonce="${nonce}">(function(){var p=document.getElementById("m");var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m){p.textContent="Open this from a link in Telegram.";return;}fetch(${JSON.stringify(base)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify({initData:decodeURIComponent(m[1])})}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&typeof b.url==="string"){location.replace(b.url+(b.token?(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token):location.hash));}else{p.textContent=(b&&b.error&&b.error.message)||"Opening the app failed.";}});}).catch(function(){p.textContent="Opening the app failed; try again.";});})();</script>`;
-      const body2 = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>Opening\u2026</title><p id="m" style="font:16px system-ui;margin:2em">Opening\u2026</p>${script}`;
+      const script = `<script nonce="${nonce}">(function(){var tg=window.Telegram&&window.Telegram.WebApp;if(tg){try{tg.ready();}catch(e){}}var p=document.getElementById("m"),l=document.getElementById("l");var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m){p.textContent="Open this from a link in Telegram.";return;}var data=decodeURIComponent(m[1]);function go(app){p.textContent="Opening\u2026";l.textContent="";fetch(${JSON.stringify(base)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(app?{initData:data,app:app}:{initData:data})}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&typeof b.url==="string"){location.replace(b.url+(b.token?(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token):location.hash));}else if(r.ok&&b&&Array.isArray(b.choose)){choose(b.choose);}else{p.textContent=(b&&b.error&&b.error.message)||"Opening the app failed.";}});}).catch(function(){p.textContent="Opening the app failed; try again.";});}function choose(apps){if(!apps.length){p.textContent="Nothing to open here yet.";return;}p.textContent="Open an app:";apps.forEach(function(a){var b=document.createElement("button");b.textContent=a.title;b.onclick=function(){go(a.id);};var i=document.createElement("li");i.appendChild(b);l.appendChild(i);});}go();})();</script>`;
+      const inset = /* @__PURE__ */ __name((side, fallback) => `calc(var(--tg-safe-area-inset-${side},${fallback}) + var(--tg-content-safe-area-inset-${side},0px) + 1em)`, "inset");
+      const style = `body{margin:0;font:16px system-ui,sans-serif;padding:${inset("top", "env(safe-area-inset-top,0px)")} ${inset("right", "0px")} ${inset("bottom", "env(safe-area-inset-bottom,0px)")} ${inset("left", "0px")};background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#000)}ul{list-style:none;margin:0;padding:0}button{display:block;width:100%;margin:.4em 0;padding:.8em;font:inherit;border:0;border-radius:8px;background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff)}`;
+      const body2 = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><title>Apps</title><style>${style}</style><script nonce="${nonce}" src="${TELEGRAM_SCRIPT}"></script><p id="m">Opening\u2026</p><ul id="l"></ul>${script}`;
       res.writeHead(200, {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
-        "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#origin}${base}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
+        "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}' ${TELEGRAM_SCRIPT}; connect-src ${this.#origin}${base}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
         "referrer-policy": "no-referrer",
         "x-content-type-options": "nosniff"
       });
@@ -37907,14 +37936,25 @@ var AppsHttp = class {
       json(res, body.status, headers, error(body.code, body.message));
       return;
     }
-    const initData = body.value?.initData;
-    if (typeof initData !== "string") {
-      json(res, 400, headers, error("bad_request", 'expected {"initData": string}'));
+    const value = body.value;
+    const initData = value?.initData;
+    const chosen = value?.app;
+    if (typeof initData !== "string" || chosen !== void 0 && (typeof chosen !== "string" || checkAppId(chosen) !== void 0)) {
+      json(
+        res,
+        400,
+        headers,
+        error("bad_request", 'expected {"initData": string, "app"?: an app id}')
+      );
       return;
     }
-    const outcome = await this.#apps.launchByLink(initData);
+    const outcome = await this.#apps.launchByLink(initData, chosen);
     if ("status" in outcome) {
       json(res, outcome.status, headers, error(outcome.code, outcome.message));
+      return;
+    }
+    if ("choose" in outcome) {
+      json(res, 200, headers, { choose: outcome.choose, user: { id: outcome.userId } });
       return;
     }
     if (outcome.app.spec.isolation === "sandbox") {

@@ -7617,6 +7617,11 @@ import { inspect } from "node:util";
 
 // src/shared/apps.ts
 var DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
+var DIRECT_LINK_MAIN = "main-app";
+function isDirectLink(value) {
+  return value === DIRECT_LINK_MAIN || DIRECT_LINK_NAME.test(value);
+}
+__name(isDirectLink, "isDirectLink");
 var DEFAULT_MAX_APPS = 30;
 var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
@@ -10172,9 +10177,9 @@ function parseApps(value, where, baseDir) {
     throw new ConfigError(`${where}.unused-after must be at least 2d`);
   }
   const directLink = map["direct-link"];
-  if (directLink !== void 0 && directLink !== null && (typeof directLink !== "string" || !DIRECT_LINK_NAME.test(directLink))) {
+  if (directLink !== void 0 && directLink !== null && (typeof directLink !== "string" || !isDirectLink(directLink))) {
     throw new ConfigError(
-      `${where}.direct-link must be the short name of the bot's Mini App from BotFather (3-30 of A-Z, a-z, 0-9 and _)`
+      `${where}.direct-link must be main-app (the bot's main Mini App) or the short name of a Mini App from BotFather's /newapp (3-30 of A-Z, a-z, 0-9 and _)`
     );
   }
   const permanent = [];
