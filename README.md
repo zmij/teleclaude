@@ -226,6 +226,12 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
             chat: -1001234567890 # where a deterministic post goes (required for it), and where helpers may post
             topic: 57 # optional
             text: "{icon} {repo}#{number} {action}: {title}\n{url}" # optional; placeholders in docs/watch.md
+            source: poll # optional: poll (default) or webhook (needs webhooks.github; never polled)
+    webhooks: # optional, config.yaml only (never a settings file); one bot per machine; see docs/watch.md#webhooks
+      listen: 127.0.0.1:8470 # optional: default 127.0.0.1:8470; loopback only unless public: true
+      base-path: /tlc # optional: a prefix for every route; GitHub delivers to <base-path>/webhooks/github
+      github:
+        secret-file: ~/.config/teleclaude/secrets/github-webhook # the webhook secret (chmod 600), or secret: "…" inline
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
       max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6

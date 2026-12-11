@@ -1365,9 +1365,9 @@ ${indent}`) + "'";
         start = start.replace(/\n+/g, `$&${indent}`);
       }
       const indentSize = indent ? "2" : "1";
-      let header = (startWithSpace ? indentSize : "") + chomp;
+      let header2 = (startWithSpace ? indentSize : "") + chomp;
       if (comment) {
-        header += " " + commentString(comment.replace(/ ?[\r\n]+/g, " "));
+        header2 += " " + commentString(comment.replace(/ ?[\r\n]+/g, " "));
         if (onComment)
           onComment();
       }
@@ -1382,11 +1382,11 @@ ${indent}`) + "'";
         }
         const body = foldFlowLines.foldFlowLines(`${start}${foldedValue}${end}`, indent, foldFlowLines.FOLD_BLOCK, foldOptions);
         if (!literalFallback)
-          return `>${header}
+          return `>${header2}
 ${indent}${body}`;
       }
       value = value.replace(/\n+/g, `$&${indent}`);
-      return `|${header}
+      return `|${header2}
 ${indent}${start}${value}${end}`;
     }
     __name(blockString, "blockString");
@@ -4564,10 +4564,10 @@ var require_resolve_block_scalar = __commonJS({
     var Scalar = require_Scalar();
     function resolveBlockScalar(ctx, scalar, onError) {
       const start = scalar.offset;
-      const header = parseBlockScalarHeader(scalar, ctx.options.strict, onError);
-      if (!header)
+      const header2 = parseBlockScalarHeader(scalar, ctx.options.strict, onError);
+      if (!header2)
         return { value: "", type: null, comment: "", range: [start, start, start] };
-      const type = header.mode === ">" ? Scalar.Scalar.BLOCK_FOLDED : Scalar.Scalar.BLOCK_LITERAL;
+      const type = header2.mode === ">" ? Scalar.Scalar.BLOCK_FOLDED : Scalar.Scalar.BLOCK_LITERAL;
       const lines = scalar.source ? splitLines(scalar.source) : [];
       let chompStart = lines.length;
       for (let i = lines.length - 1; i >= 0; --i) {
@@ -4578,26 +4578,26 @@ var require_resolve_block_scalar = __commonJS({
           break;
       }
       if (chompStart === 0) {
-        const value2 = header.chomp === "+" && lines.length > 0 ? "\n".repeat(Math.max(1, lines.length - 1)) : "";
-        let end2 = start + header.length;
+        const value2 = header2.chomp === "+" && lines.length > 0 ? "\n".repeat(Math.max(1, lines.length - 1)) : "";
+        let end2 = start + header2.length;
         if (scalar.source)
           end2 += scalar.source.length;
-        return { value: value2, type, comment: header.comment, range: [start, end2, end2] };
+        return { value: value2, type, comment: header2.comment, range: [start, end2, end2] };
       }
-      let trimIndent = scalar.indent + header.indent;
-      let offset = scalar.offset + header.length;
+      let trimIndent = scalar.indent + header2.indent;
+      let offset = scalar.offset + header2.length;
       let contentStart = 0;
       for (let i = 0; i < chompStart; ++i) {
         const [indent, content] = lines[i];
         if (content === "" || content === "\r") {
-          if (header.indent === 0 && indent.length > trimIndent)
+          if (header2.indent === 0 && indent.length > trimIndent)
             trimIndent = indent.length;
         } else {
           if (indent.length < trimIndent) {
             const message = "Block scalars with more-indented leading empty lines must use an explicit indentation indicator";
             onError(offset + indent.length, "MISSING_CHAR", message);
           }
-          if (header.indent === 0)
+          if (header2.indent === 0)
             trimIndent = indent.length;
           contentStart = i;
           if (trimIndent === 0 && !ctx.atRoot) {
@@ -4624,7 +4624,7 @@ var require_resolve_block_scalar = __commonJS({
         if (crlf)
           content = content.slice(0, -1);
         if (content && indent.length < trimIndent) {
-          const src = header.indent ? "explicit indentation indicator" : "first line";
+          const src = header2.indent ? "explicit indentation indicator" : "first line";
           const message = `Block scalar lines must not be less indented than their ${src}`;
           onError(offset - content.length - (crlf ? 2 : 1), "BAD_INDENT", message);
           indent = "";
@@ -4651,7 +4651,7 @@ var require_resolve_block_scalar = __commonJS({
           prevMoreIndented = false;
         }
       }
-      switch (header.chomp) {
+      switch (header2.chomp) {
         case "-":
           break;
         case "+":
@@ -4663,8 +4663,8 @@ var require_resolve_block_scalar = __commonJS({
         default:
           value += "\n";
       }
-      const end = start + header.length + scalar.source.length;
-      return { value, type, comment: header.comment, range: [start, end, end] };
+      const end = start + header2.length + scalar.source.length;
+      return { value, type, comment: header2.comment, range: [start, end, end] };
     }
     __name(resolveBlockScalar, "resolveBlockScalar");
     function parseBlockScalarHeader({ offset, props }, strict, onError) {
@@ -5528,10 +5528,10 @@ var require_cst_scalar = __commonJS({
             type = "QUOTE_DOUBLE";
             break;
           case "block-scalar": {
-            const header = token.props[0];
-            if (header.type !== "block-scalar-header")
+            const header2 = token.props[0];
+            if (header2.type !== "block-scalar-header")
               throw new Error("Invalid block scalar header");
-            type = header.source[0] === ">" ? "BLOCK_FOLDED" : "BLOCK_LITERAL";
+            type = header2.source[0] === ">" ? "BLOCK_FOLDED" : "BLOCK_LITERAL";
             break;
           }
           default:
@@ -5564,10 +5564,10 @@ var require_cst_scalar = __commonJS({
       const head = source.substring(0, he);
       const body = source.substring(he + 1) + "\n";
       if (token.type === "block-scalar") {
-        const header = token.props[0];
-        if (header.type !== "block-scalar-header")
+        const header2 = token.props[0];
+        if (header2.type !== "block-scalar-header")
           throw new Error("Invalid block scalar header");
-        header.source = head;
+        header2.source = head;
         token.source = body;
       } else {
         const { offset } = token;
@@ -22648,22 +22648,22 @@ var require_webhook = __commonJS({
     var platform_node_js_1 = require_platform_node();
     var frameworks_js_1 = require_frameworks();
     var debugErr = (0, platform_node_js_1.debug)("grammy:error");
-    var callbackAdapter = /* @__PURE__ */ __name((update, callback, header, unauthorized = () => callback('"unauthorized"')) => ({
+    var callbackAdapter = /* @__PURE__ */ __name((update, callback, header2, unauthorized = () => callback('"unauthorized"')) => ({
       update: Promise.resolve(update),
       respond: callback,
-      header,
+      header: header2,
       unauthorized
     }), "callbackAdapter");
     var adapters = { ...frameworks_js_1.adapters, callback: callbackAdapter };
-    function compareSecretToken(header, token) {
+    function compareSecretToken(header2, token) {
       if (token === void 0) {
         return true;
       }
-      if (header === void 0) {
+      if (header2 === void 0) {
         return false;
       }
       const encoder = new TextEncoder();
-      const headerBytes = encoder.encode(header);
+      const headerBytes = encoder.encode(header2);
       const tokenBytes = encoder.encode(token);
       if (headerBytes.length !== tokenBytes.length) {
         return false;
@@ -22838,22 +22838,22 @@ function guardRules(config, chatId) {
 }
 __name(guardRules, "guardRules");
 function guardAnswerFor(rules, level, ownerInvited, viaLink) {
-  const answer = rules.levels.get(level) ?? { route: "deterministic", decision: "queue" };
-  if (answer.sources === void 0) {
-    return answer;
+  const answer2 = rules.levels.get(level) ?? { route: "deterministic", decision: "queue" };
+  if (answer2.sources === void 0) {
+    return answer2;
   }
-  return (ownerInvited ? answer.sources.get("owner-invited") : void 0) ?? answer.sources.get(viaLink ? "link" : "direct") ?? answer;
+  return (ownerInvited ? answer2.sources.get("owner-invited") : void 0) ?? answer2.sources.get(viaLink ? "link" : "direct") ?? answer2;
 }
 __name(guardAnswerFor, "guardAnswerFor");
 function describeGuardRules(rules) {
   const levels = ["owner", "allowed", "stranger"];
   return levels.map((level) => {
-    const answer = rules.levels.get(level);
-    if (answer === void 0) {
+    const answer2 = rules.levels.get(level);
+    if (answer2 === void 0) {
       return `${level}: queue`;
     }
-    const base = answer.route === "triage" ? `triage (else ${answer.decision})` : answer.decision;
-    return answer.sources === void 0 ? `${level}: ${base}` : `${level}: ${base}, by source: ${[...answer.sources].map(
+    const base = answer2.route === "triage" ? `triage (else ${answer2.decision})` : answer2.decision;
+    return answer2.sources === void 0 ? `${level}: ${base}` : `${level}: ${base}, by source: ${[...answer2.sources].map(
       ([key, a]) => `${key} ${a.route === "triage" ? `triage (else ${a.decision})` : a.decision}`
     ).join(", ")}`;
   }).join("; ");
@@ -23320,8 +23320,12 @@ var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
 var GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
 var DEFAULT_GITHUB_BUDGET_PER_HOUR = 50;
 var MAX_QUEUED_WATCH_EVENTS = 100;
+function isPolled(watch) {
+  return watch.source !== "webhook";
+}
+__name(isPolled, "isPolled");
 function githubRequestsPerHour(config) {
-  return config.repos.length * (36e5 / config.intervalMs);
+  return config.repos.filter(isPolled).length * (36e5 / config.intervalMs);
 }
 __name(githubRequestsPerHour, "githubRequestsPerHour");
 var WATCH_PLACEHOLDERS = [
@@ -23368,9 +23372,16 @@ __name(watchValues, "watchValues");
 function describeRepoWatch(watch, intervalMs) {
   const where = watch.chat === void 0 ? "" : ` in ${watch.chat}${watch.topic !== void 0 ? ` topic ${watch.topic}` : ""}`;
   const events = watch.events.length === GITHUB_EVENTS.length ? "all events" : watch.events.join(", ");
-  return `github ${watch.repo} \u2192 ${watch.route}${where}, ${events}, every ${Math.round(intervalMs / 6e4)} min`;
+  const how = isPolled(watch) ? `every ${Math.round(intervalMs / 6e4)} min` : "by webhook";
+  return `github ${watch.repo} \u2192 ${watch.route}${where}, ${events}, ${how}`;
 }
 __name(describeRepoWatch, "describeRepoWatch");
+
+// src/shared/webhooks.ts
+var LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"];
+var GITHUB_WEBHOOK_PATH = "/webhooks/github";
+var HEALTH_PATH = "/health";
+var MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 
 // src/shared/format.ts
 var TEXT_FORMATS = ["plain", "markdown", "html"];
@@ -23807,15 +23818,15 @@ __name(isEntityError, "isEntityError");
 // src/shared/welcome.ts
 var WELCOME_LEVELS = ["owner", "allowed", "stranger"];
 var WELCOME_ROUTES = ["deterministic", "triage", "delegate"];
-function answerForSource(answer, source) {
-  if (answer.sources === void 0 || source === void 0) {
-    return answer;
+function answerForSource(answer2, source) {
+  if (answer2.sources === void 0 || source === void 0) {
+    return answer2;
   }
-  const chosen = (source.ownerInvited ? answer.sources.get("owner-invited") : void 0) ?? answer.sources.get(source.kind);
+  const chosen = (source.ownerInvited ? answer2.sources.get("owner-invited") : void 0) ?? answer2.sources.get(source.kind);
   if (chosen === "off") {
     return void 0;
   }
-  return chosen ?? answer;
+  return chosen ?? answer2;
 }
 __name(answerForSource, "answerForSource");
 var DEFAULT_WELCOME_MAX_PER_MINUTE = 5;
@@ -24656,14 +24667,22 @@ function parseConfig(text2, source = "config", managed, options = {}) {
           "welcome",
           "boosts",
           "guard",
-          "watch"
+          "watch",
+          "webhooks"
         ],
         where
       );
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const welcome = bot.welcome === void 0 || bot.welcome === null ? void 0 : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
       const guard = bot.guard === void 0 || bot.guard === null ? void 0 : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
+      const webhooks = bot.webhooks === void 0 || bot.webhooks === null ? void 0 : parseWebhooks(bot.webhooks, `${where}.webhooks`);
       const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
+      const webhookRepo = watch?.github?.repos.find((repo) => !isPolled(repo));
+      if (webhookRepo !== void 0 && webhooks?.github === void 0) {
+        throw new ConfigError(
+          `${where}.watch.github.repos.${webhookRepo.repo}: source webhook needs webhooks.github with a secret for this bot`
+        );
+      }
       const boosts = bot.boosts === void 0 || bot.boosts === null ? void 0 : parseBoosts(bot.boosts, `${where}.boosts`);
       const peers = parsePeerLimits(bot.peers, `${where}.peers`);
       const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
@@ -24750,6 +24769,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
         ...boosts !== void 0 && { boosts },
         ...guard !== void 0 && { guard },
         ...watch !== void 0 && { watch },
+        ...webhooks !== void 0 && { webhooks },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -24758,6 +24778,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
   }
   checkGithubBudget(bots, source);
+  checkWebhookListeners(bots, source);
   const defaultBot = root["default-bot"];
   if (defaultBot !== void 0) {
     expectBot(defaultBot, bots, `${source}: default-bot`);
@@ -25655,7 +25676,7 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
 __name(parseGuardAnswer, "parseGuardAnswer");
 var WATCH_KEYS = ["github"];
 var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
-var REPO_WATCH_KEYS = ["events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
+var REPO_WATCH_KEYS = ["source", "events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
 var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseWatch(value, where, baseDir) {
   const map = expectMap(value, where);
@@ -25754,9 +25775,14 @@ function parseRepoWatch(repo, map, where, baseDir) {
   if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
     throw new ConfigError(`${where}.format must be plain, markdown or html`);
   }
+  const source = map.source;
+  if (source !== void 0 && source !== "poll" && source !== "webhook") {
+    throw new ConfigError(`${where}.source must be poll or webhook`);
+  }
   return {
     ...spec,
     repo,
+    ...source === "webhook" && { source },
     events,
     ...typeof chat === "number" && { chat },
     ...typeof topic === "number" && { topic },
@@ -25765,6 +25791,75 @@ function parseRepoWatch(repo, map, where, baseDir) {
   };
 }
 __name(parseRepoWatch, "parseRepoWatch");
+var WEBHOOKS_KEYS = ["listen", "base-path", "public", "github"];
+var GITHUB_WEBHOOK_KEYS = ["secret", "secret-file"];
+function parseWebhooks(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, WEBHOOKS_KEYS, where);
+  const listen = map.listen ?? "127.0.0.1:8470";
+  if (typeof listen !== "string") {
+    throw new ConfigError(`${where}.listen must be host:port, such as 127.0.0.1:8470`);
+  }
+  const match = /^(?:\[([^\]]+)\]|([^:]+)):(\d{1,5})$/.exec(listen.trim());
+  const port = match === null ? Number.NaN : Number(match[3]);
+  if (match === null || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new ConfigError(`${where}.listen must be host:port, such as 127.0.0.1:8470`);
+  }
+  const host = match[1] ?? match[2];
+  if (map.public !== void 0 && typeof map.public !== "boolean") {
+    throw new ConfigError(`${where}.public must be true or false`);
+  }
+  if (!LOOPBACK_HOSTS.includes(host) && map.public !== true) {
+    throw new ConfigError(
+      `${where}.listen: ${host} is not a loopback address; put a tunnel in front of 127.0.0.1, or set public: true to listen there anyway`
+    );
+  }
+  const basePath = map["base-path"] ?? "";
+  if (typeof basePath !== "string" || basePath !== "" && !/^(\/[A-Za-z0-9._~-]+)+$/.test(basePath)) {
+    throw new ConfigError(`${where}.base-path must be a path such as /tlc (no trailing slash)`);
+  }
+  let github;
+  if (map.github !== void 0 && map.github !== null) {
+    const entry = expectMap(map.github, `${where}.github`);
+    rejectUnknownKeys(entry, GITHUB_WEBHOOK_KEYS, `${where}.github`);
+    const secret = entry.secret;
+    const file = entry["secret-file"];
+    if (secret === void 0 === (file === void 0)) {
+      throw new ConfigError(`${where}.github needs secret or secret-file (one of them)`);
+    }
+    if (file !== void 0) {
+      if (typeof file !== "string" || file.trim() === "") {
+        throw new ConfigError(`${where}.github.secret-file must be the path of the secret's file`);
+      }
+      github = { secretFile: normaliseDir(file.trim(), `${where}.github.secret-file`) };
+    } else {
+      if (typeof secret !== "string" || secret.trim().length < 16) {
+        throw new ConfigError(
+          `${where}.github.secret must be the webhook secret set on GitHub, at least 16 characters`
+        );
+      }
+      github = { secret: new Secret(secret.trim()) };
+    }
+  }
+  return { host, port, basePath, ...github !== void 0 && { github } };
+}
+__name(parseWebhooks, "parseWebhooks");
+function checkWebhookListeners(bots, source) {
+  const seen = /* @__PURE__ */ new Map();
+  for (const bot of bots.values()) {
+    if (bot.webhooks === void 0) {
+      continue;
+    }
+    const other = seen.get(String(bot.webhooks.port));
+    if (other !== void 0) {
+      throw new ConfigError(
+        `${source}: webhooks of ${other} and ${bot.name} both listen on port ${bot.webhooks.port}; one bot hosts the listener`
+      );
+    }
+    seen.set(String(bot.webhooks.port), bot.name);
+  }
+}
+__name(checkWebhookListeners, "checkWebhookListeners");
 function checkGithubBudget(bots, source) {
   let total = 0;
   let budget = GITHUB_ANONYMOUS_LIMIT_PER_HOUR;
@@ -25904,7 +25999,7 @@ function resolvePath(value, where, baseDir) {
   return path.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
-var SECRET_BOT_KEYS = ["api-key"];
+var SECRET_BOT_KEYS = ["api-key", "webhooks"];
 function readSettingsFile(file) {
   return readFileSync(file, "utf8");
 }
@@ -26559,7 +26654,7 @@ function encodeSpanLine(span, resource, scope) {
 __name(encodeSpanLine, "encodeSpanLine");
 
 // src/sidecar/app.ts
-import { stat as stat9 } from "node:fs/promises";
+import { stat as stat10 } from "node:fs/promises";
 import path12 from "node:path";
 import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
 
@@ -29912,8 +30007,8 @@ var WelcomeService = class {
     const level = this.#levelOf(user.id);
     const source = joinSourceOf(update, this.#deps.ownerId);
     const levelAnswer = rules.levels.get(level);
-    const answer = levelAnswer === void 0 ? void 0 : answerForSource(levelAnswer, source);
-    if (answer === void 0) {
+    const answer2 = levelAnswer === void 0 ? void 0 : answerForSource(levelAnswer, source);
+    if (answer2 === void 0) {
       return;
     }
     const now = this.#now();
@@ -29939,32 +30034,32 @@ var WelcomeService = class {
       ...user.username !== void 0 && { username: user.username }
     };
     const values2 = welcomeValues(joiner, update.chat.title, source);
-    const visibility = answer.visibility ?? rules.visibility;
+    const visibility = answer2.visibility ?? rules.visibility;
     const where = {
       chatId,
       ...rules.topic !== void 0 && { threadId: rules.topic },
       visibility,
       ...rules.retentionMs !== void 0 && { retentionMs: rules.retentionMs }
     };
-    if (answer.route === "deterministic") {
-      await this.#postFromSettings(answer, values2, where, user.id);
+    if (answer2.route === "deterministic") {
+      await this.#postFromSettings(answer2, values2, where, user.id);
       return;
     }
-    const definition = answer[answer.route];
+    const definition = answer2[answer2.route];
     const welcomeId = this.#nextId++;
     const event = {
       type: "welcome-request",
       welcomeId,
       chatId,
       ...update.chat.title !== void 0 && { title: update.chat.title },
-      route: answer.route,
+      route: answer2.route,
       level,
       rejoin,
       ...source !== void 0 && { source },
       joiner,
       instructions: definition?.instructions ?? "",
       ...definition?.model !== void 0 && { model: definition.model },
-      ...answer.photos.length > 0 && { photos: answer.photos.map((p) => path6.basename(p)) },
+      ...answer2.photos.length > 0 && { photos: answer2.photos.map((p) => path6.basename(p)) },
       deadline: now + this.#helperTimeoutMs
     };
     const timer = setTimeout(() => {
@@ -29973,7 +30068,7 @@ var WelcomeService = class {
     timer.unref?.();
     this.#pending.set(welcomeId, {
       event,
-      answer,
+      answer: answer2,
       values: values2,
       ...where.threadId !== void 0 && { threadId: where.threadId },
       visibility,
@@ -30057,16 +30152,16 @@ var WelcomeService = class {
       }
     }
   }
-  async #postFromSettings(answer, values2, where, userId) {
-    const text2 = answer.text === void 0 ? void 0 : renderWelcome(answer.text, answer.format, values2);
+  async #postFromSettings(answer2, values2, where, userId) {
+    const text2 = answer2.text === void 0 ? void 0 : renderWelcome(answer2.text, answer2.format, values2);
     let photos = [];
-    if (answer.photos.length > 0) {
-      if (answer.photoMode === "album" && where.visibility === "public") {
-        photos = answer.photos;
+    if (answer2.photos.length > 0) {
+      if (answer2.photoMode === "album" && where.visibility === "public") {
+        photos = answer2.photos;
       } else {
         const turn = this.#turn.get(where.chatId) ?? 0;
         this.#turn.set(where.chatId, turn + 1);
-        photos = [answer.photos[turn % answer.photos.length]];
+        photos = [answer2.photos[turn % answer2.photos.length]];
       }
     }
     try {
@@ -30412,7 +30507,7 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     if (match === null) {
       return false;
     }
-    const answer = /* @__PURE__ */ __name(async (text2) => {
+    const answer2 = /* @__PURE__ */ __name(async (text2) => {
       try {
         await this.#deps.telegram.answerCallback(press.id, text2);
       } catch (error) {
@@ -30420,14 +30515,14 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
       }
     }, "answer");
     if (press.from.id !== this.#deps.ownerId) {
-      await answer("Only the bot's owner can confirm this.");
+      await answer2("Only the bot's owner can confirm this.");
       return true;
     }
     const id = Number(match[1]);
     const record = this.#deps.admin.action(id);
     const timer = this.#timers.get(id);
     if (record === void 0 || !this.#deps.admin.claimPending(id)) {
-      await answer("This request is no longer open.");
+      await answer2("This request is no longer open.");
       return true;
     }
     if (timer !== void 0) {
@@ -30443,11 +30538,11 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     };
     if (match[2] === "n") {
       this.#deps.admin.finishAction(id, "cancelled", "cancelled by the owner", this.#now());
-      await answer("Cancelled.");
+      await answer2("Cancelled.");
       this.#deps.notify({ ...base, outcome: "cancelled", detail: "the owner cancelled it" });
       return true;
     }
-    await answer("Confirmed; doing it now.");
+    await answer2("Confirmed; doing it now.");
     try {
       const result = await this.#execute(record.chatId, record.action);
       this.#deps.admin.finishAction(id, "done", result.summary, this.#now());
@@ -33344,22 +33439,22 @@ var GuardService = class {
     }
     const level = this.#levelOf(user.id);
     const source = sourceOf(update, this.#deps.ownerId);
-    const answer = guardAnswerFor(rules, level, source.ownerInvited, source.link !== void 0);
-    if (answer.route === "deterministic") {
-      await this.#decide(update, answer.decision, "settings", void 0, rules);
+    const answer2 = guardAnswerFor(rules, level, source.ownerInvited, source.link !== void 0);
+    if (answer2.route === "deterministic") {
+      await this.#decide(update, answer2.decision, "settings", void 0, rules);
       return;
     }
     if (!this.#underRate(chatId, rules.maxPerMinute, now)) {
       await this.#decide(
         update,
-        answer.decision,
+        answer2.decision,
         "fallback",
         `over ${rules.maxPerMinute} requests a minute`,
         rules
       );
       return;
     }
-    const definition = answer.triage;
+    const definition = answer2.triage;
     const requestId = this.#nextId++;
     const timeout = query ? this.#queryTimeoutMs : this.#requestTimeoutMs;
     const applicant = {
@@ -33389,7 +33484,7 @@ var GuardService = class {
       void this.#fallback(requestId, "the model gave no decision in time");
     }, timeout);
     timer.unref?.();
-    this.#pending.set(requestId, { event, update, answer, timer });
+    this.#pending.set(requestId, { event, update, answer: answer2, timer });
     if (!this.#deps.toHelpers(event)) {
       await this.#fallback(requestId, "no session is attached to run the model");
     }
@@ -34657,7 +34752,7 @@ var PermissionRelay = class {
     if (match === null) {
       return false;
     }
-    const answer = /* @__PURE__ */ __name(async (text2) => {
+    const answer2 = /* @__PURE__ */ __name(async (text2) => {
       try {
         await this.#deps.telegram.answerCallback(press.id, text2);
       } catch (error) {
@@ -34669,13 +34764,13 @@ var PermissionRelay = class {
         request_id: Number(match[1]),
         from_id: press.from.id
       });
-      await answer("Only the bot's owner can answer this.");
+      await answer2("Only the bot's owner can answer this.");
       return true;
     }
     const request = this.#requests.get(Number(match[1]));
     const onItsMessage = press.message === void 0 || press.message.chat.id === this.#deps.ownerId && press.message.message_id === request?.messageId;
     if (request === void 0 || request.nonce !== match[2] || !onItsMessage) {
-      await answer("This request is no longer pending.");
+      await answer2("This request is no longer pending.");
       if (press.message !== void 0 && press.message.message_id !== 0) {
         try {
           await this.#deps.telegram.removeButtons(press.message.chat.id, press.message.message_id);
@@ -34690,11 +34785,11 @@ var PermissionRelay = class {
         request_id: request.id,
         state: request.state
       });
-      await answer("Already decided.");
+      await answer2("Already decided.");
       return true;
     }
     const allowed = match[3] === "y";
-    await answer(allowed ? "Allowed." : "Denied.");
+    await answer2(allowed ? "Allowed." : "Denied.");
     await this.#resolve(request, allowed ? "allowed" : "denied");
     return true;
   }
@@ -34947,18 +35042,18 @@ var PollManager = class {
     }
     this.#timers.clear();
   }
-  async #onAnswer(answer) {
-    const poll = this.#deps.store.get(answer.poll_id);
+  async #onAnswer(answer2) {
+    const poll = this.#deps.store.get(answer2.poll_id);
     if (poll === void 0 || poll.closedAt !== void 0) {
       return;
     }
-    const voter = answer.user !== void 0 ? toSender(answer.user) : {
-      id: answer.voter_chat?.id ?? 0,
-      ...answer.voter_chat?.title !== void 0 && { name: answer.voter_chat.title }
+    const voter = answer2.user !== void 0 ? toSender(answer2.user) : {
+      id: answer2.voter_chat?.id ?? 0,
+      ...answer2.voter_chat?.title !== void 0 && { name: answer2.voter_chat.title }
     };
-    const allowed = answer.user !== void 0 && this.#deps.isAllowed(answer.user.id);
-    const access = answer.user !== void 0 ? this.#deps.accessOf?.(answer.user.id) : void 0;
-    this.#deps.store.recordVote(poll.id, voter, allowed, answer.option_ids, this.#now());
+    const allowed = answer2.user !== void 0 && this.#deps.isAllowed(answer2.user.id);
+    const access = answer2.user !== void 0 ? this.#deps.accessOf?.(answer2.user.id) : void 0;
+    this.#deps.store.recordVote(poll.id, voter, allowed, answer2.option_ids, this.#now());
     const voters = this.#deps.store.currentVoters(poll.id);
     if (poll.notifyVotes) {
       const topic = poll.threadId === void 0 ? void 0 : this.#deps.topicName?.(poll.chatId, poll.threadId);
@@ -34973,7 +35068,7 @@ var PollManager = class {
         },
         voter: access === void 0 ? voter : { ...voter, access },
         allowed,
-        options: answer.option_ids.map(
+        options: answer2.option_ids.map(
           (index) => poll.options[index]?.text ?? `option ${index + 1}`
         ),
         totalVoters: voters
@@ -41308,6 +41403,61 @@ function retryAt(response, now) {
   return void 0;
 }
 __name(retryAt, "retryAt");
+var GITHUB_WEBHOOK_EVENTS = ["issues", "pull_request"];
+var WEBHOOK_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+function webhookEvent(name, payload) {
+  if (payload === null || typeof payload !== "object") {
+    return void 0;
+  }
+  const body = payload;
+  const action = body.action;
+  if (action !== "opened" && action !== "closed" && action !== "reopened") {
+    return void 0;
+  }
+  const repository = body.repository !== null && typeof body.repository === "object" ? body.repository : void 0;
+  const fullName = repository?.full_name;
+  if (typeof fullName !== "string" || !WEBHOOK_REPO.test(fullName)) {
+    return void 0;
+  }
+  let raw;
+  if (name === "issues") {
+    const issue = body.issue;
+    if (issue === null || typeof issue !== "object" || "pull_request" in issue) {
+      return void 0;
+    }
+    raw = issue;
+  } else if (name === "pull_request") {
+    const pull = body.pull_request;
+    if (pull === null || typeof pull !== "object") {
+      return void 0;
+    }
+    const merged = pull.merged_at;
+    raw = { ...pull, pull_request: { merged_at: merged ?? null } };
+  } else {
+    return void 0;
+  }
+  const item = parseGithubItem(raw);
+  if (item === void 0) {
+    return void 0;
+  }
+  const happened = action === "closed" && item.state === "merged" ? "merged" : action;
+  const at = happened === "opened" ? item.createdAt : happened === "merged" ? item.mergedAt ?? item.updatedAt : happened === "closed" ? item.closedAt ?? item.updatedAt : item.updatedAt;
+  return {
+    source: "github",
+    repo: fullName.toLowerCase(),
+    kind: item.kind,
+    action: happened,
+    number: item.number,
+    title: item.title,
+    ...item.author !== void 0 && { author: item.author },
+    state: item.state,
+    ...item.state === "closed" && item.stateReason !== void 0 && { stateReason: item.stateReason },
+    labels: item.labels,
+    url: item.url,
+    at
+  };
+}
+__name(webhookEvent, "webhookEvent");
 
 // src/sidecar/watch.ts
 var MAX_WATCH_BACKOFF_MS = 60 * 60 * 1e3;
@@ -41331,7 +41481,7 @@ var WatchService = class {
   get #github() {
     return this.#deps.config()?.github;
   }
-  /** Starts polling, if anything is watched. */
+  /** Starts polling, if anything is watched (webhook repositories wait for deliveries). */
   start() {
     const github = this.#github;
     if (github === void 0) {
@@ -41342,15 +41492,43 @@ var WatchService = class {
       github.repos.map((watch) => watch.repo)
     );
     const first = this.#now() + (this.#deps.startDelayMs ?? 1e4);
-    for (const watch of github.repos) {
+    for (const watch of github.repos.filter(isPolled)) {
       this.#runs.set(watch.repo, { nextAt: first, failures: 0 });
     }
     this.#deps.events.info("watch.started", "watching GitHub repositories", {
       repos: github.repos.length,
+      by_webhook: github.repos.filter((watch) => !isPolled(watch)).length,
       interval_ms: github.intervalMs
     });
     this.#schedule();
   }
+  /**
+   * A verified GitHub webhook delivery (its X-GitHub-Event and parsed body):
+   * routed when it is an issue or pull request event for a repository this
+   * bot watches with `source: webhook`, ignored otherwise (a polled
+   * repository's events come from its polls, so none arrives twice).
+   */
+  async handleWebhook(name, payload) {
+    const event = webhookEvent(name, payload);
+    if (event === void 0) {
+      return "ignored";
+    }
+    const watch = this.#github?.repos.find((repo) => repo.repo === event.repo);
+    if (watch === void 0 || isPolled(watch)) {
+      this.#deps.events.debug(
+        "watch.webhook_ignored",
+        "a delivery for a repository not watched by webhook",
+        {
+          repo: event.repo
+        }
+      );
+      return "ignored";
+    }
+    this.#delivered.set(watch.repo, this.#now());
+    await this.#route(watch, event);
+    return "routed";
+  }
+  #delivered = /* @__PURE__ */ new Map();
   stop() {
     this.#stopped = true;
     clearTimeout(this.#timer);
@@ -41371,7 +41549,7 @@ var WatchService = class {
     if (github === void 0) {
       return;
     }
-    for (const watch of github.repos) {
+    for (const watch of github.repos.filter(isPolled)) {
       const now = this.#now();
       if (now < this.#pausedUntil) {
         return;
@@ -41624,7 +41802,8 @@ var WatchService = class {
     const counts = this.#deps.store.queueCounts("github");
     const lines = github.repos.map((watch) => {
       const run = this.#runs.get(watch.repo);
-      const polled = run?.lastPolledAt !== void 0 ? `last polled ${Math.max(0, Math.round((now - run.lastPolledAt) / 6e4))} min ago` : "not polled yet";
+      const delivered = this.#delivered.get(watch.repo);
+      const polled = !isPolled(watch) ? delivered !== void 0 ? `last delivery ${Math.max(0, Math.round((now - delivered) / 6e4))} min ago` : "no delivery yet" : run?.lastPolledAt !== void 0 ? `last polled ${Math.max(0, Math.round((now - run.lastPolledAt) / 6e4))} min ago` : "not polled yet";
       const count = counts.get(watch.repo);
       const parts = [describeRepoWatch(watch, github.intervalMs), run?.note ?? polled];
       if (count !== void 0 && count.queued > 0) {
@@ -41639,8 +41818,276 @@ var WatchService = class {
   }
 };
 
-// src/sidecar/widgets.ts
+// src/sidecar/webhook-server.ts
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { readFile as readFile6, stat as stat8 } from "node:fs/promises";
+import { createServer as createServer2 } from "node:http";
+var REMEMBERED_DELIVERIES = 1e3;
+var WebhookServer = class {
+  static {
+    __name(this, "WebhookServer");
+  }
+  #deps;
+  #now;
+  #seen = /* @__PURE__ */ new Set();
+  #server;
+  #listening = false;
+  #error;
+  #refused = 0;
+  #lastDeliveryAt;
+  #warnedNoSecret = false;
+  #secret;
+  /** Why the configured secret can't be used, for status. */
+  #secretError;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+  }
+  /** Starts listening; never rejects (a failure is logged and shown in status). */
+  async start() {
+    await this.#loadSecret();
+    const { host, port } = this.#deps.config;
+    const server = createServer2((req, res) => {
+      this.#handle(req, res).catch((error) => {
+        this.#deps.events.warn("webhook.failed", "handling a webhook request failed", {
+          error: error.message
+        });
+        if (!res.headersSent) {
+          answer(res, 500, "error");
+        }
+      });
+    });
+    server.requestTimeout = 3e4;
+    server.headersTimeout = 15e3;
+    this.#server = server;
+    await new Promise((resolve2) => {
+      server.once("error", (error) => {
+        this.#error = error.message;
+        this.#deps.events.warn("webhook.listen_failed", "the webhook listener could not start", {
+          error: this.#error,
+          host,
+          port
+        });
+        resolve2();
+      });
+      server.listen(port, host, () => {
+        this.#listening = true;
+        this.#deps.events.info("webhook.listening", "the webhook listener is up", {
+          host,
+          port: this.port ?? port,
+          base_path: this.#deps.config.basePath
+        });
+        resolve2();
+      });
+    });
+  }
+  /**
+   * The secret: inline, or read from `secret-file`, which must be a file only
+   * its owner can read. Its contents never reach a log or status.
+   */
+  async #loadSecret() {
+    const github = this.#deps.config.github;
+    if (github === void 0) {
+      return;
+    }
+    if (github.secret !== void 0) {
+      this.#secret = github.secret;
+      return;
+    }
+    const file = github.secretFile;
+    try {
+      const info2 = await stat8(file);
+      if (!info2.isFile()) {
+        throw new Error("it is not a file");
+      }
+      if ((info2.mode & 63) !== 0) {
+        throw new Error("group or others can read it; chmod 600 it");
+      }
+      const value = (await readFile6(file, "utf8")).trim();
+      if (value.length < 16) {
+        throw new Error("it holds no secret of at least 16 characters");
+      }
+      this.#secret = new Secret(value);
+    } catch (error) {
+      const reason = error.code === "ENOENT" ? "it does not exist" : error.message;
+      this.#secretError = `secret-file ${file} refused: ${reason}`;
+      this.#deps.events.warn(
+        "webhook.secret_refused",
+        "the webhook secret file can't be used: GitHub deliveries are refused",
+        { file, reason }
+      );
+    }
+  }
+  /** The bound port (tests listen on port 0). */
+  get port() {
+    const address = this.#server?.address();
+    return address !== null && typeof address === "object" ? address.port : void 0;
+  }
+  async close() {
+    const server = this.#server;
+    this.#server = void 0;
+    this.#listening = false;
+    if (server === void 0) {
+      return;
+    }
+    server.closeAllConnections();
+    await new Promise((resolve2) => server.close(() => resolve2()));
+  }
+  /** One line for status. */
+  describe() {
+    const { host, port, basePath } = this.#deps.config;
+    const where = `${host}:${this.port ?? port}${basePath}`;
+    if (!this.#listening) {
+      return `webhooks: not listening on ${where}${this.#error !== void 0 ? ` (${this.#error})` : ""}`;
+    }
+    const parts = [`webhooks: listening on ${where}`];
+    if (this.#secretError !== void 0) {
+      parts.push(`${this.#secretError}, deliveries refused`);
+    } else if (this.#secret === void 0) {
+      parts.push("no GitHub secret, deliveries refused");
+    } else if (this.#lastDeliveryAt !== void 0) {
+      const minutes2 = Math.max(0, Math.round((this.#now() - this.#lastDeliveryAt) / 6e4));
+      parts.push(`last GitHub delivery ${minutes2} min ago`);
+    } else {
+      parts.push("no GitHub delivery yet");
+    }
+    if (this.#refused > 0) {
+      parts.push(`${this.#refused} refused (bad signature)`);
+    }
+    return parts.join("; ");
+  }
+  async #handle(req, res) {
+    const base = this.#deps.config.basePath;
+    const path13 = (req.url ?? "/").split("?")[0] ?? "/";
+    if (path13 === `${base}${HEALTH_PATH}`) {
+      answer(res, req.method === "GET" || req.method === "HEAD" ? 200 : 405, "ok");
+      return;
+    }
+    if (path13 !== `${base}${GITHUB_WEBHOOK_PATH}`) {
+      answer(res, 404, "not found");
+      return;
+    }
+    if (req.method !== "POST") {
+      answer(res, 405, "POST only");
+      return;
+    }
+    const log2 = this.#deps.events;
+    const secret = this.#secret;
+    if (secret === void 0) {
+      if (!this.#warnedNoSecret) {
+        this.#warnedNoSecret = true;
+        log2.warn(
+          "webhook.no_secret",
+          "a GitHub delivery came, but there is no usable webhook secret: refused"
+        );
+      }
+      answer(res, 403, "not configured");
+      return;
+    }
+    const type = req.headers["content-type"] ?? "";
+    if (!/^application\/json\b/i.test(type)) {
+      answer(res, 415, "application/json only");
+      return;
+    }
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > MAX_WEBHOOK_BODY_BYTES) {
+      answer(res, 413, "too large");
+      req.resume();
+      return;
+    }
+    const body = await readBody(req, MAX_WEBHOOK_BODY_BYTES);
+    if (body === void 0) {
+      answer(res, 413, "too large");
+      return;
+    }
+    if (!signatureMatches(secret.reveal(), body, header(req, "x-hub-signature-256"))) {
+      this.#refused += 1;
+      log2.warn("webhook.bad_signature", "a GitHub delivery's signature does not match: refused", {
+        refused: this.#refused
+      });
+      answer(res, 401, "bad signature");
+      return;
+    }
+    const event = header(req, "x-github-event") ?? "";
+    const delivery = header(req, "x-github-delivery");
+    if (delivery !== void 0 && this.#seen.has(delivery)) {
+      answer(res, 200, "already delivered");
+      return;
+    }
+    if (delivery !== void 0) {
+      this.#remember(delivery);
+    }
+    this.#lastDeliveryAt = this.#now();
+    if (event === "ping") {
+      log2.info("webhook.ping", "GitHub pinged the webhook");
+      answer(res, 200, "pong");
+      return;
+    }
+    if (!GITHUB_WEBHOOK_EVENTS.includes(event)) {
+      log2.debug("webhook.ignored", "a GitHub event no watch takes", { event });
+      answer(res, 204, "");
+      return;
+    }
+    let payload;
+    try {
+      payload = JSON.parse(body.toString("utf8"));
+    } catch {
+      answer(res, 400, "unreadable JSON");
+      return;
+    }
+    answer(res, 202, "accepted");
+    log2.info("webhook.received", "a GitHub delivery came", { event });
+    await this.#deps.onGithub(event, payload);
+  }
+  #remember(delivery) {
+    this.#seen.add(delivery);
+    if (this.#seen.size > REMEMBERED_DELIVERIES) {
+      const oldest = this.#seen.values().next().value;
+      if (oldest !== void 0) {
+        this.#seen.delete(oldest);
+      }
+    }
+  }
+};
+function header(req, name) {
+  const value = req.headers[name];
+  return typeof value === "string" ? value : void 0;
+}
+__name(header, "header");
+function answer(res, status, text2) {
+  res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
+  res.end(text2 === "" ? void 0 : `${text2}
+`);
+}
+__name(answer, "answer");
+async function readBody(req, cap) {
+  const chunks = [];
+  let size = 0;
+  let over = false;
+  for await (const chunk of req) {
+    const data = chunk;
+    size += data.length;
+    if (size > cap) {
+      over = true;
+      continue;
+    }
+    chunks.push(data);
+  }
+  return over ? void 0 : Buffer.concat(chunks);
+}
+__name(readBody, "readBody");
+function signatureMatches(secret, body, signature) {
+  if (signature === void 0 || !signature.startsWith("sha256=")) {
+    return false;
+  }
+  const given = Buffer.from(signature.slice("sha256=".length), "hex");
+  const expected = createHmac("sha256", secret).update(body).digest();
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+__name(signatureMatches, "signatureMatches");
+
+// src/sidecar/widgets.ts
+import { readFile as readFile7, stat as stat9 } from "node:fs/promises";
 var WIDGET_AUTO_ANSWER_MS = 12e3;
 var WIDGET_UPDATE_INTERVAL_MS = 1e3;
 var WIDGET_INERT_AFTER_MS = 3e4;
@@ -42220,7 +42667,7 @@ var WidgetService = class {
 async function readLayout(path13) {
   let info2;
   try {
-    info2 = await stat8(path13);
+    info2 = await stat9(path13);
   } catch (error) {
     throw new WidgetError(`cannot read the layout ${path13}: ${error.message}`);
   }
@@ -42232,7 +42679,7 @@ async function readLayout(path13) {
       `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
     );
   }
-  const bytes2 = await readFile6(path13);
+  const bytes2 = await readFile7(path13);
   const text2 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text2;
 }
@@ -42923,7 +43370,7 @@ async function startSidecar(deps) {
     }
     let key;
     try {
-      const info2 = await stat9(photo);
+      const info2 = await stat10(photo);
       if (!info2.isFile()) {
         throw new Error("not a file");
       }
@@ -43750,7 +44197,7 @@ async function startSidecar(deps) {
     const ephemeral = message !== void 0 && message.message_id === 0 && message.ephemeral_message_id !== void 0;
     const messageId = ephemeral ? message?.ephemeral_message_id : message?.message_id;
     const button = message === void 0 || messageId === void 0 ? void 0 : store.pressedButton(press.data, message.chat.id, messageId, ephemeral);
-    const answer = /* @__PURE__ */ __name(async (text2) => {
+    const answer2 = /* @__PURE__ */ __name(async (text2) => {
       try {
         await telegram.answerCallback(press.id, text2);
       } catch (error) {
@@ -43758,22 +44205,22 @@ async function startSidecar(deps) {
       }
     }, "answer");
     if (button === void 0 || message === void 0 || messageId === void 0) {
-      await answer();
+      await answer2();
       return;
     }
     const allowed = isAllowed(press.from.id);
     if (!allowed) {
-      await answer(BUTTON_NOT_ALLOWED);
+      await answer2(BUTTON_NOT_ALLOWED);
       store.recordPress(button, pressUser(press.from), false);
       return;
     }
     if (button.ownerOnly && press.from.id !== bot.ownerId) {
-      await answer(BUTTON_OWNER_ONLY);
+      await answer2(BUTTON_OWNER_ONLY);
       store.recordPress(button, pressUser(press.from), true, Date.now(), "owner-only");
       return;
     }
     if (button.removed) {
-      await answer(BUTTON_ALREADY_ANSWERED);
+      await answer2(BUTTON_ALREADY_ANSWERED);
       return;
     }
     const threadOfPress = message.is_topic_message === true ? message.message_thread_id : void 0;
@@ -43799,7 +44246,7 @@ async function startSidecar(deps) {
         log2(`a private reply to a button press failed: ${error.message}`);
       }
     }
-    await answer(button.toast);
+    await answer2(button.toast);
     store.recordPress(button, pressUser(press.from), true);
     let removed = false;
     if (button.once) {
@@ -44189,6 +44636,12 @@ async function startSidecar(deps) {
     now,
     ...deps.watchStartDelayMs !== void 0 && { startDelayMs: deps.watchStartDelayMs }
   });
+  const webhooks = bot.webhooks === void 0 ? void 0 : new WebhookServer({
+    config: bot.webhooks,
+    events: events.child("webhook"),
+    onGithub: /* @__PURE__ */ __name((event, payload) => watch.handleWebhook(event, payload), "onGithub"),
+    now
+  });
   const welcome = new WelcomeService({
     config: /* @__PURE__ */ __name(() => bot.welcome, "config"),
     ownerId: bot.ownerId,
@@ -44399,7 +44852,9 @@ async function startSidecar(deps) {
       ...permissions.pending > 0 && { pendingPermissions: permissions.pending },
       ...bot.permissionRelay && { permissionRelay: true },
       ...deps.scope !== void 0 && { scope: deps.scope },
-      ...bot.watch?.github !== void 0 && { watches: watch.describe() }
+      ...(bot.watch?.github !== void 0 || webhooks !== void 0) && {
+        watches: [...webhooks !== void 0 ? [webhooks.describe()] : [], ...watch.describe()]
+      }
     };
   }, "statusExtras");
   const health = /* @__PURE__ */ __name(async () => {
@@ -44874,6 +45329,7 @@ async function startSidecar(deps) {
   polls.restore();
   startPolling();
   watch.start();
+  await webhooks?.start();
   statusBoard?.start(`Sidecar started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
   membership.backfill(store.groupsWithoutMembership()).catch((error) => {
     log2(`learning group memberships failed: ${error.message}`);
@@ -44906,6 +45362,7 @@ async function startSidecar(deps) {
       welcome.stop();
       guard.stop();
       watch.stop();
+      await webhooks?.close();
       await statusBoard?.close();
       await menus;
       await telegram.stopPolling();
