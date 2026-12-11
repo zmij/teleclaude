@@ -306,6 +306,25 @@ bot's allowlist (except `public`, which identifies nobody and so grants nothing 
 **Chosen default:** owner-only apps reached through entry links. Sharing an app is `access` plus an
 `app_link` to each person.
 
+### Bot commands that open an app
+
+A bot command can hand out entry links, so a person opens an app by typing `/cats` instead of
+waiting for the session to send a link:
+
+- **Declared in the config**, next to the bot's other commands:
+  `commands: { cats: { description: "Cat gallery", app: cats } }`, where `app` names a configured
+  (usually permanent) app.
+- **Registered by a session** for its own apps: `app_publish` takes an optional
+  `command: { name, description }`, and `app_discard` removes it. Session commands join the bot's
+  menu while the session is attached, like the project file's commands, and can't replace a
+  configured command or teleclaude's own.
+- **The sidecar answers the command itself**, without a model. A person who may open the app gets a
+  fresh entry link (single-use, 10 minutes) as a `url` button in their private chat with the bot.
+  In a group, the button goes ephemerally to the person who asked. Anyone else gets a short refusal.
+  The link never passes through the session.
+- The same per-person rate limit as `app_link` applies (for example 5 links an hour), so a command
+  can't be used to flood a chat.
+
 ### Sessions (isolation `path`, the default)
 
 Opening an entry link (or, later, a Telegram launch) creates a session: 32 random bytes in a cookie,
@@ -572,7 +591,7 @@ session creates with `app_push` (each with an access rule like a route's). A rin
 
 | Tool          | Parameters                                                                                                                                                         | Result                                                                                   |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `app_publish` | `dir` (absolute path of the app folder), optional `id`, `mount`, `replace`, `live`, `title`, `access`, `isolation`, `expires`                                      | id, mount, version, the URL; or every validation error. Creates or replaces in one call. |
+| `app_publish` | `dir` (absolute path of the app folder), optional `id`, `mount`, `replace`, `live`, `title`, `access`, `isolation`, `expires`, `command`                           | id, mount, version, the URL; or every validation error. Creates or replaces in one call. |
 | `app_link`    | `app`, `user_id`, optional `chat_id` (a group: sent ephemerally), `text`, `param`                                                                                  | "sent" or why not; the sidecar sends the entry link itself, the result never contains it |
 | `app_discard` | `app`                                                                                                                                                              | confirmation; sessions and links revoked, the mount answers 410, storage kept 7 days     |
 | `apps`        | `action`: `list` (scratch and permanent apps, mounts, versions, access, live, expiry, last use), `storage` (read or write), `reload` (re-snapshot a permanent app) | the list or the values (values are people's data)                                        |
@@ -746,19 +765,19 @@ The order follows the priorities: scratch apps in a browser first, Telegram laun
 | [#156](https://github.com/zmij/teleclaude/issues/156) models       | `triage`, `delegate`, `agent` routes; `app_answer`; `sync`/`async`; the `app-request` envelope kind; helper tools.                                                                                                                                                                                                                                                                                                                                |
 | [#157](https://github.com/zmij/teleclaude/issues/157) live         | `_tc/events`, ring buffer and replay, `app_push`, storage `notify`, `version` events (reload without polling), async answers over events; SDK `events`.                                                                                                                                                                                                                                                                                           |
 | [#158](https://github.com/zmij/teleclaude/issues/158) apps         | The control panel and the PR diff viewer under `examples/apps/`, and the skill's guide to prototyping with apps.                                                                                                                                                                                                                                                                                                                                  |
-| new: Telegram launch                                               | `initData` auth, `_tc/auth`, the launcher, `app` buttons, `apps menu`, the direct link; `sandbox` isolation (most useful inside Telegram, where a reload relaunches).                                                                                                                                                                                                                                                                             |
+| [#160](https://github.com/zmij/teleclaude/issues/160) Telegram     | `initData` auth, `_tc/auth`, the launcher, `app` buttons, `apps menu`, the direct link; `sandbox` isolation (most useful inside Telegram, where a reload relaunches).                                                                                                                                                                                                                                                                             |
 | later                                                              | `origin` isolation (wildcard domain); `external` handlers with #70; Login Widget for permanent public sites.                                                                                                                                                                                                                                                                                                                                      |
 
 After #154 alone, the main loop works: publish, reload, iterate; permanent static sites too.
 
-### Proposed issue changes (for the owner to approve)
+### Issue changes (approved by the owner)
 
-- **#154** retitle to "feat(apps): scratch and permanent apps: mounts, publishing, entry links, static
-  serving", body as the first row above. Telegram parts move out.
-- **#157** add "`version` events: open pages reload on publish".
-- **New issue:** "feat(apps): launch apps as Telegram Mini Apps (initData, buttons, direct link, menu
-  button)", part of #153, after #157.
-- **#158** unchanged; the control panel then works from a browser too, through an entry link.
+- **#154** is now "feat(apps): scratch and permanent apps: mounts, publishing, entry links, static
+  serving", including the bot commands that send entry links.
+- **#157** also covers `version` events, so open pages reload on publish.
+- **#160** is the Telegram launch: `initData`, buttons, direct link, menu button. It is part of #153,
+  after #157.
+- **#158** is unchanged; the control panel then works from a browser too, through an entry link.
 
 ## Open questions for the owner
 
