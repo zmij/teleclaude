@@ -4,13 +4,16 @@ import {
   appCsp,
   checkFilePath,
   checkMount,
+  checkStorageKey,
   matchesPattern,
   mountsOverlap,
+  normalizeSpec,
   parseAccess,
   parseAppSpec,
   parseAppsAction,
   parseBytes,
   parseExpires,
+  parseRate,
 } from "./apps.js";
 
 const NOW = Date.parse("2026-12-11T12:00:00Z");
@@ -161,7 +164,7 @@ describe("parseAppSpec", () => {
     ).toBe("public");
   });
 
-  it("keeps model and storage routes, to answer them later", () => {
+  it("keeps model routes, to answer them later, with default access and limits", () => {
     const spec = parseAppSpec(
       {
         routes: {
@@ -174,10 +177,189 @@ describe("parseAppSpec", () => {
     ) as AppSpec;
     expect(spec.routes.data).toEqual({
       method: "GET",
+      access: "app",
+      limits: { bodyBytes: 64 * 1024, rate: { count: 60, windowMs: 60_000 }, timeoutMs: 5000 },
       handler: { type: "static-json", file: "d.json" },
     });
     expect(spec.routes.ask?.method).toBe("POST");
     expect(spec.routes.ask?.handler.type).toBe("triage");
+    expect(spec.routes.ask?.limits).toEqual({
+      bodyBytes: 64 * 1024,
+      rate: { count: 6, windowMs: 60_000 },
+      timeoutMs: 15_000,
+    });
+  });
+
+  it("parses storage namespaces with their defaults and limits", () => {
+    const spec = parseAppSpec(
+      {
+        storage: {
+          votes: { scope: "user", "max-keys": 10 },
+          notes: { read: "access", write: "owner", "max-value": "1KiB", notify: true },
+        },
+        "storage-bytes": "64KiB",
+      },
+      {},
+      options,
+    ) as AppSpec;
+    expect(spec.storage).toEqual({
+      votes: {
+        scope: "user",
+        read: "access",
+        write: "access",
+        maxKeys: 10,
+        maxValue: 4096,
+        notify: false,
+      },
+      notes: {
+        scope: "app",
+        read: "access",
+        write: "owner",
+        maxKeys: 1000,
+        maxValue: 1024,
+        notify: true,
+      },
+    });
+    expect(spec.storageBytes).toBe(64 * 1024);
+  });
+
+  it("refuses bad namespaces: names, scopes, rights, limits, unknown fields", () => {
+    const result = parseAppSpec(
+      {
+        storage: {
+          Bad: {},
+          chats: { scope: "chat" },
+          odd: { scope: "room", read: "all", "max-keys": 0, "max-value": "1MiB", colour: "red" },
+        },
+      },
+      {},
+      options,
+    );
+    expect("errors" in result && result.errors).toEqual([
+      "storage.Bad: namespace names are 1-40 of a-z, 0-9 and -",
+      "storage.chats.scope chat needs the Telegram launch, which isn't available yet",
+      "storage.odd: unknown colour (scope, read, write, max-keys, max-value, notify)",
+      "storage.odd.scope must be app or user",
+      "storage.odd.read must be owner, access or none",
+      "storage.odd.max-keys must be from 1 to 10000",
+      "storage.odd.max-value must be from 1 to 65536",
+    ]);
+  });
+
+  it("parses storage routes, their access and limits, and refuses writes on GET", () => {
+    const spec = parseAppSpec(
+      {
+        storage: { votes: { scope: "user" } },
+        routes: {
+          vote: {
+            handler: { type: "storage", ns: "votes", op: "incr" },
+            access: [7, 8],
+            limits: { body: "1KiB", rate: "5/s" },
+          },
+          tally: {
+            method: "GET",
+            handler: { type: "storage", ns: "votes", op: "list" },
+            access: "owner",
+          },
+        },
+      },
+      {},
+      options,
+    ) as AppSpec;
+    expect(spec.routes.vote).toEqual({
+      method: "POST",
+      access: [7, 8],
+      limits: { bodyBytes: 1024, rate: { count: 5, windowMs: 1000 }, timeoutMs: 5000 },
+      handler: { type: "storage", ns: "votes", op: "incr" },
+    });
+    expect(spec.routes.tally?.access).toBe("owner");
+    const bad = parseAppSpec(
+      {
+        storage: { votes: {} },
+        routes: {
+          a: { method: "GET", handler: { type: "storage", ns: "votes", op: "set" } },
+          b: { handler: { type: "storage", ns: "nope", op: "get" } },
+          c: { handler: { type: "storage", ns: "votes", op: "drop" } },
+          d: { handler: { type: "static-json", file: "d.json" }, mode: "async", access: "all" },
+          e: { handler: { type: "triage" }, limits: { body: "2MiB", rate: "lots", timeout: "5m" } },
+        },
+      },
+      {},
+      options,
+    );
+    expect("errors" in bad && bad.errors).toEqual([
+      "routes.a: set changes storage, so the route must be POST",
+      "routes.b.handler.ns must name a namespace declared under storage",
+      "routes.c.handler.op must be one of get, set, delete, list, incr, append",
+      "routes.d.mode is for model routes (triage, delegate, agent)",
+      "routes.d.access must be app, owner or a list of Telegram user ids",
+      "routes.e.limits.body must be a size of at most 1MiB, such as 8KiB",
+      "routes.e.limits.rate must be a rate such as 60/min, 5/s or 100/h",
+      "routes.e.limits.timeout must be a time such as 15s, at most 120s",
+    ]);
+  });
+
+  it("keeps public apps to files and GET static-json", () => {
+    const result = parseAppSpec(
+      {
+        storage: { notes: {} },
+        routes: {
+          data: { method: "GET", handler: { type: "static-json", file: "d.json" } },
+          ask: { handler: { type: "triage" } },
+        },
+      },
+      { access: "public" },
+      { ...options, allowPublic: true },
+    );
+    expect("errors" in result && result.errors).toEqual([
+      "a public app can't declare storage: visitors are unidentified",
+      "a public app can only have GET static-json routes (visitors are unidentified): ask",
+    ]);
+  });
+
+  it("brings a spec stored by schema 33 up to date", () => {
+    const old = {
+      id: "demo",
+      title: "demo",
+      entry: "index.html",
+      csp: {},
+      access: "owner",
+      isolation: "path",
+      routes: {
+        data: { method: "GET", handler: { type: "static-json", file: "d.json" } },
+        vote: {
+          method: "POST",
+          handler: {
+            type: "storage",
+            spec: { handler: { type: "storage", ns: "votes", op: "incr" } },
+          },
+        },
+      },
+      storage: { votes: { scope: "user" } },
+    } as unknown as AppSpec;
+    const spec = normalizeSpec(old);
+    expect(spec.storage.votes?.scope).toBe("user");
+    expect(spec.routes.data?.access).toBe("app");
+    expect(spec.routes.vote?.handler).toEqual({ type: "storage", ns: "votes", op: "incr" });
+    expect(normalizeSpec(spec)).toEqual(spec);
+  });
+});
+
+describe("parseRate and storage keys", () => {
+  it("parses rates", () => {
+    expect(parseRate("60/min")).toEqual({ count: 60, windowMs: 60_000 });
+    expect(parseRate("5/s")).toEqual({ count: 5, windowMs: 1000 });
+    expect(parseRate("100/h")).toEqual({ count: 100, windowMs: 3_600_000 });
+    expect(parseRate("0/min")).toBeUndefined();
+    expect(parseRate("fast")).toBeUndefined();
+  });
+
+  it("checks keys", () => {
+    expect(checkStorageKey("vote-1.a_b~c")).toBeUndefined();
+    expect(checkStorageKey(".hidden")).toBeDefined();
+    expect(checkStorageKey("a/b")).toBeDefined();
+    expect(checkStorageKey("")).toBeDefined();
+    expect(checkStorageKey("x".repeat(129))).toBeDefined();
   });
 });
 
@@ -261,5 +443,41 @@ describe("parseAppsAction", () => {
       }),
     ).toThrow(/command/);
     expect(() => parseAppsAction({ kind: "nuke" })).toThrow(/kind/);
+  });
+
+  it("validates storage actions", () => {
+    expect(
+      parseAppsAction({
+        kind: "storage",
+        app: "poll",
+        ns: "votes",
+        op: "set",
+        key: "a",
+        value: null,
+      }),
+    ).toEqual({ kind: "storage", app: "poll", ns: "votes", op: "set", key: "a", value: null });
+    expect(
+      parseAppsAction({
+        kind: "storage",
+        app: "poll",
+        ns: "votes",
+        op: "list",
+        prefix: "a",
+        limit: 5,
+      }),
+    ).toEqual({ kind: "storage", app: "poll", ns: "votes", op: "list", prefix: "a", limit: 5 });
+    expect(() =>
+      parseAppsAction({ kind: "storage", app: "p", ns: "Votes", op: "get", key: "a" }),
+    ).toThrow(/ns/);
+    expect(() =>
+      parseAppsAction({ kind: "storage", app: "p", ns: "v", op: "drop", key: "a" }),
+    ).toThrow(/op must be/);
+    expect(() => parseAppsAction({ kind: "storage", app: "p", ns: "v", op: "get" })).toThrow(/key/);
+    expect(() =>
+      parseAppsAction({ kind: "storage", app: "p", ns: "v", op: "set", key: "a" }),
+    ).toThrow(/needs a value/);
+    expect(() =>
+      parseAppsAction({ kind: "storage", app: "p", ns: "v", op: "list", limit: 500 }),
+    ).toThrow(/limit/);
   });
 });

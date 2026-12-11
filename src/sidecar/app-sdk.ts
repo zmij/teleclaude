@@ -1,9 +1,8 @@
 /**
  * The client library apps load from `<public>/_tc/sdk/teleclaude.js` (an ES
- * module, no dependencies) and its types (`teleclaude.d.ts`). This part
- * (#154) has `connect`, `api.call` and `reload: "auto"` by polling
- * `_tc/version`; storage (#155) and events (#157) answer `unavailable` until
- * their parts land. See docs/apps.md.
+ * module, no dependencies) and its types (`teleclaude.d.ts`): `connect`,
+ * `api.call`, `storage` (#155) and `reload: "auto"` by polling `_tc/version`;
+ * events (#157) report "closed" until that part lands. See docs/apps.md.
  */
 
 export const SDK_JS = `// teleclaude Mini Apps SDK. Served by the teleclaude sidecar; see docs/apps.md.
@@ -55,10 +54,6 @@ async function request(url, init, timeoutMs, signal) {
   return body;
 }
 
-function unavailable() {
-  return Promise.reject(new AppError("unavailable", 501, "not available in this version of teleclaude"));
-}
-
 /** Connects the page to its app: who is asking, the app's version, its routes. */
 export async function connect(options = {}) {
   const probe = await fetch(location.pathname, { method: "HEAD", credentials: "same-origin", cache: "no-store" });
@@ -67,6 +62,13 @@ export async function connect(options = {}) {
     throw new AppError(probe.status === 401 ? "unauthorized" : "not_found", probe.status, "not a teleclaude app page");
   }
   const context = await request(mount + "_tc/whoami");
+  const storageUrl = (ns, key) =>
+    mount + "_tc/storage/" + encodeURIComponent(ns) + "/" + encodeURIComponent(key);
+  const jsonBody = (method, body) => ({
+    method,
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+  });
   const theme = () => {
     const tg = globalThis.Telegram && globalThis.Telegram.WebApp;
     if (tg && tg.themeParams) return { ...tg.themeParams };
@@ -89,7 +91,39 @@ export async function connect(options = {}) {
         );
       },
     },
-    storage: { get: unavailable, set: unavailable, delete: unavailable, list: unavailable, incr: unavailable, append: unavailable },
+    storage: {
+      async get(ns, key) {
+        try {
+          const { value } = await request(storageUrl(ns, key));
+          return value;
+        } catch (error) {
+          if (error instanceof AppError && error.status === 404 && error.code === "not_found" && /^no key /.test(error.message)) return undefined;
+          throw error;
+        }
+      },
+      async set(ns, key, value) {
+        await request(storageUrl(ns, key), jsonBody("PUT", value === undefined ? null : value));
+      },
+      async delete(ns, key) {
+        await request(storageUrl(ns, key), { method: "DELETE" });
+      },
+      async list(ns, listOptions = {}) {
+        const query = new URLSearchParams();
+        if (listOptions.prefix) query.set("prefix", listOptions.prefix);
+        if (listOptions.limit) query.set("limit", String(listOptions.limit));
+        const suffix = query.toString() ? "?" + query.toString() : "";
+        const { items } = await request(mount + "_tc/storage/" + encodeURIComponent(ns) + suffix);
+        return items;
+      },
+      async incr(ns, key, by = 1) {
+        const { value } = await request(storageUrl(ns, key), jsonBody("POST", { op: "incr", by }));
+        return value;
+      },
+      async append(ns, key, value) {
+        const { length } = await request(storageUrl(ns, key), jsonBody("POST", { op: "append", value }));
+        return length;
+      },
+    },
     events: {
       subscribe(_channels, _onEvent, onState) {
         if (onState) onState("closed");
@@ -185,7 +219,11 @@ export declare class AppError extends Error {
 
 export interface TeleclaudeApp extends AppContext {
   api: { call<T = unknown>(route: string, body?: unknown, options?: CallOptions): Promise<T> };
-  /** Not available yet: every call rejects with "unavailable". */
+  /**
+   * The app's storage namespaces (app.json "storage"), within their read and
+   * write rights; per person in "user" scope. get resolves undefined for a
+   * key that isn't set.
+   */
   storage: {
     get<T = unknown>(ns: string, key: string): Promise<T | undefined>;
     set(ns: string, key: string, value: unknown): Promise<void>;

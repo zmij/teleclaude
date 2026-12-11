@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type AppsConfig, DAY_MS } from "../shared/apps.js";
 import { parseConfig } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
+import { SDK_JS } from "./app-sdk.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsError, AppsService, type LinkDelivery } from "./apps-service.js";
 import { route } from "./routing.js";
@@ -521,6 +522,291 @@ describe("routes", () => {
   });
 });
 
+/** A body sent as written, not as JSON. */
+class Raw {
+  constructor(readonly text: string) {}
+}
+
+/** A request to an app as a page would make it (the header and Origin on non-GETs). */
+async function call(
+  method: string,
+  target: string,
+  cookie: string,
+  body?: unknown,
+): Promise<{ status: number; body: unknown; retryAfter: string | null }> {
+  const response = await fetch(`${h.base}/tlc/apps/poll/_tc/${target}`, {
+    method,
+    headers: {
+      cookie,
+      ...(method !== "GET" && { origin: ORIGIN, "x-teleclaude": "1" }),
+      ...(body !== undefined && { "content-type": "application/json" }),
+    },
+    ...(body !== undefined && {
+      body: body instanceof Raw ? body.text : JSON.stringify(body),
+    }),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? undefined : (JSON.parse(text) as unknown),
+    retryAfter: response.headers.get("retry-after"),
+  };
+}
+
+/** A poll app: shared notes the owner writes, per-person votes, and routes over them. */
+async function pollApp(manifest: Record<string, unknown> = {}): Promise<void> {
+  await publish(
+    await folder("poll", {
+      "index.html": "x",
+      "app.json": JSON.stringify({
+        access: { users: [], dm: true, group: false, chats: [] },
+        storage: {
+          notes: { scope: "app", "max-value": 64, "max-keys": 3 },
+          votes: { scope: "user" },
+          board: { scope: "app", write: "access" },
+        },
+        routes: {
+          vote: {
+            handler: { type: "storage", ns: "votes", op: "incr" },
+            limits: { rate: "3/min" },
+          },
+          mine: { method: "GET", handler: { type: "storage", ns: "votes", op: "list" } },
+          pin: { handler: { type: "storage", ns: "notes", op: "set" }, access: "owner" },
+          post: {
+            handler: { type: "storage", ns: "board", op: "append" },
+            limits: { body: "200B" },
+          },
+        },
+        ...manifest,
+      }),
+    }),
+  );
+}
+
+describe("storage", () => {
+  it("gets, sets, lists, deletes, counts and appends through the storage API", async () => {
+    await pollApp();
+    const owner = await enter("poll");
+    expect(await call("GET", "storage/notes/intro", owner)).toMatchObject({
+      status: 404,
+      body: { error: { code: "not_found", message: "no key intro" } },
+    });
+    expect(await call("PUT", "storage/notes/intro", owner, { text: "hi" })).toMatchObject({
+      status: 200,
+      body: {},
+    });
+    expect(await call("GET", "storage/notes/intro", owner)).toMatchObject({
+      status: 200,
+      body: { value: { text: "hi" } },
+    });
+    await call("PUT", "storage/notes/b-2", owner, 2);
+    await call("PUT", "storage/notes/a-1", owner, 1);
+    expect((await call("GET", "storage/notes", owner)).body).toEqual({
+      items: [
+        { key: "a-1", value: 1 },
+        { key: "b-2", value: 2 },
+        { key: "intro", value: { text: "hi" } },
+      ],
+    });
+    expect((await call("GET", "storage/notes?prefix=b&limit=5", owner)).body).toEqual({
+      items: [{ key: "b-2", value: 2 }],
+    });
+    expect((await call("DELETE", "storage/notes/b-2", owner)).status).toBe(200);
+    expect((await call("POST", "storage/votes/x", owner, { op: "incr" })).body).toEqual({
+      value: 1,
+    });
+    expect((await call("POST", "storage/votes/x", owner, { op: "incr", by: -3 })).body).toEqual({
+      value: -2,
+    });
+    expect(
+      (await call("POST", "storage/board/log", owner, { op: "append", value: "a" })).body,
+    ).toEqual({ length: 1 });
+    expect(
+      (await call("POST", "storage/board/log", owner, { op: "append", value: "b" })).body,
+    ).toEqual({ length: 2 });
+    expect((await call("GET", "storage/board/log", owner)).body).toEqual({ value: ["a", "b"] });
+    expect((await call("POST", "storage/board/log", owner, { op: "incr" })).status).toBe(400);
+    expect((await call("POST", "storage/votes/x", owner, { op: "drop" })).status).toBe(400);
+    expect((await call("GET", "storage/nope/x", owner)).status).toBe(404);
+    expect((await call("PUT", "storage/notes/x", owner, new Raw("{not json"))).status).toBe(400);
+    expect((await call("PATCH", "storage/notes/x", owner, 1)).status).toBe(405);
+  });
+
+  it("keeps per-person namespaces apart and applies read and write rights", async () => {
+    await pollApp();
+    const owner = await enter("poll");
+    const friend = await enter("poll", FRIEND);
+    await call("POST", "storage/votes/x", owner, { op: "incr", by: 5 });
+    expect((await call("POST", "storage/votes/x", friend, { op: "incr" })).body).toEqual({
+      value: 1,
+    });
+    expect((await call("GET", "storage/votes/x", owner)).body).toEqual({ value: 5 });
+    // notes: everyone with access reads, only the owner writes.
+    await call("PUT", "storage/notes/intro", owner, "hello");
+    expect((await call("GET", "storage/notes/intro", friend)).body).toEqual({ value: "hello" });
+    expect(await call("PUT", "storage/notes/intro", friend, "mine")).toMatchObject({
+      status: 403,
+      body: { error: { code: "forbidden", message: "you may not write notes" } },
+    });
+    // board: written by anyone with access.
+    expect(
+      (await call("POST", "storage/board/log", friend, { op: "append", value: 1 })).status,
+    ).toBe(200);
+    // The session sees every person's keys.
+    const listed = await h.service.run(
+      { kind: "storage", app: "poll", ns: "votes", op: "list" },
+      "session test",
+    );
+    expect(listed.storage?.items).toEqual([
+      { key: "x", value: 5, user: OWNER },
+      { key: "x", value: 1, user: FRIEND },
+    ]);
+  });
+
+  it("refuses values, keys and totals over the limits", async () => {
+    await pollApp({ "storage-bytes": "200B" });
+    const owner = await enter("poll");
+    expect(await call("PUT", "storage/notes/big", owner, "x".repeat(70))).toMatchObject({
+      status: 413,
+      body: { error: { code: "too_large" } },
+    });
+    for (const key of ["a", "b", "c"]) {
+      expect((await call("PUT", `storage/notes/${key}`, owner, key)).status).toBe(200);
+    }
+    expect((await call("PUT", "storage/notes/d", owner, "d")).status).toBe(413);
+    expect((await call("PUT", "storage/notes/a", owner, "again")).status).toBe(200);
+    // 200 bytes for the whole app: the board fills it.
+    expect((await call("PUT", "storage/board/k1", owner, "y".repeat(150))).status).toBe(200);
+    expect(await call("PUT", "storage/board/k2", owner, "y".repeat(50))).toMatchObject({
+      status: 413,
+      body: { error: { message: "the app's storage is full (200 bytes)" } },
+    });
+    expect((await call("PUT", "storage/notes/.x", owner, 1)).status).toBe(400);
+  });
+
+  it("refuses storage writes without the header and Origin, and without a session", async () => {
+    await pollApp();
+    const owner = await enter("poll");
+    const bare = await fetch(`${h.base}/tlc/apps/poll/_tc/storage/notes/x`, {
+      method: "PUT",
+      headers: { cookie: owner },
+      body: "1",
+    });
+    expect(bare.status).toBe(403);
+    expect((await call("GET", "storage/notes/x", "")).status).toBe(401);
+  });
+
+  it("answers storage routes, with their access, body limit and rate", async () => {
+    await pollApp();
+    const owner = await enter("poll");
+    const friend = await enter("poll", FRIEND);
+    expect((await call("POST", "api/vote/red", friend)).body).toEqual({ value: 1 });
+    expect((await call("POST", "api/vote", friend, { key: "red", by: 2 })).body).toEqual({
+      value: 3,
+    });
+    expect((await call("GET", "api/mine", friend)).body).toEqual({
+      items: [{ key: "red", value: 3 }],
+    });
+    expect((await call("GET", "api/mine", owner)).body).toEqual({ items: [] });
+    expect((await call("POST", "api/vote/blue", friend)).status).toBe(200);
+    const limited = await call("POST", "api/vote/red", friend);
+    expect(limited).toMatchObject({ status: 429, body: { error: { code: "rate_limited" } } });
+    expect(Number(limited.retryAfter)).toBeGreaterThan(0);
+    expect((await call("POST", "api/pin/top", friend, { value: "x" })).status).toBe(403);
+    expect((await call("POST", "api/pin/top", owner, { value: "pinned" })).status).toBe(200);
+    expect((await call("GET", "storage/notes/top", friend)).body).toEqual({ value: "pinned" });
+    expect((await call("POST", "api/post/log", owner, { value: "z".repeat(300) })).status).toBe(
+      413,
+    );
+    expect((await call("POST", "api/post/log", owner, [1])).status).toBe(400);
+    expect((await call("POST", "api/vote/a/b", owner)).status).toBe(404);
+  });
+
+  it("works through the client library", async () => {
+    await pollApp();
+    const owner = await enter("poll");
+    const file = path.join(h.root, "teleclaude.mjs");
+    await writeFile(file, SDK_JS);
+    const sdk = (await import(file)) as {
+      connect: () => Promise<{
+        storage: {
+          get(ns: string, key: string): Promise<unknown>;
+          set(ns: string, key: string, value: unknown): Promise<void>;
+          delete(ns: string, key: string): Promise<void>;
+          list(ns: string, o?: { prefix?: string }): Promise<unknown>;
+          incr(ns: string, key: string, by?: number): Promise<number>;
+          append(ns: string, key: string, value: unknown): Promise<number>;
+        };
+      }>;
+    };
+    const realFetch = globalThis.fetch;
+    const g = globalThis as Record<string, unknown>;
+    // A browser on the app's page: relative URLs, its cookie, its Origin.
+    g.location = { pathname: "/tlc/apps/poll/" };
+    globalThis.fetch = ((url: string, init: RequestInit = {}) =>
+      realFetch(`${h.base}${url}`, {
+        ...init,
+        headers: { ...(init.headers as Record<string, string>), cookie: owner, origin: ORIGIN },
+      })) as typeof fetch;
+    try {
+      const app = await sdk.connect();
+      expect(await app.storage.get("notes", "intro")).toBeUndefined();
+      await app.storage.set("notes", "intro", { text: "hi" });
+      expect(await app.storage.get("notes", "intro")).toEqual({ text: "hi" });
+      expect(await app.storage.incr("votes", "x", 2)).toBe(2);
+      expect(await app.storage.append("board", "log", "a")).toBe(1);
+      expect(await app.storage.list("notes", { prefix: "in" })).toEqual([
+        { key: "intro", value: { text: "hi" } },
+      ]);
+      await app.storage.delete("notes", "intro");
+      expect(await app.storage.get("notes", "intro")).toBeUndefined();
+      await expect(app.storage.get("nope", "x")).rejects.toMatchObject({
+        name: "AppError",
+        code: "not_found",
+      });
+    } finally {
+      globalThis.fetch = realFetch;
+      delete g.location;
+    }
+  });
+
+  it("lets the session read and write, and keeps storage across versions until the app is forgotten", async () => {
+    await pollApp();
+    const run = (extra: Record<string, unknown>) =>
+      h.service.run(
+        { kind: "storage", app: "poll", ns: "notes", ...extra } as Parameters<
+          typeof h.service.run
+        >[0],
+        "session test",
+      );
+    await run({ op: "set", key: "intro", value: { text: "hi" } });
+    expect((await run({ op: "get", key: "intro" })).storage).toEqual({
+      value: { text: "hi" },
+      found: true,
+    });
+    expect((await run({ op: "get", key: "nope" })).storage).toEqual({ found: false });
+    await expect(
+      h.service.run({ kind: "storage", app: "poll", ns: "votes", op: "get", key: "x" }, "s"),
+    ).rejects.toThrow(/per person: give user/);
+    await expect(run({ op: "set", key: "intro", user: OWNER, value: 1 })).rejects.toThrow(
+      /leave out user/,
+    );
+    await expect(run({ op: "set", key: "big", value: "x".repeat(80) })).rejects.toThrow(
+      /at most 64/,
+    );
+    // A new version and a move keep it.
+    await writeFile(path.join(h.root, "src", "poll", "index.html"), "y");
+    await publish(path.join(h.root, "src", "poll"), { mount: "/polls/main/" });
+    expect((await run({ op: "get", key: "intro" })).storage?.value).toEqual({ text: "hi" });
+    expect((await h.service.run({ kind: "list" }, "s")).apps?.[0]?.storageBytes).toBeGreaterThan(0);
+    // Discarded, then forgotten a week later: storage goes with it.
+    await h.service.run({ kind: "discard", app: "poll" }, "s");
+    h.clock.now += 8 * DAY_MS;
+    await h.service.sweep();
+    expect(h.store.apps.storageBytes("poll")).toBe(0);
+  });
+});
+
 describe("permanent apps", () => {
   it("serves the config's apps, public ones without a session, and sessions can't touch them", async () => {
     const site = await folder("site", {
@@ -678,7 +964,23 @@ describe("the store", () => {
     expect(store.apps.takeTicket("h")).toBeUndefined();
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 33 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
+    check.close();
+  });
+
+  it("upgrades a schema 33 store with the storage table, keeping its apps", async () => {
+    await pollApp();
+    const file = path.join(h.root, "bot.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE app_storage; PRAGMA user_version = 33;");
+    db.close();
+    const store = MessageStore.open(file);
+    expect(store.apps.get("poll")?.spec.storage.votes?.scope).toBe("user");
+    store.apps.storagePut("poll", "votes", "41", "x", "1", 2, T0);
+    expect(store.apps.storageGet("poll", "votes", "41", "x")).toMatchObject({ json: "1" });
+    store.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
     check.close();
   });
 
@@ -742,6 +1044,7 @@ ${body}`;
       publicUrl: "https://wip.example.test/tlc",
       maxApps: 10,
       maxAppBytes: 5 * 1024 * 1024,
+      storageBytes: 5 * 1024 * 1024,
       unusedAfterMs: 7 * DAY_MS,
       permanent: [
         { id: "board", mount: "/board/", dir: "/srv/board", title: "Board", access: "public" },

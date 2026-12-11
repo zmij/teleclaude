@@ -2,8 +2,20 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import { appCsp, contentTypeOf, SESSION_MAX_MS, TC_SEGMENT } from "../shared/apps.js";
+import {
+  type AppRoute,
+  appCsp,
+  contentTypeOf,
+  type RouteAccess,
+  SESSION_MAX_MS,
+  STORAGE_API_RATE,
+  STORAGE_WRITES,
+  type StorageOp,
+  type StorageRight,
+  TC_SEGMENT,
+} from "../shared/apps.js";
 import { SDK_DTS, SDK_JS } from "./app-sdk.js";
+import type { StorageRequest } from "./app-storage.js";
 import type { AppRecord } from "./app-store.js";
 import type { AppsService, OpenerAccess } from "./apps-service.js";
 
@@ -39,6 +51,8 @@ interface Person {
 export class AppsHttp {
   readonly #apps: AppsService;
   readonly #visits = new Map<string, { count: number; start: number }>();
+  /** Requests per person (or address) per route and to the storage API, in the current window. */
+  readonly #rates = new Map<string, { count: number; start: number }>();
 
   constructor(apps: AppsService) {
     this.#apps = apps;
@@ -309,6 +323,10 @@ export class AppsHttp {
       );
       return;
     }
+    if (sub === "storage" || sub.startsWith("storage/")) {
+      await this.#storageApi(req, res, app, sub.slice("storage/".length), person, headers);
+      return;
+    }
     if (sub.startsWith("api/")) {
       const [name = "", ...restPath] = sub.slice("api/".length).split("/");
       const route = app.spec.routes[name];
@@ -321,34 +339,245 @@ export class AppsHttp {
         json(res, 405, headers, error("bad_request", `${name} answers ${route.method}`));
         return;
       }
-      if (route.handler.type !== "static-json") {
-        json(
-          res,
-          501,
-          headers,
-          error("unavailable", `${route.handler.type} routes are not available yet`),
-        );
-        return;
-      }
-      if (restPath.length > 0) {
-        json(res, 404, headers, error("not_found", `${name} takes no path`));
-        return;
-      }
-      if (person.access === "public" && route.method !== "GET") {
+      const staticRead = route.handler.type === "static-json" && route.method === "GET";
+      if (person.access === "public" && !staticRead) {
         json(res, 403, headers, error("forbidden", "public visitors may only read"));
         return;
       }
-      await this.#serveFile(
-        req,
+      if (!routeAllows(route.access, person)) {
+        json(res, 403, headers, error("forbidden", `${name} is not open to you`));
+        return;
+      }
+      const wait = this.#limit(`${app.id}:api:${name}`, req, person, route.limits.rate);
+      if (wait !== undefined) {
+        json(res, 429, headers, error("rate_limited", "too many requests"), {
+          "retry-after": String(wait),
+        });
+        return;
+      }
+      switch (route.handler.type) {
+        case "static-json":
+          if (restPath.length > 0) {
+            json(res, 404, headers, error("not_found", `${name} takes no path`));
+            return;
+          }
+          await this.#serveFile(
+            req,
+            res,
+            app,
+            route.handler.file,
+            headers,
+            "application/json; charset=utf-8",
+          );
+          return;
+        case "storage":
+          await this.#storageRoute(req, res, app, route, restPath, person, headers);
+          return;
+        default:
+          json(
+            res,
+            501,
+            headers,
+            error("unavailable", `${route.handler.type} routes are not available yet`),
+          );
+          return;
+      }
+    }
+    json(res, 404, headers, error("not_found", "not found"));
+  }
+
+  /**
+   * `_tc/storage/<ns>[/<key>]`: GET a key, or list the namespace (`?prefix=`,
+   * `?limit=`); PUT a key's value (the body is the JSON value); DELETE a key;
+   * POST `{"op": "incr", "by"}` or `{"op": "append", "value"}` to a key.
+   * Within the namespace's read and write rights; per person in `user` scope.
+   */
+  async #storageApi(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    rest: string,
+    person: Person,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    const method = req.method === "HEAD" ? "GET" : (req.method ?? "GET");
+    const [ns = "", key, ...more] = rest.split("/");
+    const spec = app.spec.storage[ns];
+    if (spec === undefined || more.length > 0 || key === "") {
+      json(res, 404, headers, error("not_found", `no storage namespace ${ns}`));
+      return;
+    }
+    if (person.userId === undefined) {
+      json(res, 403, headers, error("forbidden", "public visitors have no storage"));
+      return;
+    }
+    let request: StorageRequest | undefined;
+    const query = queryOf(req);
+    if (key === undefined) {
+      if (method === "GET") {
+        request = {
+          op: "list",
+          ...(query.has("prefix") && { prefix: query.get("prefix") }),
+          ...(query.has("limit") && { limit: Number(query.get("limit")) }),
+        };
+      }
+    } else if (method === "GET") {
+      request = { op: "get", key };
+    } else if (method === "DELETE") {
+      request = { op: "delete", key };
+    } else if (method === "PUT" || method === "POST") {
+      const body = await readJson(req, spec.maxValue + 1024);
+      if (!body.ok) {
+        json(res, body.status, headers, error(body.code, body.message));
+        return;
+      }
+      if (method === "PUT") {
+        request = { op: "set", key, value: body.value };
+      } else {
+        const fields = (body.value ?? {}) as Record<string, unknown>;
+        if (fields.op !== "incr" && fields.op !== "append") {
+          json(res, 400, headers, error("bad_request", 'POST takes {"op": "incr" or "append"}'));
+          return;
+        }
+        request = { op: fields.op, key, by: fields.by, value: fields.value };
+      }
+    }
+    if (request === undefined) {
+      json(res, 405, headers, error("bad_request", "GET, PUT, DELETE or POST"));
+      return;
+    }
+    const writing = STORAGE_WRITES.includes(request.op);
+    if (!rightAllows(writing ? spec.write : spec.read, person)) {
+      json(
         res,
-        app,
-        route.handler.file,
+        403,
         headers,
-        "application/json; charset=utf-8",
+        error("forbidden", `you may not ${writing ? "write" : "read"} ${ns}`),
       );
       return;
     }
-    json(res, 404, headers, error("not_found", "not found"));
+    const wait = this.#limit(`${app.id}:storage`, req, person, STORAGE_API_RATE);
+    if (wait !== undefined) {
+      json(res, 429, headers, error("rate_limited", "too many requests"), {
+        "retry-after": String(wait),
+      });
+      return;
+    }
+    this.#answerStorage(res, app, ns, spec.scope, person, request, headers);
+  }
+
+  /** A route whose handler is a storage operation: the key from the path, the body or the query. */
+  async #storageRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    route: AppRoute,
+    restPath: string[],
+    person: Person,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    const handler = route.handler as { type: "storage"; ns: string; op: StorageOp };
+    const spec = app.spec.storage[handler.ns];
+    if (spec === undefined || restPath.length > 1) {
+      json(res, 404, headers, error("not_found", "not found"));
+      return;
+    }
+    let fields: Record<string, unknown> = {};
+    if (route.method === "POST") {
+      const body = await readJson(req, route.limits.bodyBytes);
+      if (!body.ok) {
+        json(res, body.status, headers, error(body.code, body.message));
+        return;
+      }
+      if (body.value !== undefined && body.value !== null) {
+        if (typeof body.value !== "object" || Array.isArray(body.value)) {
+          json(res, 400, headers, error("bad_request", "the body must be a JSON object"));
+          return;
+        }
+        fields = body.value as Record<string, unknown>;
+      }
+    } else {
+      const query = queryOf(req);
+      for (const name of ["key", "prefix"]) {
+        if (query.has(name)) {
+          fields[name] = query.get(name);
+        }
+      }
+      if (query.has("limit")) {
+        fields.limit = Number(query.get("limit"));
+      }
+    }
+    const key = restPath[0] ?? fields.key;
+    const writing = STORAGE_WRITES.includes(handler.op);
+    if (!rightAllows(writing ? spec.write : spec.read, person)) {
+      json(
+        res,
+        403,
+        headers,
+        error("forbidden", `you may not ${writing ? "write" : "read"} ${handler.ns}`),
+      );
+      return;
+    }
+    this.#answerStorage(
+      res,
+      app,
+      handler.ns,
+      spec.scope,
+      person,
+      {
+        op: handler.op,
+        ...(key !== undefined && { key }),
+        ...(fields.value !== undefined && { value: fields.value }),
+        ...(fields.by !== undefined && { by: fields.by }),
+        ...(fields.prefix !== undefined && { prefix: fields.prefix }),
+        ...(fields.limit !== undefined && { limit: fields.limit }),
+      },
+      headers,
+    );
+  }
+
+  #answerStorage(
+    res: ServerResponse,
+    app: AppRecord,
+    ns: string,
+    scope: "app" | "user",
+    person: Person,
+    request: StorageRequest,
+    headers: Record<string, string>,
+  ): void {
+    const scopeKey = scope === "user" ? String(person.userId) : "";
+    const answer = this.#apps.storage(app, ns, scopeKey, request);
+    if (!answer.ok) {
+      json(res, answer.status, headers, error(answer.code, answer.message));
+      return;
+    }
+    const { found: _found, ...result } = answer.result;
+    json(res, 200, headers, result);
+  }
+
+  /** Counts a request against a rate; seconds to wait when over it. */
+  #limit(
+    scope: string,
+    req: IncomingMessage,
+    person: Person,
+    rate: { count: number; windowMs: number },
+  ): number | undefined {
+    const now = this.#apps.now();
+    const who = person.userId !== undefined ? `u${person.userId}` : `a${clientAddress(req)}`;
+    const key = `${scope}:${who}`;
+    const entry = this.#rates.get(key);
+    if (entry === undefined || now - entry.start >= rate.windowMs) {
+      if (this.#rates.size > 20_000) {
+        this.#rates.clear();
+      }
+      this.#rates.set(key, { count: 1, start: now });
+      return undefined;
+    }
+    entry.count += 1;
+    if (entry.count <= rate.count) {
+      return undefined;
+    }
+    return Math.max(1, Math.ceil((entry.start + rate.windowMs - now) / 1000));
   }
 
   #headers(app: AppRecord): Record<string, string> {
@@ -368,13 +597,7 @@ export class AppsHttp {
   /** Counts an unidentified visitor's request; false once over the per-minute limit. */
   #admitVisitor(req: IncomingMessage): boolean {
     const now = this.#apps.now();
-    const remote = req.socket.remoteAddress ?? "";
-    const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
-    const forwarded = req.headers["x-forwarded-for"];
-    const address =
-      loopback && typeof forwarded === "string" && forwarded !== ""
-        ? (forwarded.split(",")[0] as string).trim()
-        : remote;
+    const address = clientAddress(req);
     const entry = this.#visits.get(address);
     if (entry === undefined || now - entry.start >= 60_000) {
       if (this.#visits.size > 10_000) {
@@ -385,6 +608,82 @@ export class AppsHttp {
     }
     entry.count += 1;
     return entry.count <= PUBLIC_REQUESTS_PER_MINUTE;
+  }
+}
+
+/** The visitor's address: the tunnel's X-Forwarded-For when the connection is from loopback. */
+function clientAddress(req: IncomingMessage): string {
+  const remote = req.socket.remoteAddress ?? "";
+  const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+  const forwarded = req.headers["x-forwarded-for"];
+  return loopback && typeof forwarded === "string" && forwarded !== ""
+    ? (forwarded.split(",")[0] as string).trim()
+    : remote;
+}
+
+/** Whether a route's access lets the person in (on top of the app's, already checked). */
+function routeAllows(access: RouteAccess, person: Person): boolean {
+  if (access === "app") {
+    return true;
+  }
+  if (person.access === "owner") {
+    return true;
+  }
+  return access !== "owner" && person.userId !== undefined && access.includes(person.userId);
+}
+
+/** Whether a namespace's read or write right lets the person in. */
+function rightAllows(right: StorageRight, person: Person): boolean {
+  if (person.userId === undefined || right === "none") {
+    return false;
+  }
+  return right === "access" || person.access === "owner";
+}
+
+function queryOf(req: IncomingMessage): URLSearchParams {
+  const url = req.url ?? "";
+  const at = url.indexOf("?");
+  return new URLSearchParams(at < 0 ? "" : url.slice(at + 1));
+}
+
+/** The request's JSON body (undefined when empty), within a size. */
+async function readJson(
+  req: IncomingMessage,
+  cap: number,
+): Promise<
+  { ok: true; value: unknown } | { ok: false; status: number; code: string; message: string }
+> {
+  const tooLarge = {
+    ok: false as const,
+    status: 413,
+    code: "too_large",
+    message: `the body is over ${cap} bytes`,
+  };
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > cap) {
+    req.resume(); // drained, not kept, so the answer can still be written
+    return tooLarge;
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const data = chunk as Buffer;
+    size += data.length;
+    if (size <= cap) {
+      chunks.push(data);
+    }
+  }
+  if (size > cap) {
+    return tooLarge;
+  }
+  const text = Buffer.concat(chunks).toString("utf8").trim();
+  if (text === "") {
+    return { ok: true, value: undefined };
+  }
+  try {
+    return { ok: true, value: JSON.parse(text) as unknown };
+  } catch {
+    return { ok: false, status: 400, code: "bad_request", message: "the body must be JSON" };
   }
 }
 

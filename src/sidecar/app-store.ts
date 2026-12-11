@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { AppSpec } from "../shared/apps.js";
+import { type AppSpec, normalizeSpec } from "../shared/apps.js";
 
 /**
  * Mini Apps (schema 33): the apps the bot serves (scratch and permanent),
@@ -46,6 +46,34 @@ export const APPS_SCHEMA = `
     expires_at  INTEGER NOT NULL
   );
 `;
+
+/**
+ * Mini App storage (schema 34): the values apps keep, per namespace and
+ * scope (`""` for the app, the user id for per-person namespaces). Values
+ * are JSON text; `bytes` counts the key and the value, for the app's cap.
+ * Survives new versions and moves; goes when the app is forgotten (a week
+ * after discard).
+ */
+export const APP_STORAGE_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS app_storage (
+    app         TEXT    NOT NULL,
+    ns          TEXT    NOT NULL,
+    scope_key   TEXT    NOT NULL,
+    key         TEXT    NOT NULL,
+    value       TEXT    NOT NULL,
+    bytes       INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (app, ns, scope_key, key)
+  );
+`;
+
+/** A stored value: its JSON text and the bytes it counts. */
+export interface StoredValue {
+  key: string;
+  scopeKey: string;
+  json: string;
+  bytes: number;
+}
 
 /** A file of an app's current version. */
 export interface AppFile {
@@ -109,7 +137,7 @@ function fromRow(row: AppRow): AppRecord {
     mount: row.mount,
     title: row.title,
     version: row.version,
-    spec: JSON.parse(row.spec) as AppSpec,
+    spec: normalizeSpec(JSON.parse(row.spec) as AppSpec),
     files: JSON.parse(row.files) as Record<string, AppFile>,
     digest: row.digest,
     sourceDir: row.source_dir,
@@ -209,10 +237,103 @@ export class AppStore {
     this.revoke(id);
   }
 
-  /** Forgets an app entirely (a discarded one, after a while; a permanent one gone from the config). */
+  /**
+   * Forgets an app entirely, its storage too (a discarded one, after a
+   * while; a permanent one gone from the config).
+   */
   remove(id: string): void {
     this.#db.prepare("DELETE FROM apps WHERE id = ?").run(id);
+    this.#db.prepare("DELETE FROM app_storage WHERE app = ?").run(id);
     this.revoke(id);
+  }
+
+  storageGet(app: string, ns: string, scopeKey: string, key: string): StoredValue | undefined {
+    const row = this.#db
+      .prepare(
+        "SELECT value, bytes FROM app_storage WHERE app = ? AND ns = ? AND scope_key = ? AND key = ?",
+      )
+      .get(app, ns, scopeKey, key) as { value: string; bytes: number } | undefined;
+    return row === undefined ? undefined : { key, scopeKey, json: row.value, bytes: row.bytes };
+  }
+
+  storagePut(
+    app: string,
+    ns: string,
+    scopeKey: string,
+    key: string,
+    json: string,
+    bytes: number,
+    at: number,
+  ): void {
+    this.#db
+      .prepare(
+        `INSERT INTO app_storage (app, ns, scope_key, key, value, bytes, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (app, ns, scope_key, key) DO UPDATE SET value = excluded.value,
+           bytes = excluded.bytes, updated_at = excluded.updated_at`,
+      )
+      .run(app, ns, scopeKey, key, json, bytes, at);
+  }
+
+  storageDelete(app: string, ns: string, scopeKey: string, key: string): boolean {
+    const result = this.#db
+      .prepare("DELETE FROM app_storage WHERE app = ? AND ns = ? AND scope_key = ? AND key = ?")
+      .run(app, ns, scopeKey, key);
+    return Number(result.changes) > 0;
+  }
+
+  /** Values of a namespace by key (one scope, or every scope), from a prefix. */
+  storageList(
+    app: string,
+    ns: string,
+    scopeKey: string | undefined,
+    prefix: string,
+    limit: number,
+  ): StoredValue[] {
+    // Keys may hold _, a LIKE wildcard: match the prefix literally.
+    const like = `${prefix.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    const rows = (scopeKey === undefined
+      ? this.#db
+          .prepare(
+            `SELECT scope_key, key, value, bytes FROM app_storage
+               WHERE app = ? AND ns = ? AND key LIKE ? ESCAPE '\\'
+               ORDER BY key, scope_key LIMIT ?`,
+          )
+          .all(app, ns, like, limit)
+      : this.#db
+          .prepare(
+            `SELECT scope_key, key, value, bytes FROM app_storage
+               WHERE app = ? AND ns = ? AND scope_key = ? AND key LIKE ? ESCAPE '\\'
+               ORDER BY key LIMIT ?`,
+          )
+          .all(app, ns, scopeKey, like, limit)) as unknown as {
+      scope_key: string;
+      key: string;
+      value: string;
+      bytes: number;
+    }[];
+    return rows.map((row) => ({
+      key: row.key,
+      scopeKey: row.scope_key,
+      json: row.value,
+      bytes: row.bytes,
+    }));
+  }
+
+  /** Keys a namespace holds in one scope. */
+  storageKeys(app: string, ns: string, scopeKey: string): number {
+    const row = this.#db
+      .prepare("SELECT count(*) AS n FROM app_storage WHERE app = ? AND ns = ? AND scope_key = ?")
+      .get(app, ns, scopeKey) as { n: number };
+    return row.n;
+  }
+
+  /** Bytes an app's storage holds. */
+  storageBytes(app: string): number {
+    const row = this.#db
+      .prepare("SELECT coalesce(sum(bytes), 0) AS n FROM app_storage WHERE app = ?")
+      .get(app) as { n: number };
+    return row.n;
   }
 
   /** Ends every session and ticket of an app (discard, move). */
