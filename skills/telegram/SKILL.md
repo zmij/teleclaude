@@ -255,6 +255,30 @@ stops or resumes. Limits and an example dashboard: `docs/widgets.md` and
 `widget_create` says widgets aren't enabled for this bot yet, tell the person once and use
 ordinary messages (with buttons, or an edited status message) instead.
 
+## Mini Apps
+
+When a bot has `apps:` configured, you can build small web apps it serves over HTTPS: a page,
+a dashboard, a prototype to click through. The loop:
+
+1. Write the files into a folder of their own (`index.html` plus scripts, styles, images, JSON;
+   no build step needed). An optional `app.json` names it, sets `title`, `access`, `expires`,
+   extra CSP origins and `static-json` routes.
+2. `app_publish` with the folder's absolute path (and `id`, `mount` such as `/proto/cats/`, or
+   `command` to give it a bot command). It copies the files: change them later and publish again.
+   The result lists skipped files and every reason a publish is refused.
+3. `app_link` once, to the owner (the default) or a `user_id`: the bot sends that person a
+   single-use button; you never see the link. Opening it signs their browser in for up to a week.
+4. From then on just publish again and tell the person to reload; pages that load the SDK with
+   `connect({ reload: "auto" })` reload themselves. Don't send a new link for every version.
+
+`apps` lists your apps (or `action: "reload"` re-reads permanent ones); `app_discard` removes one.
+Apps unused for 7 days go (the owner is warned a day before). Access is the owner's unless the
+manifest or `access` says otherwise, and never wider than the bot's own allowlist; only permanent
+apps from the config can be public. Pages are served with a strict CSP: no inline scripts unless
+`inline-scripts`, other origins only as the manifest lists them. Anything people wrote that an app
+shows (route data, later stored data) goes in as text, never as HTML. Storage, model routes and
+live events aren't available yet (they answer `unavailable`). Details: `docs/apps.md`.
+
 ## Administering groups and topics
 
 Where the bot is an administrator: `manage_topics` (create, edit, close, reopen, delete topics;

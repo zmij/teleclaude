@@ -7615,6 +7615,122 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
 
+// src/shared/apps.ts
+var DEFAULT_MAX_APPS = 30;
+var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
+var DAY_MS = 24 * 60 * 60 * 1e3;
+var DEFAULT_UNUSED_AFTER_MS = 7 * DAY_MS;
+var TICKET_TTL_MS = 10 * 60 * 1e3;
+var SESSION_MAX_MS = 7 * DAY_MS;
+var RESERVED_MOUNTS = ["/webhooks/", "/health/", "/_tc/"];
+var MOUNT_SEGMENT = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+var APP_ID = /^[a-z][a-z0-9-]{2,39}$/;
+function checkAppId(id) {
+  if (!APP_ID.test(id)) {
+    return `app id ${JSON.stringify(id)} must be 3-40 of a-z, 0-9 and -, starting with a letter`;
+  }
+  return void 0;
+}
+__name(checkAppId, "checkAppId");
+function checkMount(mount) {
+  const quoted = JSON.stringify(mount);
+  if (mount.length > 200) {
+    return `mount ${quoted} is longer than 200 characters`;
+  }
+  if (!mount.startsWith("/") || !mount.endsWith("/")) {
+    return `mount ${quoted} must start and end with /`;
+  }
+  if (mount === "/") {
+    return "mount / would take the whole base path; choose a path such as /proto/cats/";
+  }
+  const segments = mount.slice(1, -1).split("/");
+  if (segments.length > 6) {
+    return `mount ${quoted} has more than 6 segments`;
+  }
+  for (const segment of segments) {
+    if (!MOUNT_SEGMENT.test(segment)) {
+      return `mount ${quoted}: each segment must be lower case a-z, 0-9, ., _ or -, not starting with ., _ or - (got ${JSON.stringify(segment)})`;
+    }
+  }
+  for (const reserved of RESERVED_MOUNTS) {
+    if (mount.startsWith(reserved)) {
+      return `mount ${quoted} is reserved (${reserved} belongs to teleclaude)`;
+    }
+  }
+  return void 0;
+}
+__name(checkMount, "checkMount");
+function mountsOverlap(a, b) {
+  return a.startsWith(b) || b.startsWith(a);
+}
+__name(mountsOverlap, "mountsOverlap");
+function parseBytes(value) {
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && value > 0 ? value : void 0;
+  }
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const match = /^\s*(\d+)\s*(B|KiB|MiB|GiB|KB|MB|GB)?\s*$/.exec(value);
+  if (match === null) {
+    return void 0;
+  }
+  const units = {
+    B: 1,
+    KiB: 1024,
+    MiB: 1024 ** 2,
+    GiB: 1024 ** 3,
+    KB: 1e3,
+    MB: 1e3 ** 2,
+    GB: 1e3 ** 3
+  };
+  const bytes = Number(match[1]) * units[match[2] ?? "B"];
+  return bytes > 0 ? bytes : void 0;
+}
+__name(parseBytes, "parseBytes");
+function parseAccess(value) {
+  if (value === void 0 || value === "owner") {
+    return "owner";
+  }
+  if (value === "public") {
+    return "public";
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return { error: 'access must be "owner", "public" or {users, dm, group, chats}' };
+  }
+  const map = value;
+  const unknown = Object.keys(map).filter(
+    (key) => !["users", "dm", "group", "chats"].includes(key)
+  );
+  if (unknown.length > 0) {
+    return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, chats)` };
+  }
+  const ids = /* @__PURE__ */ __name((key, positive) => {
+    const list = map[key] ?? [];
+    if (!Array.isArray(list) || list.length > 200 || !list.every(
+      (id) => typeof id === "number" && Number.isSafeInteger(id) && (positive ? id > 0 : id < 0)
+    )) {
+      return `access.${key} must be a list of ${positive ? "Telegram user ids" : "group chat ids (negative)"}`;
+    }
+    return list;
+  }, "ids");
+  const users = ids("users", true);
+  const chats = ids("chats", false);
+  if (typeof users === "string") {
+    return { error: users };
+  }
+  if (typeof chats === "string") {
+    return { error: chats };
+  }
+  for (const key of ["dm", "group"]) {
+    if (map[key] !== void 0 && typeof map[key] !== "boolean") {
+      return { error: `access.${key} must be true or false` };
+    }
+  }
+  return { users, dm: map.dm === true, group: map.group === true, chats };
+}
+__name(parseAccess, "parseAccess");
+
 // src/shared/boosts.ts
 var BOOST_THANKS_ROUTES = ["deterministic"];
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
@@ -8070,16 +8186,16 @@ function botFileKey(environment, name) {
 }
 __name(botFileKey, "botFileKey");
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
-var DAY_MS = 24 * 60 * 60 * 1e3;
+var DAY_MS2 = 24 * 60 * 60 * 1e3;
 var DEFAULT_STALE_AFTER_MS = 10 * 60 * 1e3;
-var DEFAULT_RETENTION_MS = 7 * DAY_MS;
+var DEFAULT_RETENTION_MS = 7 * DAY_MS2;
 var DURATION_UNITS = {
   h: 60 * 60 * 1e3,
-  d: DAY_MS,
-  w: 7 * DAY_MS,
-  m: 30 * DAY_MS,
+  d: DAY_MS2,
+  w: 7 * DAY_MS2,
+  m: 30 * DAY_MS2,
   // months, approximated as 30 days
-  y: 365 * DAY_MS
+  y: 365 * DAY_MS2
 };
 function parseDuration(value, where = "duration") {
   const match = typeof value === "string" ? /^\s*(\d+)\s*([hdwmy])\s*$/i.exec(value) : null;
@@ -8144,7 +8260,7 @@ var DEFAULT_ALERTS = {
 };
 var DEFAULT_PERMISSION_RELAY_TIMEOUT_MS = 10 * 60 * 1e3;
 var PINS_FROM = ["owner", "allowed", "anyone"];
-var DEFAULT_USAGE_RETENTION_MS = 365 * DAY_MS;
+var DEFAULT_USAGE_RETENTION_MS = 365 * DAY_MS2;
 function parsePinnedRetention(value, where) {
   if (value === void 0 || value === "forever") {
     return void 0;
@@ -8501,7 +8617,8 @@ function parseConfig(text, source = "config", managed, options = {}) {
           "boosts",
           "guard",
           "watch",
-          "webhooks"
+          "webhooks",
+          "apps"
         ],
         where
       );
@@ -8510,6 +8627,12 @@ function parseConfig(text, source = "config", managed, options = {}) {
       const guard = bot.guard === void 0 || bot.guard === null ? void 0 : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
       const webhooks = bot.webhooks === void 0 || bot.webhooks === null ? void 0 : parseWebhooks(bot.webhooks, `${where}.webhooks`);
       const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
+      const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
+      if (apps !== void 0 && webhooks === void 0) {
+        throw new ConfigError(
+          `${where}.apps: apps are served on the webhook listener; configure webhooks: for this bot too`
+        );
+      }
       const webhookRepo = watch?.github?.repos.find((repo) => !isPolled(repo));
       if (webhookRepo !== void 0 && webhooks?.github === void 0) {
         throw new ConfigError(
@@ -8561,6 +8684,12 @@ function parseConfig(text, source = "config", managed, options = {}) {
       const usageRetentionMs = bot["usage-retention"] === "forever" ? void 0 : bot["usage-retention"] === void 0 ? DEFAULT_USAGE_RETENTION_MS : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
       const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
       const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
+      const appCommand = [...commands].find(([, command]) => command.app !== void 0);
+      if (appCommand !== void 0 && apps === void 0) {
+        throw new ConfigError(
+          `${where}.commands.${appCommand[0]}: app commands need apps: configured for this bot`
+        );
+      }
       const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
       const canonical = canonicalBotName(environment, name);
       bots.set(canonical, {
@@ -8603,6 +8732,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
         ...guard !== void 0 && { guard },
         ...watch !== void 0 && { watch },
         ...webhooks !== void 0 && { webhooks },
+        ...apps !== void 0 && { apps },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -8668,7 +8798,7 @@ function resolveBot(config, options = {}) {
 }
 __name(resolveBot, "resolveBot");
 function parseCommands(value, where, baseDir) {
-  const commands = parseCommandEntries(value, where, { baseDir });
+  const commands = parseCommandEntries(value, where, { baseDir, apps: true });
   if (!commands.has("start")) {
     commands.set("start", { description: DEFAULT_START_DESCRIPTION });
   }
@@ -8689,7 +8819,19 @@ function parseCommandEntries(value, where, options = {}) {
       throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
     }
     const map = spec === null ? {} : expectMap(spec, at);
-    rejectUnknownKeys(map, ["description", "response", "photo", "ephemeral"], at);
+    rejectUnknownKeys(
+      map,
+      ["description", "response", "photo", "ephemeral", ...options.apps === true ? ["app"] : []],
+      at
+    );
+    if (map.app !== void 0) {
+      if (typeof map.app !== "string" || checkAppId(map.app) !== void 0) {
+        throw new ConfigError(`${at}.app must be the id of an app`);
+      }
+      if (map.response !== void 0 || map.photo !== void 0 || name === "start") {
+        throw new ConfigError(`${at}: a command that opens an app has no response or photo`);
+      }
+    }
     const description = map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : void 0);
     if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
       throw new ConfigError(`${at}.description must be a text of up to 256 characters`);
@@ -8705,7 +8847,8 @@ function parseCommandEntries(value, where, options = {}) {
       description: description.trim(),
       ...typeof map.response === "string" && { response: map.response },
       ...photo !== void 0 && { photo },
-      ...map.ephemeral === true && { ephemeral: true }
+      ...map.ephemeral === true && { ephemeral: true },
+      ...typeof map.app === "string" && { app: map.app }
     });
   }
   return commands;
@@ -9793,6 +9936,76 @@ function parseWebhooks(value, where) {
   return { host, port, basePath, ...github !== void 0 && { github } };
 }
 __name(parseWebhooks, "parseWebhooks");
+var APPS_KEYS = ["public-url", "max-apps", "max-app-bytes", "unused-after", "permanent"];
+var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
+function parseApps(value, where, baseDir) {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, APPS_KEYS, where);
+  const publicUrl = map["public-url"];
+  if (typeof publicUrl !== "string" || !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(publicUrl.trim())) {
+    throw new ConfigError(
+      `${where}.public-url must be the https URL the tunnel serves the base path as, such as https://example.com/tlc (no trailing slash)`
+    );
+  }
+  const maxApps = map["max-apps"] ?? DEFAULT_MAX_APPS;
+  if (typeof maxApps !== "number" || !Number.isSafeInteger(maxApps) || maxApps < 1 || maxApps > 500) {
+    throw new ConfigError(`${where}.max-apps must be a number from 1 to 500`);
+  }
+  const maxAppBytes = map["max-app-bytes"] === void 0 ? DEFAULT_MAX_APP_BYTES : parseBytes(map["max-app-bytes"]);
+  if (maxAppBytes === void 0 || maxAppBytes > 512 * 1024 * 1024) {
+    throw new ConfigError(`${where}.max-app-bytes must be a size such as 20MiB (at most 512MiB)`);
+  }
+  const unusedAfterMs = map["unused-after"] === void 0 ? DEFAULT_UNUSED_AFTER_MS : parseDuration(map["unused-after"], `${where}.unused-after`);
+  if (unusedAfterMs < 2 * DAY_MS) {
+    throw new ConfigError(`${where}.unused-after must be at least 2d`);
+  }
+  const permanent = [];
+  if (map.permanent !== void 0 && map.permanent !== null) {
+    for (const [id, raw] of Object.entries(expectMap(map.permanent, `${where}.permanent`))) {
+      const at = `${where}.permanent.${id}`;
+      const why = checkAppId(id);
+      if (why !== void 0) {
+        throw new ConfigError(`${at}: ${why}`);
+      }
+      const entry = expectMap(raw, at);
+      rejectUnknownKeys(entry, PERMANENT_APP_KEYS, at);
+      const mount = entry.mount;
+      if (typeof mount !== "string") {
+        throw new ConfigError(`${at}.mount must be a path such as /board/`);
+      }
+      const bad = checkMount(mount);
+      if (bad !== void 0) {
+        throw new ConfigError(`${at}: ${bad}`);
+      }
+      const clash = permanent.find((other) => mountsOverlap(other.mount, mount));
+      if (clash !== void 0) {
+        throw new ConfigError(
+          `${at}: mount ${mount} nests with ${clash.mount} of permanent app ${clash.id}`
+        );
+      }
+      if (typeof entry.dir !== "string" || entry.dir.trim() === "") {
+        throw new ConfigError(`${at}.dir must be the app's folder`);
+      }
+      const title = entry.title;
+      if (title !== void 0 && (typeof title !== "string" || title.trim() === "" || title.length > 64)) {
+        throw new ConfigError(`${at}.title must be 1-64 characters`);
+      }
+      const access = parseAccess(entry.access);
+      if (typeof access === "object" && "error" in access) {
+        throw new ConfigError(`${at}: ${access.error}`);
+      }
+      permanent.push({
+        id,
+        mount,
+        dir: resolvePath(entry.dir, `${at}.dir`, baseDir),
+        ...typeof title === "string" && { title: title.trim() },
+        access
+      });
+    }
+  }
+  return { publicUrl: publicUrl.trim(), maxApps, maxAppBytes, unusedAfterMs, permanent };
+}
+__name(parseApps, "parseApps");
 function checkWebhookListeners(bots, source) {
   const seen = /* @__PURE__ */ new Map();
   for (const bot of bots.values()) {
@@ -10169,7 +10382,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission },
         ...message.welcome !== void 0 && { welcome: message.welcome },
-        ...message.guard !== void 0 && { guard: message.guard }
+        ...message.guard !== void 0 && { guard: message.guard },
+        ...message.apps !== void 0 && { apps: message.apps }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
