@@ -595,7 +595,17 @@ export interface SpecOverrides {
 export function parseAppSpec(
   manifest: unknown,
   overrides: SpecOverrides,
-  options: { folder: string; now: number; allowPublic: boolean },
+  options: {
+    folder: string;
+    now: number;
+    allowPublic: boolean;
+    /**
+     * The app's current version, on a republish: its title, access, expiry and isolation
+     * stay unless the call or app.json gives new ones (call, then app.json, then
+     * this).
+     */
+    previous?: Pick<AppSpec, "title" | "access" | "expiresAt" | "isolation">;
+  },
 ): AppSpec | { errors: string[] } {
   const errors: string[] = [];
   if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) {
@@ -622,7 +632,7 @@ export function parseAppSpec(
     }
     id = rawId;
   }
-  const rawTitle = overrides.title ?? map.title ?? id;
+  const rawTitle = overrides.title ?? map.title ?? options.previous?.title ?? id;
   let title = id;
   if (typeof rawTitle !== "string" || rawTitle.trim() === "" || rawTitle.length > 64) {
     errors.push("title must be 1-64 characters");
@@ -661,15 +671,21 @@ export function parseAppSpec(
     } else {
       expiresAt = at;
     }
+  } else if (options.previous?.expiresAt !== undefined) {
+    expiresAt = options.previous.expiresAt;
   }
   const csp = parseCsp(map.csp, errors);
-  const access = parseAccess(overrides.access ?? map.access);
+  const rawAccess = overrides.access ?? map.access;
+  const access: ReturnType<typeof parseAccess> =
+    rawAccess === undefined && options.previous !== undefined
+      ? options.previous.access
+      : parseAccess(rawAccess);
   if (typeof access === "object" && "error" in access) {
     errors.push(access.error);
   } else if (access === "public" && !options.allowPublic) {
     errors.push("access public is only for permanent apps declared in the config");
   }
-  const isolation = overrides.isolation ?? map.isolation ?? "path";
+  const isolation = overrides.isolation ?? map.isolation ?? options.previous?.isolation ?? "path";
   if (isolation !== "path" && isolation !== "sandbox") {
     errors.push(
       isolation === "origin"

@@ -701,7 +701,11 @@ export class AppsHttp {
         app: app.id,
         mount: `${this.#apps.basePath}${app.mount}`,
         version: app.version,
-        user: { ...(person.userId !== undefined && { id: person.userId }), access: person.access },
+        user: {
+          ...(person.userId !== undefined && { id: person.userId }),
+          ...(person.userId !== undefined && this.#apps.nameOf(person.userId)),
+          access: person.access,
+        },
         ...(person.param !== undefined && { param: person.param }),
         telegram: person.telegram === true,
         isolation: app.spec.isolation,
