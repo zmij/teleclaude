@@ -25,6 +25,7 @@ import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
 import { hashtagsInText, tagsColumn } from "../shared/tags.js";
 import { ADMIN_SCHEMA, AdminStore } from "./admin-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
+import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
@@ -76,7 +77,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 31;
+const SCHEMA_VERSION = 32;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -644,6 +645,8 @@ export class MessageStore {
   /** Join requests the guard answered. */
   readonly guard: GuardStore;
   readonly watch: WatchStore;
+  /** Standing topics of private chats with topics (General, Status). */
+  readonly dmTopics: DmTopicStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -660,6 +663,7 @@ export class MessageStore {
     this.boosts = new BoostStore(db);
     this.guard = new GuardStore(db);
     this.watch = new WatchStore(db);
+    this.dmTopics = new DmTopicStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -835,6 +839,7 @@ export class MessageStore {
       `);
     }
     db.exec(WATCH_SCHEMA); // 30 → 31: what the watches last saw
+    db.exec(DM_TOPICS_SCHEMA); // 31 → 32: standing topics of private chats
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -1174,15 +1179,23 @@ export class MessageStore {
    */
   statusMessage(
     chatId: number,
-  ): { row: number; messageId: number; text: string; pinned: boolean } | undefined {
+  ):
+    | { row: number; messageId: number; text: string; pinned: boolean; threadId?: number }
+    | undefined {
     const row = this.#db
       .prepare(
-        `SELECT id, message_id, text, pinned_at FROM messages
+        `SELECT id, message_id, text, pinned_at, thread_id FROM messages
          WHERE chat_id = ? AND sent_by = 'status' AND deleted_at IS NULL
          ORDER BY id DESC LIMIT 1`,
       )
       .get(chatId) as
-      | { id: number; message_id: number; text: string | null; pinned_at: number | null }
+      | {
+          id: number;
+          message_id: number;
+          text: string | null;
+          pinned_at: number | null;
+          thread_id: number | null;
+        }
       | undefined;
     return row === undefined
       ? undefined
@@ -1191,12 +1204,19 @@ export class MessageStore {
           messageId: row.message_id,
           text: row.text ?? "",
           pinned: row.pinned_at !== null,
+          ...(row.thread_id !== null && { threadId: row.thread_id }),
         };
   }
 
   /** Records a new status message, kept past the bot's retention so a restart finds it. */
-  recordStatusMessage(chatId: number, messageId: number, text: string, at = Date.now()): void {
-    this.recordSent({ chatId, messageIds: [messageId], text, by: "status" }, at);
+  recordStatusMessage(
+    chatId: number,
+    messageId: number,
+    text: string,
+    at = Date.now(),
+    threadId?: number,
+  ): void {
+    this.recordSent({ chatId, threadId, messageIds: [messageId], text, by: "status" }, at);
     this.#db
       .prepare(
         `UPDATE messages SET keep_until = ?, keep_reason = 'status'
