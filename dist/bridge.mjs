@@ -1038,14 +1038,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text2, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text;
+        return text2;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-      if (text.length <= endStep)
-        return text;
+      if (text2.length <= endStep)
+        return text2;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent.length;
@@ -1062,14 +1062,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text, i, indent.length);
+        i = consumeMoreIndentedLines(text2, i, indent.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text[i += 1]; ) {
+      for (let ch; ch = text2[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text[i + 1]) {
+          switch (text2[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1086,12 +1086,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text, i, indent.length);
+            i = consumeMoreIndentedLines(text2, i, indent.length);
           end = i + indent.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text[i + 1];
+            const next = text2[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
               split = i;
           }
@@ -1103,12 +1103,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text[i += 1];
+                ch = text2[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text;
+                return text2;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1123,40 +1123,40 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text;
+        return text2;
       if (onFold)
         onFold();
-      let res = text.slice(0, folds[0]);
+      let res = text2.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold = folds[i2];
-        const end2 = folds[i2 + 1] || text.length;
+        const end2 = folds[i2 + 1] || text2.length;
         if (fold === 0)
           res = `
-${indent}${text.slice(0, end2)}`;
+${indent}${text2.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
-            res += `${text[fold]}\\`;
+            res += `${text2[fold]}\\`;
           res += `
-${indent}${text.slice(fold + 1, end2)}`;
+${indent}${text2.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
     __name(foldFlowLines, "foldFlowLines");
-    function consumeMoreIndentedLines(text, i, indent) {
+    function consumeMoreIndentedLines(text2, i, indent) {
       let end = i;
       let start = i + 1;
-      let ch = text[start];
+      let ch = text2[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent) {
-          ch = text[++i];
+          ch = text2[++i];
         } else {
           do {
-            ch = text[++i];
+            ch = text2[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text[start];
+          ch = text2[start];
         }
       }
       return end;
@@ -7868,6 +7868,588 @@ var GUARD_ROUTES = ["deterministic", "triage"];
 var GUARD_SOURCE_KEYS = ["owner-invited", "link", "direct"];
 var DEFAULT_GUARD_MAX_PER_MINUTE = 20;
 
+// src/shared/format.ts
+var TEXT_FORMATS = ["plain", "markdown", "html"];
+var FormatError = class extends Error {
+  static {
+    __name(this, "FormatError");
+  }
+  name = "FormatError";
+};
+function formatText(source, format) {
+  switch (format ?? "plain") {
+    case "markdown":
+      return parseMarkdown(source);
+    case "html":
+      return parseHtml(source);
+    default:
+      return { text: source, entities: [] };
+  }
+}
+__name(formatText, "formatText");
+var SAFE_URL = /^(https?:\/\/|tg:\/\/|mailto:)[^\s]+$/i;
+var MARKERS = [
+  { open: "**", type: "bold" },
+  { open: "~~", type: "strikethrough" },
+  { open: "||", type: "spoiler" },
+  { open: "__", type: "italic" },
+  { open: "*", type: "italic" },
+  { open: "_", type: "italic" }
+];
+var Builder = class {
+  static {
+    __name(this, "Builder");
+  }
+  text = "";
+  entities = [];
+  add(type, start, extra = {}) {
+    const length = this.text.length - start;
+    if (length > 0) {
+      this.entities.push({ type, offset: start, length, ...extra });
+    }
+  }
+  result() {
+    const entities = [...this.entities].sort((a, b) => a.offset - b.offset || b.length - a.length);
+    return { text: this.text, entities };
+  }
+};
+function parseMarkdown(source) {
+  const out = new Builder();
+  const lines = source.split("\n");
+  let i = 0;
+  let pending = [];
+  const flushText = /* @__PURE__ */ __name(() => {
+    if (pending.length > 0) {
+      inline(pending.join("\n"), out);
+      pending = [];
+    }
+  }, "flushText");
+  const newlineBefore = /* @__PURE__ */ __name(() => {
+    if (out.text !== "" || pending.length > 0) {
+      out.text += "\n";
+    }
+  }, "newlineBefore");
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = /^```([\w+#.-]*)\s*$/.exec(line);
+    if (fence !== null) {
+      const close = lines.findIndex((l, j) => j > i && /^```\s*$/.test(l));
+      if (close !== -1) {
+        flushText();
+        newlineBefore();
+        const start = out.text.length;
+        out.text += lines.slice(i + 1, close).join("\n");
+        out.add("pre", start, fence[1] ? { language: fence[1] } : {});
+        i = close + 1;
+        continue;
+      }
+    }
+    if (/^> ?/.test(line)) {
+      const quoted = [];
+      while (i < lines.length && /^> ?/.test(lines[i])) {
+        quoted.push(lines[i].replace(/^> ?/, ""));
+        i++;
+      }
+      flushText();
+      newlineBefore();
+      const start = out.text.length;
+      inline(quoted.join("\n"), out);
+      out.add("blockquote", start);
+      continue;
+    }
+    if (pending.length === 0 && out.text !== "") {
+      out.text += "\n";
+    }
+    pending.push(line);
+    i++;
+  }
+  flushText();
+  return out.result();
+}
+__name(parseMarkdown, "parseMarkdown");
+function inline(source, out) {
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "\\" && i + 1 < source.length) {
+      out.text += source[i + 1];
+      i += 2;
+      continue;
+    }
+    if (char === "`") {
+      const close = source.indexOf("`", i + 1);
+      if (close > i + 1) {
+        const start = out.text.length;
+        out.text += source.slice(i + 1, close);
+        out.add("code", start);
+        i = close + 1;
+        continue;
+      }
+    }
+    if (char === "[") {
+      const link = linkAt(source, i);
+      if (link !== void 0) {
+        const start = out.text.length;
+        inline(link.label, out);
+        out.add("text_link", start, { url: link.url });
+        i = link.end;
+        continue;
+      }
+    }
+    const marker = MARKERS.find((m) => source.startsWith(m.open, i));
+    if (marker !== void 0) {
+      const close = closingMarker(source, i + marker.open.length, marker.open);
+      if (close !== -1) {
+        const start = out.text.length;
+        inline(source.slice(i + marker.open.length, close), out);
+        out.add(marker.type, start);
+        i = close + marker.open.length;
+        continue;
+      }
+    }
+    out.text += char;
+    i++;
+  }
+}
+__name(inline, "inline");
+function closingMarker(source, from, marker) {
+  if (marker === "_" && from >= 2 && /\w/.test(source[from - 2])) {
+    return -1;
+  }
+  if (/\s/.test(source[from] ?? " ")) {
+    return -1;
+  }
+  let at = from;
+  while (true) {
+    let found = source.indexOf(marker, at);
+    if (found === -1) {
+      return -1;
+    }
+    if (marker.length === 2) {
+      while (source[found + marker.length] === marker[0]) {
+        found++;
+      }
+    }
+    if (/\s/.test(source[found - 1] ?? " ")) {
+      at = found + 1;
+      continue;
+    }
+    const escaped = source[found - 1] === "\\";
+    const partOfDouble = marker.length === 1 && (source[found + 1] === marker || found > from && source[found - 1] === marker);
+    if (found > from && !escaped && !partOfDouble) {
+      if (marker === "_" && /\w/.test(source[found + 1] ?? "")) {
+        at = found + 1;
+        continue;
+      }
+      return found;
+    }
+    at = found + 1;
+  }
+}
+__name(closingMarker, "closingMarker");
+function linkAt(source, start) {
+  const middle = source.indexOf("](", start + 1);
+  if (middle === -1 || source.slice(start + 1, middle).includes("\n")) {
+    return void 0;
+  }
+  const close = source.indexOf(")", middle + 2);
+  if (close === -1) {
+    return void 0;
+  }
+  const url = source.slice(middle + 2, close).trim();
+  const label = source.slice(start + 1, middle);
+  if (label === "" || !SAFE_URL.test(url)) {
+    return void 0;
+  }
+  return { label, url, end: close + 1 };
+}
+__name(linkAt, "linkAt");
+var SIMPLE_TAGS = {
+  b: "bold",
+  strong: "bold",
+  i: "italic",
+  em: "italic",
+  u: "underline",
+  ins: "underline",
+  s: "strikethrough",
+  strike: "strikethrough",
+  del: "strikethrough",
+  "tg-spoiler": "spoiler",
+  code: "code",
+  pre: "pre",
+  blockquote: "blockquote"
+};
+var NAMED_REFS = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+function parseHtml(source) {
+  const out = new Builder();
+  const stack = [];
+  const dropped = /* @__PURE__ */ new Set();
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "&") {
+      const end2 = source.indexOf(";", i);
+      const ref = end2 === -1 ? void 0 : decodeRef(source.slice(i + 1, end2));
+      if (ref === void 0) {
+        throw new FormatError(`a stray "&" at character ${i + 1}: write &amp;`);
+      }
+      out.text += ref;
+      i = end2 + 1;
+      continue;
+    }
+    if (char !== "<") {
+      out.text += char;
+      i++;
+      continue;
+    }
+    const end = source.indexOf(">", i);
+    if (end === -1) {
+      throw new FormatError(`a stray "<" at character ${i + 1}: write &lt;`);
+    }
+    const tag = source.slice(i + 1, end).trim();
+    i = end + 1;
+    if (tag.startsWith("/")) {
+      const name2 = tag.slice(1).trim().toLowerCase();
+      const open2 = stack.pop();
+      if (open2 === void 0 || open2.name !== name2) {
+        throw new FormatError(`</${name2}> does not close the open tag`);
+      }
+      if (open2.type === "") {
+        continue;
+      }
+      if (!(open2.name === "code" && stack.at(-1)?.name === "pre" && open2.extra.language)) {
+        out.add(open2.type, open2.start, open2.extra);
+      } else {
+        stack.at(-1).extra.language = open2.extra.language;
+      }
+      continue;
+    }
+    const match = /^([a-z][a-z0-9-]*)\s*(.*?)\s*(\/?)$/is.exec(tag);
+    if (match === null) {
+      throw new FormatError(`<${tag}> is not a tag`);
+    }
+    const name = match[1].toLowerCase();
+    if (name === "br") {
+      out.text += "\n";
+      continue;
+    }
+    const attributes = parseAttributes(match[2]);
+    const opened = openTag(name, attributes, out.text.length);
+    if (opened.type === "") {
+      dropped.add(opened.note ?? `<${name}>`);
+      if (match[3] === "/" || VOID_TAGS.has(name)) {
+        continue;
+      }
+    }
+    stack.push(opened);
+  }
+  const unclosed = stack.filter((open2) => open2.type !== "");
+  if (unclosed.length > 0) {
+    throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
+  }
+  const result = out.result();
+  return dropped.size === 0 ? result : { ...result, dropped: [...dropped] };
+}
+__name(parseHtml, "parseHtml");
+var VOID_TAGS = /* @__PURE__ */ new Set(["hr", "img", "input", "meta", "link", "wbr"]);
+function openTag(name, attributes, start) {
+  if (name === "a") {
+    const url = attributes.href ?? "";
+    if (!SAFE_URL.test(url)) {
+      return {
+        name,
+        type: "",
+        start,
+        extra: {},
+        note: "<a> without an https://, http://, tg:// or mailto: link"
+      };
+    }
+    return { name, type: "text_link", start, extra: { url } };
+  }
+  if (name === "span") {
+    if (attributes.class !== "tg-spoiler") {
+      return { name, type: "", start, extra: {}, note: '<span> other than class="tg-spoiler"' };
+    }
+    return { name, type: "spoiler", start, extra: {} };
+  }
+  if (name === "blockquote" && "expandable" in attributes) {
+    return { name, type: "expandable_blockquote", start, extra: {} };
+  }
+  if (name === "code" && attributes.class?.startsWith("language-")) {
+    return { name, type: "code", start, extra: { language: attributes.class.slice(9) } };
+  }
+  const type = SIMPLE_TAGS[name];
+  if (type === void 0) {
+    return { name, type: "", start, extra: {}, note: `<${name}>` };
+  }
+  return { name, type, start, extra: {} };
+}
+__name(openTag, "openTag");
+function parseAttributes(source) {
+  const attributes = {};
+  const pattern = /([a-z-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/gi;
+  for (const match of source.matchAll(pattern)) {
+    const value = match[2] ?? match[3] ?? match[4] ?? "";
+    attributes[match[1].toLowerCase()] = decodeAll(value);
+  }
+  return attributes;
+}
+__name(parseAttributes, "parseAttributes");
+function decodeRef(ref) {
+  if (ref.startsWith("#x") || ref.startsWith("#X")) {
+    const code = Number.parseInt(ref.slice(2), 16);
+    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
+  }
+  if (ref.startsWith("#")) {
+    const code = Number.parseInt(ref.slice(1), 10);
+    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
+  }
+  return NAMED_REFS[ref];
+}
+__name(decodeRef, "decodeRef");
+function decodeAll(value) {
+  return value.replace(/&([#a-zA-Z0-9]+);/g, (whole, ref) => decodeRef(ref) ?? whole);
+}
+__name(decodeAll, "decodeAll");
+
+// src/shared/inline.ts
+var INLINE_APPS_OFFERS = ["open", "share", "both"];
+var DEFAULT_INLINE_CACHE_MS = 3e4;
+var MAX_INLINE_RESULTS = 50;
+var MAX_INLINE_CACHE_MS = 36e5;
+var INLINE_FEEDBACK_VALUES = [0, 1, 10, 100, 1e3];
+var INLINE_KEYWORD = /^[a-z0-9_-]{1,32}$/;
+var MAX_PLACEHOLDER = 256;
+var MAX_TITLE = 256;
+var MAX_MESSAGE = 4096;
+var KEYS2 = [
+  "placeholder",
+  "feedback",
+  "group-users",
+  "cache",
+  "menu",
+  "discovery",
+  "handlers",
+  "default"
+];
+var COMMON_KEYS = ["type", "description", "access"];
+var TYPE_KEYS = {
+  static: ["results"],
+  apps: ["offer"],
+  stickers: ["pack", "limit"]
+};
+var RESULT_KEYS = ["title", "description", "text", "format", "url", "button", "thumbnail"];
+var LATER_TYPES = {
+  command: "code commands answering inline come in a later version",
+  model: "model answers are deferred (docs/design/inline-mode.md, section 6)"
+};
+function parseInlineConfig(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknown(map, KEYS2, where);
+  const placeholder = map.placeholder;
+  if (placeholder !== void 0 && (typeof placeholder !== "string" || placeholder.length > MAX_PLACEHOLDER)) {
+    throw new Error(`${where}.placeholder must be text of at most ${MAX_PLACEHOLDER} characters`);
+  }
+  const feedback = map.feedback;
+  if (feedback !== void 0 && (typeof feedback !== "number" || !INLINE_FEEDBACK_VALUES.includes(feedback))) {
+    throw new Error(`${where}.feedback must be one of ${INLINE_FEEDBACK_VALUES.join(", ")}`);
+  }
+  const groupUsers = flag(map["group-users"], `${where}.group-users`);
+  const menu = flag(map.menu, `${where}.menu`);
+  const cacheMs = map.cache === void 0 ? DEFAULT_INLINE_CACHE_MS : parseCache(map.cache, `${where}.cache`);
+  if (map.discovery !== void 0 && map.discovery !== "keywords") {
+    throw new Error(
+      map.discovery === "triage" ? `${where}.discovery: triage is not supported yet; keywords is the only discovery for now` : `${where}.discovery must be keywords`
+    );
+  }
+  const handlers = /* @__PURE__ */ new Map();
+  if (map.handlers !== void 0 && map.handlers !== null) {
+    for (const [keyword, raw] of Object.entries(expectMap(map.handlers, `${where}.handlers`))) {
+      const at = `${where}.handlers.${keyword}`;
+      if (!INLINE_KEYWORD.test(keyword)) {
+        throw new Error(`${at}: keywords are 1-32 lower-case letters, digits, _ or -`);
+      }
+      handlers.set(keyword, parseHandler(keyword, raw, at));
+    }
+  }
+  if (handlers.size === 0) {
+    throw new Error(`${where}.handlers must name at least one handler`);
+  }
+  const fallback = map.default;
+  if (fallback !== void 0 && fallback !== "none") {
+    if (typeof fallback !== "string" || !handlers.has(fallback)) {
+      throw new Error(`${where}.default must be none or the keyword of a handler`);
+    }
+  }
+  return {
+    ...placeholder !== void 0 && { placeholder },
+    ...feedback !== void 0 && { feedback },
+    groupUsers,
+    cacheMs,
+    menu,
+    handlers,
+    ...typeof fallback === "string" && fallback !== "none" && { default: fallback }
+  };
+}
+__name(parseInlineConfig, "parseInlineConfig");
+function parseHandler(keyword, value, where) {
+  const map = expectMap(value, where);
+  const type = map.type;
+  if (typeof type === "string" && LATER_TYPES[type] !== void 0) {
+    throw new Error(`${where}: type ${type} is not supported yet: ${LATER_TYPES[type]}`);
+  }
+  if (typeof type !== "string" || TYPE_KEYS[type] === void 0) {
+    throw new Error(`${where}.type must be one of ${Object.keys(TYPE_KEYS).join(", ")}`);
+  }
+  rejectUnknown(map, [...COMMON_KEYS, ...TYPE_KEYS[type]], where);
+  const description = map.description;
+  if (description !== void 0 && (typeof description !== "string" || description.length > MAX_TITLE)) {
+    throw new Error(`${where}.description must be text of at most ${MAX_TITLE} characters`);
+  }
+  const common = {
+    keyword,
+    ...typeof description === "string" && { description },
+    access: parseAccess2(map.access, `${where}.access`)
+  };
+  switch (type) {
+    case "static": {
+      if (!Array.isArray(map.results) || map.results.length === 0) {
+        throw new Error(`${where}.results must be a list of at least one result`);
+      }
+      if (map.results.length > MAX_INLINE_RESULTS) {
+        throw new Error(`${where}.results: at most ${MAX_INLINE_RESULTS} results`);
+      }
+      return {
+        ...common,
+        type,
+        results: map.results.map((result, i) => parseResult(result, `${where}.results[${i}]`))
+      };
+    }
+    case "apps": {
+      const offer = map.offer ?? "both";
+      if (!INLINE_APPS_OFFERS.includes(offer)) {
+        throw new Error(`${where}.offer must be one of ${INLINE_APPS_OFFERS.join(", ")}`);
+      }
+      return { ...common, type, offer };
+    }
+    default: {
+      const pack = map.pack;
+      if (typeof pack !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(pack)) {
+        throw new Error(`${where}.pack must be the name of a sticker set the bot made`);
+      }
+      const limit = map.limit ?? MAX_INLINE_RESULTS;
+      if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > MAX_INLINE_RESULTS) {
+        throw new Error(`${where}.limit must be a whole number from 1 to ${MAX_INLINE_RESULTS}`);
+      }
+      return { ...common, type: "stickers", pack, limit };
+    }
+  }
+}
+__name(parseHandler, "parseHandler");
+function parseResult(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknown(map, RESULT_KEYS, where);
+  const title = text(map.title, `${where}.title`, MAX_TITLE);
+  const description = map.description === void 0 ? void 0 : text(map.description, `${where}.description`, MAX_TITLE);
+  const source = text(map.text, `${where}.text`, MAX_MESSAGE);
+  const format = map.format ?? "plain";
+  if (!TEXT_FORMATS.includes(format)) {
+    throw new Error(`${where}.format must be one of ${TEXT_FORMATS.join(", ")}`);
+  }
+  let message;
+  try {
+    message = formatText(source, format);
+  } catch (error) {
+    throw new Error(`${where}.text: ${error.message}`);
+  }
+  if (message.text.trim() === "") {
+    throw new Error(`${where}.text must not be empty`);
+  }
+  const url = map.url === void 0 ? void 0 : linkUrl(map.url, `${where}.url`);
+  const thumbnail = map.thumbnail === void 0 ? void 0 : linkUrl(map.thumbnail, `${where}.thumbnail`);
+  const button = map.button === void 0 ? void 0 : text(map.button, `${where}.button`, 64);
+  if (button !== void 0 && url === void 0) {
+    throw new Error(`${where}.button needs url`);
+  }
+  return {
+    title,
+    ...description !== void 0 && { description },
+    message,
+    ...url !== void 0 && { url },
+    ...button !== void 0 && { button },
+    ...thumbnail !== void 0 && { thumbnail }
+  };
+}
+__name(parseResult, "parseResult");
+function parseAccess2(value, where) {
+  if (value === void 0 || value === "access") {
+    return "access";
+  }
+  if (value === "owner") {
+    return "owner";
+  }
+  if (Array.isArray(value) && value.length > 0 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
+    return { users: [...new Set(value)] };
+  }
+  throw new Error(`${where} must be owner, access, or a list of Telegram user ids`);
+}
+__name(parseAccess2, "parseAccess");
+function parseCache(value, where) {
+  const match = typeof value === "string" ? /^\s*(\d+)\s*([sm])\s*$/i.exec(value) : null;
+  const amount = Number(match?.[1]);
+  const ms = amount * (match?.[2]?.toLowerCase() === "m" ? 6e4 : 1e3);
+  if (match === null || !Number.isSafeInteger(amount) || ms > MAX_INLINE_CACHE_MS) {
+    throw new Error(`${where} must be a duration such as 0s, 30s or 5m, at most 60m`);
+  }
+  return ms;
+}
+__name(parseCache, "parseCache");
+function flag(value, where) {
+  if (value === void 0) {
+    return false;
+  }
+  if (typeof value !== "boolean") {
+    throw new Error(`${where} must be true or false`);
+  }
+  return value;
+}
+__name(flag, "flag");
+function text(value, where, max) {
+  if (typeof value !== "string" || value.trim() === "" || value.length > max) {
+    throw new Error(`${where} must be text of 1-${max} characters`);
+  }
+  return value;
+}
+__name(text, "text");
+function linkUrl(value, where) {
+  if (typeof value === "string") {
+    try {
+      const url = new URL(value);
+      if (url.protocol === "https:" || url.protocol === "http:" || url.protocol === "tg:") {
+        return value;
+      }
+    } catch {
+    }
+  }
+  throw new Error(`${where} must be an http(s) or tg: link`);
+}
+__name(linkUrl, "linkUrl");
+function expectMap(value, where) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be a map`);
+  }
+  return value;
+}
+__name(expectMap, "expectMap");
+function rejectUnknown(map, keys, where) {
+  for (const key of Object.keys(map)) {
+    if (!keys.includes(key)) {
+      throw new Error(`${where}: unknown key ${key} (known: ${keys.join(", ")})`);
+    }
+  }
+}
+__name(rejectUnknown, "rejectUnknown");
+
 // src/shared/join-source.ts
 var JOIN_SOURCE_KINDS = [
   "added",
@@ -8055,11 +8637,11 @@ function parseFlatDefinition(map, where, options) {
   }
   let instructions;
   if (map["instructions-file"] !== void 0) {
-    const text = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
-    if (text.trim() === "") {
+    const text2 = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
+    if (text2.trim() === "") {
       throw new RouteError(`${where}.instructions-file is empty`);
     }
-    instructions = text.trim();
+    instructions = text2.trim();
   } else if (map.instructions !== void 0) {
     if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
       throw new RouteError(`${where}.instructions must be a non-empty text`);
@@ -8477,7 +9059,7 @@ function parseSize(value, where) {
 }
 __name(parseSize, "parseSize");
 function parseTelemetry(value, base, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(
     map,
     [
@@ -8603,11 +9185,11 @@ async function readPrivate(file, optional) {
 }
 __name(readPrivate, "readPrivate");
 async function loadConfig(file = defaultConfigPath()) {
-  const text = await readPrivate(file, false);
+  const text2 = await readPrivate(file, false);
   const managedFile = managedBotsPath(file);
   const managed = await readPrivate(managedFile, true);
   return parseConfig(
-    text,
+    text2,
     file,
     managed === void 0 ? void 0 : { text: managed, source: managedFile }
   );
@@ -8626,7 +9208,7 @@ function mergeManaged(root, managed, managedBy) {
   if (raw === null || raw === void 0) {
     return;
   }
-  const file = expectMap(raw, managed.source);
+  const file = expectMap2(raw, managed.source);
   rejectUnknownKeys(
     file,
     ENVIRONMENT_SECTIONS.map(([section]) => section),
@@ -8636,11 +9218,11 @@ function mergeManaged(root, managed, managedBy) {
     if (file[section] === void 0 || file[section] === null) {
       continue;
     }
-    const entries = expectMap(file[section], `${managed.source}: ${section}`);
-    const own = root[section] === void 0 || root[section] === null ? {} : expectMap(root[section], `${section}`);
+    const entries = expectMap2(file[section], `${managed.source}: ${section}`);
+    const own = root[section] === void 0 || root[section] === null ? {} : expectMap2(root[section], `${section}`);
     for (const [name, value] of Object.entries(entries)) {
       const where = `${managed.source}: ${section}.${name}`;
-      const entry = expectMap(value, where);
+      const entry = expectMap2(value, where);
       rejectUnknownKeys(entry, ["api-key", "owner-id", "managed-by"], where);
       if (Object.hasOwn(own, name)) {
         continue;
@@ -8655,15 +9237,15 @@ function mergeManaged(root, managed, managedBy) {
   }
 }
 __name(mergeManaged, "mergeManaged");
-function parseConfig(text, source = "config", managed, options = {}) {
+function parseConfig(text2, source = "config", managed, options = {}) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text);
+    raw = (0, import_yaml.parse)(text2);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
-  const root = expectMap(raw, source);
+  const root = expectMap2(raw, source);
   const managedBy = /* @__PURE__ */ new Map();
   if (managed !== void 0) {
     mergeManaged(root, managed, managedBy);
@@ -8698,13 +9280,13 @@ function parseConfig(text, source = "config", managed, options = {}) {
     if (root[section] === void 0) {
       continue;
     }
-    const telegram = expectMap(root[section], `${source}: ${section}`);
+    const telegram = expectMap2(root[section], `${source}: ${section}`);
     for (const [name, value] of Object.entries(telegram)) {
       const where = `${source}: ${section}.${name}`;
       if (!BOT_NAME.test(name)) {
         throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
       }
-      const settings = withSettings(expectMap(value, where), where, source, readSettings);
+      const settings = withSettings(expectMap2(value, where), where, source, readSettings);
       const bot = settings.bot;
       const baseOf = /* @__PURE__ */ __name((key) => settings.keys.has(key) ? settings.dir : void 0, "baseOf");
       if (bot.delegate !== void 0) {
@@ -8746,7 +9328,8 @@ function parseConfig(text, source = "config", managed, options = {}) {
           "watch",
           "webhooks",
           "apps",
-          "github"
+          "github",
+          "inline"
         ],
         where
       );
@@ -8766,6 +9349,20 @@ function parseConfig(text, source = "config", managed, options = {}) {
           }
           throw new ConfigError(cause.message);
         }
+      }
+      let inline2;
+      if (bot.inline !== void 0 && bot.inline !== null) {
+        try {
+          inline2 = parseInlineConfig(bot.inline, `${where}.inline`);
+        } catch (cause) {
+          throw new ConfigError(cause.message);
+        }
+      }
+      const appsHandler = inline2 === void 0 ? void 0 : [...inline2.handlers.values()].find((handler) => handler.type === "apps");
+      if (appsHandler !== void 0 && bot.apps === void 0) {
+        throw new ConfigError(
+          `${where}.inline.handlers.${appsHandler.keyword}: an apps handler needs apps: configured for this bot`
+        );
       }
       if (apps !== void 0 && webhooks === void 0) {
         throw new ConfigError(
@@ -8873,6 +9470,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
         ...webhooks !== void 0 && { webhooks },
         ...apps !== void 0 && { apps },
         ...github !== void 0 && { github },
+        ...inline2 !== void 0 && { inline: inline2 },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -8888,7 +9486,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
   }
   const projects = /* @__PURE__ */ new Map();
   if (root.projects !== void 0) {
-    for (const [dir, bot] of Object.entries(expectMap(root.projects, `${source}: projects`))) {
+    for (const [dir, bot] of Object.entries(expectMap2(root.projects, `${source}: projects`))) {
       const where = `${source}: projects.${dir}`;
       expectBot(bot, bots, where);
       projects.set(normaliseDir(dir, where), bot);
@@ -8947,7 +9545,7 @@ function parseCommands(value, where, baseDir) {
 __name(parseCommands, "parseCommands");
 function parseCommandEntries(value, where, options = {}) {
   const commands = /* @__PURE__ */ new Map();
-  const entries = value === void 0 ? {} : expectMap(value, where);
+  const entries = value === void 0 ? {} : expectMap2(value, where);
   for (const [name, spec] of Object.entries(entries)) {
     const at = `${where}.${name}`;
     if (!COMMAND_NAME.test(name)) {
@@ -8958,7 +9556,7 @@ function parseCommandEntries(value, where, options = {}) {
     if (RESERVED_COMMANDS.includes(name)) {
       throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
     }
-    const map = spec === null ? {} : expectMap(spec, at);
+    const map = spec === null ? {} : expectMap2(spec, at);
     rejectUnknownKeys(
       map,
       [
@@ -9062,7 +9660,7 @@ function checkCodeAccess(value, at) {
 }
 __name(checkCodeAccess, "checkCodeAccess");
 function parseCodeCommand(map, at, baseDir) {
-  const handler = expectMap(map.handler, `${at}.handler`);
+  const handler = expectMap2(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
   if (handler.type !== "code") {
     throw new ConfigError(`${at}.handler.type must be code`);
@@ -9088,7 +9686,7 @@ function parseCodeCommand(map, at, baseDir) {
     storageBytes: DEFAULT_CODE_STORAGE_BYTES
   };
   if (map.limits !== void 0) {
-    const given = expectMap(map.limits, `${at}.limits`);
+    const given = expectMap2(map.limits, `${at}.limits`);
     rejectUnknownKeys(given, ["rate", "timeout", "storage-bytes"], `${at}.limits`);
     if (given.rate !== void 0) {
       const rate = parseRate(given.rate);
@@ -9118,9 +9716,9 @@ function parseCodeCommand(map, at, baseDir) {
 }
 __name(parseCodeCommand, "parseCodeCommand");
 function checkCodeSpec(value, at) {
-  const map = expectMap(value, at);
+  const map = expectMap2(value, at);
   rejectUnknownKeys(map, ["handler", "access", "limits"], at);
-  const handler = expectMap(map.handler, `${at}.handler`);
+  const handler = expectMap2(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
@@ -9128,7 +9726,7 @@ function checkCodeSpec(value, at) {
   const run = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access = checkCodeAccess(map.access, `${at}.access`);
-  const limits = expectMap(map.limits, `${at}.limits`);
+  const limits = expectMap2(map.limits, `${at}.limits`);
   const rate = limits.rate;
   const positive = /* @__PURE__ */ __name((n, max) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= max, "positive");
   if (rate === void 0 || typeof rate !== "object" || !positive(rate.count, 1e6) || !positive(rate.windowMs, 36e5) || !positive(limits.timeoutMs, 6e5) || !positive(limits.storageBytes, MAX_CODE_STORAGE_BYTES)) {
@@ -9179,7 +9777,7 @@ function checkPhoto(value, where, baseDir) {
 }
 __name(checkPhoto, "checkPhoto");
 function parseDelegate(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   if (map.model !== void 0) {
     throw new ConfigError(
       `${where}.model is now a model per helper: ${where}.delegate.model and ${where}.triage.model`
@@ -9205,7 +9803,7 @@ function parseDelegate(value, where, baseDir) {
       continue;
     }
     const at = `${where}.${helper}`;
-    const definition = expectMap(given, at);
+    const definition = expectMap2(given, at);
     rejectUnknownKeys(definition, ["instructions", "instructions-file", "model"], at);
     const spec = looseRouteSpecOf({ ...definition, route: helper }, at, {
       allowed: [helper],
@@ -9220,15 +9818,15 @@ function parseDelegate(value, where, baseDir) {
   return { mode, ...definitions };
 }
 __name(parseDelegate, "parseDelegate");
-function expectMap(value, where) {
+function expectMap2(value, where) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be a mapping`);
   }
   return value;
 }
-__name(expectMap, "expectMap");
+__name(expectMap2, "expectMap");
 function parseSidecar(value, base, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["scope"], where);
   if (map.scope === void 0) {
     return base;
@@ -9269,7 +9867,7 @@ function parseTags(value, where, options = {}) {
   if (value === void 0 || value === null) {
     return [];
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   const watches = [];
   const seen = /* @__PURE__ */ new Set();
   for (const [name, entry] of Object.entries(map)) {
@@ -9288,7 +9886,7 @@ function parseTags(value, where, options = {}) {
 }
 __name(parseTags, "parseTags");
 function parseTagWatch(tag, value, where, options = {}) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   if (map.to !== void 0) {
     const route = typeof map.to === "string" ? OLD_TAG_TARGETS[map.to] : void 0;
     throw new ConfigError(
@@ -9398,7 +9996,7 @@ function parseTagStranger(value, where, readInstructions) {
   if (value === "off") {
     return {};
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   if (map.to !== void 0) {
     throw new ConfigError(`${where}: to: is now route: (only triage for strangers)`);
   }
@@ -9422,7 +10020,7 @@ function parseTagStranger(value, where, readInstructions) {
 }
 __name(parseTagStranger, "parseTagStranger");
 function parseTagActions(value, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["move-to-topic", "moved-note"], where);
   const topic = map["move-to-topic"];
   if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0) {
@@ -9445,7 +10043,7 @@ function parseAlerts(value, where) {
       kinds: { polling: false, "telegram-errors": false, transcription: false, store: false }
     };
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["cooldown", ...ALERT_KINDS], where);
   const kinds = { ...DEFAULT_ALERTS.kinds };
   for (const kind of ALERT_KINDS) {
@@ -9468,7 +10066,7 @@ function parsePeerLimits(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_PEER_LIMITS;
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["rate-per-minute", "max-chain"], where);
   const count = /* @__PURE__ */ __name((key, fallback) => {
     const n = map[key];
@@ -9490,18 +10088,18 @@ function parseStrangers(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_STRANGERS;
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["route", "refusal", "rate-per-hour", "ask-owner", "groups"], where);
   const base = parseStrangerRules(map, DEFAULT_STRANGERS, where);
   const groups = /* @__PURE__ */ new Map();
   if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
       const chatId = Number(key);
       const at = `${where}.groups.${key}`;
       if (!Number.isSafeInteger(chatId) || chatId >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
-      const rules = entry === null ? {} : expectMap(entry, at);
+      const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, ["route", "refusal", "rate-per-hour"], at);
       groups.set(chatId, parseStrangerRules(rules, base, at));
     }
@@ -9546,19 +10144,19 @@ __name(parseStrangerRules, "parseStrangerRules");
 var BOOST_RULE_KEYS = ["thanks", "notify-owner"];
 var BOOST_THANKS_KEYS = ["text", "format", "visibility", "topic", ...ROUTE_SPEC_KEYS];
 function parseBoosts(value, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, [...BOOST_RULE_KEYS, "groups"], where);
   const hasDefault = Object.keys(map).some((key) => key !== "groups");
   const base = parseBoostRules(map, void 0, where);
   const groups = /* @__PURE__ */ new Map();
   if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
       const chatId = Number(key);
       const at = `${where}.groups.${key}`;
       if (!Number.isSafeInteger(chatId) || chatId >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
-      const rules = entry === null ? {} : expectMap(entry, at);
+      const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, BOOST_RULE_KEYS, at);
       groups.set(chatId, parseBoostRules(rules, hasDefault ? base : void 0, at));
     }
@@ -9583,7 +10181,7 @@ function parseBoostRules(map, fallback, where) {
 }
 __name(parseBoostRules, "parseBoostRules");
 function parseBoostThanks(value, where) {
-  const map = typeof value === "string" ? { text: value } : expectMap(value, where);
+  const map = typeof value === "string" ? { text: value } : expectMap2(value, where);
   rejectUnknownKeys(map, BOOST_THANKS_KEYS, where);
   const spec = asConfigError(
     () => parseRouteSpec(map, where, {
@@ -9640,19 +10238,19 @@ var WELCOME_ANSWER_KEYS = [
   ...ROUTE_SPEC_KEYS
 ];
 function parseWelcome(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS, "groups"], where);
   const hasDefault = Object.keys(map).some((key) => key !== "groups");
   const base = parseWelcomeRules(map, void 0, where, baseDir);
   const groups = /* @__PURE__ */ new Map();
   if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
       const chatId = Number(key);
       const at = `${where}.groups.${key}`;
       if (!Number.isSafeInteger(chatId) || chatId >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
-      const rules = entry === null ? {} : expectMap(entry, at);
+      const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS], at);
       groups.set(chatId, parseWelcomeRules(rules, hasDefault ? base : void 0, at, baseDir));
     }
@@ -9789,7 +10387,7 @@ function readInstructionsFile(value, where, baseDir) {
 }
 __name(readInstructionsFile, "readInstructionsFile");
 function parseWelcomeSources(value, level, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, [...WELCOME_SOURCE_KEYS], where);
   const sources = /* @__PURE__ */ new Map();
   for (const key of WELCOME_SOURCE_KEYS) {
@@ -9802,7 +10400,7 @@ function parseWelcomeSources(value, level, where, baseDir) {
       sources.set(key, "off");
       continue;
     }
-    const own = expectMap(entry, at);
+    const own = expectMap2(entry, at);
     if ("sources" in own) {
       throw new ConfigError(`${at}: sources cannot be nested`);
     }
@@ -9818,11 +10416,11 @@ function parseWelcomeSources(value, level, where, baseDir) {
 }
 __name(parseWelcomeSources, "parseWelcomeSources");
 function parseWelcomeAnswer(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
   const sources = map.sources === void 0 ? void 0 : parseWelcomeSources(map.sources, map, `${where}.sources`, baseDir);
   const spec = parseWelcomeRoute(map, where, baseDir);
-  let text;
+  let text2;
   if (map.text !== void 0) {
     if (typeof map.text !== "string" || map.text.trim() === "") {
       throw new ConfigError(`${where}.text must be a non-empty text`);
@@ -9832,7 +10430,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
       const known = WELCOME_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
       throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
     }
-    text = map.text.trim();
+    text2 = map.text.trim();
   }
   const format = map.format;
   if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
@@ -9846,13 +10444,13 @@ function parseWelcomeAnswer(value, where, baseDir) {
   if (mode === "album" && photos.length > 10) {
     throw new ConfigError(`${where}.photos: an album holds at most 10 pictures`);
   }
-  if (spec.route === "deterministic" && text === void 0 && photos.length === 0) {
+  if (spec.route === "deterministic" && text2 === void 0 && photos.length === 0) {
     throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
   }
   const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`);
   return {
     ...spec,
-    ...text !== void 0 && { text },
+    ...text2 !== void 0 && { text: text2 },
     ...format !== void 0 && { format },
     photos,
     photoMode: mode,
@@ -9864,19 +10462,19 @@ __name(parseWelcomeAnswer, "parseWelcomeAnswer");
 var GUARD_RULE_KEYS = ["notify-owner", "notify-sound", "max-per-minute"];
 var GUARD_ANSWER_KEYS = ["decision", "sources", ...ROUTE_SPEC_KEYS];
 function parseGuard(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS, "groups"], where);
   const hasDefault = Object.keys(map).some((key) => key !== "groups");
   const base = parseGuardRules(map, void 0, where, baseDir);
   const groups = /* @__PURE__ */ new Map();
   if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
       const chatId = Number(key);
       const at = `${where}.groups.${key}`;
       if (!Number.isSafeInteger(chatId) || chatId >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
-      const rules = entry === null ? {} : expectMap(entry, at);
+      const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS], at);
       groups.set(chatId, parseGuardRules(rules, hasDefault ? base : void 0, at, baseDir));
     }
@@ -9931,7 +10529,7 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
   if (typeof value === "string") {
     return { route: "deterministic", decision: parseGuardDecision(value, where) };
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, GUARD_ANSWER_KEYS, where);
   let spec;
   try {
@@ -9961,7 +10559,7 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
     if (nested) {
       throw new ConfigError(`${where}: sources cannot be nested`);
     }
-    const own = expectMap(map.sources, `${where}.sources`);
+    const own = expectMap2(map.sources, `${where}.sources`);
     rejectUnknownKeys(own, [...GUARD_SOURCE_KEYS], `${where}.sources`);
     sources = /* @__PURE__ */ new Map();
     for (const key of GUARD_SOURCE_KEYS) {
@@ -9982,7 +10580,7 @@ var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 var REPO_WATCH_KEYS = ["source", "events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
 var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseWatch(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, WATCH_KEYS, where);
   const topics = map.topics === void 0 || map.topics === null ? [] : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
   return {
@@ -9993,13 +10591,13 @@ function parseWatch(value, where, baseDir) {
 __name(parseWatch, "parseWatch");
 function parseTopicWatches(value, where, baseDir) {
   const watches = [];
-  for (const [chatKey, topics] of Object.entries(expectMap(value, where))) {
+  for (const [chatKey, topics] of Object.entries(expectMap2(value, where))) {
     const at = `${where}.${chatKey}`;
     const chatId = Number(chatKey);
     if (!Number.isSafeInteger(chatId) || chatId >= 0) {
       throw new ConfigError(`${at}: topics are keyed by a group's chat id (negative)`);
     }
-    for (const [threadKey, entry] of Object.entries(expectMap(topics, at))) {
+    for (const [threadKey, entry] of Object.entries(expectMap2(topics, at))) {
       const entryAt = `${at}.${threadKey}`;
       const threadId = Number(threadKey);
       if (!Number.isSafeInteger(threadId) || threadId <= 0) {
@@ -10016,7 +10614,7 @@ __name(parseTopicWatches, "parseTopicWatches");
 var TOPIC_WATCH_KEYS = ["route", "instructions", "model", "from", "events"];
 var TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
 function parseTopicWatch(chatId, threadId, value, where, options = {}) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(
     map,
     options.files === true ? [...TOPIC_WATCH_KEYS, ...TOPIC_WATCH_FILE_KEYS] : TOPIC_WATCH_KEYS,
@@ -10071,14 +10669,14 @@ function parseTopicWatch(chatId, threadId, value, where, options = {}) {
 }
 __name(parseTopicWatch, "parseTopicWatch");
 function parseGithubWatch(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, GITHUB_WATCH_KEYS, where);
   const intervalMs = map.interval === void 0 ? DEFAULT_WATCH_INTERVAL_MS : parseShortDuration(map.interval, `${where}.interval`);
   if (intervalMs < MIN_WATCH_INTERVAL_MS) {
     throw new ConfigError(`${where}.interval must be at least 1m`);
   }
   const repos = [];
-  const entries = map.repos === void 0 ? {} : expectMap(map.repos, `${where}.repos`);
+  const entries = map.repos === void 0 ? {} : expectMap2(map.repos, `${where}.repos`);
   for (const [name, entry] of Object.entries(entries)) {
     const at = `${where}.repos.${name}`;
     if (!REPO_NAME.test(name)) {
@@ -10088,7 +10686,7 @@ function parseGithubWatch(value, where, baseDir) {
     if (repos.some((watch) => watch.repo === repo)) {
       throw new ConfigError(`${at}: ${repo} is listed twice`);
     }
-    repos.push(parseRepoWatch(repo, entry === null ? {} : expectMap(entry, at), at, baseDir));
+    repos.push(parseRepoWatch(repo, entry === null ? {} : expectMap2(entry, at), at, baseDir));
   }
   if (repos.length === 0) {
     throw new ConfigError(`${where}.repos must list at least one owner/name`);
@@ -10145,11 +10743,11 @@ function parseRepoWatch(repo, map, where, baseDir) {
   if (spec.route !== "deterministic" && (map.text !== void 0 || map.format !== void 0)) {
     throw new ConfigError(`${where}: text and format apply only to route deterministic`);
   }
-  const text = map.text ?? DEFAULT_WATCH_TEXT;
-  if (typeof text !== "string" || text.trim() === "") {
+  const text2 = map.text ?? DEFAULT_WATCH_TEXT;
+  if (typeof text2 !== "string" || text2.trim() === "") {
     throw new ConfigError(`${where}.text must be a non-empty text`);
   }
-  const unknown = unknownPlaceholders(text, WATCH_PLACEHOLDERS);
+  const unknown = unknownPlaceholders(text2, WATCH_PLACEHOLDERS);
   if (unknown.length > 0) {
     const known = WATCH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
     throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
@@ -10169,7 +10767,7 @@ function parseRepoWatch(repo, map, where, baseDir) {
     events,
     ...typeof chat === "number" && { chat },
     ...typeof topic === "number" && { topic },
-    text: text.trim(),
+    text: text2.trim(),
     ...format !== void 0 && { format }
   };
 }
@@ -10177,7 +10775,7 @@ __name(parseRepoWatch, "parseRepoWatch");
 var WEBHOOKS_KEYS = ["listen", "base-path", "public", "github"];
 var GITHUB_WEBHOOK_KEYS = ["secret", "secret-file"];
 function parseWebhooks(value, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, WEBHOOKS_KEYS, where);
   const listen = map.listen ?? "127.0.0.1:8470";
   if (typeof listen !== "string") {
@@ -10203,7 +10801,7 @@ function parseWebhooks(value, where) {
   }
   let github;
   if (map.github !== void 0 && map.github !== null) {
-    const entry = expectMap(map.github, `${where}.github`);
+    const entry = expectMap2(map.github, `${where}.github`);
     rejectUnknownKeys(entry, GITHUB_WEBHOOK_KEYS, `${where}.github`);
     const secret = entry.secret;
     const file = entry["secret-file"];
@@ -10238,7 +10836,7 @@ var APPS_KEYS = [
 ];
 var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
 function parseApps(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, APPS_KEYS, where);
   const publicUrl = map["public-url"];
   if (typeof publicUrl !== "string" || !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(publicUrl.trim())) {
@@ -10270,13 +10868,13 @@ function parseApps(value, where, baseDir) {
   }
   const permanent = [];
   if (map.permanent !== void 0 && map.permanent !== null) {
-    for (const [id, raw] of Object.entries(expectMap(map.permanent, `${where}.permanent`))) {
+    for (const [id, raw] of Object.entries(expectMap2(map.permanent, `${where}.permanent`))) {
       const at = `${where}.permanent.${id}`;
       const why = checkAppId(id);
       if (why !== void 0) {
         throw new ConfigError(`${at}: ${why}`);
       }
-      const entry = expectMap(raw, at);
+      const entry = expectMap2(raw, at);
       rejectUnknownKeys(entry, PERMANENT_APP_KEYS, at);
       const mount = entry.mount;
       if (typeof mount !== "string") {
@@ -10371,7 +10969,7 @@ function parseStatusMessage(value, where) {
   if (typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be true, false, or a map with pin and disconnected-after`);
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["enabled", "pin", "disconnected-after"], where);
   const after = map["disconnected-after"];
   return {
@@ -10391,7 +10989,7 @@ __name(parseStaleAfter, "parseStaleAfter");
 var MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
 var BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];
 function parseTranscribe(value, where, baseDir) {
-  const map = value === null ? {} : expectMap(value, where);
+  const map = value === null ? {} : expectMap2(value, where);
   rejectUnknownKeys(map, ["command", ...MANAGED_KEYS, ...BEHAVIOUR_KEYS], where);
   const behaviour = {
     ...map.auto !== void 0 && map.auto !== false && { autoMaxMs: parseShortDuration(map.auto, `${where}.auto`) },
@@ -10497,20 +11095,20 @@ function withSettings(entry, where, source, read) {
     at,
     path.isAbsolute(source) ? path.dirname(source) : void 0
   );
-  let text;
+  let text2;
   try {
-    text = read(file);
+    text2 = read(file);
   } catch (error) {
     throw new ConfigError(`${at}: cannot read ${file}: ${error.message}`);
   }
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text);
+    raw = (0, import_yaml.parse)(text2);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
   }
-  const values2 = raw === null || raw === void 0 ? {} : expectMap(raw, file);
+  const values2 = raw === null || raw === void 0 ? {} : expectMap2(raw, file);
   for (const key of Object.keys(values2)) {
     if (SECRET_BOT_KEYS.includes(key)) {
       throw new ConfigError(`${file}: ${key} may not be in a settings file; keep it in ${source}`);
@@ -10789,8 +11387,8 @@ async function restartSidecar(target, deps) {
 }
 __name(restartSidecar, "restartSidecar");
 async function lockPid(file) {
-  const text = await readFile2(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text.trim(), 10);
+  const text2 = await readFile2(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text2.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(lockPid, "lockPid");
@@ -10815,9 +11413,9 @@ import { appendFile, open, stat as stat2 } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path2 from "node:path";
 var SCOPE_PREFIX = "teleclaude-sidecar-";
-function escapeUnitName(text) {
+function escapeUnitName(text2) {
   let out = "";
-  const bytes = Buffer.from(text, "utf8");
+  const bytes = Buffer.from(text2, "utf8");
   for (let i = 0; i < bytes.length; i++) {
     const byte = bytes[i];
     const char = String.fromCharCode(byte);
@@ -10910,7 +11508,7 @@ async function connectOrStart(options) {
     }
     return state;
   }, "start");
-  const note = /* @__PURE__ */ __name((text) => appendFile(options.logPath, `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${text}
+  const note = /* @__PURE__ */ __name((text2) => appendFile(options.logPath, `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${text2}
 `, {
     mode: 384
   }).catch(() => void 0), "note");
@@ -11184,9 +11782,9 @@ function compareVersions(a, b) {
   return comparePrerelease(left.pre, right.pre);
 }
 __name(compareVersions, "compareVersions");
-function parseVersion(text) {
+function parseVersion(text2) {
   const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
-    text.trim()
+    text2.trim()
   );
   if (match === null) {
     return void 0;

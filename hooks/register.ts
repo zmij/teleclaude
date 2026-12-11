@@ -600,7 +600,25 @@ interface AppView {
 interface CtlResult {
   ok: boolean;
   /** `ctl inline`: the bot's inline mode after the request. */
-  inline?: { username: string; on: boolean; placeholder?: string };
+  inline?: {
+    username: string;
+    on: boolean;
+    placeholder?: string;
+    /** The config's inline: handlers and counts since the sidecar started. */
+    configured?: {
+      handlers: { keyword: string; type: string; access: string; description?: string }[];
+      default?: string;
+      menu: boolean;
+      groupUsers: boolean;
+      cacheSeconds: number;
+      counts: {
+        answered: Record<string, number>;
+        chosen: Record<string, number>;
+        strangers: number;
+        people: number;
+      };
+    };
+  };
   /** `ctl stickers`: what was done, a made sticker file, a set or the sets. No file ids. */
   stickers?: {
     summary: string;
@@ -2939,7 +2957,8 @@ export const register: Register = (on, options) => {
           "A teleclaude bot's inline mode (people typing @bot in any chat): status reads it; on " +
           'turns it on, optionally setting the placeholder shown in the input field ("" for ' +
           "Telegram's default); off turns it off. Change it only on the owner's instructions. " +
-          "teleclaude does not answer inline queries yet, so @bot shows no results.",
+          "The answers come from the bot's inline: config (keywords and handlers); status lists " +
+          "them with counts since the sidecar started. Inline queries never reach you.",
         inputSchema: {
           type: "object",
           properties: {
@@ -4536,11 +4555,35 @@ export const register: Register = (on, options) => {
     }
     const hint =
       inline.placeholder === undefined ? "Telegram's default" : JSON.stringify(inline.placeholder);
-    return {
-      result: inline.on
-        ? `@${inline.username}: inline mode on (placeholder: ${hint}). Inline queries are not answered yet.`
+    const lines = [
+      inline.on
+        ? `@${inline.username}: inline mode on (placeholder: ${hint}).`
         : `@${inline.username}: inline mode off.`,
-    };
+    ];
+    const configured = inline.configured;
+    if (configured === undefined) {
+      lines.push("No inline: config, so queries are not answered.");
+    } else {
+      const counts = configured.counts;
+      lines.push(
+        `Handlers (cache ${configured.cacheSeconds}s, menu ${configured.menu ? "on" : "off"}, ` +
+          `group-only people ${configured.groupUsers ? "in" : "out"}, default ${configured.default ?? "none"}):`,
+      );
+      for (const handler of configured.handlers) {
+        const answered = counts.answered[handler.keyword] ?? 0;
+        const chosen = counts.chosen[handler.keyword] ?? 0;
+        lines.push(
+          `- ${handler.keyword}: ${handler.type}, access ${handler.access}; ` +
+            `${answered} answered, ${chosen} chosen` +
+            (handler.description === undefined ? "" : ` (${handler.description})`),
+        );
+      }
+      lines.push(
+        `Since start-up: ${counts.people} people with access queried; ${counts.strangers} queries ` +
+          "from people without inline access got empty answers.",
+      );
+    }
+    return { result: lines.join("\n") };
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: the inline request failed" },
   );

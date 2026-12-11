@@ -1038,14 +1038,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text3, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text4, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text3;
+        return text4;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-      if (text3.length <= endStep)
-        return text3;
+      if (text4.length <= endStep)
+        return text4;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent.length;
@@ -1062,14 +1062,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text3, i, indent.length);
+        i = consumeMoreIndentedLines(text4, i, indent.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text3[i += 1]; ) {
+      for (let ch; ch = text4[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text3[i + 1]) {
+          switch (text4[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1086,12 +1086,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text3, i, indent.length);
+            i = consumeMoreIndentedLines(text4, i, indent.length);
           end = i + indent.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text3[i + 1];
+            const next = text4[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
               split = i;
           }
@@ -1103,12 +1103,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text3[i += 1];
+                ch = text4[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text3;
+                return text4;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1123,40 +1123,40 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text3;
+        return text4;
       if (onFold)
         onFold();
-      let res = text3.slice(0, folds[0]);
+      let res = text4.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold = folds[i2];
-        const end2 = folds[i2 + 1] || text3.length;
+        const end2 = folds[i2 + 1] || text4.length;
         if (fold === 0)
           res = `
-${indent}${text3.slice(0, end2)}`;
+${indent}${text4.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
-            res += `${text3[fold]}\\`;
+            res += `${text4[fold]}\\`;
           res += `
-${indent}${text3.slice(fold + 1, end2)}`;
+${indent}${text4.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
     __name(foldFlowLines, "foldFlowLines");
-    function consumeMoreIndentedLines(text3, i, indent) {
+    function consumeMoreIndentedLines(text4, i, indent) {
       let end = i;
       let start = i + 1;
-      let ch = text3[start];
+      let ch = text4[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent) {
-          ch = text3[++i];
+          ch = text4[++i];
         } else {
           do {
-            ch = text3[++i];
+            ch = text4[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text3[start];
+          ch = text4[start];
         }
       }
       return end;
@@ -8338,8 +8338,8 @@ var require_context = __commonJS({
         const message = this.msg;
         if (message === void 0)
           return [];
-        const text3 = (_a = message.text) !== null && _a !== void 0 ? _a : message.caption;
-        if (text3 === void 0)
+        const text4 = (_a = message.text) !== null && _a !== void 0 ? _a : message.caption;
+        if (text4 === void 0)
           return [];
         let entities = (_b = message.entities) !== null && _b !== void 0 ? _b : message.caption_entities;
         if (entities === void 0)
@@ -8350,7 +8350,7 @@ var require_context = __commonJS({
         }
         return entities.map((entity) => ({
           ...entity,
-          text: text3.substring(entity.offset, entity.offset + entity.length)
+          text: text4.substring(entity.offset, entity.offset + entity.length)
         }));
       }
       /**
@@ -8599,7 +8599,7 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      reply(text3, other, signal) {
+      reply(text4, other, signal) {
         var _a;
         const msg = this.msg;
         const options = {
@@ -8610,7 +8610,7 @@ var require_context = __commonJS({
         };
         const ephemeral = other === null || other === void 0 ? void 0 : other.ephemeral_message_parameters;
         const callbackQueryId = (ephemeral === null || ephemeral === void 0 ? void 0 : ephemeral.receiver_user_id) === void 0 ? ephemeral === null || ephemeral === void 0 ? void 0 : ephemeral.callback_query_id : void 0;
-        return callbackQueryId !== void 0 ? this.api.sendMessageEphemeralForCallback(callbackQueryId, text3, options, signal) : this.api.sendMessage(orThrow(this.chatId, "sendMessage"), text3, options, signal);
+        return callbackQueryId !== void 0 ? this.api.sendMessageEphemeralForCallback(callbackQueryId, text4, options, signal) : this.api.sendMessage(orThrow(this.chatId, "sendMessage"), text4, options, signal);
       }
       /**
        * Context-aware alias for `api.sendRichMessage`. Use this method to send rich messages. If the message contains a block with a media element, then the bot must have the right to send the media to the chat. On success, the sent Message is returned.
@@ -9161,9 +9161,9 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessagedraft
        */
-      replyWithDraft(text3, other, signal) {
+      replyWithDraft(text4, other, signal) {
         const msg = this.msg;
-        return this.api.sendMessageDraft(orThrow(this.chatId, "sendMessageDraft"), this.update.update_id, text3, {
+        return this.api.sendMessageDraft(orThrow(this.chatId, "sendMessageDraft"), this.update.update_id, text4, {
           ...(msg === null || msg === void 0 ? void 0 : msg.is_topic_message) ? { message_thread_id: msg.message_thread_id } : {},
           ...other
         }, signal);
@@ -10023,9 +10023,9 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#editmessagetext
        */
-      editMessageText(text3, other, signal) {
+      editMessageText(text4, other, signal) {
         const inlineId = this.inlineMessageId;
-        return inlineId !== void 0 ? this.api.editMessageTextInline(inlineId, text3, { business_connection_id: this.businessConnectionId, ...other }, signal) : this.api.editMessageText(orThrow(this.chatId, "editMessageText"), orThrow(this.msgId, "editMessageText"), text3, { business_connection_id: this.businessConnectionId, ...other }, signal);
+        return inlineId !== void 0 ? this.api.editMessageTextInline(inlineId, text4, { business_connection_id: this.businessConnectionId, ...other }, signal) : this.api.editMessageText(orThrow(this.chatId, "editMessageText"), orThrow(this.msgId, "editMessageText"), text4, { business_connection_id: this.businessConnectionId, ...other }, signal);
       }
       /**
        * Context-aware alias for `api.editMessageCaption`. Use this method to edit captions of messages. On success, if the edited message is not an inline message, the edited Message is returned, otherwise True is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within 48 hours from the time they were sent.
@@ -11292,8 +11292,8 @@ var require_composer2 = __commonJS({
        * @param resultId An id or array of ids
        * @param middleware The middleware to register
        */
-      chosenInlineResult(resultId, ...middleware) {
-        return this.filter(context_js_1.Context.has.chosenInlineResult(resultId), ...middleware);
+      chosenInlineResult(resultId2, ...middleware) {
+        return this.filter(context_js_1.Context.has.chosenInlineResult(resultId2), ...middleware);
       }
       /**
        * Registers middleware for pre-checkout queries. Telegram sends a
@@ -16800,8 +16800,8 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      sendMessage(chat_id, text3, other, signal) {
-        return this.raw.sendMessage({ chat_id, text: text3, ...other }, signal);
+      sendMessage(chat_id, text4, other, signal) {
+        return this.raw.sendMessage({ chat_id, text: text4, ...other }, signal);
       }
       /**
        * Use this method to send ephemeral text messages in reply to a callback query. On success, the sent Message is returned.
@@ -16813,13 +16813,13 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      sendMessageEphemeralForCallback(callback_query_id, text3, other, signal) {
+      sendMessageEphemeralForCallback(callback_query_id, text4, other, signal) {
         var _a;
         const ephemeral_message_parameters = {
           callback_query_id,
           ...(_a = other === null || other === void 0 ? void 0 : other.ephemeral_message_parameters) !== null && _a !== void 0 ? _a : {}
         };
-        return this.raw.sendMessage({ text: text3, ...other, ephemeral_message_parameters }, signal);
+        return this.raw.sendMessage({ text: text4, ...other, ephemeral_message_parameters }, signal);
       }
       /**
        * Use this method to send rich messages. If the message contains a block with a media element, then the bot must have the right to send the media to the chat. On success, the sent Message is returned.
@@ -17492,8 +17492,8 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessagedraft
        */
-      sendMessageDraft(chat_id, draft_id, text3, other, signal) {
-        return this.raw.sendMessageDraft({ chat_id, draft_id, text: text3, ...other }, signal);
+      sendMessageDraft(chat_id, draft_id, text4, other, signal) {
+        return this.raw.sendMessageDraft({ chat_id, draft_id, text: text4, ...other }, signal);
       }
       /**
        * Use this method to stream a partial rich message to a user while the message is being generated. Note that the streamed draft is ephemeral and acts as a temporary 30-second preview - once the output is finalized, you must call sendRichMessage with the complete message to persist it in the user's chat. Returns True on success.
@@ -20808,8 +20808,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param options Optional styling information
        */
-      text(text3, options) {
-        return this.add(_Keyboard.text(text3, options));
+      text(text4, options) {
+        return this.add(_Keyboard.text(text4, options));
       }
       /**
        * Creates a new text button. This button will simply send the given text as
@@ -20818,8 +20818,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param options Optional styling information
        */
-      static text(text3, options) {
-        return typeof options === "string" ? { text: text3, style: options } : { text: text3, ...options };
+      static text(text4, options) {
+        return typeof options === "string" ? { text: text4, style: options } : { text: text4, ...options };
       }
       /**
        * Adds a new request users button. When the user presses the button, a list
@@ -20831,8 +20831,8 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestUsers(text3, requestId, options = {}) {
-        return this.add(_Keyboard.requestUsers(text3, requestId, options));
+      requestUsers(text4, requestId, options = {}) {
+        return this.add(_Keyboard.requestUsers(text4, requestId, options));
       }
       /**
        * Creates a new request users button. When the user presses the button, a
@@ -20844,9 +20844,9 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestUsers(text3, requestId, options = {}) {
+      static requestUsers(text4, requestId, options = {}) {
         const request_users = { request_id: requestId, ...options };
-        return typeof text3 === "string" ? { text: text3, request_users } : { ...text3, request_users };
+        return typeof text4 === "string" ? { text: text4, request_users } : { ...text4, request_users };
       }
       /**
        * Adds a new request chat button. When the user presses the button, a list
@@ -20858,10 +20858,10 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestChat(text3, requestId, options = {
+      requestChat(text4, requestId, options = {
         chat_is_channel: false
       }) {
-        return this.add(_Keyboard.requestChat(text3, requestId, options));
+        return this.add(_Keyboard.requestChat(text4, requestId, options));
       }
       /**
        * Creates a new request chat button. When the user presses the button, a
@@ -20873,11 +20873,11 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestChat(text3, requestId, options = {
+      static requestChat(text4, requestId, options = {
         chat_is_channel: false
       }) {
         const request_chat = { request_id: requestId, ...options };
-        return typeof text3 === "string" ? { text: text3, request_chat } : { ...text3, request_chat };
+        return typeof text4 === "string" ? { text: text4, request_chat } : { ...text4, request_chat };
       }
       /**
        * Adds a new contact request button. The user's phone number will be sent
@@ -20885,8 +20885,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      requestContact(text3) {
-        return this.add(_Keyboard.requestContact(text3));
+      requestContact(text4) {
+        return this.add(_Keyboard.requestContact(text4));
       }
       /**
        * Creates a new contact request button. The user's phone number will be
@@ -20895,9 +20895,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static requestContact(text3) {
+      static requestContact(text4) {
         const request_contact = true;
-        return typeof text3 === "string" ? { text: text3, request_contact } : { ...text3, request_contact };
+        return typeof text4 === "string" ? { text: text4, request_contact } : { ...text4, request_contact };
       }
       /**
        * Adds a new location request button. The user's current location will be
@@ -20905,8 +20905,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      requestLocation(text3) {
-        return this.add(_Keyboard.requestLocation(text3));
+      requestLocation(text4) {
+        return this.add(_Keyboard.requestLocation(text4));
       }
       /**
        * Creates a new location request button. The user's current location will
@@ -20914,9 +20914,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static requestLocation(text3) {
+      static requestLocation(text4) {
         const request_location = true;
-        return typeof text3 === "string" ? { text: text3, request_location } : { ...text3, request_location };
+        return typeof text4 === "string" ? { text: text4, request_location } : { ...text4, request_location };
       }
       /**
        * Adds a new poll request button. The user will be asked to create a poll
@@ -20927,8 +20927,8 @@ var require_keyboard = __commonJS({
        * @param type The type of permitted polls to create, omit if the user may
        * send a poll of any type
        */
-      requestPoll(text3, type) {
-        return this.add(_Keyboard.requestPoll(text3, type));
+      requestPoll(text4, type) {
+        return this.add(_Keyboard.requestPoll(text4, type));
       }
       /**
        * Creates a new poll request button. The user will be asked to create a
@@ -20939,9 +20939,9 @@ var require_keyboard = __commonJS({
        * @param type The type of permitted polls to create, omit if the user may
        * send a poll of any type
        */
-      static requestPoll(text3, type) {
+      static requestPoll(text4, type) {
         const request_poll = { type };
-        return typeof text3 === "string" ? { text: text3, request_poll } : { ...text3, request_poll };
+        return typeof text4 === "string" ? { text: text4, request_poll } : { ...text4, request_poll };
       }
       /**
        * Adds a new managed bot request button. The user will be asked to create
@@ -20954,8 +20954,8 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestManagedBot(text3, requestId, options = {}) {
-        return this.add(_Keyboard.requestManagedBot(text3, requestId, options));
+      requestManagedBot(text4, requestId, options = {}) {
+        return this.add(_Keyboard.requestManagedBot(text4, requestId, options));
       }
       /**
        * Creates a new managed bot request button. The user will be asked to
@@ -20968,9 +20968,9 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestManagedBot(text3, requestId, options = {}) {
+      static requestManagedBot(text4, requestId, options = {}) {
         const request_managed_bot = { request_id: requestId, ...options };
-        return typeof text3 === "string" ? { text: text3, request_managed_bot } : { ...text3, request_managed_bot };
+        return typeof text4 === "string" ? { text: text4, request_managed_bot } : { ...text4, request_managed_bot };
       }
       /**
        * Adds a new web app button. The Web App that will be launched when the
@@ -20980,8 +20980,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      webApp(text3, url) {
-        return this.add(_Keyboard.webApp(text3, url));
+      webApp(text4, url) {
+        return this.add(_Keyboard.webApp(text4, url));
       }
       /**
        * Creates a new web app button. The Web App that will be launched when the
@@ -20991,9 +20991,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      static webApp(text3, url) {
+      static webApp(text4, url) {
         const web_app = { url };
-        return typeof text3 === "string" ? { text: text3, web_app } : { ...text3, web_app };
+        return typeof text4 === "string" ? { text: text4, web_app } : { ...text4, web_app };
       }
       /**
        * Adds a style to the last added button of the keyboard.
@@ -21351,8 +21351,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url HTTP or tg:// url to be opened when the button is pressed. Links tg://user?id=<user_id> can be used to mention a user by their ID without using a username, if this is allowed by their privacy settings.
        */
-      url(text3, url) {
-        return this.add(_InlineKeyboard.url(text3, url));
+      url(text4, url) {
+        return this.add(_InlineKeyboard.url(text4, url));
       }
       /**
        * Creates a new URL button. Telegram clients will open the provided URL
@@ -21361,8 +21361,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url HTTP or tg:// url to be opened when the button is pressed. Links tg://user?id=<user_id> can be used to mention a user by their ID without using a username, if this is allowed by their privacy settings.
        */
-      static url(text3, url) {
-        return typeof text3 === "string" ? { text: text3, url } : { ...text3, url };
+      static url(text4, url) {
+        return typeof text4 === "string" ? { text: text4, url } : { ...text4, url };
       }
       /**
        * Adds a new callback query button. The button contains a text and a custom
@@ -21382,8 +21382,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param data The callback data to send back to your bot (default = text)
        */
-      text(text3, data = typeof text3 === "string" ? text3 : text3.text) {
-        return this.add(_InlineKeyboard.text(text3, data));
+      text(text4, data = typeof text4 === "string" ? text4 : text4.text) {
+        return this.add(_InlineKeyboard.text(text4, data));
       }
       /**
        * Creates a new callback query button. The button contains a text and a
@@ -21403,8 +21403,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param data The callback data to send back to your bot (default = text)
        */
-      static text(text3, data = typeof text3 === "string" ? text3 : text3.text) {
-        return typeof text3 === "string" ? { text: text3, callback_data: data } : { ...text3, callback_data: data };
+      static text(text4, data = typeof text4 === "string" ? text4 : text4.text) {
+        return typeof text4 === "string" ? { text: text4, callback_data: data } : { ...text4, callback_data: data };
       }
       /**
        * Adds a new web app button, confer https://core.telegram.org/bots/webapps
@@ -21412,8 +21412,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      webApp(text3, url) {
-        return this.add(_InlineKeyboard.webApp(text3, url));
+      webApp(text4, url) {
+        return this.add(_InlineKeyboard.webApp(text4, url));
       }
       /**
        * Creates a new web app button, confer https://core.telegram.org/bots/webapps
@@ -21421,9 +21421,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      static webApp(text3, url) {
+      static webApp(text4, url) {
         const web_app = typeof url === "string" ? { url } : url;
-        return typeof text3 === "string" ? { text: text3, web_app } : { ...text3, web_app };
+        return typeof text4 === "string" ? { text: text4, web_app } : { ...text4, web_app };
       }
       /**
        * Adds a new login button. This can be used as a replacement for the
@@ -21433,8 +21433,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param loginUrl The login URL as string or `LoginUrl` object
        */
-      login(text3, loginUrl) {
-        return this.add(_InlineKeyboard.login(text3, loginUrl));
+      login(text4, loginUrl) {
+        return this.add(_InlineKeyboard.login(text4, loginUrl));
       }
       /**
        * Creates a new login button. This can be used as a replacement for the
@@ -21444,25 +21444,25 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param loginUrl The login URL as string or `LoginUrl` object
        */
-      static login(text3, loginUrl) {
+      static login(text4, loginUrl) {
         const login_url = typeof loginUrl === "string" ? { url: loginUrl } : loginUrl;
-        return typeof text3 === "string" ? { text: text3, login_url } : { ...text3, login_url };
+        return typeof text4 === "string" ? { text: text4, login_url } : { ...text4, login_url };
       }
       /**
        * Adds a new disabled button. It does nothing.
        *
        * @param text The text to display, and optional styling information
        */
-      disabled(text3) {
-        return this.add(_InlineKeyboard.disabled(text3));
+      disabled(text4) {
+        return this.add(_InlineKeyboard.disabled(text4));
       }
       /**
        * Creates a new disabled button. It does nothing.
        *
        * @param text The text to display, and optional styling information
        */
-      static disabled(text3) {
-        return typeof text3 === "string" ? { text: text3, disabled: {} } : { ...text3, disabled: {} };
+      static disabled(text4) {
+        return typeof text4 === "string" ? { text: text4, disabled: {} } : { ...text4, disabled: {} };
       }
       /**
        * Adds a new inline query button. Telegram clients will let the user pick a
@@ -21479,8 +21479,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      switchInline(text3, query = "") {
-        return this.add(_InlineKeyboard.switchInline(text3, query));
+      switchInline(text4, query = "") {
+        return this.add(_InlineKeyboard.switchInline(text4, query));
       }
       /**
        * Creates a new inline query button. Telegram clients will let the user pick a
@@ -21497,8 +21497,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      static switchInline(text3, query = "") {
-        return typeof text3 === "string" ? { text: text3, switch_inline_query: query } : { ...text3, switch_inline_query: query };
+      static switchInline(text4, query = "") {
+        return typeof text4 === "string" ? { text: text4, switch_inline_query: query } : { ...text4, switch_inline_query: query };
       }
       /**
        * Adds a new inline query button that acts on the current chat. The
@@ -21515,8 +21515,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      switchInlineCurrent(text3, query = "") {
-        return this.add(_InlineKeyboard.switchInlineCurrent(text3, query));
+      switchInlineCurrent(text4, query = "") {
+        return this.add(_InlineKeyboard.switchInlineCurrent(text4, query));
       }
       /**
        * Creates a new inline query button that acts on the current chat. The
@@ -21533,8 +21533,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      static switchInlineCurrent(text3, query = "") {
-        return typeof text3 === "string" ? { text: text3, switch_inline_query_current_chat: query } : { ...text3, switch_inline_query_current_chat: query };
+      static switchInlineCurrent(text4, query = "") {
+        return typeof text4 === "string" ? { text: text4, switch_inline_query_current_chat: query } : { ...text4, switch_inline_query_current_chat: query };
       }
       /**
        * Adds a new inline query button. Telegram clients will let the user pick a
@@ -21551,8 +21551,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The query object describing which chats can be picked
        */
-      switchInlineChosen(text3, query = {}) {
-        return this.add(_InlineKeyboard.switchInlineChosen(text3, query));
+      switchInlineChosen(text4, query = {}) {
+        return this.add(_InlineKeyboard.switchInlineChosen(text4, query));
       }
       /**
        * Creates a new inline query button. Telegram clients will let the user pick a
@@ -21569,8 +21569,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The query object describing which chats can be picked
        */
-      static switchInlineChosen(text3, query = {}) {
-        return typeof text3 === "string" ? { text: text3, switch_inline_query_chosen_chat: query } : { ...text3, switch_inline_query_chosen_chat: query };
+      static switchInlineChosen(text4, query = {}) {
+        return typeof text4 === "string" ? { text: text4, switch_inline_query_chosen_chat: query } : { ...text4, switch_inline_query_chosen_chat: query };
       }
       /**
        * Adds a new copy text button. When clicked, the specified text will be
@@ -21579,8 +21579,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param copyText The text to be copied to the clipboard
        */
-      copyText(text3, copyText) {
-        return this.add(_InlineKeyboard.copyText(text3, copyText));
+      copyText(text4, copyText) {
+        return this.add(_InlineKeyboard.copyText(text4, copyText));
       }
       /**
        * Creates a new copy text button. When clicked, the specified text will be
@@ -21589,9 +21589,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param copyText The text to be copied to the clipboard
        */
-      static copyText(text3, copyText) {
+      static copyText(text4, copyText) {
         const copy_text = typeof copyText === "string" ? { text: copyText } : copyText;
-        return typeof text3 === "string" ? { text: text3, copy_text } : { ...text3, copy_text };
+        return typeof text4 === "string" ? { text: text4, copy_text } : { ...text4, copy_text };
       }
       /**
        * Adds a new game query button, confer
@@ -21601,8 +21601,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      game(text3) {
-        return this.add(_InlineKeyboard.game(text3));
+      game(text4) {
+        return this.add(_InlineKeyboard.game(text4));
       }
       /**
        * Creates a new game query button, confer
@@ -21612,9 +21612,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static game(text3) {
+      static game(text4) {
         const callback_game = {};
-        return typeof text3 === "string" ? { text: text3, callback_game } : { ...text3, callback_game };
+        return typeof text4 === "string" ? { text: text4, callback_game } : { ...text4, callback_game };
       }
       /**
        * Adds a new payment button, confer
@@ -21625,8 +21625,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information. Substrings “⭐” and “XTR” in the buttons's text will be replaced with a Telegram Star icon.
        */
-      pay(text3) {
-        return this.add(_InlineKeyboard.pay(text3));
+      pay(text4) {
+        return this.add(_InlineKeyboard.pay(text4));
       }
       /**
        * Create a new payment button, confer
@@ -21637,9 +21637,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information. Substrings “⭐” and “XTR” in the buttons's text will be replaced with a Telegram Star icon.
        */
-      static pay(text3) {
+      static pay(text4) {
         const pay = true;
-        return typeof text3 === "string" ? { text: text3, pay } : { ...text3, pay };
+        return typeof text4 === "string" ? { text: text4, pay } : { ...text4, pay };
       }
       /**
        * Adds a style to the last added button of the inline keyboard.
@@ -25977,7 +25977,7 @@ function parseAppsAction(value) {
     throw new Error("action must be an object with kind");
   }
   const map = value;
-  const text3 = /* @__PURE__ */ __name((key, max) => {
+  const text4 = /* @__PURE__ */ __name((key, max) => {
     const entry = map[key];
     if (entry === void 0 || entry === null) {
       return void 0;
@@ -25998,7 +25998,7 @@ function parseAppsAction(value) {
     return entry;
   }, "integer");
   const app = /* @__PURE__ */ __name(() => {
-    const id = text3("app", 40);
+    const id = text4("app", 40);
     if (id === void 0) {
       throw new Error("app is required: the app's id");
     }
@@ -26006,7 +26006,7 @@ function parseAppsAction(value) {
   }, "app");
   switch (map.kind) {
     case "publish": {
-      const dir = text3("dir", 4096);
+      const dir = text4("dir", 4096);
       if (dir === void 0 || !dir.startsWith("/")) {
         throw new Error("dir must be the absolute path of the app's folder");
       }
@@ -26023,11 +26023,11 @@ function parseAppsAction(value) {
         }
         command = { name: entry.name.replace(/^\//, ""), description: entry.description.trim() };
       }
-      const id = text3("id", 40);
-      const mount = text3("mount", 200);
-      const title2 = text3("title", 64);
-      const isolation = text3("isolation", 20);
-      const expires = text3("expires", 40);
+      const id = text4("id", 40);
+      const mount = text4("mount", 200);
+      const title2 = text4("title", 64);
+      const isolation = text4("isolation", 20);
+      const expires = text4("expires", 40);
       return {
         kind: "publish",
         dir,
@@ -26048,8 +26048,8 @@ function parseAppsAction(value) {
       }
       const chatId = integer("chatId");
       const threadId = integer("threadId");
-      const linkText = text3("text", 512);
-      const param = text3("param", 64);
+      const linkText = text4("text", 512);
+      const param = text4("param", 64);
       if (param !== void 0 && !/^[A-Za-z0-9_-]+$/.test(param)) {
         throw new Error("param must be up to 64 of A-Z, a-z, 0-9, _ and -");
       }
@@ -26075,14 +26075,14 @@ function parseAppsAction(value) {
       if (userId !== void 0 && userId <= 0) {
         throw new Error("userId must be a Telegram user id: menu buttons are for private chats");
       }
-      const id = text3("app", 40);
-      const menuText = text3("text", 64);
+      const id = text4("app", 40);
+      const menuText = text4("text", 64);
       if (menuText !== void 0 && menuText.trim() === "") {
         throw new Error("text must not be empty");
       }
-      for (const flag of ["default", "list"]) {
-        if (map[flag] !== void 0 && typeof map[flag] !== "boolean") {
-          throw new Error(`${flag} must be true or false`);
+      for (const flag2 of ["default", "list"]) {
+        if (map[flag2] !== void 0 && typeof map[flag2] !== "boolean") {
+          throw new Error(`${flag2} must be true or false`);
         }
       }
       const bot = map.default === true;
@@ -26109,7 +26109,7 @@ function parseAppsAction(value) {
       return { kind: "direct_links" };
     case "direct_link_set":
     case "direct_link_remove": {
-      const name = text3("name", 40);
+      const name = text4("name", 40);
       if (name === void 0 || !DIRECT_LINK_NAME.test(name)) {
         throw new Error(
           "name must be the Mini App's short name from BotFather (3-30 of A-Z, a-z, 0-9 and _)"
@@ -26124,11 +26124,11 @@ function parseAppsAction(value) {
     case "list":
       return { kind: "list" };
     case "reload": {
-      const id = text3("app", 40);
+      const id = text4("app", 40);
       return { kind: "reload", ...id !== void 0 && { app: id } };
     }
     case "storage": {
-      const ns = text3("ns", 40);
+      const ns = text4("ns", 40);
       const nsError = checkNamespace(ns);
       if (nsError !== void 0) {
         throw new Error(`ns: ${nsError}`);
@@ -26137,7 +26137,7 @@ function parseAppsAction(value) {
       if (typeof op !== "string" || !STORAGE_OPS.includes(op)) {
         throw new Error(`op must be one of ${STORAGE_OPS.join(", ")}`);
       }
-      const key = text3("key", 128);
+      const key = text4("key", 128);
       if (op !== "list" && checkStorageKey(key) !== void 0) {
         throw new Error(checkStorageKey(key));
       }
@@ -26149,7 +26149,7 @@ function parseAppsAction(value) {
         throw new Error(`${op} needs a value (any JSON)`);
       }
       const by = integer("by");
-      const prefix2 = text3("prefix", 128);
+      const prefix2 = text4("prefix", 128);
       const limit = integer("limit");
       if (limit !== void 0 && (limit < 1 || limit > STORAGE_LIST_LIMIT)) {
         throw new Error(`limit must be from 1 to ${STORAGE_LIST_LIMIT}`);
@@ -26168,13 +26168,13 @@ function parseAppsAction(value) {
       };
     }
     case "push": {
-      const channel = text3("channel", 40);
+      const channel = text4("channel", 40);
       if (channel === void 0 || channel !== "app" && channel !== "user" && !CHANNEL_NAME.test(channel)) {
         throw new Error(
           "channel must be app (everyone who may open the app), user (one person) or a name of a-z, 0-9 and - (up to 40, starting with a letter)"
         );
       }
-      const type = text3("type", 40);
+      const type = text4("type", 40);
       if (type === void 0 || !EVENT_TYPE.test(type)) {
         throw new Error("type must be up to 40 of a-z, 0-9, _, . and -, starting with a letter");
       }
@@ -26216,7 +26216,7 @@ function parseAppsAction(value) {
       };
     }
     case "answer": {
-      const request = text3("request", 64);
+      const request = text4("request", 64);
       if (request === void 0 || !REQUEST_ID.test(request)) {
         throw new Error("request is required: the request id the app request gave");
       }
@@ -26373,564 +26373,6 @@ function describeGuardRules(rules) {
   }).join("; ");
 }
 __name(describeGuardRules, "describeGuardRules");
-
-// src/shared/join-source.ts
-var JOIN_SOURCE_KINDS = [
-  "added",
-  "link",
-  "request",
-  "folder",
-  "direct"
-];
-var OWNER_INVITED = "owner-invited";
-var WELCOME_SOURCE_KEYS = [
-  ...JOIN_SOURCE_KINDS,
-  OWNER_INVITED
-];
-function classifyJoin(facts, ownerId) {
-  const other = facts.from.id !== facts.joinerId ? facts.from : void 0;
-  const linkByOwner = facts.link?.creator?.id === ownerId;
-  const link = facts.link !== void 0 ? { link: facts.link } : {};
-  if (facts.viaJoinRequest === true) {
-    return {
-      kind: "request",
-      ...other !== void 0 && { by: other },
-      ...link,
-      ownerInvited: other?.id === ownerId || linkByOwner
-    };
-  }
-  if (facts.viaFolderLink === true) {
-    return { kind: "folder", ...link, ownerInvited: linkByOwner };
-  }
-  if (facts.link !== void 0) {
-    return { kind: "link", ...link, ownerInvited: linkByOwner };
-  }
-  if (other !== void 0) {
-    return { kind: "added", by: other, ownerInvited: other.id === ownerId };
-  }
-  return { kind: "direct", ownerInvited: false };
-}
-__name(classifyJoin, "classifyJoin");
-function person(p) {
-  if (p === void 0) {
-    return void 0;
-  }
-  return p.username !== void 0 ? `@${p.username}` : p.name ?? `user ${p.id}`;
-}
-__name(person, "person");
-function describeJoinSource(source) {
-  const link = source.link;
-  const linkText = link === void 0 ? "a link" : `${link.name !== void 0 ? `the link ${JSON.stringify(link.name)}` : "a link"}${link.creator !== void 0 ? ` (made by ${person(link.creator)})` : ""}`;
-  const owner = source.ownerInvited ? ", invited by the owner" : "";
-  switch (source.kind) {
-    case "added":
-      return `added by ${person(source.by)}${owner}`;
-    case "link":
-      return `via ${linkText}${owner}`;
-    case "request":
-      return `join request approved${source.by !== void 0 ? ` by ${person(source.by)}` : ""}${source.link !== void 0 ? `, via ${linkText}` : ""}${owner}`;
-    case "folder":
-      return `via a chat folder${source.link !== void 0 ? ` (${linkText})` : ""}${owner}`;
-    case "direct":
-      return "on their own (no link, nobody added them)";
-  }
-}
-__name(describeJoinSource, "describeJoinSource");
-function parseJoinSource(value) {
-  if (typeof value !== "object" || value === null) {
-    return void 0;
-  }
-  const v = value;
-  if (!JOIN_SOURCE_KINDS.includes(v.kind)) {
-    return void 0;
-  }
-  const personOf = /* @__PURE__ */ __name((p) => {
-    if (typeof p !== "object" || p === null) {
-      return void 0;
-    }
-    const q = p;
-    if (typeof q.id !== "number" || !Number.isSafeInteger(q.id)) {
-      return void 0;
-    }
-    return {
-      id: q.id,
-      ...typeof q.username === "string" && { username: q.username },
-      ...typeof q.name === "string" && { name: q.name }
-    };
-  }, "personOf");
-  const by = personOf(v.by);
-  let link;
-  if (typeof v.link === "object" && v.link !== null) {
-    const l = v.link;
-    const creator = personOf(l.creator);
-    link = {
-      ...typeof l.link === "string" && { link: l.link },
-      ...typeof l.name === "string" && { name: l.name },
-      ...creator !== void 0 && { creator },
-      ...typeof l.approval === "boolean" && { approval: l.approval }
-    };
-  }
-  return {
-    kind: v.kind,
-    ...by !== void 0 && { by },
-    ...link !== void 0 && { link },
-    ownerInvited: v.ownerInvited === true
-  };
-}
-__name(parseJoinSource, "parseJoinSource");
-
-// src/shared/reactions.ts
-var REACTION_EMOJI = [
-  "\u{1F44D}",
-  "\u{1F44E}",
-  "\u2764",
-  "\u{1F525}",
-  "\u{1F970}",
-  "\u{1F44F}",
-  "\u{1F601}",
-  "\u{1F914}",
-  "\u{1F92F}",
-  "\u{1F631}",
-  "\u{1F92C}",
-  "\u{1F622}",
-  "\u{1F389}",
-  "\u{1F929}",
-  "\u{1F92E}",
-  "\u{1F4A9}",
-  "\u{1F64F}",
-  "\u{1F44C}",
-  "\u{1F54A}",
-  "\u{1F921}",
-  "\u{1F971}",
-  "\u{1F974}",
-  "\u{1F60D}",
-  "\u{1F433}",
-  "\u2764\u200D\u{1F525}",
-  "\u{1F31A}",
-  "\u{1F32D}",
-  "\u{1F4AF}",
-  "\u{1F923}",
-  "\u26A1",
-  "\u{1F34C}",
-  "\u{1F3C6}",
-  "\u{1F494}",
-  "\u{1F928}",
-  "\u{1F610}",
-  "\u{1F353}",
-  "\u{1F37E}",
-  "\u{1F48B}",
-  "\u{1F595}",
-  "\u{1F608}",
-  "\u{1F634}",
-  "\u{1F62D}",
-  "\u{1F913}",
-  "\u{1F47B}",
-  "\u{1F468}\u200D\u{1F4BB}",
-  "\u{1F440}",
-  "\u{1F383}",
-  "\u{1F648}",
-  "\u{1F607}",
-  "\u{1F628}",
-  "\u{1F91D}",
-  "\u270D",
-  "\u{1F917}",
-  "\u{1FAE1}",
-  "\u{1F385}",
-  "\u{1F384}",
-  "\u2603",
-  "\u{1F485}",
-  "\u{1F92A}",
-  "\u{1F5FF}",
-  "\u{1F192}",
-  "\u{1F498}",
-  "\u{1F649}",
-  "\u{1F984}",
-  "\u{1F618}",
-  "\u{1F48A}",
-  "\u{1F64A}",
-  "\u{1F60E}",
-  "\u{1F47E}",
-  "\u{1F937}\u200D\u2642",
-  "\u{1F937}",
-  "\u{1F937}\u200D\u2640",
-  "\u{1F621}"
-];
-function isReactionEmoji(emoji) {
-  return REACTION_EMOJI.includes(emoji);
-}
-__name(isReactionEmoji, "isReactionEmoji");
-function reactionText(reaction) {
-  if (reaction.type === "emoji" && reaction.emoji !== void 0) {
-    return reaction.emoji;
-  }
-  if (reaction.type === "custom_emoji" && reaction.custom_emoji_id !== void 0) {
-    return `custom:${reaction.custom_emoji_id}`;
-  }
-  return reaction.type;
-}
-__name(reactionText, "reactionText");
-var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
-var CUSTOM_PREFIX = "custom:";
-function customReaction(id) {
-  return `${CUSTOM_PREFIX}${id}`;
-}
-__name(customReaction, "customReaction");
-function customEmojiIdOf(text3) {
-  if (!text3.startsWith(CUSTOM_PREFIX)) {
-    return void 0;
-  }
-  const id = text3.slice(CUSTOM_PREFIX.length);
-  return CUSTOM_EMOJI_ID.test(id) ? id : void 0;
-}
-__name(customEmojiIdOf, "customEmojiIdOf");
-function describeReaction(text3, lookup) {
-  const id = customEmojiIdOf(text3);
-  const info2 = id === void 0 ? void 0 : lookup(id);
-  if (info2 === void 0) {
-    return text3;
-  }
-  return `${info2.emoji ?? "?"} (custom${info2.setName !== void 0 ? `, ${info2.setName}` : ""})`;
-}
-__name(describeReaction, "describeReaction");
-
-// src/shared/routes.ts
-var ROUTES = ["agent", "delegate", "triage", "deterministic"];
-var HELPER_ROUTES = ["delegate", "triage"];
-var ROUTE_SPEC_KEYS = [
-  "route",
-  "delegate",
-  "triage",
-  "instructions",
-  "instructions-file",
-  "model"
-];
-var RouteError = class extends Error {
-  static {
-    __name(this, "RouteError");
-  }
-  name = "RouteError";
-};
-function parseRouteSpec(map, where, options) {
-  const route2 = map.route ?? options.default;
-  if (typeof route2 !== "string" || !ROUTES.includes(route2)) {
-    throw new RouteError(`${where}.route must be one of ${options.allowed.join(", ")}`);
-  }
-  if (!options.allowed.includes(route2)) {
-    const reason = options.refused?.[route2];
-    throw new RouteError(
-      `${where}.route: ${route2} is not allowed here${reason ? ` (${reason})` : ""}; use ${options.allowed.join(", ")}`
-    );
-  }
-  const spec = { route: route2 };
-  for (const helper of HELPER_ROUTES) {
-    if (map[helper] === void 0) {
-      continue;
-    }
-    if (!options.allowed.includes(helper)) {
-      throw new RouteError(`${where}.${helper}: route ${helper} is not allowed here`);
-    }
-    spec[helper] = parseDefinition(map[helper], `${where}.${helper}`, options);
-  }
-  const flat = parseFlatDefinition(map, where, options);
-  if (flat !== void 0) {
-    if (!isHelperRoute(spec.route)) {
-      throw new RouteError(
-        `${where}: instructions and model apply only to route ${HELPER_ROUTES.filter((r) => options.allowed.includes(r)).join(" or ")}`
-      );
-    }
-    if (spec[spec.route] !== void 0) {
-      throw new RouteError(
-        `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat instructions and model`
-      );
-    }
-    spec[spec.route] = flat;
-  }
-  if (isHelperRoute(spec.route) && spec[spec.route] === void 0 && !options.definitionOptional) {
-    throw new RouteError(
-      `${where}: route ${spec.route} needs instructions (under ${spec.route}:, or instructions / instructions-file)`
-    );
-  }
-  return spec;
-}
-__name(parseRouteSpec, "parseRouteSpec");
-function isHelperRoute(route2) {
-  return route2 === "delegate" || route2 === "triage";
-}
-__name(isHelperRoute, "isHelperRoute");
-function parseDefinition(value, where, options) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new RouteError(
-      `${where} must be a map with instructions or instructions-file, and model`
-    );
-  }
-  const map = value;
-  const unknown = Object.keys(map).filter(
-    (key) => !["instructions", "instructions-file", "model"].includes(key)
-  );
-  if (unknown.length > 0) {
-    throw new RouteError(
-      `${where}: unknown key ${unknown[0]}; known: instructions, instructions-file, model`
-    );
-  }
-  const definition = parseFlatDefinition(map, where, options);
-  if (definition === void 0) {
-    throw new RouteError(`${where} needs instructions or instructions-file`);
-  }
-  return definition;
-}
-__name(parseDefinition, "parseDefinition");
-function parseFlatDefinition(map, where, options) {
-  if (map["instructions-file"] !== void 0 && map.instructions !== void 0) {
-    throw new RouteError(`${where}: set instructions or instructions-file, not both`);
-  }
-  let instructions;
-  if (map["instructions-file"] !== void 0) {
-    const text3 = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
-    if (text3.trim() === "") {
-      throw new RouteError(`${where}.instructions-file is empty`);
-    }
-    instructions = text3.trim();
-  } else if (map.instructions !== void 0) {
-    if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
-      throw new RouteError(`${where}.instructions must be a non-empty text`);
-    }
-    instructions = map.instructions.trim();
-  }
-  let model;
-  if (map.model !== void 0) {
-    if (typeof map.model !== "string" || map.model.trim() === "") {
-      throw new RouteError(`${where}.model must be a model name`);
-    }
-    model = map.model.trim();
-  }
-  if (instructions === void 0) {
-    if (model !== void 0) {
-      throw new RouteError(`${where}.model needs instructions or instructions-file too`);
-    }
-    return void 0;
-  }
-  return { instructions, ...model !== void 0 && { model } };
-}
-__name(parseFlatDefinition, "parseFlatDefinition");
-function parseLooseRouteSpec(map, where, options) {
-  const loose = { ...options, definitionOptional: true };
-  const modelOnly = map.model !== void 0 && map.instructions === void 0 && map["instructions-file"] === void 0;
-  if (!modelOnly) {
-    return parseRouteSpec(map, where, loose);
-  }
-  if (typeof map.model !== "string" || map.model.trim() === "") {
-    throw new RouteError(`${where}.model must be a model name`);
-  }
-  const { model, ...rest } = map;
-  const spec = parseRouteSpec(rest, where, loose);
-  if (!isHelperRoute(spec.route)) {
-    throw new RouteError(`${where}: model applies only to route triage or delegate`);
-  }
-  if (spec[spec.route] !== void 0) {
-    throw new RouteError(
-      `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat model`
-    );
-  }
-  spec[spec.route] = { model: model.trim() };
-  return spec;
-}
-__name(parseLooseRouteSpec, "parseLooseRouteSpec");
-function looseRouteDefinition(spec) {
-  return isHelperRoute(spec.route) ? spec[spec.route] : void 0;
-}
-__name(looseRouteDefinition, "looseRouteDefinition");
-
-// src/shared/tags.ts
-var TAG_ROUTES = ["agent", "delegate", "triage"];
-var TAG_FROM = ["allowed", "all"];
-var MOVED_NOTES = ["ephemeral", "public", "none"];
-var TAG = /^[\p{L}\p{N}_]{1,64}$/u;
-function normalizeTag(value) {
-  const tag = (value.startsWith("#") ? value.slice(1) : value).toLowerCase();
-  return TAG.test(tag) ? tag : void 0;
-}
-__name(normalizeTag, "normalizeTag");
-function hashtagsInText(text3) {
-  const tags = /* @__PURE__ */ new Set();
-  for (const match of text3.matchAll(/(?:^|[^\p{L}\p{N}_&#])#([\p{L}\p{N}_]{1,64})/gu)) {
-    const tag = match[1]?.toLowerCase();
-    if (tag !== void 0 && !/^\d+$/.test(tag)) {
-      tags.add(tag);
-    }
-  }
-  return [...tags];
-}
-__name(hashtagsInText, "hashtagsInText");
-function tagsColumn(tags) {
-  return tags.length === 0 ? null : ` ${tags.join(" ")} `;
-}
-__name(tagsColumn, "tagsColumn");
-function byPriority(watches) {
-  return watches.map((watch, index) => ({ watch, index })).sort((a, b) => (b.watch.priority ?? 0) - (a.watch.priority ?? 0) || a.index - b.index).map(({ watch }) => watch);
-}
-__name(byPriority, "byPriority");
-var MAX_TAG_OVERRIDES = 50;
-function applyTagOverrides(config, overrides) {
-  const changes = new Map(overrides.map((override) => [override.tag, override]));
-  const watches = [];
-  for (const watch of config) {
-    const change = changes.get(watch.tag);
-    if (change === void 0) {
-      watches.push(watch);
-    } else if (change.watch !== void 0) {
-      watches.push({
-        ...change.watch,
-        ...watch.stranger !== void 0 && { stranger: watch.stranger },
-        ...watch.actions !== void 0 && { actions: watch.actions }
-      });
-    }
-  }
-  const configured = new Set(config.map((watch) => watch.tag));
-  for (const override of overrides) {
-    if (override.watch !== void 0 && !configured.has(override.tag)) {
-      watches.push(override.watch);
-    }
-  }
-  return watches;
-}
-__name(applyTagOverrides, "applyTagOverrides");
-function describeTagWatch(watch) {
-  const day = 24 * 60 * 60 * 1e3;
-  const parts = [
-    watch.route === void 0 ? `#${watch.tag} (kept only)` : `#${watch.tag} \u2192 ${watch.route}${watch.model !== void 0 ? ` (${watch.model})` : ""}`,
-    ...watch.from === "allowed" ? ["from allowed"] : [],
-    ...watch.chats !== void 0 ? [`${watch.chats.length} chat${watch.chats.length === 1 ? "" : "s"}`] : [],
-    ...watch.retention !== void 0 ? [
-      watch.retention === "forever" ? "kept for ever" : `kept ${Math.max(1, Math.round(watch.retention / day))}d`
-    ] : [],
-    ...watch.priority !== void 0 ? [`priority ${watch.priority}`] : [],
-    ...watch.stranger !== void 0 ? [`strangers \u2192 ${watch.stranger.route ?? "kept only"}`] : [],
-    ...watch.actions !== void 0 ? [
-      `moved to topic ${watch.actions.moveToTopic}${watch.actions.movedNote === "none" ? "" : ` (${watch.actions.movedNote} note)`}`
-    ] : [],
-    // A helper with nothing to answer from passes nearly every message on.
-    ...(watch.route === "triage" || watch.route === "delegate") && watch.instructions === void 0 ? ["no instructions: passes nearly everything on"] : []
-  ];
-  return parts.join(", ");
-}
-__name(describeTagWatch, "describeTagWatch");
-
-// src/shared/topic-watch.ts
-var TOPIC_EVENTS = ["message", "topic-closed", "topic-reopened", "topic-renamed"];
-var MAX_SESSION_TOPIC_WATCHES = 20;
-var MAX_QUEUED_TOPIC_EVENTS = 100;
-function topicKey(chatId, threadId) {
-  return `${chatId}:${threadId}`;
-}
-__name(topicKey, "topicKey");
-function topicWatchName(chatId, threadId) {
-  return `topic_${Math.abs(chatId)}_${threadId}`;
-}
-__name(topicWatchName, "topicWatchName");
-function findTopicWatch(watches, chatId, threadId) {
-  return threadId === void 0 ? void 0 : watches.find((watch) => watch.chatId === chatId && watch.threadId === threadId);
-}
-__name(findTopicWatch, "findTopicWatch");
-function applySessionTopicWatches(config, session) {
-  const configured = new Set(config.map((watch) => topicKey(watch.chatId, watch.threadId)));
-  return [
-    ...config,
-    ...session.filter((watch) => !configured.has(topicKey(watch.chatId, watch.threadId)))
-  ];
-}
-__name(applySessionTopicWatches, "applySessionTopicWatches");
-function describeTopicWatch(watch, name) {
-  const all = TOPIC_EVENTS.every((event) => watch.events.includes(event));
-  return [
-    `topic ${watch.threadId}${name !== void 0 ? ` "${name}"` : ""} of ${watch.chatId} \u2192 ${watch.route}${watch.model !== void 0 ? ` (${watch.model})` : ""}`,
-    ...watch.from === "allowed" ? ["only from people with access"] : [],
-    ...all ? [] : [`events ${watch.events.join(", ")}`],
-    ...watch.stranger?.route !== void 0 ? ["strangers \u2192 triage"] : []
-  ].join("; ");
-}
-__name(describeTopicWatch, "describeTopicWatch");
-
-// src/shared/watch.ts
-var GITHUB_EVENTS = [
-  "issue-opened",
-  "issue-closed",
-  "issue-reopened",
-  "pr-opened",
-  "pr-closed",
-  "pr-merged",
-  "pr-reopened"
-];
-function githubEventName(kind, action) {
-  return `${kind}-${action}`;
-}
-__name(githubEventName, "githubEventName");
-var DEFAULT_WATCH_INTERVAL_MS = 5 * 60 * 1e3;
-var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
-var GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
-var DEFAULT_GITHUB_BUDGET_PER_HOUR = 50;
-var MAX_QUEUED_WATCH_EVENTS = 100;
-function isPolled(watch) {
-  return watch.source !== "webhook";
-}
-__name(isPolled, "isPolled");
-function githubRequestsPerHour(config) {
-  return config.repos.filter(isPolled).length * (36e5 / config.intervalMs);
-}
-__name(githubRequestsPerHour, "githubRequestsPerHour");
-var WATCH_PLACEHOLDERS = [
-  "icon",
-  "repo",
-  "number",
-  "kind",
-  "action",
-  "title",
-  "author",
-  "state",
-  "reason",
-  "labels",
-  "url"
-];
-var DEFAULT_WATCH_TEXT = "{icon} {repo}#{number} {kind} {action}: {title} ({author})\n{url}";
-var ICONS = {
-  "issue-opened": "\u{1F195}",
-  "issue-closed": "\u2705",
-  "issue-reopened": "\u{1F504}",
-  "pr-opened": "\u{1F500}",
-  "pr-closed": "\u{1F6AB}",
-  "pr-merged": "\u{1F7E3}",
-  "pr-reopened": "\u{1F504}"
-};
-function watchValues(event) {
-  const name = githubEventName(event.kind, event.action);
-  const icon = name === "issue-closed" && event.stateReason === "not_planned" ? "\u{1F5D1}" : ICONS[name] ?? "\u2022";
-  return {
-    icon,
-    repo: event.repo,
-    number: String(event.number),
-    kind: event.kind === "pr" ? "PR" : "issue",
-    action: event.action,
-    title: event.title,
-    author: event.author ?? "unknown",
-    state: event.state,
-    reason: event.stateReason?.replaceAll("_", " ") ?? "",
-    labels: event.labels.join(", "),
-    url: event.url
-  };
-}
-__name(watchValues, "watchValues");
-function describeRepoWatch(watch, intervalMs) {
-  const where = watch.chat === void 0 ? "" : ` in ${watch.chat}${watch.topic !== void 0 ? ` topic ${watch.topic}` : ""}`;
-  const events = watch.events.length === GITHUB_EVENTS.length ? "all events" : watch.events.join(", ");
-  const how = isPolled(watch) ? `every ${Math.round(intervalMs / 6e4)} min` : "by webhook";
-  return `github ${watch.repo} \u2192 ${watch.route}${where}, ${events}, ${how}`;
-}
-__name(describeRepoWatch, "describeRepoWatch");
-
-// src/shared/webhooks.ts
-var LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"];
-var GITHUB_WEBHOOK_PATH = "/webhooks/github";
-var HEALTH_PATH = "/health";
-var MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 
 // src/shared/format.ts
 var TEXT_FORMATS = ["plain", "markdown", "html"];
@@ -27279,30 +26721,30 @@ function decodeAll(value) {
   return value.replace(/&([#a-zA-Z0-9]+);/g, (whole, ref) => decodeRef(ref) ?? whole);
 }
 __name(decodeAll, "decodeAll");
-function splitRanges(text3, max) {
+function splitRanges(text4, max) {
   const ranges = [];
   let start = 0;
-  while (text3.length - start > max) {
-    const window2 = text3.slice(start, start + max + 1);
+  while (text4.length - start > max) {
+    const window2 = text4.slice(start, start + max + 1);
     let cut = window2.lastIndexOf("\n", max);
     if (cut < max / 2) {
       cut = window2.lastIndexOf(" ", max);
     }
     if (cut < max / 2) {
       cut = max;
-      const code = text3.charCodeAt(start + cut - 1);
+      const code = text4.charCodeAt(start + cut - 1);
       if (code >= 55296 && code <= 56319) {
         cut--;
       }
     }
     ranges.push([start, start + cut]);
     start += cut;
-    if (text3[start] === "\n" || text3[start] === " ") {
+    if (text4[start] === "\n" || text4[start] === " ") {
       start++;
     }
   }
-  if (start < text3.length || ranges.length === 0) {
-    ranges.push([start, text3.length]);
+  if (start < text4.length || ranges.length === 0) {
+    ranges.push([start, text4.length]);
   }
   return ranges;
 }
@@ -27364,6 +26806,802 @@ function isEntityError(error2) {
 }
 __name(isEntityError, "isEntityError");
 
+// src/shared/inline.ts
+var INLINE_APPS_OFFERS = ["open", "share", "both"];
+var DEFAULT_INLINE_CACHE_MS = 3e4;
+var MAX_INLINE_RESULTS = 50;
+var MAX_INLINE_CACHE_MS = 36e5;
+var INLINE_FEEDBACK_VALUES = [0, 1, 10, 100, 1e3];
+var INLINE_KEYWORD = /^[a-z0-9_-]{1,32}$/;
+var MAX_PLACEHOLDER = 256;
+var MAX_TITLE = 256;
+var MAX_MESSAGE = 4096;
+var KEYS2 = [
+  "placeholder",
+  "feedback",
+  "group-users",
+  "cache",
+  "menu",
+  "discovery",
+  "handlers",
+  "default"
+];
+var COMMON_KEYS = ["type", "description", "access"];
+var TYPE_KEYS = {
+  static: ["results"],
+  apps: ["offer"],
+  stickers: ["pack", "limit"]
+};
+var RESULT_KEYS = ["title", "description", "text", "format", "url", "button", "thumbnail"];
+var LATER_TYPES = {
+  command: "code commands answering inline come in a later version",
+  model: "model answers are deferred (docs/design/inline-mode.md, section 6)"
+};
+function parseInlineConfig(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknown(map, KEYS2, where);
+  const placeholder = map.placeholder;
+  if (placeholder !== void 0 && (typeof placeholder !== "string" || placeholder.length > MAX_PLACEHOLDER)) {
+    throw new Error(`${where}.placeholder must be text of at most ${MAX_PLACEHOLDER} characters`);
+  }
+  const feedback = map.feedback;
+  if (feedback !== void 0 && (typeof feedback !== "number" || !INLINE_FEEDBACK_VALUES.includes(feedback))) {
+    throw new Error(`${where}.feedback must be one of ${INLINE_FEEDBACK_VALUES.join(", ")}`);
+  }
+  const groupUsers = flag(map["group-users"], `${where}.group-users`);
+  const menu = flag(map.menu, `${where}.menu`);
+  const cacheMs = map.cache === void 0 ? DEFAULT_INLINE_CACHE_MS : parseCache(map.cache, `${where}.cache`);
+  if (map.discovery !== void 0 && map.discovery !== "keywords") {
+    throw new Error(
+      map.discovery === "triage" ? `${where}.discovery: triage is not supported yet; keywords is the only discovery for now` : `${where}.discovery must be keywords`
+    );
+  }
+  const handlers = /* @__PURE__ */ new Map();
+  if (map.handlers !== void 0 && map.handlers !== null) {
+    for (const [keyword, raw] of Object.entries(expectMap(map.handlers, `${where}.handlers`))) {
+      const at = `${where}.handlers.${keyword}`;
+      if (!INLINE_KEYWORD.test(keyword)) {
+        throw new Error(`${at}: keywords are 1-32 lower-case letters, digits, _ or -`);
+      }
+      handlers.set(keyword, parseHandler(keyword, raw, at));
+    }
+  }
+  if (handlers.size === 0) {
+    throw new Error(`${where}.handlers must name at least one handler`);
+  }
+  const fallback = map.default;
+  if (fallback !== void 0 && fallback !== "none") {
+    if (typeof fallback !== "string" || !handlers.has(fallback)) {
+      throw new Error(`${where}.default must be none or the keyword of a handler`);
+    }
+  }
+  return {
+    ...placeholder !== void 0 && { placeholder },
+    ...feedback !== void 0 && { feedback },
+    groupUsers,
+    cacheMs,
+    menu,
+    handlers,
+    ...typeof fallback === "string" && fallback !== "none" && { default: fallback }
+  };
+}
+__name(parseInlineConfig, "parseInlineConfig");
+function parseHandler(keyword, value, where) {
+  const map = expectMap(value, where);
+  const type = map.type;
+  if (typeof type === "string" && LATER_TYPES[type] !== void 0) {
+    throw new Error(`${where}: type ${type} is not supported yet: ${LATER_TYPES[type]}`);
+  }
+  if (typeof type !== "string" || TYPE_KEYS[type] === void 0) {
+    throw new Error(`${where}.type must be one of ${Object.keys(TYPE_KEYS).join(", ")}`);
+  }
+  rejectUnknown(map, [...COMMON_KEYS, ...TYPE_KEYS[type]], where);
+  const description = map.description;
+  if (description !== void 0 && (typeof description !== "string" || description.length > MAX_TITLE)) {
+    throw new Error(`${where}.description must be text of at most ${MAX_TITLE} characters`);
+  }
+  const common = {
+    keyword,
+    ...typeof description === "string" && { description },
+    access: parseAccess2(map.access, `${where}.access`)
+  };
+  switch (type) {
+    case "static": {
+      if (!Array.isArray(map.results) || map.results.length === 0) {
+        throw new Error(`${where}.results must be a list of at least one result`);
+      }
+      if (map.results.length > MAX_INLINE_RESULTS) {
+        throw new Error(`${where}.results: at most ${MAX_INLINE_RESULTS} results`);
+      }
+      return {
+        ...common,
+        type,
+        results: map.results.map((result, i) => parseResult(result, `${where}.results[${i}]`))
+      };
+    }
+    case "apps": {
+      const offer = map.offer ?? "both";
+      if (!INLINE_APPS_OFFERS.includes(offer)) {
+        throw new Error(`${where}.offer must be one of ${INLINE_APPS_OFFERS.join(", ")}`);
+      }
+      return { ...common, type, offer };
+    }
+    default: {
+      const pack = map.pack;
+      if (typeof pack !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(pack)) {
+        throw new Error(`${where}.pack must be the name of a sticker set the bot made`);
+      }
+      const limit = map.limit ?? MAX_INLINE_RESULTS;
+      if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > MAX_INLINE_RESULTS) {
+        throw new Error(`${where}.limit must be a whole number from 1 to ${MAX_INLINE_RESULTS}`);
+      }
+      return { ...common, type: "stickers", pack, limit };
+    }
+  }
+}
+__name(parseHandler, "parseHandler");
+function parseResult(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknown(map, RESULT_KEYS, where);
+  const title2 = text(map.title, `${where}.title`, MAX_TITLE);
+  const description = map.description === void 0 ? void 0 : text(map.description, `${where}.description`, MAX_TITLE);
+  const source = text(map.text, `${where}.text`, MAX_MESSAGE);
+  const format = map.format ?? "plain";
+  if (!TEXT_FORMATS.includes(format)) {
+    throw new Error(`${where}.format must be one of ${TEXT_FORMATS.join(", ")}`);
+  }
+  let message;
+  try {
+    message = formatText(source, format);
+  } catch (error2) {
+    throw new Error(`${where}.text: ${error2.message}`);
+  }
+  if (message.text.trim() === "") {
+    throw new Error(`${where}.text must not be empty`);
+  }
+  const url = map.url === void 0 ? void 0 : linkUrl(map.url, `${where}.url`);
+  const thumbnail = map.thumbnail === void 0 ? void 0 : linkUrl(map.thumbnail, `${where}.thumbnail`);
+  const button = map.button === void 0 ? void 0 : text(map.button, `${where}.button`, 64);
+  if (button !== void 0 && url === void 0) {
+    throw new Error(`${where}.button needs url`);
+  }
+  return {
+    title: title2,
+    ...description !== void 0 && { description },
+    message,
+    ...url !== void 0 && { url },
+    ...button !== void 0 && { button },
+    ...thumbnail !== void 0 && { thumbnail }
+  };
+}
+__name(parseResult, "parseResult");
+function parseAccess2(value, where) {
+  if (value === void 0 || value === "access") {
+    return "access";
+  }
+  if (value === "owner") {
+    return "owner";
+  }
+  if (Array.isArray(value) && value.length > 0 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
+    return { users: [...new Set(value)] };
+  }
+  throw new Error(`${where} must be owner, access, or a list of Telegram user ids`);
+}
+__name(parseAccess2, "parseAccess");
+function parseCache(value, where) {
+  const match = typeof value === "string" ? /^\s*(\d+)\s*([sm])\s*$/i.exec(value) : null;
+  const amount = Number(match?.[1]);
+  const ms = amount * (match?.[2]?.toLowerCase() === "m" ? 6e4 : 1e3);
+  if (match === null || !Number.isSafeInteger(amount) || ms > MAX_INLINE_CACHE_MS) {
+    throw new Error(`${where} must be a duration such as 0s, 30s or 5m, at most 60m`);
+  }
+  return ms;
+}
+__name(parseCache, "parseCache");
+function flag(value, where) {
+  if (value === void 0) {
+    return false;
+  }
+  if (typeof value !== "boolean") {
+    throw new Error(`${where} must be true or false`);
+  }
+  return value;
+}
+__name(flag, "flag");
+function text(value, where, max) {
+  if (typeof value !== "string" || value.trim() === "" || value.length > max) {
+    throw new Error(`${where} must be text of 1-${max} characters`);
+  }
+  return value;
+}
+__name(text, "text");
+function linkUrl(value, where) {
+  if (typeof value === "string") {
+    try {
+      const url = new URL(value);
+      if (url.protocol === "https:" || url.protocol === "http:" || url.protocol === "tg:") {
+        return value;
+      }
+    } catch {
+    }
+  }
+  throw new Error(`${where} must be an http(s) or tg: link`);
+}
+__name(linkUrl, "linkUrl");
+function expectMap(value, where) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be a map`);
+  }
+  return value;
+}
+__name(expectMap, "expectMap");
+function rejectUnknown(map, keys, where) {
+  for (const key of Object.keys(map)) {
+    if (!keys.includes(key)) {
+      throw new Error(`${where}: unknown key ${key} (known: ${keys.join(", ")})`);
+    }
+  }
+}
+__name(rejectUnknown, "rejectUnknown");
+
+// src/shared/join-source.ts
+var JOIN_SOURCE_KINDS = [
+  "added",
+  "link",
+  "request",
+  "folder",
+  "direct"
+];
+var OWNER_INVITED = "owner-invited";
+var WELCOME_SOURCE_KEYS = [
+  ...JOIN_SOURCE_KINDS,
+  OWNER_INVITED
+];
+function classifyJoin(facts, ownerId) {
+  const other = facts.from.id !== facts.joinerId ? facts.from : void 0;
+  const linkByOwner = facts.link?.creator?.id === ownerId;
+  const link = facts.link !== void 0 ? { link: facts.link } : {};
+  if (facts.viaJoinRequest === true) {
+    return {
+      kind: "request",
+      ...other !== void 0 && { by: other },
+      ...link,
+      ownerInvited: other?.id === ownerId || linkByOwner
+    };
+  }
+  if (facts.viaFolderLink === true) {
+    return { kind: "folder", ...link, ownerInvited: linkByOwner };
+  }
+  if (facts.link !== void 0) {
+    return { kind: "link", ...link, ownerInvited: linkByOwner };
+  }
+  if (other !== void 0) {
+    return { kind: "added", by: other, ownerInvited: other.id === ownerId };
+  }
+  return { kind: "direct", ownerInvited: false };
+}
+__name(classifyJoin, "classifyJoin");
+function person(p) {
+  if (p === void 0) {
+    return void 0;
+  }
+  return p.username !== void 0 ? `@${p.username}` : p.name ?? `user ${p.id}`;
+}
+__name(person, "person");
+function describeJoinSource(source) {
+  const link = source.link;
+  const linkText = link === void 0 ? "a link" : `${link.name !== void 0 ? `the link ${JSON.stringify(link.name)}` : "a link"}${link.creator !== void 0 ? ` (made by ${person(link.creator)})` : ""}`;
+  const owner = source.ownerInvited ? ", invited by the owner" : "";
+  switch (source.kind) {
+    case "added":
+      return `added by ${person(source.by)}${owner}`;
+    case "link":
+      return `via ${linkText}${owner}`;
+    case "request":
+      return `join request approved${source.by !== void 0 ? ` by ${person(source.by)}` : ""}${source.link !== void 0 ? `, via ${linkText}` : ""}${owner}`;
+    case "folder":
+      return `via a chat folder${source.link !== void 0 ? ` (${linkText})` : ""}${owner}`;
+    case "direct":
+      return "on their own (no link, nobody added them)";
+  }
+}
+__name(describeJoinSource, "describeJoinSource");
+function parseJoinSource(value) {
+  if (typeof value !== "object" || value === null) {
+    return void 0;
+  }
+  const v = value;
+  if (!JOIN_SOURCE_KINDS.includes(v.kind)) {
+    return void 0;
+  }
+  const personOf = /* @__PURE__ */ __name((p) => {
+    if (typeof p !== "object" || p === null) {
+      return void 0;
+    }
+    const q = p;
+    if (typeof q.id !== "number" || !Number.isSafeInteger(q.id)) {
+      return void 0;
+    }
+    return {
+      id: q.id,
+      ...typeof q.username === "string" && { username: q.username },
+      ...typeof q.name === "string" && { name: q.name }
+    };
+  }, "personOf");
+  const by = personOf(v.by);
+  let link;
+  if (typeof v.link === "object" && v.link !== null) {
+    const l = v.link;
+    const creator = personOf(l.creator);
+    link = {
+      ...typeof l.link === "string" && { link: l.link },
+      ...typeof l.name === "string" && { name: l.name },
+      ...creator !== void 0 && { creator },
+      ...typeof l.approval === "boolean" && { approval: l.approval }
+    };
+  }
+  return {
+    kind: v.kind,
+    ...by !== void 0 && { by },
+    ...link !== void 0 && { link },
+    ownerInvited: v.ownerInvited === true
+  };
+}
+__name(parseJoinSource, "parseJoinSource");
+
+// src/shared/reactions.ts
+var REACTION_EMOJI = [
+  "\u{1F44D}",
+  "\u{1F44E}",
+  "\u2764",
+  "\u{1F525}",
+  "\u{1F970}",
+  "\u{1F44F}",
+  "\u{1F601}",
+  "\u{1F914}",
+  "\u{1F92F}",
+  "\u{1F631}",
+  "\u{1F92C}",
+  "\u{1F622}",
+  "\u{1F389}",
+  "\u{1F929}",
+  "\u{1F92E}",
+  "\u{1F4A9}",
+  "\u{1F64F}",
+  "\u{1F44C}",
+  "\u{1F54A}",
+  "\u{1F921}",
+  "\u{1F971}",
+  "\u{1F974}",
+  "\u{1F60D}",
+  "\u{1F433}",
+  "\u2764\u200D\u{1F525}",
+  "\u{1F31A}",
+  "\u{1F32D}",
+  "\u{1F4AF}",
+  "\u{1F923}",
+  "\u26A1",
+  "\u{1F34C}",
+  "\u{1F3C6}",
+  "\u{1F494}",
+  "\u{1F928}",
+  "\u{1F610}",
+  "\u{1F353}",
+  "\u{1F37E}",
+  "\u{1F48B}",
+  "\u{1F595}",
+  "\u{1F608}",
+  "\u{1F634}",
+  "\u{1F62D}",
+  "\u{1F913}",
+  "\u{1F47B}",
+  "\u{1F468}\u200D\u{1F4BB}",
+  "\u{1F440}",
+  "\u{1F383}",
+  "\u{1F648}",
+  "\u{1F607}",
+  "\u{1F628}",
+  "\u{1F91D}",
+  "\u270D",
+  "\u{1F917}",
+  "\u{1FAE1}",
+  "\u{1F385}",
+  "\u{1F384}",
+  "\u2603",
+  "\u{1F485}",
+  "\u{1F92A}",
+  "\u{1F5FF}",
+  "\u{1F192}",
+  "\u{1F498}",
+  "\u{1F649}",
+  "\u{1F984}",
+  "\u{1F618}",
+  "\u{1F48A}",
+  "\u{1F64A}",
+  "\u{1F60E}",
+  "\u{1F47E}",
+  "\u{1F937}\u200D\u2642",
+  "\u{1F937}",
+  "\u{1F937}\u200D\u2640",
+  "\u{1F621}"
+];
+function isReactionEmoji(emoji) {
+  return REACTION_EMOJI.includes(emoji);
+}
+__name(isReactionEmoji, "isReactionEmoji");
+function reactionText(reaction) {
+  if (reaction.type === "emoji" && reaction.emoji !== void 0) {
+    return reaction.emoji;
+  }
+  if (reaction.type === "custom_emoji" && reaction.custom_emoji_id !== void 0) {
+    return `custom:${reaction.custom_emoji_id}`;
+  }
+  return reaction.type;
+}
+__name(reactionText, "reactionText");
+var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
+var CUSTOM_PREFIX = "custom:";
+function customReaction(id) {
+  return `${CUSTOM_PREFIX}${id}`;
+}
+__name(customReaction, "customReaction");
+function customEmojiIdOf(text4) {
+  if (!text4.startsWith(CUSTOM_PREFIX)) {
+    return void 0;
+  }
+  const id = text4.slice(CUSTOM_PREFIX.length);
+  return CUSTOM_EMOJI_ID.test(id) ? id : void 0;
+}
+__name(customEmojiIdOf, "customEmojiIdOf");
+function describeReaction(text4, lookup) {
+  const id = customEmojiIdOf(text4);
+  const info2 = id === void 0 ? void 0 : lookup(id);
+  if (info2 === void 0) {
+    return text4;
+  }
+  return `${info2.emoji ?? "?"} (custom${info2.setName !== void 0 ? `, ${info2.setName}` : ""})`;
+}
+__name(describeReaction, "describeReaction");
+
+// src/shared/routes.ts
+var ROUTES = ["agent", "delegate", "triage", "deterministic"];
+var HELPER_ROUTES = ["delegate", "triage"];
+var ROUTE_SPEC_KEYS = [
+  "route",
+  "delegate",
+  "triage",
+  "instructions",
+  "instructions-file",
+  "model"
+];
+var RouteError = class extends Error {
+  static {
+    __name(this, "RouteError");
+  }
+  name = "RouteError";
+};
+function parseRouteSpec(map, where, options) {
+  const route2 = map.route ?? options.default;
+  if (typeof route2 !== "string" || !ROUTES.includes(route2)) {
+    throw new RouteError(`${where}.route must be one of ${options.allowed.join(", ")}`);
+  }
+  if (!options.allowed.includes(route2)) {
+    const reason = options.refused?.[route2];
+    throw new RouteError(
+      `${where}.route: ${route2} is not allowed here${reason ? ` (${reason})` : ""}; use ${options.allowed.join(", ")}`
+    );
+  }
+  const spec = { route: route2 };
+  for (const helper of HELPER_ROUTES) {
+    if (map[helper] === void 0) {
+      continue;
+    }
+    if (!options.allowed.includes(helper)) {
+      throw new RouteError(`${where}.${helper}: route ${helper} is not allowed here`);
+    }
+    spec[helper] = parseDefinition(map[helper], `${where}.${helper}`, options);
+  }
+  const flat = parseFlatDefinition(map, where, options);
+  if (flat !== void 0) {
+    if (!isHelperRoute(spec.route)) {
+      throw new RouteError(
+        `${where}: instructions and model apply only to route ${HELPER_ROUTES.filter((r) => options.allowed.includes(r)).join(" or ")}`
+      );
+    }
+    if (spec[spec.route] !== void 0) {
+      throw new RouteError(
+        `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat instructions and model`
+      );
+    }
+    spec[spec.route] = flat;
+  }
+  if (isHelperRoute(spec.route) && spec[spec.route] === void 0 && !options.definitionOptional) {
+    throw new RouteError(
+      `${where}: route ${spec.route} needs instructions (under ${spec.route}:, or instructions / instructions-file)`
+    );
+  }
+  return spec;
+}
+__name(parseRouteSpec, "parseRouteSpec");
+function isHelperRoute(route2) {
+  return route2 === "delegate" || route2 === "triage";
+}
+__name(isHelperRoute, "isHelperRoute");
+function parseDefinition(value, where, options) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new RouteError(
+      `${where} must be a map with instructions or instructions-file, and model`
+    );
+  }
+  const map = value;
+  const unknown = Object.keys(map).filter(
+    (key) => !["instructions", "instructions-file", "model"].includes(key)
+  );
+  if (unknown.length > 0) {
+    throw new RouteError(
+      `${where}: unknown key ${unknown[0]}; known: instructions, instructions-file, model`
+    );
+  }
+  const definition = parseFlatDefinition(map, where, options);
+  if (definition === void 0) {
+    throw new RouteError(`${where} needs instructions or instructions-file`);
+  }
+  return definition;
+}
+__name(parseDefinition, "parseDefinition");
+function parseFlatDefinition(map, where, options) {
+  if (map["instructions-file"] !== void 0 && map.instructions !== void 0) {
+    throw new RouteError(`${where}: set instructions or instructions-file, not both`);
+  }
+  let instructions;
+  if (map["instructions-file"] !== void 0) {
+    const text4 = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
+    if (text4.trim() === "") {
+      throw new RouteError(`${where}.instructions-file is empty`);
+    }
+    instructions = text4.trim();
+  } else if (map.instructions !== void 0) {
+    if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
+      throw new RouteError(`${where}.instructions must be a non-empty text`);
+    }
+    instructions = map.instructions.trim();
+  }
+  let model;
+  if (map.model !== void 0) {
+    if (typeof map.model !== "string" || map.model.trim() === "") {
+      throw new RouteError(`${where}.model must be a model name`);
+    }
+    model = map.model.trim();
+  }
+  if (instructions === void 0) {
+    if (model !== void 0) {
+      throw new RouteError(`${where}.model needs instructions or instructions-file too`);
+    }
+    return void 0;
+  }
+  return { instructions, ...model !== void 0 && { model } };
+}
+__name(parseFlatDefinition, "parseFlatDefinition");
+function parseLooseRouteSpec(map, where, options) {
+  const loose = { ...options, definitionOptional: true };
+  const modelOnly = map.model !== void 0 && map.instructions === void 0 && map["instructions-file"] === void 0;
+  if (!modelOnly) {
+    return parseRouteSpec(map, where, loose);
+  }
+  if (typeof map.model !== "string" || map.model.trim() === "") {
+    throw new RouteError(`${where}.model must be a model name`);
+  }
+  const { model, ...rest } = map;
+  const spec = parseRouteSpec(rest, where, loose);
+  if (!isHelperRoute(spec.route)) {
+    throw new RouteError(`${where}: model applies only to route triage or delegate`);
+  }
+  if (spec[spec.route] !== void 0) {
+    throw new RouteError(
+      `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat model`
+    );
+  }
+  spec[spec.route] = { model: model.trim() };
+  return spec;
+}
+__name(parseLooseRouteSpec, "parseLooseRouteSpec");
+function looseRouteDefinition(spec) {
+  return isHelperRoute(spec.route) ? spec[spec.route] : void 0;
+}
+__name(looseRouteDefinition, "looseRouteDefinition");
+
+// src/shared/tags.ts
+var TAG_ROUTES = ["agent", "delegate", "triage"];
+var TAG_FROM = ["allowed", "all"];
+var MOVED_NOTES = ["ephemeral", "public", "none"];
+var TAG = /^[\p{L}\p{N}_]{1,64}$/u;
+function normalizeTag(value) {
+  const tag = (value.startsWith("#") ? value.slice(1) : value).toLowerCase();
+  return TAG.test(tag) ? tag : void 0;
+}
+__name(normalizeTag, "normalizeTag");
+function hashtagsInText(text4) {
+  const tags = /* @__PURE__ */ new Set();
+  for (const match of text4.matchAll(/(?:^|[^\p{L}\p{N}_&#])#([\p{L}\p{N}_]{1,64})/gu)) {
+    const tag = match[1]?.toLowerCase();
+    if (tag !== void 0 && !/^\d+$/.test(tag)) {
+      tags.add(tag);
+    }
+  }
+  return [...tags];
+}
+__name(hashtagsInText, "hashtagsInText");
+function tagsColumn(tags) {
+  return tags.length === 0 ? null : ` ${tags.join(" ")} `;
+}
+__name(tagsColumn, "tagsColumn");
+function byPriority(watches) {
+  return watches.map((watch, index) => ({ watch, index })).sort((a, b) => (b.watch.priority ?? 0) - (a.watch.priority ?? 0) || a.index - b.index).map(({ watch }) => watch);
+}
+__name(byPriority, "byPriority");
+var MAX_TAG_OVERRIDES = 50;
+function applyTagOverrides(config, overrides) {
+  const changes = new Map(overrides.map((override) => [override.tag, override]));
+  const watches = [];
+  for (const watch of config) {
+    const change = changes.get(watch.tag);
+    if (change === void 0) {
+      watches.push(watch);
+    } else if (change.watch !== void 0) {
+      watches.push({
+        ...change.watch,
+        ...watch.stranger !== void 0 && { stranger: watch.stranger },
+        ...watch.actions !== void 0 && { actions: watch.actions }
+      });
+    }
+  }
+  const configured = new Set(config.map((watch) => watch.tag));
+  for (const override of overrides) {
+    if (override.watch !== void 0 && !configured.has(override.tag)) {
+      watches.push(override.watch);
+    }
+  }
+  return watches;
+}
+__name(applyTagOverrides, "applyTagOverrides");
+function describeTagWatch(watch) {
+  const day = 24 * 60 * 60 * 1e3;
+  const parts = [
+    watch.route === void 0 ? `#${watch.tag} (kept only)` : `#${watch.tag} \u2192 ${watch.route}${watch.model !== void 0 ? ` (${watch.model})` : ""}`,
+    ...watch.from === "allowed" ? ["from allowed"] : [],
+    ...watch.chats !== void 0 ? [`${watch.chats.length} chat${watch.chats.length === 1 ? "" : "s"}`] : [],
+    ...watch.retention !== void 0 ? [
+      watch.retention === "forever" ? "kept for ever" : `kept ${Math.max(1, Math.round(watch.retention / day))}d`
+    ] : [],
+    ...watch.priority !== void 0 ? [`priority ${watch.priority}`] : [],
+    ...watch.stranger !== void 0 ? [`strangers \u2192 ${watch.stranger.route ?? "kept only"}`] : [],
+    ...watch.actions !== void 0 ? [
+      `moved to topic ${watch.actions.moveToTopic}${watch.actions.movedNote === "none" ? "" : ` (${watch.actions.movedNote} note)`}`
+    ] : [],
+    // A helper with nothing to answer from passes nearly every message on.
+    ...(watch.route === "triage" || watch.route === "delegate") && watch.instructions === void 0 ? ["no instructions: passes nearly everything on"] : []
+  ];
+  return parts.join(", ");
+}
+__name(describeTagWatch, "describeTagWatch");
+
+// src/shared/topic-watch.ts
+var TOPIC_EVENTS = ["message", "topic-closed", "topic-reopened", "topic-renamed"];
+var MAX_SESSION_TOPIC_WATCHES = 20;
+var MAX_QUEUED_TOPIC_EVENTS = 100;
+function topicKey(chatId, threadId) {
+  return `${chatId}:${threadId}`;
+}
+__name(topicKey, "topicKey");
+function topicWatchName(chatId, threadId) {
+  return `topic_${Math.abs(chatId)}_${threadId}`;
+}
+__name(topicWatchName, "topicWatchName");
+function findTopicWatch(watches, chatId, threadId) {
+  return threadId === void 0 ? void 0 : watches.find((watch) => watch.chatId === chatId && watch.threadId === threadId);
+}
+__name(findTopicWatch, "findTopicWatch");
+function applySessionTopicWatches(config, session) {
+  const configured = new Set(config.map((watch) => topicKey(watch.chatId, watch.threadId)));
+  return [
+    ...config,
+    ...session.filter((watch) => !configured.has(topicKey(watch.chatId, watch.threadId)))
+  ];
+}
+__name(applySessionTopicWatches, "applySessionTopicWatches");
+function describeTopicWatch(watch, name) {
+  const all = TOPIC_EVENTS.every((event) => watch.events.includes(event));
+  return [
+    `topic ${watch.threadId}${name !== void 0 ? ` "${name}"` : ""} of ${watch.chatId} \u2192 ${watch.route}${watch.model !== void 0 ? ` (${watch.model})` : ""}`,
+    ...watch.from === "allowed" ? ["only from people with access"] : [],
+    ...all ? [] : [`events ${watch.events.join(", ")}`],
+    ...watch.stranger?.route !== void 0 ? ["strangers \u2192 triage"] : []
+  ].join("; ");
+}
+__name(describeTopicWatch, "describeTopicWatch");
+
+// src/shared/watch.ts
+var GITHUB_EVENTS = [
+  "issue-opened",
+  "issue-closed",
+  "issue-reopened",
+  "pr-opened",
+  "pr-closed",
+  "pr-merged",
+  "pr-reopened"
+];
+function githubEventName(kind, action) {
+  return `${kind}-${action}`;
+}
+__name(githubEventName, "githubEventName");
+var DEFAULT_WATCH_INTERVAL_MS = 5 * 60 * 1e3;
+var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
+var GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
+var DEFAULT_GITHUB_BUDGET_PER_HOUR = 50;
+var MAX_QUEUED_WATCH_EVENTS = 100;
+function isPolled(watch) {
+  return watch.source !== "webhook";
+}
+__name(isPolled, "isPolled");
+function githubRequestsPerHour(config) {
+  return config.repos.filter(isPolled).length * (36e5 / config.intervalMs);
+}
+__name(githubRequestsPerHour, "githubRequestsPerHour");
+var WATCH_PLACEHOLDERS = [
+  "icon",
+  "repo",
+  "number",
+  "kind",
+  "action",
+  "title",
+  "author",
+  "state",
+  "reason",
+  "labels",
+  "url"
+];
+var DEFAULT_WATCH_TEXT = "{icon} {repo}#{number} {kind} {action}: {title} ({author})\n{url}";
+var ICONS = {
+  "issue-opened": "\u{1F195}",
+  "issue-closed": "\u2705",
+  "issue-reopened": "\u{1F504}",
+  "pr-opened": "\u{1F500}",
+  "pr-closed": "\u{1F6AB}",
+  "pr-merged": "\u{1F7E3}",
+  "pr-reopened": "\u{1F504}"
+};
+function watchValues(event) {
+  const name = githubEventName(event.kind, event.action);
+  const icon = name === "issue-closed" && event.stateReason === "not_planned" ? "\u{1F5D1}" : ICONS[name] ?? "\u2022";
+  return {
+    icon,
+    repo: event.repo,
+    number: String(event.number),
+    kind: event.kind === "pr" ? "PR" : "issue",
+    action: event.action,
+    title: event.title,
+    author: event.author ?? "unknown",
+    state: event.state,
+    reason: event.stateReason?.replaceAll("_", " ") ?? "",
+    labels: event.labels.join(", "),
+    url: event.url
+  };
+}
+__name(watchValues, "watchValues");
+function describeRepoWatch(watch, intervalMs) {
+  const where = watch.chat === void 0 ? "" : ` in ${watch.chat}${watch.topic !== void 0 ? ` topic ${watch.topic}` : ""}`;
+  const events = watch.events.length === GITHUB_EVENTS.length ? "all events" : watch.events.join(", ");
+  const how = isPolled(watch) ? `every ${Math.round(intervalMs / 6e4)} min` : "by webhook";
+  return `github ${watch.repo} \u2192 ${watch.route}${where}, ${events}, ${how}`;
+}
+__name(describeRepoWatch, "describeRepoWatch");
+
+// src/shared/webhooks.ts
+var LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"];
+var GITHUB_WEBHOOK_PATH = "/webhooks/github";
+var HEALTH_PATH = "/health";
+var MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
+
 // src/shared/welcome.ts
 var WELCOME_LEVELS = ["owner", "allowed", "stranger"];
 var WELCOME_ROUTES = ["deterministic", "triage", "delegate"];
@@ -27423,18 +27661,18 @@ function renderTemplate(template, format, values2) {
     return `\uE000${order.length - 1}\uE001`;
   });
   const formatted = formatText(marked, format);
-  let text3 = formatted.text;
+  let text4 = formatted.text;
   const entities = formatted.entities.map((entity) => ({ ...entity }));
   const marker = /(\d+)/;
   for (; ; ) {
-    const match = marker.exec(text3);
+    const match = marker.exec(text4);
     if (match === null) {
       break;
     }
     const value = order[Number(match[1])] ?? "";
     const at = match.index;
     const delta = value.length - match[0].length;
-    text3 = text3.slice(0, at) + value + text3.slice(at + match[0].length);
+    text4 = text4.slice(0, at) + value + text4.slice(at + match[0].length);
     for (const entity of entities) {
       if (entity.offset > at) {
         entity.offset += delta;
@@ -27443,7 +27681,7 @@ function renderTemplate(template, format, values2) {
       }
     }
   }
-  return { text: text3, entities: entities.filter((entity) => entity.length > 0) };
+  return { text: text4, entities: entities.filter((entity) => entity.length > 0) };
 }
 __name(renderTemplate, "renderTemplate");
 
@@ -27494,7 +27732,7 @@ var WidgetError = class extends Error {
   }
   name = "WidgetError";
 };
-var bytes = /* @__PURE__ */ __name((text3) => Buffer.byteLength(text3, "utf8"), "bytes");
+var bytes = /* @__PURE__ */ __name((text4) => Buffer.byteLength(text4, "utf8"), "bytes");
 function checkLayout(html) {
   if (html.includes("\uFFFD")) {
     throw new WidgetError("the layout is not valid UTF-8");
@@ -27950,7 +28188,7 @@ function parseSize(value, where) {
 }
 __name(parseSize, "parseSize");
 function parseTelemetry(value, base, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(
     map,
     [
@@ -28076,11 +28314,11 @@ async function readPrivate(file, optional) {
 }
 __name(readPrivate, "readPrivate");
 async function loadConfig(file = defaultConfigPath()) {
-  const text3 = await readPrivate(file, false);
+  const text4 = await readPrivate(file, false);
   const managedFile = managedBotsPath(file);
   const managed = await readPrivate(managedFile, true);
   return parseConfig(
-    text3,
+    text4,
     file,
     managed === void 0 ? void 0 : { text: managed, source: managedFile }
   );
@@ -28099,7 +28337,7 @@ function mergeManaged(root, managed, managedBy) {
   if (raw === null || raw === void 0) {
     return;
   }
-  const file = expectMap(raw, managed.source);
+  const file = expectMap2(raw, managed.source);
   rejectUnknownKeys(
     file,
     ENVIRONMENT_SECTIONS.map(([section]) => section),
@@ -28109,11 +28347,11 @@ function mergeManaged(root, managed, managedBy) {
     if (file[section] === void 0 || file[section] === null) {
       continue;
     }
-    const entries = expectMap(file[section], `${managed.source}: ${section}`);
-    const own = root[section] === void 0 || root[section] === null ? {} : expectMap(root[section], `${section}`);
+    const entries = expectMap2(file[section], `${managed.source}: ${section}`);
+    const own = root[section] === void 0 || root[section] === null ? {} : expectMap2(root[section], `${section}`);
     for (const [name, value] of Object.entries(entries)) {
       const where = `${managed.source}: ${section}.${name}`;
-      const entry = expectMap(value, where);
+      const entry = expectMap2(value, where);
       rejectUnknownKeys(entry, ["api-key", "owner-id", "managed-by"], where);
       if (Object.hasOwn(own, name)) {
         continue;
@@ -28128,15 +28366,15 @@ function mergeManaged(root, managed, managedBy) {
   }
 }
 __name(mergeManaged, "mergeManaged");
-function parseConfig(text3, source = "config", managed, options = {}) {
+function parseConfig(text4, source = "config", managed, options = {}) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text3);
+    raw = (0, import_yaml.parse)(text4);
   } catch (error2) {
     throw new ConfigError(`${source}: invalid YAML: ${error2.message}`);
   }
-  const root = expectMap(raw, source);
+  const root = expectMap2(raw, source);
   const managedBy = /* @__PURE__ */ new Map();
   if (managed !== void 0) {
     mergeManaged(root, managed, managedBy);
@@ -28171,13 +28409,13 @@ function parseConfig(text3, source = "config", managed, options = {}) {
     if (root[section] === void 0) {
       continue;
     }
-    const telegram = expectMap(root[section], `${source}: ${section}`);
+    const telegram = expectMap2(root[section], `${source}: ${section}`);
     for (const [name, value] of Object.entries(telegram)) {
       const where = `${source}: ${section}.${name}`;
       if (!BOT_NAME.test(name)) {
         throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
       }
-      const settings = withSettings(expectMap(value, where), where, source, readSettings);
+      const settings = withSettings(expectMap2(value, where), where, source, readSettings);
       const bot = settings.bot;
       const baseOf = /* @__PURE__ */ __name((key) => settings.keys.has(key) ? settings.dir : void 0, "baseOf");
       if (bot.delegate !== void 0) {
@@ -28219,7 +28457,8 @@ function parseConfig(text3, source = "config", managed, options = {}) {
           "watch",
           "webhooks",
           "apps",
-          "github"
+          "github",
+          "inline"
         ],
         where
       );
@@ -28239,6 +28478,20 @@ function parseConfig(text3, source = "config", managed, options = {}) {
           }
           throw new ConfigError(cause.message);
         }
+      }
+      let inline2;
+      if (bot.inline !== void 0 && bot.inline !== null) {
+        try {
+          inline2 = parseInlineConfig(bot.inline, `${where}.inline`);
+        } catch (cause) {
+          throw new ConfigError(cause.message);
+        }
+      }
+      const appsHandler = inline2 === void 0 ? void 0 : [...inline2.handlers.values()].find((handler) => handler.type === "apps");
+      if (appsHandler !== void 0 && bot.apps === void 0) {
+        throw new ConfigError(
+          `${where}.inline.handlers.${appsHandler.keyword}: an apps handler needs apps: configured for this bot`
+        );
       }
       if (apps !== void 0 && webhooks === void 0) {
         throw new ConfigError(
@@ -28346,6 +28599,7 @@ function parseConfig(text3, source = "config", managed, options = {}) {
         ...webhooks !== void 0 && { webhooks },
         ...apps !== void 0 && { apps },
         ...github !== void 0 && { github },
+        ...inline2 !== void 0 && { inline: inline2 },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -28361,7 +28615,7 @@ function parseConfig(text3, source = "config", managed, options = {}) {
   }
   const projects = /* @__PURE__ */ new Map();
   if (root.projects !== void 0) {
-    for (const [dir, bot] of Object.entries(expectMap(root.projects, `${source}: projects`))) {
+    for (const [dir, bot] of Object.entries(expectMap2(root.projects, `${source}: projects`))) {
       const where = `${source}: projects.${dir}`;
       expectBot(bot, bots, where);
       projects.set(normaliseDir(dir, where), bot);
@@ -28384,7 +28638,7 @@ function parseCommands(value, where, baseDir) {
 __name(parseCommands, "parseCommands");
 function parseCommandEntries(value, where, options = {}) {
   const commands = /* @__PURE__ */ new Map();
-  const entries = value === void 0 ? {} : expectMap(value, where);
+  const entries = value === void 0 ? {} : expectMap2(value, where);
   for (const [name, spec] of Object.entries(entries)) {
     const at = `${where}.${name}`;
     if (!COMMAND_NAME2.test(name)) {
@@ -28395,7 +28649,7 @@ function parseCommandEntries(value, where, options = {}) {
     if (RESERVED_COMMANDS.includes(name)) {
       throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
     }
-    const map = spec === null ? {} : expectMap(spec, at);
+    const map = spec === null ? {} : expectMap2(spec, at);
     rejectUnknownKeys(
       map,
       [
@@ -28499,7 +28753,7 @@ function checkCodeAccess(value, at) {
 }
 __name(checkCodeAccess, "checkCodeAccess");
 function parseCodeCommand(map, at, baseDir) {
-  const handler = expectMap(map.handler, `${at}.handler`);
+  const handler = expectMap2(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
   if (handler.type !== "code") {
     throw new ConfigError(`${at}.handler.type must be code`);
@@ -28525,7 +28779,7 @@ function parseCodeCommand(map, at, baseDir) {
     storageBytes: DEFAULT_CODE_STORAGE_BYTES
   };
   if (map.limits !== void 0) {
-    const given = expectMap(map.limits, `${at}.limits`);
+    const given = expectMap2(map.limits, `${at}.limits`);
     rejectUnknownKeys(given, ["rate", "timeout", "storage-bytes"], `${at}.limits`);
     if (given.rate !== void 0) {
       const rate = parseRate(given.rate);
@@ -28555,9 +28809,9 @@ function parseCodeCommand(map, at, baseDir) {
 }
 __name(parseCodeCommand, "parseCodeCommand");
 function checkCodeSpec(value, at) {
-  const map = expectMap(value, at);
+  const map = expectMap2(value, at);
   rejectUnknownKeys(map, ["handler", "access", "limits"], at);
-  const handler = expectMap(map.handler, `${at}.handler`);
+  const handler = expectMap2(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
@@ -28565,7 +28819,7 @@ function checkCodeSpec(value, at) {
   const run = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access = checkCodeAccess(map.access, `${at}.access`);
-  const limits = expectMap(map.limits, `${at}.limits`);
+  const limits = expectMap2(map.limits, `${at}.limits`);
   const rate = limits.rate;
   const positive = /* @__PURE__ */ __name((n, max) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= max, "positive");
   if (rate === void 0 || typeof rate !== "object" || !positive(rate.count, 1e6) || !positive(rate.windowMs, 36e5) || !positive(limits.timeoutMs, 6e5) || !positive(limits.storageBytes, MAX_CODE_STORAGE_BYTES)) {
@@ -28616,7 +28870,7 @@ function checkPhoto(value, where, baseDir) {
 }
 __name(checkPhoto, "checkPhoto");
 function parseDelegate(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   if (map.model !== void 0) {
     throw new ConfigError(
       `${where}.model is now a model per helper: ${where}.delegate.model and ${where}.triage.model`
@@ -28642,7 +28896,7 @@ function parseDelegate(value, where, baseDir) {
       continue;
     }
     const at = `${where}.${helper}`;
-    const definition = expectMap(given, at);
+    const definition = expectMap2(given, at);
     rejectUnknownKeys(definition, ["instructions", "instructions-file", "model"], at);
     const spec = looseRouteSpecOf({ ...definition, route: helper }, at, {
       allowed: [helper],
@@ -28657,15 +28911,15 @@ function parseDelegate(value, where, baseDir) {
   return { mode, ...definitions };
 }
 __name(parseDelegate, "parseDelegate");
-function expectMap(value, where) {
+function expectMap2(value, where) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be a mapping`);
   }
   return value;
 }
-__name(expectMap, "expectMap");
+__name(expectMap2, "expectMap");
 function parseSidecar(value, base, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["scope"], where);
   if (map.scope === void 0) {
     return base;
@@ -28706,7 +28960,7 @@ function parseTags(value, where, options = {}) {
   if (value === void 0 || value === null) {
     return [];
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   const watches = [];
   const seen = /* @__PURE__ */ new Set();
   for (const [name, entry] of Object.entries(map)) {
@@ -28725,7 +28979,7 @@ function parseTags(value, where, options = {}) {
 }
 __name(parseTags, "parseTags");
 function parseTagWatch(tag, value, where, options = {}) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   if (map.to !== void 0) {
     const route2 = typeof map.to === "string" ? OLD_TAG_TARGETS[map.to] : void 0;
     throw new ConfigError(
@@ -28835,7 +29089,7 @@ function parseTagStranger(value, where, readInstructions) {
   if (value === "off") {
     return {};
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   if (map.to !== void 0) {
     throw new ConfigError(`${where}: to: is now route: (only triage for strangers)`);
   }
@@ -28859,7 +29113,7 @@ function parseTagStranger(value, where, readInstructions) {
 }
 __name(parseTagStranger, "parseTagStranger");
 function parseTagActions(value, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["move-to-topic", "moved-note"], where);
   const topic = map["move-to-topic"];
   if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0) {
@@ -28882,7 +29136,7 @@ function parseAlerts(value, where) {
       kinds: { polling: false, "telegram-errors": false, transcription: false, store: false }
     };
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["cooldown", ...ALERT_KINDS], where);
   const kinds = { ...DEFAULT_ALERTS.kinds };
   for (const kind of ALERT_KINDS) {
@@ -28905,7 +29159,7 @@ function parsePeerLimits(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_PEER_LIMITS;
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["rate-per-minute", "max-chain"], where);
   const count = /* @__PURE__ */ __name((key, fallback) => {
     const n = map[key];
@@ -28927,18 +29181,18 @@ function parseStrangers(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_STRANGERS;
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["route", "refusal", "rate-per-hour", "ask-owner", "groups"], where);
   const base = parseStrangerRules(map, DEFAULT_STRANGERS, where);
   const groups = /* @__PURE__ */ new Map();
   if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
       const chatId = Number(key);
       const at = `${where}.groups.${key}`;
       if (!Number.isSafeInteger(chatId) || chatId >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
-      const rules = entry === null ? {} : expectMap(entry, at);
+      const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, ["route", "refusal", "rate-per-hour"], at);
       groups.set(chatId, parseStrangerRules(rules, base, at));
     }
@@ -28983,19 +29237,19 @@ __name(parseStrangerRules, "parseStrangerRules");
 var BOOST_RULE_KEYS = ["thanks", "notify-owner"];
 var BOOST_THANKS_KEYS = ["text", "format", "visibility", "topic", ...ROUTE_SPEC_KEYS];
 function parseBoosts(value, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, [...BOOST_RULE_KEYS, "groups"], where);
   const hasDefault = Object.keys(map).some((key) => key !== "groups");
   const base = parseBoostRules(map, void 0, where);
   const groups = /* @__PURE__ */ new Map();
   if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
       const chatId = Number(key);
       const at = `${where}.groups.${key}`;
       if (!Number.isSafeInteger(chatId) || chatId >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
-      const rules = entry === null ? {} : expectMap(entry, at);
+      const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, BOOST_RULE_KEYS, at);
       groups.set(chatId, parseBoostRules(rules, hasDefault ? base : void 0, at));
     }
@@ -29020,7 +29274,7 @@ function parseBoostRules(map, fallback, where) {
 }
 __name(parseBoostRules, "parseBoostRules");
 function parseBoostThanks(value, where) {
-  const map = typeof value === "string" ? { text: value } : expectMap(value, where);
+  const map = typeof value === "string" ? { text: value } : expectMap2(value, where);
   rejectUnknownKeys(map, BOOST_THANKS_KEYS, where);
   const spec = asConfigError(
     () => parseRouteSpec(map, where, {
@@ -29077,19 +29331,19 @@ var WELCOME_ANSWER_KEYS = [
   ...ROUTE_SPEC_KEYS
 ];
 function parseWelcome(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS, "groups"], where);
   const hasDefault = Object.keys(map).some((key) => key !== "groups");
   const base = parseWelcomeRules(map, void 0, where, baseDir);
   const groups = /* @__PURE__ */ new Map();
   if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
       const chatId = Number(key);
       const at = `${where}.groups.${key}`;
       if (!Number.isSafeInteger(chatId) || chatId >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
-      const rules = entry === null ? {} : expectMap(entry, at);
+      const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS], at);
       groups.set(chatId, parseWelcomeRules(rules, hasDefault ? base : void 0, at, baseDir));
     }
@@ -29226,7 +29480,7 @@ function readInstructionsFile(value, where, baseDir) {
 }
 __name(readInstructionsFile, "readInstructionsFile");
 function parseWelcomeSources(value, level, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, [...WELCOME_SOURCE_KEYS], where);
   const sources = /* @__PURE__ */ new Map();
   for (const key of WELCOME_SOURCE_KEYS) {
@@ -29239,7 +29493,7 @@ function parseWelcomeSources(value, level, where, baseDir) {
       sources.set(key, "off");
       continue;
     }
-    const own = expectMap(entry, at);
+    const own = expectMap2(entry, at);
     if ("sources" in own) {
       throw new ConfigError(`${at}: sources cannot be nested`);
     }
@@ -29255,11 +29509,11 @@ function parseWelcomeSources(value, level, where, baseDir) {
 }
 __name(parseWelcomeSources, "parseWelcomeSources");
 function parseWelcomeAnswer(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
   const sources = map.sources === void 0 ? void 0 : parseWelcomeSources(map.sources, map, `${where}.sources`, baseDir);
   const spec = parseWelcomeRoute(map, where, baseDir);
-  let text3;
+  let text4;
   if (map.text !== void 0) {
     if (typeof map.text !== "string" || map.text.trim() === "") {
       throw new ConfigError(`${where}.text must be a non-empty text`);
@@ -29269,7 +29523,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
       const known = WELCOME_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
       throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
     }
-    text3 = map.text.trim();
+    text4 = map.text.trim();
   }
   const format = map.format;
   if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
@@ -29283,13 +29537,13 @@ function parseWelcomeAnswer(value, where, baseDir) {
   if (mode === "album" && photos.length > 10) {
     throw new ConfigError(`${where}.photos: an album holds at most 10 pictures`);
   }
-  if (spec.route === "deterministic" && text3 === void 0 && photos.length === 0) {
+  if (spec.route === "deterministic" && text4 === void 0 && photos.length === 0) {
     throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
   }
   const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`);
   return {
     ...spec,
-    ...text3 !== void 0 && { text: text3 },
+    ...text4 !== void 0 && { text: text4 },
     ...format !== void 0 && { format },
     photos,
     photoMode: mode,
@@ -29301,19 +29555,19 @@ __name(parseWelcomeAnswer, "parseWelcomeAnswer");
 var GUARD_RULE_KEYS = ["notify-owner", "notify-sound", "max-per-minute"];
 var GUARD_ANSWER_KEYS = ["decision", "sources", ...ROUTE_SPEC_KEYS];
 function parseGuard(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS, "groups"], where);
   const hasDefault = Object.keys(map).some((key) => key !== "groups");
   const base = parseGuardRules(map, void 0, where, baseDir);
   const groups = /* @__PURE__ */ new Map();
   if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
       const chatId = Number(key);
       const at = `${where}.groups.${key}`;
       if (!Number.isSafeInteger(chatId) || chatId >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
-      const rules = entry === null ? {} : expectMap(entry, at);
+      const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS], at);
       groups.set(chatId, parseGuardRules(rules, hasDefault ? base : void 0, at, baseDir));
     }
@@ -29368,7 +29622,7 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
   if (typeof value === "string") {
     return { route: "deterministic", decision: parseGuardDecision(value, where) };
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, GUARD_ANSWER_KEYS, where);
   let spec;
   try {
@@ -29398,7 +29652,7 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
     if (nested) {
       throw new ConfigError(`${where}: sources cannot be nested`);
     }
-    const own = expectMap(map.sources, `${where}.sources`);
+    const own = expectMap2(map.sources, `${where}.sources`);
     rejectUnknownKeys(own, [...GUARD_SOURCE_KEYS], `${where}.sources`);
     sources = /* @__PURE__ */ new Map();
     for (const key of GUARD_SOURCE_KEYS) {
@@ -29419,7 +29673,7 @@ var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 var REPO_WATCH_KEYS = ["source", "events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
 var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseWatch(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, WATCH_KEYS, where);
   const topics = map.topics === void 0 || map.topics === null ? [] : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
   return {
@@ -29430,13 +29684,13 @@ function parseWatch(value, where, baseDir) {
 __name(parseWatch, "parseWatch");
 function parseTopicWatches(value, where, baseDir) {
   const watches = [];
-  for (const [chatKey, topics] of Object.entries(expectMap(value, where))) {
+  for (const [chatKey, topics] of Object.entries(expectMap2(value, where))) {
     const at = `${where}.${chatKey}`;
     const chatId = Number(chatKey);
     if (!Number.isSafeInteger(chatId) || chatId >= 0) {
       throw new ConfigError(`${at}: topics are keyed by a group's chat id (negative)`);
     }
-    for (const [threadKey, entry] of Object.entries(expectMap(topics, at))) {
+    for (const [threadKey, entry] of Object.entries(expectMap2(topics, at))) {
       const entryAt = `${at}.${threadKey}`;
       const threadId = Number(threadKey);
       if (!Number.isSafeInteger(threadId) || threadId <= 0) {
@@ -29453,7 +29707,7 @@ __name(parseTopicWatches, "parseTopicWatches");
 var TOPIC_WATCH_KEYS = ["route", "instructions", "model", "from", "events"];
 var TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
 function parseTopicWatch(chatId, threadId, value, where, options = {}) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(
     map,
     options.files === true ? [...TOPIC_WATCH_KEYS, ...TOPIC_WATCH_FILE_KEYS] : TOPIC_WATCH_KEYS,
@@ -29508,14 +29762,14 @@ function parseTopicWatch(chatId, threadId, value, where, options = {}) {
 }
 __name(parseTopicWatch, "parseTopicWatch");
 function parseGithubWatch(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, GITHUB_WATCH_KEYS, where);
   const intervalMs = map.interval === void 0 ? DEFAULT_WATCH_INTERVAL_MS : parseShortDuration(map.interval, `${where}.interval`);
   if (intervalMs < MIN_WATCH_INTERVAL_MS) {
     throw new ConfigError(`${where}.interval must be at least 1m`);
   }
   const repos = [];
-  const entries = map.repos === void 0 ? {} : expectMap(map.repos, `${where}.repos`);
+  const entries = map.repos === void 0 ? {} : expectMap2(map.repos, `${where}.repos`);
   for (const [name, entry] of Object.entries(entries)) {
     const at = `${where}.repos.${name}`;
     if (!REPO_NAME.test(name)) {
@@ -29525,7 +29779,7 @@ function parseGithubWatch(value, where, baseDir) {
     if (repos.some((watch) => watch.repo === repo)) {
       throw new ConfigError(`${at}: ${repo} is listed twice`);
     }
-    repos.push(parseRepoWatch(repo, entry === null ? {} : expectMap(entry, at), at, baseDir));
+    repos.push(parseRepoWatch(repo, entry === null ? {} : expectMap2(entry, at), at, baseDir));
   }
   if (repos.length === 0) {
     throw new ConfigError(`${where}.repos must list at least one owner/name`);
@@ -29582,11 +29836,11 @@ function parseRepoWatch(repo, map, where, baseDir) {
   if (spec.route !== "deterministic" && (map.text !== void 0 || map.format !== void 0)) {
     throw new ConfigError(`${where}: text and format apply only to route deterministic`);
   }
-  const text3 = map.text ?? DEFAULT_WATCH_TEXT;
-  if (typeof text3 !== "string" || text3.trim() === "") {
+  const text4 = map.text ?? DEFAULT_WATCH_TEXT;
+  if (typeof text4 !== "string" || text4.trim() === "") {
     throw new ConfigError(`${where}.text must be a non-empty text`);
   }
-  const unknown = unknownPlaceholders(text3, WATCH_PLACEHOLDERS);
+  const unknown = unknownPlaceholders(text4, WATCH_PLACEHOLDERS);
   if (unknown.length > 0) {
     const known = WATCH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
     throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
@@ -29606,7 +29860,7 @@ function parseRepoWatch(repo, map, where, baseDir) {
     events,
     ...typeof chat === "number" && { chat },
     ...typeof topic === "number" && { topic },
-    text: text3.trim(),
+    text: text4.trim(),
     ...format !== void 0 && { format }
   };
 }
@@ -29614,7 +29868,7 @@ __name(parseRepoWatch, "parseRepoWatch");
 var WEBHOOKS_KEYS = ["listen", "base-path", "public", "github"];
 var GITHUB_WEBHOOK_KEYS = ["secret", "secret-file"];
 function parseWebhooks(value, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, WEBHOOKS_KEYS, where);
   const listen = map.listen ?? "127.0.0.1:8470";
   if (typeof listen !== "string") {
@@ -29640,7 +29894,7 @@ function parseWebhooks(value, where) {
   }
   let github;
   if (map.github !== void 0 && map.github !== null) {
-    const entry = expectMap(map.github, `${where}.github`);
+    const entry = expectMap2(map.github, `${where}.github`);
     rejectUnknownKeys(entry, GITHUB_WEBHOOK_KEYS, `${where}.github`);
     const secret = entry.secret;
     const file = entry["secret-file"];
@@ -29675,7 +29929,7 @@ var APPS_KEYS = [
 ];
 var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
 function parseApps(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, APPS_KEYS, where);
   const publicUrl = map["public-url"];
   if (typeof publicUrl !== "string" || !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(publicUrl.trim())) {
@@ -29707,13 +29961,13 @@ function parseApps(value, where, baseDir) {
   }
   const permanent = [];
   if (map.permanent !== void 0 && map.permanent !== null) {
-    for (const [id, raw] of Object.entries(expectMap(map.permanent, `${where}.permanent`))) {
+    for (const [id, raw] of Object.entries(expectMap2(map.permanent, `${where}.permanent`))) {
       const at = `${where}.permanent.${id}`;
       const why = checkAppId(id);
       if (why !== void 0) {
         throw new ConfigError(`${at}: ${why}`);
       }
-      const entry = expectMap(raw, at);
+      const entry = expectMap2(raw, at);
       rejectUnknownKeys(entry, PERMANENT_APP_KEYS, at);
       const mount = entry.mount;
       if (typeof mount !== "string") {
@@ -29808,7 +30062,7 @@ function parseStatusMessage(value, where) {
   if (typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be true, false, or a map with pin and disconnected-after`);
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["enabled", "pin", "disconnected-after"], where);
   const after = map["disconnected-after"];
   return {
@@ -29828,7 +30082,7 @@ __name(parseStaleAfter, "parseStaleAfter");
 var MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
 var BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];
 function parseTranscribe(value, where, baseDir) {
-  const map = value === null ? {} : expectMap(value, where);
+  const map = value === null ? {} : expectMap2(value, where);
   rejectUnknownKeys(map, ["command", ...MANAGED_KEYS, ...BEHAVIOUR_KEYS], where);
   const behaviour = {
     ...map.auto !== void 0 && map.auto !== false && { autoMaxMs: parseShortDuration(map.auto, `${where}.auto`) },
@@ -29934,20 +30188,20 @@ function withSettings(entry, where, source, read) {
     at,
     path.isAbsolute(source) ? path.dirname(source) : void 0
   );
-  let text3;
+  let text4;
   try {
-    text3 = read(file);
+    text4 = read(file);
   } catch (error2) {
     throw new ConfigError(`${at}: cannot read ${file}: ${error2.message}`);
   }
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text3);
+    raw = (0, import_yaml.parse)(text4);
   } catch (error2) {
     const line = error2.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
   }
-  const values2 = raw === null || raw === void 0 ? {} : expectMap(raw, file);
+  const values2 = raw === null || raw === void 0 ? {} : expectMap2(raw, file);
   for (const key of Object.keys(values2)) {
     if (SECRET_BOT_KEYS.includes(key)) {
       throw new ConfigError(`${file}: ${key} may not be in a settings file; keep it in ${source}`);
@@ -30327,8 +30581,8 @@ var Logger = class _Logger {
    * The old free-text logging, for call sites not yet moved to events: an
    * info record with the line as its body (still redacted).
    */
-  line = /* @__PURE__ */ __name((text3) => {
-    this.#emit("info", void 0, text3, {});
+  line = /* @__PURE__ */ __name((text4) => {
+    this.#emit("info", void 0, text4, {});
   }, "line");
   #emit(level, event, body, attributes) {
     if (!this.enabled(level)) {
@@ -30354,8 +30608,8 @@ var Logger = class _Logger {
     }
   }
   /** Removes the bot token and anything token-shaped from a text. */
-  redact(text3) {
-    let out = text3;
+  redact(text4) {
+    let out = text4;
     for (const secret of this.#options.secrets ?? []) {
       if (secret !== "") {
         out = out.split(secret).join("[token]");
@@ -30509,7 +30763,7 @@ var RecordingSpan = class {
       return;
     }
     this.#ended = true;
-    const redact = this.options.redact ?? ((text3) => text3);
+    const redact = this.options.redact ?? ((text4) => text4);
     const attributes = {};
     for (const [key, value] of Object.entries(this.#attributes)) {
       if (value !== void 0) {
@@ -30938,14 +31192,14 @@ function parseAdminAction(value) {
     }
     return v;
   }, "userId");
-  const text3 = /* @__PURE__ */ __name((name, min, max) => {
+  const text4 = /* @__PURE__ */ __name((name, min, max) => {
     const v = r[name];
     if (typeof v !== "string" || v.length < min || v.length > max) {
       throw new AdminActionError(`${name} must be a text of ${min}-${max} characters`);
     }
     return v;
   }, "text");
-  const optText = /* @__PURE__ */ __name((name, min, max) => r[name] === void 0 ? void 0 : text3(name, min, max), "optText");
+  const optText = /* @__PURE__ */ __name((name, min, max) => r[name] === void 0 ? void 0 : text4(name, min, max), "optText");
   const optBool = /* @__PURE__ */ __name((name) => {
     const v = r[name];
     if (v === void 0) {
@@ -30983,7 +31237,7 @@ function parseAdminAction(value) {
     return v;
   }, "emoji");
   const link = /* @__PURE__ */ __name(() => {
-    const v = text3("link", 1, 256);
+    const v = text4("link", 1, 256);
     if (!/^https:\/\/t\.me\/\S+$/.test(v)) {
       throw new AdminActionError("link must be a https://t.me/\u2026 invite link");
     }
@@ -31012,7 +31266,7 @@ function parseAdminAction(value) {
       }
       return {
         kind: "topic-create",
-        name: text3("name", 1, 128),
+        name: text4("name", 1, 128),
         ...defined("iconColor", iconColor),
         ...defined("iconEmoji", emoji()),
         ...defined("watch", watch)
@@ -31031,7 +31285,7 @@ function parseAdminAction(value) {
     case "topic-unpin-all":
       return { kind, threadId: int("threadId") };
     case "general-edit":
-      return { kind: "general-edit", name: text3("name", 1, 128) };
+      return { kind: "general-edit", name: text4("name", 1, 128) };
     case "general-close":
     case "general-reopen":
     case "general-hide":
@@ -31086,11 +31340,11 @@ function parseAdminAction(value) {
     case "member":
       return { kind, userId: userId() };
     case "set-title":
-      return { kind: "set-title", title: text3("title", 1, 128) };
+      return { kind: "set-title", title: text4("title", 1, 128) };
     case "set-description":
-      return { kind: "set-description", description: text3("description", 0, 255) };
+      return { kind: "set-description", description: text4("description", 0, 255) };
     case "set-photo": {
-      const path18 = text3("path", 1, 4096);
+      const path18 = text4("path", 1, 4096);
       if (!path18.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
@@ -31208,7 +31462,7 @@ function parseButton(value, where) {
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
-  const text3 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
+  const text4 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
   const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
   if (kinds.length > 1) {
     throw new Error(
@@ -31224,7 +31478,7 @@ function parseButton(value, where) {
     if (typeof button.app !== "string" || !APP_ID2.test(button.app)) {
       throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
     }
-    return { text: text3, app: button.app };
+    return { text: text4, app: button.app };
   }
   if (button.url !== void 0) {
     if (callbackOnly(button)) {
@@ -31234,7 +31488,7 @@ function parseButton(value, where) {
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
       throw new Error(`${where}: url must start with https:// or tg://`);
     }
-    return { text: text3, url };
+    return { text: text4, url };
   }
   if (button.copy !== void 0) {
     if (callbackOnly(button)) {
@@ -31242,14 +31496,14 @@ function parseButton(value, where) {
         `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
       );
     }
-    return { text: text3, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
+    return { text: text4, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
   }
   const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
   const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
   const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
   const who2 = button.who === void 0 ? void 0 : parseButtonWho(button.who, `${where} who`);
   return {
-    text: text3,
+    text: text4,
     ...label !== void 0 && { label },
     ...toast !== void 0 && { toast },
     ...reply !== void 0 && { reply },
@@ -31419,7 +31673,7 @@ function parsePollSpec(value) {
   if (unknown.length > 0) {
     throw new PollSpecError(`unknown poll setting(s): ${unknown.join(", ")}`);
   }
-  const question = text(raw.question, "question", 1, POLL_LIMITS.question);
+  const question = text2(raw.question, "question", 1, POLL_LIMITS.question);
   if (!Array.isArray(raw.options) || raw.options.length < 1) {
     throw new PollSpecError("options must be a list of 1 to 12 texts");
   }
@@ -31427,7 +31681,7 @@ function parsePollSpec(value) {
     throw new PollSpecError(`a poll has at most ${POLL_LIMITS.options} options`);
   }
   const options = raw.options.map(
-    (option, index) => text(option, `option ${index + 1}`, 1, POLL_LIMITS.option)
+    (option, index) => text2(option, `option ${index + 1}`, 1, POLL_LIMITS.option)
   );
   const type = raw.type ?? "regular";
   if (type !== "regular" && type !== "quiz") {
@@ -31461,10 +31715,10 @@ function parsePollSpec(value) {
     }
   }
   if (raw.description !== void 0) {
-    spec.description = text(raw.description, "description", 0, POLL_LIMITS.description);
+    spec.description = text2(raw.description, "description", 0, POLL_LIMITS.description);
   }
   if (raw.explanation !== void 0) {
-    spec.explanation = text(raw.explanation, "explanation", 0, POLL_LIMITS.explanation);
+    spec.explanation = text2(raw.explanation, "explanation", 0, POLL_LIMITS.explanation);
     if ((spec.explanation.match(/\n/g) ?? []).length > 2) {
       throw new PollSpecError("explanation may have at most 2 line breaks");
     }
@@ -31512,7 +31766,7 @@ function parsePollSpec(value) {
   return spec;
 }
 __name(parsePollSpec, "parsePollSpec");
-function text(value, name, min, max) {
+function text2(value, name, min, max) {
   if (typeof value !== "string") {
     throw new PollSpecError(`${name} must be a text`);
   }
@@ -31524,7 +31778,7 @@ function text(value, name, min, max) {
   }
   return trimmed;
 }
-__name(text, "text");
+__name(text2, "text");
 var POLL_COMMENT_CHARS = 300;
 
 // src/shared/stickers.ts
@@ -31551,7 +31805,7 @@ function parseStickersAction(value) {
   const map = object(value, "action");
   const kind = map.kind;
   if (kind === "create") {
-    const dir = text2(map, "dir", MAX_PATH, true);
+    const dir = text3(map, "dir", MAX_PATH, true);
     if (!dir.startsWith("/")) {
       throw new Error("dir must be an absolute path");
     }
@@ -31572,7 +31826,7 @@ function parseStickersAction(value) {
   if (op === "list") {
     return { kind, op };
   }
-  const name = text2(map, "name", 64, true);
+  const name = text3(map, "name", 64, true);
   const position = /* @__PURE__ */ __name(() => {
     const entry = map.position;
     if (typeof entry !== "number" || !Number.isSafeInteger(entry) || entry < -200 || entry > 200) {
@@ -31661,7 +31915,7 @@ function object(value, what) {
   return value;
 }
 __name(object, "object");
-function text2(map, key, max, required) {
+function text3(map, key, max, required) {
   const entry = map[key];
   if (entry === void 0 || entry === null) {
     if (required) {
@@ -31674,9 +31928,9 @@ function text2(map, key, max, required) {
   }
   return entry;
 }
-__name(text2, "text");
+__name(text3, "text");
 function title(map) {
-  return text2(map, "title", 64, true);
+  return text3(map, "title", 64, true);
 }
 __name(title, "title");
 function optionalInteger(map, key) {
@@ -31693,7 +31947,7 @@ __name(optionalInteger, "optionalInteger");
 function parseSource(value) {
   const map = object(value, "source");
   if (map.path !== void 0) {
-    const path18 = text2(map, "path", MAX_PATH, true);
+    const path18 = text3(map, "path", MAX_PATH, true);
     if (!path18.startsWith("/")) {
       throw new Error("source path must be absolute");
     }
@@ -31860,7 +32114,7 @@ function parseBotsAsk(record) {
       throw new ProtocolError(`${act} takes no ${key}`);
     }
   }
-  const text3 = /* @__PURE__ */ __name((key, max, min = 0) => {
+  const text4 = /* @__PURE__ */ __name((key, max, min = 0) => {
     const value = record[key];
     if (value === void 0) {
       return void 0;
@@ -31872,14 +32126,14 @@ function parseBotsAsk(record) {
   }, "text");
   const ask = { action: act };
   if (act === "create") {
-    const username = text3("username", 33);
+    const username = text4("username", 33);
     if (username === void 0 || !BOT_USERNAME.test(username.replace(/^@/, ""))) {
       throw new ProtocolError(
         'username must be 5-32 letters, digits and _, start with a letter and end in "bot"'
       );
     }
     ask.username = username.replace(/^@/, "");
-    const name = text3("name", 64, 1);
+    const name = text4("name", 64, 1);
     if (name !== void 0) {
       ask.name = name;
     }
@@ -31910,9 +32164,9 @@ function parseBotsAsk(record) {
     return ask;
   }
   if (act === "profile") {
-    const name = text3("name", 64, 1);
-    const description = text3("description", 512);
-    const shortDescription = text3("shortDescription", 120);
+    const name = text4("name", 64, 1);
+    const description = text4("description", 512);
+    const shortDescription = text4("shortDescription", 120);
     const commands = record.commands;
     if (commands !== void 0) {
       if (!Array.isArray(commands) || commands.length > 100 || !commands.every(
@@ -32331,9 +32585,9 @@ function parseRequestKind(record) {
     case "history-count": {
       const chatId = optionalInteger2(record, "chatId");
       const threadId = optionalInteger2(record, "threadId");
-      for (const flag of ["unread", "kept", "pinned"]) {
-        if (record[flag] !== void 0 && typeof record[flag] !== "boolean") {
-          throw new ProtocolError(`${flag} must be true or false`);
+      for (const flag2 of ["unread", "kept", "pinned"]) {
+        if (record[flag2] !== void 0 && typeof record[flag2] !== "boolean") {
+          throw new ProtocolError(`${flag2} must be true or false`);
         }
       }
       let tag;
@@ -32427,14 +32681,14 @@ function parseRequestKind(record) {
     case "logs":
       return { id, type, sessionId, query: parseLogsQuery(record.query) };
     case "send": {
-      const text3 = field(record, "text", LIMITS.text);
+      const text4 = field(record, "text", LIMITS.text);
       const chatId = optionalInteger2(record, "chatId");
       const threadId = optionalInteger2(record, "threadId");
       return {
         id,
         type,
         sessionId,
-        text: text3,
+        text: text4,
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId },
         ...notifyReactions(record) && { notifyReactions: true },
@@ -32500,7 +32754,7 @@ function parseRequestKind(record) {
     case "edit": {
       const chatId = optionalInteger2(record, "chatId");
       const ref = ownMessageRef(record);
-      const text3 = record.text === void 0 ? void 0 : field(record, "text", LIMITS.text);
+      const text4 = record.text === void 0 ? void 0 : field(record, "text", LIMITS.text);
       const caption = record.caption;
       if (caption !== void 0 && (typeof caption !== "string" || caption.length > SEND_MEDIA_LIMITS.caption)) {
         throw new ProtocolError(
@@ -32517,10 +32771,10 @@ function parseRequestKind(record) {
       if (record.removeButtons === true && buttons.buttons !== void 0) {
         throw new ProtocolError("give buttons or removeButtons, not both");
       }
-      if (text3 !== void 0 && caption !== void 0) {
+      if (text4 !== void 0 && caption !== void 0) {
         throw new ProtocolError("a message has a text or a caption: edit one of them");
       }
-      if (text3 === void 0 && caption === void 0 && buttons.buttons === void 0 && record.removeButtons !== true) {
+      if (text4 === void 0 && caption === void 0 && buttons.buttons === void 0 && record.removeButtons !== true) {
         throw new ProtocolError("nothing to change: give text, caption, buttons or removeButtons");
       }
       const { pin: _pin, ...formatting } = formattingOption(record);
@@ -32530,7 +32784,7 @@ function parseRequestKind(record) {
         sessionId,
         ...chatId !== void 0 && { chatId },
         ...ref,
-        ...text3 !== void 0 && { text: text3 },
+        ...text4 !== void 0 && { text: text4 },
         ...typeof caption === "string" && { caption },
         ...record.removeButtons === true && { removeButtons: true },
         ...buttons,
@@ -32649,8 +32903,8 @@ function parseRequestKind(record) {
       if (welcomeId === void 0 || welcomeId <= 0) {
         throw new ProtocolError("welcomeId must be the id of a welcome request");
       }
-      const { text: text3, by, photo } = record;
-      if (typeof text3 !== "string" || text3.trim() === "" || text3.length > LIMITS.text) {
+      const { text: text4, by, photo } = record;
+      if (typeof text4 !== "string" || text4.trim() === "" || text4.length > LIMITS.text) {
         throw new ProtocolError("text must be a non-empty welcome text");
       }
       if (by !== "triage" && by !== "delegate") {
@@ -32664,7 +32918,7 @@ function parseRequestKind(record) {
         type,
         sessionId,
         welcomeId,
-        text: text3,
+        text: text4,
         by,
         ...photo !== void 0 && { photo }
       };
@@ -33309,8 +33563,8 @@ async function restartSidecar(target, deps) {
 }
 __name(restartSidecar, "restartSidecar");
 async function lockPid(file) {
-  const text3 = await readFile2(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text3.trim(), 10);
+  const text4 = await readFile2(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text4.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(lockPid, "lockPid");
@@ -34026,7 +34280,7 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
   if (from.is_bot) {
     return routePeer(message, bot, access);
   }
-  const text3 = messageText(message);
+  const text4 = messageText(message);
   if (message.forward_origin !== void 0) {
     if (chat.type !== "private") {
       return { action: "ignore", reason: "forwarded" };
@@ -34073,7 +34327,7 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
     if (from.id !== access.ownerId && !access.dmUsers.has(from.id)) {
       return { action: "refuse" };
     }
-    return deliverable(message, text3);
+    return deliverable(message, text4);
   }
   if (!toBot && !mentionsBot(message, bot) && !repliesToAddressed(message, bot, access)) {
     return { action: "ignore", reason: "not-addressed" };
@@ -34081,7 +34335,7 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
   if (from.id !== access.ownerId && !access.groupUsers.has(from.id)) {
     return { action: "ignore", reason: "not-allowed" };
   }
-  return deliverable(message, text3);
+  return deliverable(message, text4);
 }
 __name(route, "route");
 function routePeer(message, bot, access) {
@@ -34100,9 +34354,9 @@ function routePeer(message, bot, access) {
   return routed.action === "forward" ? { ...routed, peer: true } : routed;
 }
 __name(routePeer, "routePeer");
-function deliverable(message, text3) {
-  if (text3) {
-    return { action: "forward", text: text3 };
+function deliverable(message, text4) {
+  if (text4) {
+    return { action: "forward", text: text4 };
   }
   return mediaOf(message) !== void 0 ? { action: "forward", text: "" } : { action: "ignore", reason: "no-text" };
 }
@@ -34116,16 +34370,16 @@ function botCommand(message, bot) {
 }
 __name(botCommand, "botCommand");
 function addressedCommand(message, bot) {
-  const text3 = message.text;
+  const text4 = message.text;
   const first = message.entities?.find((entity) => entity.offset === 0);
-  if (text3 === void 0 || first?.type !== "bot_command") {
+  if (text4 === void 0 || first?.type !== "bot_command") {
     return void 0;
   }
-  const [name = "", target] = text3.slice(1, first.length).toLowerCase().split("@");
+  const [name = "", target] = text4.slice(1, first.length).toLowerCase().split("@");
   if (target !== void 0 && target !== bot.username.toLowerCase()) {
     return void 0;
   }
-  return { name, args: text3.slice(first.length).trim(), explicit: target !== void 0 };
+  return { name, args: text4.slice(first.length).trim(), explicit: target !== void 0 };
 }
 __name(addressedCommand, "addressedCommand");
 function isEphemeral(message) {
@@ -34152,11 +34406,11 @@ function replyTarget(message) {
   return message.is_topic_message === true && target.message_id === message.message_thread_id ? void 0 : target;
 }
 __name(replyTarget, "replyTarget");
-function textWithLinks(text3, entities) {
+function textWithLinks(text4, entities) {
   const links = (entities ?? []).filter(
     (entity) => entity.type === "text_link" && typeof entity.url === "string" && entity.url !== ""
-  ).filter((entity) => text3.slice(entity.offset, entity.offset + entity.length) !== entity.url).sort((a, b) => b.offset + b.length - (a.offset + a.length));
-  let out = text3;
+  ).filter((entity) => text4.slice(entity.offset, entity.offset + entity.length) !== entity.url).sort((a, b) => b.offset + b.length - (a.offset + a.length));
+  let out = text4;
   for (const link of links) {
     const end = link.offset + link.length;
     if (end > out.length) {
@@ -34183,7 +34437,7 @@ function messageText(message) {
 }
 __name(messageText, "messageText");
 function mentionsBot(message, bot) {
-  const text3 = message.text ?? message.caption ?? "";
+  const text4 = message.text ?? message.caption ?? "";
   const entities = message.text !== void 0 ? message.entities : message.caption_entities;
   const handle2 = `@${bot.username}`.toLowerCase();
   return (entities ?? []).some((entity) => {
@@ -34191,7 +34445,7 @@ function mentionsBot(message, bot) {
       return entity.user?.id === bot.id;
     }
     if (entity.type === "mention") {
-      return text3.slice(entity.offset, entity.offset + entity.length).toLowerCase() === handle2;
+      return text4.slice(entity.offset, entity.offset + entity.length).toLowerCase() === handle2;
     }
     return false;
   });
@@ -34397,12 +34651,12 @@ var WelcomeService = class {
    * A helper's welcome for a pending join: posted once, where the settings
    * say. `photo` must be the file name of one of the level's pictures.
    */
-  async postFromHelper(welcomeId, text3, by, photo) {
+  async postFromHelper(welcomeId, text4, by, photo) {
     const pending3 = this.#pending.get(welcomeId);
     if (pending3 === void 0) {
       throw new Error(`no welcome ${welcomeId} is waiting (already posted, or too late)`);
     }
-    const trimmed = text3.trim();
+    const trimmed = text4.trim();
     if (trimmed === "") {
       throw new Error("the welcome text is empty");
     }
@@ -34467,7 +34721,7 @@ var WelcomeService = class {
     }
   }
   async #postFromSettings(answer2, values2, where, userId) {
-    const text3 = answer2.text === void 0 ? void 0 : renderWelcome(answer2.text, answer2.format, values2);
+    const text4 = answer2.text === void 0 ? void 0 : renderWelcome(answer2.text, answer2.format, values2);
     let photos = [];
     if (answer2.photos.length > 0) {
       if (answer2.photoMode === "album" && where.visibility === "public") {
@@ -34484,7 +34738,7 @@ var WelcomeService = class {
           chatId: where.chatId,
           ...where.threadId !== void 0 && { threadId: where.threadId },
           ...where.visibility === "ephemeral" && { ephemeralTo: userId },
-          ...text3 !== void 0 && { text: text3 },
+          ...text4 !== void 0 && { text: text4 },
           photos,
           by: "sidecar"
         },
@@ -34753,11 +35007,11 @@ var AdminService = class {
     return rights;
   }
   async #askOwner(id, summary, requestedBy, [yes, no] = ["\u2705 Confirm", "\u2716 Cancel"]) {
-    const text3 = `\u{1F510} ${requestedBy} asks to ${summary}.
+    const text4 = `\u{1F510} ${requestedBy} asks to ${summary}.
 Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     let messageId;
     try {
-      [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text3, {
+      [messageId] = await this.#deps.telegram.send(this.#deps.ownerId, text4, {
         replyMarkup: {
           inline_keyboard: [
             [
@@ -34821,9 +35075,9 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     if (match === null) {
       return false;
     }
-    const answer2 = /* @__PURE__ */ __name(async (text3) => {
+    const answer2 = /* @__PURE__ */ __name(async (text4) => {
       try {
-        await this.#deps.telegram.answerCallback(press.id, text3);
+        await this.#deps.telegram.answerCallback(press.id, text4);
       } catch (error2) {
         this.#deps.log(`answering a confirmation press failed: ${error2.message}`);
       }
@@ -35206,9 +35460,9 @@ var Alerts = class {
     }
     await this.#send(kind, line, "alert-recovered", "recovered");
   }
-  async #send(kind, text3, notice, phase) {
+  async #send(kind, text4, notice, phase) {
     try {
-      const messageId = await this.#deps.send(text3, notice);
+      const messageId = await this.#deps.send(text4, notice);
       this.#deps.count(kind, phase);
       return messageId;
     } catch (error2) {
@@ -35285,9 +35539,9 @@ function randomTokenKey() {
   return randomBytes2(32);
 }
 __name(randomTokenKey, "randomTokenKey");
-function mac(key, purpose, text3) {
+function mac(key, purpose, text4) {
   return createHmac("sha256", key).update(`${purpose}
-${text3}`).digest("base64url");
+${text4}`).digest("base64url");
 }
 __name(mac, "mac");
 function same(a, b) {
@@ -36124,12 +36378,12 @@ var AppEvents = class {
     log2.events.push(entry);
     log2.bytes += entry.bytes;
     this.#prune(log2);
-    const text3 = frame(entry);
+    const text4 = frame(entry);
     let streams = 0;
     for (const sub of [...this.#subs]) {
       if (sub.app === app && this.#wants(sub, entry)) {
         streams += 1;
-        if (!sub.write(text3)) {
+        if (!sub.write(text4)) {
           this.#drop(sub);
         }
       }
@@ -37997,14 +38251,14 @@ var AppsService = class {
         `${userId} may not open ${app.id} (access: ${describeAccess(app.spec.access)}); change its access first`
       );
     }
-    const text3 = action.text ?? app.title.slice(0, 64);
-    await setMenuButton(userId, { text: text3, url: this.url(app) });
+    const text4 = action.text ?? app.title.slice(0, 64);
+    await setMenuButton(userId, { text: text4, url: this.url(app) });
     this.#deps.events.info("apps.menu_set", "a chat's menu button opens an app", {
       app: app.id,
       user_id: userId
     });
     return {
-      summary: `${who2[0]?.toUpperCase()}${who2.slice(1)} menu button "${text3}" now opens ${app.id} inside Telegram.`
+      summary: `${who2[0]?.toUpperCase()}${who2.slice(1)} menu button "${text4}" now opens ${app.id} inside Telegram.`
     };
   }
   async #defaultMenu(setMenuButton, action) {
@@ -38019,24 +38273,24 @@ var AppsService = class {
       );
     }
     if (action.list === true) {
-      const text4 = action.text ?? "Apps";
-      await setMenuButton(void 0, { text: text4, url: this.launcherUrl() });
+      const text5 = action.text ?? "Apps";
+      await setMenuButton(void 0, { text: text5, url: this.launcherUrl() });
       this.#deps.events.info("apps.menu_set", "the bot's menu button opens the list of apps", {});
       return {
-        summary: `The bot's menu button "${text4}" now opens the list of apps each person may open. ${overrides}`
+        summary: `The bot's menu button "${text5}" now opens the list of apps each person may open. ${overrides}`
       };
     }
     const app = this.#apps.get(action.app);
     if (app === void 0 || app.discardedAt !== void 0) {
       throw new AppsError(`there is no app ${action.app}`);
     }
-    const text3 = action.text ?? app.title.slice(0, 64);
-    await setMenuButton(void 0, { text: text3, url: this.launcherUrl(app) });
+    const text4 = action.text ?? app.title.slice(0, 64);
+    await setMenuButton(void 0, { text: text4, url: this.launcherUrl(app) });
     this.#deps.events.info("apps.menu_set", "the bot's menu button opens an app", {
       app: app.id
     });
     return {
-      summary: `The bot's menu button "${text3}" now opens ${app.id} in every private chat (access: ${describeAccess(app.spec.access)}; others see the apps they may open). ${overrides}`
+      summary: `The bot's menu button "${text4}" now opens ${app.id} in every private chat (access: ${describeAccess(app.spec.access)}; others see the apps they may open). ${overrides}`
     };
   }
   /** `apps direct_links`: the recorded /newapp links. */
@@ -39114,7 +39368,7 @@ var AppsHttp = class {
         },
         key,
         ...channels !== void 0 && { channels },
-        write: /* @__PURE__ */ __name((text3) => {
+        write: /* @__PURE__ */ __name((text4) => {
           if (!open4 || res.writableEnded || res.destroyed) {
             return false;
           }
@@ -39127,7 +39381,7 @@ var AppsHttp = class {
               "x-accel-buffering": "no"
             });
           }
-          res.write(text3);
+          res.write(text4);
           return true;
         }, "write"),
         end: /* @__PURE__ */ __name(() => {
@@ -39197,8 +39451,8 @@ var AppsHttp = class {
       return void 0;
     }
     try {
-      const text3 = (await readFile4(absolute, "utf8")).trim();
-      return text3 === "" ? void 0 : text3.slice(0, MAX_ROUTE_INSTRUCTIONS);
+      const text4 = (await readFile4(absolute, "utf8")).trim();
+      return text4 === "" ? void 0 : text4.slice(0, MAX_ROUTE_INSTRUCTIONS);
     } catch {
       return void 0;
     }
@@ -39328,12 +39582,12 @@ async function readJson(req, cap) {
   if (size > cap) {
     return tooLarge;
   }
-  const text3 = Buffer.concat(chunks).toString("utf8").trim();
-  if (text3 === "") {
+  const text4 = Buffer.concat(chunks).toString("utf8").trim();
+  if (text4 === "") {
     return { ok: true, value: void 0 };
   }
   try {
-    return { ok: true, value: JSON.parse(text3) };
+    return { ok: true, value: JSON.parse(text4) };
   } catch {
     return { ok: false, status: 400, code: "bad_request", message: "the body must be JSON" };
   }
@@ -39363,23 +39617,23 @@ function error(code, message) {
 }
 __name(error, "error");
 function json(res, status, headers, body, extra = {}) {
-  const text3 = JSON.stringify(body);
+  const text4 = JSON.stringify(body);
   res.writeHead(status, {
     ...headers,
     ...extra,
     "content-type": "application/json; charset=utf-8",
-    "content-length": String(Buffer.byteLength(text3))
+    "content-length": String(Buffer.byteLength(text4))
   });
-  res.end(text3);
+  res.end(text4);
 }
 __name(json, "json");
-function plain(res, status, text3) {
+function plain(res, status, text4) {
   res.writeHead(status, {
     "content-type": "text/plain; charset=utf-8",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff"
   });
-  res.end(`${text3}
+  res.end(`${text4}
 `);
 }
 __name(plain, "plain");
@@ -39396,8 +39650,8 @@ function page(res, status, message, headers = {}) {
   res.end(body);
 }
 __name(page, "page");
-function escapeHtml(text3) {
-  return text3.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+function escapeHtml(text4) {
+  return text4.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 __name(escapeHtml, "escapeHtml");
 
@@ -39500,13 +39754,13 @@ var BoostService = class {
       return;
     }
     const values2 = boostValues(user, update.chat.title, count);
-    const text3 = renderTemplate(thanks.text, thanks.format, values2);
+    const text4 = renderTemplate(thanks.text, thanks.format, values2);
     try {
       await this.#deps.post({
         chatId: update.chat.id,
         ...thanks.topic !== void 0 && { threadId: thanks.topic },
         ...thanks.visibility === "ephemeral" && { ephemeralTo: user.id },
-        text: text3
+        text: text4
       });
     } catch (error2) {
       this.#deps.events.warn("chat.boost.thanks_failed", "thanking a booster failed", {
@@ -39521,9 +39775,9 @@ var BoostService = class {
     const who2 = user === void 0 ? "An unclaimed giveaway" : user.username !== void 0 ? `@${user.username}` : senderName(user) ?? `User ${user.id}`;
     const group = update.chat.title ?? `chat ${update.chat.id}`;
     const source = update.source.replace("_", " ");
-    const text3 = update.kind === "added" ? `\u{1F680} ${who2} boosted "${group}" (${source}). Active boosts: ${count}.` : `${who2}'s boost of "${group}" was removed (${source}). Active boosts: ${count}.`;
+    const text4 = update.kind === "added" ? `\u{1F680} ${who2} boosted "${group}" (${source}). Active boosts: ${count}.` : `${who2}'s boost of "${group}" was removed (${source}). Active boosts: ${count}.`;
     try {
-      await this.#deps.tellOwner(text3);
+      await this.#deps.tellOwner(text4);
     } catch (error2) {
       this.#deps.events.warn("chat.boost.notice_failed", "telling the owner of a boost failed", {
         chat_id: update.chat.id,
@@ -39896,8 +40150,8 @@ var CodeCommands = class {
       case "chatAction":
         return this.#chatAction(target, args);
       case "log": {
-        const text3 = requireText(args.text, "text", 2e3);
-        this.#deps.events.info("commands.log", text3, { command: name });
+        const text4 = requireText(args.text, "text", 2e3);
+        this.#deps.events.info("commands.log", text4, { command: name });
         return {};
       }
     }
@@ -39925,7 +40179,7 @@ var CodeCommands = class {
         );
       }
     }
-    const text3 = requireText(args.text, "text", toOwner ? 4096 : 4096 * 4);
+    const text4 = requireText(args.text, "text", toOwner ? 4096 : 4096 * 4);
     if (toOwner) {
       this.#countOwnerSend(name);
     }
@@ -39949,7 +40203,7 @@ var CodeCommands = class {
       where,
       target,
       reply.replyTo,
-      (replyTo) => this.#deps.host.send(where, text3, {
+      (replyTo) => this.#deps.host.send(where, text4, {
         ...formatOf(args),
         ...!toOwner && buttonsOf(name, args),
         ...!toOwner && args.once === true && { once: true },
@@ -40577,13 +40831,13 @@ async function inlineCommand(args, context) {
       return INLINE_USAGE;
     }
     const bot = await settings.describe();
-    return describeInline(bot, verb === "status" ? void 0 : verb);
+    return describeInline(bot, verb === "status" ? void 0 : verb, settings.keywords?.());
   } catch (error2) {
     return `Telegram refused: ${error2.message}`;
   }
 }
 __name(inlineCommand, "inlineCommand");
-function describeInline(bot, changed) {
+function describeInline(bot, changed, keywords) {
   const on = bot.supportsInlineQueries === true;
   const state = `Inline mode is ${on ? "on" : "off"}`;
   const hint = `placeholder: ${bot.inlineQueryPlaceholder === void 0 ? "Telegram's default" : `"${bot.inlineQueryPlaceholder}"`}`;
@@ -40591,8 +40845,14 @@ function describeInline(bot, changed) {
   if (changed === "on" && !on) {
     lines.push("Telegram still reports it off; it may take a moment to apply.");
   }
-  if (on) {
-    lines.push(`Inline queries (@${bot.username} \u2026) are not answered yet.`);
+  if (keywords === void 0) {
+    if (on) {
+      lines.push(
+        `Inline queries (@${bot.username} \u2026) are not answered: there is no inline: config.`
+      );
+    }
+  } else {
+    lines.push(`Keywords: ${keywords.map((keyword) => `@${bot.username} ${keyword}`).join(", ")}.`);
   }
   return lines.join("\n");
 }
@@ -41788,6 +42048,40 @@ function parseBoostUpdate(kind, raw) {
   return { ...base, kind, removedAt: u.remove_date };
 }
 __name(parseBoostUpdate, "parseBoostUpdate");
+function parseInlineUpdate(kind, raw) {
+  if (raw === null || typeof raw !== "object") {
+    return void 0;
+  }
+  const u = raw;
+  const from = u.from;
+  if (from === void 0 || typeof from.id !== "number") {
+    return void 0;
+  }
+  const sender = { id: from.id, isBot: from.is_bot === true };
+  if (kind === "query") {
+    if (typeof u.id !== "string" || typeof u.query !== "string") {
+      return void 0;
+    }
+    return {
+      kind,
+      id: u.id,
+      from: sender,
+      query: u.query,
+      offset: typeof u.offset === "string" ? u.offset : "",
+      ...typeof u.chat_type === "string" && { chatType: u.chat_type }
+    };
+  }
+  if (typeof u.result_id !== "string") {
+    return void 0;
+  }
+  return {
+    kind,
+    resultId: u.result_id,
+    from: sender,
+    ...typeof u.inline_message_id === "string" && { inlineMessageId: u.inline_message_id }
+  };
+}
+__name(parseInlineUpdate, "parseInlineUpdate");
 var Telegram = class {
   static {
     __name(this, "Telegram");
@@ -42033,12 +42327,12 @@ var Telegram = class {
       await this.#api.sendChatAction(chatId, action);
     }
   }
-  async send(chatId, text3, options = {}) {
+  async send(chatId, text4, options = {}) {
     const { ephemeral, replyMarkup } = options;
     let thread = options.threadId;
     const ids = [];
     let first = true;
-    const parts = splitFormatted({ text: text3, entities: options.entities ?? [] }, MAX_MESSAGE_LENGTH);
+    const parts = splitFormatted({ text: text4, entities: options.entities ?? [] }, MAX_MESSAGE_LENGTH);
     for (const [index, { text: part, entities }] of parts.entries()) {
       const target = ephemeral === void 0 || first ? ephemeral : { receiverId: ephemeral.receiverId };
       const reply = first && ephemeral === void 0 && options.replyTo !== void 0 ? {
@@ -42079,8 +42373,8 @@ var Telegram = class {
     }
     return ids;
   }
-  async answerCallback(callbackId, text3) {
-    await this.#api.answerCallbackQuery(callbackId, text3 === void 0 ? {} : { text: text3 });
+  async answerCallback(callbackId, text4) {
+    await this.#api.answerCallbackQuery(callbackId, text4 === void 0 ? {} : { text: text4 });
   }
   async removeButtons(chatId, messageId) {
     await this.#api.editMessageReplyMarkup(chatId, messageId, {
@@ -42131,6 +42425,9 @@ var Telegram = class {
       },
       ...settings.inlineQueryPlaceholder !== void 0 && {
         inline_query_placeholder: settings.inlineQueryPlaceholder
+      },
+      ...settings.inlineFeedback !== void 0 && {
+        inline_feedback_share_denominator: settings.inlineFeedback
       }
     });
   }
@@ -42179,7 +42476,7 @@ var Telegram = class {
   get polling() {
     return this.#bot?.isRunning() ?? false;
   }
-  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost, onUnrecognised) {
+  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost, onUnrecognised, onInline) {
     if (this.#bot !== void 0) {
       throw new Error("already polling");
     }
@@ -42228,6 +42525,16 @@ var Telegram = class {
           return;
         }
         return next();
+      });
+    }
+    if (onInline !== void 0) {
+      bot.on("inline_query", (ctx) => {
+        const update = parseInlineUpdate("query", ctx.inlineQuery);
+        return update === void 0 ? void 0 : onInline(update);
+      });
+      bot.on("chosen_inline_result", (ctx) => {
+        const update = parseInlineUpdate("chosen", ctx.chosenInlineResult);
+        return update === void 0 ? void 0 : onInline(update);
       });
     }
     bot.on("message", (ctx) => onMessage(ctx.message));
@@ -42335,7 +42642,9 @@ var Telegram = class {
         "managed_bot",
         // Group boosts (administrators only, by name).
         "chat_boost",
-        "removed_chat_boost"
+        "removed_chat_boost",
+        // Inline mode, only when configured (inline:), so a bot without it gets none.
+        ...onInline === void 0 ? [] : ["inline_query", "chosen_inline_result"]
       ]
     }).then(
       () => ({ kind: "stopped" }),
@@ -42735,7 +43044,7 @@ function dmTopicPort(port, threads) {
     }
   }
   __name(deliver, "deliver");
-  const send = /* @__PURE__ */ __name((chatId, text3, options = {}) => deliver(chatId, options, (o) => port.send(chatId, text3, o)), "send");
+  const send = /* @__PURE__ */ __name((chatId, text4, options = {}) => deliver(chatId, options, (o) => port.send(chatId, text4, o)), "send");
   const sendMedia2 = /* @__PURE__ */ __name((chatId, files, options) => deliver(chatId, options, (o) => port.sendMedia(chatId, files, o)), "sendMedia");
   return new Proxy(port, {
     get(target, property) {
@@ -43018,8 +43327,8 @@ var GithubProxy = class {
     };
     return secret;
   }
-  #log(event, text3, repo, path18, status) {
-    this.#deps.log?.(event, text3, { repo, path: path18, ...status !== void 0 && { status } });
+  #log(event, text4, repo, path18, status) {
+    this.#deps.log?.(event, text4, { repo, path: path18, ...status !== void 0 && { status } });
   }
 };
 function fail(status, code, message, headers = {}) {
@@ -43502,9 +43811,9 @@ var GuardService = class {
     this.#rate.set(chatId, times);
     return true;
   }
-  async #edit(messageId, text3, keyboard) {
+  async #edit(messageId, text4, keyboard) {
     try {
-      await this.#deps.editOwnerMessage(messageId, text3, keyboard);
+      await this.#deps.editOwnerMessage(messageId, text4, keyboard);
     } catch (error2) {
       const message = error2.message;
       if (!/message is not modified/i.test(message)) {
@@ -43616,6 +43925,356 @@ function groupText(record) {
 }
 __name(groupText, "groupText");
 
+// src/sidecar/inline.ts
+var STRANGER_CACHE_SECONDS = 300;
+var STICKER_SET_TTL_MS = 5 * 6e4;
+var MAX_CACHED2 = 2e3;
+var FAILED_CACHE_SECONDS = 5;
+var EMPTY = "(empty)";
+var MENU = "(menu)";
+var InlineService = class {
+  static {
+    __name(this, "InlineService");
+  }
+  #d;
+  #cache = /* @__PURE__ */ new Map();
+  #sets = /* @__PURE__ */ new Map();
+  #answered = /* @__PURE__ */ new Map();
+  #chosen = /* @__PURE__ */ new Map();
+  #people = /* @__PURE__ */ new Set();
+  #strangers = 0;
+  constructor(deps) {
+    this.#d = deps;
+  }
+  get config() {
+    return this.#d.config;
+  }
+  async onUpdate(update) {
+    if (update.kind === "chosen") {
+      this.#onChosen(update);
+      return;
+    }
+    const started = this.#now();
+    const computed = await this.compute(
+      update.from.id,
+      update.query,
+      update.offset,
+      update.from.isBot
+    );
+    if (computed.outcome === "no-access") {
+      this.#strangers++;
+    } else {
+      this.#people.add(update.from.id);
+      this.#answered.set(computed.handler, (this.#answered.get(computed.handler) ?? 0) + 1);
+    }
+    try {
+      await this.#d.answer(update.id, computed.answer);
+    } catch (error2) {
+      this.#d.events.warn("inline.answer_failed", "Telegram refused an inline answer", {
+        handler: computed.handler,
+        user_id: update.from.id,
+        error: error2.message
+      });
+      return;
+    }
+    if (computed.outcome === "no-access") {
+      return;
+    }
+    const attributes = {
+      handler: computed.handler,
+      user_id: update.from.id,
+      chat_type: update.chatType,
+      outcome: computed.outcome,
+      results: computed.answer.results.length,
+      ms: this.#now() - started
+    };
+    if (this.#d.events.enabled("debug")) {
+      this.#d.events.debug("inline.answered", "answered an inline query", {
+        ...attributes,
+        query_start: update.query.slice(0, 32)
+      });
+    } else {
+      this.#d.events.info("inline.answered", "answered an inline query", attributes);
+    }
+  }
+  /** The answer to one query; exported for tests. */
+  async compute(userId, query, offset, isBot = false) {
+    const person2 = isBot ? "none" : this.#person(userId);
+    if (person2 === "none") {
+      return {
+        answer: { results: [], cacheTime: STRANGER_CACHE_SECONDS },
+        handler: EMPTY,
+        outcome: "no-access",
+        cache: false
+      };
+    }
+    const normalized = query.trim().replace(/\s+/g, " ");
+    const key = `${userId}\0${normalized}\0${offset}`;
+    const now = this.#now();
+    const cached = this.#cache.get(key);
+    if (cached !== void 0 && cached.until > now) {
+      return {
+        answer: cached.answer,
+        handler: cached.handler,
+        outcome: cached.outcome,
+        cache: true
+      };
+    }
+    const computed = await this.#compute(userId, person2, normalized, offset);
+    if (computed.cache && computed.answer.cacheTime > 0) {
+      if (this.#cache.size >= MAX_CACHED2) {
+        this.#evict(now);
+      }
+      this.#cache.set(key, {
+        answer: computed.answer,
+        handler: computed.handler,
+        outcome: computed.outcome,
+        until: now + computed.answer.cacheTime * 1e3
+      });
+    }
+    return computed;
+  }
+  /** Drops every cached answer (after a config or access change). */
+  clearCache() {
+    this.#cache.clear();
+    this.#sets.clear();
+  }
+  summary() {
+    const config = this.#d.config;
+    return {
+      handlers: [...config.handlers.values()].map((handler) => ({
+        keyword: handler.keyword,
+        type: handler.type,
+        access: typeof handler.access === "string" ? handler.access : `${handler.access.users.length} listed people`,
+        ...handler.description !== void 0 && { description: handler.description }
+      })),
+      ...config.default !== void 0 && { default: config.default },
+      menu: config.menu,
+      groupUsers: config.groupUsers,
+      cacheSeconds: Math.round(config.cacheMs / 1e3),
+      counts: {
+        answered: Object.fromEntries(this.#answered),
+        chosen: Object.fromEntries(this.#chosen),
+        strangers: this.#strangers,
+        people: this.#people.size
+      }
+    };
+  }
+  async #compute(userId, person2, query, offset) {
+    const config = this.#d.config;
+    const cacheTime = Math.round(config.cacheMs / 1e3);
+    const empty = /* @__PURE__ */ __name(() => ({
+      answer: { results: [], cacheTime },
+      handler: EMPTY,
+      outcome: "empty",
+      cache: true
+    }), "empty");
+    if (query === "") {
+      return config.menu ? this.#menu(userId, person2, cacheTime) : empty();
+    }
+    const word = query.split(" ")[0].toLowerCase();
+    let handler = config.handlers.get(word);
+    let argument = query.slice(word.length).trim();
+    if (handler === void 0 && config.default !== void 0) {
+      handler = config.handlers.get(config.default);
+      argument = query;
+    }
+    if (handler === void 0 || !this.#allows(handler, userId, person2)) {
+      return empty();
+    }
+    try {
+      const answer2 = await this.#run(handler, userId, argument, offset, cacheTime);
+      return {
+        answer: answer2,
+        handler: handler.keyword,
+        outcome: answer2.results.length === 0 && answer2.button === void 0 ? "empty" : "answered",
+        cache: handler.type !== "apps"
+      };
+    } catch (error2) {
+      this.#d.events.warn("inline.handler_failed", "an inline handler failed", {
+        handler: handler.keyword,
+        user_id: userId,
+        error: error2.message
+      });
+      return {
+        answer: { results: [], cacheTime: FAILED_CACHE_SECONDS },
+        handler: handler.keyword,
+        outcome: "failed",
+        cache: false
+      };
+    }
+  }
+  async #run(handler, userId, argument, offset, cacheTime) {
+    switch (handler.type) {
+      case "static": {
+        const needle = argument.toLowerCase();
+        const results = handler.results.map((result, index) => ({ result, index })).filter(
+          ({ result }) => needle === "" || result.title.toLowerCase().includes(needle) || (result.description?.toLowerCase().includes(needle) ?? false)
+        ).map(({ result, index }) => ({
+          type: "article",
+          id: resultId(handler.keyword, String(index)),
+          title: result.title,
+          ...result.description !== void 0 && { description: result.description },
+          ...result.thumbnail !== void 0 && { thumbnail_url: result.thumbnail },
+          input_message_content: {
+            message_text: result.message.text,
+            ...result.message.entities.length > 0 && { entities: result.message.entities }
+          },
+          ...result.url !== void 0 && {
+            reply_markup: {
+              inline_keyboard: [[{ text: result.button ?? "Open", url: result.url }]]
+            }
+          }
+        }));
+        return { results, cacheTime };
+      }
+      case "apps": {
+        const apps = this.#d.apps?.();
+        if (apps === void 0) {
+          return { results: [], cacheTime };
+        }
+        const openable = await apps.openable(userId);
+        if (openable.length === 0) {
+          return { results: [], cacheTime };
+        }
+        const needle = argument.toLowerCase();
+        const share = handler.offer !== "open";
+        const results = share ? openable.filter(
+          (app) => app.link !== void 0 && (needle === "" || app.id.toLowerCase().includes(needle) || app.title.toLowerCase().includes(needle))
+        ).slice(0, MAX_INLINE_RESULTS).map((app) => ({
+          type: "article",
+          id: resultId(handler.keyword, app.id),
+          title: app.title,
+          description: "Post a link that opens this app",
+          input_message_content: { message_text: `\u{1F4F1} ${app.title}` },
+          reply_markup: { inline_keyboard: [[{ text: "Open", url: app.link }]] }
+        })) : [];
+        const open4 = handler.offer !== "share" && apps.launches;
+        return {
+          results,
+          cacheTime,
+          ...open4 && { button: { text: "Open apps", web_app: { url: apps.launcherUrl() } } }
+        };
+      }
+      case "stickers": {
+        const stickers = await this.#stickers(handler.pack);
+        const matching = stickers.map((sticker, index) => ({ sticker, index })).filter(({ sticker }) => sticker.emoji !== void 0 && argument.includes(sticker.emoji));
+        const list = matching.length > 0 ? matching : stickers.map((sticker, index) => ({ sticker, index }));
+        const start = /^\d{1,6}$/.test(offset) ? Number(offset) : 0;
+        const page2 = list.slice(start, start + handler.limit);
+        const next = start + handler.limit;
+        return {
+          results: page2.map(({ sticker, index }) => ({
+            type: "sticker",
+            id: resultId(handler.keyword, String(index)),
+            sticker_file_id: sticker.fileId
+          })),
+          cacheTime,
+          nextOffset: next < list.length ? String(next) : ""
+        };
+      }
+    }
+  }
+  #menu(userId, person2, cacheTime) {
+    const bot = this.#d.botUsername();
+    const results = [...this.#d.config.handlers.values()].filter((handler) => this.#allows(handler, userId, person2)).slice(0, MAX_INLINE_RESULTS).map((handler) => ({
+      type: "article",
+      id: resultId("", `menu-${handler.keyword}`),
+      title: handler.keyword,
+      ...handler.description !== void 0 && { description: handler.description },
+      input_message_content: { message_text: `Try @${bot} ${handler.keyword}` },
+      reply_markup: {
+        inline_keyboard: [
+          [
+            {
+              text: `@${bot} ${handler.keyword}`,
+              switch_inline_query_current_chat: `${handler.keyword} `
+            }
+          ]
+        ]
+      }
+    }));
+    return {
+      answer: { results, cacheTime },
+      handler: MENU,
+      outcome: results.length === 0 ? "empty" : "answered",
+      cache: true
+    };
+  }
+  #person(userId) {
+    if (userId === this.#d.ownerId) {
+      return "owner";
+    }
+    switch (this.#d.accessOf(userId)) {
+      case "owner":
+        return "owner";
+      case "dm":
+      case "both":
+        return "access";
+      case "group":
+        return this.#d.config.groupUsers ? "access" : "none";
+      default:
+        return "none";
+    }
+  }
+  #allows(handler, userId, person2) {
+    if (person2 === "owner") {
+      return true;
+    }
+    if (person2 === "none" || handler.access === "owner") {
+      return false;
+    }
+    return handler.access === "access" || handler.access.users.includes(userId);
+  }
+  async #stickers(pack) {
+    const load = this.#d.stickerSet;
+    if (load === void 0) {
+      return [];
+    }
+    const now = this.#now();
+    const known = this.#sets.get(pack);
+    if (known !== void 0 && now - known.at < STICKER_SET_TTL_MS) {
+      return known.stickers;
+    }
+    const stickers = await load(pack);
+    this.#sets.set(pack, { stickers, at: now });
+    return stickers;
+  }
+  #onChosen(update) {
+    const handler = handlerOf(update.resultId);
+    this.#chosen.set(handler, (this.#chosen.get(handler) ?? 0) + 1);
+    this.#d.events.info("inline.chosen", "someone posted an inline result", {
+      handler,
+      user_id: update.from.id
+    });
+  }
+  #evict(now) {
+    for (const [key, entry] of this.#cache) {
+      if (entry.until <= now) {
+        this.#cache.delete(key);
+      }
+    }
+    for (const key of this.#cache.keys()) {
+      if (this.#cache.size < MAX_CACHED2) {
+        break;
+      }
+      this.#cache.delete(key);
+    }
+  }
+  #now() {
+    return (this.#d.now ?? Date.now)();
+  }
+};
+function resultId(keyword, suffix) {
+  return Buffer.from(`${keyword}:${suffix}`).subarray(0, 64).toString();
+}
+__name(resultId, "resultId");
+function handlerOf(id) {
+  const keyword = id.slice(0, Math.max(0, id.indexOf(":")));
+  return keyword === "" ? MENU : keyword;
+}
+__name(handlerOf, "handlerOf");
+
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
 import { randomBytes as randomBytes9 } from "node:crypto";
@@ -43631,9 +44290,9 @@ function sectionOf(environment) {
 }
 __name(sectionOf, "sectionOf");
 async function readMaps(file) {
-  let text3;
+  let text4;
   try {
-    text3 = await readFile6(file, "utf8");
+    text4 = await readFile6(file, "utf8");
   } catch (error2) {
     if (error2.code === "ENOENT") {
       return {};
@@ -43642,7 +44301,7 @@ async function readMaps(file) {
   }
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text3);
+    raw = (0, import_yaml2.parse)(text4);
   } catch {
     throw new ConfigError(`${file}: invalid YAML; fix or remove it`);
   }
@@ -43655,13 +44314,13 @@ async function readMaps(file) {
   return raw;
 }
 __name(readMaps, "readMaps");
-async function writePrivate(file, text3) {
+async function writePrivate(file, text4) {
   const dir = path11.dirname(file);
   await mkdir3(dir, { recursive: true, mode: 448 });
   const temp = path11.join(dir, `.${path11.basename(file)}.${randomBytes9(6).toString("hex")}.tmp`);
   const handle2 = await open2(temp, "wx", 384);
   try {
-    await handle2.writeFile(text3, "utf8");
+    await handle2.writeFile(text4, "utf8");
     await handle2.sync();
   } finally {
     await handle2.close();
@@ -44294,26 +44953,26 @@ var VERDICTS = {
   "closed-ended": "No longer waiting: the session detached or ended"
 };
 function compose(lines) {
-  let text3 = lines.head;
+  let text4 = lines.head;
   const entities = [{ type: "bold", offset: 0, length: lines.head.length }];
   if (lines.line !== void 0) {
-    text3 += `
+    text4 += `
 ${lines.line}`;
   }
   if (lines.preview !== "") {
-    text3 += "\n";
+    text4 += "\n";
     entities.push({
       type: "expandable_blockquote",
-      offset: text3.length,
+      offset: text4.length,
       length: lines.preview.length
     });
-    text3 += lines.preview;
+    text4 += lines.preview;
   }
   if (lines.tail !== void 0) {
-    text3 += `
+    text4 += `
 ${lines.tail}`;
   }
-  return { text: text3, entities };
+  return { text: text4, entities };
 }
 __name(compose, "compose");
 function shorten(preview) {
@@ -44499,9 +45158,9 @@ var PermissionRelay = class {
     if (match === null) {
       return false;
     }
-    const answer2 = /* @__PURE__ */ __name(async (text3) => {
+    const answer2 = /* @__PURE__ */ __name(async (text4) => {
       try {
-        await this.#deps.telegram.answerCallback(press.id, text3);
+        await this.#deps.telegram.answerCallback(press.id, text4);
       } catch (error2) {
         this.#deps.log(`answering a permission press failed: ${error2.message}`);
       }
@@ -44622,7 +45281,7 @@ var PollManager = class {
     const args = {
       chat_id: chatId,
       question: spec.question,
-      options: spec.options.map((text3) => ({ text: text3 })),
+      options: spec.options.map((text4) => ({ text: text4 })),
       is_anonymous: spec.anonymous ?? false,
       type: spec.type ?? "regular",
       ...spec.threadId !== void 0 && { message_thread_id: spec.threadId },
@@ -46538,11 +47197,11 @@ var SidecarServer = class {
   /** The session's recorded settings, if any and readable; a store that fails is logged. */
   #recordedSettings(sessionId) {
     try {
-      const text3 = this.#options.sessions?.settings(sessionId);
-      if (text3 === void 0) {
+      const text4 = this.#options.sessions?.settings(sessionId);
+      if (text4 === void 0) {
         return void 0;
       }
-      const value = JSON.parse(text3);
+      const value = JSON.parse(text4);
       return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
     } catch (error2) {
       this.#log(`reading a session's settings failed: ${error2.message}`);
@@ -46567,11 +47226,11 @@ var SidecarServer = class {
     }
   }
   /** Sends one of the sidecar's own notices, as loudly as NOTICE_POLICY and `quiet-notices` say. */
-  async #notice(kind, chatId, text3, threadId) {
+  async #notice(kind, chatId, text4, threadId) {
     const board = this.#options.statusBoard;
     if (board !== void 0 && chatId === this.#options.ownerChatId && board.handles(kind)) {
       try {
-        await board.event(kind, text3);
+        await board.event(kind, text4);
       } catch (error2) {
         this.#log(`updating the status message failed: ${error2.message}`);
       }
@@ -46581,7 +47240,7 @@ var SidecarServer = class {
     try {
       await this.#options.messenger.send(
         chatId,
-        text3,
+        text4,
         threadId,
         "sidecar",
         silent ? { silent: true } : void 0
@@ -46733,8 +47392,8 @@ function timeOfDay2(at) {
   return new Date(at).toTimeString().slice(0, 5);
 }
 __name(timeOfDay2, "timeOfDay");
-function recentLinesOf(text3) {
-  const lines = text3.split("\n");
+function recentLinesOf(text4) {
+  const lines = text4.split("\n");
   const start = lines.indexOf(RECENT_HEADER);
   if (start === -1) {
     return [];
@@ -46814,12 +47473,12 @@ var StatusBoard = class {
    * A lifecycle notice: noted in the message. A restart is written at once
    * (the sidecar is about to exit); the rest are coalesced.
    */
-  async event(kind, text3) {
-    this.#push(text3);
+  async event(kind, text4) {
+    this.#push(text4);
     if (kind === "attached" || kind === "reattached") {
       this.#disarmDisconnected();
     } else if (kind === "disconnected") {
-      this.#armDisconnected(text3);
+      this.#armDisconnected(text4);
     } else if (kind === "detached") {
       this.#disarmDisconnected();
     }
@@ -46830,8 +47489,8 @@ var StatusBoard = class {
     }
   }
   /** A line for the recent events that is no lifecycle notice (an alert starting or ending). */
-  note(text3) {
-    this.#push(text3);
+  note(text4) {
+    this.#push(text4);
     this.#schedule();
   }
   /** Something the message shows changed (polling, transcription): update it soon. */
@@ -46851,8 +47510,8 @@ var StatusBoard = class {
     this.#disarmDisconnected();
     await this.#chain;
   }
-  #push(text3) {
-    this.#recent.push(`${this.#clock(this.#deps.now())} ${text3}`);
+  #push(text4) {
+    this.#recent.push(`${this.#clock(this.#deps.now())} ${text4}`);
     if (this.#recent.length > RECENT) {
       this.#recent = this.#recent.slice(-RECENT);
     }
@@ -46879,9 +47538,9 @@ var StatusBoard = class {
     await this.#ensurePinned();
   }
   async #writeText() {
-    let text3;
+    let text4;
     try {
-      text3 = renderStatus(await this.#deps.snapshot(), this.#recent, this.#deps.now(), this.#clock);
+      text4 = renderStatus(await this.#deps.snapshot(), this.#recent, this.#deps.now(), this.#clock);
     } catch (error2) {
       this.#deps.log("warn", "status.failed", "reading the status failed", {
         error: error2.message
@@ -46896,23 +47555,23 @@ var StatusBoard = class {
       thread = void 0;
     }
     if (stored === void 0) {
-      await this.#sendNew(text3, "sent", thread);
+      await this.#sendNew(text4, "sent", thread);
       return;
     }
     if (thread !== void 0 && stored.threadId !== thread) {
       await this.#retire(stored);
-      await this.#sendNew(text3, "moved", thread);
+      await this.#sendNew(text4, "moved", thread);
       return;
     }
-    if (stored.text === text3) {
+    if (stored.text === text4) {
       return;
     }
     try {
-      await this.#deps.edit(stored.messageId, text3);
+      await this.#deps.edit(stored.messageId, text4);
     } catch (error2) {
       const message = error2.message;
       if (NOT_MODIFIED.test(message)) {
-        this.#deps.store.edited(stored.row, text3);
+        this.#deps.store.edited(stored.row, text4);
         return;
       }
       if (!GONE.test(message)) {
@@ -46923,10 +47582,10 @@ var StatusBoard = class {
         return;
       }
       await this.#retire(stored);
-      await this.#sendNew(text3, "replaced", thread ?? stored.threadId);
+      await this.#sendNew(text4, "replaced", thread ?? stored.threadId);
       return;
     }
-    this.#safeStore(() => this.#deps.store.edited(stored.row, text3));
+    this.#safeStore(() => this.#deps.store.edited(stored.row, text4));
     this.#deps.log("info", "status.edited", "status message edited", {
       message_id: stored.messageId
     });
@@ -46938,17 +47597,17 @@ var StatusBoard = class {
       await this.#deps.unpin(stored.messageId).catch(() => void 0);
     }
   }
-  async #sendNew(text3, how, threadId) {
+  async #sendNew(text4, how, threadId) {
     let messageId;
     try {
-      messageId = await this.#deps.send(text3, threadId);
+      messageId = await this.#deps.send(text4, threadId);
     } catch (error2) {
       this.#deps.log("warn", "status.failed", "sending the status message failed", {
         error: error2.message
       });
       return;
     }
-    this.#safeStore(() => this.#deps.store.sent(messageId, text3, threadId));
+    this.#safeStore(() => this.#deps.store.sent(messageId, text4, threadId));
     this.#deps.log("info", `status.${how}`, `status message ${how}`, {
       message_id: messageId,
       ...threadId !== void 0 && { thread_id: threadId }
@@ -46978,7 +47637,7 @@ var StatusBoard = class {
       message_id: stored.messageId
     });
   }
-  #armDisconnected(text3) {
+  #armDisconnected(text4) {
     this.#disarmDisconnected();
     const after = this.#deps.disconnectedAfterMs;
     if (after <= 0 || this.#closed) {
@@ -46990,7 +47649,7 @@ var StatusBoard = class {
         return;
       }
       const minutes2 = Math.round(after / 6e4);
-      const line = `No session connected for ${minutes2 >= 1 ? `${minutes2} min` : `${Math.round(after / 1e3)}s`} (${text3.replace(/\.$/, "")}).`;
+      const line = `No session connected for ${minutes2 >= 1 ? `${minutes2} min` : `${Math.round(after / 1e3)}s`} (${text4.replace(/\.$/, "")}).`;
       this.#deps.sendLine(line).catch((error2) => {
         this.#deps.log("warn", "status.failed", "sending the disconnected line failed", {
           error: error2.message
@@ -49162,15 +49821,15 @@ function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 __name(isRecord, "isRecord");
-function renameRouteSettings(text3) {
+function renameRouteSettings(text4) {
   let settings;
   try {
-    settings = JSON.parse(text3);
+    settings = JSON.parse(text4);
   } catch {
-    return text3;
+    return text4;
   }
   if (!isRecord(settings)) {
-    return text3;
+    return text4;
   }
   const delegation = settings.delegation;
   if (isRecord(delegation) && typeof delegation.mode === "string") {
@@ -50638,16 +51297,16 @@ var MessageStore = class _MessageStore {
     };
   }
   /** Records a new status message, kept past the bot's retention so a restart finds it. */
-  recordStatusMessage(chatId, messageId, text3, at = Date.now(), threadId) {
-    this.recordSent({ chatId, threadId, messageIds: [messageId], text: text3, by: "status" }, at);
+  recordStatusMessage(chatId, messageId, text4, at = Date.now(), threadId) {
+    this.recordSent({ chatId, threadId, messageIds: [messageId], text: text4, by: "status" }, at);
     this.#db.prepare(
       `UPDATE messages SET keep_until = ?, keep_reason = 'status'
          WHERE chat_id = ? AND message_id = ? AND sent_by = 'status'`
     ).run(KEEP_FOREVER, chatId, messageId);
   }
   /** The status message's new text after an edit (no edit history: it changes often). */
-  updateStatusText(row, text3, at = Date.now()) {
-    this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text3, at, row);
+  updateStatusText(row, text4, at = Date.now()) {
+    this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text4, at, row);
   }
   /**
    * A status message Telegram no longer lets the bot edit: an ordinary sidecar
@@ -51086,7 +51745,7 @@ var MessageStore = class _MessageStore {
       query.chatId,
       messages.filter((message) => message.ephemeral === void 0).map((message) => message.id)
     );
-    const describe3 = /* @__PURE__ */ __name((text3) => describeReaction(text3, (id) => this.customEmoji([id]).get(id)), "describe");
+    const describe3 = /* @__PURE__ */ __name((text4) => describeReaction(text4, (id) => this.customEmoji([id]).get(id)), "describe");
     for (const message of messages) {
       const summary = message.ephemeral === void 0 ? reactions.get(message.id) : void 0;
       if (summary !== void 0 && summary.length > 0) {
@@ -51192,8 +51851,8 @@ var MessageStore = class _MessageStore {
     }
   }
   /** A stored reaction text for display, custom emoji described where known. */
-  describeReaction(text3) {
-    return describeReaction(text3, (id) => this.customEmoji([id]).get(id));
+  describeReaction(text4) {
+    return describeReaction(text4, (id) => this.customEmoji([id]).get(id));
   }
   #historyWhere(query) {
     const { scope, params: scopeParams } = scopeOf(query.chatId, query.threadId);
@@ -51901,10 +52560,10 @@ var AccessRequests = class {
       messageId: attempt.messageId,
       at: this.#now()
     });
-    const text3 = requestText(request, attempt.text);
+    const text4 = requestText(request, attempt.text);
     if (request.ownerMessageId === void 0) {
       try {
-        const id = await this.#deps.sendToOwner(text3, keyboardFor2(request));
+        const id = await this.#deps.sendToOwner(text4, keyboardFor2(request));
         this.#deps.store.setAccessRequestMessage(request.userId, id);
       } catch (error2) {
         this.#deps.log(`asking the owner about access failed: ${error2.message}`);
@@ -51914,7 +52573,7 @@ var AccessRequests = class {
     if (!update) {
       return;
     }
-    await this.#edit(request.ownerMessageId, text3, keyboardFor2(request));
+    await this.#edit(request.ownerMessageId, text4, keyboardFor2(request));
   }
   /**
    * A press on an access request's button (`s:<user>:<choice>`); returns
@@ -51986,9 +52645,9 @@ var AccessRequests = class {
     }
     return true;
   }
-  async #edit(messageId, text3, keyboard) {
+  async #edit(messageId, text4, keyboard) {
     try {
-      await this.#deps.editOwnerMessage(messageId, text3, keyboard);
+      await this.#deps.editOwnerMessage(messageId, text4, keyboard);
     } catch (error2) {
       const message = error2.message;
       if (!/message is not modified/i.test(message)) {
@@ -52069,14 +52728,14 @@ __name(when, "when");
 
 // src/sidecar/tags.ts
 function hashtagsOf(message) {
-  const text3 = message.text ?? message.caption ?? "";
+  const text4 = message.text ?? message.caption ?? "";
   const entities = message.text !== void 0 ? message.entities : message.caption_entities;
   const tags = /* @__PURE__ */ new Set();
   for (const entity of entities ?? []) {
     if (entity.type !== "hashtag") {
       continue;
     }
-    const raw = text3.slice(entity.offset, entity.offset + entity.length).split("@")[0] ?? "";
+    const raw = text4.slice(entity.offset, entity.offset + entity.length).split("@")[0] ?? "";
     const tag = normalizeTag(raw);
     if (tag !== void 0) {
       tags.add(tag);
@@ -52462,8 +53121,8 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
 }
 __name(breakStaleLock, "breakStaleLock");
 async function readPid(file) {
-  const text3 = await readFile8(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text3.trim(), 10);
+  const text4 = await readFile8(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text4.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(readPid, "readPid");
@@ -52659,8 +53318,8 @@ async function writeMarker(dir, marker) {
 `, { mode: 384 });
 }
 __name(writeMarker, "writeMarker");
-function lastLines(text3) {
-  return text3.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
+function lastLines(text4) {
+  return text4.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
 }
 __name(lastLines, "lastLines");
 
@@ -52969,7 +53628,7 @@ function fetchGet(timeoutMs = HTTP_TIMEOUT_MS) {
   };
 }
 __name(fetchGet, "fetchGet");
-var MAX_TITLE = 300;
+var MAX_TITLE2 = 300;
 function isoTime(value) {
   if (typeof value !== "string") {
     return void 0;
@@ -52999,7 +53658,7 @@ function parseGithubItem(value) {
   const state = raw.state === "open" ? "open" : mergedAt !== void 0 ? "merged" : "closed";
   return {
     number,
-    title: typeof raw.title === "string" ? raw.title.slice(0, MAX_TITLE) : "",
+    title: typeof raw.title === "string" ? raw.title.slice(0, MAX_TITLE2) : "",
     ...typeof user?.login === "string" && { author: user.login },
     state,
     ...typeof raw.state_reason === "string" && { stateReason: raw.state_reason },
@@ -53419,9 +54078,9 @@ var WatchService = class {
     }
     const log2 = this.#deps.events;
     const attributes = this.#attributes(watch, event);
-    const text3 = renderTemplate(watch.text, watch.format, watchValues(event));
+    const text4 = renderTemplate(watch.text, watch.format, watchValues(event));
     try {
-      await this.#deps.post(watch.chat, watch.topic, text3);
+      await this.#deps.post(watch.chat, watch.topic, text4);
       log2.info("watch.posted", "posted a watch event", attributes);
     } catch (error2) {
       log2.warn("watch.post_failed", "posting a watch event failed", {
@@ -53810,9 +54469,9 @@ function header(req, name) {
   return typeof value === "string" ? value : void 0;
 }
 __name(header, "header");
-function answer(res, status, text3) {
+function answer(res, status, text4) {
   res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
-  res.end(text3 === "" ? void 0 : `${text3}
+  res.end(text4 === "" ? void 0 : `${text4}
 `);
 }
 __name(answer, "answer");
@@ -54311,8 +54970,8 @@ var WidgetService = class {
         chat_id: params.chat_id,
         error: error2.message
       });
-      const text3 = error2.message;
-      if (text3.includes("INPUT_MEDIA_WIDGET_NOT_ALLOWED")) {
+      const text4 = error2.message;
+      if (text4.includes("INPUT_MEDIA_WIDGET_NOT_ALLOWED")) {
         throw new WidgetError(
           "Telegram hasn't enabled widgets for this bot or chat yet (they are rolling out in steps; in production only private chats with the bot): send an ordinary message instead"
         );
@@ -54436,8 +55095,8 @@ async function readLayout(path18) {
     );
   }
   const bytes2 = await readFile11(path18);
-  const text3 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
-  return text3;
+  const text4 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
+  return text4;
 }
 __name(readLayout, "readLayout");
 
@@ -54665,12 +55324,12 @@ async function startSidecar(deps) {
     if (media === void 0) {
       throw new TranscribeError(`message ${messageId} in chat ${chatId} has no stored media`);
     }
-    const result = /* @__PURE__ */ __name((text3, stored) => ({
+    const result = /* @__PURE__ */ __name((text4, stored) => ({
       chatId,
       messageId,
       kind: media.kind === "video_note" ? "video_note" : "voice",
       ...media.duration !== void 0 && { duration: media.duration },
-      text: text3,
+      text: text4,
       stored
     }), "result");
     if (media.transcript?.ok === true) {
@@ -54688,14 +55347,14 @@ async function startSidecar(deps) {
     );
     const started = performance.now();
     try {
-      const text3 = await telemetry.tracer.withSpan(
+      const text4 = await telemetry.tracer.withSpan(
         "transcribe",
         { attributes: { chat_id: chatId, message_id: messageId, "media.kind": media.kind } },
         () => transcriber.transcribe(media)
       );
       telemetry.transcription("ok", (performance.now() - started) / 1e3);
-      store.saveTranscript(chatId, messageId, { ok: true, text: text3 });
-      return result(text3, false);
+      store.saveTranscript(chatId, messageId, { ok: true, text: text4 });
+      return result(text4, false);
     } catch (error2) {
       if (error2 instanceof TranscribeError && error2.ran) {
         telemetry.transcription("failed", (performance.now() - started) / 1e3);
@@ -54757,19 +55416,19 @@ async function startSidecar(deps) {
     }
     return messageIds;
   }, "withButtons");
-  const sendText = /* @__PURE__ */ __name(async (chatId, text3, threadId, by, extras) => {
+  const sendText = /* @__PURE__ */ __name(async (chatId, text4, threadId, by, extras) => {
     threadId = await dmThreads.resolve(chatId, threadId);
     const messageIds = await withButtons(
       chatId,
       extras,
       false,
-      (keyboard) => telegram.send(chatId, text3, {
+      (keyboard) => telegram.send(chatId, text4, {
         threadId,
         replyMarkup: keyboard,
         silent: extras?.silent
       })
     );
-    recordSent({ chatId, threadId, messageIds, text: text3, by });
+    recordSent({ chatId, threadId, messageIds, text: text4, by });
     return messageIds;
   }, "sendText");
   const adminStatus = /* @__PURE__ */ new Map();
@@ -54803,7 +55462,7 @@ async function startSidecar(deps) {
       fallback: "the bot is not an administrator in this chat, and Telegram allows an ephemeral answer only within 15 seconds of the message it answers: sent publicly instead"
     };
   }, "planEphemeral");
-  const sendEphemeralText = /* @__PURE__ */ __name(async (chatId, text3, threadId, target, by, extras) => {
+  const sendEphemeralText = /* @__PURE__ */ __name(async (chatId, text4, threadId, target, by, extras) => {
     const plan = await planEphemeral(chatId, target);
     let fallback = "fallback" in plan ? plan.fallback : void 0;
     if ("ephemeral" in plan) {
@@ -54812,7 +55471,7 @@ async function startSidecar(deps) {
           chatId,
           extras,
           true,
-          (keyboard) => telegram.send(chatId, text3, {
+          (keyboard) => telegram.send(chatId, text4, {
             threadId,
             ephemeral: plan.ephemeral,
             replyMarkup: keyboard,
@@ -54823,7 +55482,7 @@ async function startSidecar(deps) {
           chatId,
           threadId,
           messageIds: ephemeralIds,
-          text: text3,
+          text: text4,
           by,
           ephemeralTo: target.toUserId
         });
@@ -54832,12 +55491,12 @@ async function startSidecar(deps) {
         fallback = `Telegram refused the ephemeral message (${error2.message}): sent publicly instead`;
       }
     }
-    const messageIds = await sendText(chatId, text3, threadId, by, extras);
+    const messageIds = await sendText(chatId, text4, threadId, by, extras);
     return { messageIds, ...fallback !== void 0 && chatId < 0 && { fallback } };
   }, "sendEphemeralText");
-  const formatFor = /* @__PURE__ */ __name((text3, format) => {
+  const formatFor = /* @__PURE__ */ __name((text4, format) => {
     try {
-      const formatted = formatText(text3, format);
+      const formatted = formatText(text4, format);
       if (formatted.dropped !== void 0 && formatted.dropped.length > 0) {
         return {
           formatted: { text: formatted.text, entities: formatted.entities },
@@ -54847,7 +55506,7 @@ async function startSidecar(deps) {
       return { formatted };
     } catch (error2) {
       if (error2 instanceof FormatError) {
-        const plain3 = format === "html" ? stripHtml(text3) : text3;
+        const plain3 = format === "html" ? stripHtml(text4) : text4;
         return {
           formatted: { text: plain3, entities: [] },
           fallback: `the ${format} formatting is not valid (${error2.message}): sent without formatting`
@@ -54872,8 +55531,8 @@ async function startSidecar(deps) {
       return run(void 0);
     }
   }, "withEntities");
-  const sendStyled = /* @__PURE__ */ __name(async (chatId, text3, threadId, by, extras, target) => {
-    const styled = formatFor(text3, extras?.format);
+  const sendStyled = /* @__PURE__ */ __name(async (chatId, text4, threadId, by, extras, target) => {
+    const styled = formatFor(text4, extras?.format);
     let formatFallback = styled.fallback;
     const linkPreview = linkPreviewOptions(extras?.linkPreview);
     const sendWith = /* @__PURE__ */ __name((ephemeral) => withButtons(
@@ -55116,18 +55775,18 @@ async function startSidecar(deps) {
     store.markDeleted(owns.map((own) => own.row));
     return { summary: `deleted ${ids.map((id) => `#${id}`).join(", ")}` };
   }, "deleteOwn");
-  const answerIn = /* @__PURE__ */ __name(async (message, text3) => {
+  const answerIn = /* @__PURE__ */ __name(async (message, text4) => {
     if (isEphemeral(message) && message.from !== void 0) {
       await sendEphemeralText(
         message.chat.id,
-        text3,
+        text4,
         threadOf(message),
         { toUserId: message.from.id, replyToEphemeral: message.ephemeral_message_id },
         "sidecar"
       );
       return;
     }
-    await sendText(message.chat.id, text3, threadOf(message), "sidecar");
+    await sendText(message.chat.id, text4, threadOf(message), "sidecar");
   }, "answerIn");
   const photoIds = /* @__PURE__ */ new Map();
   const sendConfiguredPhoto = /* @__PURE__ */ __name(async (chatId, file, key, options) => {
@@ -55147,10 +55806,10 @@ async function startSidecar(deps) {
     return sent.messageId;
   }, "sendConfiguredPhoto");
   const answerResponse2 = /* @__PURE__ */ __name(async (message, response) => {
-    const { text: text3, photo } = response;
+    const { text: text4, photo } = response;
     if (photo === void 0) {
-      if (text3 !== void 0) {
-        await answerIn(message, text3);
+      if (text4 !== void 0) {
+        await answerIn(message, text4);
       }
       return;
     }
@@ -55165,14 +55824,14 @@ async function startSidecar(deps) {
       log2(
         `the picture of a configured response is unavailable (${photo}: ${error2.message}); answering with the text alone`
       );
-      if (text3 !== void 0) {
-        await answerIn(message, text3);
+      if (text4 !== void 0) {
+        await answerIn(message, text4);
       }
       return;
     }
     const chatId = message.chat.id;
     const threadId = threadOf(message);
-    const caption = text3 !== void 0 && text3.length <= PHOTO_CAPTION_CHARS ? text3 : void 0;
+    const caption = text4 !== void 0 && text4.length <= PHOTO_CAPTION_CHARS ? text4 : void 0;
     let ephemeral;
     let ephemeralTo;
     if (isEphemeral(message) && message.from !== void 0) {
@@ -55194,8 +55853,8 @@ async function startSidecar(deps) {
     } catch (error2) {
       if (ephemeral === void 0) {
         log2(`sending the picture of a configured response failed: ${error2.message}`);
-        if (text3 !== void 0) {
-          await sendText(chatId, text3, threadId, "sidecar");
+        if (text4 !== void 0) {
+          await sendText(chatId, text4, threadId, "sidecar");
         }
         return;
       }
@@ -55214,8 +55873,8 @@ async function startSidecar(deps) {
       by: "sidecar",
       ...ephemeralTo !== void 0 && { ephemeralTo }
     });
-    if (text3 !== void 0 && caption === void 0) {
-      await answerIn(message, text3);
+    if (text4 !== void 0 && caption === void 0) {
+      await answerIn(message, text4);
     }
   }, "answerResponse");
   const setReaction = /* @__PURE__ */ __name(async (chatId, messageId, reaction, auto) => {
@@ -55295,7 +55954,7 @@ async function startSidecar(deps) {
             replyToEphemeral: message.ephemeral_message_id
           }
         },
-        (text3) => answerIn(message, text3)
+        (text4) => answerIn(message, text4)
       );
       return;
     }
@@ -55322,7 +55981,10 @@ async function startSidecar(deps) {
       botId: identity.id,
       settings: {
         describe: /* @__PURE__ */ __name(() => deps.telegram.describeBot(), "describe"),
-        set: /* @__PURE__ */ __name((settings) => deps.telegram.setMySettings(settings), "set")
+        set: /* @__PURE__ */ __name((settings) => deps.telegram.setMySettings(settings), "set"),
+        ...bot.inline !== void 0 && {
+          keywords: /* @__PURE__ */ __name(() => [...bot.inline?.handlers.keys() ?? []], "keywords")
+        }
       }
     });
     await answerIn(message, reply);
@@ -55468,7 +56130,7 @@ async function startSidecar(deps) {
     setupAnswered.set(from.id, now());
     await sendText(message.chat.id, setupReply(bot.name, from.id), void 0, "sidecar");
   }, "handleSetup");
-  const incoming = /* @__PURE__ */ __name(async (message, text3, extra) => {
+  const incoming = /* @__PURE__ */ __name(async (message, text4, extra) => {
     const { chat, from } = message;
     if (chat.type === "channel") {
       throw new Error("channel posts are never delivered");
@@ -55486,7 +56148,7 @@ async function startSidecar(deps) {
     const topic = store.topicName(chat.id, threadId);
     const lateBy = Date.now() - message.date * 1e3;
     return {
-      text: text3,
+      text: text4,
       chat: {
         id: chat.id,
         type: chat.type,
@@ -55586,36 +56248,36 @@ async function startSidecar(deps) {
   const accessRequests = new AccessRequests({
     store,
     ownerId: bot.ownerId,
-    sendToOwner: /* @__PURE__ */ __name(async (text3, keyboard) => {
+    sendToOwner: /* @__PURE__ */ __name(async (text4, keyboard) => {
       const threadId = await dmThreads.resolve(bot.ownerId, void 0);
-      const messageIds = await telegram.send(bot.ownerId, text3, {
+      const messageIds = await telegram.send(bot.ownerId, text4, {
         replyMarkup: keyboard,
         threadId
       });
-      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text3, by: "sidecar" });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text4, by: "sidecar" });
       const [id] = messageIds;
       if (id === void 0) {
         throw new Error("Telegram returned no message for the request");
       }
       return id;
     }, "sendToOwner"),
-    editOwnerMessage: /* @__PURE__ */ __name(async (messageId, text3, keyboard) => {
+    editOwnerMessage: /* @__PURE__ */ __name(async (messageId, text4, keyboard) => {
       await telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
         message_id: messageId,
-        text: text3,
+        text: text4,
         ...keyboard !== void 0 && { reply_markup: keyboard }
       });
     }, "editOwnerMessage"),
-    answerPress: /* @__PURE__ */ __name(async (pressId, text3) => {
+    answerPress: /* @__PURE__ */ __name(async (pressId, text4) => {
       try {
-        await telegram.answerCallback(pressId, text3);
+        await telegram.answerCallback(pressId, text4);
       } catch (error2) {
         log2(`answering an access request press failed: ${error2.message}`);
       }
     }, "answerPress"),
-    replyToUser: /* @__PURE__ */ __name(async (request, text3) => {
-      const messageIds = await telegram.send(request.lastChatId, text3, {
+    replyToUser: /* @__PURE__ */ __name(async (request, text4) => {
+      const messageIds = await telegram.send(request.lastChatId, text4, {
         threadId: request.lastThreadId,
         replyTo: request.lastMessageId
       });
@@ -55623,7 +56285,7 @@ async function startSidecar(deps) {
         chatId: request.lastChatId,
         threadId: request.lastThreadId,
         messageIds,
-        text: text3,
+        text: text4,
         by: "sidecar"
       });
     }, "replyToUser"),
@@ -55642,11 +56304,11 @@ async function startSidecar(deps) {
     if (!admitted) {
       events.debug("stranger.limited", "a stranger is over the rate limit: no answer", attributes);
     } else if (rules.route === "refuse") {
-      const text3 = rules.refusal ?? REFUSAL;
+      const text4 = rules.refusal ?? REFUSAL;
       const threadId = threadOf(message);
       try {
         if (chat.type === "private") {
-          await sendText(chat.id, text3, threadId, "sidecar");
+          await sendText(chat.id, text4, threadId, "sidecar");
           events.info("message.refused", "refused a private message", attributes);
         } else {
           const plan = await planEphemeral(chat.id, {
@@ -55654,7 +56316,7 @@ async function startSidecar(deps) {
             replyToEphemeral: message.ephemeral_message_id
           });
           if ("ephemeral" in plan) {
-            const ephemeralIds = await telegram.send(chat.id, text3, {
+            const ephemeralIds = await telegram.send(chat.id, text4, {
               threadId,
               ephemeral: plan.ephemeral
             });
@@ -55662,7 +56324,7 @@ async function startSidecar(deps) {
               chatId: chat.id,
               threadId,
               messageIds: ephemeralIds,
-              text: text3,
+              text: text4,
               by: "sidecar",
               ephemeralTo: from.id
             });
@@ -55777,10 +56439,10 @@ async function startSidecar(deps) {
     if (actions.movedNote !== "none") {
       const topic = store.topicName(chat.id, target) ?? "its topic";
       const link = topicLink(chat.id, target, identity.username);
-      const text3 = `Your #${watch2.tag} message was moved to ${topic}${link !== void 0 ? `: ${link}/${newId}` : "."}`;
+      const text4 = `Your #${watch2.tag} message was moved to ${topic}${link !== void 0 ? `: ${link}/${newId}` : "."}`;
       const ephemeral = actions.movedNote === "ephemeral" ? { receiverId: from.id } : void 0;
       try {
-        const ids = await telegram.send(chat.id, text3, {
+        const ids = await telegram.send(chat.id, text4, {
           ...fromThread !== void 0 && { threadId: fromThread },
           ...ephemeral !== void 0 && { ephemeral }
         });
@@ -55788,7 +56450,7 @@ async function startSidecar(deps) {
           chatId: chat.id,
           threadId: fromThread,
           messageIds: ids,
-          text: text3,
+          text: text4,
           by: "sidecar",
           ...ephemeral !== void 0 && { ephemeralTo: from.id }
         });
@@ -56044,8 +56706,8 @@ async function startSidecar(deps) {
         },
         ...update.actor !== void 0 && { actor: update.actor },
         allowed: update.user !== void 0 && isAllowed(update.user.id),
-        old: old.map((text3) => store.describeReaction(text3)),
-        new: now2.map((text3) => store.describeReaction(text3))
+        old: old.map((text4) => store.describeReaction(text4)),
+        new: now2.map((text4) => store.describeReaction(text4))
       });
     }
   }, "onReaction");
@@ -56054,9 +56716,9 @@ async function startSidecar(deps) {
     const ephemeral = message !== void 0 && message.message_id === 0 && message.ephemeral_message_id !== void 0;
     const messageId = ephemeral ? message?.ephemeral_message_id : message?.message_id;
     const button = message === void 0 || messageId === void 0 ? void 0 : store.pressedButton(press.data, message.chat.id, messageId, ephemeral);
-    const answer2 = /* @__PURE__ */ __name(async (text3) => {
+    const answer2 = /* @__PURE__ */ __name(async (text4) => {
       try {
-        await telegram.answerCallback(press.id, text3);
+        await telegram.answerCallback(press.id, text4);
       } catch (error2) {
         log2(`answering a button press failed: ${error2.message}`);
       }
@@ -56093,8 +56755,8 @@ async function startSidecar(deps) {
             chatId: message.chat.id,
             ...threadOfPress !== void 0 && { threadId: threadOfPress }
           },
-          async (text3) => {
-            notice = text3;
+          async (text4) => {
+            notice = text4;
           }
         );
       }
@@ -56415,6 +57077,13 @@ async function startSidecar(deps) {
           }
         );
       }
+    },
+    inline2 === void 0 ? void 0 : async (update) => {
+      try {
+        await inline2.onUpdate(update);
+      } catch (error2) {
+        log2(`handling an inline query failed: ${error2.message}`);
+      }
     }
   ), "startPolling");
   const widgets = new WidgetService({
@@ -56467,11 +57136,11 @@ async function startSidecar(deps) {
   });
   const postWelcome = /* @__PURE__ */ __name(async (post) => {
     const ephemeral = post.ephemeralTo !== void 0 ? { receiverId: post.ephemeralTo } : void 0;
-    const text3 = post.text;
+    const text4 = post.text;
     const ids = [];
     let textSent = false;
     if (post.photos.length > 0) {
-      const caption = text3 !== void 0 && text3.text.length <= 1024 ? text3 : void 0;
+      const caption = text4 !== void 0 && text4.text.length <= 1024 ? text4 : void 0;
       ids.push(
         ...await telegram.sendMedia(
           post.chatId,
@@ -56488,11 +57157,11 @@ async function startSidecar(deps) {
       );
       textSent = caption !== void 0;
     }
-    if (text3 !== void 0 && !textSent) {
+    if (text4 !== void 0 && !textSent) {
       ids.push(
-        ...await telegram.send(post.chatId, text3.text, {
+        ...await telegram.send(post.chatId, text4.text, {
           threadId: post.threadId,
-          entities: text3.entities,
+          entities: text4.entities,
           ephemeral
         })
       );
@@ -56501,7 +57170,7 @@ async function startSidecar(deps) {
       chatId: post.chatId,
       threadId: post.threadId,
       messageIds: ids,
-      text: text3?.text ?? "[welcome picture]",
+      text: text4?.text ?? "[welcome picture]",
       by: post.by === "sidecar" ? "sidecar" : `welcome (${post.by})`,
       ephemeralTo: post.ephemeralTo
     });
@@ -56526,8 +57195,8 @@ async function startSidecar(deps) {
         ephemeralTo: post.ephemeralTo
       });
     }, "post"),
-    tellOwner: /* @__PURE__ */ __name(async (text3) => {
-      await sendText(bot.ownerId, text3, void 0, "sidecar", {
+    tellOwner: /* @__PURE__ */ __name(async (text4) => {
+      await sendText(bot.ownerId, text4, void 0, "sidecar", {
         silent: noticeSilent("boost", bot.quietNotices)
       });
     }, "tellOwner"),
@@ -56546,13 +57215,13 @@ async function startSidecar(deps) {
       server.notifyAttached(event);
       return true;
     }, "toSession"),
-    post: /* @__PURE__ */ __name(async (chatId, threadId, text3) => {
-      const messageIds = await telegram.send(chatId, text3.text, {
+    post: /* @__PURE__ */ __name(async (chatId, threadId, text4) => {
+      const messageIds = await telegram.send(chatId, text4.text, {
         threadId,
-        entities: text3.entities,
+        entities: text4.entities,
         silent: true
       });
-      recordSent({ chatId, threadId, messageIds, text: text3.text, by: "sidecar" });
+      recordSent({ chatId, threadId, messageIds, text: text4.text, by: "sidecar" });
     }, "post"),
     now,
     ...deps.watchStartDelayMs !== void 0 && { startDelayMs: deps.watchStartDelayMs }
@@ -56650,18 +57319,18 @@ async function startSidecar(deps) {
       }
     }
     const threadId = await dmThreads.resolve(link.userId, void 0);
-    const text3 = link.webApp?.text ?? link.text;
+    const text4 = link.webApp?.text ?? link.text;
     const privateMarkup = link.webApp === void 0 ? replyMarkup : {
       inline_keyboard: [
         [{ text: link.button, web_app: { url: link.webApp.url } }],
         [{ text: "Open in browser", url: link.url }]
       ]
     };
-    const messageIds = await telegram.send(link.userId, text3, {
+    const messageIds = await telegram.send(link.userId, text4, {
       threadId,
       replyMarkup: privateMarkup
     });
-    recordSent({ chatId: link.userId, threadId, messageIds, text: text3, by: "sidecar" });
+    recordSent({ chatId: link.userId, threadId, messageIds, text: text4, by: "sidecar" });
     return link.chatId !== void 0 && link.chatId < 0 ? "in their private chat: the group can't take an ephemeral message now" : "in their private chat";
   }, "sendAppLink");
   if (bot.apps !== void 0 && bot.webhooks !== void 0) {
@@ -56706,18 +57375,18 @@ async function startSidecar(deps) {
         github: new GithubProxy({
           config: bot.github,
           ...deps.githubFetch !== void 0 && { fetch: deps.githubFetch },
-          log: /* @__PURE__ */ __name((event, text3, attributes) => {
+          log: /* @__PURE__ */ __name((event, text4, attributes) => {
             const log3 = events.child("apps");
             if (event.endsWith(".failed")) {
-              log3.warn(event, text3, attributes);
+              log3.warn(event, text4, attributes);
             } else {
-              log3.debug(event, text3, attributes);
+              log3.debug(event, text4, attributes);
             }
           }, "log")
         })
       },
-      notifyOwner: /* @__PURE__ */ __name(async (text3) => {
-        await sendText(bot.ownerId, text3, void 0, "sidecar", { silent: true });
+      notifyOwner: /* @__PURE__ */ __name(async (text4) => {
+        await sendText(bot.ownerId, text4, void 0, "sidecar", { silent: true });
       }, "notifyOwner"),
       commandTaken: /* @__PURE__ */ __name((name) => Object.hasOwn(BOT_COMMANDS, name) || RESERVED_COMMANDS.includes(name) ? "one of teleclaude's own commands" : bot.commands.has(name) ? "a command of the bot's configuration" : Object.hasOwn(server.attachedCommands, name) ? "a command of the session's project" : void 0, "commandTaken"),
       onCommandsChange: /* @__PURE__ */ __name(() => updateMenus(), "onCommandsChange"),
@@ -56733,6 +57402,59 @@ async function startSidecar(deps) {
     });
   }
   const appsHttp = apps === void 0 ? void 0 : new AppsHttp(apps);
+  const inlineConfig = bot.inline;
+  const inline2 = inlineConfig === void 0 ? void 0 : new InlineService({
+    config: inlineConfig,
+    ownerId: bot.ownerId,
+    accessOf,
+    botUsername: /* @__PURE__ */ __name(() => identity.username, "botUsername"),
+    answer: /* @__PURE__ */ __name(async (queryId, answer2) => {
+      await telegram.callApi("answerInlineQuery", {
+        inline_query_id: queryId,
+        results: answer2.results,
+        cache_time: answer2.cacheTime,
+        // Never served to someone else: results follow each person's access.
+        is_personal: true,
+        ...answer2.nextOffset !== void 0 && { next_offset: answer2.nextOffset },
+        ...answer2.button !== void 0 && { button: answer2.button }
+      });
+    }, "answer"),
+    apps: /* @__PURE__ */ __name(() => apps === void 0 ? void 0 : {
+      launches: apps.launches,
+      launcherUrl: /* @__PURE__ */ __name(() => apps.launcherUrl(), "launcherUrl"),
+      openable: /* @__PURE__ */ __name(async (userId) => {
+        const service = apps;
+        const open4 = [];
+        for (const app of service.live()) {
+          if (await service.openerAccess(app.spec.access, userId) === void 0) {
+            continue;
+          }
+          const link = service.directLink(app);
+          open4.push({
+            id: app.id,
+            title: app.title,
+            ...link !== void 0 && { link }
+          });
+        }
+        return open4;
+      }, "openable")
+    }, "apps"),
+    stickerSet: /* @__PURE__ */ __name(async (pack) => {
+      const set = await telegram.callApi("getStickerSet", {
+        name: fullSetName(pack, identity.username)
+      });
+      return (set?.stickers ?? []).flatMap(
+        (sticker) => typeof sticker.file_id === "string" ? [
+          {
+            fileId: sticker.file_id,
+            ...typeof sticker.emoji === "string" && { emoji: sticker.emoji }
+          }
+        ] : []
+      );
+    }, "stickerSet"),
+    events: events.child("inline"),
+    now
+  });
   const commandTopics = new CommandTopics({
     ownerId: bot.ownerId,
     dmTopics,
@@ -56762,9 +57484,9 @@ async function startSidecar(deps) {
     events: events.child("commands"),
     now,
     host: {
-      send: /* @__PURE__ */ __name(async (target, text3, options) => {
+      send: /* @__PURE__ */ __name(async (target, text4, options) => {
         if (options.ephemeral === true && target.chatId < 0) {
-          const sent = await sendStyled(target.chatId, text3, target.threadId, target.by, options, {
+          const sent = await sendStyled(target.chatId, text4, target.threadId, target.by, options, {
             toUserId: target.userId,
             replyToEphemeral: target.replyToEphemeral
           });
@@ -56774,7 +57496,7 @@ async function startSidecar(deps) {
             ...sent.fallback !== void 0 && { note: sent.fallback }
           };
         }
-        const styled = formatFor(text3, options.format);
+        const styled = formatFor(text4, options.format);
         const threadId = await dmThreads.resolve(target.chatId, target.threadId);
         const messageIds = await withButtons(
           target.chatId,
@@ -56861,8 +57583,8 @@ async function startSidecar(deps) {
         server.notifyAttached(event);
         return true;
       }, "notifySession"),
-      sendAnswer: /* @__PURE__ */ __name(async (target, text3) => {
-        await sendText(target.chatId, text3, target.threadId, target.by);
+      sendAnswer: /* @__PURE__ */ __name(async (target, text4) => {
+        await sendText(target.chatId, text4, target.threadId, target.by);
       }, "sendAnswer"),
       stickers: /* @__PURE__ */ __name((action, actor) => stickers.run(parseStickersAction(action), actor), "stickers"),
       topic: /* @__PURE__ */ __name((chatId, name, mayCreate) => commandTopics.choose(chatId, name, mayCreate), "topic"),
@@ -56985,31 +57707,31 @@ async function startSidecar(deps) {
         guard: notice.guard
       });
     }, "notifySession"),
-    tellOwner: /* @__PURE__ */ __name(async (text3, keyboard, queued, sound) => {
+    tellOwner: /* @__PURE__ */ __name(async (text4, keyboard, queued, sound) => {
       const threadId = await dmThreads.resolve(bot.ownerId, void 0);
-      const messageIds = await telegram.send(bot.ownerId, text3, {
+      const messageIds = await telegram.send(bot.ownerId, text4, {
         ...keyboard !== void 0 && { replyMarkup: keyboard },
         threadId,
         silent: !sound && noticeSilent(queued ? "join-queued" : "join-decided", bot.quietNotices)
       });
-      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text3, by: "sidecar" });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text4, by: "sidecar" });
       const [id] = messageIds;
       if (id === void 0) {
         throw new Error("Telegram returned no message for the notice");
       }
       return id;
     }, "tellOwner"),
-    editOwnerMessage: /* @__PURE__ */ __name(async (messageId, text3, keyboard) => {
+    editOwnerMessage: /* @__PURE__ */ __name(async (messageId, text4, keyboard) => {
       await telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
         message_id: messageId,
-        text: text3,
+        text: text4,
         ...keyboard !== void 0 && { reply_markup: keyboard }
       });
     }, "editOwnerMessage"),
-    answerPress: /* @__PURE__ */ __name(async (pressId, text3) => {
+    answerPress: /* @__PURE__ */ __name(async (pressId, text4) => {
       try {
-        await telegram.answerCallback(pressId, text3);
+        await telegram.answerCallback(pressId, text4);
       } catch (error2) {
         log2(`answering a join request press failed: ${error2.message}`);
       }
@@ -57030,13 +57752,13 @@ async function startSidecar(deps) {
     callApi: /* @__PURE__ */ __name((method, params) => telegram.callApi(method, params), "callApi"),
     callAs: deps.callAs ?? ((token, method, params) => callApiAs(token, bot.environment, method, params)),
     askOwner: /* @__PURE__ */ __name((action) => admin.request(void 0, action, sessionBy()), "askOwner"),
-    sendLink: /* @__PURE__ */ __name(async (text3, button, url) => {
-      await sendText(bot.ownerId, text3, void 0, "sidecar", {
+    sendLink: /* @__PURE__ */ __name(async (text4, button, url) => {
+      await sendText(bot.ownerId, text4, void 0, "sidecar", {
         buttons: [[{ text: button, url }]]
       });
     }, "sendLink"),
-    tellOwner: /* @__PURE__ */ __name(async (text3) => {
-      await sendText(bot.ownerId, text3, void 0, "sidecar", {
+    tellOwner: /* @__PURE__ */ __name(async (text4) => {
+      await sendText(bot.ownerId, text4, void 0, "sidecar", {
         silent: noticeSilent("managed-bot", bot.quietNotices)
       });
     }, "tellOwner"),
@@ -57167,35 +57889,35 @@ async function startSidecar(deps) {
     config: bot.alerts,
     bot: bot.name,
     now,
-    send: /* @__PURE__ */ __name(async (text3, notice) => {
+    send: /* @__PURE__ */ __name(async (text4, notice) => {
       const threadId = await dmThreads.resolve(bot.ownerId, void 0);
-      const messageIds = await telegram.send(bot.ownerId, text3, {
+      const messageIds = await telegram.send(bot.ownerId, text4, {
         threadId,
         silent: noticeSilent(notice, bot.quietNotices)
       });
       try {
-        recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text3, by: "sidecar" });
+        recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text4, by: "sidecar" });
       } catch (error2) {
         log2(`recording an alert failed: ${error2.message}`);
       }
       return messageIds[0];
     }, "send"),
-    edit: /* @__PURE__ */ __name(async (messageId, text3) => {
+    edit: /* @__PURE__ */ __name(async (messageId, text4) => {
       await telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
         message_id: messageId,
-        text: text3
+        text: text4
       });
       try {
         const own = store.ownMessage(bot.ownerId, { messageId });
         if (own !== void 0) {
-          store.recordEdit(own, text3, "sidecar");
+          store.recordEdit(own, text4, "sidecar");
         }
       } catch (error2) {
         log2(`recording an alert's edit failed: ${error2.message}`);
       }
     }, "edit"),
-    note: /* @__PURE__ */ __name((text3) => noteStatus?.(text3), "note"),
+    note: /* @__PURE__ */ __name((text4) => noteStatus?.(text4), "note"),
     notify: /* @__PURE__ */ __name((event) => server.notifyAttached(event), "notify"),
     log: /* @__PURE__ */ __name((level, event, body, kind) => events[level](event, body, { kind }), "log"),
     count: /* @__PURE__ */ __name((kind, phase) => telemetry.alert(kind, phase), "count")
@@ -57239,8 +57961,8 @@ async function startSidecar(deps) {
   }
   const statusConfig = bot.statusMessage;
   const statusBoard = statusConfig?.enabled === true && !bot.setupMode ? new StatusBoard({
-    send: /* @__PURE__ */ __name(async (text3, threadId) => {
-      const [messageId] = await deps.telegram.send(bot.ownerId, text3, {
+    send: /* @__PURE__ */ __name(async (text4, threadId) => {
+      const [messageId] = await deps.telegram.send(bot.ownerId, text4, {
         silent: true,
         ...threadId !== void 0 && { threadId }
       });
@@ -57252,11 +57974,11 @@ async function startSidecar(deps) {
     }, "send"),
     // In a private chat with topics, the board lives in the owner's Status topic.
     thread: /* @__PURE__ */ __name(() => dmTopics.thread(bot.ownerId, "status"), "thread"),
-    edit: /* @__PURE__ */ __name(async (messageId, text3) => {
+    edit: /* @__PURE__ */ __name(async (messageId, text4) => {
       await telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
         message_id: messageId,
-        text: text3
+        text: text4
       });
     }, "edit"),
     ...statusConfig.pin && {
@@ -57298,8 +58020,8 @@ async function startSidecar(deps) {
     }, "snapshot"),
     store: {
       current: /* @__PURE__ */ __name(() => store.statusMessage(bot.ownerId), "current"),
-      sent: /* @__PURE__ */ __name((messageId, text3, threadId) => store.recordStatusMessage(bot.ownerId, messageId, text3, now(), threadId), "sent"),
-      edited: /* @__PURE__ */ __name((row, text3) => store.updateStatusText(row, text3), "edited"),
+      sent: /* @__PURE__ */ __name((messageId, text4, threadId) => store.recordStatusMessage(bot.ownerId, messageId, text4, now(), threadId), "sent"),
+      edited: /* @__PURE__ */ __name((row, text4) => store.updateStatusText(row, text4), "edited"),
       retired: /* @__PURE__ */ __name((row) => store.retireStatusMessage(row), "retired"),
       pinned: /* @__PURE__ */ __name((messageId) => {
         store.markPinned({
@@ -57312,10 +58034,10 @@ async function startSidecar(deps) {
         });
       }, "pinned")
     },
-    sendLine: /* @__PURE__ */ __name(async (text3) => {
+    sendLine: /* @__PURE__ */ __name(async (text4) => {
       const threadId = await dmThreads.resolve(bot.ownerId, void 0);
-      const messageIds = await telegram.send(bot.ownerId, text3, { silent: true, threadId });
-      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text3, by: "sidecar" });
+      const messageIds = await telegram.send(bot.ownerId, text4, { silent: true, threadId });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text4, by: "sidecar" });
     }, "sendLine"),
     now,
     disconnectedAfterMs: statusConfig.disconnectedAfterMs,
@@ -57324,7 +58046,7 @@ async function startSidecar(deps) {
     log: /* @__PURE__ */ __name((level, event, body, attributes) => events[level](event, body, attributes), "log")
   }) : void 0;
   if (statusBoard !== void 0) {
-    noteStatus = /* @__PURE__ */ __name((text3) => statusBoard.note(text3), "noteStatus");
+    noteStatus = /* @__PURE__ */ __name((text4) => statusBoard.note(text4), "noteStatus");
   }
   const droppedAtStart = (() => {
     const latest = store.sessions.latest();
@@ -57337,18 +58059,18 @@ async function startSidecar(deps) {
     statusExtras,
     health,
     messenger: {
-      send: /* @__PURE__ */ __name(async (chatId, text3, threadId, from, extras) => {
+      send: /* @__PURE__ */ __name(async (chatId, text4, threadId, from, extras) => {
         if (from === "sidecar") {
-          return sendText(chatId, text3, threadId, "sidecar", extras);
+          return sendText(chatId, text4, threadId, "sidecar", extras);
         }
-        const messageIds = await sendText(chatId, text3, threadId, sessionBy(extras?.via), extras);
+        const messageIds = await sendText(chatId, text4, threadId, sessionBy(extras?.via), extras);
         await answered(chatId);
         return messageIds;
       }, "send"),
-      sendStyled: /* @__PURE__ */ __name(async (chatId, text3, threadId, extras, target) => {
+      sendStyled: /* @__PURE__ */ __name(async (chatId, text4, threadId, extras, target) => {
         const sent = await sendStyled(
           chatId,
-          text3,
+          text4,
           threadId,
           sessionBy(extras.via),
           extras,
@@ -57357,10 +58079,10 @@ async function startSidecar(deps) {
         await answered(chatId);
         return sent;
       }, "sendStyled"),
-      sendEphemeral: /* @__PURE__ */ __name(async (chatId, text3, threadId, target, from = "session", extras) => {
+      sendEphemeral: /* @__PURE__ */ __name(async (chatId, text4, threadId, target, from = "session", extras) => {
         const sent = await sendEphemeralText(
           chatId,
-          text3,
+          text4,
           threadId,
           target,
           from === "sidecar" ? "sidecar" : sessionBy(extras?.via),
@@ -57397,7 +58119,8 @@ async function startSidecar(deps) {
       return {
         username: me.username,
         on: me.supportsInlineQueries === true,
-        ...me.inlineQueryPlaceholder !== void 0 && { placeholder: me.inlineQueryPlaceholder }
+        ...me.inlineQueryPlaceholder !== void 0 && { placeholder: me.inlineQueryPlaceholder },
+        ...inline2 !== void 0 && { configured: inline2.summary() }
       };
     }, "inline"),
     welcomePost: /* @__PURE__ */ __name((post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo), "welcomePost"),
@@ -57414,8 +58137,8 @@ async function startSidecar(deps) {
         ownerId: bot.ownerId,
         botId: identity.id,
         askOwner: /* @__PURE__ */ __name((grant) => admin.request(void 0, grant, sessionBy()), "askOwner"),
-        tellOwner: /* @__PURE__ */ __name(async (text3) => {
-          await sendText(bot.ownerId, text3, void 0, "sidecar", {
+        tellOwner: /* @__PURE__ */ __name(async (text4) => {
+          await sendText(bot.ownerId, text4, void 0, "sidecar", {
             silent: noticeSilent("access-changed", bot.quietNotices)
           });
         }, "tellOwner"),
@@ -57539,7 +58262,7 @@ async function startSidecar(deps) {
           }
         ), "send");
         const count = request.files.length;
-        const text3 = `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`;
+        const text4 = `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`;
         let fallback;
         if (request.toUserId !== void 0) {
           if (count > 1) {
@@ -57561,7 +58284,7 @@ async function startSidecar(deps) {
                 chatId: request.chatId,
                 threadId: request.threadId,
                 messageIds: ephemeralIds,
-                text: text3,
+                text: text4,
                 by: sessionBy(),
                 ephemeralTo: request.toUserId
               });
@@ -57588,7 +58311,7 @@ async function startSidecar(deps) {
           chatId: request.chatId,
           threadId: request.threadId,
           messageIds,
-          text: text3,
+          text: text4,
           by: sessionBy()
         });
         await answered(request.chatId);
@@ -57646,6 +58369,19 @@ async function startSidecar(deps) {
   await menus;
   polls.restore();
   startPolling();
+  if (inlineConfig !== void 0) {
+    const settings = {
+      ...inlineConfig.placeholder !== void 0 && {
+        inlineQueryPlaceholder: inlineConfig.placeholder
+      },
+      ...inlineConfig.feedback !== void 0 && { inlineFeedback: inlineConfig.feedback }
+    };
+    (Object.keys(settings).length === 0 ? Promise.resolve() : telegram.setMySettings(settings)).catch((error2) => {
+      events.warn("inline.settings_failed", "the inline settings could not be applied", {
+        error: error2.message
+      });
+    });
+  }
   watch.start();
   try {
     await apps?.start();
@@ -57804,7 +58540,7 @@ async function main() {
   const metrics = new SidecarTelemetry({
     tracer: new Tracer({
       enabled: tracesFile !== void 0,
-      redact: /* @__PURE__ */ __name((text3) => redactor.redact(text3), "redact"),
+      redact: /* @__PURE__ */ __name((text4) => redactor.redact(text4), "redact"),
       ...tracesFile !== void 0 && {
         sink: /* @__PURE__ */ __name((span) => tracesFile.append(encodeSpanLine(span, resource, scope)), "sink")
       }

@@ -1038,14 +1038,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text3, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text4, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text3;
+        return text4;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-      if (text3.length <= endStep)
-        return text3;
+      if (text4.length <= endStep)
+        return text4;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent.length;
@@ -1062,14 +1062,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text3, i, indent.length);
+        i = consumeMoreIndentedLines(text4, i, indent.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text3[i += 1]; ) {
+      for (let ch; ch = text4[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text3[i + 1]) {
+          switch (text4[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1086,12 +1086,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text3, i, indent.length);
+            i = consumeMoreIndentedLines(text4, i, indent.length);
           end = i + indent.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text3[i + 1];
+            const next = text4[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
               split = i;
           }
@@ -1103,12 +1103,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text3[i += 1];
+                ch = text4[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text3;
+                return text4;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1123,40 +1123,40 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text3;
+        return text4;
       if (onFold)
         onFold();
-      let res = text3.slice(0, folds[0]);
+      let res = text4.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold = folds[i2];
-        const end2 = folds[i2 + 1] || text3.length;
+        const end2 = folds[i2 + 1] || text4.length;
         if (fold === 0)
           res = `
-${indent}${text3.slice(0, end2)}`;
+${indent}${text4.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
-            res += `${text3[fold]}\\`;
+            res += `${text4[fold]}\\`;
           res += `
-${indent}${text3.slice(fold + 1, end2)}`;
+${indent}${text4.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
     __name(foldFlowLines, "foldFlowLines");
-    function consumeMoreIndentedLines(text3, i, indent) {
+    function consumeMoreIndentedLines(text4, i, indent) {
       let end = i;
       let start = i + 1;
-      let ch = text3[start];
+      let ch = text4[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent) {
-          ch = text3[++i];
+          ch = text4[++i];
         } else {
           do {
-            ch = text3[++i];
+            ch = text4[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text3[start];
+          ch = text4[start];
         }
       }
       return end;
@@ -8338,8 +8338,8 @@ var require_context = __commonJS({
         const message = this.msg;
         if (message === void 0)
           return [];
-        const text3 = (_a = message.text) !== null && _a !== void 0 ? _a : message.caption;
-        if (text3 === void 0)
+        const text4 = (_a = message.text) !== null && _a !== void 0 ? _a : message.caption;
+        if (text4 === void 0)
           return [];
         let entities = (_b = message.entities) !== null && _b !== void 0 ? _b : message.caption_entities;
         if (entities === void 0)
@@ -8350,7 +8350,7 @@ var require_context = __commonJS({
         }
         return entities.map((entity) => ({
           ...entity,
-          text: text3.substring(entity.offset, entity.offset + entity.length)
+          text: text4.substring(entity.offset, entity.offset + entity.length)
         }));
       }
       /**
@@ -8599,7 +8599,7 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      reply(text3, other, signal) {
+      reply(text4, other, signal) {
         var _a;
         const msg = this.msg;
         const options2 = {
@@ -8610,7 +8610,7 @@ var require_context = __commonJS({
         };
         const ephemeral = other === null || other === void 0 ? void 0 : other.ephemeral_message_parameters;
         const callbackQueryId = (ephemeral === null || ephemeral === void 0 ? void 0 : ephemeral.receiver_user_id) === void 0 ? ephemeral === null || ephemeral === void 0 ? void 0 : ephemeral.callback_query_id : void 0;
-        return callbackQueryId !== void 0 ? this.api.sendMessageEphemeralForCallback(callbackQueryId, text3, options2, signal) : this.api.sendMessage(orThrow(this.chatId, "sendMessage"), text3, options2, signal);
+        return callbackQueryId !== void 0 ? this.api.sendMessageEphemeralForCallback(callbackQueryId, text4, options2, signal) : this.api.sendMessage(orThrow(this.chatId, "sendMessage"), text4, options2, signal);
       }
       /**
        * Context-aware alias for `api.sendRichMessage`. Use this method to send rich messages. If the message contains a block with a media element, then the bot must have the right to send the media to the chat. On success, the sent Message is returned.
@@ -9161,9 +9161,9 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessagedraft
        */
-      replyWithDraft(text3, other, signal) {
+      replyWithDraft(text4, other, signal) {
         const msg = this.msg;
-        return this.api.sendMessageDraft(orThrow(this.chatId, "sendMessageDraft"), this.update.update_id, text3, {
+        return this.api.sendMessageDraft(orThrow(this.chatId, "sendMessageDraft"), this.update.update_id, text4, {
           ...(msg === null || msg === void 0 ? void 0 : msg.is_topic_message) ? { message_thread_id: msg.message_thread_id } : {},
           ...other
         }, signal);
@@ -10023,9 +10023,9 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#editmessagetext
        */
-      editMessageText(text3, other, signal) {
+      editMessageText(text4, other, signal) {
         const inlineId = this.inlineMessageId;
-        return inlineId !== void 0 ? this.api.editMessageTextInline(inlineId, text3, { business_connection_id: this.businessConnectionId, ...other }, signal) : this.api.editMessageText(orThrow(this.chatId, "editMessageText"), orThrow(this.msgId, "editMessageText"), text3, { business_connection_id: this.businessConnectionId, ...other }, signal);
+        return inlineId !== void 0 ? this.api.editMessageTextInline(inlineId, text4, { business_connection_id: this.businessConnectionId, ...other }, signal) : this.api.editMessageText(orThrow(this.chatId, "editMessageText"), orThrow(this.msgId, "editMessageText"), text4, { business_connection_id: this.businessConnectionId, ...other }, signal);
       }
       /**
        * Context-aware alias for `api.editMessageCaption`. Use this method to edit captions of messages. On success, if the edited message is not an inline message, the edited Message is returned, otherwise True is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within 48 hours from the time they were sent.
@@ -16800,8 +16800,8 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      sendMessage(chat_id, text3, other, signal) {
-        return this.raw.sendMessage({ chat_id, text: text3, ...other }, signal);
+      sendMessage(chat_id, text4, other, signal) {
+        return this.raw.sendMessage({ chat_id, text: text4, ...other }, signal);
       }
       /**
        * Use this method to send ephemeral text messages in reply to a callback query. On success, the sent Message is returned.
@@ -16813,13 +16813,13 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      sendMessageEphemeralForCallback(callback_query_id, text3, other, signal) {
+      sendMessageEphemeralForCallback(callback_query_id, text4, other, signal) {
         var _a;
         const ephemeral_message_parameters = {
           callback_query_id,
           ...(_a = other === null || other === void 0 ? void 0 : other.ephemeral_message_parameters) !== null && _a !== void 0 ? _a : {}
         };
-        return this.raw.sendMessage({ text: text3, ...other, ephemeral_message_parameters }, signal);
+        return this.raw.sendMessage({ text: text4, ...other, ephemeral_message_parameters }, signal);
       }
       /**
        * Use this method to send rich messages. If the message contains a block with a media element, then the bot must have the right to send the media to the chat. On success, the sent Message is returned.
@@ -17492,8 +17492,8 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessagedraft
        */
-      sendMessageDraft(chat_id, draft_id, text3, other, signal) {
-        return this.raw.sendMessageDraft({ chat_id, draft_id, text: text3, ...other }, signal);
+      sendMessageDraft(chat_id, draft_id, text4, other, signal) {
+        return this.raw.sendMessageDraft({ chat_id, draft_id, text: text4, ...other }, signal);
       }
       /**
        * Use this method to stream a partial rich message to a user while the message is being generated. Note that the streamed draft is ephemeral and acts as a temporary 30-second preview - once the output is finalized, you must call sendRichMessage with the complete message to persist it in the user's chat. Returns True on success.
@@ -20808,8 +20808,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param options Optional styling information
        */
-      text(text3, options2) {
-        return this.add(_Keyboard.text(text3, options2));
+      text(text4, options2) {
+        return this.add(_Keyboard.text(text4, options2));
       }
       /**
        * Creates a new text button. This button will simply send the given text as
@@ -20818,8 +20818,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param options Optional styling information
        */
-      static text(text3, options2) {
-        return typeof options2 === "string" ? { text: text3, style: options2 } : { text: text3, ...options2 };
+      static text(text4, options2) {
+        return typeof options2 === "string" ? { text: text4, style: options2 } : { text: text4, ...options2 };
       }
       /**
        * Adds a new request users button. When the user presses the button, a list
@@ -20831,8 +20831,8 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestUsers(text3, requestId, options2 = {}) {
-        return this.add(_Keyboard.requestUsers(text3, requestId, options2));
+      requestUsers(text4, requestId, options2 = {}) {
+        return this.add(_Keyboard.requestUsers(text4, requestId, options2));
       }
       /**
        * Creates a new request users button. When the user presses the button, a
@@ -20844,9 +20844,9 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestUsers(text3, requestId, options2 = {}) {
+      static requestUsers(text4, requestId, options2 = {}) {
         const request_users = { request_id: requestId, ...options2 };
-        return typeof text3 === "string" ? { text: text3, request_users } : { ...text3, request_users };
+        return typeof text4 === "string" ? { text: text4, request_users } : { ...text4, request_users };
       }
       /**
        * Adds a new request chat button. When the user presses the button, a list
@@ -20858,10 +20858,10 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestChat(text3, requestId, options2 = {
+      requestChat(text4, requestId, options2 = {
         chat_is_channel: false
       }) {
-        return this.add(_Keyboard.requestChat(text3, requestId, options2));
+        return this.add(_Keyboard.requestChat(text4, requestId, options2));
       }
       /**
        * Creates a new request chat button. When the user presses the button, a
@@ -20873,11 +20873,11 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestChat(text3, requestId, options2 = {
+      static requestChat(text4, requestId, options2 = {
         chat_is_channel: false
       }) {
         const request_chat = { request_id: requestId, ...options2 };
-        return typeof text3 === "string" ? { text: text3, request_chat } : { ...text3, request_chat };
+        return typeof text4 === "string" ? { text: text4, request_chat } : { ...text4, request_chat };
       }
       /**
        * Adds a new contact request button. The user's phone number will be sent
@@ -20885,8 +20885,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      requestContact(text3) {
-        return this.add(_Keyboard.requestContact(text3));
+      requestContact(text4) {
+        return this.add(_Keyboard.requestContact(text4));
       }
       /**
        * Creates a new contact request button. The user's phone number will be
@@ -20895,9 +20895,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static requestContact(text3) {
+      static requestContact(text4) {
         const request_contact = true;
-        return typeof text3 === "string" ? { text: text3, request_contact } : { ...text3, request_contact };
+        return typeof text4 === "string" ? { text: text4, request_contact } : { ...text4, request_contact };
       }
       /**
        * Adds a new location request button. The user's current location will be
@@ -20905,8 +20905,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      requestLocation(text3) {
-        return this.add(_Keyboard.requestLocation(text3));
+      requestLocation(text4) {
+        return this.add(_Keyboard.requestLocation(text4));
       }
       /**
        * Creates a new location request button. The user's current location will
@@ -20914,9 +20914,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static requestLocation(text3) {
+      static requestLocation(text4) {
         const request_location = true;
-        return typeof text3 === "string" ? { text: text3, request_location } : { ...text3, request_location };
+        return typeof text4 === "string" ? { text: text4, request_location } : { ...text4, request_location };
       }
       /**
        * Adds a new poll request button. The user will be asked to create a poll
@@ -20927,8 +20927,8 @@ var require_keyboard = __commonJS({
        * @param type The type of permitted polls to create, omit if the user may
        * send a poll of any type
        */
-      requestPoll(text3, type) {
-        return this.add(_Keyboard.requestPoll(text3, type));
+      requestPoll(text4, type) {
+        return this.add(_Keyboard.requestPoll(text4, type));
       }
       /**
        * Creates a new poll request button. The user will be asked to create a
@@ -20939,9 +20939,9 @@ var require_keyboard = __commonJS({
        * @param type The type of permitted polls to create, omit if the user may
        * send a poll of any type
        */
-      static requestPoll(text3, type) {
+      static requestPoll(text4, type) {
         const request_poll = { type };
-        return typeof text3 === "string" ? { text: text3, request_poll } : { ...text3, request_poll };
+        return typeof text4 === "string" ? { text: text4, request_poll } : { ...text4, request_poll };
       }
       /**
        * Adds a new managed bot request button. The user will be asked to create
@@ -20954,8 +20954,8 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestManagedBot(text3, requestId, options2 = {}) {
-        return this.add(_Keyboard.requestManagedBot(text3, requestId, options2));
+      requestManagedBot(text4, requestId, options2 = {}) {
+        return this.add(_Keyboard.requestManagedBot(text4, requestId, options2));
       }
       /**
        * Creates a new managed bot request button. The user will be asked to
@@ -20968,9 +20968,9 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestManagedBot(text3, requestId, options2 = {}) {
+      static requestManagedBot(text4, requestId, options2 = {}) {
         const request_managed_bot = { request_id: requestId, ...options2 };
-        return typeof text3 === "string" ? { text: text3, request_managed_bot } : { ...text3, request_managed_bot };
+        return typeof text4 === "string" ? { text: text4, request_managed_bot } : { ...text4, request_managed_bot };
       }
       /**
        * Adds a new web app button. The Web App that will be launched when the
@@ -20980,8 +20980,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      webApp(text3, url) {
-        return this.add(_Keyboard.webApp(text3, url));
+      webApp(text4, url) {
+        return this.add(_Keyboard.webApp(text4, url));
       }
       /**
        * Creates a new web app button. The Web App that will be launched when the
@@ -20991,9 +20991,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      static webApp(text3, url) {
+      static webApp(text4, url) {
         const web_app = { url };
-        return typeof text3 === "string" ? { text: text3, web_app } : { ...text3, web_app };
+        return typeof text4 === "string" ? { text: text4, web_app } : { ...text4, web_app };
       }
       /**
        * Adds a style to the last added button of the keyboard.
@@ -21351,8 +21351,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url HTTP or tg:// url to be opened when the button is pressed. Links tg://user?id=<user_id> can be used to mention a user by their ID without using a username, if this is allowed by their privacy settings.
        */
-      url(text3, url) {
-        return this.add(_InlineKeyboard.url(text3, url));
+      url(text4, url) {
+        return this.add(_InlineKeyboard.url(text4, url));
       }
       /**
        * Creates a new URL button. Telegram clients will open the provided URL
@@ -21361,8 +21361,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url HTTP or tg:// url to be opened when the button is pressed. Links tg://user?id=<user_id> can be used to mention a user by their ID without using a username, if this is allowed by their privacy settings.
        */
-      static url(text3, url) {
-        return typeof text3 === "string" ? { text: text3, url } : { ...text3, url };
+      static url(text4, url) {
+        return typeof text4 === "string" ? { text: text4, url } : { ...text4, url };
       }
       /**
        * Adds a new callback query button. The button contains a text and a custom
@@ -21382,8 +21382,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param data The callback data to send back to your bot (default = text)
        */
-      text(text3, data = typeof text3 === "string" ? text3 : text3.text) {
-        return this.add(_InlineKeyboard.text(text3, data));
+      text(text4, data = typeof text4 === "string" ? text4 : text4.text) {
+        return this.add(_InlineKeyboard.text(text4, data));
       }
       /**
        * Creates a new callback query button. The button contains a text and a
@@ -21403,8 +21403,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param data The callback data to send back to your bot (default = text)
        */
-      static text(text3, data = typeof text3 === "string" ? text3 : text3.text) {
-        return typeof text3 === "string" ? { text: text3, callback_data: data } : { ...text3, callback_data: data };
+      static text(text4, data = typeof text4 === "string" ? text4 : text4.text) {
+        return typeof text4 === "string" ? { text: text4, callback_data: data } : { ...text4, callback_data: data };
       }
       /**
        * Adds a new web app button, confer https://core.telegram.org/bots/webapps
@@ -21412,8 +21412,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      webApp(text3, url) {
-        return this.add(_InlineKeyboard.webApp(text3, url));
+      webApp(text4, url) {
+        return this.add(_InlineKeyboard.webApp(text4, url));
       }
       /**
        * Creates a new web app button, confer https://core.telegram.org/bots/webapps
@@ -21421,9 +21421,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      static webApp(text3, url) {
+      static webApp(text4, url) {
         const web_app = typeof url === "string" ? { url } : url;
-        return typeof text3 === "string" ? { text: text3, web_app } : { ...text3, web_app };
+        return typeof text4 === "string" ? { text: text4, web_app } : { ...text4, web_app };
       }
       /**
        * Adds a new login button. This can be used as a replacement for the
@@ -21433,8 +21433,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param loginUrl The login URL as string or `LoginUrl` object
        */
-      login(text3, loginUrl) {
-        return this.add(_InlineKeyboard.login(text3, loginUrl));
+      login(text4, loginUrl) {
+        return this.add(_InlineKeyboard.login(text4, loginUrl));
       }
       /**
        * Creates a new login button. This can be used as a replacement for the
@@ -21444,25 +21444,25 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param loginUrl The login URL as string or `LoginUrl` object
        */
-      static login(text3, loginUrl) {
+      static login(text4, loginUrl) {
         const login_url = typeof loginUrl === "string" ? { url: loginUrl } : loginUrl;
-        return typeof text3 === "string" ? { text: text3, login_url } : { ...text3, login_url };
+        return typeof text4 === "string" ? { text: text4, login_url } : { ...text4, login_url };
       }
       /**
        * Adds a new disabled button. It does nothing.
        *
        * @param text The text to display, and optional styling information
        */
-      disabled(text3) {
-        return this.add(_InlineKeyboard.disabled(text3));
+      disabled(text4) {
+        return this.add(_InlineKeyboard.disabled(text4));
       }
       /**
        * Creates a new disabled button. It does nothing.
        *
        * @param text The text to display, and optional styling information
        */
-      static disabled(text3) {
-        return typeof text3 === "string" ? { text: text3, disabled: {} } : { ...text3, disabled: {} };
+      static disabled(text4) {
+        return typeof text4 === "string" ? { text: text4, disabled: {} } : { ...text4, disabled: {} };
       }
       /**
        * Adds a new inline query button. Telegram clients will let the user pick a
@@ -21479,8 +21479,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      switchInline(text3, query = "") {
-        return this.add(_InlineKeyboard.switchInline(text3, query));
+      switchInline(text4, query = "") {
+        return this.add(_InlineKeyboard.switchInline(text4, query));
       }
       /**
        * Creates a new inline query button. Telegram clients will let the user pick a
@@ -21497,8 +21497,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      static switchInline(text3, query = "") {
-        return typeof text3 === "string" ? { text: text3, switch_inline_query: query } : { ...text3, switch_inline_query: query };
+      static switchInline(text4, query = "") {
+        return typeof text4 === "string" ? { text: text4, switch_inline_query: query } : { ...text4, switch_inline_query: query };
       }
       /**
        * Adds a new inline query button that acts on the current chat. The
@@ -21515,8 +21515,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      switchInlineCurrent(text3, query = "") {
-        return this.add(_InlineKeyboard.switchInlineCurrent(text3, query));
+      switchInlineCurrent(text4, query = "") {
+        return this.add(_InlineKeyboard.switchInlineCurrent(text4, query));
       }
       /**
        * Creates a new inline query button that acts on the current chat. The
@@ -21533,8 +21533,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      static switchInlineCurrent(text3, query = "") {
-        return typeof text3 === "string" ? { text: text3, switch_inline_query_current_chat: query } : { ...text3, switch_inline_query_current_chat: query };
+      static switchInlineCurrent(text4, query = "") {
+        return typeof text4 === "string" ? { text: text4, switch_inline_query_current_chat: query } : { ...text4, switch_inline_query_current_chat: query };
       }
       /**
        * Adds a new inline query button. Telegram clients will let the user pick a
@@ -21551,8 +21551,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The query object describing which chats can be picked
        */
-      switchInlineChosen(text3, query = {}) {
-        return this.add(_InlineKeyboard.switchInlineChosen(text3, query));
+      switchInlineChosen(text4, query = {}) {
+        return this.add(_InlineKeyboard.switchInlineChosen(text4, query));
       }
       /**
        * Creates a new inline query button. Telegram clients will let the user pick a
@@ -21569,8 +21569,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The query object describing which chats can be picked
        */
-      static switchInlineChosen(text3, query = {}) {
-        return typeof text3 === "string" ? { text: text3, switch_inline_query_chosen_chat: query } : { ...text3, switch_inline_query_chosen_chat: query };
+      static switchInlineChosen(text4, query = {}) {
+        return typeof text4 === "string" ? { text: text4, switch_inline_query_chosen_chat: query } : { ...text4, switch_inline_query_chosen_chat: query };
       }
       /**
        * Adds a new copy text button. When clicked, the specified text will be
@@ -21579,8 +21579,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param copyText The text to be copied to the clipboard
        */
-      copyText(text3, copyText) {
-        return this.add(_InlineKeyboard.copyText(text3, copyText));
+      copyText(text4, copyText) {
+        return this.add(_InlineKeyboard.copyText(text4, copyText));
       }
       /**
        * Creates a new copy text button. When clicked, the specified text will be
@@ -21589,9 +21589,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param copyText The text to be copied to the clipboard
        */
-      static copyText(text3, copyText) {
+      static copyText(text4, copyText) {
         const copy_text = typeof copyText === "string" ? { text: copyText } : copyText;
-        return typeof text3 === "string" ? { text: text3, copy_text } : { ...text3, copy_text };
+        return typeof text4 === "string" ? { text: text4, copy_text } : { ...text4, copy_text };
       }
       /**
        * Adds a new game query button, confer
@@ -21601,8 +21601,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      game(text3) {
-        return this.add(_InlineKeyboard.game(text3));
+      game(text4) {
+        return this.add(_InlineKeyboard.game(text4));
       }
       /**
        * Creates a new game query button, confer
@@ -21612,9 +21612,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static game(text3) {
+      static game(text4) {
         const callback_game = {};
-        return typeof text3 === "string" ? { text: text3, callback_game } : { ...text3, callback_game };
+        return typeof text4 === "string" ? { text: text4, callback_game } : { ...text4, callback_game };
       }
       /**
        * Adds a new payment button, confer
@@ -21625,8 +21625,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information. Substrings “⭐” and “XTR” in the buttons's text will be replaced with a Telegram Star icon.
        */
-      pay(text3) {
-        return this.add(_InlineKeyboard.pay(text3));
+      pay(text4) {
+        return this.add(_InlineKeyboard.pay(text4));
       }
       /**
        * Create a new payment button, confer
@@ -21637,9 +21637,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information. Substrings “⭐” and “XTR” in the buttons's text will be replaced with a Telegram Star icon.
        */
-      static pay(text3) {
+      static pay(text4) {
         const pay = true;
-        return typeof text3 === "string" ? { text: text3, pay } : { ...text3, pay };
+        return typeof text4 === "string" ? { text: text4, pay } : { ...text4, pay };
       }
       /**
        * Adds a style to the last added button of the inline keyboard.
@@ -23078,7 +23078,7 @@ function parseAppsAction(value) {
     throw new Error("action must be an object with kind");
   }
   const map = value;
-  const text3 = /* @__PURE__ */ __name((key, max) => {
+  const text4 = /* @__PURE__ */ __name((key, max) => {
     const entry = map[key];
     if (entry === void 0 || entry === null) {
       return void 0;
@@ -23099,7 +23099,7 @@ function parseAppsAction(value) {
     return entry;
   }, "integer");
   const app = /* @__PURE__ */ __name(() => {
-    const id = text3("app", 40);
+    const id = text4("app", 40);
     if (id === void 0) {
       throw new Error("app is required: the app's id");
     }
@@ -23107,7 +23107,7 @@ function parseAppsAction(value) {
   }, "app");
   switch (map.kind) {
     case "publish": {
-      const dir = text3("dir", 4096);
+      const dir = text4("dir", 4096);
       if (dir === void 0 || !dir.startsWith("/")) {
         throw new Error("dir must be the absolute path of the app's folder");
       }
@@ -23124,11 +23124,11 @@ function parseAppsAction(value) {
         }
         command = { name: entry.name.replace(/^\//, ""), description: entry.description.trim() };
       }
-      const id = text3("id", 40);
-      const mount = text3("mount", 200);
-      const title2 = text3("title", 64);
-      const isolation = text3("isolation", 20);
-      const expires = text3("expires", 40);
+      const id = text4("id", 40);
+      const mount = text4("mount", 200);
+      const title2 = text4("title", 64);
+      const isolation = text4("isolation", 20);
+      const expires = text4("expires", 40);
       return {
         kind: "publish",
         dir,
@@ -23149,8 +23149,8 @@ function parseAppsAction(value) {
       }
       const chatId = integer2("chatId");
       const threadId = integer2("threadId");
-      const linkText = text3("text", 512);
-      const param = text3("param", 64);
+      const linkText = text4("text", 512);
+      const param = text4("param", 64);
       if (param !== void 0 && !/^[A-Za-z0-9_-]+$/.test(param)) {
         throw new Error("param must be up to 64 of A-Z, a-z, 0-9, _ and -");
       }
@@ -23176,14 +23176,14 @@ function parseAppsAction(value) {
       if (userId !== void 0 && userId <= 0) {
         throw new Error("userId must be a Telegram user id: menu buttons are for private chats");
       }
-      const id = text3("app", 40);
-      const menuText = text3("text", 64);
+      const id = text4("app", 40);
+      const menuText = text4("text", 64);
       if (menuText !== void 0 && menuText.trim() === "") {
         throw new Error("text must not be empty");
       }
-      for (const flag of ["default", "list"]) {
-        if (map[flag] !== void 0 && typeof map[flag] !== "boolean") {
-          throw new Error(`${flag} must be true or false`);
+      for (const flag2 of ["default", "list"]) {
+        if (map[flag2] !== void 0 && typeof map[flag2] !== "boolean") {
+          throw new Error(`${flag2} must be true or false`);
         }
       }
       const bot = map.default === true;
@@ -23210,7 +23210,7 @@ function parseAppsAction(value) {
       return { kind: "direct_links" };
     case "direct_link_set":
     case "direct_link_remove": {
-      const name = text3("name", 40);
+      const name = text4("name", 40);
       if (name === void 0 || !DIRECT_LINK_NAME.test(name)) {
         throw new Error(
           "name must be the Mini App's short name from BotFather (3-30 of A-Z, a-z, 0-9 and _)"
@@ -23225,11 +23225,11 @@ function parseAppsAction(value) {
     case "list":
       return { kind: "list" };
     case "reload": {
-      const id = text3("app", 40);
+      const id = text4("app", 40);
       return { kind: "reload", ...id !== void 0 && { app: id } };
     }
     case "storage": {
-      const ns = text3("ns", 40);
+      const ns = text4("ns", 40);
       const nsError = checkNamespace(ns);
       if (nsError !== void 0) {
         throw new Error(`ns: ${nsError}`);
@@ -23238,7 +23238,7 @@ function parseAppsAction(value) {
       if (typeof op !== "string" || !STORAGE_OPS.includes(op)) {
         throw new Error(`op must be one of ${STORAGE_OPS.join(", ")}`);
       }
-      const key = text3("key", 128);
+      const key = text4("key", 128);
       if (op !== "list" && checkStorageKey(key) !== void 0) {
         throw new Error(checkStorageKey(key));
       }
@@ -23250,7 +23250,7 @@ function parseAppsAction(value) {
         throw new Error(`${op} needs a value (any JSON)`);
       }
       const by = integer2("by");
-      const prefix = text3("prefix", 128);
+      const prefix = text4("prefix", 128);
       const limit = integer2("limit");
       if (limit !== void 0 && (limit < 1 || limit > STORAGE_LIST_LIMIT)) {
         throw new Error(`limit must be from 1 to ${STORAGE_LIST_LIMIT}`);
@@ -23269,13 +23269,13 @@ function parseAppsAction(value) {
       };
     }
     case "push": {
-      const channel = text3("channel", 40);
+      const channel = text4("channel", 40);
       if (channel === void 0 || channel !== "app" && channel !== "user" && !CHANNEL_NAME.test(channel)) {
         throw new Error(
           "channel must be app (everyone who may open the app), user (one person) or a name of a-z, 0-9 and - (up to 40, starting with a letter)"
         );
       }
-      const type = text3("type", 40);
+      const type = text4("type", 40);
       if (type === void 0 || !EVENT_TYPE.test(type)) {
         throw new Error("type must be up to 40 of a-z, 0-9, _, . and -, starting with a letter");
       }
@@ -23317,7 +23317,7 @@ function parseAppsAction(value) {
       };
     }
     case "answer": {
-      const request2 = text3("request", 64);
+      const request2 = text4("request", 64);
       if (request2 === void 0 || !REQUEST_ID.test(request2)) {
         throw new Error("request is required: the request id the app request gave");
       }
@@ -23408,6 +23408,615 @@ var GUARD_DECISIONS = ["approve", "decline", "queue"];
 var GUARD_ROUTES = ["deterministic", "triage"];
 var GUARD_SOURCE_KEYS = ["owner-invited", "link", "direct"];
 var DEFAULT_GUARD_MAX_PER_MINUTE = 20;
+
+// src/shared/format.ts
+var TEXT_FORMATS = ["plain", "markdown", "html"];
+var FormatError = class extends Error {
+  static {
+    __name(this, "FormatError");
+  }
+  name = "FormatError";
+};
+function formatText(source, format) {
+  switch (format ?? "plain") {
+    case "markdown":
+      return parseMarkdown(source);
+    case "html":
+      return parseHtml(source);
+    default:
+      return { text: source, entities: [] };
+  }
+}
+__name(formatText, "formatText");
+var SAFE_URL = /^(https?:\/\/|tg:\/\/|mailto:)[^\s]+$/i;
+var MARKERS = [
+  { open: "**", type: "bold" },
+  { open: "~~", type: "strikethrough" },
+  { open: "||", type: "spoiler" },
+  { open: "__", type: "italic" },
+  { open: "*", type: "italic" },
+  { open: "_", type: "italic" }
+];
+var Builder = class {
+  static {
+    __name(this, "Builder");
+  }
+  text = "";
+  entities = [];
+  add(type, start, extra = {}) {
+    const length = this.text.length - start;
+    if (length > 0) {
+      this.entities.push({ type, offset: start, length, ...extra });
+    }
+  }
+  result() {
+    const entities = [...this.entities].sort((a, b) => a.offset - b.offset || b.length - a.length);
+    return { text: this.text, entities };
+  }
+};
+function parseMarkdown(source) {
+  const out = new Builder();
+  const lines = source.split("\n");
+  let i = 0;
+  let pending = [];
+  const flushText = /* @__PURE__ */ __name(() => {
+    if (pending.length > 0) {
+      inline(pending.join("\n"), out);
+      pending = [];
+    }
+  }, "flushText");
+  const newlineBefore = /* @__PURE__ */ __name(() => {
+    if (out.text !== "" || pending.length > 0) {
+      out.text += "\n";
+    }
+  }, "newlineBefore");
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = /^```([\w+#.-]*)\s*$/.exec(line);
+    if (fence !== null) {
+      const close = lines.findIndex((l, j) => j > i && /^```\s*$/.test(l));
+      if (close !== -1) {
+        flushText();
+        newlineBefore();
+        const start = out.text.length;
+        out.text += lines.slice(i + 1, close).join("\n");
+        out.add("pre", start, fence[1] ? { language: fence[1] } : {});
+        i = close + 1;
+        continue;
+      }
+    }
+    if (/^> ?/.test(line)) {
+      const quoted = [];
+      while (i < lines.length && /^> ?/.test(lines[i])) {
+        quoted.push(lines[i].replace(/^> ?/, ""));
+        i++;
+      }
+      flushText();
+      newlineBefore();
+      const start = out.text.length;
+      inline(quoted.join("\n"), out);
+      out.add("blockquote", start);
+      continue;
+    }
+    if (pending.length === 0 && out.text !== "") {
+      out.text += "\n";
+    }
+    pending.push(line);
+    i++;
+  }
+  flushText();
+  return out.result();
+}
+__name(parseMarkdown, "parseMarkdown");
+function inline(source, out) {
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "\\" && i + 1 < source.length) {
+      out.text += source[i + 1];
+      i += 2;
+      continue;
+    }
+    if (char === "`") {
+      const close = source.indexOf("`", i + 1);
+      if (close > i + 1) {
+        const start = out.text.length;
+        out.text += source.slice(i + 1, close);
+        out.add("code", start);
+        i = close + 1;
+        continue;
+      }
+    }
+    if (char === "[") {
+      const link = linkAt(source, i);
+      if (link !== void 0) {
+        const start = out.text.length;
+        inline(link.label, out);
+        out.add("text_link", start, { url: link.url });
+        i = link.end;
+        continue;
+      }
+    }
+    const marker = MARKERS.find((m) => source.startsWith(m.open, i));
+    if (marker !== void 0) {
+      const close = closingMarker(source, i + marker.open.length, marker.open);
+      if (close !== -1) {
+        const start = out.text.length;
+        inline(source.slice(i + marker.open.length, close), out);
+        out.add(marker.type, start);
+        i = close + marker.open.length;
+        continue;
+      }
+    }
+    out.text += char;
+    i++;
+  }
+}
+__name(inline, "inline");
+function closingMarker(source, from, marker) {
+  if (marker === "_" && from >= 2 && /\w/.test(source[from - 2])) {
+    return -1;
+  }
+  if (/\s/.test(source[from] ?? " ")) {
+    return -1;
+  }
+  let at = from;
+  while (true) {
+    let found = source.indexOf(marker, at);
+    if (found === -1) {
+      return -1;
+    }
+    if (marker.length === 2) {
+      while (source[found + marker.length] === marker[0]) {
+        found++;
+      }
+    }
+    if (/\s/.test(source[found - 1] ?? " ")) {
+      at = found + 1;
+      continue;
+    }
+    const escaped = source[found - 1] === "\\";
+    const partOfDouble = marker.length === 1 && (source[found + 1] === marker || found > from && source[found - 1] === marker);
+    if (found > from && !escaped && !partOfDouble) {
+      if (marker === "_" && /\w/.test(source[found + 1] ?? "")) {
+        at = found + 1;
+        continue;
+      }
+      return found;
+    }
+    at = found + 1;
+  }
+}
+__name(closingMarker, "closingMarker");
+function linkAt(source, start) {
+  const middle = source.indexOf("](", start + 1);
+  if (middle === -1 || source.slice(start + 1, middle).includes("\n")) {
+    return void 0;
+  }
+  const close = source.indexOf(")", middle + 2);
+  if (close === -1) {
+    return void 0;
+  }
+  const url = source.slice(middle + 2, close).trim();
+  const label = source.slice(start + 1, middle);
+  if (label === "" || !SAFE_URL.test(url)) {
+    return void 0;
+  }
+  return { label, url, end: close + 1 };
+}
+__name(linkAt, "linkAt");
+var SIMPLE_TAGS = {
+  b: "bold",
+  strong: "bold",
+  i: "italic",
+  em: "italic",
+  u: "underline",
+  ins: "underline",
+  s: "strikethrough",
+  strike: "strikethrough",
+  del: "strikethrough",
+  "tg-spoiler": "spoiler",
+  code: "code",
+  pre: "pre",
+  blockquote: "blockquote"
+};
+var NAMED_REFS = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+function parseHtml(source) {
+  const out = new Builder();
+  const stack = [];
+  const dropped = /* @__PURE__ */ new Set();
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "&") {
+      const end2 = source.indexOf(";", i);
+      const ref = end2 === -1 ? void 0 : decodeRef(source.slice(i + 1, end2));
+      if (ref === void 0) {
+        throw new FormatError(`a stray "&" at character ${i + 1}: write &amp;`);
+      }
+      out.text += ref;
+      i = end2 + 1;
+      continue;
+    }
+    if (char !== "<") {
+      out.text += char;
+      i++;
+      continue;
+    }
+    const end = source.indexOf(">", i);
+    if (end === -1) {
+      throw new FormatError(`a stray "<" at character ${i + 1}: write &lt;`);
+    }
+    const tag = source.slice(i + 1, end).trim();
+    i = end + 1;
+    if (tag.startsWith("/")) {
+      const name2 = tag.slice(1).trim().toLowerCase();
+      const open2 = stack.pop();
+      if (open2 === void 0 || open2.name !== name2) {
+        throw new FormatError(`</${name2}> does not close the open tag`);
+      }
+      if (open2.type === "") {
+        continue;
+      }
+      if (!(open2.name === "code" && stack.at(-1)?.name === "pre" && open2.extra.language)) {
+        out.add(open2.type, open2.start, open2.extra);
+      } else {
+        stack.at(-1).extra.language = open2.extra.language;
+      }
+      continue;
+    }
+    const match = /^([a-z][a-z0-9-]*)\s*(.*?)\s*(\/?)$/is.exec(tag);
+    if (match === null) {
+      throw new FormatError(`<${tag}> is not a tag`);
+    }
+    const name = match[1].toLowerCase();
+    if (name === "br") {
+      out.text += "\n";
+      continue;
+    }
+    const attributes = parseAttributes(match[2]);
+    const opened = openTag(name, attributes, out.text.length);
+    if (opened.type === "") {
+      dropped.add(opened.note ?? `<${name}>`);
+      if (match[3] === "/" || VOID_TAGS.has(name)) {
+        continue;
+      }
+    }
+    stack.push(opened);
+  }
+  const unclosed = stack.filter((open2) => open2.type !== "");
+  if (unclosed.length > 0) {
+    throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
+  }
+  const result = out.result();
+  return dropped.size === 0 ? result : { ...result, dropped: [...dropped] };
+}
+__name(parseHtml, "parseHtml");
+var VOID_TAGS = /* @__PURE__ */ new Set(["hr", "img", "input", "meta", "link", "wbr"]);
+function openTag(name, attributes, start) {
+  if (name === "a") {
+    const url = attributes.href ?? "";
+    if (!SAFE_URL.test(url)) {
+      return {
+        name,
+        type: "",
+        start,
+        extra: {},
+        note: "<a> without an https://, http://, tg:// or mailto: link"
+      };
+    }
+    return { name, type: "text_link", start, extra: { url } };
+  }
+  if (name === "span") {
+    if (attributes.class !== "tg-spoiler") {
+      return { name, type: "", start, extra: {}, note: '<span> other than class="tg-spoiler"' };
+    }
+    return { name, type: "spoiler", start, extra: {} };
+  }
+  if (name === "blockquote" && "expandable" in attributes) {
+    return { name, type: "expandable_blockquote", start, extra: {} };
+  }
+  if (name === "code" && attributes.class?.startsWith("language-")) {
+    return { name, type: "code", start, extra: { language: attributes.class.slice(9) } };
+  }
+  const type = SIMPLE_TAGS[name];
+  if (type === void 0) {
+    return { name, type: "", start, extra: {}, note: `<${name}>` };
+  }
+  return { name, type, start, extra: {} };
+}
+__name(openTag, "openTag");
+function parseAttributes(source) {
+  const attributes = {};
+  const pattern = /([a-z-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/gi;
+  for (const match of source.matchAll(pattern)) {
+    const value = match[2] ?? match[3] ?? match[4] ?? "";
+    attributes[match[1].toLowerCase()] = decodeAll(value);
+  }
+  return attributes;
+}
+__name(parseAttributes, "parseAttributes");
+function decodeRef(ref) {
+  if (ref.startsWith("#x") || ref.startsWith("#X")) {
+    const code = Number.parseInt(ref.slice(2), 16);
+    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
+  }
+  if (ref.startsWith("#")) {
+    const code = Number.parseInt(ref.slice(1), 10);
+    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
+  }
+  return NAMED_REFS[ref];
+}
+__name(decodeRef, "decodeRef");
+function decodeAll(value) {
+  return value.replace(/&([#a-zA-Z0-9]+);/g, (whole, ref) => decodeRef(ref) ?? whole);
+}
+__name(decodeAll, "decodeAll");
+function parseLinkPreview(value) {
+  if (value === void 0 || typeof value === "boolean") {
+    return value;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("linkPreview must be true, false or {url?, above?, large?}");
+  }
+  const record = value;
+  const unknown = Object.keys(record).filter((key) => !["url", "above", "large"].includes(key));
+  if (unknown.length > 0) {
+    throw new Error(`linkPreview: unknown field(s) ${unknown.join(", ")}`);
+  }
+  if (record.url !== void 0 && (typeof record.url !== "string" || record.url.length > 2048 || !SAFE_URL.test(record.url))) {
+    throw new Error("linkPreview.url must be an https:// or http:// address");
+  }
+  for (const key of ["above", "large"]) {
+    if (record[key] !== void 0 && typeof record[key] !== "boolean") {
+      throw new Error(`linkPreview.${key} must be true or false`);
+    }
+  }
+  return {
+    ...typeof record.url === "string" && { url: record.url },
+    ...record.above === true && { above: true },
+    ...record.large === true && { large: true }
+  };
+}
+__name(parseLinkPreview, "parseLinkPreview");
+
+// src/shared/inline.ts
+var INLINE_APPS_OFFERS = ["open", "share", "both"];
+var DEFAULT_INLINE_CACHE_MS = 3e4;
+var MAX_INLINE_RESULTS = 50;
+var MAX_INLINE_CACHE_MS = 36e5;
+var INLINE_FEEDBACK_VALUES = [0, 1, 10, 100, 1e3];
+var INLINE_KEYWORD = /^[a-z0-9_-]{1,32}$/;
+var MAX_PLACEHOLDER = 256;
+var MAX_TITLE = 256;
+var MAX_MESSAGE = 4096;
+var KEYS2 = [
+  "placeholder",
+  "feedback",
+  "group-users",
+  "cache",
+  "menu",
+  "discovery",
+  "handlers",
+  "default"
+];
+var COMMON_KEYS = ["type", "description", "access"];
+var TYPE_KEYS = {
+  static: ["results"],
+  apps: ["offer"],
+  stickers: ["pack", "limit"]
+};
+var RESULT_KEYS = ["title", "description", "text", "format", "url", "button", "thumbnail"];
+var LATER_TYPES = {
+  command: "code commands answering inline come in a later version",
+  model: "model answers are deferred (docs/design/inline-mode.md, section 6)"
+};
+function parseInlineConfig(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknown(map, KEYS2, where);
+  const placeholder = map.placeholder;
+  if (placeholder !== void 0 && (typeof placeholder !== "string" || placeholder.length > MAX_PLACEHOLDER)) {
+    throw new Error(`${where}.placeholder must be text of at most ${MAX_PLACEHOLDER} characters`);
+  }
+  const feedback = map.feedback;
+  if (feedback !== void 0 && (typeof feedback !== "number" || !INLINE_FEEDBACK_VALUES.includes(feedback))) {
+    throw new Error(`${where}.feedback must be one of ${INLINE_FEEDBACK_VALUES.join(", ")}`);
+  }
+  const groupUsers = flag(map["group-users"], `${where}.group-users`);
+  const menu = flag(map.menu, `${where}.menu`);
+  const cacheMs = map.cache === void 0 ? DEFAULT_INLINE_CACHE_MS : parseCache(map.cache, `${where}.cache`);
+  if (map.discovery !== void 0 && map.discovery !== "keywords") {
+    throw new Error(
+      map.discovery === "triage" ? `${where}.discovery: triage is not supported yet; keywords is the only discovery for now` : `${where}.discovery must be keywords`
+    );
+  }
+  const handlers = /* @__PURE__ */ new Map();
+  if (map.handlers !== void 0 && map.handlers !== null) {
+    for (const [keyword, raw] of Object.entries(expectMap(map.handlers, `${where}.handlers`))) {
+      const at = `${where}.handlers.${keyword}`;
+      if (!INLINE_KEYWORD.test(keyword)) {
+        throw new Error(`${at}: keywords are 1-32 lower-case letters, digits, _ or -`);
+      }
+      handlers.set(keyword, parseHandler(keyword, raw, at));
+    }
+  }
+  if (handlers.size === 0) {
+    throw new Error(`${where}.handlers must name at least one handler`);
+  }
+  const fallback = map.default;
+  if (fallback !== void 0 && fallback !== "none") {
+    if (typeof fallback !== "string" || !handlers.has(fallback)) {
+      throw new Error(`${where}.default must be none or the keyword of a handler`);
+    }
+  }
+  return {
+    ...placeholder !== void 0 && { placeholder },
+    ...feedback !== void 0 && { feedback },
+    groupUsers,
+    cacheMs,
+    menu,
+    handlers,
+    ...typeof fallback === "string" && fallback !== "none" && { default: fallback }
+  };
+}
+__name(parseInlineConfig, "parseInlineConfig");
+function parseHandler(keyword, value, where) {
+  const map = expectMap(value, where);
+  const type = map.type;
+  if (typeof type === "string" && LATER_TYPES[type] !== void 0) {
+    throw new Error(`${where}: type ${type} is not supported yet: ${LATER_TYPES[type]}`);
+  }
+  if (typeof type !== "string" || TYPE_KEYS[type] === void 0) {
+    throw new Error(`${where}.type must be one of ${Object.keys(TYPE_KEYS).join(", ")}`);
+  }
+  rejectUnknown(map, [...COMMON_KEYS, ...TYPE_KEYS[type]], where);
+  const description = map.description;
+  if (description !== void 0 && (typeof description !== "string" || description.length > MAX_TITLE)) {
+    throw new Error(`${where}.description must be text of at most ${MAX_TITLE} characters`);
+  }
+  const common = {
+    keyword,
+    ...typeof description === "string" && { description },
+    access: parseAccess2(map.access, `${where}.access`)
+  };
+  switch (type) {
+    case "static": {
+      if (!Array.isArray(map.results) || map.results.length === 0) {
+        throw new Error(`${where}.results must be a list of at least one result`);
+      }
+      if (map.results.length > MAX_INLINE_RESULTS) {
+        throw new Error(`${where}.results: at most ${MAX_INLINE_RESULTS} results`);
+      }
+      return {
+        ...common,
+        type,
+        results: map.results.map((result, i) => parseResult(result, `${where}.results[${i}]`))
+      };
+    }
+    case "apps": {
+      const offer = map.offer ?? "both";
+      if (!INLINE_APPS_OFFERS.includes(offer)) {
+        throw new Error(`${where}.offer must be one of ${INLINE_APPS_OFFERS.join(", ")}`);
+      }
+      return { ...common, type, offer };
+    }
+    default: {
+      const pack = map.pack;
+      if (typeof pack !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(pack)) {
+        throw new Error(`${where}.pack must be the name of a sticker set the bot made`);
+      }
+      const limit = map.limit ?? MAX_INLINE_RESULTS;
+      if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > MAX_INLINE_RESULTS) {
+        throw new Error(`${where}.limit must be a whole number from 1 to ${MAX_INLINE_RESULTS}`);
+      }
+      return { ...common, type: "stickers", pack, limit };
+    }
+  }
+}
+__name(parseHandler, "parseHandler");
+function parseResult(value, where) {
+  const map = expectMap(value, where);
+  rejectUnknown(map, RESULT_KEYS, where);
+  const title2 = text(map.title, `${where}.title`, MAX_TITLE);
+  const description = map.description === void 0 ? void 0 : text(map.description, `${where}.description`, MAX_TITLE);
+  const source = text(map.text, `${where}.text`, MAX_MESSAGE);
+  const format = map.format ?? "plain";
+  if (!TEXT_FORMATS.includes(format)) {
+    throw new Error(`${where}.format must be one of ${TEXT_FORMATS.join(", ")}`);
+  }
+  let message;
+  try {
+    message = formatText(source, format);
+  } catch (error) {
+    throw new Error(`${where}.text: ${error.message}`);
+  }
+  if (message.text.trim() === "") {
+    throw new Error(`${where}.text must not be empty`);
+  }
+  const url = map.url === void 0 ? void 0 : linkUrl(map.url, `${where}.url`);
+  const thumbnail = map.thumbnail === void 0 ? void 0 : linkUrl(map.thumbnail, `${where}.thumbnail`);
+  const button = map.button === void 0 ? void 0 : text(map.button, `${where}.button`, 64);
+  if (button !== void 0 && url === void 0) {
+    throw new Error(`${where}.button needs url`);
+  }
+  return {
+    title: title2,
+    ...description !== void 0 && { description },
+    message,
+    ...url !== void 0 && { url },
+    ...button !== void 0 && { button },
+    ...thumbnail !== void 0 && { thumbnail }
+  };
+}
+__name(parseResult, "parseResult");
+function parseAccess2(value, where) {
+  if (value === void 0 || value === "access") {
+    return "access";
+  }
+  if (value === "owner") {
+    return "owner";
+  }
+  if (Array.isArray(value) && value.length > 0 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
+    return { users: [...new Set(value)] };
+  }
+  throw new Error(`${where} must be owner, access, or a list of Telegram user ids`);
+}
+__name(parseAccess2, "parseAccess");
+function parseCache(value, where) {
+  const match = typeof value === "string" ? /^\s*(\d+)\s*([sm])\s*$/i.exec(value) : null;
+  const amount = Number(match?.[1]);
+  const ms = amount * (match?.[2]?.toLowerCase() === "m" ? 6e4 : 1e3);
+  if (match === null || !Number.isSafeInteger(amount) || ms > MAX_INLINE_CACHE_MS) {
+    throw new Error(`${where} must be a duration such as 0s, 30s or 5m, at most 60m`);
+  }
+  return ms;
+}
+__name(parseCache, "parseCache");
+function flag(value, where) {
+  if (value === void 0) {
+    return false;
+  }
+  if (typeof value !== "boolean") {
+    throw new Error(`${where} must be true or false`);
+  }
+  return value;
+}
+__name(flag, "flag");
+function text(value, where, max) {
+  if (typeof value !== "string" || value.trim() === "" || value.length > max) {
+    throw new Error(`${where} must be text of 1-${max} characters`);
+  }
+  return value;
+}
+__name(text, "text");
+function linkUrl(value, where) {
+  if (typeof value === "string") {
+    try {
+      const url = new URL(value);
+      if (url.protocol === "https:" || url.protocol === "http:" || url.protocol === "tg:") {
+        return value;
+      }
+    } catch {
+    }
+  }
+  throw new Error(`${where} must be an http(s) or tg: link`);
+}
+__name(linkUrl, "linkUrl");
+function expectMap(value, where) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be a map`);
+  }
+  return value;
+}
+__name(expectMap, "expectMap");
+function rejectUnknown(map, keys, where) {
+  for (const key of Object.keys(map)) {
+    if (!keys.includes(key)) {
+      throw new Error(`${where}: unknown key ${key} (known: ${keys.join(", ")})`);
+    }
+  }
+}
+__name(rejectUnknown, "rejectUnknown");
 
 // src/shared/join-source.ts
 var JOIN_SOURCE_KINDS = [
@@ -23597,11 +24206,11 @@ function parseFlatDefinition(map, where, options2) {
   }
   let instructions;
   if (map["instructions-file"] !== void 0) {
-    const text3 = options2.readInstructions(map["instructions-file"], `${where}.instructions-file`);
-    if (text3.trim() === "") {
+    const text4 = options2.readInstructions(map["instructions-file"], `${where}.instructions-file`);
+    if (text4.trim() === "") {
       throw new RouteError(`${where}.instructions-file is empty`);
     }
-    instructions = text3.trim();
+    instructions = text4.trim();
   } else if (map.instructions !== void 0) {
     if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
       throw new RouteError(`${where}.instructions must be a non-empty text`);
@@ -23707,37 +24316,6 @@ var DEFAULT_WATCH_TEXT = "{icon} {repo}#{number} {kind} {action}: {title} ({auth
 var LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"];
 var MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 
-// src/shared/format.ts
-var TEXT_FORMATS = ["plain", "markdown", "html"];
-var SAFE_URL = /^(https?:\/\/|tg:\/\/|mailto:)[^\s]+$/i;
-function parseLinkPreview(value) {
-  if (value === void 0 || typeof value === "boolean") {
-    return value;
-  }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("linkPreview must be true, false or {url?, above?, large?}");
-  }
-  const record = value;
-  const unknown = Object.keys(record).filter((key) => !["url", "above", "large"].includes(key));
-  if (unknown.length > 0) {
-    throw new Error(`linkPreview: unknown field(s) ${unknown.join(", ")}`);
-  }
-  if (record.url !== void 0 && (typeof record.url !== "string" || record.url.length > 2048 || !SAFE_URL.test(record.url))) {
-    throw new Error("linkPreview.url must be an https:// or http:// address");
-  }
-  for (const key of ["above", "large"]) {
-    if (record[key] !== void 0 && typeof record[key] !== "boolean") {
-      throw new Error(`linkPreview.${key} must be true or false`);
-    }
-  }
-  return {
-    ...typeof record.url === "string" && { url: record.url },
-    ...record.above === true && { above: true },
-    ...record.large === true && { large: true }
-  };
-}
-__name(parseLinkPreview, "parseLinkPreview");
-
 // src/shared/welcome.ts
 var WELCOME_LEVELS = ["owner", "allowed", "stranger"];
 var WELCOME_ROUTES = ["deterministic", "triage", "delegate"];
@@ -23803,7 +24381,7 @@ var WidgetError = class extends Error {
   }
   name = "WidgetError";
 };
-var bytes = /* @__PURE__ */ __name((text3) => Buffer.byteLength(text3, "utf8"), "bytes");
+var bytes = /* @__PURE__ */ __name((text4) => Buffer.byteLength(text4, "utf8"), "bytes");
 function checkData(name, value, limit = WIDGET_LIMITS.data) {
   if (typeof value !== "string") {
     throw new WidgetError(`${name} must be a string (often JSON)`);
@@ -24223,7 +24801,7 @@ function parseSize(value, where) {
 }
 __name(parseSize, "parseSize");
 function parseTelemetry(value, base, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(
     map,
     [
@@ -24350,11 +24928,11 @@ async function readPrivate(file, optional) {
 }
 __name(readPrivate, "readPrivate");
 async function loadConfig(file = defaultConfigPath()) {
-  const text3 = await readPrivate(file, false);
+  const text4 = await readPrivate(file, false);
   const managedFile = managedBotsPath(file);
   const managed = await readPrivate(managedFile, true);
   return parseConfig(
-    text3,
+    text4,
     file,
     managed === void 0 ? void 0 : { text: managed, source: managedFile }
   );
@@ -24373,7 +24951,7 @@ function mergeManaged(root, managed, managedBy) {
   if (raw === null || raw === void 0) {
     return;
   }
-  const file = expectMap(raw, managed.source);
+  const file = expectMap2(raw, managed.source);
   rejectUnknownKeys(
     file,
     ENVIRONMENT_SECTIONS.map(([section]) => section),
@@ -24383,11 +24961,11 @@ function mergeManaged(root, managed, managedBy) {
     if (file[section] === void 0 || file[section] === null) {
       continue;
     }
-    const entries = expectMap(file[section], `${managed.source}: ${section}`);
-    const own = root[section] === void 0 || root[section] === null ? {} : expectMap(root[section], `${section}`);
+    const entries = expectMap2(file[section], `${managed.source}: ${section}`);
+    const own = root[section] === void 0 || root[section] === null ? {} : expectMap2(root[section], `${section}`);
     for (const [name, value] of Object.entries(entries)) {
       const where = `${managed.source}: ${section}.${name}`;
-      const entry = expectMap(value, where);
+      const entry = expectMap2(value, where);
       rejectUnknownKeys(entry, ["api-key", "owner-id", "managed-by"], where);
       if (Object.hasOwn(own, name)) {
         continue;
@@ -24402,15 +24980,15 @@ function mergeManaged(root, managed, managedBy) {
   }
 }
 __name(mergeManaged, "mergeManaged");
-function parseConfig(text3, source = "config", managed, options2 = {}) {
+function parseConfig(text4, source = "config", managed, options2 = {}) {
   const readSettings = options2.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text3);
+    raw = (0, import_yaml.parse)(text4);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
-  const root = expectMap(raw, source);
+  const root = expectMap2(raw, source);
   const managedBy = /* @__PURE__ */ new Map();
   if (managed !== void 0) {
     mergeManaged(root, managed, managedBy);
@@ -24445,13 +25023,13 @@ function parseConfig(text3, source = "config", managed, options2 = {}) {
     if (root[section] === void 0) {
       continue;
     }
-    const telegram = expectMap(root[section], `${source}: ${section}`);
+    const telegram = expectMap2(root[section], `${source}: ${section}`);
     for (const [name, value] of Object.entries(telegram)) {
       const where = `${source}: ${section}.${name}`;
       if (!BOT_NAME.test(name)) {
         throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
       }
-      const settings = withSettings(expectMap(value, where), where, source, readSettings);
+      const settings = withSettings(expectMap2(value, where), where, source, readSettings);
       const bot = settings.bot;
       const baseOf = /* @__PURE__ */ __name((key) => settings.keys.has(key) ? settings.dir : void 0, "baseOf");
       if (bot.delegate !== void 0) {
@@ -24493,7 +25071,8 @@ function parseConfig(text3, source = "config", managed, options2 = {}) {
           "watch",
           "webhooks",
           "apps",
-          "github"
+          "github",
+          "inline"
         ],
         where
       );
@@ -24513,6 +25092,20 @@ function parseConfig(text3, source = "config", managed, options2 = {}) {
           }
           throw new ConfigError(cause.message);
         }
+      }
+      let inline2;
+      if (bot.inline !== void 0 && bot.inline !== null) {
+        try {
+          inline2 = parseInlineConfig(bot.inline, `${where}.inline`);
+        } catch (cause) {
+          throw new ConfigError(cause.message);
+        }
+      }
+      const appsHandler = inline2 === void 0 ? void 0 : [...inline2.handlers.values()].find((handler) => handler.type === "apps");
+      if (appsHandler !== void 0 && bot.apps === void 0) {
+        throw new ConfigError(
+          `${where}.inline.handlers.${appsHandler.keyword}: an apps handler needs apps: configured for this bot`
+        );
       }
       if (apps !== void 0 && webhooks === void 0) {
         throw new ConfigError(
@@ -24620,6 +25213,7 @@ function parseConfig(text3, source = "config", managed, options2 = {}) {
         ...webhooks !== void 0 && { webhooks },
         ...apps !== void 0 && { apps },
         ...github !== void 0 && { github },
+        ...inline2 !== void 0 && { inline: inline2 },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -24635,7 +25229,7 @@ function parseConfig(text3, source = "config", managed, options2 = {}) {
   }
   const projects = /* @__PURE__ */ new Map();
   if (root.projects !== void 0) {
-    for (const [dir, bot] of Object.entries(expectMap(root.projects, `${source}: projects`))) {
+    for (const [dir, bot] of Object.entries(expectMap2(root.projects, `${source}: projects`))) {
       const where = `${source}: projects.${dir}`;
       expectBot(bot, bots, where);
       projects.set(normaliseDir(dir, where), bot);
@@ -24694,7 +25288,7 @@ function parseCommands(value, where, baseDir) {
 __name(parseCommands, "parseCommands");
 function parseCommandEntries(value, where, options2 = {}) {
   const commands = /* @__PURE__ */ new Map();
-  const entries = value === void 0 ? {} : expectMap(value, where);
+  const entries = value === void 0 ? {} : expectMap2(value, where);
   for (const [name, spec] of Object.entries(entries)) {
     const at = `${where}.${name}`;
     if (!COMMAND_NAME2.test(name)) {
@@ -24705,7 +25299,7 @@ function parseCommandEntries(value, where, options2 = {}) {
     if (RESERVED_COMMANDS.includes(name)) {
       throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
     }
-    const map = spec === null ? {} : expectMap(spec, at);
+    const map = spec === null ? {} : expectMap2(spec, at);
     rejectUnknownKeys(
       map,
       [
@@ -24809,7 +25403,7 @@ function checkCodeAccess(value, at) {
 }
 __name(checkCodeAccess, "checkCodeAccess");
 function parseCodeCommand(map, at, baseDir) {
-  const handler = expectMap(map.handler, `${at}.handler`);
+  const handler = expectMap2(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
   if (handler.type !== "code") {
     throw new ConfigError(`${at}.handler.type must be code`);
@@ -24835,7 +25429,7 @@ function parseCodeCommand(map, at, baseDir) {
     storageBytes: DEFAULT_CODE_STORAGE_BYTES
   };
   if (map.limits !== void 0) {
-    const given = expectMap(map.limits, `${at}.limits`);
+    const given = expectMap2(map.limits, `${at}.limits`);
     rejectUnknownKeys(given, ["rate", "timeout", "storage-bytes"], `${at}.limits`);
     if (given.rate !== void 0) {
       const rate = parseRate(given.rate);
@@ -24865,9 +25459,9 @@ function parseCodeCommand(map, at, baseDir) {
 }
 __name(parseCodeCommand, "parseCodeCommand");
 function checkCodeSpec(value, at) {
-  const map = expectMap(value, at);
+  const map = expectMap2(value, at);
   rejectUnknownKeys(map, ["handler", "access", "limits"], at);
-  const handler = expectMap(map.handler, `${at}.handler`);
+  const handler = expectMap2(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
@@ -24875,7 +25469,7 @@ function checkCodeSpec(value, at) {
   const run = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access2 = checkCodeAccess(map.access, `${at}.access`);
-  const limits = expectMap(map.limits, `${at}.limits`);
+  const limits = expectMap2(map.limits, `${at}.limits`);
   const rate = limits.rate;
   const positive2 = /* @__PURE__ */ __name((n, max) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= max, "positive");
   if (rate === void 0 || typeof rate !== "object" || !positive2(rate.count, 1e6) || !positive2(rate.windowMs, 36e5) || !positive2(limits.timeoutMs, 6e5) || !positive2(limits.storageBytes, MAX_CODE_STORAGE_BYTES)) {
@@ -24926,7 +25520,7 @@ function checkPhoto(value, where, baseDir) {
 }
 __name(checkPhoto, "checkPhoto");
 function parseDelegate(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   if (map.model !== void 0) {
     throw new ConfigError(
       `${where}.model is now a model per helper: ${where}.delegate.model and ${where}.triage.model`
@@ -24952,7 +25546,7 @@ function parseDelegate(value, where, baseDir) {
       continue;
     }
     const at = `${where}.${helper}`;
-    const definition = expectMap(given, at);
+    const definition = expectMap2(given, at);
     rejectUnknownKeys(definition, ["instructions", "instructions-file", "model"], at);
     const spec = looseRouteSpecOf({ ...definition, route: helper }, at, {
       allowed: [helper],
@@ -24967,15 +25561,15 @@ function parseDelegate(value, where, baseDir) {
   return { mode, ...definitions };
 }
 __name(parseDelegate, "parseDelegate");
-function expectMap(value, where) {
+function expectMap2(value, where) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be a mapping`);
   }
   return value;
 }
-__name(expectMap, "expectMap");
+__name(expectMap2, "expectMap");
 function parseSidecar(value, base, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["scope"], where);
   if (map.scope === void 0) {
     return base;
@@ -25016,7 +25610,7 @@ function parseTags(value, where, options2 = {}) {
   if (value === void 0 || value === null) {
     return [];
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   const watches = [];
   const seen = /* @__PURE__ */ new Set();
   for (const [name, entry] of Object.entries(map)) {
@@ -25035,7 +25629,7 @@ function parseTags(value, where, options2 = {}) {
 }
 __name(parseTags, "parseTags");
 function parseTagWatch(tag, value, where, options2 = {}) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   if (map.to !== void 0) {
     const route = typeof map.to === "string" ? OLD_TAG_TARGETS[map.to] : void 0;
     throw new ConfigError(
@@ -25145,7 +25739,7 @@ function parseTagStranger(value, where, readInstructions) {
   if (value === "off") {
     return {};
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   if (map.to !== void 0) {
     throw new ConfigError(`${where}: to: is now route: (only triage for strangers)`);
   }
@@ -25169,7 +25763,7 @@ function parseTagStranger(value, where, readInstructions) {
 }
 __name(parseTagStranger, "parseTagStranger");
 function parseTagActions(value, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["move-to-topic", "moved-note"], where);
   const topic = map["move-to-topic"];
   if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0) {
@@ -25192,7 +25786,7 @@ function parseAlerts(value, where) {
       kinds: { polling: false, "telegram-errors": false, transcription: false, store: false }
     };
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["cooldown", ...ALERT_KINDS], where);
   const kinds = { ...DEFAULT_ALERTS.kinds };
   for (const kind of ALERT_KINDS) {
@@ -25215,7 +25809,7 @@ function parsePeerLimits(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_PEER_LIMITS;
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["rate-per-minute", "max-chain"], where);
   const count = /* @__PURE__ */ __name((key, fallback) => {
     const n = map[key];
@@ -25237,18 +25831,18 @@ function parseStrangers(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_STRANGERS;
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["route", "refusal", "rate-per-hour", "ask-owner", "groups"], where);
   const base = parseStrangerRules(map, DEFAULT_STRANGERS, where);
   const groups = /* @__PURE__ */ new Map();
   if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
       const chatId = Number(key);
       const at = `${where}.groups.${key}`;
       if (!Number.isSafeInteger(chatId) || chatId >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
-      const rules = entry === null ? {} : expectMap(entry, at);
+      const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, ["route", "refusal", "rate-per-hour"], at);
       groups.set(chatId, parseStrangerRules(rules, base, at));
     }
@@ -25293,19 +25887,19 @@ __name(parseStrangerRules, "parseStrangerRules");
 var BOOST_RULE_KEYS = ["thanks", "notify-owner"];
 var BOOST_THANKS_KEYS = ["text", "format", "visibility", "topic", ...ROUTE_SPEC_KEYS];
 function parseBoosts(value, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, [...BOOST_RULE_KEYS, "groups"], where);
   const hasDefault = Object.keys(map).some((key) => key !== "groups");
   const base = parseBoostRules(map, void 0, where);
   const groups = /* @__PURE__ */ new Map();
   if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
       const chatId = Number(key);
       const at = `${where}.groups.${key}`;
       if (!Number.isSafeInteger(chatId) || chatId >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
-      const rules = entry === null ? {} : expectMap(entry, at);
+      const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, BOOST_RULE_KEYS, at);
       groups.set(chatId, parseBoostRules(rules, hasDefault ? base : void 0, at));
     }
@@ -25330,7 +25924,7 @@ function parseBoostRules(map, fallback, where) {
 }
 __name(parseBoostRules, "parseBoostRules");
 function parseBoostThanks(value, where) {
-  const map = typeof value === "string" ? { text: value } : expectMap(value, where);
+  const map = typeof value === "string" ? { text: value } : expectMap2(value, where);
   rejectUnknownKeys(map, BOOST_THANKS_KEYS, where);
   const spec = asConfigError(
     () => parseRouteSpec(map, where, {
@@ -25387,19 +25981,19 @@ var WELCOME_ANSWER_KEYS = [
   ...ROUTE_SPEC_KEYS
 ];
 function parseWelcome(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS, "groups"], where);
   const hasDefault = Object.keys(map).some((key) => key !== "groups");
   const base = parseWelcomeRules(map, void 0, where, baseDir);
   const groups = /* @__PURE__ */ new Map();
   if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
       const chatId = Number(key);
       const at = `${where}.groups.${key}`;
       if (!Number.isSafeInteger(chatId) || chatId >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
-      const rules = entry === null ? {} : expectMap(entry, at);
+      const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS], at);
       groups.set(chatId, parseWelcomeRules(rules, hasDefault ? base : void 0, at, baseDir));
     }
@@ -25536,7 +26130,7 @@ function readInstructionsFile(value, where, baseDir) {
 }
 __name(readInstructionsFile, "readInstructionsFile");
 function parseWelcomeSources(value, level, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, [...WELCOME_SOURCE_KEYS], where);
   const sources = /* @__PURE__ */ new Map();
   for (const key of WELCOME_SOURCE_KEYS) {
@@ -25549,7 +26143,7 @@ function parseWelcomeSources(value, level, where, baseDir) {
       sources.set(key, "off");
       continue;
     }
-    const own = expectMap(entry, at);
+    const own = expectMap2(entry, at);
     if ("sources" in own) {
       throw new ConfigError(`${at}: sources cannot be nested`);
     }
@@ -25565,11 +26159,11 @@ function parseWelcomeSources(value, level, where, baseDir) {
 }
 __name(parseWelcomeSources, "parseWelcomeSources");
 function parseWelcomeAnswer(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
   const sources = map.sources === void 0 ? void 0 : parseWelcomeSources(map.sources, map, `${where}.sources`, baseDir);
   const spec = parseWelcomeRoute(map, where, baseDir);
-  let text3;
+  let text4;
   if (map.text !== void 0) {
     if (typeof map.text !== "string" || map.text.trim() === "") {
       throw new ConfigError(`${where}.text must be a non-empty text`);
@@ -25579,7 +26173,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
       const known = WELCOME_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
       throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
     }
-    text3 = map.text.trim();
+    text4 = map.text.trim();
   }
   const format = map.format;
   if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
@@ -25593,13 +26187,13 @@ function parseWelcomeAnswer(value, where, baseDir) {
   if (mode === "album" && photos.length > 10) {
     throw new ConfigError(`${where}.photos: an album holds at most 10 pictures`);
   }
-  if (spec.route === "deterministic" && text3 === void 0 && photos.length === 0) {
+  if (spec.route === "deterministic" && text4 === void 0 && photos.length === 0) {
     throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
   }
   const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`);
   return {
     ...spec,
-    ...text3 !== void 0 && { text: text3 },
+    ...text4 !== void 0 && { text: text4 },
     ...format !== void 0 && { format },
     photos,
     photoMode: mode,
@@ -25611,19 +26205,19 @@ __name(parseWelcomeAnswer, "parseWelcomeAnswer");
 var GUARD_RULE_KEYS = ["notify-owner", "notify-sound", "max-per-minute"];
 var GUARD_ANSWER_KEYS = ["decision", "sources", ...ROUTE_SPEC_KEYS];
 function parseGuard(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS, "groups"], where);
   const hasDefault = Object.keys(map).some((key) => key !== "groups");
   const base = parseGuardRules(map, void 0, where, baseDir);
   const groups = /* @__PURE__ */ new Map();
   if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap(map.groups, `${where}.groups`))) {
+    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
       const chatId = Number(key);
       const at = `${where}.groups.${key}`;
       if (!Number.isSafeInteger(chatId) || chatId >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
-      const rules = entry === null ? {} : expectMap(entry, at);
+      const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS], at);
       groups.set(chatId, parseGuardRules(rules, hasDefault ? base : void 0, at, baseDir));
     }
@@ -25678,7 +26272,7 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
   if (typeof value === "string") {
     return { route: "deterministic", decision: parseGuardDecision(value, where) };
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, GUARD_ANSWER_KEYS, where);
   let spec;
   try {
@@ -25708,7 +26302,7 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
     if (nested) {
       throw new ConfigError(`${where}: sources cannot be nested`);
     }
-    const own = expectMap(map.sources, `${where}.sources`);
+    const own = expectMap2(map.sources, `${where}.sources`);
     rejectUnknownKeys(own, [...GUARD_SOURCE_KEYS], `${where}.sources`);
     sources = /* @__PURE__ */ new Map();
     for (const key of GUARD_SOURCE_KEYS) {
@@ -25729,7 +26323,7 @@ var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 var REPO_WATCH_KEYS = ["source", "events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
 var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseWatch(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, WATCH_KEYS, where);
   const topics = map.topics === void 0 || map.topics === null ? [] : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
   return {
@@ -25740,13 +26334,13 @@ function parseWatch(value, where, baseDir) {
 __name(parseWatch, "parseWatch");
 function parseTopicWatches(value, where, baseDir) {
   const watches = [];
-  for (const [chatKey, topics] of Object.entries(expectMap(value, where))) {
+  for (const [chatKey, topics] of Object.entries(expectMap2(value, where))) {
     const at = `${where}.${chatKey}`;
     const chatId = Number(chatKey);
     if (!Number.isSafeInteger(chatId) || chatId >= 0) {
       throw new ConfigError(`${at}: topics are keyed by a group's chat id (negative)`);
     }
-    for (const [threadKey, entry] of Object.entries(expectMap(topics, at))) {
+    for (const [threadKey, entry] of Object.entries(expectMap2(topics, at))) {
       const entryAt = `${at}.${threadKey}`;
       const threadId = Number(threadKey);
       if (!Number.isSafeInteger(threadId) || threadId <= 0) {
@@ -25763,7 +26357,7 @@ __name(parseTopicWatches, "parseTopicWatches");
 var TOPIC_WATCH_KEYS = ["route", "instructions", "model", "from", "events"];
 var TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
 function parseTopicWatch(chatId, threadId, value, where, options2 = {}) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(
     map,
     options2.files === true ? [...TOPIC_WATCH_KEYS, ...TOPIC_WATCH_FILE_KEYS] : TOPIC_WATCH_KEYS,
@@ -25818,14 +26412,14 @@ function parseTopicWatch(chatId, threadId, value, where, options2 = {}) {
 }
 __name(parseTopicWatch, "parseTopicWatch");
 function parseGithubWatch(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, GITHUB_WATCH_KEYS, where);
   const intervalMs = map.interval === void 0 ? DEFAULT_WATCH_INTERVAL_MS : parseShortDuration(map.interval, `${where}.interval`);
   if (intervalMs < MIN_WATCH_INTERVAL_MS) {
     throw new ConfigError(`${where}.interval must be at least 1m`);
   }
   const repos = [];
-  const entries = map.repos === void 0 ? {} : expectMap(map.repos, `${where}.repos`);
+  const entries = map.repos === void 0 ? {} : expectMap2(map.repos, `${where}.repos`);
   for (const [name, entry] of Object.entries(entries)) {
     const at = `${where}.repos.${name}`;
     if (!REPO_NAME.test(name)) {
@@ -25835,7 +26429,7 @@ function parseGithubWatch(value, where, baseDir) {
     if (repos.some((watch) => watch.repo === repo)) {
       throw new ConfigError(`${at}: ${repo} is listed twice`);
     }
-    repos.push(parseRepoWatch(repo, entry === null ? {} : expectMap(entry, at), at, baseDir));
+    repos.push(parseRepoWatch(repo, entry === null ? {} : expectMap2(entry, at), at, baseDir));
   }
   if (repos.length === 0) {
     throw new ConfigError(`${where}.repos must list at least one owner/name`);
@@ -25892,11 +26486,11 @@ function parseRepoWatch(repo, map, where, baseDir) {
   if (spec.route !== "deterministic" && (map.text !== void 0 || map.format !== void 0)) {
     throw new ConfigError(`${where}: text and format apply only to route deterministic`);
   }
-  const text3 = map.text ?? DEFAULT_WATCH_TEXT;
-  if (typeof text3 !== "string" || text3.trim() === "") {
+  const text4 = map.text ?? DEFAULT_WATCH_TEXT;
+  if (typeof text4 !== "string" || text4.trim() === "") {
     throw new ConfigError(`${where}.text must be a non-empty text`);
   }
-  const unknown = unknownPlaceholders(text3, WATCH_PLACEHOLDERS);
+  const unknown = unknownPlaceholders(text4, WATCH_PLACEHOLDERS);
   if (unknown.length > 0) {
     const known = WATCH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
     throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
@@ -25916,7 +26510,7 @@ function parseRepoWatch(repo, map, where, baseDir) {
     events,
     ...typeof chat === "number" && { chat },
     ...typeof topic === "number" && { topic },
-    text: text3.trim(),
+    text: text4.trim(),
     ...format !== void 0 && { format }
   };
 }
@@ -25924,7 +26518,7 @@ __name(parseRepoWatch, "parseRepoWatch");
 var WEBHOOKS_KEYS = ["listen", "base-path", "public", "github"];
 var GITHUB_WEBHOOK_KEYS = ["secret", "secret-file"];
 function parseWebhooks(value, where) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, WEBHOOKS_KEYS, where);
   const listen = map.listen ?? "127.0.0.1:8470";
   if (typeof listen !== "string") {
@@ -25950,7 +26544,7 @@ function parseWebhooks(value, where) {
   }
   let github;
   if (map.github !== void 0 && map.github !== null) {
-    const entry = expectMap(map.github, `${where}.github`);
+    const entry = expectMap2(map.github, `${where}.github`);
     rejectUnknownKeys(entry, GITHUB_WEBHOOK_KEYS, `${where}.github`);
     const secret = entry.secret;
     const file = entry["secret-file"];
@@ -25985,7 +26579,7 @@ var APPS_KEYS = [
 ];
 var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
 function parseApps(value, where, baseDir) {
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, APPS_KEYS, where);
   const publicUrl = map["public-url"];
   if (typeof publicUrl !== "string" || !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(publicUrl.trim())) {
@@ -26017,13 +26611,13 @@ function parseApps(value, where, baseDir) {
   }
   const permanent = [];
   if (map.permanent !== void 0 && map.permanent !== null) {
-    for (const [id, raw] of Object.entries(expectMap(map.permanent, `${where}.permanent`))) {
+    for (const [id, raw] of Object.entries(expectMap2(map.permanent, `${where}.permanent`))) {
       const at = `${where}.permanent.${id}`;
       const why = checkAppId(id);
       if (why !== void 0) {
         throw new ConfigError(`${at}: ${why}`);
       }
-      const entry = expectMap(raw, at);
+      const entry = expectMap2(raw, at);
       rejectUnknownKeys(entry, PERMANENT_APP_KEYS, at);
       const mount = entry.mount;
       if (typeof mount !== "string") {
@@ -26118,7 +26712,7 @@ function parseStatusMessage(value, where) {
   if (typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be true, false, or a map with pin and disconnected-after`);
   }
-  const map = expectMap(value, where);
+  const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["enabled", "pin", "disconnected-after"], where);
   const after = map["disconnected-after"];
   return {
@@ -26138,7 +26732,7 @@ __name(parseStaleAfter, "parseStaleAfter");
 var MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
 var BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];
 function parseTranscribe(value, where, baseDir) {
-  const map = value === null ? {} : expectMap(value, where);
+  const map = value === null ? {} : expectMap2(value, where);
   rejectUnknownKeys(map, ["command", ...MANAGED_KEYS, ...BEHAVIOUR_KEYS], where);
   const behaviour = {
     ...map.auto !== void 0 && map.auto !== false && { autoMaxMs: parseShortDuration(map.auto, `${where}.auto`) },
@@ -26244,20 +26838,20 @@ function withSettings(entry, where, source, read) {
     at,
     path.isAbsolute(source) ? path.dirname(source) : void 0
   );
-  let text3;
+  let text4;
   try {
-    text3 = read(file);
+    text4 = read(file);
   } catch (error) {
     throw new ConfigError(`${at}: cannot read ${file}: ${error.message}`);
   }
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text3);
+    raw = (0, import_yaml.parse)(text4);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
   }
-  const values2 = raw === null || raw === void 0 ? {} : expectMap(raw, file);
+  const values2 = raw === null || raw === void 0 ? {} : expectMap2(raw, file);
   for (const key of Object.keys(values2)) {
     if (SECRET_BOT_KEYS.includes(key)) {
       throw new ConfigError(`${file}: ${key} may not be in a settings file; keep it in ${source}`);
@@ -26405,14 +26999,14 @@ function parseAdminAction(value) {
     }
     return v;
   }, "userId");
-  const text3 = /* @__PURE__ */ __name((name, min, max) => {
+  const text4 = /* @__PURE__ */ __name((name, min, max) => {
     const v = r[name];
     if (typeof v !== "string" || v.length < min || v.length > max) {
       throw new AdminActionError(`${name} must be a text of ${min}-${max} characters`);
     }
     return v;
   }, "text");
-  const optText = /* @__PURE__ */ __name((name, min, max) => r[name] === void 0 ? void 0 : text3(name, min, max), "optText");
+  const optText = /* @__PURE__ */ __name((name, min, max) => r[name] === void 0 ? void 0 : text4(name, min, max), "optText");
   const optBool = /* @__PURE__ */ __name((name) => {
     const v = r[name];
     if (v === void 0) {
@@ -26450,7 +27044,7 @@ function parseAdminAction(value) {
     return v;
   }, "emoji");
   const link = /* @__PURE__ */ __name(() => {
-    const v = text3("link", 1, 256);
+    const v = text4("link", 1, 256);
     if (!/^https:\/\/t\.me\/\S+$/.test(v)) {
       throw new AdminActionError("link must be a https://t.me/\u2026 invite link");
     }
@@ -26479,7 +27073,7 @@ function parseAdminAction(value) {
       }
       return {
         kind: "topic-create",
-        name: text3("name", 1, 128),
+        name: text4("name", 1, 128),
         ...defined("iconColor", iconColor),
         ...defined("iconEmoji", emoji()),
         ...defined("watch", watch)
@@ -26498,7 +27092,7 @@ function parseAdminAction(value) {
     case "topic-unpin-all":
       return { kind, threadId: int("threadId") };
     case "general-edit":
-      return { kind: "general-edit", name: text3("name", 1, 128) };
+      return { kind: "general-edit", name: text4("name", 1, 128) };
     case "general-close":
     case "general-reopen":
     case "general-hide":
@@ -26553,11 +27147,11 @@ function parseAdminAction(value) {
     case "member":
       return { kind, userId: userId() };
     case "set-title":
-      return { kind: "set-title", title: text3("title", 1, 128) };
+      return { kind: "set-title", title: text4("title", 1, 128) };
     case "set-description":
-      return { kind: "set-description", description: text3("description", 0, 255) };
+      return { kind: "set-description", description: text4("description", 0, 255) };
     case "set-photo": {
-      const path10 = text3("path", 1, 4096);
+      const path10 = text4("path", 1, 4096);
       if (!path10.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
@@ -26675,7 +27269,7 @@ function parseButton(value, where) {
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
-  const text3 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
+  const text4 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
   const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
   if (kinds.length > 1) {
     throw new Error(
@@ -26691,7 +27285,7 @@ function parseButton(value, where) {
     if (typeof button.app !== "string" || !APP_ID2.test(button.app)) {
       throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
     }
-    return { text: text3, app: button.app };
+    return { text: text4, app: button.app };
   }
   if (button.url !== void 0) {
     if (callbackOnly(button)) {
@@ -26701,7 +27295,7 @@ function parseButton(value, where) {
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
       throw new Error(`${where}: url must start with https:// or tg://`);
     }
-    return { text: text3, url };
+    return { text: text4, url };
   }
   if (button.copy !== void 0) {
     if (callbackOnly(button)) {
@@ -26709,14 +27303,14 @@ function parseButton(value, where) {
         `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
       );
     }
-    return { text: text3, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
+    return { text: text4, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
   }
   const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
   const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
   const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
   const who = button.who === void 0 ? void 0 : parseButtonWho(button.who, `${where} who`);
   return {
-    text: text3,
+    text: text4,
     ...label !== void 0 && { label },
     ...toast !== void 0 && { toast },
     ...reply !== void 0 && { reply },
@@ -26946,7 +27540,7 @@ function parsePollSpec(value) {
   if (unknown.length > 0) {
     throw new PollSpecError(`unknown poll setting(s): ${unknown.join(", ")}`);
   }
-  const question = text(raw.question, "question", 1, POLL_LIMITS.question);
+  const question = text2(raw.question, "question", 1, POLL_LIMITS.question);
   if (!Array.isArray(raw.options) || raw.options.length < 1) {
     throw new PollSpecError("options must be a list of 1 to 12 texts");
   }
@@ -26954,7 +27548,7 @@ function parsePollSpec(value) {
     throw new PollSpecError(`a poll has at most ${POLL_LIMITS.options} options`);
   }
   const options2 = raw.options.map(
-    (option, index) => text(option, `option ${index + 1}`, 1, POLL_LIMITS.option)
+    (option, index) => text2(option, `option ${index + 1}`, 1, POLL_LIMITS.option)
   );
   const type = raw.type ?? "regular";
   if (type !== "regular" && type !== "quiz") {
@@ -26988,10 +27582,10 @@ function parsePollSpec(value) {
     }
   }
   if (raw.description !== void 0) {
-    spec.description = text(raw.description, "description", 0, POLL_LIMITS.description);
+    spec.description = text2(raw.description, "description", 0, POLL_LIMITS.description);
   }
   if (raw.explanation !== void 0) {
-    spec.explanation = text(raw.explanation, "explanation", 0, POLL_LIMITS.explanation);
+    spec.explanation = text2(raw.explanation, "explanation", 0, POLL_LIMITS.explanation);
     if ((spec.explanation.match(/\n/g) ?? []).length > 2) {
       throw new PollSpecError("explanation may have at most 2 line breaks");
     }
@@ -27039,7 +27633,7 @@ function parsePollSpec(value) {
   return spec;
 }
 __name(parsePollSpec, "parsePollSpec");
-function text(value, name, min, max) {
+function text2(value, name, min, max) {
   if (typeof value !== "string") {
     throw new PollSpecError(`${name} must be a text`);
   }
@@ -27051,7 +27645,7 @@ function text(value, name, min, max) {
   }
   return trimmed;
 }
-__name(text, "text");
+__name(text2, "text");
 var SPAN = /^\s*(\d+)\s*(s|sec|m|min|h|d|w)\s*$/i;
 var SPAN_UNITS = {
   s: 1e3,
@@ -27137,7 +27731,7 @@ function parseStickersAction(value) {
   const map = object(value, "action");
   const kind = map.kind;
   if (kind === "create") {
-    const dir = text2(map, "dir", MAX_PATH, true);
+    const dir = text3(map, "dir", MAX_PATH, true);
     if (!dir.startsWith("/")) {
       throw new Error("dir must be an absolute path");
     }
@@ -27158,7 +27752,7 @@ function parseStickersAction(value) {
   if (op === "list") {
     return { kind, op };
   }
-  const name = text2(map, "name", 64, true);
+  const name = text3(map, "name", 64, true);
   const position = /* @__PURE__ */ __name(() => {
     const entry = map.position;
     if (typeof entry !== "number" || !Number.isSafeInteger(entry) || entry < -200 || entry > 200) {
@@ -27247,7 +27841,7 @@ function object(value, what) {
   return value;
 }
 __name(object, "object");
-function text2(map, key, max, required) {
+function text3(map, key, max, required) {
   const entry = map[key];
   if (entry === void 0 || entry === null) {
     if (required) {
@@ -27260,9 +27854,9 @@ function text2(map, key, max, required) {
   }
   return entry;
 }
-__name(text2, "text");
+__name(text3, "text");
 function title(map) {
-  return text2(map, "title", 64, true);
+  return text3(map, "title", 64, true);
 }
 __name(title, "title");
 function optionalInteger(map, key) {
@@ -27279,7 +27873,7 @@ __name(optionalInteger, "optionalInteger");
 function parseSource(value) {
   const map = object(value, "source");
   if (map.path !== void 0) {
-    const path10 = text2(map, "path", MAX_PATH, true);
+    const path10 = text3(map, "path", MAX_PATH, true);
     if (!path10.startsWith("/")) {
       throw new Error("source path must be absolute");
     }
@@ -27706,9 +28300,9 @@ import path4 from "node:path";
 import { existsSync } from "node:fs";
 import path2 from "node:path";
 var SCOPE_PREFIX = "teleclaude-sidecar-";
-function escapeUnitName(text3) {
+function escapeUnitName(text4) {
   let out = "";
-  const bytes2 = Buffer.from(text3, "utf8");
+  const bytes2 = Buffer.from(text4, "utf8");
   for (let i = 0; i < bytes2.length; i++) {
     const byte = bytes2[i];
     const char = String.fromCharCode(byte);
@@ -27805,9 +28399,9 @@ function compareVersions(a, b) {
   return comparePrerelease(left.pre, right.pre);
 }
 __name(compareVersions, "compareVersions");
-function parseVersion(text3) {
+function parseVersion(text4) {
   const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
-    text3.trim()
+    text4.trim()
   );
   if (match === null) {
     return void 0;
@@ -28084,8 +28678,8 @@ async function checkTelemetryDir(dir, uid) {
 __name(checkTelemetryDir, "checkTelemetryDir");
 async function checkStartupLog(file, now) {
   const name = "plugin start";
-  const text3 = await readFile2(file, "utf8").catch(() => void 0);
-  if (text3 === void 0) {
+  const text4 = await readFile2(file, "utf8").catch(() => void 0);
+  if (text4 === void 0) {
     return {
       name,
       status: "warn",
@@ -28093,7 +28687,7 @@ async function checkStartupLog(file, now) {
       hint: "start Claude Code with the plugin installed; if it is, the plugin's code never ran: see docs/troubleshooting.md"
     };
   }
-  const starts = text3.split("\n").filter((line) => line.trim() !== "").map((line) => {
+  const starts = text4.split("\n").filter((line) => line.trim() !== "").map((line) => {
     try {
       return JSON.parse(line);
     } catch {
@@ -28287,8 +28881,8 @@ async function checkTranscription(bot, deps) {
   }
 }
 __name(checkTranscription, "checkTranscription");
-function redact(text3) {
-  return text3.replace(/bot\d+:[A-Za-z0-9_-]{20,}/g, "bot<redacted>").replace(/\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g, "<redacted>");
+function redact(text4) {
+  return text4.replace(/bot\d+:[A-Za-z0-9_-]{20,}/g, "bot<redacted>").replace(/\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g, "<redacted>");
 }
 __name(redact, "redact");
 function shortAge(ms) {
@@ -28453,11 +29047,11 @@ __name(ensureRuntimeDir, "ensureRuntimeDir");
 var import_yaml2 = __toESM(require_dist(), 1);
 var MAX_PROJECT_FILE_BYTES = 64 * 1024;
 var FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
-function parseProjectFile(text3, where, baseDir) {
-  if (Buffer.byteLength(text3) > MAX_PROJECT_FILE_BYTES) {
+function parseProjectFile(text4, where, baseDir) {
+  if (Buffer.byteLength(text4) > MAX_PROJECT_FILE_BYTES) {
     throw new ConfigError(`${where} is larger than 64 KiB`);
   }
-  let body = text3.replace(/^﻿/, "");
+  let body = text4.replace(/^﻿/, "");
   let commands = /* @__PURE__ */ new Map();
   const match = FRONTMATTER.exec(body);
   if (match !== null) {
@@ -28556,8 +29150,8 @@ async function restartSidecar(target, deps) {
 }
 __name(restartSidecar, "restartSidecar");
 async function lockPid(file) {
-  const text3 = await readFile3(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text3.trim(), 10);
+  const text4 = await readFile3(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text4.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(lockPid, "lockPid");
@@ -28647,8 +29241,8 @@ async function delegateSettings(projectDir, botName, projectFile) {
   };
 }
 __name(delegateSettings, "delegateSettings");
-function cleanInstructions(text3) {
-  return text3.replace(/<!--[\s\S]*?-->/g, "").trim();
+function cleanInstructions(text4) {
+  return text4.replace(/<!--[\s\S]*?-->/g, "").trim();
 }
 __name(cleanInstructions, "cleanInstructions");
 function namedBot(config, name) {
@@ -28837,8 +29431,8 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
 }
 __name(breakStaleLock, "breakStaleLock");
 async function readPid(file) {
-  const text3 = await readFile4(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text3.trim(), 10);
+  const text4 = await readFile4(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text4.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(readPid, "readPid");
@@ -29072,8 +29666,8 @@ async function folderSize(dir) {
   return total;
 }
 __name(folderSize, "folderSize");
-function lastLines(text3) {
-  return text3.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
+function lastLines(text4) {
+  return text4.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
 }
 __name(lastLines, "lastLines");
 
@@ -29701,11 +30295,11 @@ async function request(verb, sessionId) {
       return { type: "contacts", sessionId, kind, limit: limit ?? 50 };
     }
     case "logs": {
-      const text3 = (await readStdin()).trim();
+      const text4 = (await readStdin()).trim();
       let raw = {};
-      if (text3 !== "") {
+      if (text4 !== "") {
         try {
-          raw = JSON.parse(text3);
+          raw = JSON.parse(text4);
         } catch {
           throw new Error("the logs query on stdin must be JSON");
         }
@@ -29785,13 +30379,13 @@ async function request(verb, sessionId) {
       };
     }
     case "send": {
-      const text3 = await readStdin();
+      const text4 = await readStdin();
       const chatId = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
       return {
         type: "send",
         sessionId,
-        text: text3,
+        text: text4,
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId },
         ...values["notify-reactions"] === true && { notifyReactions: true },
@@ -29803,7 +30397,7 @@ async function request(verb, sessionId) {
       };
     }
     case "welcome-post": {
-      const text3 = await readStdin();
+      const text4 = await readStdin();
       const welcomeId = integer("welcome", values.welcome);
       if (welcomeId === void 0) {
         throw new Error("--welcome is required: the welcome request's id");
@@ -29815,7 +30409,7 @@ async function request(verb, sessionId) {
         type: "welcome-post",
         sessionId,
         welcomeId,
-        text: text3,
+        text: text4,
         by: values.by,
         ...values.photo !== void 0 && { photo: values.photo }
       };
@@ -29930,7 +30524,7 @@ async function request(verb, sessionId) {
       };
     }
     case "draft": {
-      const text3 = await readStdin();
+      const text4 = await readStdin();
       const draftId = integer("draft-id", values["draft-id"]);
       if (draftId === void 0) {
         throw new Error("--draft-id is required: a positive number naming the draft");
@@ -29941,7 +30535,7 @@ async function request(verb, sessionId) {
         type: "draft",
         sessionId,
         draftId,
-        text: text3,
+        text: text4,
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId }
       };
