@@ -127,6 +127,7 @@ import { TypingIndicator } from "./typing.js";
 import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
 import { WatchService } from "./watch.js";
 import { fetchGet, type HttpGet } from "./watch-github.js";
+import { WebhookServer } from "./webhook-server.js";
 import { joinSourceOf, type WelcomePost, WelcomeService } from "./welcome.js";
 import { WidgetService } from "./widgets.js";
 
@@ -2868,6 +2869,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       topicQueue.event(sessionEvent);
     }
   };
+  // Webhooks (webhooks:): GitHub's deliveries for the watches with source: webhook.
+  const webhooks =
+    bot.webhooks === undefined
+      ? undefined
+      : new WebhookServer({
+          config: bot.webhooks,
+          events: events.child("webhook"),
+          onGithub: (event, payload) => watch.handleWebhook(event, payload),
+          now,
+        });
   const welcome = new WelcomeService({
     config: () => bot.welcome,
     ownerId: bot.ownerId,
@@ -3100,7 +3111,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       ...(permissions.pending > 0 && { pendingPermissions: permissions.pending }),
       ...(bot.permissionRelay && { permissionRelay: true }),
       ...(deps.scope !== undefined && { scope: deps.scope }),
-      ...(bot.watch?.github !== undefined && { watches: watch.describe() }),
+      ...((bot.watch?.github !== undefined || webhooks !== undefined) && {
+        watches: [...(webhooks !== undefined ? [webhooks.describe()] : []), ...watch.describe()],
+      }),
     };
   };
 
@@ -3614,6 +3627,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   polls.restore();
   startPolling();
   watch.start();
+  await webhooks?.start();
   statusBoard?.start(`Sidecar started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
   // Groups heard from before but never recorded: asked about one at a time, in the background.
   membership.backfill(store.groupsWithoutMembership()).catch((error: unknown) => {
@@ -3649,6 +3663,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       welcome.stop();
       guard.stop();
       watch.stop();
+      await webhooks?.close();
       await statusBoard?.close();
       await menus;
       await telegram.stopPolling();
