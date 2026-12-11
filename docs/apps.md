@@ -18,6 +18,7 @@ chat, from `app` buttons in any message and the chat's menu button, and in group
 link; and an app can run **sandboxed**, out of the other apps' reach. The design is in
 [design/apps-sdk.md](design/apps-sdk.md).
 
+- [Quick start: from a folder to a button in a group](#quick-start-from-a-folder-to-a-button-in-a-group)
 - [Setting it up](#setting-it-up)
 - [Publishing](#publishing)
 - [Opening an app: entry links](#opening-an-app-entry-links)
@@ -37,6 +38,36 @@ link; and an app can run **sandboxed**, out of the other apps' reach. The design
 - [Lifetime](#lifetime)
 - [The client library](#the-client-library)
 - [Security](#security)
+
+## Quick start: from a folder to a button in a group
+
+What it takes, end to end, for an app everyone in a group opens inside Telegram. Agents follow
+the longer recipe in the skill, [skills/telegram/mini-apps.md](../skills/telegram/mini-apps.md);
+two tested apps, `hello` and `dice`, are in
+[teleclaude-examples](https://github.com/zmij/teleclaude-examples/tree/master/apps).
+
+1. **Once, for the bot** (the owner):
+   1. `apps: { public-url: https://example.com/tlc }`, behind a tunnel, as in
+      [Setting it up](#setting-it-up).
+   2. In @BotFather, enable the bot's **main Mini App** with the URL
+      `https://example.com/tlc/_tc/launch`.
+   3. Add `direct-link: main-app` under `apps:` ([Direct links](#direct-links-apps-in-groups)),
+      and restart the sidecar.
+
+   Nothing else ever needs BotFather: every app goes through this one main Mini App.
+2. **The app** (the session writes it): a folder with `index.html`, which loads
+   `https://telegram.org/js/telegram-web-app.js`, then `app.js` as a module (no inline scripts).
+   `app.js` imports `connect` from `/tlc/_tc/sdk/teleclaude.js`
+   ([the client library](#the-client-library)). Add an `app.json` for the title, the files,
+   [storage](#storage) and [routes](#routes).
+3. **Publish:** `app_publish` with the folder, an `id`, and `access: {"chats": [<group id>]}`
+   for the group's members ([who may open an app](#who-may-open-an-app)).
+4. **The button:** `send` to the group with `buttons: [[{"text": "Open", "app": "<id>"}]]`. Every
+   member who taps it gets the app inside Telegram, checked against its access as they open it.
+   In a private chat the same button opens it directly ([app buttons](#app-buttons-and-the-menu-button)).
+5. **Iterate:** keep the app open, edit the files, and publish again with the same `id` **and
+   `access`**. A publish without `access` makes the app owner-only, unless `app.json` sets it.
+   Pages that `connect({ reload: "auto" })` reload into the new version by themselves.
 
 ## Setting it up
 
