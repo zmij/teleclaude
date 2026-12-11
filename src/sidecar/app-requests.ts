@@ -14,7 +14,8 @@ import {
  * whoever answers it (triage, a helper agent or the session) calls
  * `app_answer` with its id. A `sync` request's HTTP response waits for the
  * answer until its deadline (then 504); an `async` one is answered 202 at
- * once, and the page collects the answer by its id, as long as it is kept.
+ * once; the answer reaches the asker's open pages as an event (#157), and
+ * the page can also collect it by its id, as long as it is kept.
  */
 
 export interface AppAnswer {
@@ -45,6 +46,47 @@ export interface AppRequestsDeps {
   now: () => number;
   /** For the logs: who answered, how long it took (never the body). */
   answered?: (info: { app: string; by: ModelRouteType | "unknown"; ms: number }) => void;
+  /** An async request was answered: the asker's open pages get it as an event (#157). */
+  asyncAnswered?: (info: { id: string; app: string; userId: number; answer: AppAnswer }) => void;
+}
+
+const ANSWER_CODES: Record<number, string> = {
+  400: "bad_request",
+  403: "forbidden",
+  404: "not_found",
+  422: "unprocessable",
+};
+
+/**
+ * A model's answer as the page gets it: 200 with its body as is; another
+ * status with an error object (the model's own, if its body has one; else
+ * one made from the status, the body kept under `body`).
+ */
+export function answerResponse(answer: AppAnswer): { status: number; body: unknown } {
+  if (answer.status === 200) {
+    return { status: 200, body: answer.body ?? null };
+  }
+  const own = answer.body as { error?: { code?: unknown; message?: unknown } } | undefined;
+  const ownError =
+    own !== null && typeof own === "object" && own.error !== null && typeof own.error === "object"
+      ? own.error
+      : undefined;
+  const code = ANSWER_CODES[answer.status] ?? "server";
+  return {
+    status: answer.status,
+    body: {
+      error: {
+        code: typeof ownError?.code === "string" ? ownError.code : code,
+        message:
+          typeof ownError?.message === "string"
+            ? ownError.message
+            : typeof answer.body === "string"
+              ? answer.body
+              : code,
+      },
+      ...(ownError === undefined && answer.body !== undefined && { body: answer.body }),
+    },
+  };
 }
 
 export class AppRequests {
@@ -156,7 +198,8 @@ export class AppRequests {
       entry.resolve?.(answer);
       return `answered request ${id} (${answer.status})`;
     }
-    return `answered request ${id} (${answer.status}); the page collects it`;
+    this.#deps.asyncAnswered?.({ id, app: entry.app, userId: entry.userId, answer });
+    return `answered request ${id} (${answer.status}); the asker's open page gets it`;
   }
 
   /**

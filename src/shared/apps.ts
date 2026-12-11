@@ -55,7 +55,7 @@ export interface StorageNamespace {
   maxKeys: number;
   /** Bytes of one value, as JSON. */
   maxValue: number;
-  /** Writes emit an event (#157); kept, not acted on yet. */
+  /** Writes emit a `storage` event to open pages that may read it (#157). */
   notify: boolean;
 }
 
@@ -204,6 +204,28 @@ export const MAX_PENDING = 200;
 export const REQUESTS_POLL_RATE = { count: 120, windowMs: 60_000 };
 /** A helper model's name: a family (haiku, sonnet, opus) or a model id. */
 const MODEL_NAME = /^[a-z][a-z0-9.-]{0,63}$/;
+
+/**
+ * Live updates (#157): `<mount>_tc/events` streams an app's events to its
+ * open pages. The last events are kept for replay (Last-Event-ID), up to a
+ * count, an age and a size per app; a comment line every so often keeps
+ * tunnels from closing an idle stream.
+ */
+export const EVENT_BUFFER_MAX = 500;
+export const EVENT_BUFFER_TTL_MS = 10 * 60 * 1000;
+export const EVENT_BUFFER_BYTES = 4 * 1024 * 1024;
+export const EVENT_HEARTBEAT_MS = 25_000;
+/** Open event streams per person (or visitor address) per app, and in all. */
+export const MAX_STREAMS_PER_PERSON = 4;
+export const MAX_STREAMS = 500;
+/** Event stream (re)connections per person per minute. */
+export const EVENTS_CONNECT_RATE = { count: 30, windowMs: 60_000 };
+/** The data of one pushed event, as JSON. */
+export const MAX_PUSH_BYTES = 64 * 1024;
+/** A channel the session names with app_push (`app`, `user` and `_version` are the sidecar's). */
+export const CHANNEL_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+/** An event's type. */
+export const EVENT_TYPE = /^[a-z][a-z0-9_.-]{0,39}$/;
 
 /** Requests per person per minute to an app's storage API (`_tc/storage`). */
 export const STORAGE_API_RATE = { count: 120, windowMs: 60_000 };
@@ -766,7 +788,7 @@ export function parseRate(value: unknown): { count: number; windowMs: number } |
   return { count: Number(match[1]), windowMs };
 }
 
-function parseRouteAccess(value: unknown, at: string, errors: string[]): RouteAccess {
+export function parseRouteAccess(value: unknown, at: string, errors: string[]): RouteAccess {
   if (value === undefined || value === "app") {
     return "app";
   }
@@ -1157,6 +1179,20 @@ export type AppsAction =
       text?: string;
       param?: string;
     }
+  | {
+      /** An event to the app's open pages (#157). */
+      kind: "push";
+      app: string;
+      /** `app` (everyone who may open it), `user` (one person) or a named channel. */
+      channel: string;
+      type: string;
+      /** JSON, at most MAX_PUSH_BYTES. */
+      data?: unknown;
+      /** For `user`: whose pages. */
+      user?: number;
+      /** A named channel's access; required the first time it is used. */
+      access?: RouteAccess;
+    }
   | { kind: "discard"; app: string }
   | { kind: "list" }
   | { kind: "reload"; app?: string }
@@ -1215,6 +1251,8 @@ export interface AppsOutcome {
   notes?: string[];
   /** The answer of a storage action. */
   storage?: StorageResult;
+  /** A pushed event: its id, and how many open pages may see it now. */
+  event?: { id: string; streams: number };
 }
 
 const COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
@@ -1392,6 +1430,57 @@ export function parseAppsAction(value: unknown): AppsAction {
         ...(limit !== undefined && { limit }),
       };
     }
+    case "push": {
+      const channel = text("channel", 40);
+      if (
+        channel === undefined ||
+        (channel !== "app" && channel !== "user" && !CHANNEL_NAME.test(channel))
+      ) {
+        throw new Error(
+          "channel must be app (everyone who may open the app), user (one person) or a name of a-z, 0-9 and - (up to 40, starting with a letter)",
+        );
+      }
+      const type = text("type", 40);
+      if (type === undefined || !EVENT_TYPE.test(type)) {
+        throw new Error("type must be up to 40 of a-z, 0-9, _, . and -, starting with a letter");
+      }
+      if (map.data !== undefined) {
+        const size = Buffer.byteLength(JSON.stringify(map.data) ?? "");
+        if (size > MAX_PUSH_BYTES) {
+          throw new Error(`data is ${size} bytes as JSON; at most ${MAX_PUSH_BYTES}`);
+        }
+      }
+      const user = integer("user");
+      if (user !== undefined && user <= 0) {
+        throw new Error("user must be a Telegram user id");
+      }
+      if (channel === "user" && user === undefined) {
+        throw new Error("the user channel needs user: whose pages get the event");
+      }
+      if (channel !== "user" && user !== undefined) {
+        throw new Error("user is only for the user channel");
+      }
+      let access: RouteAccess | undefined;
+      if (map.access !== undefined && map.access !== null) {
+        if (channel === "app" || channel === "user") {
+          throw new Error(`access is for named channels; ${channel} has its own`);
+        }
+        const errors: string[] = [];
+        access = parseRouteAccess(map.access, "access", errors);
+        if (errors.length > 0) {
+          throw new Error(errors.join("; "));
+        }
+      }
+      return {
+        kind: "push",
+        app: app(),
+        channel,
+        type,
+        ...(map.data !== undefined && { data: map.data }),
+        ...(user !== undefined && { user }),
+        ...(access !== undefined && { access }),
+      };
+    }
     case "answer": {
       const request = text("request", 64);
       if (request === undefined || !REQUEST_ID.test(request)) {
@@ -1420,6 +1509,6 @@ export function parseAppsAction(value: unknown): AppsAction {
       };
     }
     default:
-      throw new Error("kind must be publish, link, discard, list, reload, storage or answer");
+      throw new Error("kind must be publish, link, discard, list, reload, storage, push or answer");
   }
 }

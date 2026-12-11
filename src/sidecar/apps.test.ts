@@ -1244,6 +1244,367 @@ describe("app commands", () => {
   });
 });
 
+interface EventFrame {
+  id: string;
+  channel: string;
+  type: string;
+  data?: unknown;
+}
+
+interface Stream {
+  status: number;
+  text: string;
+  done: boolean;
+  /** The events received so far. */
+  events(): EventFrame[];
+  /** Waits (real time) until the text passes the test. */
+  until(test: (stream: Stream) => boolean): Promise<void>;
+  close(): void;
+}
+
+/** Opens an app's event stream with a session cookie and reads it in the background. */
+async function openStream(
+  app: string,
+  cookie: string,
+  headers: Record<string, string> = {},
+): Promise<Stream> {
+  const controller = new AbortController();
+  const response = await fetch(`${h.base}/tlc/apps/${app}/_tc/events`, {
+    headers: { cookie, ...headers },
+    signal: controller.signal,
+  });
+  const stream: Stream = {
+    status: response.status,
+    text: "",
+    done: false,
+    events: () =>
+      stream.text
+        .split("\n\n")
+        .filter((block) => block.startsWith("id: "))
+        .map((block) => {
+          const id = /^id: (.*)$/m.exec(block)?.[1] as string;
+          const data = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] as string) as EventFrame;
+          return { ...data, id };
+        }),
+    until: async (test) => {
+      for (let tries = 0; !test(stream); tries++) {
+        if (tries > 200) {
+          throw new Error(`the stream never got there: ${JSON.stringify(stream.text)}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    },
+    close: () => controller.abort(),
+  };
+  if (response.headers.get("content-type")?.startsWith("text/event-stream") && response.body) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    void (async () => {
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) {
+            break;
+          }
+          stream.text += decoder.decode(value, { stream: true });
+        }
+      } catch {
+        // Closed by the test.
+      }
+      stream.done = true;
+    })();
+  } else {
+    stream.text = await response.text();
+    stream.done = true;
+  }
+  return stream;
+}
+
+const typesOf = (stream: Stream) => stream.events().map((event) => event.type);
+
+describe("live events", () => {
+  it("streams app, user and named channel events only to people who may see them", async () => {
+    await modelApp({});
+    const owner = await openStream("ask", await enter("ask"));
+    const friend = await openStream("ask", await enter("ask", FRIEND));
+    expect(owner.status).toBe(200);
+    await owner.until((s) => s.text.includes(": open"));
+    const app = await h.service.run(
+      { kind: "push", app: "ask", channel: "app", type: "moved", data: { x: 1 } },
+      "session test",
+    );
+    expect(app.event?.streams).toBe(2);
+    expect(app.summary).toMatch(/2 open page\(s\) got it/);
+    await owner.until((s) => s.events().length === 1);
+    await friend.until((s) => s.events().length === 1);
+    expect(owner.events()[0]).toEqual({
+      id: app.event?.id,
+      channel: "app",
+      type: "moved",
+      data: { x: 1 },
+    });
+    await h.service.run(
+      { kind: "push", app: "ask", channel: "user", type: "ping", user: FRIEND },
+      "session test",
+    );
+    await friend.until((s) => s.events().length === 2);
+    await expect(
+      h.service.run(
+        { kind: "push", app: "ask", channel: "user", type: "ping", user: STRANGER },
+        "session test",
+      ),
+    ).rejects.toThrow(/may not open ask/);
+    await expect(
+      h.service.run({ kind: "push", app: "ask", channel: "staff", type: "x" }, "session test"),
+    ).rejects.toThrow(/channel staff is new: give its access/);
+    await h.service.run(
+      { kind: "push", app: "ask", channel: "staff", type: "first", access: "owner" },
+      "session test",
+    );
+    // Its access is remembered.
+    await h.service.run(
+      { kind: "push", app: "ask", channel: "staff", type: "second" },
+      "session test",
+    );
+    await h.service.run({ kind: "push", app: "ask", channel: "app", type: "end" }, "session test");
+    await owner.until((s) => typesOf(s).includes("end"));
+    await friend.until((s) => typesOf(s).includes("end"));
+    expect(typesOf(owner)).toEqual(["moved", "first", "second", "end"]);
+    expect(typesOf(friend)).toEqual(["moved", "ping", "end"]);
+    await expect(
+      h.service.run({ kind: "push", app: "gone", channel: "app", type: "x" }, "session test"),
+    ).rejects.toThrow(/there is no app gone/);
+    expect(h.logs.some((line) => line.includes('"apps.pushed"'))).toBe(true);
+    owner.close();
+    friend.close();
+  });
+
+  it("replays what came after Last-Event-ID, and resets when that is gone", async () => {
+    await modelApp({});
+    const cookie = await enter("ask");
+    const first = await h.service.run(
+      { kind: "push", app: "ask", channel: "app", type: "one" },
+      "session test",
+    );
+    expect(first.event?.streams).toBe(0);
+    await h.service.run({ kind: "push", app: "ask", channel: "app", type: "two" }, "session test");
+    const resumed = await openStream("ask", cookie, { "last-event-id": first.event?.id as string });
+    await resumed.until((s) => s.events().length === 1);
+    expect(typesOf(resumed)).toEqual(["two"]);
+    expect(resumed.text).not.toContain("event: reset");
+    const lost = await openStream("ask", cookie, { "last-event-id": "older-boot-1" });
+    await lost.until((s) => s.text.includes("event: reset"));
+    expect(lost.events()).toEqual([]);
+    // Ten minutes on, the events are gone too.
+    h.clock.now += 11 * 60 * 1000;
+    const late = await openStream("ask", cookie, { "last-event-id": first.event?.id as string });
+    await late.until((s) => s.text.includes("event: reset"));
+    resumed.close();
+    lost.close();
+    late.close();
+  });
+
+  it("limits streams per person, and ends them when the app goes", async () => {
+    await modelApp({});
+    const cookie = await enter("ask");
+    const streams = [];
+    for (let i = 0; i < 4; i++) {
+      streams.push(await openStream("ask", cookie));
+    }
+    const fifth = await openStream("ask", cookie);
+    expect(fifth.status).toBe(429);
+    expect(fifth.text).toContain("rate_limited");
+    expect((await openStream("ask", await enter("ask", FRIEND))).status).toBe(200);
+    expect((await openStream("ask", "tc_ask=nonsense")).status).toBe(401);
+    await h.service.run({ kind: "discard", app: "ask" }, "session test");
+    for (const stream of streams) {
+      await stream.until((s) => s.done);
+    }
+  });
+
+  it("announces a new version on _version and checks people again", async () => {
+    const dir = await folder("demo", { "index.html": "v1" });
+    await publish(dir, { access: { dm: true } });
+    const owner = await openStream("demo", await enter("demo"));
+    const friend = await openStream("demo", await enter("demo", FRIEND));
+    h.store.revoke(FRIEND, "dm");
+    await writeFile(path.join(dir, "index.html"), "v2");
+    await publish(dir, { access: { dm: true } });
+    await owner.until((s) => s.events().length === 1);
+    expect(owner.events()[0]).toMatchObject({
+      channel: "_version",
+      type: "version",
+      data: { version: 2 },
+    });
+    // The friend lost access: their stream ends.
+    await friend.until((s) => s.done);
+    owner.close();
+  });
+
+  it("tells pages of storage writes they may read", async () => {
+    await pollApp({
+      storage: {
+        notes: { scope: "app", read: "owner", notify: true },
+        votes: { scope: "user", notify: true },
+        board: { scope: "app", write: "access", notify: true },
+        quiet: { scope: "app" },
+      },
+    });
+    const ownerCookie = await enter("poll");
+    const friendCookie = await enter("poll", FRIEND);
+    const owner = await openStream("poll", ownerCookie);
+    const friend = await openStream("poll", friendCookie);
+    await call("PUT", "storage/notes/intro", ownerCookie, "hi");
+    await call("PUT", "storage/quiet/x", ownerCookie, 1);
+    await call("POST", "storage/votes/x", friendCookie, { op: "incr", by: 2 });
+    await call("POST", "storage/board/log", friendCookie, { op: "append", value: "a" });
+    await owner.until((s) => s.events().length === 2);
+    await friend.until((s) => s.events().length === 2);
+    expect(owner.events().map(({ id: _id, ...event }) => event)).toEqual([
+      {
+        channel: "app",
+        type: "storage",
+        data: { ns: "notes", op: "set", key: "intro", value: "hi" },
+      },
+      {
+        channel: "app",
+        type: "storage",
+        data: { ns: "board", op: "append", key: "log", value: "a", length: 1 },
+      },
+    ]);
+    expect(friend.events().map(({ id: _id, ...event }) => event)).toEqual([
+      { channel: "user", type: "storage", data: { ns: "votes", op: "incr", key: "x", value: 2 } },
+      {
+        channel: "app",
+        type: "storage",
+        data: { ns: "board", op: "append", key: "log", value: "a", length: 1 },
+      },
+    ]);
+    owner.close();
+    friend.close();
+  });
+
+  it("sends an async route's answer to the asker's pages", async () => {
+    await modelApp({ comment: { handler: { type: "agent" }, mode: "async" } });
+    const friendCookie = await enter("ask", FRIEND);
+    const owner = await openStream("ask", await enter("ask"));
+    const friend = await openStream("ask", friendCookie);
+    const accepted = await post("api/comment", friendCookie, { text: "nit" });
+    const { request: id } = (await accepted.json()) as { request: string };
+    await requestsArrive(1);
+    const answered = await h.service.run(
+      { kind: "answer", request: id, status: 422, body: "too short" },
+      "session test",
+    );
+    expect(answered.summary).toMatch(/open page gets it/);
+    await friend.until((s) => s.events().length === 1);
+    expect(friend.events()[0]).toMatchObject({
+      channel: "user",
+      type: "answer",
+      data: {
+        request: id,
+        status: 422,
+        body: { error: { code: "unprocessable", message: "too short" } },
+      },
+    });
+    await h.service.run({ kind: "push", app: "ask", channel: "app", type: "end" }, "session test");
+    await owner.until((s) => s.events().length === 1);
+    expect(typesOf(owner)).toEqual(["end"]);
+    owner.close();
+    friend.close();
+  });
+
+  it("works through the client library: events, async answers and reloads", async () => {
+    await modelApp({ later: { handler: { type: "agent" }, mode: "async" } });
+    const owner = await enter("ask");
+    const file = path.join(h.root, "teleclaude-events.mjs");
+    await writeFile(file, SDK_JS);
+    const sdk = (await import(file)) as {
+      connect: (options?: { onVersion?: (version: number) => void }) => Promise<{
+        api: { call(route: string, body?: unknown): Promise<unknown> };
+        events: {
+          subscribe(
+            channels: string[] | "all",
+            onEvent: (event: EventFrame) => void,
+            onState?: (state: string) => void,
+          ): () => void;
+        };
+      }>;
+    };
+    const realFetch = globalThis.fetch;
+    const g = globalThis as Record<string, unknown>;
+    g.location = { pathname: "/tlc/apps/ask/" };
+    const asked: string[] = [];
+    globalThis.fetch = ((url: string, init: RequestInit = {}) => {
+      asked.push(url);
+      return realFetch(`${h.base}${url}`, {
+        ...init,
+        headers: { ...(init.headers as Record<string, string>), cookie: owner, origin: ORIGIN },
+      });
+    }) as typeof fetch;
+    const waitFor = async (test: () => boolean) => {
+      for (let tries = 0; !test(); tries++) {
+        if (tries > 300) {
+          throw new Error("never happened");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+    try {
+      const versions: number[] = [];
+      const app = await sdk.connect({ onVersion: (version) => versions.push(version) });
+      const got: EventFrame[] = [];
+      const states: string[] = [];
+      const stop = app.events.subscribe(
+        ["app"],
+        (event) => got.push(event),
+        (state) => states.push(state),
+      );
+      await waitFor(() => states.includes("open"));
+      await h.service.run(
+        { kind: "push", app: "ask", channel: "app", type: "moved", data: { x: 1 } },
+        "session test",
+      );
+      await h.service.run(
+        { kind: "push", app: "ask", channel: "user", type: "ping", user: OWNER },
+        "session test",
+      );
+      await waitFor(() => got.length === 1);
+      expect(got[0]).toMatchObject({ channel: "app", type: "moved", data: { x: 1 } });
+      // The async answer arrives as an event, well before the first poll.
+      const started = Date.now();
+      const [later] = await Promise.all([
+        app.api.call("later", { q: 2 }),
+        (async () => {
+          const [event] = await requestsArrive(1);
+          await h.service.run(
+            { kind: "answer", request: event?.request as string, status: 200, body: { b: 2 } },
+            "session test",
+          );
+        })(),
+      ]);
+      expect(later).toEqual({ b: 2 });
+      expect(Date.now() - started).toBeLessThan(900);
+      expect(asked.some((url) => url.includes("_tc/requests/"))).toBe(false);
+      // A new version comes as an event.
+      await publish(
+        await folder("ask", {
+          "index.html": "y",
+          "app.json": JSON.stringify({ title: "Ask", access: { users: [FRIEND] }, routes: {} }),
+        }),
+      );
+      await waitFor(() => versions.length === 1);
+      expect(versions).toEqual([2]);
+      expect(asked.some((url) => url.endsWith("_tc/version"))).toBe(false);
+      stop();
+      expect(asked.filter((url) => url.endsWith("_tc/events"))).toHaveLength(1);
+    } finally {
+      globalThis.fetch = realFetch;
+      delete g.location;
+    }
+  });
+});
+
 describe("the store", () => {
   it("upgrades a schema 32 store with the apps tables", async () => {
     const file = path.join(h.root, "old.sqlite");

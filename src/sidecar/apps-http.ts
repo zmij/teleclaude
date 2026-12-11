@@ -6,6 +6,7 @@ import {
   type AppRoute,
   appCsp,
   contentTypeOf,
+  EVENTS_CONNECT_RATE,
   MAX_ROUTE_INSTRUCTIONS,
   type ModelHandler,
   REQUEST_ID,
@@ -18,7 +19,7 @@ import {
   type StorageRight,
   TC_SEGMENT,
 } from "../shared/apps.js";
-import type { AppAnswer } from "./app-requests.js";
+import { type AppAnswer, answerResponse } from "./app-requests.js";
 import { SDK_DTS, SDK_JS } from "./app-sdk.js";
 import type { StorageRequest } from "./app-storage.js";
 import type { AppRecord } from "./app-store.js";
@@ -32,7 +33,8 @@ import type { AppsService, OpenerAccess } from "./apps-service.js";
  *   the app's session cookie and then navigates to the app (not a redirect:
  *   a SameSite=Strict cookie isn't sent on a redirect a cross-site click
  *   started);
- * - `<mount>...`: the app's files, and `<mount>_tc/{whoami,version,logout,api/<route>}`.
+ * - `<mount>...`: the app's files, and `<mount>_tc/{whoami,version,logout,api/<route>,
+ *   storage/<ns>, requests/<id>, events}` (events: the live stream, #157).
  *
  * Files are looked up in the version's file list (never a filesystem path
  * built from the request). Request paths not in normal form are refused
@@ -51,6 +53,8 @@ interface Person {
   access: OpenerAccess | "public";
   param?: string;
   hash?: string;
+  /** The session cookie's token, to check the person again while a stream is open. */
+  token?: string;
 }
 
 export class AppsHttp {
@@ -190,6 +194,7 @@ export class AppsHttp {
         access: identified.access,
         ...(identified.session.param !== undefined && { param: identified.session.param }),
         hash: identified.hash,
+        token: token as string,
       };
     } else if (app.spec.access === "public") {
       if (!this.#admitVisitor(req)) {
@@ -382,6 +387,10 @@ export class AppsHttp {
           await this.#modelRoute(req, res, app, name, route, restPath, person, headers);
           return;
       }
+    }
+    if (sub === "events") {
+      this.#events(req, res, app, person, headers);
+      return;
     }
     if (sub.startsWith("requests/")) {
       this.#collect(req, res, app, sub.slice("requests/".length), person, headers);
@@ -625,6 +634,103 @@ export class AppsHttp {
     sendAnswer(res, headers, answer);
   }
 
+  /**
+   * `_tc/events`: the app's live event stream (server-sent events) for this
+   * person, the events they may see. `?channels=a,b` narrows it;
+   * `Last-Event-ID` (header, or `?last=`) replays what came after it. The
+   * person is checked again with every keep-alive; the stream ends when
+   * their session or access does, or the app goes.
+   */
+  #events(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    person: Person,
+    headers: Record<string, string>,
+  ): void {
+    if ((req.method ?? "GET") !== "GET") {
+      json(res, 405, headers, error("bad_request", "GET only"));
+      return;
+    }
+    const wait = this.#limit(`${app.id}:events`, req, person, EVENTS_CONNECT_RATE);
+    if (wait !== undefined) {
+      json(res, 429, headers, error("rate_limited", "too many connections"), {
+        "retry-after": String(wait),
+      });
+      return;
+    }
+    const query = queryOf(req);
+    const asked = query.get("channels");
+    const channels =
+      asked === null || asked === ""
+        ? undefined
+        : new Set(asked.split(",").filter((name) => /^_?[a-z][a-z0-9-]{0,39}$/.test(name)));
+    const header = req.headers["last-event-id"];
+    const lastEventId = typeof header === "string" ? header : (query.get("last") ?? undefined);
+    const key = person.userId !== undefined ? `u${person.userId}` : `a${clientAddress(req)}`;
+    let open = true;
+    let started = false;
+    const opened = this.#apps.channels.subscribe(
+      {
+        app: app.id,
+        person: {
+          ...(person.userId !== undefined && { userId: person.userId }),
+          access: person.access,
+        },
+        key,
+        ...(channels !== undefined && { channels }),
+        write: (text) => {
+          if (!open || res.writableEnded || res.destroyed) {
+            return false;
+          }
+          if (!started) {
+            // The stream's headers go out with its first lines (a refusal is plain JSON).
+            started = true;
+            res.writeHead(200, {
+              ...headers,
+              "content-type": "text/event-stream; charset=utf-8",
+              "cache-control": "no-store",
+              "x-accel-buffering": "no",
+            });
+          }
+          res.write(text);
+          return true;
+        },
+        end: () => {
+          open = false;
+          if (!res.writableEnded) {
+            res.end();
+          }
+        },
+        alive: async () => {
+          const current = this.#apps.get(app.id);
+          if (
+            current === undefined ||
+            current.discardedAt !== undefined ||
+            current.mount !== app.mount
+          ) {
+            return false;
+          }
+          if (person.token === undefined) {
+            return current.spec.access === "public";
+          }
+          return (await this.#apps.identify(current, person.token)) !== undefined;
+        },
+      },
+      lastEventId,
+    );
+    if (!opened.ok) {
+      json(res, opened.status, headers, error(opened.code, opened.message), {
+        ...(opened.status === 429 && { "retry-after": "30" }),
+      });
+      return;
+    }
+    res.on("close", () => {
+      open = false;
+      opened.close();
+    });
+  }
+
   /** `_tc/requests/<id>`: an async request's answer, for the person who made it. */
   #collect(
     req: IncomingMessage,
@@ -842,41 +948,10 @@ function cookie(req: IncomingMessage, name: string): string | undefined {
   return undefined;
 }
 
-const ANSWER_CODES: Record<number, string> = {
-  400: "bad_request",
-  403: "forbidden",
-  404: "not_found",
-  422: "unprocessable",
-};
-
-/**
- * A model's answer as the HTTP response: 200 with its body as is; another
- * status with an error object (the model's own, if its body has one; else
- * one made from the status, the body kept under `body`).
- */
+/** A model's answer as the HTTP response (see answerResponse). */
 function sendAnswer(res: ServerResponse, headers: Record<string, string>, answer: AppAnswer): void {
-  if (answer.status === 200) {
-    json(res, 200, headers, answer.body ?? null);
-    return;
-  }
-  const own = answer.body as { error?: { code?: unknown; message?: unknown } } | undefined;
-  const ownError =
-    own !== null && typeof own === "object" && own.error !== null && typeof own.error === "object"
-      ? own.error
-      : undefined;
-  const code = ANSWER_CODES[answer.status] ?? "server";
-  json(res, answer.status, headers, {
-    error: {
-      code: typeof ownError?.code === "string" ? ownError.code : code,
-      message:
-        typeof ownError?.message === "string"
-          ? ownError.message
-          : typeof answer.body === "string"
-            ? answer.body
-            : code,
-    },
-    ...(ownError === undefined && answer.body !== undefined && { body: answer.body }),
-  });
+  const { status, body } = answerResponse(answer);
+  json(res, status, headers, body);
 }
 
 function error(code: string, message: string): { error: { code: string; message: string } } {

@@ -1,9 +1,10 @@
 /**
  * The client library apps load from `<public>/_tc/sdk/teleclaude.js` (an ES
  * module, no dependencies) and its types (`teleclaude.d.ts`): `connect`,
- * `api.call` (async model routes collected from `_tc/requests`, #156),
- * `storage` (#155) and `reload: "auto"` by polling `_tc/version`;
- * events (#157) report "closed" until that part lands. See docs/apps.md.
+ * `api.call` (async model routes answered on the `user` event channel, with
+ * `_tc/requests` as the fallback, #156), `storage` (#155), `events` over one
+ * `_tc/events` stream and `reload: "auto"` on `version` events (#157), with
+ * `_tc/version` polled while the stream is down. See docs/apps.md.
  */
 
 export const SDK_JS = `// teleclaude Mini Apps SDK. Served by the teleclaude sidecar; see docs/apps.md.
@@ -32,6 +33,48 @@ const sleep = (ms, signal) =>
     if (signal) signal.addEventListener("abort", () => { clearTimeout(timer); reject(new AppError("timeout", 0, "aborted")); }, { once: true });
   });
 
+function errorFrom(status, body, retryAfter, statusText) {
+  const error = (body && body.error) || {};
+  const retry = retryAfter || error.retry_after;
+  return new AppError(
+    error.code || CODES[status] || "server",
+    status,
+    error.message || statusText || CODES[status] || "server",
+    retry || undefined,
+    body && body.body,
+  );
+}
+
+/**
+ * Reads a server-sent event stream from a fetch body, calling onFrame with
+ * each frame's { id, event, data } until the stream ends.
+ */
+async function readFrames(body, onFrame) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true }).split("\\r\\n").join("\\n");
+    for (let end = buffer.indexOf("\\n\\n"); end >= 0; end = buffer.indexOf("\\n\\n")) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const frame = { data: "" };
+      for (const line of block.split("\\n")) {
+        if (line === "" || line[0] === ":") continue;
+        const colon = line.indexOf(":");
+        const field = colon < 0 ? line : line.slice(0, colon);
+        let text = colon < 0 ? "" : line.slice(colon + 1);
+        if (text[0] === " ") text = text.slice(1);
+        if (field === "data") frame.data += (frame.data ? "\\n" : "") + text;
+        else if (field === "id" || field === "event") frame[field] = text;
+      }
+      onFrame(frame);
+    }
+  }
+}
+
 async function request(url, init, timeoutMs, signal, onAccepted) {
   const controller = new AbortController();
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
@@ -53,15 +96,7 @@ async function request(url, init, timeoutMs, signal, onAccepted) {
   const type = response.headers.get("content-type") || "";
   const body = type.includes("json") ? await response.json().catch(() => undefined) : undefined;
   if (!response.ok) {
-    const error = (body && body.error) || {};
-    const retry = Number(response.headers.get("retry-after")) || error.retry_after;
-    throw new AppError(
-      error.code || CODES[response.status] || "server",
-      response.status,
-      error.message || response.statusText,
-      retry || undefined,
-      body && body.body,
-    );
+    throw errorFrom(response.status, body, Number(response.headers.get("retry-after")), response.statusText);
   }
   const pending = response.status === 202 && response.headers.get("x-teleclaude-request");
   if (pending && onAccepted) return onAccepted(pending);
@@ -89,23 +124,129 @@ export async function connect(options = {}) {
     const dark = globalThis.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches;
     return { color_scheme: dark ? "dark" : "light" };
   };
+  // One event stream per page (_tc/events), open while anything listens:
+  // fetch streaming, resumed with Last-Event-ID, retried after 1-30 s.
+  const listeners = new Set();
+  let streamState = "closed";
+  let streamRunning = false;
+  let streamRefused = false;
+  let lastEventId;
+  let streamAbort;
+  const notify = (state, only) => {
+    for (const listener of only ? [only] : [...listeners]) {
+      if (listener.onState) {
+        try { listener.onState(state); } catch (_error) { /* a listener's own failure */ }
+      }
+    }
+  };
+  const setState = (state) => {
+    if (state === streamState) return;
+    streamState = state;
+    notify(state);
+  };
+  const dispatch = (event) => {
+    for (const listener of [...listeners]) {
+      if (listener.channels && !listener.channels.has(event.channel)) continue;
+      try { listener.onEvent(event); } catch (_error) { /* a listener's own failure */ }
+    }
+  };
+  const runStream = async () => {
+    streamRunning = true;
+    let backoff = 1000;
+    while (listeners.size > 0) {
+      const controller = new AbortController();
+      streamAbort = controller;
+      try {
+        const headers = { "X-Teleclaude": "1", Accept: "text/event-stream" };
+        if (lastEventId) headers["Last-Event-ID"] = lastEventId;
+        const response = await fetch(mount + "_tc/events", { credentials: "same-origin", cache: "no-store", headers, signal: controller.signal });
+        if ([401, 403, 404, 410].includes(response.status)) {
+          streamRefused = true;
+          break;
+        }
+        if (response.ok && response.body) {
+          setState("open");
+          backoff = 1000;
+          await readFrames(response.body, (frame) => {
+            if (frame.id) lastEventId = frame.id;
+            if (frame.event === "reset") {
+              notify("reset");
+              return;
+            }
+            if (!frame.data) return;
+            let parsed;
+            try { parsed = JSON.parse(frame.data); } catch (_error) { return; }
+            dispatch({ id: frame.id, channel: parsed.channel, type: parsed.type, data: parsed.data });
+          });
+        }
+      } catch (_error) {
+        // Dropped: reconnect below.
+      }
+      if (listeners.size === 0) break;
+      setState("reconnecting");
+      await sleep(backoff);
+      backoff = Math.min(backoff * 2, 30000);
+    }
+    streamRunning = false;
+    streamAbort = undefined;
+    setState("closed");
+  };
+  const listen = (channels, onEvent, onState) => {
+    const listener = { channels: channels === "all" ? undefined : new Set(channels), onEvent, onState };
+    if (streamRefused) {
+      notify("closed", listener);
+      return () => {};
+    }
+    listeners.add(listener);
+    if (!streamRunning) runStream();
+    else if (streamState !== "closed") notify(streamState, listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0 && streamAbort) streamAbort.abort();
+    };
+  };
   const app = {
     ...context,
     api: {
       call(route, body, callOptions = {}) {
         const method = callOptions.method || (body === undefined ? "GET" : "POST");
         const path = callOptions.path ? "/" + String(callOptions.path).replace(/^\\/+/, "") : "";
-        // An async model route answers 202 with a request id: wait for the
-        // answer by asking _tc/requests/<id>, every 1 s at first, then 5 s.
-        const collect = async (id) => {
-          const until = Date.now() + Math.min(callOptions.timeoutMs || ASYNC_WAIT_MS, ASYNC_WAIT_MS);
-          for (let wait = 1000; ; wait = Math.min(wait + 1000, 5000)) {
-            if (Date.now() + wait > until) throw new AppError("timeout", 504, "no answer in time");
-            await sleep(wait, callOptions.signal);
-            const answer = await request(mount + "_tc/requests/" + encodeURIComponent(id), { method: "GET" }, undefined, callOptions.signal, () => undefined);
-            if (answer !== undefined) return answer;
-          }
-        };
+        // An async model route answers 202 with a request id. The answer
+        // comes as an "answer" event on the person's "user" channel; asking
+        // _tc/requests/<id> is the fallback: every 1-5 s while the stream
+        // is down, every 15 s while it is open.
+        const collect = (id) =>
+          new Promise((resolve, reject) => {
+            let done = false;
+            let stop = () => {};
+            const finish = (settle, value) => {
+              if (done) return;
+              done = true;
+              stop();
+              settle(value);
+            };
+            stop = listen(["user"], (event) => {
+              const data = event.data;
+              if (event.type !== "answer" || !data || data.request !== id) return;
+              if (data.status >= 200 && data.status < 300) finish(resolve, data.body);
+              else finish(reject, errorFrom(data.status, data.body));
+            });
+            const poll = async () => {
+              const until = Date.now() + Math.min(callOptions.timeoutMs || ASYNC_WAIT_MS, ASYNC_WAIT_MS);
+              for (let wait = 1000; !done; wait = streamState === "open" ? 15000 : Math.min(wait + 1000, 5000)) {
+                if (Date.now() + wait > until) throw new AppError("timeout", 504, "no answer in time");
+                await sleep(wait, callOptions.signal);
+                if (done) return undefined;
+                const answer = await request(mount + "_tc/requests/" + encodeURIComponent(id), { method: "GET" }, undefined, callOptions.signal, () => undefined);
+                if (answer !== undefined) return answer;
+              }
+              return undefined;
+            };
+            poll().then(
+              (answer) => finish(resolve, answer),
+              (error) => finish(reject, error),
+            );
+          });
         return request(
           mount + "_tc/api/" + encodeURIComponent(route) + path,
           method === "GET"
@@ -151,9 +292,8 @@ export async function connect(options = {}) {
       },
     },
     events: {
-      subscribe(_channels, _onEvent, onState) {
-        if (onState) onState("closed");
-        return () => {};
+      subscribe(channels, onEvent, onState) {
+        return listen(channels, onEvent, onState);
       },
     },
     ui: {
@@ -170,16 +310,24 @@ export async function connect(options = {}) {
     },
   };
   if (options.reload === "auto" || options.onVersion) {
+    // A new version arrives as a "version" event on the "_version" channel;
+    // while the stream is down, _tc/version is asked every 3 s instead.
     let current = context.version;
+    const seen = (version) => {
+      if (!(version > current)) return;
+      current = version;
+      if (options.onVersion) options.onVersion(version);
+      else location.reload();
+    };
+    listen(["_version"], (event) => {
+      if (event.type === "version" && event.data) seen(event.data.version);
+    });
     const poll = async () => {
-      if (document.visibilityState === "visible") {
+      const page = globalThis.document;
+      if (streamState !== "open" && (!page || page.visibilityState === "visible")) {
         try {
           const { version } = await request(mount + "_tc/version");
-          if (version > current) {
-            current = version;
-            if (options.onVersion) options.onVersion(version);
-            else location.reload();
-          }
+          seen(version);
         } catch (_error) {
           // The next poll tries again.
         }
@@ -262,12 +410,19 @@ export interface TeleclaudeApp extends AppContext {
     incr(ns: string, key: string, by?: number): Promise<number>;
     append(ns: string, key: string, value: unknown): Promise<number>;
   };
-  /** Not available yet: subscribing reports "closed". */
+  /**
+   * Live events (_tc/events): "app" (everyone who may open the app), "user"
+   * (this person only: async answers, per-person storage notify), "_version"
+   * and the named channels sessions push to. One stream serves every
+   * subscription; it reconnects by itself and resumes where it left off, or
+   * reports "reset" when events were missed (read the state again then).
+   * "closed" for good when the server refuses the stream. Returns unsubscribe.
+   */
   events: {
     subscribe<T = unknown>(
       channels: string[] | "all",
       onEvent: (event: AppEvent<T>) => void,
-      onState?: (state: "open" | "reconnecting" | "closed") => void,
+      onState?: (state: "open" | "reconnecting" | "reset" | "closed") => void,
     ): () => void;
   };
   ui: {
