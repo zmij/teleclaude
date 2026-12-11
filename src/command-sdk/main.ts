@@ -34,10 +34,21 @@ export interface SendOptions {
   ephemeral?: boolean;
   /** Reply to a message: true for the command's own message, or a message id. */
   reply?: boolean | number;
+  /**
+   * A topic's name. Where the chat has topics (a forum group, the owner's
+   * private chat with topics), the message goes to that topic, made when it
+   * is missing and the bot may; otherwise to the usual place, with a `note`.
+   * Not with `reply` or `ephemeral`.
+   */
+  topic?: string;
 }
 
+/** Options for `owner.send`: text only. */
+export type OwnerSendOptions = Pick<SendOptions, "format" | "silent" | "topic">;
 export interface Sent {
   messages: number[];
+  /** The topic's thread, when `topic` found or made one. */
+  thread?: number;
   ephemeral?: number[];
   /** Why it went out differently than asked (e.g. publicly instead of ephemerally). */
   note?: string;
@@ -100,6 +111,15 @@ export interface Client {
    * until the run ends. `null` stops it.
    */
   chatAction(action: ChatAction | null, options?: { durationMs?: number }): Promise<void>;
+  /**
+   * The bot owner's private chat, e.g. for errors the person who ran the
+   * command should not see. `send` as above, text only; with `topic`, in that
+   * topic when the owner's chat has topics, else in the chat. Any command may,
+   * up to 20 messages an hour.
+   */
+  owner: {
+    send(text: string, options?: OwnerSendOptions): Promise<Sent>;
+  };
   log(text: string): Promise<void>;
   /** Any call by name, for what the helpers above do not cover. */
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
@@ -204,6 +224,10 @@ export function connect(
         append: (key, value, scope) => storage("append", { key, value }, scope),
       },
       stickers: (action) => call("stickers", action),
+      owner: {
+        send: (text, options = {}) =>
+          call("send", { text, ...options, to: "owner" }) as Promise<Sent>,
+      },
       chatAction: async (action, options = {}) => {
         await call("chatAction", action === null ? { stop: true } : { action, ...options });
       },

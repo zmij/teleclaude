@@ -59,6 +59,8 @@ describe("CodeCommands", () => {
   let attached: boolean;
   let stickerCalls: { action: Record<string, unknown>; actor: unknown }[];
   let actions: { chatId: number; action: string | undefined; ms: number }[];
+  let threaded: boolean;
+  let topicAsks: { chatId: number; name: string; mayCreate: boolean }[];
   let commands: CodeCommands;
   let now: number;
 
@@ -82,6 +84,13 @@ describe("CodeCommands", () => {
     stickers: async (action, actor) => {
       stickerCalls.push({ action, actor });
       return { summary: "ok" };
+    },
+    topic: async (chatId, name, mayCreate) => {
+      topicAsks.push({ chatId, name, mayCreate });
+      if (chatId === OWNER) {
+        return threaded ? { threadId: 77 } : { note: "the owner's chat has no topics" };
+      }
+      return mayCreate ? { threadId: 90, created: true } : { note: "enough topics" };
     },
     chatAction: (target, action, ms) => {
       actions.push({ chatId: target.chatId, action, ms });
@@ -127,6 +136,8 @@ describe("CodeCommands", () => {
     answers = [];
     stickerCalls = [];
     actions = [];
+    threaded = true;
+    topicAsks = [];
     attached = true;
     now = 1_000_000;
     commands = new CodeCommands({
@@ -345,5 +356,71 @@ describe("CodeCommands", () => {
       undefined,
     ]);
     expect(actions[0]?.ms).toBe(60_000);
+  });
+
+  it("writes to the owner's chat, in a named topic when it has them", async () => {
+    const command = await spec(`
+      const a = await call("send", { to: "owner", topic: "Errors", text: "boom" });
+      await call("send", { to: "owner", text: "no topic" });
+      const errors = [
+        await call("send", { to: "owner", thread: 5, text: "x" }),
+        await call("send", { to: "owner", text: "x", buttons: [[{ text: "Go" }]] }),
+        await call("send", { to: "someone", text: "x" }),
+        await call("send", { to: "owner", topic: "two\\nlines", text: "x" }),
+      ].map((got) => got.error);
+      await call("send", { text: JSON.stringify(a.result) + " | " + errors.join(" | ") });
+    `);
+    await commands.run("cat", command, call(), target());
+    expect(
+      sent.map((one) => [one.target.chatId, one.target.threadId, one.text.split(" | ")[0]]),
+    ).toEqual([
+      [OWNER, 77, "boom"],
+      [OWNER, undefined, "no topic"],
+      [CHAT, undefined, '{"messages":[101],"thread":77}'],
+    ]);
+    const report = sent[2]?.text ?? "";
+    expect(report).toContain("give topic");
+    expect(report).toContain("buttons is not for messages to the owner");
+    expect(report).toContain('to must be "owner"');
+    expect(report).toContain("one line");
+    expect(sent[0]?.target.userId).toBe(FRIEND);
+  });
+
+  it("says so when the owner's chat has no topics, and limits messages to the owner", async () => {
+    threaded = false;
+    const command = await spec(`
+      const first = await call("send", { to: "owner", topic: "Errors", text: "n0" });
+      let failed = "";
+      for (let i = 1; i < 21; i++) {
+        const got = await call("send", { to: "owner", text: "n" + i });
+        if (!got.ok) failed = got.error;
+      }
+      await call("send", { text: first.result.note + " | " + failed });
+    `);
+    await commands.run("cat", command, call(), target());
+    expect(sent.filter((one) => one.target.chatId === OWNER)).toHaveLength(20);
+    expect(sent[0]?.target.threadId).toBeUndefined();
+    expect(sent.at(-1)?.text).toBe(
+      "the owner's chat has no topics | /cat sent the owner 20 messages this hour; try again later",
+    );
+  });
+
+  it("sends to a named topic of the run's own chat, creating a few at most", async () => {
+    const command = await spec(`
+      const results = [];
+      for (let i = 0; i < 6; i++) {
+        const got = await call("send", { topic: "T" + i, text: "t" + i });
+        results.push(got.result.thread ?? got.result.note);
+      }
+      const reply = await call("send", { topic: "T0", text: "x", reply: true });
+      await call("send", { text: results.join(",") + " | " + reply.error });
+    `);
+    await commands.run("cat", command, call(), { ...target(), threadId: 3 });
+    expect(topicAsks.map((ask) => ask.mayCreate)).toEqual([true, true, true, true, true, false]);
+    expect(topicAsks.every((ask) => ask.chatId === CHAT)).toBe(true);
+    expect(sent.slice(0, 6).map((one) => one.target.threadId)).toEqual([90, 90, 90, 90, 90, 3]);
+    expect(sent.at(-1)?.text).toBe(
+      "90,90,90,90,90,enough topics | reply is not for messages to a topic",
+    );
   });
 });

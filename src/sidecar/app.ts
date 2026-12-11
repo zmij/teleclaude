@@ -72,6 +72,7 @@ import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { BoostService } from "./boosts.js";
 import { CodeCommands } from "./code-commands.js";
+import { CommandTopics } from "./command-topics.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { DmThreads, DmTopics, dmTopicPort } from "./dm-topics.js";
 import { GuardService } from "./guard.js";
@@ -3064,6 +3065,32 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   }
   const appsHttp = apps === undefined ? undefined : new AppsHttp(apps);
   // Commands handled by code (#165): a process per call, scoped to its chat.
+  // Topics by name for code commands: the owner's DM topics, forum topics in groups.
+  const commandTopics = new CommandTopics({
+    ownerId: bot.ownerId,
+    dmTopics,
+    describeGroup: async (chatId) => {
+      const info = await telegram.describeGroup(chatId, identity.id);
+      return {
+        isForum: info.isForum,
+        canCreate:
+          info.status === "creator" ||
+          (info.status === "administrator" && info.rights.includes("can_manage_topics")),
+      };
+    },
+    seen: (chatId) => store.topics(chatId),
+    create: async (chatId, name) => {
+      const topic = (await telegram.callApi("createForumTopic", { chat_id: chatId, name })) as
+        | { message_thread_id?: unknown }
+        | undefined;
+      if (typeof topic?.message_thread_id !== "number") {
+        throw new Error("Telegram returned no topic");
+      }
+      return topic.message_thread_id;
+    },
+    remember: (chatId, threadId, name) => store.updateTopic(chatId, threadId, { name }, now()),
+    log,
+  });
   const codeCommands = new CodeCommands({
     storage: store.apps,
     ownerId: bot.ownerId,
@@ -3173,6 +3200,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         await sendText(target.chatId, text, target.threadId, target.by);
       },
       stickers: (action, actor) => stickers.run(parseStickersAction(action), actor),
+      topic: (chatId, name, mayCreate) => commandTopics.choose(chatId, name, mayCreate),
       chatAction: (target, action, ms) => {
         if (action === undefined) {
           typing.stop(target.chatId, target.threadId);

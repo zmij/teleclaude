@@ -22,9 +22,12 @@ import {
   MAX_CODE_RUNS,
   MAX_PUSH_DATA,
   MAX_WIRE_LINE,
+  OWNER_NOTICE_LIMIT,
+  OWNER_NOTICE_WINDOW_MS,
   PUSH_ANSWER_TTL_MS,
   PUSH_TARGETS,
   type PushTarget,
+  TOPIC_CREATE_LIMIT,
   WIRE_CALLS,
   type WireCall,
 } from "../shared/code-commands.js";
@@ -32,6 +35,7 @@ import type { TextFormat } from "../shared/format.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import { runStorage } from "./app-storage.js";
 import type { AppStore } from "./app-store.js";
+import type { TopicChoice } from "./command-topics.js";
 
 /**
  * Runs bot commands handled by code (#165): one process per call (a
@@ -95,6 +99,11 @@ export interface CodeCommandsHost {
    * for `ms`, or stops it (no action). The bot's next message there ends it too.
    */
   chatAction?: (target: RunTarget, action: ChatAction | undefined, ms: number) => void;
+  /**
+   * Where a message with `topic: name` goes in a chat (command-topics.ts):
+   * the topic's thread, made when it may be, or no thread and a note.
+   */
+  topic?: (chatId: number, name: string, mayCreate: boolean) => Promise<TopicChoice>;
 }
 
 export interface CodeCommandsDeps {
@@ -146,6 +155,10 @@ export class CodeCommands {
   readonly #pushes = new Map<string, PendingPush>();
   /** Runs showing a chat action, so it is stopped when they end. */
   readonly #showing = new WeakSet<RunTarget>();
+  /** Recent sends to the owner's chat per command, for OWNER_NOTICE_LIMIT. */
+  readonly #ownerSends = new Map<string, number[]>();
+  /** Recent topics created per command, for TOPIC_CREATE_LIMIT. */
+  readonly #topicsMade = new Map<string, number[]>();
 
   constructor(deps: CodeCommandsDeps) {
     this.#deps = deps;
@@ -433,7 +446,9 @@ export class CodeCommands {
     // A message from the run ends its chat action, as a message ends Telegram's.
     if (
       this.#showing.has(target) &&
-      (call === "send" || call === "media" || (call === "stickers" && args.op === "send"))
+      ((call === "send" && args.to === undefined) ||
+        call === "media" ||
+        (call === "stickers" && args.op === "send"))
     ) {
       this.#showing.delete(target);
       this.#deps.host.chatAction?.(target, undefined, 0);
@@ -451,18 +466,8 @@ export class CodeCommands {
     timeLeft: () => number,
   ): Promise<unknown> {
     switch (call) {
-      case "send": {
-        const text = requireText(args.text, "text", 4096 * 4);
-        const sent = await this.#deps.host.send(target, text, {
-          ...formatOf(args),
-          ...buttonsOf(name, args),
-          ...(args.once === true && { once: true }),
-          ...(args.silent === true && { silent: true }),
-          ...(args.ephemeral === true && { ephemeral: true }),
-          ...replyOf(args, invocation),
-        });
-        return sent;
-      }
+      case "send":
+        return this.#send(name, invocation, target, args);
       case "edit": {
         const messageId = requireId(args.message, "message");
         const summary = await this.#deps.host.edit(target, messageId, {
@@ -544,6 +549,101 @@ export class CodeCommands {
         return {};
       }
     }
+  }
+
+  /**
+   * `send`: to the run's own chat, or with `to: "owner"` to the bot owner's
+   * private chat (text only, OWNER_NOTICE_LIMIT an hour, any command). With
+   * `topic`, in the topic of that name where the chat has topics; the result
+   * says where it went (`thread`) and why not, when it didn't (`note`).
+   */
+  async #send(
+    name: string,
+    invocation: Invocation,
+    target: RunTarget,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    if (args.thread !== undefined) {
+      throw new CallError("give topic (a topic's name), not thread");
+    }
+    if (args.to !== undefined && args.to !== "owner") {
+      throw new CallError('to must be "owner" (or left out for the run\'s own chat)');
+    }
+    const toOwner = args.to === "owner";
+    const topic = args.topic === undefined ? undefined : topicNameOf(args.topic);
+    const notWith = toOwner
+      ? (["buttons", "reply", "ephemeral", "once"] as const)
+      : topic !== undefined
+        ? (["reply", "ephemeral"] as const)
+        : ([] as const);
+    for (const key of notWith) {
+      if (args[key] !== undefined && args[key] !== false) {
+        throw new CallError(
+          `${key} is not for ${toOwner ? "messages to the owner" : "messages to a topic"}`,
+        );
+      }
+    }
+    const text = requireText(args.text, "text", toOwner ? 4096 : 4096 * 4);
+    if (toOwner) {
+      this.#countOwnerSend(name);
+    }
+    const chatId = toOwner ? this.#deps.ownerId : target.chatId;
+    let threadId = toOwner ? undefined : target.threadId;
+    let choice: TopicChoice | undefined;
+    if (topic !== undefined) {
+      const choose = this.#deps.host.topic;
+      if (choose === undefined) {
+        throw new CallError("this sidecar cannot send to topics");
+      }
+      choice = await choose(chatId, topic, this.#mayCreateTopic(name));
+      if (choice.created === true) {
+        this.#topicsMade.get(name)?.push(this.#now());
+      }
+      threadId = choice.threadId ?? threadId;
+    }
+    const where: RunTarget = toOwner
+      ? { chatId, threadId, userId: target.userId, replyToEphemeral: undefined, by: target.by }
+      : { ...target, threadId };
+    const sent = await this.#deps.host.send(where, text, {
+      ...formatOf(args),
+      ...(!toOwner && buttonsOf(name, args)),
+      ...(!toOwner && args.once === true && { once: true }),
+      ...(args.silent === true && { silent: true }),
+      ...(!toOwner && args.ephemeral === true && { ephemeral: true }),
+      ...(!toOwner && replyOf(args, invocation)),
+    });
+    return {
+      ...sent,
+      ...(choice?.threadId !== undefined && { thread: choice.threadId }),
+      ...(choice?.note !== undefined && {
+        note: sent.note === undefined ? choice.note : `${choice.note}; ${sent.note}`,
+      }),
+    };
+  }
+
+  #countOwnerSend(name: string): void {
+    const now = this.#now();
+    const recent = (this.#ownerSends.get(name) ?? []).filter(
+      (at) => now - at < OWNER_NOTICE_WINDOW_MS,
+    );
+    if (recent.length >= OWNER_NOTICE_LIMIT) {
+      this.#ownerSends.set(name, recent);
+      throw new CallError(
+        `/${name} sent the owner ${OWNER_NOTICE_LIMIT} messages this hour; try again later`,
+      );
+    }
+    recent.push(now);
+    this.#ownerSends.set(name, recent);
+  }
+
+  /** Whether the command may create another topic this hour (and keeps the count trimmed). */
+  #mayCreateTopic(name: string): boolean {
+    const now = this.#now();
+    const recent = (this.#topicsMade.get(name) ?? []).filter(
+      (at) => now - at < OWNER_NOTICE_WINDOW_MS,
+    );
+    this.#topicsMade.set(name, recent);
+    return recent.length < TOPIC_CREATE_LIMIT;
   }
 
   /** A chat action in the run's own chat: `{action, durationMs?}`, or `{stop: true}`. */
@@ -799,6 +899,19 @@ function buttonsOf(command: string, args: Record<string, unknown>): { buttons?: 
       ),
     ),
   };
+}
+
+/** A topic's name: 1 to 128 characters on one line. */
+function topicNameOf(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.trim() === "" ||
+    value.trim().length > 128 ||
+    /[\r\n]/.test(value)
+  ) {
+    throw new CallError("topic must be a topic's name: 1 to 128 characters on one line");
+  }
+  return value.trim();
 }
 
 function replyOf(args: Record<string, unknown>, invocation: Invocation): { replyTo?: number } {

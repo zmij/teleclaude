@@ -72,6 +72,24 @@ describe("the command SDK", () => {
     client.close();
   });
 
+  it("sends to a topic, and to the owner's chat through owner.send", async () => {
+    const { toHandler, fromHandler, written, answer } = pipes();
+    answer(invocation);
+    const client = await connect(toHandler, fromHandler);
+    const here = client.send("hi", { topic: "Cats" });
+    const owner = client.owner.send("boom", { topic: "Errors", silent: true });
+    await expect.poll(() => written.length).toBe(2);
+    expect(written).toEqual([
+      { id: 1, call: "send", args: { text: "hi", topic: "Cats" } },
+      { id: 2, call: "send", args: { text: "boom", topic: "Errors", silent: true, to: "owner" } },
+    ]);
+    answer({ id: 1, ok: true, result: { messages: [4], note: "the chat has no topics" } });
+    answer({ id: 2, ok: true, result: { messages: [5], thread: 77 } });
+    await expect(here).resolves.toEqual({ messages: [4], note: "the chat has no topics" });
+    await expect(owner).resolves.toEqual({ messages: [5], thread: 77 });
+    client.close();
+  });
+
   it("rejects a failed call with the sidecar's reason", async () => {
     const { toHandler, fromHandler, answer } = pipes();
     answer(invocation);
