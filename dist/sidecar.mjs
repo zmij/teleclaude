@@ -30693,6 +30693,10 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
 // src/sidecar/alerts.ts
 var ALERT_ERROR_THRESHOLD = 10;
 var ALERT_CHECK_INTERVAL_MS = 6e4;
+function timeOfDay(at) {
+  return new Date(at).toTimeString().slice(0, 5);
+}
+__name(timeOfDay, "timeOfDay");
 var Alerts = class {
   static {
     __name(this, "Alerts");
@@ -30719,16 +30723,19 @@ var Alerts = class {
       return;
     }
     const deps = this.#deps;
+    const now = deps.now();
     state.active = true;
     state.detail = detail;
     state.announced = false;
+    state.raisedAt = now;
+    state.messageId = void 0;
     deps.count(kind, "raised");
     deps.log("warn", "alert.raised", `alert: ${kind}`, kind);
     deps.notify({ type: "degraded", kind, detail });
     if (!deps.config.kinds[kind]) {
       return;
     }
-    const now = deps.now();
+    deps.note?.(`\u26A0\uFE0F ${KIND_LABEL[kind]}`);
     if (state.sentAt !== void 0 && now - state.sentAt < deps.config.cooldownMs) {
       deps.count(kind, "suppressed");
       deps.log("info", "alert.suppressed", `alert ${kind} not sent: within its cooldown`, kind);
@@ -30736,11 +30743,12 @@ var Alerts = class {
     }
     state.sentAt = now;
     state.announced = true;
-    await this.#send(kind, alertText(kind, deps.bot, detail), "alert", "sent");
+    state.messageId = await this.#send(kind, alertText(kind, deps.bot, detail), "alert", "sent");
   }
   /**
    * Clears a condition: tells the session, and the owner when they were
-   * alerted about it. Nothing happens when it wasn't raised.
+   * alerted about it, by turning the alert into a one-line recovery. Nothing
+   * happens when it wasn't raised.
    */
   async clear(kind) {
     const state = this.#state.get(kind);
@@ -30751,15 +30759,43 @@ var Alerts = class {
     state.active = false;
     deps.log("info", "alert.cleared", `alert cleared: ${kind}`, kind);
     deps.notify({ type: "degraded", kind, detail: recoveryText(kind, deps.bot), recovered: true });
-    if (state.announced) {
-      state.announced = false;
-      await this.#send(kind, recoveryText(kind, deps.bot), "alert-recovered", "recovered");
+    if (deps.config.kinds[kind]) {
+      deps.note?.(`\u2705 ${KIND_LABEL[kind]}: over`);
     }
+    if (!state.announced) {
+      return;
+    }
+    state.announced = false;
+    const clock = deps.clock ?? timeOfDay;
+    const line = recoveryLine(
+      kind,
+      deps.bot,
+      clock(state.raisedAt ?? deps.now()),
+      clock(deps.now())
+    );
+    const messageId = state.messageId;
+    state.messageId = void 0;
+    if (messageId !== void 0) {
+      try {
+        await deps.edit(messageId, line);
+        deps.count(kind, "recovered");
+        return;
+      } catch (error) {
+        deps.log(
+          "info",
+          "alert.edit_failed",
+          `editing the ${kind} alert failed, sending the recovery instead: ${error.message}`,
+          kind
+        );
+      }
+    }
+    await this.#send(kind, line, "alert-recovered", "recovered");
   }
   async #send(kind, text2, notice, phase) {
     try {
-      await this.#deps.send(text2, notice);
+      const messageId = await this.#deps.send(text2, notice);
       this.#deps.count(kind, phase);
+      return messageId;
     } catch (error) {
       this.#deps.count(kind, "failed");
       this.#deps.log(
@@ -30768,9 +30804,21 @@ var Alerts = class {
         `sending the ${kind} alert failed: ${error.message}`,
         kind
       );
+      return void 0;
     }
   }
 };
+var KIND_LABEL = {
+  polling: "polling stopped",
+  "telegram-errors": "Telegram errors",
+  transcription: "voice transcription install failed",
+  store: "message store not answering"
+};
+function recoveryLine(kind, bot, from, to) {
+  const span = from === to ? from : `${from}\u2013${to}`;
+  return `\u2705 ${bot}: ${KIND_LABEL[kind]} ${span}, recovered`;
+}
+__name(recoveryLine, "recoveryLine");
 function alertText(kind, bot, detail) {
   switch (kind) {
     case "polling":
@@ -34696,10 +34744,10 @@ var RECENT_HEADER = "Recent:";
 var DEFAULT_DEBOUNCE_MS = 2e3;
 var GONE = /message to edit not found|message can't be edited|MESSAGE_ID_INVALID|message not found/i;
 var NOT_MODIFIED = /message is not modified/i;
-function timeOfDay(at) {
+function timeOfDay2(at) {
   return new Date(at).toTimeString().slice(0, 5);
 }
-__name(timeOfDay, "timeOfDay");
+__name(timeOfDay2, "timeOfDay");
 function recentLinesOf(text2) {
   const lines = text2.split("\n");
   const start = lines.indexOf(RECENT_HEADER);
@@ -34716,7 +34764,7 @@ function recentLinesOf(text2) {
   return recent;
 }
 __name(recentLinesOf, "recentLinesOf");
-function renderStatus(snapshot, recent, at, clock = timeOfDay) {
+function renderStatus(snapshot, recent, at, clock = timeOfDay2) {
   const lines = [
     `\u{1F4DF} @${snapshot.username} status`,
     `teleclaude ${snapshot.build}, started ${clock(snapshot.startedAt)}`,
@@ -34754,7 +34802,7 @@ var StatusBoard = class {
   #pinFailed = false;
   constructor(deps) {
     this.#deps = deps;
-    this.#clock = deps.clock ?? timeOfDay;
+    this.#clock = deps.clock ?? timeOfDay2;
   }
   /** Whether this notice updates the status message instead of being sent. */
   handles(kind) {
@@ -34769,7 +34817,7 @@ var StatusBoard = class {
   start(note, dropped) {
     const stored = this.#safeCurrent();
     if (stored !== void 0) {
-      this.#recent = recentLinesOf(stored.text);
+      this.#recent = [...recentLinesOf(stored.text), ...this.#recent].slice(-RECENT);
     }
     this.#push(note);
     if (dropped !== void 0 && this.#deps.attached?.() !== true) {
@@ -34795,6 +34843,11 @@ var StatusBoard = class {
     } else {
       this.#schedule();
     }
+  }
+  /** A line for the recent events that is no lifecycle notice (an alert starting or ending). */
+  note(text2) {
+    this.#push(text2);
+    this.#schedule();
   }
   /** Something the message shows changed (polling, transcription): update it soon. */
   changed() {
@@ -43974,6 +44027,7 @@ async function startSidecar(deps) {
       ...Number.isFinite(p99) && p99 > 0 && { eventLoopDelayMs: p99 }
     });
   }, "health");
+  let noteStatus;
   const alerts = new Alerts({
     config: bot.alerts,
     bot: bot.name,
@@ -43987,7 +44041,24 @@ async function startSidecar(deps) {
       } catch (error) {
         log2(`recording an alert failed: ${error.message}`);
       }
+      return messageIds[0];
     }, "send"),
+    edit: /* @__PURE__ */ __name(async (messageId, text2) => {
+      await telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: messageId,
+        text: text2
+      });
+      try {
+        const own = store.ownMessage(bot.ownerId, { messageId });
+        if (own !== void 0) {
+          store.recordEdit(own, text2, "sidecar");
+        }
+      } catch (error) {
+        log2(`recording an alert's edit failed: ${error.message}`);
+      }
+    }, "edit"),
+    note: /* @__PURE__ */ __name((text2) => noteStatus?.(text2), "note"),
     notify: /* @__PURE__ */ __name((event) => server.notifyAttached(event), "notify"),
     log: /* @__PURE__ */ __name((level, event, body, kind) => events[level](event, body, { kind }), "log"),
     count: /* @__PURE__ */ __name((kind, phase) => telemetry.alert(kind, phase), "count")
@@ -44109,6 +44180,9 @@ async function startSidecar(deps) {
     ...deps.statusDebounceMs !== void 0 && { debounceMs: deps.statusDebounceMs },
     log: /* @__PURE__ */ __name((level, event, body, attributes) => events[level](event, body, attributes), "log")
   }) : void 0;
+  if (statusBoard !== void 0) {
+    noteStatus = /* @__PURE__ */ __name((text2) => statusBoard.note(text2), "noteStatus");
+  }
   const droppedAtStart = (() => {
     const latest = store.sessions.latest();
     return latest !== void 0 && (latest.ended === void 0 || latest.ended === "dropped") ? `${latest.label} disconnected (the sidecar restarted).` : void 0;

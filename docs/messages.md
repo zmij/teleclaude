@@ -79,7 +79,8 @@ instead of sending a message per event. It shows:
 - the connected session and since when, with its delegation mode;
 - voice transcription;
 - the last few lifecycle events, with times: attached, reconnected after a restart, detached,
-  disconnected, restarting (with the reason, such as "updating to 0.1.65").
+  disconnected, restarting (with the reason, such as "updating to 0.1.65"), and the start and
+  end of each [alert](observability.md#alerts).
 
 Edits never notify, so a release no longer leaves a trail of messages per bot. The message is sent
 once, silently, and kept past the bot's retention, so a restarted sidecar finds it and carries on

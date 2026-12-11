@@ -205,7 +205,8 @@ input is never logged, only its length. See [Permission prompts in Telegram](per
 
 `alert.raised` (a warning) when a condition starts, `alert.cleared` when it ends,
 `alert.suppressed` when its message was held back by the cooldown, and `alert.failed` (a warning)
-when sending it failed; each carries the alert's `kind`. See [Alerts](#alerts).
+when sending it failed, and `alert.edit_failed` when its recovery could not be written into the
+alert (it is then sent instead); each carries the alert's `kind`. See [Alerts](#alerts).
 
 ## Alerts
 
@@ -220,8 +221,12 @@ even when no session is attached, and the attached session too (as a toast in Cl
 | `store`           | the message store does not answer                                                       | it answers again                |
 
 `polling` is raised the moment polling stops; the others are checked once a minute. An alert
-goes out with a sound, whatever `quiet-notices` says; the "back to normal" message that follows it
-is a quiet notice. At most one alert of a kind goes out per `cooldown` (default 30 minutes): a
+goes out with a sound, whatever `quiet-notices` says. When its condition clears, the alert is
+edited in place into one line, such as `✅ my_bot: Telegram errors 02:35–02:40, recovered`, so a
+short blip leaves one line in the chat rather than two messages; only if the alert can't be edited
+any more (Telegram refuses edits of old or deleted messages) does that line go out as a new, quiet
+notice. With the [status message](messages.md#the-status-message) on, each start and end is also noted under
+its "Recent" events. At most one alert of a kind goes out per `cooldown` (default 30 minutes): a
 condition that comes back within it is logged and told to the session, but not sent to you again,
 and neither is its recovery. When Telegram refused the token, the alert itself can't be sent; it
 is logged as `alert.failed`, and `/teleclaude doctor` points at the token.
