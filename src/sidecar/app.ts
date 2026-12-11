@@ -2955,6 +2955,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return;
     }
     const by = message.from;
+    if (by?.id === identity.id) {
+      // The bot's own close, reopen or rename (a session asked for it): the
+      // session already knows, so it is not told again.
+      events.debug("topic_watch.own_event", "the bot changed a watched topic itself", {
+        chat_id: chatId,
+        thread_id: threadId,
+        event,
+      });
+      return;
+    }
     const name = senderName(by);
     const sessionEvent: TopicWatchSessionEvent = {
       type: "topic-watch-event",
