@@ -138,7 +138,7 @@ Your own Telegram commands come from `commands` in the config and from the proje
   served on the webhook listener.
 - [Commands handled by code](docs/commands.md): a bot command answered by a program of yours, run
   by the sidecar with access, rate and time limits, and an SDK to send, react, use buttons, keep
-  data and hand tasks to a model.
+  data and hand tasks to a model. A worked example, `/cat`, walks through a complete one.
 - [Transcribing voice notes](docs/transcription.md) (opt-in).
 - [Permission prompts in Telegram](docs/permission-relay.md) (opt-in): answer Claude Code's
   permission prompts from Telegram while they stay open in the app; the first answer counts.
