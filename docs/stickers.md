@@ -91,3 +91,7 @@ code commands ([#165](https://github.com/zmij/teleclaude/issues/165)) call the s
   sessions the sidecar does it; a code command keeps to its own chat.
 - **Errors:** the reason is thrown as an `Error`.
 - **Outcomes** never contain Telegram file ids.
+
+A code command reaches it through `tc.stickers(action)`; see
+[the /cat example](commands.md#a-worked-example-cat), which creates a pack, adds to it, sends
+from it and handles a full pack.
