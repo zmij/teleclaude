@@ -42,6 +42,7 @@ import type {
   TgManagedBotUpdate,
   TgWidgetQuery,
 } from "../src/sidecar/telegram.js";
+import { MissingThreadError } from "../src/sidecar/telegram.js";
 import { SidecarTelemetry } from "../src/sidecar/telemetry.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "../src/sidecar/tg-poll.js";
 import type { CommandResult } from "../src/sidecar/transcriber.js";
@@ -109,8 +110,21 @@ class FakeTelegram implements TelegramPort {
   /** Whether each send went without a sound (disable_notification), in the order of `sent`. */
   readonly silent: boolean[] = [];
 
+  /** Whether the bot's private chats have topics, as getMe reports it. */
+  topicsEnabled = false;
+  /** Threads Telegram says are gone (deleted topics). */
+  readonly goneThreads = new Set<number>();
+  #nextTopic = 500;
+
   async send(chatId: number, text: string, options: SendOptions = {}) {
-    const { threadId, ephemeral, replyMarkup } = options;
+    const { ephemeral, replyMarkup } = options;
+    let { threadId } = options;
+    if (threadId !== undefined && this.goneThreads.has(threadId)) {
+      if (options.strictThread === true) {
+        throw new MissingThreadError(chatId, threadId);
+      }
+      threadId = undefined;
+    }
     const formatting =
       "entities" in options || "linkPreview" in options
         ? { entities: options.entities, linkPreview: options.linkPreview }
@@ -193,6 +207,9 @@ class FakeTelegram implements TelegramPort {
     const refusal = this.apiErrors.get(method);
     if (refusal !== undefined) {
       throw new Error(refusal);
+    }
+    if (method === "createForumTopic" && !this.apiResults.has(method)) {
+      return { message_thread_id: this.#nextTopic++, name: params.name };
     }
     if (method === "sendWidget" && !this.apiResults.has(method)) {
       return { message_id: this.#nextWidgetMessage++ };
@@ -367,7 +384,7 @@ class FakeTelegram implements TelegramPort {
       username: "test_bot",
       canJoinGroups: true,
       canReadAllGroupMessages: true,
-      topicsEnabled: false,
+      topicsEnabled: this.topicsEnabled,
       canManageBots: this.canManageBots,
     };
   }
@@ -4562,6 +4579,135 @@ describe("sidecar with Telegram, store and sessions", () => {
         threadId: 5,
       });
       expect(toOwner().at(-1)).toMatchObject({ text: "elsewhere", threadId: 5 });
+    });
+  });
+
+  describe("standing topics in private chats with topics (#149)", () => {
+    const created = () =>
+      telegram.apiCalls
+        .filter((call) => call.method === "createForumTopic")
+        .map((call) => ({ chatId: call.params.chat_id, name: call.params.name }));
+
+    async function restartWith(changes: Partial<BotConfig> = {}) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, ...changes },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        statusDebounceMs: 20,
+        onIdle: () => {},
+        onShutdown: () => {},
+        log: () => {},
+      });
+    }
+
+    beforeEach(() => {
+      telegram.topicsEnabled = true;
+    });
+
+    /** People who wrote to the bot before its private chats had topics. */
+    async function olderChats(...ids: number[]) {
+      telegram.topicsEnabled = false;
+      await restartWith();
+      for (const id of ids) {
+        await telegram.receive(dm(id, "hi"));
+      }
+      telegram.topicsEnabled = true;
+      await restartWith();
+    }
+
+    it("gives the owner's chat General and Status, and puts the status message in Status", async () => {
+      await restartWith({ statusMessage: { enabled: true, pin: false, disconnectedAfterMs: 0 } });
+      await vi.waitFor(() =>
+        expect(telegram.sent.some((s) => s.text.includes("📟 @test_bot status"))).toBe(true),
+      );
+      const status = store.dmTopics.get(OWNER, "status");
+      expect(status).toBeDefined();
+      expect(telegram.sent.find((s) => s.text.includes("📟"))?.threadId).toBe(status);
+      expect(store.statusMessage(OWNER)?.threadId).toBe(status);
+      await telegram.receive(dm(OWNER, "hello"));
+      await vi.waitFor(() => expect(store.dmTopics.get(OWNER, "general")).toBeDefined());
+      expect(created()).toEqual([
+        { chatId: OWNER, name: "Status" },
+        { chatId: OWNER, name: "General" },
+      ]);
+    });
+
+    it("moves an older status message into the Status topic", async () => {
+      telegram.topicsEnabled = false;
+      const status = { enabled: true, pin: true, disconnectedAfterMs: 0 };
+      await restartWith({ statusMessage: status });
+      await vi.waitFor(() => expect(store.statusMessage(OWNER)?.pinned).toBe(true));
+      const old = store.statusMessage(OWNER)?.messageId;
+      telegram.topicsEnabled = true;
+      await restartWith({ statusMessage: status });
+      await vi.waitFor(() => {
+        const thread = store.dmTopics.get(OWNER, "status");
+        expect(thread).toBeDefined();
+        expect(store.statusMessage(OWNER)?.threadId).toBe(thread);
+      });
+      expect(store.statusMessage(OWNER)?.messageId).not.toBe(old);
+      expect(telegram.apiCalls).toContainEqual({
+        method: "unpinChatMessage",
+        params: { chat_id: OWNER, message_id: old },
+      });
+    });
+
+    it("creates the topics of an older chat on the first send, and sends to General", async () => {
+      await olderChats(PEN_PAL);
+      await attachedSession("a");
+      await request({ type: "send", sessionId: "a", text: "hi there", chatId: PEN_PAL });
+      const general = store.dmTopics.get(PEN_PAL, "general");
+      expect(general).toBeDefined();
+      expect(telegram.sent.at(-1)).toMatchObject({ chatId: PEN_PAL, threadId: general });
+      // Only the owner's chat has a Status topic.
+      expect(store.dmTopics.get(PEN_PAL, "status")).toBeUndefined();
+      expect(created().filter((c) => c.chatId === PEN_PAL)).toEqual([
+        { chatId: PEN_PAL, name: "General" },
+      ]);
+    });
+
+    it("sends the owner's notices to General when the owner wrote in no topic", async () => {
+      await restartWith();
+      telegram.fail({ kind: "conflict" });
+      const alert = () =>
+        telegram.sent.find((s) => s.text.includes("stopped receiving Telegram messages"));
+      await vi.waitFor(() => expect(alert()).toBeDefined());
+      expect(alert()?.threadId).toBe(store.dmTopics.get(OWNER, "general"));
+    });
+
+    it("creates a deleted General topic again and sends there", async () => {
+      await olderChats(PEN_PAL);
+      await attachedSession("a");
+      await request({ type: "send", sessionId: "a", text: "one", chatId: PEN_PAL });
+      const first = store.dmTopics.get(PEN_PAL, "general") as number;
+      telegram.goneThreads.add(first);
+      await request({ type: "send", sessionId: "a", text: "two", chatId: PEN_PAL });
+      const second = store.dmTopics.get(PEN_PAL, "general");
+      expect(second).toBeDefined();
+      expect(second).not.toBe(first);
+      expect(telegram.sent.at(-1)).toMatchObject({ text: "two", threadId: second });
+    });
+
+    it("leaves a bot without topics as it was", async () => {
+      await olderChats(PEN_PAL);
+      telegram.topicsEnabled = false;
+      await restartWith();
+      await attachedSession("b");
+      await request({ type: "send", sessionId: "b", text: "plain", chatId: PEN_PAL });
+      expect(telegram.sent.at(-1)?.threadId).toBeUndefined();
+      expect(created()).toEqual([]);
+    });
+
+    it("does nothing with dm-topics off", async () => {
+      await olderChats(PEN_PAL);
+      await restartWith({ dmTopics: false });
+      await attachedSession("a");
+      await request({ type: "send", sessionId: "a", text: "plain", chatId: PEN_PAL });
+      expect(telegram.sent.at(-1)?.threadId).toBeUndefined();
+      expect(created()).toEqual([]);
     });
   });
 

@@ -46,11 +46,19 @@ export interface StoredStatus {
   text: string;
   /** Whether the store knows it pinned. */
   pinned?: boolean | undefined;
+  /** The topic it is in, in a private chat with topics. */
+  threadId?: number | undefined;
 }
 
 export interface StatusBoardDeps {
-  /** Sends a new status message silently; returns Telegram's message id. */
-  send: (text: string) => Promise<number>;
+  /** Sends a new status message silently (into `threadId`, if any); returns Telegram's message id. */
+  send: (text: string, threadId?: number) => Promise<number>;
+  /**
+   * The topic the status message belongs in (the owner's Status topic, #149),
+   * undefined when it has none. A message found elsewhere is replaced by a
+   * new one there, and the old one unpinned.
+   */
+  thread?: (() => Promise<number | undefined>) | undefined;
   /** Edits the status message in place. */
   edit: (messageId: number, text: string) => Promise<void>;
   /**
@@ -64,7 +72,7 @@ export interface StatusBoardDeps {
   snapshot: () => Promise<StatusSnapshot>;
   store: {
     current: () => StoredStatus | undefined;
-    sent: (messageId: number, text: string) => void;
+    sent: (messageId: number, text: string, threadId?: number) => void;
     edited: (row: number, text: string) => void;
     retired: (row: number) => void;
     /** Records that the status message is pinned. */
@@ -288,8 +296,20 @@ export class StatusBoard {
       return;
     }
     const stored = this.#safeCurrent();
+    let thread: number | undefined;
+    try {
+      thread = await this.#deps.thread?.();
+    } catch {
+      thread = undefined;
+    }
     if (stored === undefined) {
-      await this.#sendNew(text, "sent");
+      await this.#sendNew(text, "sent", thread);
+      return;
+    }
+    if (thread !== undefined && stored.threadId !== thread) {
+      // It belongs in the Status topic: a new message there, the old one let go.
+      await this.#retire(stored);
+      await this.#sendNew(text, "moved", thread);
       return;
     }
     if (stored.text === text) {
@@ -311,12 +331,8 @@ export class StatusBoard {
         });
         return;
       }
-      this.#safeStore(() => this.#deps.store.retired(stored.row));
-      if (stored.pinned === true && this.#deps.unpin !== undefined) {
-        // The old pin would linger above the new message; dropping it is best effort.
-        await this.#deps.unpin(stored.messageId).catch(() => undefined);
-      }
-      await this.#sendNew(text, "replaced");
+      await this.#retire(stored);
+      await this.#sendNew(text, "replaced", thread ?? stored.threadId);
       return;
     }
     this.#safeStore(() => this.#deps.store.edited(stored.row, text));
@@ -325,23 +341,34 @@ export class StatusBoard {
     });
   }
 
-  async #sendNew(text: string, how: "sent" | "replaced"): Promise<void> {
+  /** Lets an old status message go: an ordinary message again, and unpinned. */
+  async #retire(stored: StoredStatus): Promise<void> {
+    this.#safeStore(() => this.#deps.store.retired(stored.row));
+    if (stored.pinned === true && this.#deps.unpin !== undefined) {
+      // The old pin would linger above the new message; dropping it is best effort.
+      await this.#deps.unpin(stored.messageId).catch(() => undefined);
+    }
+  }
+
+  async #sendNew(
+    text: string,
+    how: "sent" | "replaced" | "moved",
+    threadId: number | undefined,
+  ): Promise<void> {
     let messageId: number;
     try {
-      messageId = await this.#deps.send(text);
+      messageId = await this.#deps.send(text, threadId);
     } catch (error) {
       this.#deps.log("warn", "status.failed", "sending the status message failed", {
         error: (error as Error).message,
       });
       return;
     }
-    this.#safeStore(() => this.#deps.store.sent(messageId, text));
-    this.#deps.log(
-      "info",
-      `status.${how}`,
-      how === "sent" ? "status message sent" : "status message replaced",
-      { message_id: messageId },
-    );
+    this.#safeStore(() => this.#deps.store.sent(messageId, text, threadId));
+    this.#deps.log("info", `status.${how}`, `status message ${how}`, {
+      message_id: messageId,
+      ...(threadId !== undefined && { thread_id: threadId }),
+    });
   }
 
   /** Pins the current status message when configured and not yet pinned. */

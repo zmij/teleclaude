@@ -163,6 +163,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     pins-from: allowed # optional: whose pins count: owner, allowed (people with access) or anyone; default allowed
     keep-reaction: off # optional: a reaction emoji (or true for ✍) that keeps a message for ever; default off
     quiet-notices: true # optional: attached/detached/disconnected/restarting/offline notes without a sound; default true
+    dm-topics: true # optional: in private chats with topics, a General topic for everyone with DM access and a Status topic for you (the status message's home); default true; see docs/messages.md#topics
     stream-drafts: false # optional: show the session's working text as a live draft in the private chat it answers; default false; see docs/messages.md#live-drafts
     status-message: true # optional: one status message in your chat, edited in place, instead of a message per lifecycle event; false, or { pin, disconnected-after }; pinned by default (pin: false to leave it unpinned); default true; see docs/messages.md#the-status-message
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md

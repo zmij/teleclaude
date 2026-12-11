@@ -269,6 +269,12 @@ export interface BotConfig {
    */
   quietNotices: boolean;
   /**
+   * In private chats with topics, keep a General topic (and a Status topic in
+   * the owner's chat, for the status message) and send there what names no
+   * topic (`dm-topics`, default true). `false` turns it off.
+   */
+  dmTopics?: false;
+  /**
    * Stream the attached session's working text into a Telegram draft in the
    * private chat it is answering (`stream-drafts`, default false), until its
    * reply replaces it. Private chats only: Telegram has no drafts elsewhere.
@@ -966,6 +972,7 @@ export function parseConfig(
           "pins-from",
           "keep-reaction",
           "quiet-notices",
+          "dm-topics",
           "stream-drafts",
           "permission-relay",
           "permission-relay-timeout",
@@ -1009,6 +1016,10 @@ export function parseConfig(
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
+      }
+      const dmTopics = bot["dm-topics"] ?? true;
+      if (typeof dmTopics !== "boolean") {
+        throw new ConfigError(`${where}: dm-topics must be true or false`);
       }
       const streamDrafts = bot["stream-drafts"] ?? false;
       if (typeof streamDrafts !== "boolean") {
@@ -1098,6 +1109,7 @@ export function parseConfig(
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...(keepReaction !== undefined && { keepReaction }),
         quietNotices,
+        ...(!dmTopics && { dmTopics: false as const }),
         ...(streamDrafts && { streamDrafts: true }),
         permissionRelay,
         permissionRelayTimeoutMs,

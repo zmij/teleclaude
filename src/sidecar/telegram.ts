@@ -66,6 +66,22 @@ export interface SendOptions extends SendFormatting {
    * sent anyway, as a plain message, when that message is gone.
    */
   replyTo?: number | undefined;
+  /**
+   * When the thread is gone, throw MissingThreadError instead of sending to
+   * the chat itself, so the caller can pick another thread.
+   */
+  strictThread?: boolean | undefined;
+}
+
+/** Telegram refused a send because its thread is gone (with `strictThread`). */
+export class MissingThreadError extends Error {
+  constructor(
+    readonly chatId: number,
+    readonly threadId: number,
+  ) {
+    super(`thread ${threadId} in chat ${chatId} not found`);
+    this.name = "MissingThreadError";
+  }
 }
 
 /** Buttons under a message, as Telegram takes them (`InlineKeyboardMarkup`). */
@@ -221,6 +237,8 @@ export interface SendMediaOptions {
   replyMarkup?: InlineKeyboard | undefined;
   /** Formatting of the caption. */
   captionEntities?: TgEntity[] | undefined;
+  /** As SendOptions.strictThread. */
+  strictThread?: boolean | undefined;
 }
 
 /**
@@ -595,6 +613,9 @@ export class Telegram implements TelegramPort {
       if (options.threadId === undefined || !isMissingThread(error)) {
         throw error;
       }
+      if (options.strictThread === true) {
+        throw new MissingThreadError(chatId, options.threadId);
+      }
       this.#log(
         `thread ${options.threadId} in chat ${chatId} is gone; sending to the chat instead`,
       );
@@ -782,6 +803,9 @@ export class Telegram implements TelegramPort {
         // to the chat itself rather than not at all.
         if (thread === undefined || !isMissingThread(error)) {
           throw error;
+        }
+        if (options.strictThread === true && ids.length === 0) {
+          throw new MissingThreadError(chatId, thread);
         }
         this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
         thread = undefined;
