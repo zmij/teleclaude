@@ -1,0 +1,124 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_INLINE_CACHE_MS, parseInlineConfig } from "./inline.js";
+
+const W = "inline";
+
+describe("parseInlineConfig", () => {
+  it("reads a full config, with defaults for what is left out", () => {
+    const config = parseInlineConfig(
+      {
+        placeholder: "cat · app · link …",
+        feedback: 1,
+        "group-users": true,
+        cache: "1m",
+        menu: true,
+        discovery: "keywords",
+        handlers: {
+          stickers: { type: "stickers", pack: "ai_to_roman_with_love", limit: 20 },
+          app: { type: "apps", description: "Mini Apps" },
+          link: {
+            type: "static",
+            access: [41, 42],
+            results: [
+              {
+                title: "teleclaude on GitHub",
+                text: "**teleclaude**: https://github.com/zmij/teleclaude",
+                format: "markdown",
+                url: "https://github.com/zmij/teleclaude",
+                button: "Repository",
+              },
+            ],
+          },
+          me: { type: "static", access: "owner", results: [{ title: "Me", text: "me" }] },
+        },
+        default: "link",
+      },
+      W,
+    );
+    expect(config).toMatchObject({
+      placeholder: "cat · app · link …",
+      feedback: 1,
+      groupUsers: true,
+      cacheMs: 60_000,
+      menu: true,
+      default: "link",
+    });
+    expect([...config.handlers.keys()]).toEqual(["stickers", "app", "link", "me"]);
+    expect(config.handlers.get("stickers")).toEqual({
+      keyword: "stickers",
+      access: "access",
+      type: "stickers",
+      pack: "ai_to_roman_with_love",
+      limit: 20,
+    });
+    expect(config.handlers.get("app")).toMatchObject({ type: "apps", offer: "both" });
+    const link = config.handlers.get("link");
+    expect(link?.access).toEqual({ users: [41, 42] });
+    expect(link?.type === "static" && link.results[0]).toMatchObject({
+      title: "teleclaude on GitHub",
+      message: { text: "teleclaude: https://github.com/zmij/teleclaude" },
+      button: "Repository",
+    });
+    expect(config.handlers.get("me")?.access).toBe("owner");
+  });
+
+  it("defaults to no menu, no group-only people, a 30 s cache and no default handler", () => {
+    const config = parseInlineConfig({ handlers: { app: { type: "apps", offer: "open" } } }, W);
+    expect(config).toMatchObject({
+      groupUsers: false,
+      menu: false,
+      cacheMs: DEFAULT_INLINE_CACHE_MS,
+    });
+    expect(config.default).toBeUndefined();
+    expect(config.placeholder).toBeUndefined();
+    expect(config.feedback).toBeUndefined();
+    expect(
+      parseInlineConfig({ handlers: { a: { type: "apps" } }, default: "none" }, W).default,
+    ).toBe(undefined);
+  });
+
+  it.each([
+    [{}, /handlers must name at least one handler/],
+    [{ handlers: { a: { type: "apps" } }, discovery: "triage" }, /triage is not supported yet/],
+    [{ handlers: { a: { type: "apps" } }, discovery: "model" }, /discovery must be keywords/],
+    [{ handlers: { a: { type: "command", command: "cat" } } }, /type command is not supported yet/],
+    [{ handlers: { a: { type: "model" } } }, /type model is not supported yet/],
+    [{ handlers: { a: { type: "weather" } } }, /type must be one of static, apps, stickers/],
+    [{ handlers: { Cat: { type: "apps" } } }, /keywords are 1-32 lower-case/],
+    [{ handlers: { a: { type: "apps", offer: "all" } } }, /offer must be one of open, share, both/],
+    [{ handlers: { a: { type: "apps", pack: "x" } } }, /unknown key pack/],
+    [{ handlers: { a: { type: "apps" } }, default: "b" }, /default must be none or the keyword/],
+    [
+      { handlers: { a: { type: "apps" } }, feedback: 5 },
+      /feedback must be one of 0, 1, 10, 100, 1000/,
+    ],
+    [{ handlers: { a: { type: "apps" } }, cache: "2h" }, /cache must be a duration/],
+    [{ handlers: { a: { type: "apps" } }, menu: "yes" }, /menu must be true or false/],
+    [{ handlers: { a: { type: "apps" } }, extra: 1 }, /unknown key extra/],
+    [{ handlers: { a: { type: "apps", access: "everyone" } } }, /access must be owner, access/],
+    [{ handlers: { a: { type: "stickers" } } }, /pack must be the name/],
+    [
+      { handlers: { a: { type: "stickers", pack: "p", limit: 51 } } },
+      /limit must be a whole number/,
+    ],
+    [{ handlers: { a: { type: "static", results: [] } } }, /results must be a list/],
+    [
+      { handlers: { a: { type: "static", results: [{ title: "t", text: "x", button: "b" }] } } },
+      /button needs url/,
+    ],
+    [
+      { handlers: { a: { type: "static", results: [{ title: "t", text: "x", url: "ftp://x" }] } } },
+      /url must be an http\(s\) or tg: link/,
+    ],
+    [
+      {
+        handlers: {
+          a: { type: "static", results: [{ title: "t", text: "<b>unclosed", format: "html" }] },
+        },
+      },
+      /results\[0\]\.text/,
+    ],
+  ])("refuses %j", (value, error) => {
+    expect(() => parseInlineConfig(value, W)).toThrow(error);
+  });
+});

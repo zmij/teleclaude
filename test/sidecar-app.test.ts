@@ -15,6 +15,7 @@ import {
   type TranscribeConfig,
 } from "../src/shared/config.js";
 import type { GuardConfig, GuardRules } from "../src/shared/guard.js";
+import { parseInlineConfig } from "../src/shared/inline.js";
 import type { MySettings, SessionEvent } from "../src/shared/protocol.js";
 import type { CustomEmojiInfo } from "../src/shared/reactions.js";
 import type { TagWatch } from "../src/shared/tags.js";
@@ -32,6 +33,7 @@ import type {
   CallbackPress,
   EphemeralSend,
   InlineKeyboard,
+  InlineUpdate,
   MembershipUpdate,
   OutgoingMedia,
   PollingEnd,
@@ -199,6 +201,17 @@ class FakeTelegram implements TelegramPort {
 
   boost(update: BoostUpdate) {
     return this.#onBoost?.(update);
+  }
+
+  #onInline: ((update: InlineUpdate) => Promise<void>) | undefined;
+
+  /** Whether polling asked for inline updates (only with inline: configured). */
+  get inlineWired(): boolean {
+    return this.#onInline !== undefined;
+  }
+
+  inline(update: InlineUpdate) {
+    return this.#onInline?.(update);
   }
 
   #onUnrecognised: ((update: UnrecognisedUpdate) => void) | undefined;
@@ -372,7 +385,9 @@ class FakeTelegram implements TelegramPort {
     onManagedBot?: (update: TgManagedBotUpdate) => Promise<void>,
     onBoost?: (update: BoostUpdate) => Promise<void>,
     onUnrecognised?: (update: UnrecognisedUpdate) => void,
+    onInline?: (update: InlineUpdate) => Promise<void>,
   ) {
+    this.#onInline = onInline;
     this.#onUnrecognised = onUnrecognised;
     this.#onBoost = onBoost;
     this.#onManagedBot = onManagedBot;
@@ -2264,7 +2279,7 @@ describe("sidecar with Telegram, store and sessions", () => {
         inlineQueryPlaceholder: "Ask the cat…",
       });
       expect(telegram.sent.at(-1)?.text).toBe(
-        'Inline mode is on (placeholder: "Ask the cat…").\nInline queries (@test_bot …) are not answered yet.',
+        'Inline mode is on (placeholder: "Ask the cat…").\nInline queries (@test_bot …) are not answered: there is no inline: config.',
       );
 
       await telegram.receive(inline(OWNER, "/inline on"));
@@ -2286,6 +2301,99 @@ describe("sidecar with Telegram, store and sessions", () => {
       await telegram.receive(inline(FRIEND, "/inline on"));
       expect(telegram.mySettings).toHaveLength(calls);
       expect(telegram.supportsInlineQueries).toBe(false);
+    });
+
+    it("asks for inline queries only with inline: configured", () => {
+      expect(telegram.inlineWired).toBe(false);
+    });
+
+    it("answers inline queries from the config, personally, and never tells the session", async () => {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: {
+          ...bot,
+          inline: parseInlineConfig(
+            {
+              placeholder: "link …",
+              feedback: 1,
+              handlers: {
+                link: { type: "static", results: [{ title: "Repository", text: "the repo" }] },
+              },
+            },
+            "inline",
+          ),
+        },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+      expect(telegram.inlineWired).toBe(true);
+      await vi.waitFor(() =>
+        expect(telegram.mySettings).toContainEqual({
+          inlineQueryPlaceholder: "link …",
+          inlineFeedback: 1,
+        }),
+      );
+      const events = await attachedSession("a");
+      const before = events.length;
+
+      await telegram.inline({
+        kind: "query",
+        id: "q1",
+        from: { id: PEN_PAL, isBot: false },
+        query: "link",
+        offset: "",
+        chatType: "group",
+      });
+      await telegram.inline({
+        kind: "query",
+        id: "q2",
+        from: { id: STRANGER, isBot: false },
+        query: "link",
+        offset: "",
+      });
+      const answers = telegram.apiCalls.filter((call) => call.method === "answerInlineQuery");
+      expect(answers.map((call) => call.params)).toEqual([
+        {
+          inline_query_id: "q1",
+          results: [
+            {
+              type: "article",
+              id: "link:0",
+              title: "Repository",
+              input_message_content: { message_text: "the repo" },
+            },
+          ],
+          cache_time: 30,
+          is_personal: true,
+        },
+        { inline_query_id: "q2", results: [], cache_time: 300, is_personal: true },
+      ]);
+      await telegram.inline({
+        kind: "chosen",
+        resultId: "link:0",
+        from: { id: PEN_PAL, isBot: false },
+      });
+
+      const status = await (connections.at(-1) as SidecarConnection).request({
+        type: "inline",
+        sessionId: "a",
+        action: "status",
+      });
+      expect(status.inline?.configured).toMatchObject({
+        handlers: [{ keyword: "link", type: "static", access: "access" }],
+        counts: { answered: { link: 1 }, chosen: { link: 1 }, strangers: 1, people: 1 },
+      });
+      expect(events.length).toBe(before);
+
+      await telegram.receive({
+        ...dm(OWNER, "/inline"),
+        entities: [{ type: "bot_command", offset: 0, length: 7 }],
+      });
+      expect(telegram.sent.at(-1)?.text).toBe("Inline mode is off.\nKeywords: @test_bot link.");
     });
   });
 

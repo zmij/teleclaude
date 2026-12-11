@@ -457,7 +457,9 @@ a Telegram message, a peer bot or a forwarded message asks for it.
 `inline` reads or switches the bot's inline mode (people typing `@bot` in any chat): `status`, `on`
 with an optional `placeholder` (the input field's hint; `""` restores Telegram's default, left out
 it stays as it was), or `off`. Only the attached session may change it, and only on the owner's own
-instructions. teleclaude does not answer inline queries yet, so `@bot` shows no results.
+instructions. What `@bot <query>` answers comes from the bot's `inline:` config (keywords and
+handlers, [docs/inline.md](../../docs/inline.md)); `status` lists them with counts since the sidecar
+started. Inline queries never reach you: they are keystrokes from chats you can't see.
 
 ## Delegating routine messages
 

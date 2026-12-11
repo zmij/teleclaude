@@ -363,6 +363,66 @@ export type ReactionUpdate =
       date: number;
     };
 
+/**
+ * An inline query (`@bot <query>` typed in any chat) or a result someone
+ * chose from one (`chosen_inline_result`, only with inline feedback on),
+ * parsed at the boundary. The query is untrusted text; there is no chat id.
+ */
+export type InlineUpdate =
+  | {
+      kind: "query";
+      id: string;
+      from: { id: number; isBot: boolean };
+      query: string;
+      offset: string;
+      /** sender, private, group, supergroup or channel; absent in secret chats. */
+      chatType?: string;
+    }
+  | {
+      kind: "chosen";
+      resultId: string;
+      from: { id: number; isBot: boolean };
+      inlineMessageId?: string;
+    };
+
+/** Reads a raw inline_query or chosen_inline_result; undefined when it isn't one. */
+export function parseInlineUpdate(
+  kind: "query" | "chosen",
+  raw: unknown,
+): InlineUpdate | undefined {
+  if (raw === null || typeof raw !== "object") {
+    return undefined;
+  }
+  const u = raw as Record<string, unknown>;
+  const from = u.from as { id?: unknown; is_bot?: unknown } | undefined;
+  if (from === undefined || typeof from.id !== "number") {
+    return undefined;
+  }
+  const sender = { id: from.id, isBot: from.is_bot === true };
+  if (kind === "query") {
+    if (typeof u.id !== "string" || typeof u.query !== "string") {
+      return undefined;
+    }
+    return {
+      kind,
+      id: u.id,
+      from: sender,
+      query: u.query,
+      offset: typeof u.offset === "string" ? u.offset : "",
+      ...(typeof u.chat_type === "string" && { chatType: u.chat_type }),
+    };
+  }
+  if (typeof u.result_id !== "string") {
+    return undefined;
+  }
+  return {
+    kind,
+    resultId: u.result_id,
+    from: sender,
+    ...(typeof u.inline_message_id === "string" && { inlineMessageId: u.inline_message_id }),
+  };
+}
+
 /** Why polling ended. */
 export type PollingEnd =
   | { kind: "stopped" }
@@ -437,6 +497,8 @@ export interface TelegramPort {
     onBoost?: (update: BoostUpdate) => Promise<void>,
     /** An update no handler took (a type the sidecar does not handle, or one not wired). */
     onUnrecognised?: (update: UnrecognisedUpdate) => void,
+    /** Inline queries and chosen results; given only when inline mode is configured, which asks for them. */
+    onInline?: (update: InlineUpdate) => Promise<void>,
   ): void;
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
@@ -904,6 +966,9 @@ export class Telegram implements TelegramPort {
       ...(settings.inlineQueryPlaceholder !== undefined && {
         inline_query_placeholder: settings.inlineQueryPlaceholder,
       }),
+      ...(settings.inlineFeedback !== undefined && {
+        inline_feedback_share_denominator: settings.inlineFeedback,
+      }),
     });
   }
 
@@ -979,6 +1044,7 @@ export class Telegram implements TelegramPort {
     onManagedBot?: (update: TgManagedBotUpdate) => Promise<void>,
     onBoost?: (update: BoostUpdate) => Promise<void>,
     onUnrecognised?: (update: UnrecognisedUpdate) => void,
+    onInline?: (update: InlineUpdate) => Promise<void>,
   ): void {
     if (this.#bot !== undefined) {
       throw new Error("already polling");
@@ -1039,6 +1105,17 @@ export class Telegram implements TelegramPort {
           return;
         }
         return next();
+      });
+    }
+    if (onInline !== undefined) {
+      // Parsed at the boundary (InlineUpdate); the query text is untrusted.
+      bot.on("inline_query", (ctx) => {
+        const update = parseInlineUpdate("query", ctx.inlineQuery);
+        return update === undefined ? undefined : onInline(update);
+      });
+      bot.on("chosen_inline_result", (ctx) => {
+        const update = parseInlineUpdate("chosen", ctx.chosenInlineResult);
+        return update === undefined ? undefined : onInline(update);
       });
     }
     bot.on("message", (ctx) => onMessage(ctx.message));
@@ -1176,6 +1253,8 @@ export class Telegram implements TelegramPort {
           // Group boosts (administrators only, by name).
           "chat_boost",
           "removed_chat_boost",
+          // Inline mode, only when configured (inline:), so a bot without it gets none.
+          ...(onInline === undefined ? [] : (["inline_query", "chosen_inline_result"] as const)),
         ],
       })
       .then(

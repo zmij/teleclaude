@@ -1,6 +1,8 @@
 # Inline mode: design
 
-Status: **design**, not implemented. Issue [#184](https://github.com/zmij/teleclaude/issues/184).
+Status: phase 0 and phase 1 implemented (config, access, `static`, `apps` and `stickers`; see
+[the guide](../inline.md)); `discovery: triage` and phase 2 to come. Issue
+[#184](https://github.com/zmij/teleclaude/issues/184).
 
 In inline mode, a person types `@<bot> <query>` in **any** chat (a DM with a friend, a group the bot
 isn't in, a channel they post to). Telegram sends the bot an `inline_query`, the bot answers with a

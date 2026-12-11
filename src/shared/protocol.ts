@@ -1406,6 +1406,23 @@ export interface InlineState {
   on: boolean;
   /** The input hint; absent means Telegram's default. */
   placeholder?: string;
+  /** What the config's `inline:` answers, and counts since the sidecar started (never query text). */
+  configured?: InlineConfigured;
+}
+
+/** The bot's `inline:` handlers and their use since start-up. */
+export interface InlineConfigured {
+  handlers: { keyword: string; type: string; access: string; description?: string }[];
+  default?: string;
+  menu: boolean;
+  groupUsers: boolean;
+  cacheSeconds: number;
+  counts: {
+    answered: Record<string, number>;
+    chosen: Record<string, number>;
+    strangers: number;
+    people: number;
+  };
 }
 
 /** Settings the bot may change on itself (Bot API 10.5 setMySettings); left out stays unchanged. */
@@ -1413,6 +1430,8 @@ export interface MySettings {
   supportsInlineQueries?: boolean;
   /** The inline input hint; "" restores Telegram's default. */
   inlineQueryPlaceholder?: string;
+  /** Share of chosen inline results reported back: 1, 10, 100 or 1000; 0 turns it off. */
+  inlineFeedback?: number;
 }
 
 export interface GroupRef {

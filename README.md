@@ -88,16 +88,16 @@ session can be connected to several bots at once.
 
 In Telegram, the bot answers these itself, without involving Claude:
 
-| Command                  | Who            | What it does                                                                                      |
-| ------------------------ | -------------- | ------------------------------------------------------------------------------------------------- |
-| `/help`                  | anyone allowed | What the bot does and how to use it                                                               |
-| `/status`                | anyone allowed | Whether a Claude session is connected, and which                                                  |
-| `/allow dm\|group\|both` | you, privately | On a forwarded message (or with a user id): grant access                                          |
-| `/revoke [dm\|group]`    | you, privately | Remove access the same way                                                                        |
-| `/users`                 | you, privately | Who has access                                                                                    |
-| `/info`                  | you, privately | The bot's settings and its rights in groups                                                       |
-| `/usage [range] [by]`    | you, privately | Tokens the sessions spent through the bot ([Metering](docs/metering.md))                          |
-| `/inline [on\|off]`      | you, privately | Inline mode on or off; sessions have the `inline` tool ([Messages](docs/messages.md#inline-mode)) |
+| Command                  | Who            | What it does                                                                           |
+| ------------------------ | -------------- | -------------------------------------------------------------------------------------- |
+| `/help`                  | anyone allowed | What the bot does and how to use it                                                    |
+| `/status`                | anyone allowed | Whether a Claude session is connected, and which                                       |
+| `/allow dm\|group\|both` | you, privately | On a forwarded message (or with a user id): grant access                               |
+| `/revoke [dm\|group]`    | you, privately | Remove access the same way                                                             |
+| `/users`                 | you, privately | Who has access                                                                         |
+| `/info`                  | you, privately | The bot's settings and its rights in groups                                            |
+| `/usage [range] [by]`    | you, privately | Tokens the sessions spent through the bot ([Metering](docs/metering.md))               |
+| `/inline [on\|off]`      | you, privately | Inline mode on or off; sessions have the `inline` tool ([Inline mode](docs/inline.md)) |
 
 Your own Telegram commands come from `commands` in the config and from the project file; see
 [Messages](docs/messages.md#the-bots-own-commands).
@@ -137,6 +137,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
 - [Mini Apps](docs/apps.md): small web apps a session publishes in one call and people open from
   an entry link the bot sends; per-app storage and routes over it; permanent apps from the config;
   served on the webhook listener.
+- [Inline mode](docs/inline.md): `@bot <query>` in any chat, answered from the config by keyword
+  (fixed results, Mini Apps, a sticker set), for people with access only.
 - [Commands handled by code](docs/commands.md): a bot command answered by a program of yours, run
   by the sidecar with access, rate and time limits, and an SDK to send, react, use buttons, keep
   data and hand tasks to a model. A worked example, `/cat`, walks through a complete one.
@@ -262,6 +264,17 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       token-file: ~/.config/teleclaude/github-token # one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/helper, args]
       token-ttl-minutes: 50 # optional, with token-command: how long its token is kept; default 50
       repos: [owner/repo] # required: the only repositories apps may read
+    inline: # optional: what @bot <query> answers in any chat (turn inline mode on with /inline on); see docs/inline.md
+      placeholder: "link · app · cat" # optional: the input field's hint, applied at start-up
+      feedback: 1 # optional: share of chosen results reported back (1, 10, 100, 1000; 0 off), applied at start-up
+      group-users: false # optional: people with group-only access may use it; default false
+      cache: 30s # optional: how long an answer is cached per person and query (0s to 60m); default 30s
+      menu: false # optional: answer the empty query with the keywords; default false
+      handlers: # the first word of the query picks one by keyword (lower case)
+        link: { type: static, results: [{ title: "Our repo", text: "https://github.com/me/repo" }] }
+        app: { type: apps, offer: both } # open (the button above the results) | share (link cards) | both; needs apps:
+        cat: { type: stickers, pack: cats, limit: 20 } # a sticker set the bot made, by its short name
+      default: none # optional: the handler for queries matching no keyword; default none (empty answer)
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
       max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6

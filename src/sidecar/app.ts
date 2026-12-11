@@ -50,7 +50,7 @@ import {
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSidecar } from "../shared/restart.js";
-import { parseStickersAction, type StickersAction } from "../shared/stickers.js";
+import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
 import { byPriority, type TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
 import { Logger } from "../shared/telemetry/logger.js";
@@ -80,6 +80,7 @@ import { GithubProxy } from "./github-proxy.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { checkInitData, webAppKey } from "./init-data.js";
+import { type InlineApp, InlineService } from "./inline.js";
 import {
   applyManagedAction,
   handleBotsRequest,
@@ -1442,6 +1443,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       settings: {
         describe: () => deps.telegram.describeBot(),
         set: (settings) => deps.telegram.setMySettings(settings),
+        ...(bot.inline !== undefined && {
+          keywords: () => [...(bot.inline?.handlers.keys() ?? [])],
+        }),
       },
     });
     await answerIn(message, reply);
@@ -2811,6 +2815,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           );
         }
       },
+      inline === undefined
+        ? undefined
+        : async (update) => {
+            try {
+              await inline.onUpdate(update);
+            } catch (error) {
+              log(`handling an inline query failed: ${(error as Error).message}`);
+            }
+          },
     );
 
   const widgets = new WidgetService({
@@ -3179,6 +3192,68 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     });
   }
   const appsHttp = apps === undefined ? undefined : new AppsHttp(apps);
+  // Inline mode (inline:): answers @bot queries from any chat, from the config alone.
+  const inlineConfig = bot.inline;
+  const inline =
+    inlineConfig === undefined
+      ? undefined
+      : new InlineService({
+          config: inlineConfig,
+          ownerId: bot.ownerId,
+          accessOf,
+          botUsername: () => identity.username,
+          answer: async (queryId, answer) => {
+            await telegram.callApi("answerInlineQuery", {
+              inline_query_id: queryId,
+              results: answer.results,
+              cache_time: answer.cacheTime,
+              // Never served to someone else: results follow each person's access.
+              is_personal: true,
+              ...(answer.nextOffset !== undefined && { next_offset: answer.nextOffset }),
+              ...(answer.button !== undefined && { button: answer.button }),
+            });
+          },
+          apps: () =>
+            apps === undefined
+              ? undefined
+              : {
+                  launches: apps.launches,
+                  launcherUrl: () => (apps as AppsService).launcherUrl(),
+                  openable: async (userId) => {
+                    const service = apps as AppsService;
+                    const open: InlineApp[] = [];
+                    for (const app of service.live()) {
+                      if ((await service.openerAccess(app.spec.access, userId)) === undefined) {
+                        continue;
+                      }
+                      const link = service.directLink(app);
+                      open.push({
+                        id: app.id,
+                        title: app.title,
+                        ...(link !== undefined && { link }),
+                      });
+                    }
+                    return open;
+                  },
+                },
+          stickerSet: async (pack) => {
+            const set = (await telegram.callApi("getStickerSet", {
+              name: fullSetName(pack, identity.username),
+            })) as { stickers?: { file_id?: unknown; emoji?: unknown }[] } | undefined;
+            return (set?.stickers ?? []).flatMap((sticker) =>
+              typeof sticker.file_id === "string"
+                ? [
+                    {
+                      fileId: sticker.file_id,
+                      ...(typeof sticker.emoji === "string" && { emoji: sticker.emoji }),
+                    },
+                  ]
+                : [],
+            );
+          },
+          events: events.child("inline"),
+          now,
+        });
   // Commands handled by code (#165): a process per call, scoped to its chat.
   // Topics by name for code commands: the owner's DM topics, forum topics in groups.
   const commandTopics = new CommandTopics({
@@ -3904,6 +3979,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         username: me.username,
         on: me.supportsInlineQueries === true,
         ...(me.inlineQueryPlaceholder !== undefined && { placeholder: me.inlineQueryPlaceholder }),
+        ...(inline !== undefined && { configured: inline.summary() }),
       };
     },
     welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
@@ -4159,6 +4235,23 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   await menus;
   polls.restore();
   startPolling();
+  if (inlineConfig !== undefined) {
+    // The config's placeholder and feedback win over what /inline set; /inline on|off stays the switch.
+    const settings = {
+      ...(inlineConfig.placeholder !== undefined && {
+        inlineQueryPlaceholder: inlineConfig.placeholder,
+      }),
+      ...(inlineConfig.feedback !== undefined && { inlineFeedback: inlineConfig.feedback }),
+    };
+    (Object.keys(settings).length === 0
+      ? Promise.resolve()
+      : telegram.setMySettings(settings)
+    ).catch((error: unknown) => {
+      events.warn("inline.settings_failed", "the inline settings could not be applied", {
+        error: (error as Error).message,
+      });
+    });
+  }
   watch.start();
   try {
     await apps?.start();
