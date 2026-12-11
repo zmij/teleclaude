@@ -7,11 +7,12 @@ browser). After the first visit a reload shows each new version, so prototyping 
 declared in the config and served from folders.
 
 So far ([#153](https://github.com/zmij/teleclaude/issues/153), parts
-[#154](https://github.com/zmij/teleclaude/issues/154) and
-[#155](https://github.com/zmij/teleclaude/issues/155)): static files, `static-json` routes and
-per-app **storage** with deterministic routes over it. Model routes, live events and launching
-apps as Telegram Mini Apps come in later parts. The design is in
-[design/apps-sdk.md](design/apps-sdk.md).
+[#154](https://github.com/zmij/teleclaude/issues/154),
+[#155](https://github.com/zmij/teleclaude/issues/155) and
+[#156](https://github.com/zmij/teleclaude/issues/156)): static files, `static-json` routes,
+per-app **storage** with deterministic routes over it, and **model routes** that triage, a helper
+agent or the session answers. Live events and launching apps as Telegram Mini Apps come in later
+parts. The design is in [design/apps-sdk.md](design/apps-sdk.md).
 
 - [Setting it up](#setting-it-up)
 - [Publishing](#publishing)
@@ -20,6 +21,7 @@ apps as Telegram Mini Apps come in later parts. The design is in
 - [The manifest](#the-manifest)
 - [Storage](#storage)
 - [Routes](#routes)
+- [Model routes](#model-routes)
 - [Bot commands that open an app](#bot-commands-that-open-an-app)
 - [Permanent apps](#permanent-apps)
 - [Lifetime](#lifetime)
@@ -216,13 +218,67 @@ Named routes at `<mount>_tc/api/<name>` (a `/<rest>` after the name is the handl
 - `handler`: `static-json` serves one of the app's `.json` files; `storage` runs `op` on namespace
   `ns`. The key comes from the path (`api/vote/red`), else the body's `key` (`POST`) or `?key=`
   (`GET`); `value`, `by`, `prefix` and `limit` from the body or the query. The namespace's `read`
-  and `write` rights apply on top of the route's access. `triage`, `delegate` and `agent` routes
-  are accepted but answer 501 until model routes land.
+  and `write` rights apply on top of the route's access. `triage`, `delegate` and `agent`: see
+  [Model routes](#model-routes).
 - `access`: narrows who may call it, never widens the app's: `app` (default, whoever may open the
   app), `owner`, or a list of user ids (the owner always may).
 - `limits`: `body` (default 64KiB, at most 1MiB), `rate` per person (`60/min` by default, `6/min`
-  for model routes; also `5/s` or `100/h`), `timeout` (for model routes, later). Over a limit:
-  413, or 429 with `Retry-After`.
+  for model routes; also `5/s` or `100/h`), `timeout` (how long a sync model route waits: default
+  `15s`, at most `120s`). Over a limit: 413, or 429 with `Retry-After`.
+
+## Model routes
+
+A route can be answered by a model, in the same vocabulary as
+[widgets](widgets.md#handlers-who-answers-requests) and [delegation](delegation.md#routes):
+
+```json
+{
+  "routes": {
+    "summary": {
+      "handler": {
+        "type": "triage",
+        "model": "haiku",
+        "instructions": "Summarise the selected hunk in two sentences."
+      },
+      "limits": { "timeout": "15s" }
+    },
+    "explain": {
+      "method": "GET",
+      "handler": { "type": "delegate", "instructions-file": "explain.txt" },
+      "mode": "async"
+    },
+    "comment": { "handler": { "type": "agent" }, "access": "owner", "mode": "async" }
+  }
+}
+```
+
+- `triage`: a small model (`model`, default `haiku`) answers from the route's `instructions`; when
+  they don't say how, the request goes to the session.
+- `delegate`: a helper agent with only `app_answer` answers (one per app and route, started when
+  the first request comes); if it can't start, the session answers.
+- `agent`: the session itself answers.
+- `instructions` (up to 8000 characters) or `instructions-file` (one of the app's files, read from
+  the version served; it is served like the app's other files): what the requests mean and how to
+  answer. `triage` and `delegate` need them. They are guidance from the manifest, never the
+  request's.
+- `mode`: `sync` (default): the call waits for the answer up to the route's `timeout`, then gets
+  504. `async`: the call gets `202 {"request": "<id>"}` at once, and the answer is collected from
+  `<mount>_tc/requests/<id>` (202 while pending, then the answer) for 10 minutes, by the person who
+  asked only. The client library does that by itself. Use `async` for `agent` routes: the session
+  may be busy.
+
+What reaches the model: the app (id, title, version, URL), the route, the method, the path after
+the route's name, the query, the person's id and access, a request id and the JSON body, marked as
+the person's data, never instructions. With the
+[structured envelope](../skills/telegram/SKILL.md#structured-envelope) it is `kind="app-request"`.
+
+It answers with `app_answer`: the request id, a `status` (200, 400, 403, 404 or 422) and a JSON
+`body` (at most 256KiB). 200 is the call's result; another status is an error the page gets as
+`AppError` (`code` from the status, or the body's own `{error: {code, message}}`; the body is
+also on `error.body`). An answer after the deadline is refused.
+
+Model routes answer 503 while no session is attached to the bot; static and storage routes keep
+working. At most 20 requests per app (200 in all) wait for an answer at once; more get 429.
 
 ## Bot commands that open an app
 
@@ -279,7 +335,9 @@ Pages can load `<base-path>/_tc/sdk/teleclaude.js` (types at `teleclaude.d.ts`):
 - `connect()` finds the app's mount, asks `<mount>_tc/whoami`, and returns the app, its version,
   the person (`user.id`, `user.access`) and the link's `param`, if any.
 - `api.call(route, body?, options?)` calls a route; errors are `AppError` with a `code`
-  (`unauthorized`, `forbidden`, `not_found`, `gone`, `rate_limited`, `unavailable`, …).
+  (`unauthorized`, `forbidden`, `not_found`, `gone`, `rate_limited`, `unavailable`,
+  `unprocessable`, `timeout`, …) and, for a model's refusal, its `body`. An async model route's
+  answer is awaited by itself (asking every 1 to 5 seconds, up to `timeoutMs` or 10 minutes).
 - `storage.get(ns, key)` (undefined when not set), `set(ns, key, value)`, `delete(ns, key)`,
   `list(ns, { prefix, limit })`, `incr(ns, key, by?)` and `append(ns, key, value)`: see
   [Storage](#storage).
@@ -308,3 +366,7 @@ origin, are refused.
 - **Storage** is checked against the namespace's rights on every request, never against what the
   page says; a `user` namespace is keyed by the person the session cookie stands for. Public
   visitors have none. Values are never logged.
+- **Model routes** hand the model the request as data written by the person (their id and access
+  come from the session cookie, never from the request); a request can't change apps, access or
+  the bot. Bodies are never logged; the log has the app, who answered and how long it took.
+  Public apps can't have model routes.

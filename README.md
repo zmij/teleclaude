@@ -351,8 +351,9 @@ telemetry: # optional: the sidecar's OpenTelemetry files (never sent anywhere), 
   [permission relay](docs/permission-relay.md) needs; the bot's `permission-relay` turns it on for
   that bot. Both are needed.
 - The plugin's `promptFormat` option (experimental, `prose` by default) set to `envelope` hands
-  Telegram messages and button presses to the session as a structured `<teleclaude-event>`
-  instead of prose (see the [skill](skills/telegram/SKILL.md#structured-envelope)).
+  Telegram messages, button presses and app requests to the session as a structured
+  `<teleclaude-event>` instead of prose (see the
+  [skill](skills/telegram/SKILL.md#structured-envelope)).
 - Each bot gets its own sidecar, so several bots can run side by side.
 - **Settings files:** `settings:` points a bot to a YAML file with any of the bot's keys except
   `api-key` (and `settings`), so they can live in a git repository while the token stays in
