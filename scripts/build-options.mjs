@@ -1,5 +1,5 @@
 // esbuild options for the executable entry points, shared by the build and its tests.
-export const entries = ["sidecar", "bridge", "ctl"];
+export const entries = ["sidecar", "bridge", "ctl", "command-sdk"];
 
 export const buildOptions = {
   entryPoints: Object.fromEntries(entries.map((name) => [name, `src/${name}/main.ts`])),

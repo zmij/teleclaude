@@ -103,6 +103,7 @@ import {
 } from "../shared/buttons.js";
 import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, isChatAction } from "../shared/chat-actions.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
+import { parseCommandAnswer } from "../shared/code-commands.js";
 import {
   type BotConfig,
   DELEGATE_MODES,
@@ -782,6 +783,26 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         );
       }
       return { type: "apps", sessionId, action: parseAppsAction(action) };
+    }
+    case "command-answer": {
+      // An answer to a code command's push: {request, text?, data?} on stdin; --by who answered.
+      let answer: unknown;
+      try {
+        answer = JSON.parse(await readStdin());
+      } catch {
+        throw new Error(
+          'command-answer reads the answer as JSON on stdin, such as {"request":"c…","text":"…"}',
+        );
+      }
+      if (values.by !== undefined && !["triage", "delegate", "agent"].includes(values.by)) {
+        throw new Error("--by must be triage, delegate or agent");
+      }
+      return {
+        type: "command-answer",
+        sessionId,
+        answer: parseCommandAnswer(answer),
+        ...(values.by !== undefined && { by: values.by }),
+      };
     }
     case "guard-decide": {
       // The triage model's decision on a join request the guard handed over; the reason on stdin.

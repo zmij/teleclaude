@@ -1,0 +1,228 @@
+/**
+ * The command SDK (#165): what a bot command handled by code imports to talk
+ * to the sidecar. The sidecar runs the handler for each call and passes this
+ * module's path in TELECLAUDE_SDK:
+ *
+ *   const { run } = await import(process.env.TELECLAUDE_SDK);
+ *   await run(async (tc) => {
+ *     await tc.reply(`Hello, ${tc.invocation.user.name ?? "you"}!`);
+ *   });
+ *
+ * It speaks the wire protocol in docs/commands.md over the process's own
+ * standard input and output, so a handler must not print anything else to
+ * standard output: log with `tc.log` or to standard error.
+ */
+import { createInterface } from "node:readline";
+import type { CommandAnswer, Invocation, PushTarget } from "../shared/code-commands.js";
+
+export type { CommandAnswer, Invocation, PushTarget };
+
+/** A button under a message: a callback (its press runs the handler again), a link or a copy button. */
+export type Button =
+  | { text: string; label?: string; toast?: string; reply?: string; who?: "owner" | "access" }
+  | { text: string; url: string }
+  | { text: string; copy: string };
+
+export interface SendOptions {
+  format?: "plain" | "markdown" | "html";
+  buttons?: Button[][];
+  /** Remove the buttons after the first press. */
+  once?: boolean;
+  silent?: boolean;
+  /** Answer to the caller only (in a group), when Telegram allows it. */
+  ephemeral?: boolean;
+  /** Reply to a message: true for the command's own message, or a message id. */
+  reply?: boolean | number;
+}
+
+export interface Sent {
+  messages: number[];
+  ephemeral?: number[];
+  /** Why it went out differently than asked (e.g. publicly instead of ephemerally). */
+  note?: string;
+}
+
+export type StorageScope = "command" | "user";
+
+export class CallFailed extends Error {
+  override name = "CallFailed";
+}
+
+export interface Client {
+  /** What ran this handler: the command or a button press, who, where. People's data. */
+  readonly invocation: Invocation;
+  send(text: string, options?: SendOptions): Promise<Sent>;
+  /** send, replying to the command's message. */
+  reply(text: string, options?: Omit<SendOptions, "reply">): Promise<Sent>;
+  edit(
+    message: number,
+    options: {
+      text?: string;
+      format?: SendOptions["format"];
+      buttons?: Button[][];
+      removeButtons?: boolean;
+    },
+  ): Promise<{ summary: string }>;
+  react(message: number, emoji?: string): Promise<void>;
+  media(
+    files: (string | { path: string; kind?: string })[],
+    options?: Pick<SendOptions, "format" | "buttons" | "silent"> & { caption?: string },
+  ): Promise<{ messages: number[] }>;
+  delete(messages: number | number[]): Promise<{ summary: string }>;
+  /** The chat's latest messages, as the sidecar stored them (people's data). */
+  history(last?: number): Promise<unknown>;
+  /**
+   * Hands a task to a model: `triage` (a small model), `delegate` (a helper
+   * agent) or `agent` (the connected session). `task` is your instruction;
+   * `data` is what people wrote, shown to the model as data. With `wait`, the
+   * answer comes back here; without it, a text answer is sent to the chat.
+   */
+  push(
+    to: PushTarget,
+    task: string,
+    options?: { data?: unknown; wait?: boolean; model?: string },
+  ): Promise<{ request: string } & CommandAnswer>;
+  storage: {
+    get(key: string, scope?: StorageScope): Promise<unknown>;
+    set(key: string, value: unknown, scope?: StorageScope): Promise<unknown>;
+    delete(key: string, scope?: StorageScope): Promise<unknown>;
+    list(options?: { prefix?: string; limit?: number; scope?: StorageScope }): Promise<unknown>;
+    incr(key: string, by?: number, scope?: StorageScope): Promise<unknown>;
+    append(key: string, value: unknown, scope?: StorageScope): Promise<unknown>;
+  };
+  /** Sticker operations (docs/stickers.md), kept to this chat. */
+  stickers(action: Record<string, unknown>): Promise<unknown>;
+  log(text: string): Promise<void>;
+  /** Any call by name, for what the helpers above do not cover. */
+  call(name: string, args?: Record<string, unknown>): Promise<unknown>;
+  /** Stops listening to the sidecar, so the process can end. */
+  close(): void;
+}
+
+/** Reads the call and returns a client. Call close() (or use run()) when done. */
+export function connect(
+  input: NodeJS.ReadableStream = process.stdin,
+  output: NodeJS.WritableStream = process.stdout,
+): Promise<Client> {
+  const lines = createInterface({ input, crlfDelay: Number.POSITIVE_INFINITY });
+  const waiting = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (e: Error) => void }
+  >();
+  let next = 1;
+  let closed = false;
+  return new Promise<Client>((resolveClient, rejectClient) => {
+    let invocation: Invocation | undefined;
+    lines.on("line", (line) => {
+      let message: { id?: unknown; ok?: unknown; result?: unknown; error?: unknown };
+      try {
+        message = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (invocation === undefined) {
+        invocation = message as unknown as Invocation;
+        resolveClient(makeClient(invocation));
+        return;
+      }
+      if (typeof message.id !== "number") {
+        return;
+      }
+      const entry = waiting.get(message.id);
+      if (entry === undefined) {
+        return;
+      }
+      waiting.delete(message.id);
+      if (message.ok === true) {
+        entry.resolve(message.result);
+      } else {
+        entry.reject(new CallFailed(String(message.error ?? "the call failed")));
+      }
+    });
+    lines.on("close", () => {
+      closed = true;
+      if (invocation === undefined) {
+        rejectClient(new Error("no call came from the sidecar (is this run by teleclaude?)"));
+      }
+      for (const entry of waiting.values()) {
+        entry.reject(new CallFailed("the sidecar closed the connection"));
+      }
+      waiting.clear();
+    });
+  });
+
+  function call(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+    if (closed) {
+      return Promise.reject(new CallFailed("the client is closed"));
+    }
+    const id = next++;
+    return new Promise((resolve, reject) => {
+      waiting.set(id, { resolve, reject });
+      output.write(`${JSON.stringify({ id, call: name, args })}\n`);
+    });
+  }
+
+  function makeClient(invocation: Invocation): Client {
+    const storage = (op: string, args: Record<string, unknown>, scope?: StorageScope) =>
+      call("storage", { op, ...args, ...(scope !== undefined && { scope }) });
+    return {
+      invocation,
+      send: (text, options = {}) => call("send", { text, ...options }) as Promise<Sent>,
+      reply: (text, options = {}) =>
+        call("send", { text, ...options, reply: true }) as Promise<Sent>,
+      edit: (message, options) =>
+        call("edit", { message, ...options }) as Promise<{ summary: string }>,
+      react: async (message, emoji) => {
+        await call("react", { message, ...(emoji !== undefined && { emoji }) });
+      },
+      media: (files, options = {}) =>
+        call("media", { files, ...options }) as Promise<{ messages: number[] }>,
+      delete: (messages) =>
+        call("delete", Array.isArray(messages) ? { messages } : { message: messages }) as Promise<{
+          summary: string;
+        }>,
+      history: (last) => call("history", last === undefined ? {} : { last }),
+      push: (to, task, options = {}) =>
+        call("push", { to, task, ...options }) as Promise<{ request: string } & CommandAnswer>,
+      storage: {
+        get: (key, scope) => storage("get", { key }, scope),
+        set: (key, value, scope) => storage("set", { key, value }, scope),
+        delete: (key, scope) => storage("delete", { key }, scope),
+        list: (options = {}) => {
+          const { scope, ...rest } = options;
+          return storage("list", rest, scope);
+        },
+        incr: (key, by, scope) => storage("incr", { key, ...(by !== undefined && { by }) }, scope),
+        append: (key, value, scope) => storage("append", { key, value }, scope),
+      },
+      stickers: (action) => call("stickers", action),
+      log: async (text) => {
+        await call("log", { text });
+      },
+      call,
+      close: () => {
+        closed = true;
+        lines.close();
+        if ("unref" in input && typeof input.unref === "function") {
+          input.unref();
+        }
+      },
+    };
+  }
+}
+
+/**
+ * Runs a handler: connects, calls it, closes, and sets the exit code (1 when
+ * it throws, with the error on standard error).
+ */
+export async function run(handler: (client: Client) => Promise<void> | void): Promise<void> {
+  const client = await connect();
+  try {
+    await handler(client);
+  } catch (error) {
+    process.exitCode = 1;
+    process.stderr.write(`${(error as Error).stack ?? String(error)}\n`);
+  } finally {
+    client.close();
+  }
+}

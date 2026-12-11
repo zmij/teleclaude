@@ -1,0 +1,743 @@
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { STORAGE_OPS, type StorageNamespace, type StorageOp } from "../shared/apps.js";
+import { type ButtonRows, parseButtons } from "../shared/buttons.js";
+import {
+  CODE_STORAGE_MAX_KEYS,
+  CODE_STORAGE_MAX_VALUE,
+  type CodeCommandSpec,
+  type CommandAnswer,
+  type CommandRequestEvent,
+  codeButtonLabel,
+  type Invocation,
+  MAX_CODE_RUNS,
+  MAX_PUSH_DATA,
+  MAX_WIRE_LINE,
+  PUSH_ANSWER_TTL_MS,
+  PUSH_TARGETS,
+  type PushTarget,
+  WIRE_CALLS,
+  type WireCall,
+} from "../shared/code-commands.js";
+import type { TextFormat } from "../shared/format.js";
+import type { Logger } from "../shared/telemetry/logger.js";
+import { runStorage } from "./app-storage.js";
+import type { AppStore } from "./app-store.js";
+
+/**
+ * Runs bot commands handled by code (#165): one process per call (a
+ * command, or a press of a button a run sent), with the call on its first
+ * line of input and a JSON-lines conversation on its pipes after that. The
+ * handler asks; the sidecar answers each call, scoped to the call's chat, the
+ * command's storage, and pushes to the models. A run that takes too long is
+ * stopped; a run that crashes never takes the sidecar with it.
+ */
+
+/** Where a run's calls go: the chat (and thread) it came from. */
+export interface RunTarget {
+  chatId: number;
+  threadId: number | undefined;
+  /** The person who ran it, for ephemeral answers and the actor of sticker calls. */
+  userId: number;
+  /** The command message's ephemeral id, when it was ephemeral. */
+  replyToEphemeral: number | undefined;
+  /** For the audit trail: `command /name`. */
+  by: string;
+}
+
+/** What the sidecar does for a run; app.ts wires these to its Telegram and store code. */
+export interface CodeCommandsHost {
+  send(
+    target: RunTarget,
+    text: string,
+    options: {
+      format?: TextFormat;
+      buttons?: ButtonRows;
+      once?: boolean;
+      silent?: boolean;
+      replyTo?: number;
+      ephemeral?: boolean;
+    },
+  ): Promise<{ messages: number[]; ephemeral?: number[]; note?: string }>;
+  edit(
+    target: RunTarget,
+    messageId: number,
+    options: { text?: string; format?: TextFormat; buttons?: ButtonRows; removeButtons?: boolean },
+  ): Promise<string>;
+  react(target: RunTarget, messageId: number, emoji: string | undefined): Promise<void>;
+  media(
+    target: RunTarget,
+    files: { path: string; kind?: string }[],
+    options: { caption?: string; format?: TextFormat; buttons?: ButtonRows; silent?: boolean },
+  ): Promise<{ messages: number[] }>;
+  delete(target: RunTarget, messageIds: number[]): Promise<string>;
+  history(target: RunTarget, last: number): Promise<unknown>;
+  /** Hands a push to the attached session; false when none is attached. */
+  notifySession(event: CommandRequestEvent): boolean;
+  /** Sends an answer the handler did not wait for into the run's chat. */
+  sendAnswer(target: RunTarget, text: string): Promise<void>;
+  /** Sticker operations (#163), when the sidecar has them. */
+  stickers?: (
+    action: Record<string, unknown>,
+    actor: { userId: number; owner: boolean },
+  ) => Promise<unknown>;
+}
+
+export interface CodeCommandsDeps {
+  host: CodeCommandsHost;
+  storage: AppStore;
+  ownerId: number;
+  /** Each command's own folder is made under this one. */
+  stateRoot: string;
+  /** The SDK module handlers import (TELECLAUDE_SDK), when the build has one. */
+  sdkPath?: string;
+  events: Logger;
+  now?: () => number;
+  /** How processes are started (tests swap it). */
+  spawn?: (
+    command: string,
+    args: string[],
+    cwd: string,
+    env: NodeJS.ProcessEnv,
+  ) => ChildProcessWithoutNullStreams;
+}
+
+export type RunOutcome =
+  | { ok: true; exitCode: number | null; timedOut: boolean; calls: number; error?: string }
+  | { ok: false; refused: string };
+
+interface PendingPush {
+  command: string;
+  target: RunTarget;
+  wait: boolean;
+  deadline: number;
+  resolve?: (answer: CommandAnswer | undefined) => void;
+  timer?: NodeJS.Timeout;
+}
+
+/** The wire error a call gets back. */
+class CallError extends Error {}
+
+const STDERR_TAIL = 4096;
+const KILL_GRACE_MS = 2000;
+const MAX_HISTORY = 50;
+
+export class CodeCommands {
+  readonly #deps: CodeCommandsDeps;
+  readonly #now: () => number;
+  #running = 0;
+  readonly #children = new Set<ChildProcessWithoutNullStreams>();
+  /** Recent run times per command and person, for the rate limit. */
+  readonly #recent = new Map<string, number[]>();
+  readonly #pushes = new Map<string, PendingPush>();
+
+  constructor(deps: CodeCommandsDeps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+  }
+
+  /** Runs that are going now. */
+  get running(): number {
+    return this.#running;
+  }
+
+  /** Whether the person may run the command, by its access (the chat's usual access was checked already). */
+  allows(spec: CodeCommandSpec, userId: number): boolean {
+    if (userId === this.#deps.ownerId || spec.access === "access") {
+      return true;
+    }
+    return spec.access !== "owner" && spec.access.includes(userId);
+  }
+
+  /**
+   * Runs the handler for one call. Resolves when the process ended (or was
+   * refused before it started: the reason, for the person).
+   */
+  async run(
+    name: string,
+    spec: CodeCommandSpec,
+    call: Omit<Invocation, "v" | "command" | "stateDir">,
+    target: Omit<RunTarget, "by">,
+  ): Promise<RunOutcome> {
+    if (!this.allows(spec, call.user.id)) {
+      return { ok: false, refused: `/${name} is not for you.` };
+    }
+    const key = `${name} ${call.user.id}`;
+    const now = this.#now();
+    const recent = (this.#recent.get(key) ?? []).filter(
+      (at) => now - at < spec.limits.rate.windowMs,
+    );
+    if (recent.length >= spec.limits.rate.count) {
+      this.#recent.set(key, recent);
+      return { ok: false, refused: `/${name} was used too often; try again in a moment.` };
+    }
+    if (this.#running >= MAX_CODE_RUNS) {
+      return { ok: false, refused: "Too much is running right now; try again in a moment." };
+    }
+    recent.push(now);
+    this.#recent.set(key, recent);
+    const stateDir = path.join(this.#deps.stateRoot, name);
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const invocation: Invocation = { v: 1, command: name, stateDir, ...call };
+    this.#running += 1;
+    try {
+      return await this.#runProcess(name, spec, invocation, { ...target, by: `command /${name}` });
+    } finally {
+      this.#running -= 1;
+    }
+  }
+
+  /** Records a model's answer to a push. Throws with why it can't be. */
+  answer(request: string, answer: CommandAnswer, by?: string): string {
+    this.#prunePushes();
+    const pending = this.#pushes.get(request);
+    if (pending === undefined) {
+      throw new Error(
+        `request ${request} is not waiting for an answer: unknown, already answered, or too late`,
+      );
+    }
+    this.#pushes.delete(request);
+    if (pending.timer !== undefined) {
+      clearTimeout(pending.timer);
+    }
+    this.#deps.events.info("commands.answered", "a push of a code command was answered", {
+      command: pending.command,
+      by: by ?? "unknown",
+    });
+    if (pending.wait) {
+      pending.resolve?.(answer);
+      return `answered request ${request}; the /${pending.command} handler has it`;
+    }
+    if (answer.text !== undefined) {
+      void this.#deps.host.sendAnswer(pending.target, answer.text).catch((error: unknown) =>
+        this.#deps.events.warn("commands.answer_failed", "sending a push's answer failed", {
+          command: pending.command,
+          error: (error as Error).message,
+        }),
+      );
+      return `answered request ${request}; the answer was sent to the chat`;
+    }
+    return `answered request ${request} (data only: nothing was sent)`;
+  }
+
+  /** Stops every run (the sidecar stops). */
+  stop(): void {
+    for (const child of this.#children) {
+      child.kill("SIGKILL");
+    }
+    for (const [id, pending] of this.#pushes) {
+      if (pending.timer !== undefined) {
+        clearTimeout(pending.timer);
+      }
+      pending.resolve?.(undefined);
+      this.#pushes.delete(id);
+    }
+  }
+
+  #spawn(spec: CodeCommandSpec, env: NodeJS.ProcessEnv): ChildProcessWithoutNullStreams {
+    const { dir, run, args } = spec.handler;
+    const file = path.join(dir, run);
+    const node = /\.(mjs|cjs|js)$/.test(run);
+    const command = node ? process.execPath : file;
+    const argv = node ? [file, ...args] : args;
+    if (this.#deps.spawn !== undefined) {
+      return this.#deps.spawn(command, argv, dir, env);
+    }
+    return spawn(command, argv, { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"], shell: false });
+  }
+
+  #runProcess(
+    name: string,
+    spec: CodeCommandSpec,
+    invocation: Invocation,
+    target: RunTarget,
+  ): Promise<RunOutcome> {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      TELECLAUDE_COMMAND: name,
+      TELECLAUDE_STATE_DIR: invocation.stateDir,
+      ...(this.#deps.sdkPath !== undefined && { TELECLAUDE_SDK: this.#deps.sdkPath }),
+    };
+    return new Promise<RunOutcome>((resolve) => {
+      let child: ChildProcessWithoutNullStreams;
+      try {
+        child = this.#spawn(spec, env);
+      } catch (error) {
+        resolve({
+          ok: true,
+          exitCode: null,
+          timedOut: false,
+          calls: 0,
+          error: (error as Error).message,
+        });
+        return;
+      }
+      this.#children.add(child);
+      let ended = false;
+      let timedOut = false;
+      let calls = 0;
+      let stderr = "";
+      let buffer = "";
+      let spawnError: string | undefined;
+      const started = this.#now();
+      const write = (value: unknown): void => {
+        if (ended || child.stdin.destroyed) {
+          return;
+        }
+        child.stdin.write(`${JSON.stringify(value)}\n`);
+      };
+      const killTimer = setTimeout(() => {
+        timedOut = true;
+        child.kill("SIGTERM");
+        setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS).unref();
+      }, spec.limits.timeoutMs);
+      killTimer.unref();
+      child.stdin.on("error", () => {
+        // The handler may exit without reading everything: not an error of ours.
+      });
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (chunk: string) => {
+        stderr = (stderr + chunk).slice(-STDERR_TAIL);
+      });
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        buffer += chunk;
+        let newline = buffer.indexOf("\n");
+        while (newline >= 0) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          if (line !== "") {
+            calls += 1;
+            void this.#onLine(name, spec, invocation, target, line, write, () => {
+              const left = spec.limits.timeoutMs - (this.#now() - started);
+              return Math.max(0, left);
+            });
+          }
+          newline = buffer.indexOf("\n");
+        }
+        if (buffer.length > MAX_WIRE_LINE) {
+          stderr += "\n[teleclaude: a line longer than 1 MiB: the run was stopped]";
+          child.kill("SIGKILL");
+        }
+      });
+      child.on("error", (error) => {
+        spawnError = error.message;
+      });
+      child.on("close", (exitCode) => {
+        ended = true;
+        clearTimeout(killTimer);
+        this.#children.delete(child);
+        const error =
+          spawnError ??
+          (timedOut
+            ? `stopped after ${Math.round(spec.limits.timeoutMs / 1000)} s`
+            : exitCode !== 0
+              ? `exited with ${exitCode ?? "a signal"}${stderr.trim() === "" ? "" : `: ${stderr.trim().slice(-500)}`}`
+              : undefined);
+        if (error !== undefined) {
+          this.#deps.events.warn("commands.run_failed", `/${name} failed`, {
+            command: name,
+            error,
+          });
+        }
+        resolve({ ok: true, exitCode, timedOut, calls, ...(error !== undefined && { error }) });
+      });
+      write(invocation);
+    });
+  }
+
+  async #onLine(
+    name: string,
+    spec: CodeCommandSpec,
+    invocation: Invocation,
+    target: RunTarget,
+    line: string,
+    write: (value: unknown) => void,
+    timeLeft: () => number,
+  ): Promise<void> {
+    let message: { id?: unknown; call?: unknown; args?: unknown };
+    try {
+      message = JSON.parse(line);
+    } catch {
+      write({ ok: false, error: "every line must be one JSON object" });
+      return;
+    }
+    const id = message.id;
+    if (typeof id !== "number" && typeof id !== "string") {
+      write({ ok: false, error: "a call needs an id (a number or a text)" });
+      return;
+    }
+    if (
+      typeof message.call !== "string" ||
+      !(WIRE_CALLS as readonly string[]).includes(message.call)
+    ) {
+      write({ id, ok: false, error: `call must be one of ${WIRE_CALLS.join(", ")}` });
+      return;
+    }
+    const args =
+      message.args === undefined
+        ? {}
+        : message.args !== null && typeof message.args === "object" && !Array.isArray(message.args)
+          ? (message.args as Record<string, unknown>)
+          : undefined;
+    if (args === undefined) {
+      write({ id, ok: false, error: "args must be an object" });
+      return;
+    }
+    try {
+      const result = await this.#call(
+        name,
+        spec,
+        invocation,
+        target,
+        message.call as WireCall,
+        args,
+        timeLeft,
+      );
+      write({ id, ok: true, result });
+    } catch (error) {
+      write({ id, ok: false, error: (error as Error).message });
+    }
+  }
+
+  async #call(
+    name: string,
+    spec: CodeCommandSpec,
+    invocation: Invocation,
+    target: RunTarget,
+    call: WireCall,
+    args: Record<string, unknown>,
+    timeLeft: () => number,
+  ): Promise<unknown> {
+    switch (call) {
+      case "send": {
+        const text = requireText(args.text, "text", 4096 * 4);
+        const sent = await this.#deps.host.send(target, text, {
+          ...formatOf(args),
+          ...buttonsOf(name, args),
+          ...(args.once === true && { once: true }),
+          ...(args.silent === true && { silent: true }),
+          ...(args.ephemeral === true && { ephemeral: true }),
+          ...replyOf(args, invocation),
+        });
+        return sent;
+      }
+      case "edit": {
+        const messageId = requireId(args.message, "message");
+        const summary = await this.#deps.host.edit(target, messageId, {
+          ...(args.text !== undefined && { text: requireText(args.text, "text", 4096) }),
+          ...formatOf(args),
+          ...buttonsOf(name, args),
+          ...(args.removeButtons === true && { removeButtons: true }),
+        });
+        return { summary };
+      }
+      case "react": {
+        const messageId = requireId(args.message, "message");
+        if (args.emoji !== undefined && typeof args.emoji !== "string") {
+          throw new CallError("emoji must be a reaction emoji (or left out to clear it)");
+        }
+        await this.#deps.host.react(target, messageId, args.emoji as string | undefined);
+        return {};
+      }
+      case "media": {
+        const files = args.files;
+        if (!Array.isArray(files) || files.length < 1 || files.length > 10) {
+          throw new CallError("files must list 1 to 10 files: {path, kind?}");
+        }
+        const parsed = files.map((file) => {
+          const entry =
+            typeof file === "string" ? { path: file } : (file as Record<string, unknown>);
+          if (typeof entry.path !== "string" || !path.isAbsolute(entry.path)) {
+            throw new CallError("each file needs an absolute path");
+          }
+          if (entry.kind !== undefined && typeof entry.kind !== "string") {
+            throw new CallError("kind must be photo, document, video, audio, voice or animation");
+          }
+          return { path: entry.path, ...(typeof entry.kind === "string" && { kind: entry.kind }) };
+        });
+        return this.#deps.host.media(target, parsed, {
+          ...(args.caption !== undefined && {
+            caption: requireText(args.caption, "caption", 1024),
+          }),
+          ...formatOf(args),
+          ...buttonsOf(name, args),
+          ...(args.silent === true && { silent: true }),
+        });
+      }
+      case "delete": {
+        const ids = Array.isArray(args.messages) ? args.messages : [args.message];
+        if (ids.length < 1 || ids.length > 100) {
+          throw new CallError("give message, or messages: 1 to 100 ids");
+        }
+        return {
+          summary: await this.#deps.host.delete(
+            target,
+            ids.map((id) => requireId(id, "message")),
+          ),
+        };
+      }
+      case "history": {
+        const last = args.last ?? 20;
+        if (
+          typeof last !== "number" ||
+          !Number.isSafeInteger(last) ||
+          last < 1 ||
+          last > MAX_HISTORY
+        ) {
+          throw new CallError(`last must be from 1 to ${MAX_HISTORY}`);
+        }
+        return this.#deps.host.history(target, last);
+      }
+      case "storage":
+        return this.#storage(name, spec, invocation, args);
+      case "push":
+        return this.#push(name, invocation, target, args, timeLeft);
+      case "stickers":
+        return this.#stickers(invocation, target, args);
+      case "log": {
+        const text = requireText(args.text, "text", 2000);
+        this.#deps.events.info("commands.log", text, { command: name });
+        return {};
+      }
+    }
+  }
+
+  #storage(
+    name: string,
+    spec: CodeCommandSpec,
+    invocation: Invocation,
+    args: Record<string, unknown>,
+  ): unknown {
+    const op = args.op;
+    if (typeof op !== "string" || !(STORAGE_OPS as readonly string[]).includes(op)) {
+      throw new CallError(`op must be one of ${STORAGE_OPS.join(", ")}`);
+    }
+    const scope = args.scope ?? "command";
+    if (scope !== "command" && scope !== "user") {
+      throw new CallError("scope must be command (shared by every run) or user (the caller's own)");
+    }
+    const namespace: StorageNamespace = {
+      scope: scope === "user" ? "user" : "app",
+      read: "access",
+      write: "access",
+      maxKeys: CODE_STORAGE_MAX_KEYS,
+      maxValue: CODE_STORAGE_MAX_VALUE,
+      notify: false,
+    };
+    const answer = runStorage(
+      this.#deps.storage,
+      {
+        // Commands' storage sits beside the apps', under a name no app id can have.
+        app: `cmd:${name}`,
+        ns: "data",
+        spec: namespace,
+        scopeKey: scope === "user" ? String(invocation.user.id) : "",
+        capBytes: spec.limits.storageBytes,
+        now: this.#now(),
+      },
+      {
+        op: op as StorageOp,
+        key: args.key,
+        value: args.value,
+        by: args.by,
+        prefix: args.prefix,
+        limit: args.limit,
+      },
+    );
+    if (!answer.ok) {
+      throw new CallError(`${answer.code}: ${answer.message}`);
+    }
+    return answer.result;
+  }
+
+  async #push(
+    name: string,
+    invocation: Invocation,
+    target: RunTarget,
+    args: Record<string, unknown>,
+    timeLeft: () => number,
+  ): Promise<unknown> {
+    const to = args.to;
+    if (typeof to !== "string" || !(PUSH_TARGETS as readonly string[]).includes(to)) {
+      throw new CallError(`to must be one of ${PUSH_TARGETS.join(", ")}`);
+    }
+    const task = requireText(args.task, "task", 8000);
+    if (
+      args.model !== undefined &&
+      (typeof args.model !== "string" || !/^[\w.:-]{1,64}$/.test(args.model))
+    ) {
+      throw new CallError("model must be a model name, such as haiku");
+    }
+    if (args.model !== undefined && to === "agent") {
+      throw new CallError("model is for triage and delegate: the agent is the session itself");
+    }
+    if (args.data !== undefined && JSON.stringify(args.data).length > MAX_PUSH_DATA * 4) {
+      throw new CallError("data must be JSON of at most 128 KiB");
+    }
+    const wait = args.wait === true;
+    const left = timeLeft();
+    if (wait && left < 2000) {
+      throw new CallError("too little of the run's time is left to wait for an answer");
+    }
+    this.#prunePushes();
+    const request = `c${randomBytes(12).toString("base64url")}`;
+    const deadline = this.#now() + (wait ? left - 1000 : PUSH_ANSWER_TTL_MS);
+    const pending: PendingPush = { command: name, target, wait, deadline };
+    const answer = new Promise<CommandAnswer | undefined>((resolve) => {
+      if (wait) {
+        pending.resolve = resolve;
+        pending.timer = setTimeout(() => {
+          this.#pushes.delete(request);
+          resolve(undefined);
+        }, left - 1000);
+        pending.timer.unref();
+      } else {
+        resolve(undefined);
+      }
+    });
+    this.#pushes.set(request, pending);
+    const event: CommandRequestEvent = {
+      type: "command-request",
+      request,
+      command: name,
+      handler: to as PushTarget,
+      ...(typeof args.model === "string" && { model: args.model }),
+      task,
+      ...(args.data !== undefined && { data: args.data }),
+      chat: invocation.chat,
+      ...(invocation.thread !== undefined && { thread: invocation.thread }),
+      user: { id: invocation.user.id, access: invocation.user.access },
+      wait,
+      deadline,
+    };
+    if (!this.#deps.host.notifySession(event)) {
+      this.#pushes.delete(request);
+      if (pending.timer !== undefined) {
+        clearTimeout(pending.timer);
+      }
+      throw new CallError("no Claude session is connected to answer it");
+    }
+    if (!wait) {
+      return { request };
+    }
+    const got = await answer;
+    if (got === undefined) {
+      throw new CallError("no answer came in time");
+    }
+    return { request, ...got };
+  }
+
+  async #stickers(
+    invocation: Invocation,
+    target: RunTarget,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    const stickers = this.#deps.host.stickers;
+    if (stickers === undefined) {
+      throw new CallError("this sidecar has no sticker operations yet");
+    }
+    // Scoped to the run's chat: a send or a source message elsewhere is refused.
+    for (const key of ["chatId", "chat"]) {
+      if (args[key] !== undefined && args[key] !== target.chatId) {
+        throw new CallError("a command's sticker calls stay in the chat it was run in");
+      }
+    }
+    const source = args.source as Record<string, unknown> | undefined;
+    if (
+      source !== undefined &&
+      source !== null &&
+      typeof source === "object" &&
+      "messageId" in source
+    ) {
+      if (source.chatId !== undefined && source.chatId !== target.chatId) {
+        throw new CallError("a sticker's source message must be in the command's chat");
+      }
+    }
+    const sends = args.kind === "pack" && args.op === "send";
+    const action: Record<string, unknown> = {
+      ...args,
+      ...(sends && { chatId: target.chatId }),
+      ...(sends &&
+        target.threadId !== undefined &&
+        args.threadId === undefined && { threadId: target.threadId }),
+      ...(source !== undefined &&
+        source !== null &&
+        typeof source === "object" &&
+        "messageId" in source && { source: { ...source, chatId: target.chatId } }),
+    };
+    delete action.chat;
+    return stickers(action, {
+      userId: invocation.user.id,
+      owner: invocation.user.id === this.#deps.ownerId,
+    });
+  }
+
+  #prunePushes(): void {
+    const now = this.#now();
+    for (const [id, pending] of this.#pushes) {
+      if (!pending.wait && pending.deadline <= now) {
+        this.#pushes.delete(id);
+      }
+    }
+  }
+}
+
+function requireText(value: unknown, what: string, max: number): string {
+  if (typeof value !== "string" || value.trim() === "" || value.length > max) {
+    throw new CallError(`${what} must be a non-empty text of up to ${max} characters`);
+  }
+  return value;
+}
+
+function requireId(value: unknown, what: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new CallError(`${what} must be a message id`);
+  }
+  return value;
+}
+
+function formatOf(args: Record<string, unknown>): { format?: TextFormat } {
+  const format = args.format;
+  if (format === undefined) {
+    return {};
+  }
+  if (format !== "plain" && format !== "markdown" && format !== "html") {
+    throw new CallError("format must be plain, markdown or html");
+  }
+  return { format };
+}
+
+/** The handler's buttons, their labels tied to the command (presses come back to it, never to the session). */
+function buttonsOf(command: string, args: Record<string, unknown>): { buttons?: ButtonRows } {
+  if (args.buttons === undefined) {
+    return {};
+  }
+  let rows: ButtonRows;
+  try {
+    rows = parseButtons(args.buttons);
+  } catch (error) {
+    throw new CallError((error as Error).message);
+  }
+  return {
+    buttons: rows.map((row) =>
+      row.map((button) =>
+        "url" in button || "copy" in button
+          ? button
+          : { ...button, label: codeButtonLabel(command, button.label ?? button.text) },
+      ),
+    ),
+  };
+}
+
+function replyOf(args: Record<string, unknown>, invocation: Invocation): { replyTo?: number } {
+  if (args.reply === true) {
+    return invocation.message === undefined ? {} : { replyTo: invocation.message };
+  }
+  if (args.reply === undefined || args.reply === false) {
+    return {};
+  }
+  return { replyTo: requireId(args.reply, "reply") };
+}

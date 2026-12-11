@@ -1,0 +1,313 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  type CodeCommandSpec,
+  type CommandRequestEvent,
+  codeButtonLabel,
+  parseCodeButtonLabel,
+} from "../shared/code-commands.js";
+import { Logger } from "../shared/telemetry/logger.js";
+import { CodeCommands, type CodeCommandsHost, type RunTarget } from "./code-commands.js";
+import { MessageStore } from "./store.js";
+
+const OWNER = 1001;
+const FRIEND = 2002;
+const CHAT = 3003;
+
+/**
+ * A fake handler: a small Node script speaking the wire protocol by hand
+ * (the first line is the call; then `{id, call, args}` out, `{id, ok, ...}` in).
+ * `body` runs with `inv` (the invocation) and `call(name, args)` in scope.
+ */
+const handler = (body: string) => `
+import { createInterface } from "node:readline";
+const lines = createInterface({ input: process.stdin });
+const waiting = new Map();
+let inv; let next = 1;
+const call = (name, args = {}) => new Promise((resolve) => {
+  const id = next++;
+  waiting.set(id, resolve);
+  process.stdout.write(JSON.stringify({ id, call: name, args }) + "\\n");
+});
+lines.on("line", async (line) => {
+  const message = JSON.parse(line);
+  if (inv === undefined) {
+    inv = message;
+    await null;
+    try { ${body} } catch (error) { console.error(String(error)); process.exitCode = 1; }
+    lines.close();
+    return;
+  }
+  waiting.get(message.id)?.(message);
+});
+`;
+
+interface Sent {
+  target: RunTarget;
+  text: string;
+  options: Record<string, unknown>;
+}
+
+describe("CodeCommands", () => {
+  let dir: string;
+  let store: MessageStore;
+  let sent: Sent[];
+  let pushed: CommandRequestEvent[];
+  let answers: string[];
+  let attached: boolean;
+  let stickerCalls: { action: Record<string, unknown>; actor: unknown }[];
+  let commands: CodeCommands;
+  let now: number;
+
+  const host = (): CodeCommandsHost => ({
+    send: async (target, text, options) => {
+      sent.push({ target, text, options: options as Record<string, unknown> });
+      return { messages: [100 + sent.length] };
+    },
+    edit: async () => "edited",
+    react: async () => {},
+    media: async () => ({ messages: [1] }),
+    delete: async () => "deleted",
+    history: async (_target, last) => ({ last }),
+    notifySession: (event) => {
+      pushed.push(event);
+      return attached;
+    },
+    sendAnswer: async (_target, text) => {
+      answers.push(text);
+    },
+    stickers: async (action, actor) => {
+      stickerCalls.push({ action, actor });
+      return { summary: "ok" };
+    },
+  });
+
+  async function spec(
+    body: string,
+    extra: Partial<CodeCommandSpec> & { timeoutMs?: number } = {},
+  ): Promise<CodeCommandSpec> {
+    const file = `h${Math.random().toString(36).slice(2)}.mjs`;
+    await writeFile(path.join(dir, file), handler(body));
+    return {
+      handler: { type: "code", dir, run: file, args: [] },
+      access: extra.access ?? "access",
+      limits: {
+        rate: { count: 10, windowMs: 60_000 },
+        timeoutMs: extra.timeoutMs ?? 20_000,
+        storageBytes: 1024 * 1024,
+      },
+    };
+  }
+
+  const call = (userId = FRIEND) => ({
+    kind: "command" as const,
+    args: "hello there",
+    chat: { id: CHAT, type: "group" },
+    message: 55,
+    user: { id: userId, access: "group" },
+  });
+  const target = (userId = FRIEND) => ({
+    chatId: CHAT,
+    threadId: undefined,
+    userId,
+    replyToEphemeral: undefined,
+  });
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-code-"));
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    sent = [];
+    pushed = [];
+    answers = [];
+    stickerCalls = [];
+    attached = true;
+    now = 1_000_000;
+    commands = new CodeCommands({
+      host: host(),
+      storage: store.apps,
+      ownerId: OWNER,
+      stateRoot: path.join(dir, "state"),
+      events: new Logger({ level: "error", sinks: [] }),
+      now: () => now,
+    });
+  });
+
+  afterEach(async () => {
+    commands.stop();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("passes the call on the first line and sends what the handler asks", async () => {
+    const command = await spec(`
+      const result = await call("send", { text: "args: " + inv.args + " in " + inv.stateDir.endsWith("echo"), reply: true });
+      await call("send", { text: "sent " + JSON.stringify(result.result.messages) });
+    `);
+    const outcome = await commands.run("echo", command, call(), target());
+    expect(outcome).toMatchObject({ ok: true, exitCode: 0, calls: 2 });
+    expect(sent.map((one) => one.text)).toEqual(["args: hello there in true", "sent [101]"]);
+    expect(sent[0]?.options).toMatchObject({ replyTo: 55 });
+    expect(sent[0]?.target).toMatchObject({ chatId: CHAT, by: "command /echo" });
+  });
+
+  it("answers a bad call with an error, and the run goes on", async () => {
+    const command = await spec(`
+      const bad = await call("shell", { text: "rm -rf /" });
+      const empty = await call("send", { text: "" });
+      await call("send", { text: [bad.ok, bad.error.includes("call must be"), empty.ok].join(" ") });
+    `);
+    await commands.run("bad", command, call(), target());
+    expect(sent.map((one) => one.text)).toEqual(["false true false"]);
+  });
+
+  it("ties a callback button's label to the command, leaving links alone", async () => {
+    const command = await spec(`
+      await call("send", { text: "pick", buttons: [[{ text: "More", label: "more" }, { text: "Docs", url: "https://example.com" }]] });
+    `);
+    await commands.run("cat", command, call(), target());
+    const buttons = sent[0]?.options.buttons as { label?: string; url?: string }[][];
+    expect(buttons[0]?.[0]?.label).toBe(codeButtonLabel("cat", "more"));
+    expect(parseCodeButtonLabel(buttons[0]?.[0]?.label ?? "")).toEqual({
+      command: "cat",
+      label: "more",
+    });
+    expect(buttons[0]?.[1]).toEqual({ text: "Docs", url: "https://example.com" });
+  });
+
+  it("refuses people the command is not for, and the owner always may", async () => {
+    const command = await spec(`await call("send", { text: "hi" });`, { access: "owner" });
+    expect(await commands.run("mine", command, call(FRIEND), target(FRIEND))).toEqual({
+      ok: false,
+      refused: "/mine is not for you.",
+    });
+    expect(await commands.run("mine", command, call(OWNER), target(OWNER))).toMatchObject({
+      ok: true,
+    });
+    const listed = await spec(`await call("send", { text: "hi" });`, { access: [FRIEND] });
+    expect(await commands.run("listed", listed, call(FRIEND), target(FRIEND))).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("limits how often one person runs a command", async () => {
+    const command = await spec(`await call("log", { text: "ran" });`);
+    command.limits.rate = { count: 2, windowMs: 60_000 };
+    expect(await commands.run("r", command, call(), target())).toMatchObject({ ok: true });
+    expect(await commands.run("r", command, call(), target())).toMatchObject({ ok: true });
+    expect(await commands.run("r", command, call(), target())).toMatchObject({ ok: false });
+    // Someone else has their own allowance; and the window passes.
+    expect(await commands.run("r", command, call(OWNER), target(OWNER))).toMatchObject({
+      ok: true,
+    });
+    now += 61_000;
+    expect(await commands.run("r", command, call(), target())).toMatchObject({ ok: true });
+  });
+
+  it("stops a run that takes too long", async () => {
+    const command = await spec(`await new Promise(() => setInterval(() => {}, 1000));`, {
+      timeoutMs: 300,
+    });
+    const outcome = await commands.run("slow", command, call(), target());
+    expect(outcome).toMatchObject({ ok: true, timedOut: true });
+  });
+
+  it("reports a crash with the end of standard error", async () => {
+    const command = await spec(`throw new Error("boom");`);
+    const outcome = await commands.run("crash", command, call(), target());
+    expect(outcome).toMatchObject({ ok: true, exitCode: 1 });
+    expect(outcome.ok && outcome.error).toContain("boom");
+  });
+
+  it("keeps storage per command, shared or per person", async () => {
+    const command = await spec(`
+      await call("storage", { op: "incr", key: "runs" });
+      await call("storage", { op: "set", key: "mine", value: inv.user.id, scope: "user" });
+      const runs = await call("storage", { op: "get", key: "runs" });
+      const mine = await call("storage", { op: "get", key: "mine", scope: "user" });
+      await call("send", { text: JSON.stringify([runs.result, mine.result]) });
+    `);
+    await commands.run("store", command, call(FRIEND), target(FRIEND));
+    await commands.run("store", command, call(OWNER), target(OWNER));
+    const other = await spec(`
+      const runs = await call("storage", { op: "get", key: "runs" });
+      await call("send", { text: JSON.stringify(runs.result ?? null) });
+    `);
+    await commands.run("other", other, call(), target());
+    expect(sent.map((one) => one.text)).toEqual([
+      JSON.stringify([
+        { value: 1, found: true },
+        { value: FRIEND, found: true },
+      ]),
+      JSON.stringify([
+        { value: 2, found: true },
+        { value: OWNER, found: true },
+      ]),
+      expect.stringMatching(/null|"value":null|^\{\}$/),
+    ]);
+  });
+
+  it("hands a push to the session and gives the handler the answer when it waits", async () => {
+    const command = await spec(`
+      const got = await call("push", { to: "triage", task: "Name this cat", data: { said: inv.args }, wait: true });
+      await call("send", { text: got.ok ? got.result.text : "failed: " + got.error });
+    `);
+    const running = commands.run("ask", command, call(), target());
+    await expect.poll(() => pushed.length, { timeout: 10_000 }).toBe(1);
+    const event = pushed[0];
+    expect(event).toMatchObject({
+      type: "command-request",
+      command: "ask",
+      handler: "triage",
+      task: "Name this cat",
+      data: { said: "hello there" },
+      wait: true,
+      chat: { id: CHAT },
+    });
+    expect(event?.request).toMatch(/^c[A-Za-z0-9_-]{8,40}$/);
+    expect(commands.answer(event?.request ?? "", { text: "Whiskers" }, "triage")).toContain(
+      "handler has it",
+    );
+    await running;
+    expect(sent.map((one) => one.text)).toEqual(["Whiskers"]);
+    expect(() => commands.answer(event?.request ?? "", { text: "again" })).toThrow(/not waiting/);
+  });
+
+  it("sends the answer to a push nobody waited for into the chat", async () => {
+    const command = await spec(`
+      const got = await call("push", { to: "agent", task: "Say hi" });
+      await call("log", { text: got.result.request });
+    `);
+    await commands.run("later", command, call(), target());
+    const request = pushed[0]?.request ?? "";
+    commands.answer(request, { text: "Hi from the agent" });
+    await expect.poll(() => answers).toEqual(["Hi from the agent"]);
+  });
+
+  it("refuses a push when no session is attached", async () => {
+    attached = false;
+    const command = await spec(`
+      const got = await call("push", { to: "agent", task: "Say hi" });
+      await call("send", { text: got.error });
+    `);
+    await commands.run("nobody", command, call(), target());
+    expect(sent[0]?.text).toContain("no Claude session");
+  });
+
+  it("keeps sticker calls to the run's chat", async () => {
+    const command = await spec(`
+      const elsewhere = await call("stickers", { kind: "pack", op: "send", name: "cats", position: 0, chatId: 1 });
+      await call("stickers", { kind: "pack", op: "send", name: "cats", position: 0 });
+      await call("stickers", { kind: "pack", op: "add", name: "cats", source: { messageId: 7 } });
+      await call("send", { text: elsewhere.error });
+    `);
+    await commands.run("st", command, call(), target());
+    expect(sent[0]?.text).toContain("stay in the chat");
+    expect(stickerCalls.map((one) => one.action)).toEqual([
+      { kind: "pack", op: "send", name: "cats", position: 0, chatId: CHAT },
+      { kind: "pack", op: "add", name: "cats", source: { messageId: 7, chatId: CHAT } },
+    ]);
+    expect(stickerCalls[0]?.actor).toEqual({ userId: FRIEND, owner: false });
+  });
+});

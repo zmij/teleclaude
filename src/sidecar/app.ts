@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { AppsAction } from "../shared/apps.js";
+import { parseCodeButtonLabel } from "../shared/code-commands.js";
 import {
   type BotConfig,
   botFileKey,
@@ -32,6 +33,7 @@ import type {
   DeliveryOption,
   FormattingOption,
   HealthReport,
+  OutgoingFile,
   OwnMessageOutcome,
   OwnMessageRef,
   SenderAccess,
@@ -68,6 +70,7 @@ import {
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { BoostService } from "./boosts.js";
+import { CodeCommands } from "./code-commands.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { DmThreads, DmTopics, dmTopicPort } from "./dm-topics.js";
 import { GuardService } from "./guard.js";
@@ -176,6 +179,12 @@ function pressUser(from: CallbackPress["from"]): { id: number; name?: string; us
  */
 export function threadOf(message: TgMessage): number | undefined {
   return message.is_topic_message ? message.message_thread_id : undefined;
+}
+
+/** A person's display name for a code command's call, when they have one. */
+function nameOf(user: TgUser): { name?: string } {
+  const name = senderName(user);
+  return name === undefined || name === "" ? {} : { name };
 }
 
 /**
@@ -396,6 +405,10 @@ export interface SidecarDeps {
   watchStartDelayMs?: number;
   /** Where app snapshots are kept (tests use a temp dir; default the data dir's apps/<bot>). */
   appsDir?: string;
+  /** Where code commands keep their files (tests use a temp dir; default the data dir's commands/<bot>). */
+  commandsDir?: string;
+  /** The command SDK module handlers import (TELECLAUDE_SDK); main.ts finds it next to the bundle. */
+  commandSdkPath?: string;
 }
 
 export interface Sidecar {
@@ -1369,6 +1382,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       );
       return;
     }
+    if (decision.action === "respond" && decision.code !== undefined) {
+      // In the background: a run may take minutes, and updates keep coming meanwhile.
+      void runCodeCommand(message, decision.code, decision.args ?? "").catch((error: unknown) =>
+        log(`/${decision.code} failed: ${(error as Error).message}`),
+      );
+      return;
+    }
     if (decision.action === "respond") {
       await answerResponse(message, decision);
       return;
@@ -1425,7 +1445,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         decision.action === "command"
           ? `command:${decision.command}`
           : decision.action === "respond"
-            ? `respond:${decision.text ?? ""}:${decision.photo ?? ""}:${decision.app ?? ""}`
+            ? `respond:${decision.text ?? ""}:${decision.photo ?? ""}:${decision.app ?? ""}:${decision.code ?? ""} ${decision.args ?? ""}`
             : "refuse";
       backlog.answers.set(key, { message, decision });
     }
@@ -2436,6 +2456,52 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       }
     }
     const threadId = message.is_topic_message === true ? message.message_thread_id : undefined;
+    const codeButton = parseCodeButtonLabel(button.label);
+    if (codeButton !== undefined) {
+      // A button a code command sent: its press runs that command again, never reaching the session.
+      const spec = commands().get(codeButton.command)?.code;
+      if (spec === undefined) {
+        log(`a press on a button of /${codeButton.command}, which is no longer a code command`);
+        return;
+      }
+      const running = codeCommands.run(
+        codeButton.command,
+        spec,
+        {
+          kind: "button",
+          args: "",
+          chat: {
+            id: message.chat.id,
+            type: message.chat.id > 0 ? "private" : "group",
+          },
+          ...(threadId !== undefined && { thread: threadId }),
+          message: messageId,
+          user: {
+            id: press.from.id,
+            ...nameOf(press.from),
+            ...(press.from.username !== undefined && { username: press.from.username }),
+            access: accessOf(press.from.id),
+          },
+          button: { label: codeButton.label, text: button.text },
+        },
+        {
+          chatId: message.chat.id,
+          threadId,
+          userId: press.from.id,
+          replyToEphemeral: undefined,
+        },
+      );
+      void running
+        .then((outcome) => {
+          if (!outcome.ok) {
+            log(`a press on a /${codeButton.command} button was refused: ${outcome.refused}`);
+          }
+        })
+        .catch((error: unknown) =>
+          log(`a press on a /${codeButton.command} button failed: ${(error as Error).message}`),
+        );
+      return;
+    }
     const topic = store.topicName(message.chat.id, threadId);
     const user = pressUser(press.from);
     server.notifyAttached({
@@ -2975,6 +3041,165 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     });
   }
   const appsHttp = apps === undefined ? undefined : new AppsHttp(apps);
+  // Commands handled by code (#165): a process per call, scoped to its chat.
+  const codeCommands = new CodeCommands({
+    storage: store.apps,
+    ownerId: bot.ownerId,
+    stateRoot: deps.commandsDir ?? path.join(dataDir(), "commands", bot.fileKey),
+    ...(deps.commandSdkPath !== undefined && { sdkPath: deps.commandSdkPath }),
+    events: events.child("commands"),
+    now,
+    host: {
+      send: async (target, text, options) => {
+        if (options.ephemeral === true && target.chatId < 0) {
+          const sent = await sendStyled(target.chatId, text, target.threadId, target.by, options, {
+            toUserId: target.userId,
+            replyToEphemeral: target.replyToEphemeral,
+          });
+          return {
+            messages: sent.messageIds,
+            ...(sent.ephemeralIds !== undefined && { ephemeral: sent.ephemeralIds }),
+            ...(sent.fallback !== undefined && { note: sent.fallback }),
+          };
+        }
+        const styled = formatFor(text, options.format);
+        const threadId = await dmThreads.resolve(target.chatId, target.threadId);
+        const messageIds = await withButtons(target.chatId, options, false, (keyboard) =>
+          withEntities(
+            styled.formatted.entities,
+            (entities) =>
+              telegram.send(target.chatId, styled.formatted.text, {
+                threadId,
+                replyMarkup: keyboard,
+                entities,
+                silent: options.silent,
+                replyTo: options.replyTo,
+              }),
+            () => {},
+          ),
+        );
+        recordSent({
+          chatId: target.chatId,
+          threadId,
+          messageIds,
+          text: styled.formatted.text,
+          by: target.by,
+        });
+        return {
+          messages: messageIds,
+          ...(styled.fallback !== undefined && { note: styled.fallback }),
+        };
+      },
+      edit: async (target, messageId, options) =>
+        (
+          await editOwn(target.chatId, {
+            messageId,
+            ...(options.text !== undefined && { text: options.text }),
+            ...(options.format !== undefined && { format: options.format }),
+            ...(options.buttons !== undefined && { buttons: options.buttons }),
+            ...(options.removeButtons === true && { removeButtons: true }),
+          })
+        ).summary,
+      react: (target, messageId, emoji) => setReaction(target.chatId, messageId, emoji, false),
+      media: async (target, files, options) => {
+        const captioned =
+          options.caption === undefined ? undefined : formatFor(options.caption, options.format);
+        const request = {
+          id: 0,
+          type: "send-media" as const,
+          sessionId: "",
+          chatId: target.chatId,
+          ...(target.threadId !== undefined && { threadId: target.threadId }),
+          files: files as OutgoingFile[],
+          ...(captioned !== undefined && { caption: captioned.formatted.text }),
+          ...(options.silent === true && { silent: true }),
+          ...(options.buttons !== undefined && { buttons: options.buttons }),
+        };
+        const messageIds = await withButtons(target.chatId, request, false, (keyboard) =>
+          withEntities(
+            captioned?.formatted.entities ?? [],
+            (entities) => sendMedia(telegram, request, undefined, keyboard, entities),
+            () => {},
+          ),
+        );
+        recordSent({
+          chatId: target.chatId,
+          threadId: target.threadId,
+          messageIds,
+          text: `[${files.length === 1 ? "file" : `${files.length} files`}]${captioned === undefined ? "" : ` ${captioned.formatted.text}`}`,
+          by: target.by,
+        });
+        return { messages: messageIds };
+      },
+      delete: async (target, messageIds) =>
+        (await deleteOwn(target.chatId, { messageIds })).summary,
+      history: async (target, last) =>
+        store.history({
+          chatId: target.chatId,
+          ...(target.threadId !== undefined && { threadId: target.threadId }),
+          range: { kind: "last", count: last },
+          limit: last,
+        }).messages,
+      notifySession: (event) => {
+        if (server.attachedLabel === undefined) {
+          return false;
+        }
+        server.notifyAttached(event);
+        return true;
+      },
+      sendAnswer: async (target, text) => {
+        await sendText(target.chatId, text, target.threadId, target.by);
+      },
+    },
+  });
+
+  /** Runs a command handled by code for a message (or tells the person why not). */
+  const runCodeCommand = async (message: TgMessage, name: string, args: string): Promise<void> => {
+    const spec = commands().get(name)?.code;
+    if (spec === undefined || message.from === undefined) {
+      await answerIn(message, `/${name} is not available now.`);
+      return;
+    }
+    const threadId = threadOf(message);
+    const reply = message.reply_to_message?.message_id;
+    const outcome = await codeCommands.run(
+      name,
+      spec,
+      {
+        kind: "command",
+        args,
+        chat: {
+          id: message.chat.id,
+          type: message.chat.type,
+          ...(message.chat.title !== undefined && { title: message.chat.title }),
+        },
+        ...(threadId !== undefined && { thread: threadId }),
+        ...(message.message_id > 0 && { message: message.message_id }),
+        ...(message.ephemeral_message_id !== undefined && {
+          ephemeral: message.ephemeral_message_id,
+        }),
+        user: {
+          id: message.from.id,
+          ...nameOf(message.from),
+          ...(message.from.username !== undefined && { username: message.from.username }),
+          access: accessOf(message.from.id),
+        },
+        ...(reply !== undefined && reply !== threadId && { replyTo: reply }),
+      },
+      {
+        chatId: message.chat.id,
+        threadId,
+        userId: message.from.id,
+        replyToEphemeral: message.ephemeral_message_id,
+      },
+    );
+    if (!outcome.ok) {
+      await answerIn(message, outcome.refused);
+    } else if (outcome.error !== undefined && outcome.calls === 0) {
+      await answerIn(message, `/${name} failed. The bot's owner can find why in the logs.`);
+    }
+  };
+
   // Webhooks (webhooks:): GitHub's deliveries for the watches with source: webhook, and the apps.
   const webhooks =
     bot.webhooks === undefined
@@ -3495,6 +3720,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     bots: (ask) => handleBotsRequest(managed, ask),
     welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
     guardDecide: (d) => guard.decideFromHelper(d.requestId, d.decision, d.reason),
+    commandAnswer: (answer, by) => codeCommands.answer(answer.request, answer, by),
     ...(apps !== undefined && {
       apps: (action: AppsAction) => (apps as AppsService).run(action, sessionBy()),
     }),
@@ -3787,6 +4013,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       guard.stop();
       watch.stop();
       apps?.stop();
+      codeCommands.stop();
       await webhooks?.close();
       await statusBoard?.close();
       await menus;

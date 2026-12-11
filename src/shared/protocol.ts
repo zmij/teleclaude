@@ -19,6 +19,11 @@ import {
 } from "./buttons.js";
 import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, type ChatAction, isChatAction } from "./chat-actions.js";
 import {
+  type CommandAnswer,
+  type CommandRequestEvent,
+  parseCommandAnswer,
+} from "./code-commands.js";
+import {
   type CommandConfig,
   parseCommandEntries,
   parseTagWatch,
@@ -339,6 +344,7 @@ export type SessionEvent =
   | WidgetQueryEvent
   /** A request to an app's model route (#156), for the attached session; data. */
   | AppRequestEvent
+  | CommandRequestEvent
   /** On attach: the widgets in flight the session owns or takes over. */
   | WidgetsReportEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
@@ -514,6 +520,14 @@ type RequestKind =
    * session only. An entry link is sent by the sidecar and never returned.
    */
   | { id: number; type: "apps"; sessionId: string; action: AppsAction }
+  /** An answer to a code command's push (#165), from the session or one of its helpers. */
+  | {
+      id: number;
+      type: "command-answer";
+      sessionId: string;
+      answer: { request: string } & CommandAnswer;
+      by?: string;
+    }
   | {
       id: number;
       type: "guard-decide";
@@ -1271,6 +1285,7 @@ export type ErrorCode =
   | "guard-failed"
   /** An apps request was refused (every reason listed) or failed, or the bot serves no apps. */
   | "apps-failed"
+  | "command-failed"
   /** Keeping messages or managing pins failed, or this sidecar keeps no store. */
   | "retention-failed"
   /** The session's runtime settings could not be recorded. */
@@ -1454,6 +1469,7 @@ export type Response =
       welcome?: WelcomeOutcome;
       guard?: GuardOutcome;
       apps?: AppsOutcome;
+      commandAnswer?: { summary: string };
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
@@ -1903,7 +1919,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError(`a session may add at most ${MAX_SESSION_COMMANDS} commands`);
       }
       try {
-        const commands = parseCommandEntries(record.commands, "commands");
+        const commands = parseCommandEntries(record.commands, "commands", { wire: true });
         return { id, type, sessionId, commands: Object.fromEntries(commands) };
       } catch (error) {
         throw new ProtocolError((error as Error).message);
@@ -2464,6 +2480,23 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "apps": {
       try {
         return { id, type, sessionId, action: parseAppsAction(record.action) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
+    }
+    case "command-answer": {
+      const by = record.by;
+      if (by !== undefined && (typeof by !== "string" || !/^[a-z]{1,16}$/.test(by))) {
+        throw new ProtocolError("by must be triage, delegate or agent");
+      }
+      try {
+        return {
+          id,
+          type,
+          sessionId,
+          answer: parseCommandAnswer(record.answer),
+          ...(typeof by === "string" && { by }),
+        };
       } catch (error) {
         throw new ProtocolError((error as Error).message);
       }

@@ -13,7 +13,7 @@ if (!outDir || !version) {
   process.exit(2);
 }
 
-const BUNDLES = ["sidecar.mjs", "bridge.mjs", "ctl.mjs"];
+const BUNDLES = ["sidecar.mjs", "bridge.mjs", "ctl.mjs", "command-sdk.mjs"];
 // Every module of the mod ships (tests don't): listing them by hand once left
 // one out, and the plugin then refused to load.
 const HOOK_MODULES = (await readdir("hooks"))
