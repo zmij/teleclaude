@@ -88,16 +88,16 @@ session can be connected to several bots at once.
 
 In Telegram, the bot answers these itself, without involving Claude:
 
-| Command                  | Who            | What it does                                                             |
-| ------------------------ | -------------- | ------------------------------------------------------------------------ |
-| `/help`                  | anyone allowed | What the bot does and how to use it                                      |
-| `/status`                | anyone allowed | Whether a Claude session is connected, and which                         |
-| `/allow dm\|group\|both` | you, privately | On a forwarded message (or with a user id): grant access                 |
-| `/revoke [dm\|group]`    | you, privately | Remove access the same way                                               |
-| `/users`                 | you, privately | Who has access                                                           |
-| `/info`                  | you, privately | The bot's settings and its rights in groups                              |
-| `/usage [range] [by]`    | you, privately | Tokens the sessions spent through the bot ([Metering](docs/metering.md)) |
-| `/inline [on\|off]`      | you, privately | Inline mode on or off ([Messages](docs/messages.md#inline-mode))         |
+| Command                  | Who            | What it does                                                                                      |
+| ------------------------ | -------------- | ------------------------------------------------------------------------------------------------- |
+| `/help`                  | anyone allowed | What the bot does and how to use it                                                               |
+| `/status`                | anyone allowed | Whether a Claude session is connected, and which                                                  |
+| `/allow dm\|group\|both` | you, privately | On a forwarded message (or with a user id): grant access                                          |
+| `/revoke [dm\|group]`    | you, privately | Remove access the same way                                                                        |
+| `/users`                 | you, privately | Who has access                                                                                    |
+| `/info`                  | you, privately | The bot's settings and its rights in groups                                                       |
+| `/usage [range] [by]`    | you, privately | Tokens the sessions spent through the bot ([Metering](docs/metering.md))                          |
+| `/inline [on\|off]`      | you, privately | Inline mode on or off; sessions have the `inline` tool ([Messages](docs/messages.md#inline-mode)) |
 
 Your own Telegram commands come from `commands` in the config and from the project file; see
 [Messages](docs/messages.md#the-bots-own-commands).

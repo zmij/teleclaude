@@ -31796,7 +31796,9 @@ __name(setUrl, "setUrl");
 var LIMITS = {
   sessionId: 256,
   label: 256,
-  text: 64 * 1024
+  text: 64 * 1024,
+  /** Telegram checks the real limit; this only keeps requests sane. */
+  inlinePlaceholder: 256
 };
 var MAX_CONTACTS = 200;
 var DEFAULT_CONTACTS = 50;
@@ -31811,6 +31813,7 @@ var MAX_METER_MODELS = 16;
 var MAX_METER_TOKENS = 1e12;
 var USAGE_RANGES = ["today", "7d", "30d"];
 var USAGE_BYS = ["model", "session", "route", "day"];
+var INLINE_ACTIONS = ["status", "on", "off"];
 var ACCESS_ACTIONS = ["list", "allow", "revoke"];
 var ACCESS_TARGETS = ["user", "bot"];
 var ACCESS_SCOPES = ["dm", "group", "both"];
@@ -32623,6 +32626,24 @@ function parseRequestKind(record) {
     }
     case "bots":
       return { id, type, sessionId, ...parseBotsAsk(record) };
+    case "inline": {
+      const { action, placeholder } = record;
+      if (typeof action !== "string" || !INLINE_ACTIONS.includes(action)) {
+        throw new ProtocolError(`action must be one of ${INLINE_ACTIONS.join(", ")}`);
+      }
+      if (placeholder === void 0) {
+        return { id, type, sessionId, action };
+      }
+      if (action !== "on") {
+        throw new ProtocolError("only on takes a placeholder");
+      }
+      if (typeof placeholder !== "string" || placeholder.length > LIMITS.inlinePlaceholder) {
+        throw new ProtocolError(
+          `placeholder must be text of at most ${LIMITS.inlinePlaceholder} characters ("" for Telegram's default)`
+        );
+      }
+      return { id, type, sessionId, action: "on", placeholder };
+    }
     case "welcome-post": {
       const welcomeId = optionalInteger2(record, "welcomeId");
       if (welcomeId === void 0 || welcomeId <= 0) {
@@ -33197,6 +33218,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.admin !== void 0 && { admin: message.admin },
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },
+        ...message.inline !== void 0 && { inline: message.inline },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission },
@@ -46143,6 +46165,24 @@ var SidecarServer = class {
         }
         return;
       }
+      case "inline": {
+        if (request.action !== "status" && !this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.inline;
+        if (run === void 0) {
+          this.#respond(connection, id, "inline-failed", "this sidecar cannot change inline mode");
+          return;
+        }
+        try {
+          const inline2 = await run(request.action, request.placeholder);
+          this.#write(connection, { type: "response", id, ok: true, inline: inline2 });
+        } catch (error2) {
+          this.#respond(connection, id, "inline-failed", error2);
+        }
+        return;
+      }
       case "bots": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
@@ -57346,6 +57386,20 @@ async function startSidecar(deps) {
     }, "meter"),
     usage: /* @__PURE__ */ __name((range, by) => store.usage.report(range, by), "usage"),
     bots: /* @__PURE__ */ __name((ask) => handleBotsRequest(managed, ask), "bots"),
+    inline: /* @__PURE__ */ __name(async (action, placeholder) => {
+      if (action !== "status") {
+        await deps.telegram.setMySettings({
+          supportsInlineQueries: action === "on",
+          ...placeholder !== void 0 && { inlineQueryPlaceholder: placeholder }
+        });
+      }
+      const me = await deps.telegram.describeBot();
+      return {
+        username: me.username,
+        on: me.supportsInlineQueries === true,
+        ...me.inlineQueryPlaceholder !== void 0 && { placeholder: me.inlineQueryPlaceholder }
+      };
+    }, "inline"),
     welcomePost: /* @__PURE__ */ __name((post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo), "welcomePost"),
     guardDecide: /* @__PURE__ */ __name((d) => guard.decideFromHelper(d.requestId, d.decision, d.reason), "guardDecide"),
     commandAnswer: /* @__PURE__ */ __name((answer2, by) => codeCommands.answer(answer2.request, answer2, by), "commandAnswer"),

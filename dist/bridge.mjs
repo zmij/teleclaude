@@ -10552,7 +10552,9 @@ var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
 var LIMITS = {
   sessionId: 256,
   label: 256,
-  text: 64 * 1024
+  text: 64 * 1024,
+  /** Telegram checks the real limit; this only keeps requests sane. */
+  inlinePlaceholder: 256
 };
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
 var ProtocolError = class extends Error {
@@ -10695,6 +10697,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.admin !== void 0 && { admin: message.admin },
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },
+        ...message.inline !== void 0 && { inline: message.inline },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission },

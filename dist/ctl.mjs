@@ -27363,7 +27363,9 @@ __name(keywordList, "keywordList");
 var LIMITS = {
   sessionId: 256,
   label: 256,
-  text: 64 * 1024
+  text: 64 * 1024,
+  /** Telegram checks the real limit; this only keeps requests sane. */
+  inlinePlaceholder: 256
 };
 var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
 var MAX_HISTORY_MESSAGES = 200;
@@ -27666,6 +27668,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.admin !== void 0 && { admin: message.admin },
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },
+        ...message.inline !== void 0 && { inline: message.inline },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission },
@@ -29287,7 +29290,8 @@ var options = {
   by: { type: "string" },
   photo: { type: "string" },
   seconds: { type: "string" },
-  stop: { type: "boolean" }
+  stop: { type: "boolean" },
+  placeholder: { type: "string" }
 };
 function parseCommandLine() {
   const flags = new Set(
@@ -29507,6 +29511,13 @@ async function request(verb, sessionId) {
         ...values.target !== void 0 && { target: values.target },
         ...values.who !== void 0 && { who: values.who },
         ...values.scope !== void 0 && { scope: values.scope }
+      };
+    case "inline":
+      return {
+        type: "inline",
+        sessionId,
+        action: values.action ?? "status",
+        ...values.placeholder !== void 0 && { placeholder: values.placeholder }
       };
     case "settings": {
       let settings;

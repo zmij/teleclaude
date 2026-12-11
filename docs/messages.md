@@ -349,6 +349,9 @@ record of what it sent.
   stays as it was).
 - `/inline off`: turn it off.
 
+A session can do the same with the `inline` tool (`action` status, on or off, and `placeholder`);
+only the attached session may change it.
+
 With inline mode on, people can type `@your_bot` in any chat. teleclaude does not take inline
 queries yet (it does not ask Telegram for them), so the bot shows no results.
 
