@@ -15,6 +15,7 @@ import {
   DAY_MS,
   DEFAULT_STORAGE_BYTES,
   DEFAULT_UNUSED_AFTER_MS,
+  DIRECT_LINK_MAIN,
   defaultMount,
   describeAccess,
   isModelHandler,
@@ -289,9 +290,11 @@ export class AppsService {
   }
 
   /**
-   * The app's direct link (`t.me/<bot>/<name>?startapp=...`), which opens it
-   * as a Mini App from any chat; undefined without `direct-link` or before
-   * the bot knows its username.
+   * The app's direct link, which opens it as a Mini App from any chat:
+   * `t.me/<bot>?startapp=...` through the bot's main Mini App
+   * (`direct-link: main-app`), or `t.me/<bot>/<name>?startapp=...` through a
+   * `/newapp` Mini App; undefined without `direct-link` or before the bot
+   * knows its username.
    */
   directLink(app: { id: string }, param?: string): string | undefined {
     const name = this.#deps.config.directLink;
@@ -299,7 +302,10 @@ export class AppsService {
     if (name === undefined || bot === undefined || bot === "") {
       return undefined;
     }
-    return `https://t.me/${bot}/${name}?startapp=${startParamOf(app.id, param)}`;
+    const start = startParamOf(app.id, param);
+    return name === DIRECT_LINK_MAIN
+      ? `https://t.me/${bot}?startapp=${start}`
+      : `https://t.me/${bot}/${name}?startapp=${start}`;
   }
 
   /** Bot commands of scratch apps: name → description and app. */
@@ -1107,7 +1113,7 @@ export class AppsService {
     if (post === undefined || url === undefined) {
       throw new AppsError(
         this.#deps.config.directLink === undefined
-          ? "shared links need the bot's Mini App: set apps.direct-link to its BotFather short name (docs/apps.md)"
+          ? "shared links need the bot's Mini App: set apps.direct-link to main-app (the main Mini App) or a /newapp short name (docs/apps.md)"
           : "the bot doesn't know its username yet; try again in a moment",
       );
     }
@@ -1352,12 +1358,17 @@ export class AppsService {
   /**
    * Signs a person in from a direct link (`/_tc/launch`): the launch's
    * signed `start_param` names the app (it can name nothing else), and the
-   * person is checked as by launch().
+   * person is checked as by launch(). A launch without one (the main Mini
+   * App opened from the bot's profile or menu) names no app: without
+   * `chosen` the answer is the apps this person may open (none they may
+   * not), and with it, that app is opened, checked as by launch().
    */
   async launchByLink(
     raw: string,
+    chosen?: string,
   ): Promise<
     | { app: AppRecord; token: string; userId: number }
+    | { choose: { id: string; title: string }[]; userId: number }
     | { status: number; code: string; message: string }
   > {
     const check = this.#deps.checkInitData;
@@ -1375,11 +1386,26 @@ export class AppsService {
         message: `launch data refused: ${checked.reason}`,
       };
     }
-    const startParam = checked.data.startParam;
-    if (startParam === undefined) {
-      return { status: 404, code: "not_found", message: "this link names no app" };
+    const { startParam, userId } = checked.data;
+    let appId: string;
+    if (startParam !== undefined) {
+      appId = splitStartParam(startParam).app;
+      if (chosen !== undefined && chosen !== appId) {
+        return { status: 403, code: "forbidden", message: "this launch is for another app" };
+      }
+    } else if (chosen === undefined) {
+      const choose: { id: string; title: string }[] = [];
+      for (const app of this.live()) {
+        if ((await this.openerAccess(app.spec.access, userId)) !== undefined) {
+          choose.push({ id: app.id, title: app.title });
+        }
+      }
+      choose.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+      return { choose, userId };
+    } else {
+      appId = chosen;
     }
-    const app = this.#apps.get(splitStartParam(startParam).app);
+    const app = this.#apps.get(appId);
     if (app === undefined || app.discardedAt !== undefined) {
       return { status: 404, code: "not_found", message: "there is no such app (any more)" };
     }

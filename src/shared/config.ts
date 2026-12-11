@@ -13,7 +13,7 @@ import {
   DEFAULT_MAX_APPS,
   DEFAULT_STORAGE_BYTES,
   DEFAULT_UNUSED_AFTER_MS,
-  DIRECT_LINK_NAME,
+  isDirectLink,
   mountsOverlap,
   type PermanentAppConfig,
   parseAccess,
@@ -2919,10 +2919,10 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
   if (
     directLink !== undefined &&
     directLink !== null &&
-    (typeof directLink !== "string" || !DIRECT_LINK_NAME.test(directLink))
+    (typeof directLink !== "string" || !isDirectLink(directLink))
   ) {
     throw new ConfigError(
-      `${where}.direct-link must be the short name of the bot's Mini App from BotFather (3-30 of A-Z, a-z, 0-9 and _)`,
+      `${where}.direct-link must be main-app (the bot's main Mini App) or the short name of a Mini App from BotFather's /newapp (3-30 of A-Z, a-z, 0-9 and _)`,
     );
   }
   const permanent: PermanentAppConfig[] = [];

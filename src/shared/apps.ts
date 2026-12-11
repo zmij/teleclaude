@@ -160,9 +160,11 @@ export interface AppsConfig {
   /** Storage bytes per app (keys and values); default DEFAULT_STORAGE_BYTES. */
   storageBytes?: number;
   /**
-   * The short name of the bot's Mini App from BotFather (`/newapp`, Web App
-   * URL `<public-url>/_tc/launch`), for direct links `t.me/<bot>/<name>`
-   * that open apps from groups.
+   * Direct links that open apps from groups: `main-app` (DIRECT_LINK_MAIN)
+   * for the bot's main Mini App, linked as `t.me/<bot>?startapp=...`, or the
+   * short name of a Mini App from BotFather's `/newapp`, linked as
+   * `t.me/<bot>/<name>?startapp=...`. Either way the Mini App's URL is
+   * `<public-url>/_tc/launch`.
    */
   directLink?: string;
   permanent: PermanentAppConfig[];
@@ -170,6 +172,18 @@ export interface AppsConfig {
 
 /** A BotFather Mini App short name. */
 export const DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
+
+/**
+ * `direct-link: main-app`: the bot's main Mini App (BotFather, Bot Settings,
+ * Configure Mini App), opened by `t.me/<bot>?startapp=...`. A short name can't
+ * hold a `-`, so this can't be taken for one (`main` could be).
+ */
+export const DIRECT_LINK_MAIN = "main-app";
+
+/** Whether a `direct-link` value is the main Mini App or a valid short name. */
+export function isDirectLink(value: string): boolean {
+  return value === DIRECT_LINK_MAIN || DIRECT_LINK_NAME.test(value);
+}
 
 export const DEFAULT_MAX_APPS = 30;
 export const DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;

@@ -1976,17 +1976,17 @@ describe("sandboxed apps", () => {
   });
 });
 
-/** Starts the harness again with a direct link (`apps.direct-link: apps`). */
-async function withDirectLink(): Promise<void> {
+/** Starts the harness again with a direct link (`apps.direct-link: apps`, or `name`). */
+async function withDirectLink(name = "apps"): Promise<void> {
   h.service.stop();
   await h.server.close();
   h.store.close();
   await rm(h.root, { recursive: true, force: true });
-  h = await harness({ directLink: "apps" });
+  h = await harness({ directLink: name });
 }
 
 /** Signs in through the direct-link launcher; the response. */
-function launch(data: string, headers: Record<string, string> = {}) {
+function launch(data: string, extra: { app?: string } = {}, headers: Record<string, string> = {}) {
   return fetch(`${h.base}/tlc/_tc/launch`, {
     method: "POST",
     headers: {
@@ -1995,7 +1995,7 @@ function launch(data: string, headers: Record<string, string> = {}) {
       origin: ORIGIN,
       ...headers,
     },
-    body: JSON.stringify({ initData: data }),
+    body: JSON.stringify({ initData: data, ...extra }),
   });
 }
 
@@ -2026,6 +2026,67 @@ describe("direct links", () => {
     expect(h.links).toEqual([]);
   });
 
+  it("links through the bot's main Mini App with direct-link: main-app", async () => {
+    await withDirectLink("main-app");
+    await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
+    expect(h.service.directLink({ id: "demo" })).toBe("https://t.me/test_bot?startapp=demo");
+    expect(h.service.directLink({ id: "demo" }, "line_42")).toBe(
+      "https://t.me/test_bot?startapp=demo__line_42",
+    );
+    await h.service.run({ kind: "link", app: "demo", chatId: -100, shared: true }, "s");
+    expect(h.shared.at(-1)?.url).toBe("https://t.me/test_bot?startapp=demo");
+    // The launcher is the same: it serves its page and signs in from the launch data.
+    const page = await fetch(`${h.base}/tlc/_tc/launch`);
+    expect(page.status).toBe(200);
+    const res = await launch(initData(FRIEND, { start_param: "demo" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ url: "/tlc/apps/demo/", user: { id: FRIEND } });
+  });
+
+  it("lists the apps a person may open when the launch names none, and opens the one picked", async () => {
+    await withDirectLink("main-app");
+    await publish(await folder("demo", { "index.html": "x" }), {
+      access: { dm: true },
+      title: "Zebra board",
+    });
+    await publish(await folder("alpha", { "index.html": "x" }), {
+      access: { dm: true },
+      title: "Alpha notes",
+    });
+    await publish(await folder("mine", { "index.html": "x" }), { title: "Owner only" });
+    // The main Mini App opened from the bot's profile or menu: no start_param.
+    const listed = await launch(initData(FRIEND));
+    expect(listed.status).toBe(200);
+    expect(listed.headers.get("set-cookie")).toBeNull();
+    expect(await listed.json()).toEqual({
+      choose: [
+        { id: "alpha", title: "Alpha notes" },
+        { id: "demo", title: "Zebra board" },
+      ],
+      user: { id: FRIEND },
+    });
+    // Someone who may open nothing gets an empty list, not an error.
+    const none = await launch(initData(STRANGER));
+    expect(none.status).toBe(200);
+    expect(await none.json()).toEqual({ choose: [], user: { id: STRANGER } });
+    // Picking one opens it, checked as any launch.
+    const picked = await launch(initData(FRIEND), { app: "demo" });
+    expect(picked.status).toBe(200);
+    expect(await picked.json()).toEqual({ url: "/tlc/apps/demo/", user: { id: FRIEND } });
+    expect(picked.headers.get("set-cookie")).toMatch(/^tc_demo=/);
+    expect((await launch(initData(FRIEND), { app: "mine" })).status).toBe(403);
+    expect((await launch(initData(STRANGER), { app: "demo" })).status).toBe(403);
+    expect((await launch(initData(FRIEND), { app: "gone" })).status).toBe(404);
+    expect((await launch(initData(FRIEND), { app: "../x" })).status).toBe(400);
+    // A launch that names an app can't be turned into another one.
+    expect((await launch(initData(FRIEND, { start_param: "demo" }), { app: "alpha" })).status).toBe(
+      403,
+    );
+    expect((await launch(initData(FRIEND, { start_param: "demo" }), { app: "demo" })).status).toBe(
+      200,
+    );
+  });
+
   it("refuses shared links without a direct link, for owner-only apps and where the bot may not post", async () => {
     await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
     await expect(
@@ -2054,8 +2115,18 @@ describe("direct links", () => {
     expect(html).toContain("tgWebAppData");
     expect(html).toContain('"/tlc/_tc/launch"');
     const csp = page.headers.get("content-security-policy") as string;
-    expect(csp).toMatch(/script-src 'nonce-[A-Za-z0-9+/=]+'/);
+    expect(csp).toMatch(
+      /script-src 'nonce-[A-Za-z0-9+/=]+' https:\/\/telegram.org\/js\/telegram-web-app.js;/,
+    );
     expect(csp).toContain(`connect-src ${ORIGIN}/tlc/_tc/launch`);
+    // Fullscreen: Telegram's buttons overlay the top, so the page keeps to the safe areas.
+    expect(html).toContain('src="https://telegram.org/js/telegram-web-app.js"');
+    expect(html).toContain("var(--tg-safe-area-inset-top,env(safe-area-inset-top,0px))");
+    expect(html).toContain("var(--tg-content-safe-area-inset-top,0px)");
+    expect(html).toContain("viewport-fit=cover");
+    // The app list is built with textContent: titles are data.
+    expect(html).toContain("b.textContent=a.title");
+    expect(html).not.toContain("innerHTML");
     expect(csp).toContain("frame-ancestors https://web.telegram.org https://*.telegram.org");
   });
 
@@ -2084,7 +2155,8 @@ describe("direct links", () => {
     await withDirectLink();
     await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
     expect((await launch(initData(STRANGER, { start_param: "demo" }))).status).toBe(403);
-    expect((await launch(initData(FRIEND))).status).toBe(404);
+    // A launch naming no app gets the list instead (see below), not an error.
+    expect((await launch(initData(FRIEND))).status).toBe(200);
     expect((await launch(initData(FRIEND, { start_param: "nope" }))).status).toBe(404);
     const forged = initData(FRIEND, { start_param: "demo" }).replace(
       /hash=[0-9a-f]+/,
@@ -2105,8 +2177,8 @@ describe("direct links", () => {
     await withDirectLink();
     await publish(await folder("demo", { "index.html": "x" }));
     const data = initData(OWNER, { start_param: "demo" });
-    expect((await launch(data, { "x-teleclaude": "" })).status).toBe(403);
-    expect((await launch(data, { origin: "https://evil.example" })).status).toBe(403);
+    expect((await launch(data, {}, { "x-teleclaude": "" })).status).toBe(403);
+    expect((await launch(data, {}, { origin: "https://evil.example" })).status).toBe(403);
     const put = await fetch(`${h.base}/tlc/_tc/launch`, { method: "PUT" });
     expect(put.status).toBe(405);
     expect((await launch(data)).status).toBe(200);
@@ -2412,7 +2484,13 @@ ${entries}`),
       parseConfig(bot(`${listener}    apps: { public-url: https://wip.example.test/tlc${extra} }`));
     expect(apps(", direct-link: apps").bots.get("alpha_bot")?.apps?.directLink).toBe("apps");
     expect(apps("").bots.get("alpha_bot")?.apps?.directLink).toBeUndefined();
+    expect(apps(", direct-link: main-app").bots.get("alpha_bot")?.apps?.directLink).toBe(
+      "main-app",
+    );
+    // `main` is an ordinary short name (a /newapp app may be called that).
+    expect(apps(", direct-link: main").bots.get("alpha_bot")?.apps?.directLink).toBe("main");
     expect(() => apps(", direct-link: a-b")).toThrow(/short name/);
+    expect(() => apps(", direct-link: main_app-x")).toThrow(/main-app/);
     expect(() => apps(", direct-link: ab")).toThrow(/short name/);
   });
 
