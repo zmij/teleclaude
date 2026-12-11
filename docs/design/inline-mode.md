@@ -48,21 +48,26 @@ queries"), and a model answering synchronously in the results list.
 hand in BotFather. Rejected: requiring BotFather (it was the only way before 10.5, and it drifts
 from what teleclaude believes). Two places set them:
 
-- **Phase 0, the `/inline` command** (owner-only, a separate small PR, built first so the owner
-  can try inline mode on a live bot before anything else):
-  - `/inline on` / `/inline off`: `supports_inline_queries`;
-  - `/inline placeholder <text>`: `inline_query_placeholder` (`/inline placeholder` alone clears it);
-  - `/inline feedback 1|10|100|1000|off`: `inline_feedback_share_denominator`;
-  - `/inline status`: reads the state back through `getMe`, which now returns `BotFullInfo` with
-    `supports_inline_queries` and the rest.
+- **Phase 0, the switch** ([#189](https://github.com/zmij/teleclaude/pull/189), merged, plus a
+  session tool in a follow-up), so the owner can try inline mode on a live bot before anything
+  else:
+  - the owner-only command `/inline` (or `/inline status`): whether inline mode is on, and the
+    placeholder, read back through `getMe` (now `BotFullInfo` with `supports_inline_queries` and
+    `inline_query_placeholder`);
+  - `/inline on [placeholder…]` and `/inline off`: `supports_inline_queries`, and
+    `inline_query_placeholder` when one is given;
+  - a **session tool** doing the same (status, on, off, placeholder), so the attached session can
+    switch it while it sets inline mode up for the owner. Owner-level like `/inline`: it acts on
+    the bot's own settings.
 
-  With no handlers yet, an inline query in phase 0 gets an empty answer (and is counted), so turning
-  it on is harmless.
-- **From phase 1, the `inline:` block** holds the handlers; its `placeholder` and `feedback`, when
-  given, are applied at start-up and win over what `/inline` set. `/inline on|off` stays the switch.
+  Phase 0 doesn't answer queries: `inline_query` stays out of `allowed_updates`, so switching it on
+  is harmless.
+- **From phase 1, the `inline:` block** holds the handlers; its `placeholder` and `feedback`
+  (`inline_feedback_share_denominator`), when given, are applied at start-up and win over what
+  `/inline` set. `/inline on|off` stays the switch.
 
-The sidecar also adds `inline_query` and `chosen_inline_result` to `allowed_updates` when `inline:`
-is configured.
+From phase 1 the sidecar adds `inline_query` and `chosen_inline_result` to `allowed_updates` when
+`inline:` is configured.
 
 ## 2. Access
 
@@ -101,11 +106,11 @@ inline:
   group-users: false # people with group-only access may use inline mode
   cache: 30s # how long our own cache keeps an answer per (user, query); Telegram's cache_time too
   menu: false # answer the empty query with the keyword menu (section 3.1); off by default
-  button: { text: "Open apps", app-list: true } # optional, above every non-empty answer
+  discovery: keywords # or triage: a small model maps unmatched queries to a keyword (section 3.1)
   handlers:
     cat: { type: command, command: cat } # the regular /cat, see section 3.3
     stickers: { type: stickers, pack: ai_to_roman_with_love, limit: 20 } # browse a pack
-    app: { type: apps } # apps the person may open; "app dice" filters by id or title
+    app: { type: apps, offer: both } # open | share | both (default); section 3.2
     link:
       type: static
       results:
@@ -113,7 +118,7 @@ inline:
           text: "https://github.com/zmij/teleclaude"
           description: "The repository"
     roll: { type: command, command: dice } # a code command declared under commands:
-    ask: { type: model, route: triage, deadline: 20s } # deferred, see section 6
+    ask: { type: model, route: triage, deadline: 20s } # deferred, phase 3 (deferred), section 6
   default: none # or the name of a handler, for queries that match no keyword
 ```
 
@@ -124,19 +129,19 @@ inline:
 - **Handler kinds:**
   - **`static`**: fixed `article` results (title, description, text with `format`, optional
     `url` button, thumbnail URL) and links. Deterministic.
-  - **`apps`**: the apps the person may open, as results that post a card with a link; plus the
-    results button that opens the app list. Section 3.2.
+  - **`apps`**: the results button that opens the app list in place, and/or results that post a
+    share card with a link, chosen by `offer`. Section 3.2.
   - **`stickers`**: `InlineQueryResultCachedSticker` from a pack the bot owns (the sidecar already
     knows its packs through the stickers service), optionally filtered by the argument against the
     stickers' emoji and keywords. Paginated with `next_offset` (50 per page).
   - **`command`**: a code command from `commands:` runs with a new invocation kind `inline`
     (section 7). Deadline **2.5 s**; on timeout the answer is empty with a 5 s cache, and the run is
     killed.
-  - **`model`**: `triage`, `delegate` or `agent`. **Not synchronous** (section 6).
+  - **`model`**: `triage` or `delegate`, never the main session. **Not synchronous**, and phase 3,
+    which is deferred (section 6).
 - **The project file** (`.claude/teleclaude.md`) **may not declare inline handlers.** Inline mode is
   bot-wide and reaches chats the bot can't see; a session-scoped handler that appears and disappears
-  with attachment would change what strangers' chats receive. Rejected for now; a session can still
-  answer through a `model` handler with `route: agent` configured by the owner.
+  with attachment would change what strangers' chats receive. Rejected for now.
 - Settings files are read by every sidecar version on the machine, so `inline:` must only be added
   after every sidecar reading that file runs a version that knows the key (the `direct-link` lesson).
 
@@ -159,9 +164,20 @@ to learn a keyword; the placeholder (`cat · app · link …`) teaches the same 
 the placeholder is the hint. `menu: true` turns the menu above on for bots where it helps (many
 keywords, people new to them).
 
+**Discovery is deterministic.** Which handler answers is a fixed mapping from the first word to a
+handler; no model is involved by default (`discovery: keywords`). The one option is
+`discovery: triage`: a query whose first word matches nothing is given to the small triage model,
+which may only pick one of the configured keywords (or none), and the query is then answered as if
+it began with that keyword. It runs after the person stops typing (the same query unchanged for
+1 s), at most a few times a minute per person, and its pick is cached per query. **Never the main
+session**: inline queries are keystrokes from chats the session can't see, and nothing about them
+reaches it.
+
 ### 3.2 Apps: the results button and app results
 
-These are two different things.
+These are two different things, and `offer` on the `apps` handler picks which are offered:
+`open` (only the results button), `share` (only app results), or `both` (the default). Without an
+`apps` handler there is neither.
 
 **The results button** (`InlineQueryResultsButton` with `web_app`, above the list of results):
 
@@ -192,56 +208,77 @@ reveals only the app's title and link; access is checked when it opens.
 
 ### 3.3 /cat inline
 
-`@bot cat` should do what `/cat` does: a **fresh** cat, added to the pack, posted as a sticker,
-with /cat's rate limit and its jokes. The difficulty is that results must exist **before** the
-person picks one, and a query fires on every keystroke pause: making a sticker per query (search,
-download, convert, `addStickerToSet`) would add stickers nobody posts and take longer than the
-deadline.
+`@bot cat` should post a **fresh** cat sticker, as `/cat` does, with /cat's rate limit and its
+jokes, but **without adding it to the pack**: a cat posted into someone else's chat needn't grow
+the pack. The difficulty is that results must exist **before** the person picks one, within
+Telegram's inline window, and a query fires on every keystroke pause.
 
 What Telegram allows here:
 
-- a sticker result (`InlineQueryResultCachedSticker`) needs a sticker that already exists (its
-  `file_id`);
-- a posted inline sticker can't become something else: `editMessageMedia` can't produce a sticker,
-  so the only edit is its `reply_markup`, and only through `inline_message_id`;
-- `inline_message_id` exists only if the message has an inline keyboard, and arrives only with
-  `chosen_inline_result`, which needs feedback on.
+- A sticker result (`InlineQueryResultCachedSticker`) needs the `file_id` of a sticker already on
+  Telegram's servers. It needn't be in a set, but the bot has to get a `file_id` for it somehow:
+  - `uploadStickerFile` returns a `File` with a `file_id`, but is documented only "for later use in
+    `createNewStickerSet`, `addStickerToSet` or `replaceStickerInSet`". Whether that `file_id`
+    works as `sticker_file_id` is **not documented: test it live** (phase 2's first task).
+  - The reliable way: `sendSticker` the file to a stash chat the bot owns (a private channel, set
+    in the handler's config), take `sticker.file_id` from the reply and delete the stash message.
+    One extra call.
+- A posted inline sticker can't become something else: `editMessageMedia` has no sticker type, so
+  the only edit is its `reply_markup`, through `inline_message_id`, which exists only if the
+  message has an inline keyboard and arrives only with `chosen_inline_result` (feedback on).
 
-**Decision: a prefetched "next cat".** /cat keeps one candidate ready: a cat already found,
-converted and added to the pack, with its `file_id`, but not yet "used".
+**How long /cat takes today** (tcldbot, 11 Dec 2026). The sidecar doesn't log run durations, so
+these are from the store and /cat's own state: from the `/cat` message (Telegram's date, whole
+seconds) to the time /cat marked that picture used. They include delivery of the update, starting
+the process, converting the picture, `addStickerToSet` and `sendSticker`.
 
-1. `@bot cat` runs the command with invocation kind `inline` (deadline 2.5 s). It only reads its
-   state: if the person is within /cat's rate limit and a candidate is ready, it answers with one
-   cached sticker result, the candidate. The answer is cached per person, so typing doesn't change
-   it.
-2. The sticker carries one button, "🐱 Another" (`switch_inline_query_current_chat: "cat"`), so
-   the posted message has an `inline_message_id` and the next cat is a tap away.
-3. When the person posts it, `chosen_inline_result` runs the command again with kind
-   `inline-chosen` (the result id, the query, `inline_message_id`; normal command timeout). That
-   does what a /cat run does after sending: counts the use against the rate limit, marks the
-   candidate used, and prepares the next candidate (search, convert, add to the pack). A newer
-   query in the meantime finds no candidate until it is ready.
-4. **Jokes:** /cat's on-purpose failures are decided at query time, not after posting: instead of
-   the sticker the answer is one `article` with the joke ("The cat is busy. Try again in a
-   minute."), cached per person for the cache time so the joke doesn't flicker while typing. Over
-   the rate limit, the same, with /cat's rate-limit joke.
-5. **No candidate yet** (first use, or still preparing): an `article` "🐾 A cat is on its way…"
-   that, if posted anyway, says so; the `inline` run starts preparing one in the background if
-   nothing is preparing.
-6. **Pack full:** as /cat does, the candidate is the pack's next sticker in turn, with nothing to
-   prepare.
+| `/cat` at (UTC) | picture used at | elapsed   | note                                                    |
+| --------------- | --------------- | --------- | ------------------------------------------------------- |
+| 17:34:44        | 17:34:51.450    | 7.5-8.5 s | refilled its queue of ready pictures (three 404s first) |
+| 18:03:57        | 18:03:57.931    | 0.9-1.9 s | from the ready queue                                    |
+| 18:04:24        | 18:04:24.749    | 0.7-1.7 s | from the ready queue                                    |
+| 18:04:31        | (text reply)    | 0.6-1.6 s | a joke or the rate limit; no picture                    |
+| 18:04:39        | 18:04:39.537    | 0.5-1.5 s | from the ready queue                                    |
+| 18:06:58        | 18:06:58.954    | 1.0-2.0 s | from the ready queue                                    |
+| 19:16:10        | 19:16:11.116    | 1.1-2.1 s | from the ready queue                                    |
 
-This needs feedback set to 1 (otherwise most choices never come back, and the candidate never
-advances); the config check refuses a handler that needs `chosen` with a lower share. The
-pack gains a sticker only when the previous one was posted, so at most one unused cat sits in the
-pack.
+Six samples, so a rough picture: **about 1-2 s when a downloaded picture is waiting** (/cat keeps a
+queue of them, 14 now), **7-9 s when it has to search and download first**. Inline, the sticker
+calls change (`addStickerToSet` and `sendSticker` to the chat out, an upload or stash send in), so
+the fresh path should cost about the same 1-2 s. That is inside Telegram's ~10 s, but not inside
+our 2.5 s budget with any margin, and a refill run is far over it.
 
-Rejected: **a placeholder that becomes the cat.** Post an article "🐱 fetching…" with a button,
-then run /cat on `chosen_inline_result` and edit the message. The edit can't turn a text message
-into a sticker (`editMessageMedia` only works on media messages and has no sticker type), so the
-best it could give is a photo of the cat, not a sticker, and the person waits seconds in a chat
-that already shows "fetching…". Rejected: **browsing old stickers** as `@bot cat` (that is the
-`stickers` handler, under its own keyword).
+**Decision: fresh when ready in time, a random pack sticker otherwise.**
+
+1. `@bot cat` runs the command with invocation kind `inline`. It starts making a fresh sticker
+   from the next ready picture (convert, upload or stash, get the `file_id`) and answers with it
+   as one cached sticker result **if it is done within 2 s**.
+2. If not (no ready picture, slow conversion, slow upload), it answers with a **random sticker
+   from the existing pack** instead, and lets the fresh one finish in the background: the next
+   query (and the person's next keystrokes, through the per-person cache) gets it. So at most one
+   fresh sticker waits unused, and it is never in the pack.
+3. The sticker carries one button, "🐱 Another" (`switch_inline_query_current_chat: "cat"`), so the
+   next cat is a tap away (and the message has an `inline_message_id`).
+4. **Rate limit and use:** with feedback on, `chosen_inline_result` runs the command with kind
+   `inline-chosen`, which counts the use against /cat's limit and marks the picture used, as a /cat
+   run does after sending. With feedback off, the use is counted when the answer is given (once per
+   cache window per person, not per keystroke).
+5. **Jokes:** /cat's on-purpose failures are decided at query time: instead of the sticker, the
+   answer is one `article` with the joke, cached per person so it doesn't flicker while typing.
+   Over the rate limit, the same with /cat's rate-limit joke.
+6. A refill (searching and downloading more pictures) never runs inside an `inline` run; it runs
+   in the background, like /cat's own refills.
+7. Phase 2 also makes the sidecar log each command run's duration at info level, so these numbers
+   can be measured properly rather than inferred.
+
+Rejected:
+
+- **Adding the fresh cat to the pack** (the previous draft's prefetched "next cat"): the pack would
+  grow with every inline cat.
+- **A placeholder that becomes the cat:** post an article "🐱 fetching…" with a button, then make
+  the cat on `chosen_inline_result` and edit the message. The edit can't turn a text message into a
+  sticker, so the best it could give is a photo, after a visible wait.
+- **Only random stickers from the pack:** instant, but not a fresh cat; kept as the fallback.
 
 ## 4. Caching and timing
 
@@ -273,17 +310,17 @@ text as typed still sends an ordinary message with a mention, so routing is unaf
   only its type) and answering the whole query with the triage model (too slow, and it would make
   every mention a model run).
 
-## 6. Feedback, deferred answers and editing (phase 3)
+## 6. Feedback, deferred answers and editing (phase 3, deferred)
 
 **What phase 3 is, plainly:** asking a model from any chat. Alice types `@bot ask what is
 teleclaude?` in a chat with Bob and taps the one result; a message "🤔 Asking…" is posted into
 the chat; a few seconds later the bot edits that message into the answer. Bob sees Alice's message
 "via @bot" turn into the answer.
 
-**Is it worth it?** Probably not yet. It is the most moving parts (feedback, a route, edits of a
-message in someone else's chat, timeouts), the answers come from a triage model or a helper rather
-than the session, and guest queries (section 9) may offer the same with less machinery. Proposed:
-design it here, build phases 0-2, and decide about phase 3 after using them.
+**Phase 3 is deferred.** It isn't planned: it has the most moving parts (feedback, a route,
+edits of a message in someone else's chat, timeouts), and guest queries (section 9) may give the
+same with less machinery. What follows is kept as a sketch, so the earlier phases don't close the
+door on it. Its route is a small model or the delegate, never the main session.
 
 How it would work:
 
@@ -294,8 +331,7 @@ sent message has an inline keyboard. That is enough for a **deferred answer**:
    inline keyboard (one button, e.g. "⏳ working", so the message gets an `inline_message_id`).
 2. The person taps it; the message appears in their chat. With `feedback: 1`, the bot receives
    `chosen_inline_result` with the `inline_message_id`.
-3. The sidecar sends the question to the configured route (triage, a helper, or the session for
-   `agent`) as untrusted data, marked as an inline question from that user, with the handler's
+3. The sidecar sends the question to the configured route (triage or the delegate) as untrusted data, marked as an inline question from that user, with the handler's
    `deadline`.
 4. The answer replaces the message text through `editMessageText(inline_message_id)`; the button is
    removed or becomes a link. On timeout or refusal, the text says so.
@@ -318,12 +354,10 @@ Decisions:
 **The session sees nothing by default.** Inline queries are typed by people in chats the session
 can't see, mostly as keystrokes; delivering them would be noise and a privacy leak.
 
-- `inline` tool, read-only: the configured handlers, whether inline mode is on (read back from the
-  bot), and recent **counts** per handler and per user (no query text). Useful for `doctor` and for
-  the session that edits the config.
-- `route: agent` model handlers deliver the **chosen** question (step 3 above) to the attached
-  session as an `inline-question` event, answered with a tool (`inline_answer { id, text }`), like
-  `app_answer`.
+- The `inline` tool (phase 0: status, on, off, placeholder; section 1). From phase 1 its status also
+  lists the configured handlers and recent **counts** per handler and per user (no query text).
+  Useful for `doctor` and for the session that edits the config.
+- No inline query, chosen result or question is ever delivered to the session.
 - **The SDK** (code commands, invocation kind `inline`):
 
   ```js
@@ -376,26 +410,25 @@ dance. It is out of scope here; a separate issue if wanted.
 
 ## 10. Phasing
 
-| Part                 | Contents                                                                                                                                                                                                                                                                                                          |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0. The switch        | The owner-only `/inline` command (`on`, `off`, `status`, `placeholder`, `feedback`) over `setMySettings` and `getMe` (section 1); `inline_query` and `chosen_inline_result` in `allowed_updates`; empty answers to every query. A separate small PR, built first so inline mode can be tried live.                |
-| 1. Config and access | `inline:` parsing and validation; start-up settings from the config; access rules and the stranger answer; our cache; keyword matching and the optional menu; `static`, `apps`, `stickers` handlers; live test of the results button outside private chats; the `inline` tool (read-only); docs `docs/inline.md`. |
-| 2. Code commands     | Invocation kinds `inline` and `inline-chosen`, `tc.inline.answer` and the edits, the 2.5 s deadline and cancellation, per-user run limits, the result types in section 7; /cat inline with a prefetched next cat (section 3.3, examples repo).                                                                    |
-| 3. Deferred models   | Maybe (section 6): `model` handlers, the "Asking…" result, `editMessageText(inline_message_id)`, the `inline-question` event and `inline_answer` tool for `route: agent`.                                                                                                                                         |
-| later                | `switch_inline_query*` buttons in our own messages, guest queries, location, paid media.                                                                                                                                                                                                                          |
+| Part                 | Contents                                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0. The switch        | [#189](https://github.com/zmij/teleclaude/pull/189): the owner-only `/inline` command (status, `on [placeholder]`, `off`) over `setMySettings` and `getMe`; then the same as a session tool. No queries answered yet.                                                                                                                                                                                          |
+| 1. Config and access | `inline:` parsing and validation; start-up settings from the config (placeholder, feedback); `inline_query` and `chosen_inline_result` in `allowed_updates`; access rules and the stranger answer; our cache; keyword matching, the optional menu and `discovery: triage`; `static`, `apps` (with `offer`), `stickers` handlers; live test of the results button outside private chats; docs `docs/inline.md`. |
+| 2. Code commands     | Invocation kinds `inline` and `inline-chosen`, `tc.inline.answer` and the edits, the 2.5 s deadline and cancellation, per-user run limits, the result types in section 7; /cat inline (section 3.3, examples repo): first a live test of `uploadStickerFile` file ids in sticker results; run durations in the logs.                                                                                           |
+| 3. Deferred models   | **Deferred**, not planned (section 6).                                                                                                                                                                                                                                                                                                                                                                         |
+| later                | `switch_inline_query*` buttons in our own messages, guest queries, location, paid media.                                                                                                                                                                                                                                                                                                                       |
 
 ## Decisions (from the owner's review)
 
 1. **Group-only users** are out by default (`group-users: false`).
 2. **Strangers** get empty results.
 3. **The keyword menu** is optional and off by default (section 3.1).
-4. **Apps:** the results button opens the app list in place; app results post a card with a direct
-   link (section 3.2). The results button outside private chats is to be tested live.
-5. **`@bot cat`** is the regular /cat, with a prefetched next cat (section 3.3).
-6. **Phase 3** is explained in section 6, to be decided after phases 0-2.
-7. **The switch** is the owner-only `/inline` command, phase 0, built first.
-
-## Open questions
-
-1. Phase 3 (deferred model answers) or guest queries for "ask the bot from any chat", once phases
-   0-2 are in use?
+4. **Discovery** is a fixed keyword mapping; at most an optional triage model
+   (`discovery: triage`), never the main session (section 3.1).
+5. **Apps:** the results button opens the app list in place; app results post a share card with a
+   direct link; `offer: open | share | both` (default `both`) picks them (section 3.2). The results
+   button outside private chats is to be tested live.
+6. **`@bot cat`** posts a freshly made sticker that is not added to the pack, falling back to a
+   random sticker from the pack when that is too slow (section 3.3).
+7. **Phase 3** (deferred model answers) is deferred, not planned.
+8. **The switch** is phase 0: the `/inline` command ([#189](https://github.com/zmij/teleclaude/pull/189)) and a session tool.
