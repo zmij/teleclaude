@@ -275,7 +275,10 @@ ordinary messages (with buttons, or an edited status message) instead.
 ## Mini Apps
 
 When a bot has `apps:` configured, you can build small web apps it serves over HTTPS: a page,
-a dashboard, a prototype to click through. The loop:
+a dashboard, a prototype to click through. **Building one? Follow
+[mini-apps.md](mini-apps.md)** (in this skill's folder): the files and `app.json`, the page and
+the SDK, publishing, which button to use where, the owner's one-time BotFather step, access, a
+testing checklist, and two worked examples. The loop in short:
 
 1. Write the files into a folder of their own (`index.html` plus scripts, styles, images, JSON;
    no build step needed). An optional `app.json` names it, sets `title`, `access`, `expires`,
