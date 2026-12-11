@@ -220,9 +220,11 @@ export type Route =
   | { action: "forward"; text: string; command?: UserCommand; peer?: true }
   /**
    * Answered by the sidecar with a configured response: text, a picture, or
-   * both; or, for an app command, an entry link to `app` (or a refusal).
+   * both; or, for an app command, an entry link to `app` (or a refusal); or,
+   * for a command handled by code, a run of the command named `code` with
+   * what followed it (`args`).
    */
-  | { action: "respond"; text?: string; photo?: string; app?: string }
+  | { action: "respond"; text?: string; photo?: string; app?: string; code?: string; args?: string }
   | { action: "command"; command: BotCommand; args: string }
   /**
    * A forwarded message from someone with access, in a private chat: stored and
@@ -252,7 +254,12 @@ export function route(
   access: Access,
   responses: ReadonlyMap<
     string,
-    { response?: string | undefined; photo?: string | undefined; app?: string | undefined }
+    {
+      response?: string | undefined;
+      photo?: string | undefined;
+      app?: string | undefined;
+      code?: unknown;
+    }
   > = new Map(),
 ): Route {
   const { chat, from } = message;
@@ -307,6 +314,9 @@ export function route(
     const configured = responses.get(addressed.name);
     if (configured?.app !== undefined) {
       return { action: "respond", app: configured.app };
+    }
+    if (configured?.code !== undefined) {
+      return { action: "respond", code: addressed.name, args: addressed.args };
     }
     if (configured?.response !== undefined || configured?.photo !== undefined) {
       return {

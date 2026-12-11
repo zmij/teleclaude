@@ -80,6 +80,7 @@ export interface Reply {
   guard?: GuardOutcome;
   apps?: AppsOutcome;
   stickers?: StickersOutcome;
+  commandAnswer?: { summary: string };
 }
 
 /** A connection to a sidecar's IPC socket. */
@@ -198,6 +199,7 @@ export class SidecarConnection {
         ...(message.guard !== undefined && { guard: message.guard }),
         ...(message.apps !== undefined && { apps: message.apps }),
         ...(message.stickers !== undefined && { stickers: message.stickers }),
+        ...(message.commandAnswer !== undefined && { commandAnswer: message.commandAnswer }),
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
