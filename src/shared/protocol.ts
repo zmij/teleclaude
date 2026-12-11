@@ -4,7 +4,12 @@ import {
   type AdminOutcome,
   parseAdminAction,
 } from "./admin.js";
-import { type AppsAction, type AppsOutcome, parseAppsAction } from "./apps.js";
+import {
+  type AppRequestEvent,
+  type AppsAction,
+  type AppsOutcome,
+  parseAppsAction,
+} from "./apps.js";
 import {
   type ButtonPress,
   type ButtonRows,
@@ -332,6 +337,8 @@ export type SessionEvent =
    * subscription); answer within the deadline. Data.
    */
   | WidgetQueryEvent
+  /** A request to an app's model route (#156), for the attached session; data. */
+  | AppRequestEvent
   /** On attach: the widgets in flight the session owns or takes over. */
   | WidgetsReportEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */

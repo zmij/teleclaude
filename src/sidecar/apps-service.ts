@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   type AppAccess,
   type AppInfo,
+  type AppRequestEvent,
   type AppSpec,
   type AppsAction,
   type AppsConfig,
@@ -15,6 +16,7 @@ import {
   DEFAULT_UNUSED_AFTER_MS,
   defaultMount,
   describeAccess,
+  isModelHandler,
   LINKS_PER_HOUR,
   mountsOverlap,
   OWNER_LINKS_PER_HOUR,
@@ -27,6 +29,7 @@ import {
 } from "../shared/apps.js";
 import type { SenderAccess } from "../shared/protocol.js";
 import type { Logger } from "../shared/telemetry/logger.js";
+import { AppRequests } from "./app-requests.js";
 import { runStorage, type StorageAnswer, type StorageRequest } from "./app-storage.js";
 import type { AppRecord, AppSession, AppStore } from "./app-store.js";
 import {
@@ -81,6 +84,11 @@ export interface AppsDeps {
   commandTaken: (name: string) => string | undefined;
   /** App commands changed: the menus need publishing again. */
   onCommandsChange: () => void;
+  /**
+   * Hands a model route's request to the attached session (#156); false when
+   * none is attached (the route then answers 503).
+   */
+  notifySession?: (event: AppRequestEvent) => boolean;
   events: Logger;
   now?: () => number;
   /** The home directory, which is never an app folder (tests set it). */
@@ -123,9 +131,18 @@ export class AppsService {
   /** Publishes run one at a time. */
   #queue: Promise<unknown> = Promise.resolve();
 
+  /** Requests to model routes waiting for their answer (#156). */
+  readonly requests: AppRequests;
+
   constructor(deps: AppsDeps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    this.requests = new AppRequests({
+      notify: (event) => deps.notifySession?.(event) ?? false,
+      now: () => this.#now(),
+      answered: ({ app, by, ms }) =>
+        deps.events.info("apps.answered", "a model route was answered", { app, by, ms }),
+    });
     for (const app of deps.store.all()) {
       this.#apps.set(app.id, app);
     }
@@ -163,6 +180,7 @@ export class AppsService {
   }
 
   stop(): void {
+    this.requests.stop();
     clearInterval(this.#sweepTimer);
     for (const timer of this.#timers) {
       clearTimeout(timer);
@@ -227,6 +245,18 @@ export class AppsService {
         return this.#serial(() => this.#reload(action.app));
       case "storage":
         return this.#storageBySession(action);
+      case "answer":
+        try {
+          return {
+            summary: this.requests.answer(
+              action.request,
+              { status: action.status, ...(action.body !== undefined && { body: action.body }) },
+              action.by,
+            ),
+          };
+        } catch (error) {
+          throw new AppsError((error as Error).message);
+        }
     }
   }
 
@@ -511,12 +541,12 @@ export class AppsService {
       files: Object.keys(files).length,
     });
     const notes: string[] = [];
-    const unserved = Object.entries(spec.routes).filter(
-      ([, route]) => route.handler.type !== "static-json" && route.handler.type !== "storage",
+    const modelRoutes = Object.entries(spec.routes).filter(([, route]) =>
+      isModelHandler(route.handler),
     );
-    if (unserved.length > 0) {
+    if (modelRoutes.length > 0) {
       notes.push(
-        `routes ${unserved.map(([name]) => name).join(", ")} are kept but answer 501 until model routes are available`,
+        `model routes ${modelRoutes.map(([name]) => name).join(", ")} come to this session (or its helpers) as app requests; answer each with app_answer. They answer 503 while no session is attached`,
       );
     }
     if (Object.values(spec.storage).some((ns) => ns.notify)) {

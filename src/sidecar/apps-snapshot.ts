@@ -186,6 +186,15 @@ export async function selectFiles(
     if (route.handler.type === "static-json" && !chosen.has(route.handler.file)) {
       errors.push(`routes.${name}: ${route.handler.file} is not among the app's files`);
     }
+    if (
+      "instructionsFile" in route.handler &&
+      route.handler.instructionsFile !== undefined &&
+      !chosen.has(route.handler.instructionsFile)
+    ) {
+      errors.push(
+        `routes.${name}: instructions-file ${route.handler.instructionsFile} is not among the app's files (a .txt file, say)`,
+      );
+    }
   }
   if (chosen.size > MAX_APP_FILES) {
     errors.push(`${chosen.size} files; an app may have at most ${MAX_APP_FILES}`);

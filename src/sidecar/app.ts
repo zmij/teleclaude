@@ -2963,6 +2963,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
               ? "a command of the session's project"
               : undefined,
       onCommandsChange: () => updateMenus(),
+      notifySession: (event) => {
+        if (server.attachedLabel === undefined) {
+          return false;
+        }
+        server.notifyAttached(event);
+        return true;
+      },
       events: events.child("apps"),
       now,
     });

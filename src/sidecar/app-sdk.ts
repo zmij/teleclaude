@@ -1,27 +1,38 @@
 /**
  * The client library apps load from `<public>/_tc/sdk/teleclaude.js` (an ES
  * module, no dependencies) and its types (`teleclaude.d.ts`): `connect`,
- * `api.call`, `storage` (#155) and `reload: "auto"` by polling `_tc/version`;
+ * `api.call` (async model routes collected from `_tc/requests`, #156),
+ * `storage` (#155) and `reload: "auto"` by polling `_tc/version`;
  * events (#157) report "closed" until that part lands. See docs/apps.md.
  */
 
 export const SDK_JS = `// teleclaude Mini Apps SDK. Served by the teleclaude sidecar; see docs/apps.md.
 export class AppError extends Error {
-  constructor(code, status, message, retryAfter) {
+  constructor(code, status, message, retryAfter, body) {
     super(message || code);
     this.name = "AppError";
     this.code = code;
     this.status = status;
     if (retryAfter !== undefined) this.retryAfter = retryAfter;
+    if (body !== undefined) this.body = body;
   }
 }
 
 const CODES = {
   400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 410: "gone",
-  413: "too_large", 429: "rate_limited", 501: "unavailable", 503: "unavailable", 504: "timeout",
+  413: "too_large", 422: "unprocessable", 429: "rate_limited", 501: "unavailable",
+  503: "unavailable", 504: "timeout",
 };
 
-async function request(url, init, timeoutMs, signal) {
+/** How long api.call waits for an async route's answer, and how often it asks. */
+const ASYNC_WAIT_MS = 10 * 60 * 1000;
+const sleep = (ms, signal) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    if (signal) signal.addEventListener("abort", () => { clearTimeout(timer); reject(new AppError("timeout", 0, "aborted")); }, { once: true });
+  });
+
+async function request(url, init, timeoutMs, signal, onAccepted) {
   const controller = new AbortController();
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   if (signal) signal.addEventListener("abort", () => controller.abort(), { once: true });
@@ -49,8 +60,11 @@ async function request(url, init, timeoutMs, signal) {
       response.status,
       error.message || response.statusText,
       retry || undefined,
+      body && body.body,
     );
   }
+  const pending = response.status === 202 && response.headers.get("x-teleclaude-request");
+  if (pending && onAccepted) return onAccepted(pending);
   return body;
 }
 
@@ -81,6 +95,17 @@ export async function connect(options = {}) {
       call(route, body, callOptions = {}) {
         const method = callOptions.method || (body === undefined ? "GET" : "POST");
         const path = callOptions.path ? "/" + String(callOptions.path).replace(/^\\/+/, "") : "";
+        // An async model route answers 202 with a request id: wait for the
+        // answer by asking _tc/requests/<id>, every 1 s at first, then 5 s.
+        const collect = async (id) => {
+          const until = Date.now() + Math.min(callOptions.timeoutMs || ASYNC_WAIT_MS, ASYNC_WAIT_MS);
+          for (let wait = 1000; ; wait = Math.min(wait + 1000, 5000)) {
+            if (Date.now() + wait > until) throw new AppError("timeout", 504, "no answer in time");
+            await sleep(wait, callOptions.signal);
+            const answer = await request(mount + "_tc/requests/" + encodeURIComponent(id), { method: "GET" }, undefined, callOptions.signal, () => undefined);
+            if (answer !== undefined) return answer;
+          }
+        };
         return request(
           mount + "_tc/api/" + encodeURIComponent(route) + path,
           method === "GET"
@@ -88,6 +113,7 @@ export async function connect(options = {}) {
             : { method, body: JSON.stringify(body === undefined ? null : body), headers: { "Content-Type": "application/json" } },
           callOptions.timeoutMs,
           callOptions.signal,
+          collect,
         );
       },
     },
@@ -188,6 +214,7 @@ export interface AppContext {
 export interface CallOptions {
   method?: "GET" | "POST";
   path?: string;
+  /** How long to wait: one request, or (async model routes) the whole wait for the answer, at most 10 minutes. */
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -209,12 +236,15 @@ export type ErrorCode =
   | "timeout"
   | "unavailable"
   | "bad_request"
+  | "unprocessable"
   | "server";
 
 export declare class AppError extends Error {
   readonly code: ErrorCode;
   readonly status: number;
   readonly retryAfter?: number;
+  /** What a model route answered with an error status (its own body, when not an error object). */
+  readonly body?: unknown;
 }
 
 export interface TeleclaudeApp extends AppContext {

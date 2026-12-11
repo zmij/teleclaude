@@ -1,0 +1,207 @@
+import { randomBytes } from "node:crypto";
+import {
+  type AnswerStatus,
+  type AppRequestEvent,
+  ASYNC_ANSWER_TTL_MS,
+  MAX_PENDING,
+  MAX_PENDING_PER_APP,
+  type ModelRouteType,
+} from "../shared/apps.js";
+
+/**
+ * Requests to apps' model routes (#156) waiting for their answer. The
+ * sidecar hands each to the attached session as an `app-request` event;
+ * whoever answers it (triage, a helper agent or the session) calls
+ * `app_answer` with its id. A `sync` request's HTTP response waits for the
+ * answer until its deadline (then 504); an `async` one is answered 202 at
+ * once, and the page collects the answer by its id, as long as it is kept.
+ */
+
+export interface AppAnswer {
+  status: AnswerStatus;
+  body?: unknown;
+}
+
+interface Pending {
+  id: string;
+  app: string;
+  userId: number;
+  mode: "sync" | "async";
+  /** Answers are refused after this; async answers are kept until then too. */
+  deadline: number;
+  answer?: AppAnswer;
+  /** A sync request's waiting response. */
+  resolve?: (answer: AppAnswer | undefined) => void;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+export type OpenResult =
+  | { ok: true; id: string; answer: Promise<AppAnswer | undefined> }
+  | { ok: false; status: 429 | 503; code: string; message: string };
+
+export interface AppRequestsDeps {
+  /** Hands the event to the attached session; false when none is attached. */
+  notify: (event: AppRequestEvent) => boolean;
+  now: () => number;
+  /** For the logs: who answered, how long it took (never the body). */
+  answered?: (info: { app: string; by: ModelRouteType | "unknown"; ms: number }) => void;
+}
+
+export class AppRequests {
+  readonly #deps: AppRequestsDeps;
+  readonly #pending = new Map<string, Pending & { opened: number }>();
+
+  constructor(deps: AppRequestsDeps) {
+    this.#deps = deps;
+  }
+
+  /** How many wait (or, async, keep their answer). */
+  get size(): number {
+    this.#prune();
+    return this.#pending.size;
+  }
+
+  /**
+   * Opens a request and hands it to the session. `timeoutMs` bounds a sync
+   * request; an async one may be answered (and collected) for
+   * ASYNC_ANSWER_TTL_MS. The promise settles with the answer, or undefined
+   * when a sync request timed out (an async one's settles at once).
+   */
+  open(
+    event: Omit<AppRequestEvent, "type" | "request" | "deadline">,
+    timeoutMs: number,
+  ): OpenResult {
+    this.#prune();
+    if (this.#pending.size >= MAX_PENDING) {
+      return {
+        ok: false,
+        status: 429,
+        code: "rate_limited",
+        message: "too many requests are waiting for an answer",
+      };
+    }
+    let forApp = 0;
+    for (const entry of this.#pending.values()) {
+      if (entry.app === event.app.id && entry.answer === undefined) {
+        forApp += 1;
+      }
+    }
+    if (forApp >= MAX_PENDING_PER_APP) {
+      return {
+        ok: false,
+        status: 429,
+        code: "rate_limited",
+        message: "too many of this app's requests are waiting for an answer",
+      };
+    }
+    const now = this.#deps.now();
+    const id = `r${randomBytes(12).toString("base64url")}`;
+    const deadline = now + (event.mode === "async" ? ASYNC_ANSWER_TTL_MS : timeoutMs);
+    const entry: Pending & { opened: number } = {
+      id,
+      app: event.app.id,
+      userId: event.user.id,
+      mode: event.mode,
+      deadline,
+      opened: now,
+    };
+    const answer = new Promise<AppAnswer | undefined>((resolve) => {
+      if (event.mode === "sync") {
+        entry.resolve = resolve;
+        entry.timer = setTimeout(() => {
+          this.#pending.delete(id);
+          resolve(undefined);
+        }, timeoutMs);
+      } else {
+        resolve(undefined);
+      }
+    });
+    this.#pending.set(id, entry);
+    const delivered = this.#deps.notify({ type: "app-request", request: id, deadline, ...event });
+    if (!delivered) {
+      this.#drop(id);
+      return {
+        ok: false,
+        status: 503,
+        code: "unavailable",
+        message: "nobody is there to answer this route now",
+      };
+    }
+    return { ok: true, id, answer };
+  }
+
+  /** Records an answer; throws with why it can't be (unknown, too late, answered). */
+  answer(id: string, answer: AppAnswer, by?: ModelRouteType): string {
+    this.#prune();
+    const entry = this.#pending.get(id);
+    if (entry === undefined) {
+      throw new Error(
+        `request ${id} is not waiting for an answer: unknown, already timed out (the page got 504) or expired`,
+      );
+    }
+    if (entry.answer !== undefined) {
+      throw new Error(`request ${id} was already answered`);
+    }
+    entry.answer = answer;
+    this.#deps.answered?.({
+      app: entry.app,
+      by: by ?? "unknown",
+      ms: this.#deps.now() - entry.opened,
+    });
+    if (entry.mode === "sync") {
+      if (entry.timer !== undefined) {
+        clearTimeout(entry.timer);
+      }
+      this.#pending.delete(id);
+      entry.resolve?.(answer);
+      return `answered request ${id} (${answer.status})`;
+    }
+    return `answered request ${id} (${answer.status}); the page collects it`;
+  }
+
+  /**
+   * An async request's state, for the person who made it: the answer,
+   * "pending", or undefined (unknown, someone else's, or expired).
+   */
+  collect(id: string, app: string, userId: number): AppAnswer | "pending" | undefined {
+    this.#prune();
+    const entry = this.#pending.get(id);
+    if (
+      entry === undefined ||
+      entry.mode !== "async" ||
+      entry.app !== app ||
+      entry.userId !== userId
+    ) {
+      return undefined;
+    }
+    return entry.answer ?? "pending";
+  }
+
+  /** Ends every wait (the sidecar stops): sync requests answer 504. */
+  stop(): void {
+    for (const id of [...this.#pending.keys()]) {
+      this.#drop(id);
+    }
+  }
+
+  #drop(id: string): void {
+    const entry = this.#pending.get(id);
+    if (entry === undefined) {
+      return;
+    }
+    this.#pending.delete(id);
+    if (entry.timer !== undefined) {
+      clearTimeout(entry.timer);
+    }
+    entry.resolve?.(undefined);
+  }
+
+  #prune(): void {
+    const now = this.#deps.now();
+    for (const [id, entry] of this.#pending) {
+      if (entry.mode === "async" && entry.deadline <= now) {
+        this.#pending.delete(id);
+      }
+    }
+  }
+}
