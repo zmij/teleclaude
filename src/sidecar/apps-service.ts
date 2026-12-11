@@ -22,7 +22,6 @@ import {
   OWNER_LINKS_PER_HOUR,
   type PermanentAppConfig,
   parseAppSpec,
-  type RouteAccess,
   SESSION_IDLE_MS,
   SESSION_MAX_MS,
   STORAGE_WRITES,
@@ -140,7 +139,6 @@ export class AppsService {
   /** Open pages' event streams and the events they get (#157). */
   readonly channels: AppEvents;
   /** Named channels' access, per app, as the session set it (kept until the sidecar restarts). */
-  readonly #named = new Map<string, Map<string, RouteAccess>>();
 
   constructor(deps: AppsDeps) {
     this.#deps = deps;
@@ -352,15 +350,16 @@ export class AppsService {
       }
       audience = { userId };
     } else if (action.channel !== "app") {
-      const named = this.#named.get(app.id) ?? new Map<string, RouteAccess>();
-      const access = action.access ?? named.get(action.channel);
+      // A named channel's access is kept in the store (until the app goes).
+      const access = action.access ?? this.#deps.store.channelAccess(app.id, action.channel);
       if (access === undefined) {
         throw new AppsError(
           `channel ${action.channel} is new: give its access (app, owner or a list of user ids)`,
         );
       }
-      named.set(action.channel, access);
-      this.#named.set(app.id, named);
+      if (action.access !== undefined) {
+        this.#deps.store.setChannelAccess(app.id, action.channel, access, this.#now());
+      }
       audience = { access };
     }
     const { id, streams } = this.channels.push(app.id, {
@@ -707,7 +706,6 @@ export class AppsService {
     const { command: _command, ...rest } = app;
     this.#apps.set(app.id, { ...rest, discardedAt: now, discardReason: reason });
     this.channels.closeApp(app.id);
-    this.#named.delete(app.id);
     await rm(path.join(this.#deps.dir, app.id), { recursive: true, force: true });
     if (app.command !== undefined) {
       this.#deps.onCommandsChange();

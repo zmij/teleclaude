@@ -308,7 +308,7 @@ at once, as an event.
 **Live events** update open pages without a reload: `app_push` with `app`, `channel`, `type` and
 JSON `data` (at most 64 KiB). `channel` is `app` (everyone with the app open), `user` (with
 `user`: one person's pages) or a name of your own, which needs `access` (`owner`, `app` or user
-ids) the first time after a sidecar restart. Pages get them with the SDK's
+ids) the first time; it is kept until the app is discarded. Pages get them with the SDK's
 `app.events.subscribe([...channels], onEvent)`; writes to a storage namespace with `"notify":
 true` send `storage` events by themselves, and a new version sends `version` (pages with
 `reload: "auto"` reload). The result says how many pages got the event; none is fine, pages that

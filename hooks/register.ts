@@ -2810,7 +2810,8 @@ export const register: Register = (on, options) => {
           "Send a live event to an app's open pages (they get it through the SDK's " +
           "events.subscribe): channel app (everyone who may open the app), user (one person, " +
           "by user id) or a named channel of your own (a-z, 0-9, -), which needs access the " +
-          "first time it is used after a sidecar start (owner, a list of user ids, or app). " +
+          "first time it is used (owner, a list of user ids, or app); it is kept until the app " +
+          "is discarded, and giving access again changes it. " +
           "type names the event (a-z, 0-9, _ . -); data is any JSON up to 64 KiB. Pages that " +
           "were away get missed events on reconnecting for about 10 minutes. The result gives " +
           "the event id and how many open pages got it.",

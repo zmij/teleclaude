@@ -298,8 +298,8 @@ client library opens it). Each event has an `id`, a `channel`, a `type` and JSON
 - **`app_push`** (the session, or an app's helper agent for its own app): `app`, `channel`,
   `type` (a-z, 0-9, `_ . -`), `data` (any JSON, at most 64KiB), `user` for the `user` channel
   (someone who may open the app). A named channel (a-z, 0-9, `-`) needs `access` the first time
-  it is used after the sidecar starts; later pushes keep it. The result gives the event's id and
-  how many open pages got it.
+  it is used; the sidecar keeps it (across restarts, until the app is discarded), and a later
+  `access` changes it. The result gives the event's id and how many open pages got it.
 - **`storage` events** carry `{ns, op, key, value}` (`value` is the new value for `set` and
   `append`, the total for `incr`; `append` adds `length`), only to people the namespace's `read`
   right lets read it; per-person namespaces only to that person.
@@ -418,5 +418,6 @@ origin, are refused.
 - **Events** go only to streams whose person may see them (the channel's audience, the
   namespace's read right, the person a `user` event is for), checked when the event is sent and
   again with every keep-alive. Public visitors get no `user`, `storage` or restricted
-  named-channel events. Events live in the sidecar's memory and are never logged; the log has the
-  app, channel, type and how many pages got it.
+  named-channel events. Events live in the sidecar's memory only and are never logged; the log
+  has the app, channel, type and how many pages got it. The store keeps only each named channel's
+  access; data an app needs to keep belongs in its storage namespaces.

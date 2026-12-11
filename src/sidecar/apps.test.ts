@@ -1361,7 +1361,8 @@ describe("live events", () => {
       { kind: "push", app: "ask", channel: "staff", type: "first", access: "owner" },
       "session test",
     );
-    // Its access is remembered.
+    // Its access is remembered, in the store.
+    expect(h.store.apps.channels("ask")).toEqual([{ channel: "staff", access: "owner" }]);
     await h.service.run(
       { kind: "push", app: "ask", channel: "staff", type: "second" },
       "session test",
@@ -1621,7 +1622,7 @@ describe("the store", () => {
     expect(store.apps.takeTicket("h")).toBeUndefined();
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 35 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 36 });
     check.close();
   });
 
@@ -1637,13 +1638,33 @@ describe("the store", () => {
     expect(store.apps.storageGet("poll", "votes", "41", "x")).toMatchObject({ json: "1" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 35 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 36 });
+    check.close();
+  });
+
+  it("upgrades a schema 35 store with the named channels table, keeping its apps", async () => {
+    await modelApp({});
+    const file = path.join(h.root, "bot.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE app_channels; PRAGMA user_version = 35;");
+    db.close();
+    const store = MessageStore.open(file);
+    expect(store.apps.get("ask")?.title).toBe("Ask");
+    store.apps.setChannelAccess("ask", "staff", [FRIEND], T0);
+    expect(store.apps.channelAccess("ask", "staff")).toEqual([FRIEND]);
+    store.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 36 });
     check.close();
   });
 
   it("keeps apps and sessions across a restart", async () => {
     await publish(await folder("demo", { "index.html": "x" }));
     const cookie = await enter("demo");
+    await h.service.run(
+      { kind: "push", app: "demo", channel: "staff", type: "x", access: [FRIEND] },
+      "session test",
+    );
     h.service.stop();
     const again = new AppsService({
       config: {
@@ -1671,6 +1692,14 @@ describe("the store", () => {
     expect(
       await again.identify(app as NonNullable<typeof app>, cookie.split("=")[1] as string),
     ).toMatchObject({ access: "owner" });
+    // A named channel keeps its access: no need to give it again.
+    expect(
+      (await again.run({ kind: "push", app: "demo", channel: "staff", type: "y" }, "session test"))
+        .event?.streams,
+    ).toBe(0);
+    // Discarding the app drops it.
+    await again.run({ kind: "discard", app: "demo" }, "session test");
+    expect(h.store.apps.channels("demo")).toEqual([]);
     again.stop();
   });
 });
