@@ -22818,15 +22818,38 @@ import path from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/apps.ts
+var STORAGE_OPS = ["get", "set", "delete", "list", "incr", "append"];
 var DEFAULT_MAX_APPS = 30;
 var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
 var DEFAULT_UNUSED_AFTER_MS = 7 * DAY_MS;
+var DEFAULT_STORAGE_BYTES = 5 * 1024 * 1024;
+var DEFAULT_MAX_VALUE = 4 * 1024;
+var MAX_MAX_VALUE = 64 * 1024;
+var STORAGE_LIST_LIMIT = 200;
+var DEFAULT_ROUTE_BODY = 64 * 1024;
+var MAX_ROUTE_BODY = 1024 * 1024;
 var TICKET_TTL_MS = 10 * 60 * 1e3;
 var SESSION_MAX_MS = 7 * DAY_MS;
 var RESERVED_MOUNTS = ["/webhooks/", "/health/", "/_tc/"];
 var MOUNT_SEGMENT = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 var APP_ID = /^[a-z][a-z0-9-]{2,39}$/;
+var NAMESPACE = /^[a-z0-9-]{1,40}$/;
+var STORAGE_KEY = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,127}$/;
+function checkStorageKey(key) {
+  if (typeof key !== "string" || !STORAGE_KEY.test(key)) {
+    return "key must be 1-128 of A-Z, a-z, 0-9, ., _, ~ and -, not starting with a dot";
+  }
+  return void 0;
+}
+__name(checkStorageKey, "checkStorageKey");
+function checkNamespace(name) {
+  if (typeof name !== "string" || !NAMESPACE.test(name)) {
+    return "namespace names are 1-40 of a-z, 0-9 and -";
+  }
+  return void 0;
+}
+__name(checkNamespace, "checkNamespace");
 function checkAppId(id) {
   if (!APP_ID.test(id)) {
     return `app id ${JSON.stringify(id)} must be 3-40 of a-z, 0-9 and -, starting with a letter`;
@@ -23032,8 +23055,48 @@ function parseAppsAction(value) {
       const id = text2("app", 40);
       return { kind: "reload", ...id !== void 0 && { app: id } };
     }
+    case "storage": {
+      const ns = text2("ns", 40);
+      const nsError = checkNamespace(ns);
+      if (nsError !== void 0) {
+        throw new Error(`ns: ${nsError}`);
+      }
+      const op = map.op;
+      if (typeof op !== "string" || !STORAGE_OPS.includes(op)) {
+        throw new Error(`op must be one of ${STORAGE_OPS.join(", ")}`);
+      }
+      const key = text2("key", 128);
+      if (op !== "list" && checkStorageKey(key) !== void 0) {
+        throw new Error(checkStorageKey(key));
+      }
+      const user = integer2("user");
+      if (user !== void 0 && user <= 0) {
+        throw new Error("user must be a Telegram user id");
+      }
+      if ((op === "set" || op === "append") && map.value === void 0) {
+        throw new Error(`${op} needs a value (any JSON)`);
+      }
+      const by = integer2("by");
+      const prefix = text2("prefix", 128);
+      const limit = integer2("limit");
+      if (limit !== void 0 && (limit < 1 || limit > STORAGE_LIST_LIMIT)) {
+        throw new Error(`limit must be from 1 to ${STORAGE_LIST_LIMIT}`);
+      }
+      return {
+        kind: "storage",
+        app: app(),
+        ns,
+        op,
+        ...op !== "list" && { key },
+        ...user !== void 0 && { user },
+        ...map.value !== void 0 && { value: map.value },
+        ...by !== void 0 && { by },
+        ...prefix !== void 0 && { prefix },
+        ...limit !== void 0 && { limit }
+      };
+    }
     default:
-      throw new Error("kind must be publish, link, discard, list or reload");
+      throw new Error("kind must be publish, link, discard, list, reload or storage");
   }
 }
 __name(parseAppsAction, "parseAppsAction");
@@ -25449,7 +25512,14 @@ function parseWebhooks(value, where) {
   return { host, port, basePath, ...github !== void 0 && { github } };
 }
 __name(parseWebhooks, "parseWebhooks");
-var APPS_KEYS = ["public-url", "max-apps", "max-app-bytes", "unused-after", "permanent"];
+var APPS_KEYS = [
+  "public-url",
+  "max-apps",
+  "max-app-bytes",
+  "storage-bytes",
+  "unused-after",
+  "permanent"
+];
 var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
 function parseApps(value, where, baseDir) {
   const map = expectMap(value, where);
@@ -25467,6 +25537,10 @@ function parseApps(value, where, baseDir) {
   const maxAppBytes = map["max-app-bytes"] === void 0 ? DEFAULT_MAX_APP_BYTES : parseBytes(map["max-app-bytes"]);
   if (maxAppBytes === void 0 || maxAppBytes > 512 * 1024 * 1024) {
     throw new ConfigError(`${where}.max-app-bytes must be a size such as 20MiB (at most 512MiB)`);
+  }
+  const storageBytes = map["storage-bytes"] === void 0 ? DEFAULT_STORAGE_BYTES : parseBytes(map["storage-bytes"]);
+  if (storageBytes === void 0 || storageBytes > 1024 * 1024 * 1024) {
+    throw new ConfigError(`${where}.storage-bytes must be a size such as 5MiB (at most 1GiB)`);
   }
   const unusedAfterMs = map["unused-after"] === void 0 ? DEFAULT_UNUSED_AFTER_MS : parseDuration(map["unused-after"], `${where}.unused-after`);
   if (unusedAfterMs < 2 * DAY_MS) {
@@ -25516,7 +25590,14 @@ function parseApps(value, where, baseDir) {
       });
     }
   }
-  return { publicUrl: publicUrl.trim(), maxApps, maxAppBytes, unusedAfterMs, permanent };
+  return {
+    publicUrl: publicUrl.trim(),
+    maxApps,
+    maxAppBytes,
+    storageBytes,
+    unusedAfterMs,
+    permanent
+  };
 }
 __name(parseApps, "parseApps");
 function checkWebhookListeners(bots, source) {

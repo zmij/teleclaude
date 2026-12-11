@@ -22829,6 +22829,8 @@ var CSP_DIRECTIVES = [
   "script",
   "frame"
 ];
+var STORAGE_OPS = ["get", "set", "delete", "list", "incr", "append"];
+var STORAGE_WRITES = ["set", "delete", "incr", "append"];
 var DEFAULT_MAX_APPS = 30;
 var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
@@ -22836,6 +22838,23 @@ var DEFAULT_UNUSED_AFTER_MS = 7 * DAY_MS;
 var MAX_APP_FILES = 500;
 var MAX_APP_DEPTH = 8;
 var MAX_APP_ROUTES = 50;
+var DEFAULT_STORAGE_BYTES = 5 * 1024 * 1024;
+var MAX_STORAGE_NAMESPACES = 20;
+var DEFAULT_MAX_KEYS = 1e3;
+var MAX_MAX_KEYS = 1e4;
+var DEFAULT_MAX_VALUE = 4 * 1024;
+var MAX_MAX_VALUE = 64 * 1024;
+var STORAGE_LIST_LIMIT = 200;
+var APPEND_MAX_ENTRIES = 1e3;
+var INCR_MAX_STEP = 1e3;
+var DEFAULT_ROUTE_BODY = 64 * 1024;
+var MAX_ROUTE_BODY = 1024 * 1024;
+var DEFAULT_ROUTE_RATE = { count: 60, windowMs: 6e4 };
+var DEFAULT_MODEL_ROUTE_RATE = { count: 6, windowMs: 6e4 };
+var DEFAULT_ROUTE_TIMEOUT_MS = 5e3;
+var DEFAULT_MODEL_ROUTE_TIMEOUT_MS = 15e3;
+var MAX_ROUTE_TIMEOUT_MS = 12e4;
+var STORAGE_API_RATE = { count: 120, windowMs: 6e4 };
 var TICKET_TTL_MS = 10 * 60 * 1e3;
 var SESSION_IDLE_MS = DAY_MS;
 var SESSION_MAX_MS = 7 * DAY_MS;
@@ -22847,6 +22866,22 @@ var MOUNT_SEGMENT = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 var APP_ID = /^[a-z][a-z0-9-]{2,39}$/;
 var ROUTE_NAME = /^[a-z0-9-]{1,40}$/;
 var FILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+var NAMESPACE = /^[a-z0-9-]{1,40}$/;
+var STORAGE_KEY = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,127}$/;
+function checkStorageKey(key) {
+  if (typeof key !== "string" || !STORAGE_KEY.test(key)) {
+    return "key must be 1-128 of A-Z, a-z, 0-9, ., _, ~ and -, not starting with a dot";
+  }
+  return void 0;
+}
+__name(checkStorageKey, "checkStorageKey");
+function checkNamespace(name) {
+  if (typeof name !== "string" || !NAMESPACE.test(name)) {
+    return "namespace names are 1-40 of a-z, 0-9 and -";
+  }
+  return void 0;
+}
+__name(checkNamespace, "checkNamespace");
 var CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -23089,6 +23124,7 @@ var MANIFEST_KEYS = [
   "access",
   "isolation",
   "storage",
+  "storage-bytes",
   "routes"
 ];
 function parseAppSpec(manifest, overrides, options) {
@@ -23165,15 +23201,26 @@ function parseAppSpec(manifest, overrides, options) {
       isolation === "sandbox" || isolation === "origin" ? `isolation ${isolation} is not available yet; use path (the default)` : "isolation must be path"
     );
   }
-  let storage;
-  if (map.storage !== void 0) {
-    if (map.storage === null || typeof map.storage !== "object" || Array.isArray(map.storage)) {
-      errors.push("storage must be an object of namespaces");
-    } else {
-      storage = map.storage;
+  const storage = parseStorage(map.storage, errors);
+  let storageBytes;
+  if (map["storage-bytes"] !== void 0) {
+    storageBytes = parseBytes(map["storage-bytes"]);
+    if (storageBytes === void 0) {
+      errors.push("storage-bytes must be a size such as 256KiB");
     }
   }
-  const routes = parseRoutes(map.routes, errors);
+  const routes = parseRoutes(map.routes, storage, errors);
+  if (access === "public") {
+    const needy = Object.entries(routes).filter(([, route2]) => route2.handler.type !== "static-json" || route2.method !== "GET").map(([name]) => name);
+    if (Object.keys(storage).length > 0) {
+      errors.push("a public app can't declare storage: visitors are unidentified");
+    }
+    if (needy.length > 0) {
+      errors.push(
+        `a public app can only have GET static-json routes (visitors are unidentified): ${needy.join(", ")}`
+      );
+    }
+  }
   if (errors.length > 0) {
     return { errors };
   }
@@ -23187,10 +23234,186 @@ function parseAppSpec(manifest, overrides, options) {
     access,
     isolation: "path",
     routes,
-    ...storage !== void 0 && { storage }
+    storage,
+    ...storageBytes !== void 0 && { storageBytes }
   };
 }
 __name(parseAppSpec, "parseAppSpec");
+var NAMESPACE_KEYS = ["scope", "read", "write", "max-keys", "max-value", "notify"];
+function parseStorage(value, errors) {
+  const out = {};
+  if (value === void 0) {
+    return out;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    errors.push("storage must be an object of namespaces");
+    return out;
+  }
+  const entries = Object.entries(value);
+  if (entries.length > MAX_STORAGE_NAMESPACES) {
+    errors.push(`at most ${MAX_STORAGE_NAMESPACES} storage namespaces`);
+  }
+  for (const [name, raw] of entries) {
+    const at = `storage.${name}`;
+    const badName = checkNamespace(name);
+    if (badName !== void 0) {
+      errors.push(`${at}: ${badName}`);
+      continue;
+    }
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      errors.push(`${at} must be an object such as {"scope": "user"}`);
+      continue;
+    }
+    const map = raw;
+    const before = errors.length;
+    for (const key of Object.keys(map)) {
+      if (!NAMESPACE_KEYS.includes(key)) {
+        errors.push(`${at}: unknown ${key} (${NAMESPACE_KEYS.join(", ")})`);
+      }
+    }
+    const scope = map.scope ?? "app";
+    if (scope === "chat") {
+      errors.push(`${at}.scope chat needs the Telegram launch, which isn't available yet`);
+    } else if (scope !== "app" && scope !== "user") {
+      errors.push(`${at}.scope must be app or user`);
+    }
+    const right = /* @__PURE__ */ __name((key, fallback) => {
+      const entry = map[key] ?? fallback;
+      if (entry !== "owner" && entry !== "access" && entry !== "none") {
+        errors.push(`${at}.${key} must be owner, access or none`);
+        return fallback;
+      }
+      return entry;
+    }, "right");
+    const read = right("read", "access");
+    const write2 = right("write", scope === "user" ? "access" : "owner");
+    const count = /* @__PURE__ */ __name((key, fallback, max, sizes) => {
+      const entry = map[key];
+      if (entry === void 0) {
+        return fallback;
+      }
+      const parsed = sizes || typeof entry === "string" ? parseBytes(entry) : typeof entry === "number" && Number.isSafeInteger(entry) && entry > 0 ? entry : void 0;
+      if (parsed === void 0 || parsed > max) {
+        errors.push(`${at}.${key} must be from 1 to ${max}`);
+        return fallback;
+      }
+      return parsed;
+    }, "count");
+    const maxKeys = count("max-keys", DEFAULT_MAX_KEYS, MAX_MAX_KEYS, false);
+    const maxValue = count("max-value", DEFAULT_MAX_VALUE, MAX_MAX_VALUE, true);
+    if (map.notify !== void 0 && typeof map.notify !== "boolean") {
+      errors.push(`${at}.notify must be true or false`);
+    }
+    if (errors.length === before) {
+      out[name] = {
+        scope,
+        read,
+        write: write2,
+        maxKeys,
+        maxValue,
+        notify: map.notify === true
+      };
+    }
+  }
+  return out;
+}
+__name(parseStorage, "parseStorage");
+function parseRate(value) {
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const match = /^\s*(\d{1,6})\s*\/\s*(s|sec|min|m|h|hour)\s*$/.exec(value);
+  if (match === null || Number(match[1]) < 1) {
+    return void 0;
+  }
+  const unit = match[2];
+  const windowMs = unit.startsWith("s") ? 1e3 : unit.startsWith("h") ? 36e5 : 6e4;
+  return { count: Number(match[1]), windowMs };
+}
+__name(parseRate, "parseRate");
+function parseRouteAccess(value, at, errors) {
+  if (value === void 0 || value === "app") {
+    return "app";
+  }
+  if (value === "owner") {
+    return "owner";
+  }
+  if (Array.isArray(value) && value.length > 0 && value.length <= 200 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
+    return value;
+  }
+  errors.push(`${at}.access must be app, owner or a list of Telegram user ids`);
+  return "owner";
+}
+__name(parseRouteAccess, "parseRouteAccess");
+function parseLimits(value, model, at, errors) {
+  const limits = {
+    bodyBytes: DEFAULT_ROUTE_BODY,
+    rate: model ? DEFAULT_MODEL_ROUTE_RATE : DEFAULT_ROUTE_RATE,
+    timeoutMs: model ? DEFAULT_MODEL_ROUTE_TIMEOUT_MS : DEFAULT_ROUTE_TIMEOUT_MS
+  };
+  if (value === void 0) {
+    return limits;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    errors.push(`${at}.limits must be an object of body, rate and timeout`);
+    return limits;
+  }
+  const map = value;
+  for (const key of Object.keys(map)) {
+    if (!["body", "rate", "timeout"].includes(key)) {
+      errors.push(`${at}.limits: unknown ${key} (body, rate, timeout)`);
+    }
+  }
+  if (map.body !== void 0) {
+    const bytes2 = parseBytes(map.body);
+    if (bytes2 === void 0 || bytes2 > MAX_ROUTE_BODY) {
+      errors.push(`${at}.limits.body must be a size of at most 1MiB, such as 8KiB`);
+    } else {
+      limits.bodyBytes = bytes2;
+    }
+  }
+  if (map.rate !== void 0) {
+    const rate = parseRate(map.rate);
+    if (rate === void 0) {
+      errors.push(`${at}.limits.rate must be a rate such as 60/min, 5/s or 100/h`);
+    } else {
+      limits.rate = rate;
+    }
+  }
+  if (map.timeout !== void 0) {
+    const match = typeof map.timeout === "string" ? /^\s*(\d+)\s*(ms|s)\s*$/.exec(map.timeout) : null;
+    const ms = match === null ? void 0 : Number(match[1]) * (match[2] === "s" ? 1e3 : 1);
+    if (ms === void 0 || ms < 100 || ms > MAX_ROUTE_TIMEOUT_MS) {
+      errors.push(`${at}.limits.timeout must be a time such as 15s, at most 120s`);
+    } else {
+      limits.timeoutMs = ms;
+    }
+  }
+  return limits;
+}
+__name(parseLimits, "parseLimits");
+function normalizeSpec(spec) {
+  const ignored = [];
+  const rawStorage = spec.storage ?? {};
+  const parsedStorage = Object.values(rawStorage).every(
+    (entry) => entry !== null && typeof entry === "object" && "maxKeys" in entry
+  );
+  const storage = parsedStorage ? spec.storage ?? {} : parseStorage(rawStorage, ignored);
+  const routes = {};
+  for (const [name, route2] of Object.entries(spec.routes ?? {})) {
+    if (route2.access !== void 0 && route2.limits !== void 0) {
+      routes[name] = route2;
+      continue;
+    }
+    const raw = route2.handler.type === "static-json" ? { method: route2.method, handler: route2.handler } : route2.handler.spec;
+    const parsed = parseRoutes({ [name]: raw }, storage, ignored)[name];
+    if (parsed !== void 0) {
+      routes[name] = parsed;
+    }
+  }
+  return { ...spec, routes, storage };
+}
+__name(normalizeSpec, "normalizeSpec");
 var CSP_SOURCE = /^https:\/\/(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*(:\d{1,5})?(\/[A-Za-z0-9._~/-]*)?$/;
 function parseCsp(value, errors) {
   const csp = {
@@ -23245,7 +23468,8 @@ function parseCsp(value, errors) {
   return csp;
 }
 __name(parseCsp, "parseCsp");
-function parseRoutes(value, errors) {
+var ROUTE_KEYS = ["method", "handler", "access", "limits", "mode"];
+function parseRoutes(value, storage, errors) {
   const routes = {};
   if (value === void 0) {
     return routes;
@@ -23269,6 +23493,11 @@ function parseRoutes(value, errors) {
       continue;
     }
     const route2 = raw;
+    for (const key of Object.keys(route2)) {
+      if (!ROUTE_KEYS.includes(key)) {
+        errors.push(`${at}: unknown ${key} (${ROUTE_KEYS.join(", ")})`);
+      }
+    }
     const method = route2.method ?? "POST";
     if (method !== "GET" && method !== "POST") {
       errors.push(`${at}.method must be GET or POST`);
@@ -23279,6 +23508,12 @@ function parseRoutes(value, errors) {
       errors.push(`${at}.handler must be an object with a type`);
       continue;
     }
+    const model = handler.type === "triage" || handler.type === "delegate" || handler.type === "agent";
+    if (route2.mode !== void 0 && !model) {
+      errors.push(`${at}.mode is for model routes (triage, delegate, agent)`);
+    }
+    const access = parseRouteAccess(route2.access, at, errors);
+    const limits = parseLimits(route2.limits, model, at, errors);
     switch (handler.type) {
       case "static-json": {
         const file = handler.file;
@@ -23286,14 +23521,39 @@ function parseRoutes(value, errors) {
           errors.push(`${at}.handler.file must be one of the app's .json files`);
           continue;
         }
-        routes[name] = { method, handler: { type: "static-json", file } };
+        routes[name] = { method, access, limits, handler: { type: "static-json", file } };
         break;
       }
-      case "storage":
+      case "storage": {
+        const { ns, op } = handler;
+        const known = Object.keys(handler).filter((key) => !["type", "ns", "op"].includes(key));
+        if (known.length > 0) {
+          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, ns, op)`);
+        }
+        if (typeof ns !== "string" || storage[ns] === void 0) {
+          errors.push(`${at}.handler.ns must name a namespace declared under storage`);
+          continue;
+        }
+        if (typeof op !== "string" || !STORAGE_OPS.includes(op)) {
+          errors.push(`${at}.handler.op must be one of ${STORAGE_OPS.join(", ")}`);
+          continue;
+        }
+        if (method === "GET" && STORAGE_WRITES.includes(op)) {
+          errors.push(`${at}: ${op} changes storage, so the route must be POST`);
+          continue;
+        }
+        routes[name] = {
+          method,
+          access,
+          limits,
+          handler: { type: "storage", ns, op }
+        };
+        break;
+      }
       case "triage":
       case "delegate":
       case "agent":
-        routes[name] = { method, handler: { type: handler.type, spec: route2 } };
+        routes[name] = { method, access, limits, handler: { type: handler.type, spec: route2 } };
         break;
       case "external":
         errors.push(`${at}: external handlers are not available yet`);
@@ -23425,8 +23685,48 @@ function parseAppsAction(value) {
       const id = text2("app", 40);
       return { kind: "reload", ...id !== void 0 && { app: id } };
     }
+    case "storage": {
+      const ns = text2("ns", 40);
+      const nsError = checkNamespace(ns);
+      if (nsError !== void 0) {
+        throw new Error(`ns: ${nsError}`);
+      }
+      const op = map.op;
+      if (typeof op !== "string" || !STORAGE_OPS.includes(op)) {
+        throw new Error(`op must be one of ${STORAGE_OPS.join(", ")}`);
+      }
+      const key = text2("key", 128);
+      if (op !== "list" && checkStorageKey(key) !== void 0) {
+        throw new Error(checkStorageKey(key));
+      }
+      const user = integer("user");
+      if (user !== void 0 && user <= 0) {
+        throw new Error("user must be a Telegram user id");
+      }
+      if ((op === "set" || op === "append") && map.value === void 0) {
+        throw new Error(`${op} needs a value (any JSON)`);
+      }
+      const by = integer("by");
+      const prefix2 = text2("prefix", 128);
+      const limit = integer("limit");
+      if (limit !== void 0 && (limit < 1 || limit > STORAGE_LIST_LIMIT)) {
+        throw new Error(`limit must be from 1 to ${STORAGE_LIST_LIMIT}`);
+      }
+      return {
+        kind: "storage",
+        app: app(),
+        ns,
+        op,
+        ...op !== "list" && { key },
+        ...user !== void 0 && { user },
+        ...map.value !== void 0 && { value: map.value },
+        ...by !== void 0 && { by },
+        ...prefix2 !== void 0 && { prefix: prefix2 },
+        ...limit !== void 0 && { limit }
+      };
+    }
     default:
-      throw new Error("kind must be publish, link, discard, list or reload");
+      throw new Error("kind must be publish, link, discard, list, reload or storage");
   }
 }
 __name(parseAppsAction, "parseAppsAction");
@@ -26598,7 +26898,14 @@ function parseWebhooks(value, where) {
   return { host, port, basePath, ...github !== void 0 && { github } };
 }
 __name(parseWebhooks, "parseWebhooks");
-var APPS_KEYS = ["public-url", "max-apps", "max-app-bytes", "unused-after", "permanent"];
+var APPS_KEYS = [
+  "public-url",
+  "max-apps",
+  "max-app-bytes",
+  "storage-bytes",
+  "unused-after",
+  "permanent"
+];
 var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
 function parseApps(value, where, baseDir) {
   const map = expectMap(value, where);
@@ -26616,6 +26923,10 @@ function parseApps(value, where, baseDir) {
   const maxAppBytes = map["max-app-bytes"] === void 0 ? DEFAULT_MAX_APP_BYTES : parseBytes(map["max-app-bytes"]);
   if (maxAppBytes === void 0 || maxAppBytes > 512 * 1024 * 1024) {
     throw new ConfigError(`${where}.max-app-bytes must be a size such as 20MiB (at most 512MiB)`);
+  }
+  const storageBytes = map["storage-bytes"] === void 0 ? DEFAULT_STORAGE_BYTES : parseBytes(map["storage-bytes"]);
+  if (storageBytes === void 0 || storageBytes > 1024 * 1024 * 1024) {
+    throw new ConfigError(`${where}.storage-bytes must be a size such as 5MiB (at most 1GiB)`);
   }
   const unusedAfterMs = map["unused-after"] === void 0 ? DEFAULT_UNUSED_AFTER_MS : parseDuration(map["unused-after"], `${where}.unused-after`);
   if (unusedAfterMs < 2 * DAY_MS) {
@@ -26665,7 +26976,14 @@ function parseApps(value, where, baseDir) {
       });
     }
   }
-  return { publicUrl: publicUrl.trim(), maxApps, maxAppBytes, unusedAfterMs, permanent };
+  return {
+    publicUrl: publicUrl.trim(),
+    maxApps,
+    maxAppBytes,
+    storageBytes,
+    unusedAfterMs,
+    permanent
+  };
 }
 __name(parseApps, "parseApps");
 function checkWebhookListeners(bots, source) {
@@ -27290,13 +27608,13 @@ var Logger = class _Logger {
     return value;
   }
 };
-function textSink(write, prefix2, minimum = "warn") {
+function textSink(write2, prefix2, minimum = "warn") {
   return (record) => {
     if (LEVELS.indexOf(record.level) < LEVELS.indexOf(minimum)) {
       return;
     }
     const event = record.event === void 0 ? "" : ` ${record.event}`;
-    write(
+    write2(
       `${new Date(record.time).toISOString()} ${prefix2} ${record.level}${event}: ${record.body}
 `
     );
@@ -31893,10 +32211,6 @@ async function request(url, init, timeoutMs, signal) {
   return body;
 }
 
-function unavailable() {
-  return Promise.reject(new AppError("unavailable", 501, "not available in this version of teleclaude"));
-}
-
 /** Connects the page to its app: who is asking, the app's version, its routes. */
 export async function connect(options = {}) {
   const probe = await fetch(location.pathname, { method: "HEAD", credentials: "same-origin", cache: "no-store" });
@@ -31905,6 +32219,13 @@ export async function connect(options = {}) {
     throw new AppError(probe.status === 401 ? "unauthorized" : "not_found", probe.status, "not a teleclaude app page");
   }
   const context = await request(mount + "_tc/whoami");
+  const storageUrl = (ns, key) =>
+    mount + "_tc/storage/" + encodeURIComponent(ns) + "/" + encodeURIComponent(key);
+  const jsonBody = (method, body) => ({
+    method,
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+  });
   const theme = () => {
     const tg = globalThis.Telegram && globalThis.Telegram.WebApp;
     if (tg && tg.themeParams) return { ...tg.themeParams };
@@ -31927,7 +32248,39 @@ export async function connect(options = {}) {
         );
       },
     },
-    storage: { get: unavailable, set: unavailable, delete: unavailable, list: unavailable, incr: unavailable, append: unavailable },
+    storage: {
+      async get(ns, key) {
+        try {
+          const { value } = await request(storageUrl(ns, key));
+          return value;
+        } catch (error) {
+          if (error instanceof AppError && error.status === 404 && error.code === "not_found" && /^no key /.test(error.message)) return undefined;
+          throw error;
+        }
+      },
+      async set(ns, key, value) {
+        await request(storageUrl(ns, key), jsonBody("PUT", value === undefined ? null : value));
+      },
+      async delete(ns, key) {
+        await request(storageUrl(ns, key), { method: "DELETE" });
+      },
+      async list(ns, listOptions = {}) {
+        const query = new URLSearchParams();
+        if (listOptions.prefix) query.set("prefix", listOptions.prefix);
+        if (listOptions.limit) query.set("limit", String(listOptions.limit));
+        const suffix = query.toString() ? "?" + query.toString() : "";
+        const { items } = await request(mount + "_tc/storage/" + encodeURIComponent(ns) + suffix);
+        return items;
+      },
+      async incr(ns, key, by = 1) {
+        const { value } = await request(storageUrl(ns, key), jsonBody("POST", { op: "incr", by }));
+        return value;
+      },
+      async append(ns, key, value) {
+        const { length } = await request(storageUrl(ns, key), jsonBody("POST", { op: "append", value }));
+        return length;
+      },
+    },
     events: {
       subscribe(_channels, _onEvent, onState) {
         if (onState) onState("closed");
@@ -32022,7 +32375,11 @@ export declare class AppError extends Error {
 
 export interface TeleclaudeApp extends AppContext {
   api: { call<T = unknown>(route: string, body?: unknown, options?: CallOptions): Promise<T> };
-  /** Not available yet: every call rejects with "unavailable". */
+  /**
+   * The app's storage namespaces (app.json "storage"), within their read and
+   * write rights; per person in "user" scope. get resolves undefined for a
+   * key that isn't set.
+   */
   storage: {
     get<T = unknown>(ns: string, key: string): Promise<T | undefined>;
     set(ns: string, key: string, value: unknown): Promise<void>;
@@ -32062,6 +32419,8 @@ var AppsHttp = class {
   }
   #apps;
   #visits = /* @__PURE__ */ new Map();
+  /** Requests per person (or address) per route and to the storage API, in the current window. */
+  #rates = /* @__PURE__ */ new Map();
   constructor(apps) {
     this.#apps = apps;
   }
@@ -32296,6 +32655,10 @@ var AppsHttp = class {
       );
       return;
     }
+    if (sub === "storage" || sub.startsWith("storage/")) {
+      await this.#storageApi(req, res, app, sub.slice("storage/".length), person2, headers);
+      return;
+    }
     if (sub.startsWith("api/")) {
       const [name = "", ...restPath] = sub.slice("api/".length).split("/");
       const route2 = app.spec.routes[name];
@@ -32308,34 +32671,213 @@ var AppsHttp = class {
         json(res, 405, headers, error("bad_request", `${name} answers ${route2.method}`));
         return;
       }
-      if (route2.handler.type !== "static-json") {
-        json(
-          res,
-          501,
-          headers,
-          error("unavailable", `${route2.handler.type} routes are not available yet`)
-        );
-        return;
-      }
-      if (restPath.length > 0) {
-        json(res, 404, headers, error("not_found", `${name} takes no path`));
-        return;
-      }
-      if (person2.access === "public" && route2.method !== "GET") {
+      const staticRead = route2.handler.type === "static-json" && route2.method === "GET";
+      if (person2.access === "public" && !staticRead) {
         json(res, 403, headers, error("forbidden", "public visitors may only read"));
         return;
       }
-      await this.#serveFile(
-        req,
+      if (!routeAllows(route2.access, person2)) {
+        json(res, 403, headers, error("forbidden", `${name} is not open to you`));
+        return;
+      }
+      const wait = this.#limit(`${app.id}:api:${name}`, req, person2, route2.limits.rate);
+      if (wait !== void 0) {
+        json(res, 429, headers, error("rate_limited", "too many requests"), {
+          "retry-after": String(wait)
+        });
+        return;
+      }
+      switch (route2.handler.type) {
+        case "static-json":
+          if (restPath.length > 0) {
+            json(res, 404, headers, error("not_found", `${name} takes no path`));
+            return;
+          }
+          await this.#serveFile(
+            req,
+            res,
+            app,
+            route2.handler.file,
+            headers,
+            "application/json; charset=utf-8"
+          );
+          return;
+        case "storage":
+          await this.#storageRoute(req, res, app, route2, restPath, person2, headers);
+          return;
+        default:
+          json(
+            res,
+            501,
+            headers,
+            error("unavailable", `${route2.handler.type} routes are not available yet`)
+          );
+          return;
+      }
+    }
+    json(res, 404, headers, error("not_found", "not found"));
+  }
+  /**
+   * `_tc/storage/<ns>[/<key>]`: GET a key, or list the namespace (`?prefix=`,
+   * `?limit=`); PUT a key's value (the body is the JSON value); DELETE a key;
+   * POST `{"op": "incr", "by"}` or `{"op": "append", "value"}` to a key.
+   * Within the namespace's read and write rights; per person in `user` scope.
+   */
+  async #storageApi(req, res, app, rest, person2, headers) {
+    const method = req.method === "HEAD" ? "GET" : req.method ?? "GET";
+    const [ns = "", key, ...more] = rest.split("/");
+    const spec = app.spec.storage[ns];
+    if (spec === void 0 || more.length > 0 || key === "") {
+      json(res, 404, headers, error("not_found", `no storage namespace ${ns}`));
+      return;
+    }
+    if (person2.userId === void 0) {
+      json(res, 403, headers, error("forbidden", "public visitors have no storage"));
+      return;
+    }
+    let request;
+    const query = queryOf(req);
+    if (key === void 0) {
+      if (method === "GET") {
+        request = {
+          op: "list",
+          ...query.has("prefix") && { prefix: query.get("prefix") },
+          ...query.has("limit") && { limit: Number(query.get("limit")) }
+        };
+      }
+    } else if (method === "GET") {
+      request = { op: "get", key };
+    } else if (method === "DELETE") {
+      request = { op: "delete", key };
+    } else if (method === "PUT" || method === "POST") {
+      const body = await readJson(req, spec.maxValue + 1024);
+      if (!body.ok) {
+        json(res, body.status, headers, error(body.code, body.message));
+        return;
+      }
+      if (method === "PUT") {
+        request = { op: "set", key, value: body.value };
+      } else {
+        const fields = body.value ?? {};
+        if (fields.op !== "incr" && fields.op !== "append") {
+          json(res, 400, headers, error("bad_request", 'POST takes {"op": "incr" or "append"}'));
+          return;
+        }
+        request = { op: fields.op, key, by: fields.by, value: fields.value };
+      }
+    }
+    if (request === void 0) {
+      json(res, 405, headers, error("bad_request", "GET, PUT, DELETE or POST"));
+      return;
+    }
+    const writing = STORAGE_WRITES.includes(request.op);
+    if (!rightAllows(writing ? spec.write : spec.read, person2)) {
+      json(
         res,
-        app,
-        route2.handler.file,
+        403,
         headers,
-        "application/json; charset=utf-8"
+        error("forbidden", `you may not ${writing ? "write" : "read"} ${ns}`)
       );
       return;
     }
-    json(res, 404, headers, error("not_found", "not found"));
+    const wait = this.#limit(`${app.id}:storage`, req, person2, STORAGE_API_RATE);
+    if (wait !== void 0) {
+      json(res, 429, headers, error("rate_limited", "too many requests"), {
+        "retry-after": String(wait)
+      });
+      return;
+    }
+    this.#answerStorage(res, app, ns, spec.scope, person2, request, headers);
+  }
+  /** A route whose handler is a storage operation: the key from the path, the body or the query. */
+  async #storageRoute(req, res, app, route2, restPath, person2, headers) {
+    const handler = route2.handler;
+    const spec = app.spec.storage[handler.ns];
+    if (spec === void 0 || restPath.length > 1) {
+      json(res, 404, headers, error("not_found", "not found"));
+      return;
+    }
+    let fields = {};
+    if (route2.method === "POST") {
+      const body = await readJson(req, route2.limits.bodyBytes);
+      if (!body.ok) {
+        json(res, body.status, headers, error(body.code, body.message));
+        return;
+      }
+      if (body.value !== void 0 && body.value !== null) {
+        if (typeof body.value !== "object" || Array.isArray(body.value)) {
+          json(res, 400, headers, error("bad_request", "the body must be a JSON object"));
+          return;
+        }
+        fields = body.value;
+      }
+    } else {
+      const query = queryOf(req);
+      for (const name of ["key", "prefix"]) {
+        if (query.has(name)) {
+          fields[name] = query.get(name);
+        }
+      }
+      if (query.has("limit")) {
+        fields.limit = Number(query.get("limit"));
+      }
+    }
+    const key = restPath[0] ?? fields.key;
+    const writing = STORAGE_WRITES.includes(handler.op);
+    if (!rightAllows(writing ? spec.write : spec.read, person2)) {
+      json(
+        res,
+        403,
+        headers,
+        error("forbidden", `you may not ${writing ? "write" : "read"} ${handler.ns}`)
+      );
+      return;
+    }
+    this.#answerStorage(
+      res,
+      app,
+      handler.ns,
+      spec.scope,
+      person2,
+      {
+        op: handler.op,
+        ...key !== void 0 && { key },
+        ...fields.value !== void 0 && { value: fields.value },
+        ...fields.by !== void 0 && { by: fields.by },
+        ...fields.prefix !== void 0 && { prefix: fields.prefix },
+        ...fields.limit !== void 0 && { limit: fields.limit }
+      },
+      headers
+    );
+  }
+  #answerStorage(res, app, ns, scope, person2, request, headers) {
+    const scopeKey = scope === "user" ? String(person2.userId) : "";
+    const answer2 = this.#apps.storage(app, ns, scopeKey, request);
+    if (!answer2.ok) {
+      json(res, answer2.status, headers, error(answer2.code, answer2.message));
+      return;
+    }
+    const { found: _found, ...result } = answer2.result;
+    json(res, 200, headers, result);
+  }
+  /** Counts a request against a rate; seconds to wait when over it. */
+  #limit(scope, req, person2, rate) {
+    const now = this.#apps.now();
+    const who2 = person2.userId !== void 0 ? `u${person2.userId}` : `a${clientAddress(req)}`;
+    const key = `${scope}:${who2}`;
+    const entry = this.#rates.get(key);
+    if (entry === void 0 || now - entry.start >= rate.windowMs) {
+      if (this.#rates.size > 2e4) {
+        this.#rates.clear();
+      }
+      this.#rates.set(key, { count: 1, start: now });
+      return void 0;
+    }
+    entry.count += 1;
+    if (entry.count <= rate.count) {
+      return void 0;
+    }
+    return Math.max(1, Math.ceil((entry.start + rate.windowMs - now) / 1e3));
   }
   #headers(app) {
     return {
@@ -32353,10 +32895,7 @@ var AppsHttp = class {
   /** Counts an unidentified visitor's request; false once over the per-minute limit. */
   #admitVisitor(req) {
     const now = this.#apps.now();
-    const remote = req.socket.remoteAddress ?? "";
-    const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
-    const forwarded = req.headers["x-forwarded-for"];
-    const address = loopback && typeof forwarded === "string" && forwarded !== "" ? forwarded.split(",")[0].trim() : remote;
+    const address = clientAddress(req);
     const entry = this.#visits.get(address);
     if (entry === void 0 || now - entry.start >= 6e4) {
       if (this.#visits.size > 1e4) {
@@ -32369,6 +32908,71 @@ var AppsHttp = class {
     return entry.count <= PUBLIC_REQUESTS_PER_MINUTE;
   }
 };
+function clientAddress(req) {
+  const remote = req.socket.remoteAddress ?? "";
+  const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+  const forwarded = req.headers["x-forwarded-for"];
+  return loopback && typeof forwarded === "string" && forwarded !== "" ? forwarded.split(",")[0].trim() : remote;
+}
+__name(clientAddress, "clientAddress");
+function routeAllows(access, person2) {
+  if (access === "app") {
+    return true;
+  }
+  if (person2.access === "owner") {
+    return true;
+  }
+  return access !== "owner" && person2.userId !== void 0 && access.includes(person2.userId);
+}
+__name(routeAllows, "routeAllows");
+function rightAllows(right, person2) {
+  if (person2.userId === void 0 || right === "none") {
+    return false;
+  }
+  return right === "access" || person2.access === "owner";
+}
+__name(rightAllows, "rightAllows");
+function queryOf(req) {
+  const url = req.url ?? "";
+  const at = url.indexOf("?");
+  return new URLSearchParams(at < 0 ? "" : url.slice(at + 1));
+}
+__name(queryOf, "queryOf");
+async function readJson(req, cap) {
+  const tooLarge = {
+    ok: false,
+    status: 413,
+    code: "too_large",
+    message: `the body is over ${cap} bytes`
+  };
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > cap) {
+    req.resume();
+    return tooLarge;
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const data = chunk;
+    size += data.length;
+    if (size <= cap) {
+      chunks.push(data);
+    }
+  }
+  if (size > cap) {
+    return tooLarge;
+  }
+  const text2 = Buffer.concat(chunks).toString("utf8").trim();
+  if (text2 === "") {
+    return { ok: true, value: void 0 };
+  }
+  try {
+    return { ok: true, value: JSON.parse(text2) };
+  } catch {
+    return { ok: false, status: 400, code: "bad_request", message: "the body must be JSON" };
+  }
+}
+__name(readJson, "readJson");
 function cookie(req, name) {
   const header2 = req.headers.cookie;
   if (header2 === void 0) {
@@ -32431,6 +33035,118 @@ import { createHash as createHash3, randomBytes as randomBytes4 } from "node:cry
 import { readdir as readdir2, rename, rm as rm2 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
 import path9 from "node:path";
+
+// src/sidecar/app-storage.ts
+var PREFIX = /^[A-Za-z0-9._~-]{0,128}$/;
+function refuse(status, code, message) {
+  return { ok: false, status, code, message };
+}
+__name(refuse, "refuse");
+function runStorage(store, target, request) {
+  const { app, ns } = target;
+  if (request.op === "list") {
+    const prefix2 = request.prefix ?? "";
+    if (typeof prefix2 !== "string" || !PREFIX.test(prefix2)) {
+      return refuse(400, "bad_request", "prefix must be up to 128 of A-Z, a-z, 0-9, ., _, ~ and -");
+    }
+    const limit = request.limit ?? STORAGE_LIST_LIMIT;
+    if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > STORAGE_LIST_LIMIT) {
+      return refuse(400, "bad_request", `limit must be from 1 to ${STORAGE_LIST_LIMIT}`);
+    }
+    const rows = store.storageList(app, ns, target.scopeKey, prefix2, limit);
+    return {
+      ok: true,
+      result: {
+        items: rows.map((row) => ({
+          key: row.key,
+          value: JSON.parse(row.json),
+          ...target.scopeKey === void 0 && row.scopeKey !== "" && { user: Number(row.scopeKey) }
+        }))
+      }
+    };
+  }
+  const keyError = checkStorageKey(request.key);
+  if (keyError !== void 0) {
+    return refuse(400, "bad_request", keyError);
+  }
+  const key = request.key;
+  if (target.scopeKey === void 0) {
+    return refuse(400, "bad_request", `${ns} is per person: say whose key`);
+  }
+  const scopeKey = target.scopeKey;
+  const existing = store.storageGet(app, ns, scopeKey, key);
+  const current = existing === void 0 ? void 0 : JSON.parse(existing.json);
+  switch (request.op) {
+    case "get":
+      return existing === void 0 ? refuse(404, "not_found", `no key ${key}`) : { ok: true, result: { value: current, found: true } };
+    case "delete":
+      store.storageDelete(app, ns, scopeKey, key);
+      return { ok: true, result: {} };
+    case "set":
+      return write(store, target, key, existing, request.value, {});
+    case "incr": {
+      const by = request.by ?? 1;
+      if (typeof by !== "number" || !Number.isSafeInteger(by) || Math.abs(by) > INCR_MAX_STEP) {
+        return refuse(
+          400,
+          "bad_request",
+          `by must be an integer from -${INCR_MAX_STEP} to ${INCR_MAX_STEP}`
+        );
+      }
+      const start = current ?? 0;
+      if (typeof start !== "number" || !Number.isSafeInteger(start)) {
+        return refuse(400, "bad_request", `${key} doesn't hold an integer`);
+      }
+      const value = start + by;
+      if (!Number.isSafeInteger(value)) {
+        return refuse(400, "bad_request", `${key} would overflow`);
+      }
+      return write(store, target, key, existing, value, { value });
+    }
+    case "append": {
+      const list = current ?? [];
+      if (!Array.isArray(list)) {
+        return refuse(400, "bad_request", `${key} doesn't hold a list`);
+      }
+      if (list.length >= APPEND_MAX_ENTRIES) {
+        return refuse(413, "too_large", `${key} holds ${APPEND_MAX_ENTRIES} entries already`);
+      }
+      if (request.value === void 0) {
+        return refuse(400, "bad_request", "append needs a value");
+      }
+      const next = [...list, request.value];
+      return write(store, target, key, existing, next, { length: next.length });
+    }
+  }
+}
+__name(runStorage, "runStorage");
+function write(store, target, key, existing, value, result) {
+  const { app, ns, spec } = target;
+  const scopeKey = target.scopeKey;
+  if (value === void 0) {
+    return refuse(400, "bad_request", "set needs a value (any JSON)");
+  }
+  const json2 = JSON.stringify(value);
+  const size = Buffer.byteLength(json2);
+  if (size > spec.maxValue) {
+    return refuse(
+      413,
+      "too_large",
+      `the value is ${size} bytes; ${ns} keeps at most ${spec.maxValue}`
+    );
+  }
+  if (existing === void 0 && store.storageKeys(app, ns, scopeKey) >= spec.maxKeys) {
+    return refuse(413, "too_large", `${ns} holds ${spec.maxKeys} keys already`);
+  }
+  const bytes2 = Buffer.byteLength(key) + size;
+  const total = store.storageBytes(app) - (existing?.bytes ?? 0) + bytes2;
+  if (total > target.capBytes) {
+    return refuse(413, "too_large", `the app's storage is full (${target.capBytes} bytes)`);
+  }
+  store.storagePut(app, ns, scopeKey, key, json2, bytes2, target.now);
+  return { ok: true, result };
+}
+__name(write, "write");
 
 // src/sidecar/apps-snapshot.ts
 import { createHash as createHash2, randomBytes as randomBytes3 } from "node:crypto";
@@ -32771,10 +33487,85 @@ var AppsService = class {
         return { summary: this.#listSummary(), apps: this.live().map((app) => this.info(app)) };
       case "reload":
         return this.#serial(() => this.#reload(action.app));
+      case "storage":
+        return this.#storageBySession(action);
     }
+  }
+  /** The bytes an app's storage may hold: the config's cap, or the app's own lower one. */
+  storageCap(app) {
+    const config = this.#deps.config.storageBytes ?? DEFAULT_STORAGE_BYTES;
+    return Math.min(config, app.spec.storageBytes ?? config);
+  }
+  /** Runs a storage operation on an app's namespace, for a scope (see runStorage). */
+  storage(app, ns, scopeKey, request) {
+    const spec = app.spec.storage[ns];
+    if (spec === void 0) {
+      return { ok: false, status: 404, code: "not_found", message: `no storage namespace ${ns}` };
+    }
+    const answer2 = runStorage(
+      this.#deps.store,
+      { app: app.id, ns, spec, scopeKey, capBytes: this.storageCap(app), now: this.#now() },
+      request
+    );
+    if (answer2.ok && STORAGE_WRITES.includes(request.op)) {
+      this.#deps.events.debug("apps.storage_written", "an app's storage changed", {
+        app: app.id,
+        ns,
+        op: request.op
+      });
+    }
+    return answer2;
+  }
+  /** The session reads or writes an app's storage, in any scope (the owner's agent). */
+  #storageBySession(action) {
+    const app = this.#apps.get(action.app);
+    if (app === void 0 || app.discardedAt !== void 0) {
+      throw new AppsError(`there is no app ${action.app}`);
+    }
+    const spec = app.spec.storage[action.ns];
+    if (spec === void 0) {
+      const declared = Object.keys(app.spec.storage);
+      throw new AppsError(
+        `${app.id} has no storage namespace ${action.ns}` + (declared.length > 0 ? ` (it has ${declared.join(", ")})` : "")
+      );
+    }
+    let scopeKey = "";
+    if (spec.scope === "user") {
+      scopeKey = action.user === void 0 ? void 0 : String(action.user);
+      if (scopeKey === void 0 && action.op !== "list") {
+        throw new AppsError(`${action.ns} is per person: give user, whose key it is`);
+      }
+    } else if (action.user !== void 0) {
+      throw new AppsError(`${action.ns} is shared by the app: leave out user`);
+    }
+    const answer2 = this.storage(app, action.ns, scopeKey, {
+      op: action.op,
+      ...action.key !== void 0 && { key: action.key },
+      ...action.value !== void 0 && { value: action.value },
+      ...action.by !== void 0 && { by: action.by },
+      ...action.prefix !== void 0 && { prefix: action.prefix },
+      ...action.limit !== void 0 && { limit: action.limit }
+    });
+    if (!answer2.ok) {
+      if (answer2.status === 404 && action.op === "get") {
+        return { summary: `${action.ns}/${action.key} is not set`, storage: { found: false } };
+      }
+      throw new AppsError(answer2.message);
+    }
+    const where = `${app.id} ${action.ns}${scopeKey !== void 0 && scopeKey !== "" ? ` (user ${scopeKey})` : ""}`;
+    const summaries = {
+      get: `${where}: ${action.key}`,
+      set: `Set ${action.key} in ${where}`,
+      delete: `Deleted ${action.key} from ${where}`,
+      list: `${answer2.result.items?.length ?? 0} key(s) in ${where}`,
+      incr: `${action.key} in ${where} is now ${String(answer2.result.value)}`,
+      append: `Appended to ${action.key} in ${where}: ${answer2.result.length} entries`
+    };
+    return { summary: summaries[action.op], storage: answer2.result };
   }
   info(app) {
     const bytes2 = Object.values(app.files).reduce((sum, file) => sum + file.size, 0);
+    const storageBytes = this.#deps.store.storageBytes(app.id);
     const discardAt = app.kind === "config" ? void 0 : Math.min(
       app.spec.expiresAt ?? Number.POSITIVE_INFINITY,
       Math.max(app.updatedAt, app.lastUsedAt ?? 0) + this.#unusedAfter()
@@ -32789,6 +33580,7 @@ var AppsService = class {
       access: describeAccess(app.spec.access),
       files: Object.keys(app.files).length,
       bytes: bytes2,
+      ...storageBytes > 0 && { storageBytes },
       ...app.command !== void 0 && { command: `/${app.command.name}` },
       ...app.createdBy !== void 0 && { createdBy: app.createdBy },
       updatedAt: app.updatedAt,
@@ -32956,12 +33748,15 @@ var AppsService = class {
     });
     const notes = [];
     const unserved = Object.entries(spec.routes).filter(
-      ([, route2]) => route2.handler.type !== "static-json"
+      ([, route2]) => route2.handler.type !== "static-json" && route2.handler.type !== "storage"
     );
     if (unserved.length > 0) {
       notes.push(
-        `routes ${unserved.map(([name]) => name).join(", ")} are kept but answer 501 until storage and model routes are available`
+        `routes ${unserved.map(([name]) => name).join(", ")} are kept but answer 501 until model routes are available`
       );
+    }
+    if (Object.values(spec.storage).some((ns) => ns.notify)) {
+      notes.push("storage notify takes effect once live updates are available");
     }
     if (moved) {
       notes.push(`moved from ${existing.mount}: earlier links and sessions ended`);
@@ -34722,11 +35517,11 @@ var SidecarTelemetry = class {
     return this.registry.collect();
   }
   /** Appends a metrics snapshot to `write` every `intervalMs` (and once at stop). */
-  startWriting(write, resource, scope, intervalMs) {
+  startWriting(write2, resource, scope, intervalMs) {
     this.stopWriting();
     const flush = /* @__PURE__ */ __name(() => {
       try {
-        write(encodeMetricsLine(this.snapshot(), resource, scope, this.startedAt, this.#now()));
+        write2(encodeMetricsLine(this.snapshot(), resource, scope, this.startedAt, this.#now()));
       } catch {
       }
     }, "flush");
@@ -39914,6 +40709,18 @@ var APPS_SCHEMA = `
     expires_at  INTEGER NOT NULL
   );
 `;
+var APP_STORAGE_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS app_storage (
+    app         TEXT    NOT NULL,
+    ns          TEXT    NOT NULL,
+    scope_key   TEXT    NOT NULL,
+    key         TEXT    NOT NULL,
+    value       TEXT    NOT NULL,
+    bytes       INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (app, ns, scope_key, key)
+  );
+`;
 function fromRow(row) {
   return {
     id: row.id,
@@ -39921,7 +40728,7 @@ function fromRow(row) {
     mount: row.mount,
     title: row.title,
     version: row.version,
-    spec: JSON.parse(row.spec),
+    spec: normalizeSpec(JSON.parse(row.spec)),
     files: JSON.parse(row.files),
     digest: row.digest,
     sourceDir: row.source_dir,
@@ -40009,10 +40816,61 @@ var AppStore = class {
     ).run(at, reason, id);
     this.revoke(id);
   }
-  /** Forgets an app entirely (a discarded one, after a while; a permanent one gone from the config). */
+  /**
+   * Forgets an app entirely, its storage too (a discarded one, after a
+   * while; a permanent one gone from the config).
+   */
   remove(id) {
     this.#db.prepare("DELETE FROM apps WHERE id = ?").run(id);
+    this.#db.prepare("DELETE FROM app_storage WHERE app = ?").run(id);
     this.revoke(id);
+  }
+  storageGet(app, ns, scopeKey, key) {
+    const row = this.#db.prepare(
+      "SELECT value, bytes FROM app_storage WHERE app = ? AND ns = ? AND scope_key = ? AND key = ?"
+    ).get(app, ns, scopeKey, key);
+    return row === void 0 ? void 0 : { key, scopeKey, json: row.value, bytes: row.bytes };
+  }
+  storagePut(app, ns, scopeKey, key, json2, bytes2, at) {
+    this.#db.prepare(
+      `INSERT INTO app_storage (app, ns, scope_key, key, value, bytes, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (app, ns, scope_key, key) DO UPDATE SET value = excluded.value,
+           bytes = excluded.bytes, updated_at = excluded.updated_at`
+    ).run(app, ns, scopeKey, key, json2, bytes2, at);
+  }
+  storageDelete(app, ns, scopeKey, key) {
+    const result = this.#db.prepare("DELETE FROM app_storage WHERE app = ? AND ns = ? AND scope_key = ? AND key = ?").run(app, ns, scopeKey, key);
+    return Number(result.changes) > 0;
+  }
+  /** Values of a namespace by key (one scope, or every scope), from a prefix. */
+  storageList(app, ns, scopeKey, prefix2, limit) {
+    const like = `${prefix2.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    const rows = scopeKey === void 0 ? this.#db.prepare(
+      `SELECT scope_key, key, value, bytes FROM app_storage
+               WHERE app = ? AND ns = ? AND key LIKE ? ESCAPE '\\'
+               ORDER BY key, scope_key LIMIT ?`
+    ).all(app, ns, like, limit) : this.#db.prepare(
+      `SELECT scope_key, key, value, bytes FROM app_storage
+               WHERE app = ? AND ns = ? AND scope_key = ? AND key LIKE ? ESCAPE '\\'
+               ORDER BY key LIMIT ?`
+    ).all(app, ns, scopeKey, like, limit);
+    return rows.map((row) => ({
+      key: row.key,
+      scopeKey: row.scope_key,
+      json: row.value,
+      bytes: row.bytes
+    }));
+  }
+  /** Keys a namespace holds in one scope. */
+  storageKeys(app, ns, scopeKey) {
+    const row = this.#db.prepare("SELECT count(*) AS n FROM app_storage WHERE app = ? AND ns = ? AND scope_key = ?").get(app, ns, scopeKey);
+    return row.n;
+  }
+  /** Bytes an app's storage holds. */
+  storageBytes(app) {
+    const row = this.#db.prepare("SELECT coalesce(sum(bytes), 0) AS n FROM app_storage WHERE app = ?").get(app);
+    return row.n;
   }
   /** Ends every session and ticket of an app (discard, move). */
   revoke(id) {
@@ -41188,7 +42046,7 @@ function storePath(bot, dir = dataDir()) {
   return path12.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 33;
+var SCHEMA_VERSION = 34;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -41658,6 +42516,7 @@ var MessageStore = class _MessageStore {
     db.exec(WATCH_SCHEMA);
     db.exec(DM_TOPICS_SCHEMA);
     db.exec(APPS_SCHEMA);
+    db.exec(APP_STORAGE_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }

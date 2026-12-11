@@ -7620,6 +7620,11 @@ var DEFAULT_MAX_APPS = 30;
 var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
 var DEFAULT_UNUSED_AFTER_MS = 7 * DAY_MS;
+var DEFAULT_STORAGE_BYTES = 5 * 1024 * 1024;
+var DEFAULT_MAX_VALUE = 4 * 1024;
+var MAX_MAX_VALUE = 64 * 1024;
+var DEFAULT_ROUTE_BODY = 64 * 1024;
+var MAX_ROUTE_BODY = 1024 * 1024;
 var TICKET_TTL_MS = 10 * 60 * 1e3;
 var SESSION_MAX_MS = 7 * DAY_MS;
 var RESERVED_MOUNTS = ["/webhooks/", "/health/", "/_tc/"];
@@ -9936,7 +9941,14 @@ function parseWebhooks(value, where) {
   return { host, port, basePath, ...github !== void 0 && { github } };
 }
 __name(parseWebhooks, "parseWebhooks");
-var APPS_KEYS = ["public-url", "max-apps", "max-app-bytes", "unused-after", "permanent"];
+var APPS_KEYS = [
+  "public-url",
+  "max-apps",
+  "max-app-bytes",
+  "storage-bytes",
+  "unused-after",
+  "permanent"
+];
 var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
 function parseApps(value, where, baseDir) {
   const map = expectMap(value, where);
@@ -9954,6 +9966,10 @@ function parseApps(value, where, baseDir) {
   const maxAppBytes = map["max-app-bytes"] === void 0 ? DEFAULT_MAX_APP_BYTES : parseBytes(map["max-app-bytes"]);
   if (maxAppBytes === void 0 || maxAppBytes > 512 * 1024 * 1024) {
     throw new ConfigError(`${where}.max-app-bytes must be a size such as 20MiB (at most 512MiB)`);
+  }
+  const storageBytes = map["storage-bytes"] === void 0 ? DEFAULT_STORAGE_BYTES : parseBytes(map["storage-bytes"]);
+  if (storageBytes === void 0 || storageBytes > 1024 * 1024 * 1024) {
+    throw new ConfigError(`${where}.storage-bytes must be a size such as 5MiB (at most 1GiB)`);
   }
   const unusedAfterMs = map["unused-after"] === void 0 ? DEFAULT_UNUSED_AFTER_MS : parseDuration(map["unused-after"], `${where}.unused-after`);
   if (unusedAfterMs < 2 * DAY_MS) {
@@ -10003,7 +10019,14 @@ function parseApps(value, where, baseDir) {
       });
     }
   }
-  return { publicUrl: publicUrl.trim(), maxApps, maxAppBytes, unusedAfterMs, permanent };
+  return {
+    publicUrl: publicUrl.trim(),
+    maxApps,
+    maxAppBytes,
+    storageBytes,
+    unusedAfterMs,
+    permanent
+  };
 }
 __name(parseApps, "parseApps");
 function checkWebhookListeners(bots, source) {

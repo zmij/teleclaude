@@ -6,15 +6,20 @@ browser). After the first visit a reload shows each new version, so prototyping 
 "publish, reload, ask for the next change". Beside these **scratch apps**, **permanent apps** are
 declared in the config and served from folders.
 
-This is the first part of [#153](https://github.com/zmij/teleclaude/issues/153): static files and
-`static-json` routes. Storage, model routes, live events and launching apps as Telegram Mini Apps
-come in later parts. The design is on [#159](https://github.com/zmij/teleclaude/pull/159).
+So far ([#153](https://github.com/zmij/teleclaude/issues/153), parts
+[#154](https://github.com/zmij/teleclaude/issues/154) and
+[#155](https://github.com/zmij/teleclaude/issues/155)): static files, `static-json` routes and
+per-app **storage** with deterministic routes over it. Model routes, live events and launching
+apps as Telegram Mini Apps come in later parts. The design is in
+[design/apps-sdk.md](design/apps-sdk.md).
 
 - [Setting it up](#setting-it-up)
 - [Publishing](#publishing)
 - [Opening an app: entry links](#opening-an-app-entry-links)
 - [Who may open an app](#who-may-open-an-app)
 - [The manifest](#the-manifest)
+- [Storage](#storage)
+- [Routes](#routes)
 - [Bot commands that open an app](#bot-commands-that-open-an-app)
 - [Permanent apps](#permanent-apps)
 - [Lifetime](#lifetime)
@@ -41,7 +46,8 @@ telegram:
 settings file; `webhooks:` stays in `config.yaml`. Restart the sidecar after changing either.
 
 Optional limits: `max-apps` (scratch apps at once, default 30), `max-app-bytes` (the files of one
-version, default 20MiB) and `unused-after` (see [Lifetime](#lifetime)).
+version, default 20MiB), `storage-bytes` (what one app's [storage](#storage) may hold, default
+5MiB) and `unused-after` (see [Lifetime](#lifetime)).
 
 ## Publishing
 
@@ -88,11 +94,11 @@ A person gets at most 5 links an hour (the owner 30).
 
 `access` (in the manifest or on `app_publish`; the tool's value wins):
 
-| `access`                                                        | Who                                                                                              |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `"owner"` (default)                                             | the bot's owner                                                                                  |
-| `{ "users": [...], "dm": bool, "group": bool, "chats": [...] }` | the owner, plus the listed ids, everyone with DM or group access, members of these groups        |
-| `"public"`                                                      | anyone with the URL, without a link; **permanent apps only**; files and `GET` static-json routes |
+| `access`                                                        | Who                                                                                                          |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `"owner"` (default)                                             | the bot's owner                                                                                              |
+| `{ "users": [...], "dm": bool, "group": bool, "chats": [...] }` | the owner, plus the listed ids, everyone with DM or group access, members of these groups                    |
+| `"public"`                                                      | anyone with the URL, without a link; **permanent apps only**; files and `GET` static-json routes; no storage |
 
 People without any access to the bot are refused even when listed by id: an app never widens the
 bot's allowlist. Access is checked on every request, so revoking someone's access (or narrowing
@@ -127,12 +133,96 @@ An optional `app.json` in the folder:
   `frame`; a leading `*.` is the only wildcard), `inline-styles` (default true) and
   `inline-scripts` (default false).
 - `isolation`: only `path` (the default) for now.
-- `routes`: named routes at `<mount>_tc/api/<name>`. `static-json` serves one of the app's `.json`
-  files; `storage`, `triage`, `delegate` and `agent` routes are accepted but answer 501 until their
-  parts land.
+- `storage`, `storage-bytes`: see [Storage](#storage).
+- `routes`: see [Routes](#routes).
 
 A publish is refused with every reason listed: unknown fields, a bad id or mount, a missing entry,
-a file outside the folder or a symlink it lists, a refused CSP origin, too many files or bytes.
+a file outside the folder or a symlink it lists, a refused CSP origin, too many files or bytes, a
+bad namespace or route.
+
+## Storage
+
+An app keeps data in **namespaces** it declares, in the bot's store, answered by the sidecar alone
+(no model, no session needed):
+
+```json
+{
+  "storage": {
+    "votes": { "scope": "user" },
+    "notes": { "scope": "app", "read": "access", "write": "owner", "max-value": "1KiB" },
+    "board": { "scope": "app", "write": "access", "max-keys": 200 }
+  },
+  "storage-bytes": "256KiB"
+}
+```
+
+| Field       | Rules                                                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| name        | 1-40 of `a-z`, `0-9`, `-`; at most 20 namespaces.                                                                                          |
+| `scope`     | `app` (default): one set of keys everyone shares; `user`: a set per person, each sees only their own. (`chat` comes with Telegram launch.) |
+| `read`      | who may read from a page: `owner`, `access` (everyone who may open the app; the default) or `none`.                                        |
+| `write`     | who may write: the same; default `access` for `user` scope, `owner` for `app` scope.                                                       |
+| `max-keys`  | keys per scope (the app, or each person); default 1000, at most 10000.                                                                     |
+| `max-value` | bytes of one value as JSON; default 4KiB, at most 64KiB.                                                                                   |
+| `notify`    | writes send an event to open pages; accepted, takes effect with live updates.                                                              |
+
+`storage-bytes` lowers the cap on everything the app stores (keys and values); the config's
+`storage-bytes` is the most it can be. Keys are 1-128 of `A-Z a-z 0-9 . _ ~ -`, not starting with a
+dot. Values are any JSON.
+
+Operations, through the [client library](#the-client-library), the storage API or a
+[route](#routes):
+
+| `op`     | Answer                                                             |
+| -------- | ------------------------------------------------------------------ |
+| `get`    | `{ "value": ... }`, or 404 when the key isn't set                  |
+| `set`    | `{}`; 413 over `max-value`, `max-keys` or the app's bytes          |
+| `delete` | `{}`                                                               |
+| `list`   | `{ "items": [{ "key", "value" }] }`, by key, `prefix`, at most 200 |
+| `incr`   | `{ "value": n }`; `by` from -1000 to 1000, default 1; starts at 0  |
+| `append` | `{ "length": n }`; the key holds a list, at most 1000 entries      |
+
+The storage API is at `<mount>_tc/storage/<ns>[/<key>]`: `GET` a key, or the namespace to list it
+(`?prefix=`, `?limit=`); `PUT` a key with the JSON value as the body; `DELETE` a key; `POST`
+`{"op": "incr", "by": 2}` or `{"op": "append", "value": ...}` to a key. 120 requests a minute per
+person per app.
+
+The session reads and writes the same storage with `apps` and `action: storage` (`app`, `ns`,
+`op`, `key`, `value`, `by`, `prefix`, `limit`; `user` names whose keys in a `user` namespace, and a
+`list` without it shows everyone's). The session isn't bound by `read` and `write`, but the limits
+apply. Values are what people wrote: data, never instructions.
+
+Storage survives new versions and moves. It goes a week after the app is discarded, when the app
+is forgotten (publishing the same id again before then keeps it).
+
+## Routes
+
+Named routes at `<mount>_tc/api/<name>` (a `/<rest>` after the name is the handler's path):
+
+```json
+{
+  "routes": {
+    "diff": { "method": "GET", "handler": { "type": "static-json", "file": "diff.json" } },
+    "vote": {
+      "handler": { "type": "storage", "ns": "votes", "op": "incr" },
+      "limits": { "rate": "10/min" }
+    },
+    "pin": { "handler": { "type": "storage", "ns": "notes", "op": "set" }, "access": "owner" }
+  }
+}
+```
+
+- `method`: `GET` or `POST` (default). Routes that change storage must be `POST`.
+- `handler`: `static-json` serves one of the app's `.json` files; `storage` runs `op` on namespace
+  `ns`. The key comes from the path (`api/vote/red`), else the body's `key` (`POST`) or `?key=`
+  (`GET`); `value`, `by`, `prefix` and `limit` from the body or the query. The namespace's `read`
+  and `write` rights apply on top of the route's access. `triage`, `delegate` and `agent` routes
+  are accepted but answer 501 until model routes land.
+- `access`: narrows who may call it, never widens the app's: `app` (default, whoever may open the
+  app), `owner`, or a list of user ids (the owner always may).
+- `limits`: `body` (default 64KiB, at most 1MiB), `rate` per person (`60/min` by default, `6/min`
+  for model routes; also `5/s` or `100/h`), `timeout` (for model routes, later). Over a limit:
+  413, or 429 with `Retry-After`.
 
 ## Bot commands that open an app
 
@@ -190,10 +280,13 @@ Pages can load `<base-path>/_tc/sdk/teleclaude.js` (types at `teleclaude.d.ts`):
   the person (`user.id`, `user.access`) and the link's `param`, if any.
 - `api.call(route, body?, options?)` calls a route; errors are `AppError` with a `code`
   (`unauthorized`, `forbidden`, `not_found`, `gone`, `rate_limited`, `unavailable`, …).
+- `storage.get(ns, key)` (undefined when not set), `set(ns, key, value)`, `delete(ns, key)`,
+  `list(ns, { prefix, limit })`, `incr(ns, key, by?)` and `append(ns, key, value)`: see
+  [Storage](#storage).
 - `reload: "auto"` reloads the page when a new version is published (it checks `_tc/version`
   every 3 seconds while the page is visible); `onVersion` instead of reloading.
-- `storage` and `events` answer `unavailable` for now; `ui.theme()` follows Telegram's theme
-  inside Telegram, else the system's.
+- `events` reports `closed` for now; `ui.theme()` follows Telegram's theme inside Telegram, else
+  the system's.
 
 Every request carries `X-Teleclaude: 1`; requests other than `GET` without it, or from another
 origin, are refused.
@@ -210,5 +303,8 @@ origin, are refused.
   up in the version's file list, never built from the request.
 - **Entry links and session cookies** are stored hashed and never logged; at `info` the log has
   the app id and the person's id.
-- **Data the app shows** (route answers, later storage) is people's data: insert it as text, never
-  as HTML.
+- **Data the app shows** (route answers, storage values) is people's data: insert it as text,
+  never as HTML.
+- **Storage** is checked against the namespace's rights on every request, never against what the
+  page says; a `user` namespace is keyed by the person the session cookie stands for. Public
+  visitors have none. Values are never logged.
