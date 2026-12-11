@@ -636,7 +636,7 @@ export class AppsService {
     if ("error" in read) {
       throw new AppsError(read.error);
     }
-    // On a republish the title, access and expiry carry over unless the call or
+    // On a republish the title, access, expiry and isolation carry over unless the call or
     // app.json gives new ones, as the mount does: a republish shouldn't quietly
     // lock people out.
     const manifest =
@@ -658,6 +658,12 @@ export class AppsService {
       action.access === undefined &&
       manifest.access === undefined
         ? ["access"]
+        : []),
+      // Path isolation is the default anyway.
+      ...(previous?.spec.isolation === "sandbox" &&
+      action.isolation === undefined &&
+      manifest.isolation === undefined
+        ? ["sandbox isolation"]
         : []),
       ...(previous?.spec.expiresAt !== undefined &&
       action.expires === undefined &&
@@ -682,6 +688,7 @@ export class AppsService {
           previous: {
             title: previous.spec.title,
             access: previous.spec.access,
+            isolation: previous.spec.isolation,
             ...(previous.spec.expiresAt !== undefined && { expiresAt: previous.spec.expiresAt }),
           },
         }),
@@ -833,7 +840,7 @@ export class AppsService {
     }
     if (kept.length > 0 && spec.id === previous?.id) {
       notes.push(
-        `kept the previous version's ${kept.join(" and ")} (access: ${describeAccess(spec.access)}); pass access or expires to change them`,
+        `kept the previous version's ${kept.join(", ")} (access: ${describeAccess(spec.access)}, isolation: ${spec.isolation}); pass access, expires or isolation to change them`,
       );
     }
     const first = !live || moved;

@@ -600,11 +600,11 @@ export function parseAppSpec(
     now: number;
     allowPublic: boolean;
     /**
-     * The app's current version, on a republish: its title, access and expiry
+     * The app's current version, on a republish: its title, access, expiry and isolation
      * stay unless the call or app.json gives new ones (call, then app.json, then
      * this).
      */
-    previous?: Pick<AppSpec, "title" | "access" | "expiresAt">;
+    previous?: Pick<AppSpec, "title" | "access" | "expiresAt" | "isolation">;
   },
 ): AppSpec | { errors: string[] } {
   const errors: string[] = [];
@@ -685,7 +685,7 @@ export function parseAppSpec(
   } else if (access === "public" && !options.allowPublic) {
     errors.push("access public is only for permanent apps declared in the config");
   }
-  const isolation = overrides.isolation ?? map.isolation ?? "path";
+  const isolation = overrides.isolation ?? map.isolation ?? options.previous?.isolation ?? "path";
   if (isolation !== "path" && isolation !== "sandbox") {
     errors.push(
       isolation === "origin"

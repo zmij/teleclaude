@@ -160,10 +160,10 @@ body {
 
 - The files are a **snapshot**: edit, then publish again. The same id replaces the app; an
   unchanged folder is a no-op.
-- **Republishing keeps what you don't pass.** `access`, `expires` and `title` come from the call,
-  else the folder's `app.json`, else the previous version, the same as the mount. The result
-  says when access or expiry was kept. To change access, pass it (or change `app.json`); a
-  discarded app starts afresh.
+- **Republishing keeps what you don't pass.** `access`, `expires`, `title` and `isolation` come
+  from the call, else the folder's `app.json`, else the previous version, the same as the mount.
+  The result says when access, expiry or sandbox isolation was kept. To change one, pass it (or
+  change `app.json`); a discarded app starts afresh.
 - Each publish is a new **version**. Open pages with `reload: "auto"` reload themselves, so
   don't send new links for new versions.
 - **The fast loop:** keep the app open on the phone, edit the files, and `app_publish` again with

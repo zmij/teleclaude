@@ -292,7 +292,7 @@ describe("publishing", () => {
     await writeFile(path.join(dir, "index.html"), "v2");
     const outcome = await publish(dir);
     expect(outcome.summary).toMatch(/Updated demo version 2/);
-    expect(outcome.notes?.join("\n")).toMatch(/kept the previous version's access and expiry/);
+    expect(outcome.notes?.join("\n")).toMatch(/kept the previous version's access, expiry/);
     const app = h.service.get("demo");
     expect(app?.spec.access).toEqual(first?.spec.access);
     expect(app?.spec.expiresAt).toBe(first?.spec.expiresAt);
@@ -318,12 +318,31 @@ describe("publishing", () => {
     expect(h.service.get("demo")?.spec.access).toBe("owner");
   });
 
+  it("keeps sandbox isolation on a republish, and switches when told to", async () => {
+    const dir = await folder("demo", { "index.html": "v1" });
+    await publish(dir, { isolation: "sandbox" });
+    await writeFile(path.join(dir, "index.html"), "v2");
+    const kept = await publish(dir);
+    expect(h.service.get("demo")?.spec.isolation).toBe("sandbox");
+    expect(kept.notes?.join("\n")).toMatch(/kept the previous version's sandbox isolation/);
+    await writeFile(path.join(dir, "app.json"), JSON.stringify({ isolation: "path" }));
+    await writeFile(path.join(dir, "index.html"), "v3");
+    const switched = await publish(dir);
+    expect(h.service.get("demo")?.spec.isolation).toBe("path");
+    expect(switched.notes?.join("\n") ?? "").not.toMatch(/isolation/);
+    // The call wins over app.json.
+    await writeFile(path.join(dir, "index.html"), "v4");
+    await publish(dir, { isolation: "sandbox" });
+    expect(h.service.get("demo")?.spec.isolation).toBe("sandbox");
+  });
+
   it("starts a discarded app afresh: nothing is kept from before", async () => {
     const dir = await folder("demo", { "index.html": "v1" });
-    await publish(dir, { access: { dm: true }, title: "Demo" });
+    await publish(dir, { access: { dm: true }, title: "Demo", isolation: "sandbox" });
     await h.service.run({ kind: "discard", app: "demo" }, "session test");
     await publish(dir);
     expect(h.service.get("demo")?.spec.access).toBe("owner");
+    expect(h.service.get("demo")?.spec.isolation).toBe("path");
     expect(h.service.get("demo")?.title).toBe("demo");
   });
 

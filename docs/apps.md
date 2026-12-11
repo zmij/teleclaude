@@ -99,9 +99,10 @@ version, default 20MiB), `storage-bytes` (what one app's [storage](#storage) may
 at the app's **mount**:
 
 - the same `id` again replaces the app (create or replace in one call); an unchanged folder is a
-  no-op that says so. A republish keeps the app's `access`, `expires` and `title` unless the call
-  or `app.json` gives new ones (the call wins over `app.json`, which wins over the previous
-  version), as it keeps the mount; the result says when access or expiry was kept. A discarded
+  no-op that says so. A republish keeps the app's `access`, `expires`, `title` and `isolation`
+  unless the call or `app.json` gives new ones (the call wins over `app.json`, which wins over the
+  previous version), as it keeps the mount; the result says when access, expiry or sandbox
+  isolation was kept. A discarded
   app starts afresh;
 - `mount` is any path you choose, such as `/proto/cats/` (lower case, starting and ending with `/`,
   up to 6 segments); without one the app gets `/apps/<id>/`. Mounts can't nest (`/proto/` and
