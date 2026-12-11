@@ -4230,6 +4230,87 @@ describe("sidecar with Telegram, store and sessions", () => {
     await vi.waitFor(() => expect(events).toContainEqual({ type: "polling-resumed" }));
   });
 
+  describe("the owner's private chat with topics", () => {
+    const TOPIC = 77;
+    const inTopic = (text: string): TgMessage => ({
+      ...dm(OWNER, text),
+      is_topic_message: true,
+      message_thread_id: TOPIC,
+    });
+    const toOwner = () => telegram.sent.filter((s) => s.chatId === OWNER);
+
+    async function restartWith(changes: Partial<BotConfig>) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, ...changes },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    it("sends alerts to the topic the owner last wrote in", async () => {
+      await telegram.receive(inTopic("hello"));
+      telegram.fail({ kind: "conflict" });
+      await vi.waitFor(() =>
+        expect(toOwner().at(-1)?.text).toContain("stopped receiving Telegram messages"),
+      );
+      expect(toOwner().at(-1)?.threadId).toBe(TOPIC);
+    });
+
+    it("sends access requests there, and remembers the topic across a restart", async () => {
+      await telegram.receive(inTopic("hello"));
+      await restartWith({
+        strangers: { route: "refuse", ratePerHour: 3, askOwner: true, groups: new Map() },
+      });
+      await telegram.receive(dm(STRANGER, "let me in"));
+      const request = toOwner().find((s) => s.text.startsWith("🙋 Access request"));
+      expect(request?.threadId).toBe(TOPIC);
+      // Recorded in that topic too, so history by topic finds it.
+      const [messageId] =
+        [...telegram.keyboards.entries()].find(([, k]) =>
+          k.inline_keyboard.flat().some((b) => b.callback_data?.startsWith(`s:${STRANGER}:`)),
+        ) ?? [];
+      expect(store.threadOf(OWNER, messageId as number)).toBe(TOPIC);
+    });
+
+    it("follows the owner to another topic, and out of topics", async () => {
+      await telegram.receive(inTopic("hello"));
+      await telegram.receive({
+        ...dm(OWNER, "over here"),
+        is_topic_message: true,
+        message_thread_id: 88,
+      });
+      telegram.fail({ kind: "conflict" });
+      await vi.waitFor(() => expect(toOwner().at(-1)?.threadId).toBe(88));
+    });
+
+    it("leaves a chat without topics as it was", async () => {
+      await telegram.receive(dm(OWNER, "hello"));
+      telegram.fail({ kind: "conflict" });
+      await vi.waitFor(() =>
+        expect(toOwner().at(-1)?.text).toContain("stopped receiving Telegram messages"),
+      );
+      expect(toOwner().at(-1)?.threadId).toBeUndefined();
+    });
+
+    it("keeps a thread the session names", async () => {
+      await telegram.receive(inTopic("hello"));
+      await attachedSession("a");
+      await request({
+        type: "send",
+        sessionId: "a",
+        text: "elsewhere",
+        chatId: OWNER,
+        threadId: 5,
+      });
+      expect(toOwner().at(-1)).toMatchObject({ text: "elsewhere", threadId: 5 });
+    });
+  });
+
   describe("owner alerts", () => {
     const ownerTexts = () =>
       telegram.sent.flatMap((s, i) =>

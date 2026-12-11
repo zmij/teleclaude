@@ -1087,6 +1087,19 @@ export class MessageStore {
     return row?.received_at;
   }
 
+  /**
+   * The thread of a sender's latest stored message in a chat: undefined when it
+   * was in none, or nothing from them is stored.
+   */
+  lastThreadFrom(chatId: number, senderId: number): number | undefined {
+    const row = this.#db
+      .prepare(
+        "SELECT thread_id FROM messages WHERE chat_id = ? AND sender_id = ? ORDER BY id DESC LIMIT 1",
+      )
+      .get(chatId, senderId) as { thread_id: number | null } | undefined;
+    return row?.thread_id ?? undefined;
+  }
+
   /** The thread a stored message was in, if any. */
   threadOf(chatId: number, messageId: number): number | undefined {
     const row = this.#db

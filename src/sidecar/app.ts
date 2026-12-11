@@ -76,6 +76,7 @@ import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { MembershipLearner } from "./membership.js";
 import { noticeSilent } from "./notices.js";
+import { OwnerTopic, ownerTopicPort } from "./owner-topic.js";
 import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 import { PermissionRelay } from "./permission-relay.js";
 import { PollManager } from "./polls.js";
@@ -387,7 +388,14 @@ export interface Sidecar {
  * attached session, and private messages from strangers are refused.
  */
 export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
-  const { bot, telegram, store, log } = deps;
+  const { bot, store, log } = deps;
+  // In a private chat with topics, the sidecar's messages to the owner go to the
+  // topic the owner last wrote in (see owner-topic.ts); the pinned status board
+  // stays outside, through deps.telegram.
+  const ownerTopic = new OwnerTopic(bot.ownerId, () =>
+    store.lastThreadFrom(bot.ownerId, bot.ownerId),
+  );
+  const telegram = ownerTopicPort(deps.telegram, ownerTopic);
   // Metrics and spans; tests that don't care get an in-memory one that writes nothing.
   const telemetry = deps.telemetry ?? new SidecarTelemetry();
   /** Spans of admin actions waiting for the owner's confirmation, by action id. */
@@ -616,6 +624,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     by: string,
     extras?: ButtonsOption & DeliveryOption,
   ): Promise<number[]> => {
+    threadId = ownerTopic.resolve(chatId, threadId);
     const messageIds = await withButtons(chatId, extras, false, (keyboard) =>
       telegram.send(chatId, text, {
         threadId,
@@ -1674,8 +1683,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     store,
     ownerId: bot.ownerId,
     sendToOwner: async (text, keyboard) => {
-      const messageIds = await telegram.send(bot.ownerId, text, { replyMarkup: keyboard });
-      recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
+      const threadId = ownerTopic.current();
+      const messageIds = await telegram.send(bot.ownerId, text, {
+        replyMarkup: keyboard,
+        threadId,
+      });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "sidecar" });
       const [id] = messageIds;
       if (id === undefined) {
         throw new Error("Telegram returned no message for the request");
@@ -2038,6 +2051,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           ? { action: "tagged" }
           : decision;
     const row = store.record(message, recorded, undefined, tags);
+    if (message.chat.type === "private") {
+      ownerTopic.seen(message.chat.id, message.from?.id, threadOf(message));
+    }
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
     if (message.pinned_message !== undefined) {
@@ -2746,11 +2762,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       });
     },
     tellOwner: async (text, keyboard, queued, sound) => {
+      const threadId = ownerTopic.current();
       const messageIds = await telegram.send(bot.ownerId, text, {
         ...(keyboard !== undefined && { replyMarkup: keyboard }),
+        threadId,
         silent: !sound && noticeSilent(queued ? "join-queued" : "join-decided", bot.quietNotices),
       });
-      recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "sidecar" });
       const [id] = messageIds;
       if (id === undefined) {
         throw new Error("Telegram returned no message for the notice");
@@ -2940,11 +2958,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     bot: bot.name,
     now,
     send: async (text, notice) => {
+      const threadId = ownerTopic.current();
       const messageIds = await telegram.send(bot.ownerId, text, {
+        threadId,
         silent: noticeSilent(notice, bot.quietNotices),
       });
       try {
-        recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
+        recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "sidecar" });
       } catch (error) {
         // The store may be what the alert is about.
         log(`recording an alert failed: ${(error as Error).message}`);
@@ -3017,7 +3037,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     statusConfig?.enabled === true && !bot.setupMode
       ? new StatusBoard({
           send: async (text) => {
-            const [messageId] = await telegram.send(bot.ownerId, text, { silent: true });
+            const [messageId] = await deps.telegram.send(bot.ownerId, text, { silent: true });
             if (messageId === undefined) {
               throw new Error("Telegram returned no message id");
             }

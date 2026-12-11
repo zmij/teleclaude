@@ -419,6 +419,11 @@ The same `rate-per-hour` limits how often that helper answers each person.
 In groups with topics (forum supergroups) and in the bot's own private chats with topics (BotFather's
 "Threaded Mode"), every message carries its topic, and answers go back to the same topic.
 
+- In your private chat with topics, the sidecar's own messages (alerts, access and peer-bot
+  requests, join-request and other notices, confirmations) go to the topic you last wrote in, so
+  you see them there and can use their buttons. Before you have written in any topic they go to the
+  chat itself, as in a chat without topics. The pinned status message stays in the chat itself.
+
 - The bot learns topic names from Telegram's topic messages: created, renamed, closed, reopened, and
   the General topic hidden or shown. Messages then say where they are, such as
   `in "Release planning" (topic 42)`; a topic the bot has only seen through its messages shows as
