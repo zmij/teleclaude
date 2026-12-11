@@ -1439,6 +1439,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       transcription: await transcription.state(),
       build: { label: buildLabel(build), uptimeMs: now() - startedAt },
       botId: identity.id,
+      settings: {
+        describe: () => deps.telegram.describeBot(),
+        set: (settings) => deps.telegram.setMySettings(settings),
+      },
     });
     await answerIn(message, reply);
     if (decision.command === "status" && message.from?.id === bot.ownerId) {

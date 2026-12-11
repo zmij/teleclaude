@@ -200,6 +200,10 @@ export const BOT_COMMANDS = {
       "Tokens sessions spent through the bot: /usage [today|7d|30d] [model|session|route|day]",
     ownerOnly: true,
   },
+  inline: {
+    description: "Inline mode: /inline [on [placeholder] | off]",
+    ownerOnly: true,
+  },
 } as const;
 
 export type BotCommand = keyof typeof BOT_COMMANDS;

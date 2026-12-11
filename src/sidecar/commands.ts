@@ -1,9 +1,11 @@
 import { formatDuration } from "../shared/config.js";
 import {
   type BotInfo,
+  type BotSettings,
   type Delegation,
   type GroupInfo,
   type InfoResult,
+  type MySettings,
   USAGE_BYS,
   USAGE_RANGES,
   type UsageBy,
@@ -47,6 +49,11 @@ export interface CommandContext {
   build?: { label: string; uptimeMs: number } | undefined;
   /** This bot's own user id: it can never be its own peer. */
   botId?: number | undefined;
+  /** Reads and changes the bot's own settings, for /inline. */
+  settings?: {
+    describe: () => Promise<BotSettings>;
+    set: (settings: MySettings) => Promise<void>;
+  };
 }
 
 /** At most this many groups are looked up for /info. */
@@ -102,7 +109,60 @@ export async function answerCommand(
       return info(context);
     case "usage":
       return usageCommand(args, context.store);
+    case "inline":
+      return inlineCommand(args, context);
   }
+}
+
+const INLINE_USAGE = "Usage: /inline [status | on [placeholder] | off]";
+
+/**
+ * /inline [status | on [placeholder] | off]: reads or switches the bot's inline
+ * mode (setMySettings). Inline queries are not answered yet; turning it on only
+ * lets people type `@bot` in any chat.
+ */
+async function inlineCommand(args: string, context: CommandContext): Promise<string> {
+  const settings = context.settings;
+  if (settings === undefined) {
+    return "Inline mode can't be changed from here.";
+  }
+  const trimmed = args.trim();
+  const [word, ...rest] = trimmed === "" ? ["status"] : trimmed.split(/\s+/);
+  const verb = (word ?? "status").toLowerCase();
+  const placeholder = trimmed.slice(verb.length).trim();
+  try {
+    if (verb === "on") {
+      await settings.set({
+        supportsInlineQueries: true,
+        ...(placeholder !== "" && { inlineQueryPlaceholder: placeholder }),
+      });
+    } else if (verb === "off") {
+      if (rest.length > 0) {
+        return INLINE_USAGE;
+      }
+      await settings.set({ supportsInlineQueries: false });
+    } else if (verb !== "status" || rest.length > 0) {
+      return INLINE_USAGE;
+    }
+    const bot = await settings.describe();
+    return describeInline(bot, verb === "status" ? undefined : verb);
+  } catch (error) {
+    return `Telegram refused: ${(error as Error).message}`;
+  }
+}
+
+function describeInline(bot: BotSettings, changed: string | undefined): string {
+  const on = bot.supportsInlineQueries === true;
+  const state = `Inline mode is ${on ? "on" : "off"}`;
+  const hint = `placeholder: ${bot.inlineQueryPlaceholder === undefined ? "Telegram's default" : `"${bot.inlineQueryPlaceholder}"`}`;
+  const lines = [on ? `${state} (${hint}).` : `${state}.`];
+  if (changed === "on" && !on) {
+    lines.push("Telegram still reports it off; it may take a moment to apply.");
+  }
+  if (on) {
+    lines.push(`Inline queries (@${bot.username} …) are not answered yet.`);
+  }
+  return lines.join("\n");
 }
 
 /** /usage [today|7d|30d] [model|session|route|day]: the token roll-up, any order. */
@@ -145,6 +205,7 @@ export function helpText(owner: boolean): string {
       "/users: who has access, and the peer bots",
       "/info: the bot's settings and its rights in groups",
       "/usage [today|7d|30d] [model|session|route|day]: tokens sessions spent through the bot",
+      "/inline [on [placeholder] | off]: whether people can type @bot in any chat",
     );
   }
   return lines.join("\n");

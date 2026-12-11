@@ -14,7 +14,7 @@ import { BOOST_SOURCES, type BoostSource } from "../shared/boosts.js";
 import type { BotEnvironment, Secret } from "../shared/config.js";
 import { splitFormatted, type TgEntity } from "../shared/format.js";
 import type { JoinLink, JoinPerson } from "../shared/join-source.js";
-import type { BotSettings, GroupInfo } from "../shared/protocol.js";
+import type { BotSettings, GroupInfo, MySettings } from "../shared/protocol.js";
 import { type CustomEmojiInfo, customEmojiIdOf, type TgReactionType } from "../shared/reactions.js";
 import { type ActivitySnapshot, ApiActivity } from "./health.js";
 import { MAX_DOWNLOAD_BYTES, type SendKind } from "./media.js";
@@ -441,6 +441,8 @@ export interface TelegramPort {
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
   describeBot(): Promise<BotSettings>;
+  /** Changes the bot's own settings (setMySettings); settings left out stay as they are. */
+  setMySettings(settings: MySettings): Promise<void>;
   /** The bot's role and rights in a group, and the group's settings. */
   describeGroup(chatId: number, botId: number): Promise<GroupInfo>;
   /** A user's member status in a chat (creator, administrator, member, …). */
@@ -886,7 +888,23 @@ export class Telegram implements TelegramPort {
       usersCreateTopics: me.allows_users_to_create_topics === true,
       topicSidebar: me.has_topic_sidebar === true,
       canManageBots: me.can_manage_bots === true,
+      supportsInlineQueries: me.supports_inline_queries === true,
+      ...(typeof me.inline_query_placeholder === "string" &&
+        me.inline_query_placeholder !== "" && {
+          inlineQueryPlaceholder: me.inline_query_placeholder,
+        }),
     };
+  }
+
+  async setMySettings(settings: MySettings): Promise<void> {
+    await this.callApi("setMySettings", {
+      ...(settings.supportsInlineQueries !== undefined && {
+        supports_inline_queries: settings.supportsInlineQueries,
+      }),
+      ...(settings.inlineQueryPlaceholder !== undefined && {
+        inline_query_placeholder: settings.inlineQueryPlaceholder,
+      }),
+    });
   }
 
   async describeGroup(chatId: number, botId: number): Promise<GroupInfo> {

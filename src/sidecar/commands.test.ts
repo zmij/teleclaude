@@ -244,6 +244,39 @@ describe("answerCommand", () => {
     expect(await run("status", "", fromBea)).toBe("No Claude session is connected.");
   });
 
+  it("reads and switches inline mode with /inline", async () => {
+    expect(await run("inline")).toBe("Inline mode can't be changed from here.");
+    const changes: unknown[] = [];
+    let on = false;
+    context.settings = {
+      describe: async () => ({
+        id: 900,
+        username: "test_bot",
+        canJoinGroups: true,
+        canReadAllGroupMessages: false,
+        topicsEnabled: false,
+        canManageBots: false,
+        supportsInlineQueries: on,
+      }),
+      set: async (settings) => {
+        changes.push(settings);
+      },
+    };
+    expect(await run("inline", "status")).toBe("Inline mode is off.");
+    expect(await run("inline", "off now")).toMatch(/^Usage: \/inline/);
+    expect(await run("inline", "ON")).toBe(
+      "Inline mode is off.\nTelegram still reports it off; it may take a moment to apply.",
+    );
+    on = true;
+    expect(await run("inline", "on  Search  things ")).toBe(
+      "Inline mode is on (placeholder: Telegram's default).\nInline queries (@test_bot …) are not answered yet.",
+    );
+    expect(changes).toEqual([
+      { supportsInlineQueries: true },
+      { supportsInlineQueries: true, inlineQueryPlaceholder: "Search  things" },
+    ]);
+  });
+
   it("explains the bot with /help, listing owner commands only to the owner", async () => {
     const forOwner = await run("help");
     expect(forOwner).toMatch(/I pass messages on to a Claude Code session/);
