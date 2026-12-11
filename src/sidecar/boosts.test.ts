@@ -383,7 +383,7 @@ describe("boost store and service", () => {
     });
     expect(store.boosts.active(GROUP, NOW)).toHaveLength(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
     check.close();
   });
 });

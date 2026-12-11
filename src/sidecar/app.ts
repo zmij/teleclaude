@@ -3115,8 +3115,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
       botUsername: () => identity.username,
       setMenuButton: async (chatId, app) => {
+        // Without a chat: the bot's default menu button.
         await telegram.callApi("setChatMenuButton", {
-          chat_id: chatId,
+          ...(chatId !== undefined && { chat_id: chatId }),
           menu_button:
             app === undefined
               ? { type: "default" }

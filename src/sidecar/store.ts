@@ -24,7 +24,13 @@ import type {
 import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
 import { hashtagsInText, tagsColumn } from "../shared/tags.js";
 import { ADMIN_SCHEMA, AdminStore } from "./admin-store.js";
-import { APP_CHANNELS_SCHEMA, APP_STORAGE_SCHEMA, APPS_SCHEMA, AppStore } from "./app-store.js";
+import {
+  APP_CHANNELS_SCHEMA,
+  APP_DIRECT_LINKS_SCHEMA,
+  APP_STORAGE_SCHEMA,
+  APPS_SCHEMA,
+  AppStore,
+} from "./app-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
@@ -79,7 +85,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 37;
+const SCHEMA_VERSION = 38;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -871,6 +877,7 @@ export class MessageStore {
       // 36 → 37: how an app session started ('telegram': a Mini App launch).
       db.exec("ALTER TABLE app_sessions ADD COLUMN via TEXT");
     }
+    db.exec(APP_DIRECT_LINKS_SCHEMA); // 37 → 38: the bot's /newapp direct links
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
