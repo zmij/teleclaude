@@ -26112,6 +26112,7 @@ var WIRE_CALLS = [
   "storage",
   "history",
   "stickers",
+  "chatAction",
   "log"
 ];
 var PUSH_TARGETS = ["triage", "delegate", "agent"];
@@ -38220,6 +38221,8 @@ var CodeCommands = class {
   /** Recent run times per command and person, for the rate limit. */
   #recent = /* @__PURE__ */ new Map();
   #pushes = /* @__PURE__ */ new Map();
+  /** Runs showing a chat action, so it is stopped when they end. */
+  #showing = /* @__PURE__ */ new WeakSet();
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
@@ -38399,6 +38402,10 @@ var CodeCommands = class {
         ended = true;
         clearTimeout(killTimer);
         this.#children.delete(child);
+        if (this.#showing.has(target)) {
+          this.#showing.delete(target);
+          this.#deps.host.chatAction?.(target, void 0, 0);
+        }
         const error2 = spawnError ?? (timedOut ? `stopped after ${Math.round(spec.limits.timeoutMs / 1e3)} s` : exitCode !== 0 ? `exited with ${exitCode ?? "a signal"}${stderr.trim() === "" ? "" : `: ${stderr.trim().slice(-500)}`}` : void 0);
         if (error2 !== void 0) {
           this.#deps.events.warn("commands.run_failed", `/${name} failed`, {
@@ -38449,6 +38456,14 @@ var CodeCommands = class {
     }
   }
   async #call(name, spec, invocation, target, call, args, timeLeft) {
+    const result = await this.#dispatch(name, spec, invocation, target, call, args, timeLeft);
+    if (this.#showing.has(target) && (call === "send" || call === "media" || call === "stickers" && args.op === "send")) {
+      this.#showing.delete(target);
+      this.#deps.host.chatAction?.(target, void 0, 0);
+    }
+    return result;
+  }
+  async #dispatch(name, spec, invocation, target, call, args, timeLeft) {
     switch (call) {
       case "send": {
         const text3 = requireText(args.text, "text", 4096 * 4);
@@ -38529,12 +38544,36 @@ var CodeCommands = class {
         return this.#push(name, invocation, target, args, timeLeft);
       case "stickers":
         return this.#stickers(invocation, target, args);
+      case "chatAction":
+        return this.#chatAction(target, args);
       case "log": {
         const text3 = requireText(args.text, "text", 2e3);
         this.#deps.events.info("commands.log", text3, { command: name });
         return {};
       }
     }
+  }
+  /** A chat action in the run's own chat: `{action, durationMs?}`, or `{stop: true}`. */
+  #chatAction(target, args) {
+    const show = this.#deps.host.chatAction;
+    if (show === void 0) {
+      throw new CallError("this sidecar cannot show chat actions");
+    }
+    if (args.stop === true || args.action === void 0 || args.action === null) {
+      this.#showing.delete(target);
+      show(target, void 0, 0);
+      return {};
+    }
+    if (!isChatAction(args.action)) {
+      throw new CallError(`action must be one of ${CHAT_ACTIONS.join(", ")} (or stop: true)`);
+    }
+    const ms = args.durationMs ?? CHAT_ACTION_DEFAULT_MS;
+    if (typeof ms !== "number" || !Number.isSafeInteger(ms) || ms < 1e3 || ms > CHAT_ACTION_MAX_MS) {
+      throw new CallError(`durationMs must be from 1000 to ${CHAT_ACTION_MAX_MS}`);
+    }
+    this.#showing.add(target);
+    show(target, args.action, ms);
+    return {};
   }
   #storage(name, spec, invocation, args) {
     const op = args.op;
@@ -54596,7 +54635,14 @@ async function startSidecar(deps) {
       sendAnswer: /* @__PURE__ */ __name(async (target, text3) => {
         await sendText(target.chatId, text3, target.threadId, target.by);
       }, "sendAnswer"),
-      stickers: /* @__PURE__ */ __name((action, actor) => stickers.run(parseStickersAction(action), actor), "stickers")
+      stickers: /* @__PURE__ */ __name((action, actor) => stickers.run(parseStickersAction(action), actor), "stickers"),
+      chatAction: /* @__PURE__ */ __name((target, action, ms) => {
+        if (action === void 0) {
+          typing.stop(target.chatId, target.threadId);
+        } else {
+          typing.start(target.chatId, target.threadId, action, ms);
+        }
+      }, "chatAction")
     }
   });
   const runCodeCommand = /* @__PURE__ */ __name(async (message, name, args) => {
