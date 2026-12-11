@@ -192,6 +192,44 @@ describe("the event envelope", () => {
     expect(payload.text).toBeUndefined();
   });
 
+  it("names a watched topic, not a hashtag, and keeps its title in the payload", () => {
+    const watched = messageEnvelope(
+      "tcldbot",
+      {
+        text: "what about forwards?",
+        chat: { id: -1005844804950, type: "supergroup", threadId: 144 },
+        from: { id: 296358158, name: "Roman", access: "group" },
+        messageId: 200,
+        tag: {
+          name: "topic:-1005844804950:144",
+          addressed: false,
+          topic: { threadId: 144, title: "#142 Watch --> topics" },
+        },
+      },
+      TOOLS,
+    );
+    const { attributes, comment, payload } = parts(watched);
+    expect(attributes).toContain('kind="watched-topic"');
+    expect(comment).toContain("watches this forum topic");
+    expect(comment).not.toContain("#topic");
+    expect(payload.watched_topic).toEqual({ thread: 144, title: "#142 Watch --> topics" });
+    expect(payload.tag).toBeUndefined();
+
+    const addressed = messageEnvelope(
+      "tcldbot",
+      {
+        text: "@tcldbot ping",
+        chat: { id: -1005844804950, type: "supergroup", threadId: 144 },
+        from: { id: 41379474, access: "owner" },
+        messageId: 201,
+        tag: { name: "topic:-1005844804950:144", addressed: true, topic: { threadId: 144 } },
+      },
+      TOOLS,
+    );
+    expect(parts(addressed).attributes).toContain('kind="message"');
+    expect(parts(addressed).comment).toContain("forum topic the bot watches");
+  });
+
   it("wraps a button press", () => {
     const { attributes, comment, payload } = parts(
       buttonPressEnvelope(

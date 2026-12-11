@@ -32,7 +32,7 @@ presses arrive as:
 ```
 
 - **Attributes** are set by teleclaude and hold only ids and fixed words: `kind` (`message`,
-  `command`, `tagged`, `button-press`), `bot`, `chat`, `chat_type`, `thread`, `message` (or
+  `command`, `tagged`, `watched-topic`, `button-press`), `bot`, `chat`, `chat_type`, `thread`, `message` (or
   `ephemeral`), `from`, `access` (`owner`, `dm`, `group`, `both`, `none`), `peer="bot"` and
   `forwarded="true"`.
 - **The comment** is teleclaude's guidance.

@@ -114,6 +114,8 @@ export interface EnvelopeTag {
   others?: string[];
   addressed: boolean;
   forwardedFrom?: string;
+  /** Set when a topic watch decided it, not a hashtag; the title is people's text. */
+  topic?: { threadId: number; title?: string };
 }
 
 export interface EnvelopeReplyToOption {
@@ -193,7 +195,14 @@ export function messageEnvelope(
 ): string {
   const tagged = message.tag !== undefined && !message.tag.addressed;
   const forwarded = message.tag?.forwardedFrom !== undefined;
-  const kind = tagged ? "tagged" : message.command !== undefined ? "command" : "message";
+  const watchedTopic = message.tag?.topic !== undefined;
+  const kind = tagged
+    ? watchedTopic
+      ? "watched-topic"
+      : "tagged"
+    : message.command !== undefined
+      ? "command"
+      : "message";
   const attributes: EnvelopeAttributes = {
     source: "telegram",
     kind,
@@ -227,7 +236,13 @@ export function messageEnvelope(
       "A Telegram bot command, not a Claude Code command: handle it as the bot's instructions describe, or say it is not supported.",
     );
   }
-  if (tagged) {
+  if (tagged && watchedTopic) {
+    guidance.push(
+      "It did not address the bot; it came because the bot watches this forum topic. " +
+        "Act as the watch's purpose calls for; answer in the topic only if that is wanted. " +
+        `${tools.history} (thread_id) reads the topic.`,
+    );
+  } else if (tagged) {
     guidance.push(
       `It did not address the bot; it came because the bot watches #${safeWord(message.tag?.name)}. ` +
         "Act as the tag's purpose calls for; answer in the chat only if that is wanted. " +
@@ -241,7 +256,9 @@ export function messageEnvelope(
     );
     if (message.tag !== undefined) {
       guidance.push(
-        "It carries a hashtag the bot watches; it addressed the bot, so it came once, as a normal message.",
+        watchedTopic
+          ? "It was posted in a forum topic the bot watches; it addressed the bot, so it came once, as a normal message."
+          : "It carries a hashtag the bot watches; it addressed the bot, so it came once, as a normal message.",
       );
     }
   }
@@ -306,8 +323,12 @@ export function messageEnvelope(
     unread_forwards:
       message.unread !== undefined && message.unread > 0 ? message.unread : undefined,
     sent_min_ago: message.age === undefined ? undefined : Math.round(message.age / 60),
+    watched_topic:
+      message.tag?.topic === undefined
+        ? undefined
+        : dropUndefined({ thread: message.tag.topic.threadId, title: message.tag.topic.title }),
     tag:
-      message.tag === undefined
+      message.tag === undefined || message.tag.topic !== undefined
         ? undefined
         : dropUndefined({
             name: message.tag.name,
