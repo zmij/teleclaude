@@ -297,7 +297,15 @@ A message can carry an app button, `{"text":"Open the board","app":"board"}` in 
 private chat it opens the app inside Telegram; in a group it is the app's direct link when the bot
 has one (anyone may tap it, each person checked as they open it), else a press sends the presser
 their own entry link. `apps` with `action: "menu"` (and `app`) makes a private chat's menu button open an app
-(the owner's chat unless `user`); without `app` the default menu comes back.
+(the owner's chat unless `user`); without `app` the default menu comes back. With `default: true`
+it sets the bot's own menu button for every private chat (`app`, or `list: true` for the list of
+apps, or neither for Telegram's default).
+
+An app can also have a direct link of its own, `t.me/<bot>/<name>`, which only the owner can make
+in BotFather: `apps` with `action: "direct_link_setup"` and `app` gives the steps and the Web App
+URL to send them; when they send back the short name, record it with `action: "direct_link_set"`
+(`app`, `name`). Its links and buttons in groups then use it. `direct_links` lists them,
+`direct_link_remove` forgets one.
 
 `apps` lists your apps (or `action: "reload"` re-reads permanent ones); `app_discard` removes one.
 Apps unused for 7 days go (the owner is warned a day before). Access is the owner's unless the

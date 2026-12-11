@@ -23108,16 +23108,45 @@ function parseAppsAction(value) {
       if (menuText !== void 0 && menuText.trim() === "") {
         throw new Error("text must not be empty");
       }
-      if (id === void 0 && menuText !== void 0) {
+      for (const flag of ["default", "list"]) {
+        if (map[flag] !== void 0 && typeof map[flag] !== "boolean") {
+          throw new Error(`${flag} must be true or false`);
+        }
+      }
+      const bot = map.default === true;
+      const list = map.list === true;
+      if (bot && userId !== void 0) {
+        throw new Error("default is the bot-wide menu button: leave out userId");
+      }
+      if (list && (!bot || id !== void 0)) {
+        throw new Error("list goes with default and no app: the button opens the list of apps");
+      }
+      if (id === void 0 && !list && menuText !== void 0) {
         throw new Error("text is the app button's; without an app the default menu comes back");
       }
       return {
         kind: "menu",
         ...id !== void 0 && { app: id },
         ...userId !== void 0 && { userId },
-        ...menuText !== void 0 && { text: menuText }
+        ...menuText !== void 0 && { text: menuText },
+        ...bot && { default: true },
+        ...list && { list: true }
       };
     }
+    case "direct_links":
+      return { kind: "direct_links" };
+    case "direct_link_set":
+    case "direct_link_remove": {
+      const name = text3("name", 40);
+      if (name === void 0 || !DIRECT_LINK_NAME.test(name)) {
+        throw new Error(
+          "name must be the Mini App's short name from BotFather (3-30 of A-Z, a-z, 0-9 and _)"
+        );
+      }
+      return map.kind === "direct_link_set" ? { kind: "direct_link_set", app: app(), name } : { kind: "direct_link_remove", name };
+    }
+    case "direct_link_setup":
+      return { kind: "direct_link_setup", app: app() };
     case "discard":
       return { kind: "discard", app: app() };
     case "list":
@@ -23243,7 +23272,7 @@ function parseAppsAction(value) {
     }
     default:
       throw new Error(
-        "kind must be publish, link, menu, discard, list, reload, storage, push or answer"
+        "kind must be publish, link, menu, discard, list, reload, storage, push, answer, direct_links, direct_link_set, direct_link_remove or direct_link_setup"
       );
   }
 }

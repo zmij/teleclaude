@@ -25979,16 +25979,45 @@ function parseAppsAction(value) {
       if (menuText !== void 0 && menuText.trim() === "") {
         throw new Error("text must not be empty");
       }
-      if (id === void 0 && menuText !== void 0) {
+      for (const flag of ["default", "list"]) {
+        if (map[flag] !== void 0 && typeof map[flag] !== "boolean") {
+          throw new Error(`${flag} must be true or false`);
+        }
+      }
+      const bot = map.default === true;
+      const list = map.list === true;
+      if (bot && userId !== void 0) {
+        throw new Error("default is the bot-wide menu button: leave out userId");
+      }
+      if (list && (!bot || id !== void 0)) {
+        throw new Error("list goes with default and no app: the button opens the list of apps");
+      }
+      if (id === void 0 && !list && menuText !== void 0) {
         throw new Error("text is the app button's; without an app the default menu comes back");
       }
       return {
         kind: "menu",
         ...id !== void 0 && { app: id },
         ...userId !== void 0 && { userId },
-        ...menuText !== void 0 && { text: menuText }
+        ...menuText !== void 0 && { text: menuText },
+        ...bot && { default: true },
+        ...list && { list: true }
       };
     }
+    case "direct_links":
+      return { kind: "direct_links" };
+    case "direct_link_set":
+    case "direct_link_remove": {
+      const name = text3("name", 40);
+      if (name === void 0 || !DIRECT_LINK_NAME.test(name)) {
+        throw new Error(
+          "name must be the Mini App's short name from BotFather (3-30 of A-Z, a-z, 0-9 and _)"
+        );
+      }
+      return map.kind === "direct_link_set" ? { kind: "direct_link_set", app: app(), name } : { kind: "direct_link_remove", name };
+    }
+    case "direct_link_setup":
+      return { kind: "direct_link_setup", app: app() };
     case "discard":
       return { kind: "discard", app: app() };
     case "list":
@@ -26114,7 +26143,7 @@ function parseAppsAction(value) {
     }
     default:
       throw new Error(
-        "kind must be publish, link, menu, discard, list, reload, storage, push or answer"
+        "kind must be publish, link, menu, discard, list, reload, storage, push, answer, direct_links, direct_link_set, direct_link_remove or direct_link_setup"
       );
   }
 }
@@ -36653,16 +36682,25 @@ var AppsService = class {
     return `${this.#deps.config.publicUrl}${app.mount}`;
   }
   /**
-   * The app's direct link, which opens it as a Mini App from any chat:
+   * The app's direct link, which opens it as a Mini App from any chat: its
+   * own `/newapp` link `t.me/<bot>/<name>[?startapp=<param>]` when one is
+   * recorded (direct_link_set), else
    * `t.me/<bot>?startapp=...` through the bot's main Mini App
    * (`direct-link: main-app`), or `t.me/<bot>/<name>?startapp=...` through a
    * `/newapp` Mini App; undefined without `direct-link` or before the bot
    * knows its username.
    */
   directLink(app, param) {
-    const name = this.#deps.config.directLink;
     const bot = this.#deps.botUsername?.();
-    if (name === void 0 || bot === void 0 || bot === "") {
+    if (bot === void 0 || bot === "") {
+      return void 0;
+    }
+    const own = this.#deps.store.directLinkOf(app.id);
+    if (own !== void 0) {
+      return param === void 0 || param === "" ? `https://t.me/${bot}/${own}` : `https://t.me/${bot}/${own}?startapp=${param}`;
+    }
+    const name = this.#deps.config.directLink;
+    if (name === void 0) {
       return void 0;
     }
     const start = startParamOf(app.id, param);
@@ -36693,6 +36731,14 @@ var AppsService = class {
         return this.link(action);
       case "menu":
         return this.#menu(action);
+      case "direct_links":
+        return this.#directLinks();
+      case "direct_link_set":
+        return this.#setDirectLink(action.app, action.name);
+      case "direct_link_remove":
+        return this.#removeDirectLink(action.name);
+      case "direct_link_setup":
+        return this.#directLinkSetup(action.app);
       case "discard":
         return this.#serial(() => this.#discardBySession(action.app));
       case "list":
@@ -37406,7 +37452,7 @@ var AppsService = class {
     const url = this.directLink(app, action.param);
     if (post === void 0 || url === void 0) {
       throw new AppsError(
-        this.#deps.config.directLink === void 0 ? "shared links need the bot's Mini App: set apps.direct-link to main-app (the main Mini App) or a /newapp short name (docs/apps.md)" : "the bot doesn't know its username yet; try again in a moment"
+        this.#deps.config.directLink === void 0 && this.#deps.store.directLinkOf(app.id) === void 0 ? `shared links need a Mini App: set apps.direct-link to main-app (the main Mini App), or record a /newapp link for ${app.id} (apps direct_link_setup; docs/apps.md)` : "the bot doesn't know its username yet; try again in a moment"
       );
     }
     if (app.spec.access === "owner") {
@@ -37555,7 +37601,7 @@ var AppsService = class {
    * to this app, decides access as for an entry link, and starts the same
    * kind of session.
    */
-  async launch(app, raw) {
+  async launch(app, raw, startParamIs = "app") {
     const check = this.#deps.checkInitData;
     if (check === void 0) {
       return { status: 404, code: "not_found", message: "Mini App launches are not set up" };
@@ -37574,7 +37620,9 @@ var AppsService = class {
     }
     const { userId, startParam } = checked.data;
     let param;
-    if (startParam !== void 0) {
+    if (startParam !== void 0 && startParamIs === "param") {
+      param = /^[A-Za-z0-9_-]{1,64}$/.test(startParam) ? startParam : void 0;
+    } else if (startParam !== void 0 && startParamIs === "app") {
       const split = splitStartParam(startParam);
       if (split.app !== app.id) {
         return { status: 403, code: "forbidden", message: "this launch is for another app" };
@@ -37607,17 +37655,21 @@ var AppsService = class {
     return { token, userId };
   }
   /**
-   * Signs a person in from a direct link (`/_tc/launch`): the launch's
-   * signed `start_param` names the app (it can name nothing else), and the
-   * person is checked as by launch(). A launch without one (the main Mini
-   * App opened from the bot's profile or menu) names no app: without
-   * `chosen` the answer is the apps this person may open (none they may
-   * not), and with it, that app is opened, checked as by launch().
+   * Signs a person in from a direct link: the bot's launcher
+   * (`/_tc/launch`, the main Mini App or a shared `/newapp` one), whose
+   * signed `start_param` names the app (it can name nothing else), or an
+   * app's own launcher (`/_tc/launch/<app>`, `via`, the Web App URL of that
+   * app's `/newapp` link), where the path names the app and `start_param`
+   * is only its param. The person is checked as by launch(). A launch
+   * naming no app (the main Mini App opened from the bot's profile or menu),
+   * or naming one that isn't there or this person may not open, gets the
+   * apps this person may open (none they may not); `chosen` then opens one
+   * of them, checked as by launch().
    */
-  async launchByLink(raw, chosen) {
+  async launchByLink(raw, chosen, via) {
     const check = this.#deps.checkInitData;
-    if (check === void 0 || this.#deps.config.directLink === void 0) {
-      return { status: 404, code: "not_found", message: "direct links are not set up" };
+    if (check === void 0) {
+      return { status: 404, code: "not_found", message: "Mini App launches are not set up" };
     }
     const checked = check(raw, this.#now());
     if (!checked.ok) {
@@ -37631,6 +37683,36 @@ var AppsService = class {
       };
     }
     const { startParam, userId } = checked.data;
+    const choose = /* @__PURE__ */ __name(async () => {
+      const list = [];
+      for (const app2 of this.live()) {
+        if (await this.openerAccess(app2.spec.access, userId) !== void 0) {
+          list.push({ id: app2.id, title: app2.title });
+        }
+      }
+      list.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+      return { choose: list, userId };
+    }, "choose");
+    const opens = /* @__PURE__ */ __name(async (id) => {
+      const app2 = this.#apps.get(id);
+      return app2 !== void 0 && app2.discardedAt === void 0 && await this.openerAccess(app2.spec.access, userId) !== void 0 ? app2 : void 0;
+    }, "opens");
+    if (via !== void 0) {
+      if (chosen === void 0 || chosen === via) {
+        const app3 = await opens(via);
+        if (app3 === void 0) {
+          return choose();
+        }
+        const outcome3 = await this.launch(app3, raw, "param");
+        return "status" in outcome3 ? outcome3 : { app: app3, ...outcome3 };
+      }
+      const app2 = await opens(chosen);
+      if (app2 === void 0) {
+        return { status: 404, code: "not_found", message: "there is no such app (any more)" };
+      }
+      const outcome2 = await this.launch(app2, raw, "ignore");
+      return "status" in outcome2 ? outcome2 : { app: app2, ...outcome2 };
+    }
     let appId;
     if (startParam !== void 0) {
       appId = splitStartParam(startParam).app;
@@ -37638,14 +37720,7 @@ var AppsService = class {
         return { status: 403, code: "forbidden", message: "this launch is for another app" };
       }
     } else if (chosen === void 0) {
-      const choose = [];
-      for (const app2 of this.live()) {
-        if (await this.openerAccess(app2.spec.access, userId) !== void 0) {
-          choose.push({ id: app2.id, title: app2.title });
-        }
-      }
-      choose.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
-      return { choose, userId };
+      return choose();
     } else {
       appId = chosen;
     }
@@ -37655,6 +37730,11 @@ var AppsService = class {
     }
     const outcome = await this.launch(app, raw);
     return "status" in outcome ? outcome : { app, ...outcome };
+  }
+  /** The bot's launcher, or an app's own (the Web App URL of its `/newapp` link). */
+  launcherUrl(app) {
+    const base = `${this.#deps.config.publicUrl}/_tc/launch`;
+    return app === void 0 ? base : `${base}/${app.id}`;
   }
   /**
    * How an app button (`{text, app}` in `buttons`) goes out in a chat: the
@@ -37673,17 +37753,25 @@ var AppsService = class {
     const direct = this.directLink(app);
     return direct === void 0 ? "press" : { url: direct };
   }
-  /** Sets (or, without an app, resets) a private chat's menu button. */
+  /**
+   * Sets (or, without an app, resets) a private chat's menu button, or with
+   * `default` the bot's own: what every private chat without a button of its
+   * own shows. The bot's button opens an app through its launcher (each
+   * person is checked when it opens), or with `list` the list of apps.
+   */
   async #menu(action) {
     const setMenuButton = this.#deps.setMenuButton;
     if (setMenuButton === void 0) {
       throw new AppsError("this bot can't set menu buttons");
     }
+    if (action.default === true) {
+      return this.#defaultMenu(setMenuButton, action);
+    }
     const userId = action.userId ?? this.#deps.ownerId;
     const who2 = userId === this.#deps.ownerId ? "the owner's" : `${userId}'s`;
     if (action.app === void 0) {
       await setMenuButton(userId, void 0);
-      return { summary: `Reset ${who2} menu button to Telegram's default.` };
+      return { summary: `Reset ${who2} menu button to the bot's default.` };
     }
     const app = this.#apps.get(action.app);
     if (app === void 0 || app.discardedAt !== void 0) {
@@ -37708,6 +37796,126 @@ var AppsService = class {
     return {
       summary: `${who2[0]?.toUpperCase()}${who2.slice(1)} menu button "${text3}" now opens ${app.id} inside Telegram.`
     };
+  }
+  async #defaultMenu(setMenuButton, action) {
+    const overrides = "Private chats given a button of their own (menu with a userId) keep it until it is reset.";
+    if (action.app === void 0 && action.list !== true) {
+      await setMenuButton(void 0, void 0);
+      return { summary: `Reset the bot's menu button to Telegram's default. ${overrides}` };
+    }
+    if (!this.launches) {
+      throw new AppsError(
+        "Mini App launches aren't set up, so a menu button couldn't sign anyone in"
+      );
+    }
+    if (action.list === true) {
+      const text4 = action.text ?? "Apps";
+      await setMenuButton(void 0, { text: text4, url: this.launcherUrl() });
+      this.#deps.events.info("apps.menu_set", "the bot's menu button opens the list of apps", {});
+      return {
+        summary: `The bot's menu button "${text4}" now opens the list of apps each person may open. ${overrides}`
+      };
+    }
+    const app = this.#apps.get(action.app);
+    if (app === void 0 || app.discardedAt !== void 0) {
+      throw new AppsError(`there is no app ${action.app}`);
+    }
+    const text3 = action.text ?? app.title.slice(0, 64);
+    await setMenuButton(void 0, { text: text3, url: this.launcherUrl(app) });
+    this.#deps.events.info("apps.menu_set", "the bot's menu button opens an app", {
+      app: app.id
+    });
+    return {
+      summary: `The bot's menu button "${text3}" now opens ${app.id} in every private chat (access: ${describeAccess(app.spec.access)}; others see the apps they may open). ${overrides}`
+    };
+  }
+  /** `apps direct_links`: the recorded /newapp links. */
+  #directLinks() {
+    const bot = this.#deps.botUsername?.();
+    const links = this.#deps.store.directLinks().map((link) => {
+      const app = this.#apps.get(link.app);
+      const discarded = app === void 0 || app.discardedAt !== void 0;
+      return {
+        name: link.name,
+        app: link.app,
+        ...bot !== void 0 && bot !== "" && { url: `https://t.me/${bot}/${link.name}` },
+        ...discarded && { discarded: true }
+      };
+    });
+    if (links.length === 0) {
+      return {
+        summary: "No /newapp direct links are recorded (direct_link_setup explains how to make one).",
+        directLinks: []
+      };
+    }
+    const lines = links.map(
+      (link) => `- ${link.url ?? link.name} \u2192 ${link.app}${link.discarded === true ? " (the app is gone: the link opens the list of apps until it is back)" : ""}`
+    );
+    return {
+      summary: `${links.length} direct link(s):
+${lines.join("\n")}`,
+      directLinks: links
+    };
+  }
+  /** `apps direct_link_set`: records the /newapp link the owner made for an app. */
+  #setDirectLink(appId, name) {
+    const app = this.#apps.get(appId);
+    if (app === void 0 || app.discardedAt !== void 0) {
+      throw new AppsError(`there is no app ${appId}`);
+    }
+    if (name === DIRECT_LINK_MAIN || name === this.#deps.config.directLink) {
+      throw new AppsError(
+        `${name} is the bot's shared Mini App (apps.direct-link), not a link of ${appId}'s own`
+      );
+    }
+    const before = this.#deps.store.directLinks().find((link) => link.name === name);
+    this.#deps.store.setDirectLink(name, app.id, this.#now());
+    this.#deps.events.info("apps.direct_link_set", "a direct link was recorded", {
+      app: app.id,
+      name
+    });
+    const bot = this.#deps.botUsername?.();
+    const url = bot === void 0 || bot === "" ? name : `https://t.me/${bot}/${name}`;
+    const used = this.#deps.store.directLinkOf(app.id);
+    return {
+      summary: `Recorded ${url} \u2192 ${app.id}${before !== void 0 && before.app !== app.id ? ` (it was ${before.app}'s)` : ""}. Its Web App URL in BotFather must be ${this.launcherUrl(app)}.` + (used === name ? ` Links and buttons to ${app.id} now use it.` : ` ${app.id}'s links keep using ${used}, recorded earlier.`)
+    };
+  }
+  /** `apps direct_link_remove`: forgets a recorded link. */
+  #removeDirectLink(name) {
+    if (!this.#deps.store.removeDirectLink(name)) {
+      throw new AppsError(`no direct link ${name} is recorded`);
+    }
+    this.#deps.events.info("apps.direct_link_removed", "a direct link was forgotten", { name });
+    return {
+      summary: `Forgot the direct link ${name}. It still exists in Telegram until it is deleted in BotFather (/myapps); opened, it shows the list of apps.`
+    };
+  }
+  /** `apps direct_link_setup`: what the owner does in BotFather for an app's own link. */
+  #directLinkSetup(appId) {
+    const app = this.#apps.get(appId);
+    if (app === void 0 || app.discardedAt !== void 0) {
+      throw new AppsError(`there is no app ${appId}`);
+    }
+    if (!this.launches) {
+      throw new AppsError(
+        "Mini App launches aren't set up, so a direct link couldn't sign anyone in"
+      );
+    }
+    const bot = this.#deps.botUsername?.();
+    const at = bot === void 0 || bot === "" ? "the bot" : `@${bot}`;
+    const url = this.launcherUrl(app);
+    const steps = [
+      `A direct link of its own for ${app.id} ("${app.title}"), made in BotFather (the Bot API can't):`,
+      `1. In @BotFather send /newapp and choose ${at}.`,
+      `2. Give a title (e.g. ${app.title}) and a short description.`,
+      "3. Upload a 640x360 photo (or a 320x180, 640x360 or 960x540 GIF); /empty skips the GIF.",
+      `4. Web App URL: ${url}`,
+      `5. Choose the short name (3-30 of A-Z, a-z, 0-9 and _): the link is t.me/${bot ?? "<bot>"}/<name>.`,
+      "6. Send the short name back, so the session records it: apps direct_link_set with the app and the name.",
+      "Each person who opens it is checked against the app's access; someone who may not open it gets the apps they may open."
+    ];
+    return { summary: steps.join("\n") };
   }
   /** Whether Mini App launches can sign people in. */
   get launches() {
@@ -37875,6 +38083,15 @@ var AppsHttp = class {
       await this.#directLaunch(req, res);
       return;
     }
+    if (rest.startsWith("launch/")) {
+      const via = rest.slice("launch/".length);
+      if (checkAppId(via) !== void 0) {
+        plain(res, 404, "not found");
+        return;
+      }
+      await this.#directLaunch(req, res, via);
+      return;
+    }
     plain(res, 404, "not found");
   }
   /**
@@ -37887,12 +38104,12 @@ var AppsHttp = class {
    * A sandboxed app gets no cookie: the answer is the session's page and a
    * bearer token, which the page passes on in the fragment.
    */
-  async #directLaunch(req, res) {
+  async #directLaunch(req, res, via) {
     const method = req.method ?? "GET";
-    const base = `${this.#apps.basePath}/${TC_SEGMENT}/launch`;
+    const base = `${this.#apps.basePath}/${TC_SEGMENT}/launch${via === void 0 ? "" : `/${via}`}`;
     if (method === "GET" || method === "HEAD") {
-      if (this.#apps.config.directLink === void 0) {
-        page(res, 404, "Direct links are not set up for this bot.");
+      if (!this.#apps.launches) {
+        page(res, 404, "Mini App launches are not set up for this bot.");
         return;
       }
       const nonce = randomBytes7(16).toString("base64");
@@ -37948,7 +38165,7 @@ var AppsHttp = class {
       );
       return;
     }
-    const outcome = await this.#apps.launchByLink(initData, chosen);
+    const outcome = await this.#apps.launchByLink(initData, chosen, via);
     if ("status" in outcome) {
       json(res, outcome.status, headers, error(outcome.code, outcome.message));
       return;
@@ -47471,6 +47688,13 @@ var APP_CHANNELS_SCHEMA = `
     PRIMARY KEY (app, channel)
   );
 `;
+var APP_DIRECT_LINKS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS app_direct_links (
+    name        TEXT    PRIMARY KEY,
+    app         TEXT    NOT NULL,
+    created_at  INTEGER NOT NULL
+  );
+`;
 function fromRow(row) {
   return {
     id: row.id,
@@ -47592,6 +47816,26 @@ var AppStore = class {
   /** The named event channels of an app and their access. */
   channels(app) {
     return this.#db.prepare("SELECT channel, access FROM app_channels WHERE app = ? ORDER BY channel").all(app).map((row) => ({ channel: row.channel, access: JSON.parse(row.access) }));
+  }
+  /** The recorded direct links, by name. */
+  directLinks() {
+    return this.#db.prepare("SELECT name, app, created_at FROM app_direct_links ORDER BY name").all().map((row) => ({ name: row.name, app: row.app, createdAt: row.created_at }));
+  }
+  /** The direct link an app's links use: the oldest recorded for it. */
+  directLinkOf(app) {
+    const row = this.#db.prepare("SELECT name FROM app_direct_links WHERE app = ? ORDER BY created_at, rowid LIMIT 1").get(app);
+    return row?.name;
+  }
+  /** Records (or repoints) a direct link. */
+  setDirectLink(name, app, at) {
+    this.#db.prepare(
+      `INSERT INTO app_direct_links (name, app, created_at) VALUES (?, ?, ?)
+         ON CONFLICT (name) DO UPDATE SET app = excluded.app, created_at = excluded.created_at`
+    ).run(name, app, at);
+  }
+  /** Forgets a direct link; whether there was one. */
+  removeDirectLink(name) {
+    return Number(this.#db.prepare("DELETE FROM app_direct_links WHERE name = ?").run(name).changes) > 0;
   }
   storageGet(app, ns, scopeKey, key) {
     const row = this.#db.prepare(
@@ -48866,7 +49110,7 @@ function storePath(bot, dir = dataDir()) {
   return path14.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 37;
+var SCHEMA_VERSION = 38;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -49346,6 +49590,7 @@ var MessageStore = class _MessageStore {
     if (!appSessionColumns.some((column) => column.name === "via")) {
       db.exec("ALTER TABLE app_sessions ADD COLUMN via TEXT");
     }
+    db.exec(APP_DIRECT_LINKS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -55648,7 +55893,7 @@ async function startSidecar(deps) {
       botUsername: /* @__PURE__ */ __name(() => identity.username, "botUsername"),
       setMenuButton: /* @__PURE__ */ __name(async (chatId, app) => {
         await telegram.callApi("setChatMenuButton", {
-          chat_id: chatId,
+          ...chatId !== void 0 && { chat_id: chatId },
           menu_button: app === void 0 ? { type: "default" } : { type: "web_app", text: app.text, web_app: { url: app.url } }
         });
       }, "setMenuButton"),
