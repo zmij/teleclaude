@@ -21,6 +21,7 @@ isolation come next. The design is in [design/apps-sdk.md](design/apps-sdk.md).
 - [Publishing](#publishing)
 - [Opening an app: entry links](#opening-an-app-entry-links)
 - [Opening an app inside Telegram](#opening-an-app-inside-telegram)
+  - [App buttons and the menu button](#app-buttons-and-the-menu-button)
 - [Who may open an app](#who-may-open-an-app)
 - [The manifest](#the-manifest)
 - [Storage](#storage)
@@ -121,6 +122,28 @@ The client library does the same when the page itself is served without a sessio
 posts `Telegram.WebApp.initData` before asking `whoami`), and `whoami` says `telegram: true` for
 a session from a launch. Sign-ins are limited to 20 a minute per address per app. No BotFather
 step is needed for this; nothing is sent to Telegram but the button.
+
+### App buttons and the menu button
+
+Any message the bot sends can carry a button that opens an app: an `app` button in `buttons`
+(`send`, `send_media` and `edit`, and code commands), next to callback, link and copy buttons:
+
+```json
+[[{ "text": "Open the board", "app": "board" }]]
+```
+
+- In a private chat it is a Mini App button: the app opens inside Telegram and signs in from the
+  launch data, as above.
+- In a group, where Telegram allows no Mini App buttons, it is a button whose press sends the
+  presser their own entry link (ephemerally in the group, else in their private chat), exactly as
+  the app's [bot command](#bot-commands-that-open-an-app) does: access, the hourly link limit and
+  the refusals are the same. The press never reaches the session.
+- An unknown or discarded app is refused before anything is sent.
+
+The `apps` tool's `menu` action sets a private chat's **menu button** (the button left of the text
+field) to open an app inside Telegram: the owner's chat by default, or `user`'s. `text` is the
+button's label (default the app's title). Only someone who may open the app can get it; without
+`app`, Telegram's default menu comes back.
 
 ## Who may open an app
 

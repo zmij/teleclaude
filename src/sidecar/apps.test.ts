@@ -4,7 +4,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type AppRequestEvent, type AppsConfig, DAY_MS } from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
@@ -61,6 +61,8 @@ interface Harness {
   server: WebhookServer;
   base: string;
   links: LinkDelivery[];
+  /** Menu buttons set: whose chat, and the app (none: the default menu). */
+  menus: { chatId: number; app?: { text: string; url: string } }[];
   notices: string[];
   logs: string[];
   clock: { now: number };
@@ -79,6 +81,7 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
   const store = MessageStore.open(path.join(root, "bot.sqlite"));
   store.grant({ id: FRIEND, name: "Friend" }, "dm");
   const links: LinkDelivery[] = [];
+  const menus: Harness["menus"] = [];
   const notices: string[] = [];
   const logs: string[] = [];
   const clock = { now: T0 };
@@ -103,6 +106,9 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
     sendLink: async (link) => {
       links.push(link);
       return "in their private chat";
+    },
+    setMenuButton: async (chatId, app) => {
+      menus.push({ chatId, ...(app !== undefined && { app }) });
     },
     notifyOwner: async (text) => {
       notices.push(text);
@@ -140,6 +146,7 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
     server,
     base,
     links,
+    menus,
     notices,
     logs,
     clock,
@@ -1732,6 +1739,54 @@ describe("Telegram Mini App launches", () => {
     });
     await h.service.run({ kind: "link", app: "demo", param: "x" }, "s");
     expect(h.links.at(-1)?.webApp).toBeUndefined();
+  });
+});
+
+describe("app buttons and menu buttons", () => {
+  it("opens the Mini App from a private chat, and leaves groups a press", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    expect(h.service.appButton("demo", OWNER)).toEqual({
+      web_app: { url: `${PUBLIC_URL}/apps/demo/` },
+    });
+    expect(h.service.appButton("demo", -100)).toBe("press");
+    expect(() => h.service.appButton("nope", OWNER)).toThrow(/no app nope/);
+    await h.service.run({ kind: "discard", app: "demo" }, "s");
+    expect(() => h.service.appButton("demo", OWNER)).toThrow(/no app demo/);
+  });
+
+  it("uses the direct link in groups once there is one", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    const direct = "https://t.me/example_bot/demo?startapp=demo";
+    vi.spyOn(h.service, "directLink").mockReturnValue(direct);
+    expect(h.service.appButton("demo", -100)).toEqual({ url: direct });
+    // Private chats still open the app from its own button.
+    expect(h.service.appButton("demo", OWNER)).toEqual({
+      web_app: { url: `${PUBLIC_URL}/apps/demo/` },
+    });
+  });
+
+  it("sets and resets a private chat's menu button", async () => {
+    await publish(await folder("demo", { "index.html": "x" }), { title: "Demo board" });
+    const set = await h.service.run({ kind: "menu", app: "demo" }, "s");
+    expect(h.menus.at(-1)).toEqual({
+      chatId: OWNER,
+      app: { text: "Demo board", url: `${PUBLIC_URL}/apps/demo/` },
+    });
+    expect(set.summary).toMatch(/owner's menu button "Demo board" now opens demo/);
+    await h.service.run({ kind: "menu", app: "demo", text: "Board" }, "s");
+    expect(h.menus.at(-1)?.app?.text).toBe("Board");
+    const reset = await h.service.run({ kind: "menu" }, "s");
+    expect(h.menus.at(-1)).toEqual({ chatId: OWNER });
+    expect(reset.summary).toMatch(/default/);
+  });
+
+  it("refuses a menu button for someone who may not open the app, or an unknown app", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    await expect(h.service.run({ kind: "menu", app: "demo", userId: FRIEND }, "s")).rejects.toThrow(
+      /may not open demo/,
+    );
+    await expect(h.service.run({ kind: "menu", app: "nope" }, "s")).rejects.toThrow(/no app nope/);
+    expect(h.menus).toEqual([]);
   });
 });
 

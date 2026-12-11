@@ -7550,6 +7550,111 @@ lines.on("line", async (line) => {
       expect(telegram.keyboards.size).toBe(before + 1);
     });
 
+    it("sends app buttons: the Mini App in a private chat, an entry link on a press in a group", async () => {
+      await attachedSession("s1");
+      await publishDemo();
+      const toOwner = await request({
+        type: "send",
+        sessionId: "s1",
+        text: "The board",
+        chatId: OWNER,
+        buttons: [[{ text: "Open board", app: "demo" }]],
+      });
+      const ownerMessage = toOwner.sent?.messageIds[0] as number;
+      expect(telegram.keyboards.get(ownerMessage)?.inline_keyboard[0]?.[0]).toEqual({
+        text: "Open board",
+        web_app: { url: "https://apps.example.test/tlc/apps/demo/" },
+      });
+
+      await telegram.receive(inGroup(OWNER, "@test_bot hi"));
+      const toGroup = await request({
+        type: "send",
+        sessionId: "s1",
+        text: "The board",
+        chatId: GROUP,
+        buttons: [[{ text: "Open board", app: "demo" }]],
+      });
+      const groupMessage = toGroup.sent?.messageIds[0] as number;
+      const button = telegram.keyboards.get(groupMessage)?.inline_keyboard[0]?.[0];
+      expect(button?.web_app).toBeUndefined();
+      expect(button?.callback_data).toMatch(/^b:\d+$/);
+      const before = telegram.keyboards.size;
+      await telegram.press({
+        id: "cb-app",
+        from: { id: OWNER, first_name: "owner" },
+        message: { message_id: groupMessage, chat: { id: GROUP } },
+        data: button?.callback_data as string,
+      });
+      // The presser gets their own entry link; the press never reaches the session.
+      expect(telegram.answered).toContainEqual({ id: "cb-app" });
+      expect(telegram.keyboards.size).toBe(before + 1);
+      const link = JSON.stringify([...telegram.keyboards.values()].at(-1));
+      expect(link).toMatch(/_tc\/enter\//);
+
+      // An unknown app is refused before anything is sent.
+      const sentBefore = telegram.sent.length;
+      await expect(
+        request({
+          type: "send",
+          sessionId: "s1",
+          text: "x",
+          chatId: OWNER,
+          buttons: [[{ text: "Open", app: "nope" }]],
+        }),
+      ).rejects.toThrow(/no app nope/);
+      expect(telegram.sent.length).toBe(sentBefore);
+    });
+
+    it("sets a private chat's menu button to an app", async () => {
+      await attachedSession("s1");
+      await publishDemo();
+      const reply = await request({
+        type: "apps",
+        sessionId: "s1",
+        action: { kind: "menu", app: "demo" },
+      });
+      expect(reply.apps?.summary).toMatch(/menu button/);
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "setChatMenuButton",
+        params: {
+          chat_id: OWNER,
+          menu_button: {
+            type: "web_app",
+            text: "demo",
+            web_app: { url: "https://apps.example.test/tlc/apps/demo/" },
+          },
+        },
+      });
+      await request({ type: "apps", sessionId: "s1", action: { kind: "menu" } });
+      expect(telegram.apiCalls.at(-1)).toEqual({
+        method: "setChatMenuButton",
+        params: { chat_id: OWNER, menu_button: { type: "default" } },
+      });
+    });
+
+    it("refuses app buttons when apps are not set up", async () => {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+      await attachedSession("s1");
+      await expect(
+        request({
+          type: "send",
+          sessionId: "s1",
+          text: "x",
+          chatId: OWNER,
+          buttons: [[{ text: "Open", app: "demo" }]],
+        }),
+      ).rejects.toThrow(/Mini Apps, which aren't set up/);
+    });
+
     it("refuses apps requests from a session that isn't attached", async () => {
       await expect(
         request({ type: "apps", sessionId: "nobody", action: { kind: "list" } }),
