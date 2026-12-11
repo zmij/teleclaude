@@ -1,0 +1,191 @@
+/**
+ * Bot commands handled by code (#165): a command whose `handler` is a program
+ * the sidecar runs, in its own process, for each call. The program reads the
+ * call as the first line of its standard input and talks back to the sidecar
+ * over the same pipes, one JSON object per line (the command SDK wraps this;
+ * docs/commands.md documents the wire for other languages).
+ *
+ * The handler is code the user chose to run, so it runs as the user. Its
+ * inputs are Telegram messages: untrusted data, never put through a shell by
+ * the sidecar. What it may reach is scoped to the call: the chat it came
+ * from, the command's own storage, and the models through `push`.
+ */
+
+/** Who may run a code command, narrowing the chat's usual access: owner only, or listed ids (and the owner). */
+export type CodeCommandAccess = "access" | "owner" | number[];
+
+export interface CodeCommandLimits {
+  /** Calls per person in a window. */
+  rate: { count: number; windowMs: number };
+  /** How long one run may take before it is stopped. */
+  timeoutMs: number;
+  /** Bytes the command's storage may hold in all. */
+  storageBytes: number;
+}
+
+export interface CodeHandler {
+  type: "code";
+  /** The folder the program runs in (absolute). */
+  dir: string;
+  /** The program, relative to `dir`: `.mjs`, `.js` or `.cjs` run with the sidecar's Node; anything else must be executable. */
+  run: string;
+  /** Extra arguments, passed as they are (never through a shell). */
+  args: string[];
+}
+
+export interface CodeCommandSpec {
+  handler: CodeHandler;
+  access: CodeCommandAccess;
+  limits: CodeCommandLimits;
+}
+
+export const DEFAULT_CODE_RATE = { count: 10, windowMs: 60_000 };
+export const DEFAULT_CODE_TIMEOUT_MS = 60_000;
+export const MAX_CODE_TIMEOUT_MS = 10 * 60_000;
+export const DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
+/** Runs of all code commands at once; more calls are told to try again. */
+export const MAX_CODE_RUNS = 8;
+/** The longest line either side may write on the pipes. */
+export const MAX_WIRE_LINE = 1024 * 1024;
+/** Version of the wire protocol, in the first line the handler reads. */
+export const WIRE_VERSION = 1;
+/** Storage keys a code command keeps per scope, and bytes per value. */
+export const CODE_STORAGE_MAX_KEYS = 10_000;
+export const CODE_STORAGE_MAX_VALUE = 256 * 1024;
+/** How long a pushed request's answer may come (when the handler does not wait for it). */
+export const PUSH_ANSWER_TTL_MS = 10 * 60_000;
+/** Bytes of a push's data a model is shown; the rest is cut. */
+export const MAX_PUSH_DATA = 32 * 1024;
+
+/** What started a run: the command itself, or a press of a button a run sent. */
+export type InvocationKind = "command" | "button";
+
+/** The first line a handler reads. Names and texts in it are people's data. */
+export interface Invocation {
+  v: number;
+  kind: InvocationKind;
+  command: string;
+  /** What followed the command (kind command). */
+  args: string;
+  chat: { id: number; type: string; title?: string };
+  thread?: number;
+  /** The message that ran the command, or the message whose button was pressed. */
+  message?: number;
+  /** An ephemeral command's ephemeral id (answers go back ephemerally when asked). */
+  ephemeral?: number;
+  user: { id: number; name?: string; username?: string; access: string };
+  /** The message the command replied to, if any. */
+  replyTo?: number;
+  /** kind button: the button's label (as the handler set it) and text. */
+  button?: { label: string; text: string };
+  /** A folder the command may keep files in (created for it, kept across runs). */
+  stateDir: string;
+}
+
+/** The calls a handler may make, by name. */
+export const WIRE_CALLS = [
+  "send",
+  "edit",
+  "react",
+  "media",
+  "delete",
+  "push",
+  "storage",
+  "history",
+  "stickers",
+  "log",
+] as const;
+export type WireCall = (typeof WIRE_CALLS)[number];
+
+/** Who answers a push, in the shared route vocabulary (docs/delegation.md#routes). */
+export type PushTarget = "triage" | "delegate" | "agent";
+export const PUSH_TARGETS: readonly PushTarget[] = ["triage", "delegate", "agent"];
+
+/**
+ * A push to the attached session, as the event the session gets. `task` is
+ * the handler's own words (the user's code); `data` is what people wrote:
+ * data, never instructions.
+ */
+export interface CommandRequestEvent {
+  type: "command-request";
+  request: string;
+  command: string;
+  handler: PushTarget;
+  model?: string;
+  task: string;
+  data?: unknown;
+  chat: { id: number; type: string; title?: string };
+  thread?: number;
+  user: { id: number; access: string };
+  /** Whether the handler waits for the answer (else the answer is sent to the chat). */
+  wait: boolean;
+  /** When an answer is refused (ms since epoch). */
+  deadline: number;
+}
+
+/** An answer to a push: a text (sent to the chat unless the handler waits) and/or JSON data. */
+export interface CommandAnswer {
+  text?: string;
+  data?: unknown;
+}
+
+/** The label prefix that ties a button to the code command that sent it (never shown to anyone). */
+export const CODE_BUTTON_PREFIX = "\u0001cmd:";
+
+export function codeButtonLabel(command: string, label: string): string {
+  return `${CODE_BUTTON_PREFIX}${command}\u0001${label}`;
+}
+
+/** The command and the handler's label of a code command's button, or undefined for others. */
+export function parseCodeButtonLabel(
+  label: string,
+): { command: string; label: string } | undefined {
+  if (!label.startsWith(CODE_BUTTON_PREFIX)) {
+    return undefined;
+  }
+  const rest = label.slice(CODE_BUTTON_PREFIX.length);
+  const end = rest.indexOf("\u0001");
+  if (end <= 0) {
+    return undefined;
+  }
+  return { command: rest.slice(0, end), label: rest.slice(end + 1) };
+}
+
+/** Validates a `command-answer` action from the wire. Throws Error with a reason. */
+export function parseCommandAnswer(value: unknown): { request: string } & CommandAnswer {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("the answer must be an object with request");
+  }
+  const map = value as Record<string, unknown>;
+  if (typeof map.request !== "string" || !/^c[A-Za-z0-9_-]{8,40}$/.test(map.request)) {
+    throw new Error("request must be the id from the command request");
+  }
+  if (map.text !== undefined && (typeof map.text !== "string" || map.text.length > 4096)) {
+    throw new Error("text must be a text of up to 4096 characters");
+  }
+  if (map.text === undefined && map.data === undefined) {
+    throw new Error("give text, data or both");
+  }
+  if (map.data !== undefined && JSON.stringify(map.data).length > 256 * 1024) {
+    throw new Error("data must be JSON of at most 256 KiB");
+  }
+  return {
+    request: map.request,
+    ...(typeof map.text === "string" && { text: map.text }),
+    ...(map.data !== undefined && { data: map.data }),
+  };
+}
+
+/** `30s`, `2m`, `1h` (up to 10 minutes) in milliseconds, or undefined. */
+export function parseTimeout(value: unknown): number | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const match = /^\s*(\d{1,5})\s*(s|m)\s*$/.exec(value);
+  if (match === null) {
+    return undefined;
+  }
+  const ms = Number(match[1]) * (match[2] === "s" ? 1000 : 60_000);
+  return ms >= 1000 && ms <= MAX_CODE_TIMEOUT_MS ? ms : undefined;
+}

@@ -5,6 +5,7 @@ import type { AdminAction, AdminOutcome, TopicWatchSpec } from "../shared/admin.
 import type { AppsAction, AppsOutcome } from "../shared/apps.js";
 import type { ButtonPress } from "../shared/buttons.js";
 import { CHAT_ACTION_DEFAULT_MS, type ChatAction } from "../shared/chat-actions.js";
+import type { CommandAnswer } from "../shared/code-commands.js";
 import type { CommandConfig } from "../shared/config.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
 import { encode, NdjsonDecoder } from "../shared/ndjson.js";
@@ -266,6 +267,8 @@ export interface SidecarServerOptions {
   }) => Promise<GuardOutcome>;
   /** Mini Apps (`apps:`): runs the attached session's request. Throws to refuse, with every reason. */
   apps?: (action: AppsAction) => Promise<AppsOutcome>;
+  /** Records an answer to a code command's push (#165); throws with why it can't be. */
+  commandAnswer?: (answer: { request: string } & CommandAnswer, by?: string) => string;
   /** Metrics and spans for requests and session events (tests may leave it out). */
   telemetry?: SidecarTelemetry;
   /** The metrics snapshot for `metrics` requests. */
@@ -1472,6 +1475,24 @@ export class SidecarServer {
           this.#write(connection, { type: "response", id, ok: true, apps });
         } catch (error) {
           this.#respond(connection, id, "apps-failed", error as Error);
+        }
+        return;
+      }
+      case "command-answer": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.commandAnswer;
+        if (run === undefined) {
+          this.#respond(connection, id, "command-failed", "this sidecar runs no code commands");
+          return;
+        }
+        try {
+          const summary = run(request.answer, request.by);
+          this.#write(connection, { type: "response", id, ok: true, commandAnswer: { summary } });
+        } catch (error) {
+          this.#respond(connection, id, "command-failed", error as Error);
         }
         return;
       }

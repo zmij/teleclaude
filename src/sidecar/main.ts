@@ -70,6 +70,16 @@ function pluginVersion(): string {
   }
 }
 
+/** The command SDK bundle next to this one (dist/command-sdk.mjs), when the build has it. */
+function commandSdk(): string | undefined {
+  try {
+    const file = fileURLToPath(new URL("./command-sdk.mjs", import.meta.url));
+    return statSync(file).isFile() ? file : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function main(): Promise<number> {
   if (botName === "") {
     log("usage: sidecar --bot <name> [--config <path>] [--idle-timeout <seconds>]");
@@ -211,6 +221,7 @@ async function main(): Promise<number> {
       },
       log: logger.child("app").line,
       logger: logger.child("app"),
+      ...(commandSdk() !== undefined && { commandSdkPath: commandSdk() as string }),
     });
     logger.info("sidecar.serving", "serving the socket", { socket: paths.socket });
     process.once("SIGTERM", () => shutdown());
