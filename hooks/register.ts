@@ -24,6 +24,7 @@ import {
   promptMatches,
   startStep,
 } from "./drafts";
+import { buttonPressEnvelope, type EnvelopeTools, messageEnvelope } from "./envelope";
 import { type Meter, MeterPool, meterArgs } from "./meter";
 import { type DoctorCheckView, formatDoctor, olderBuildHint, shortAge } from "./status-format";
 
@@ -917,6 +918,8 @@ let projectDir = "";
 let projectFileOption = DEFAULT_PROJECT_FILE;
 /** The `permissionRelay` option: whether the permission relay's hooks are registered. */
 let permissionRelayOption = false;
+/** The `promptFormat` option: prose (default) or the structured envelope (issue #145). */
+let promptFormatOption: "prose" | "envelope" = "prose";
 const bots = new Map<string, BotState>();
 /**
  * Where replies go by default: the chat (and thread) of the latest message,
@@ -1214,6 +1217,7 @@ export const register: Register = (on, options) => {
     typeof configured === "string" && configured.trim() !== ""
       ? configured.trim()
       : DEFAULT_PROJECT_FILE;
+  promptFormatOption = options.promptFormat === "envelope" ? "envelope" : "prose";
 
   on("session.start", async ($, e, next) => {
     // Every step is caught and reported: a startup that fails silently leaves
@@ -5026,7 +5030,10 @@ function toMainSession($: EngineInterface, message: IncomingMessage, note?: stri
     ...(message.age !== undefined && { age: message.age }),
     ...(message.tag !== undefined && { tag: message.tag }),
   };
-  const text = formatMessage(message.bot, event, message.who);
+  const text =
+    promptFormatOption === "envelope"
+      ? messageEnvelope(message.bot, event, ENVELOPE_TOOLS)
+      : formatMessage(message.bot, event, message.who);
   const prompt = note === undefined ? text : `${text}\n(teleclaude: ${note}.)`;
   flushTriageMeter($, message.bot);
   meterPrompt(message.bot, prompt);
@@ -5082,6 +5089,18 @@ function flushDraft($: EngineInterface, state: DraftState, final = false): void 
     }
   });
 }
+
+/** The tool names the envelope's guidance mentions. */
+const ENVELOPE_TOOLS: EnvelopeTools = {
+  send: TOOL_NAME,
+  history: HISTORY_TOOL_NAME,
+  historyCount: HISTORY_COUNT_TOOL_NAME,
+  download: DOWNLOAD_TOOL_NAME,
+  sendMedia: SEND_MEDIA_TOOL_NAME,
+  transcribe: TRANSCRIBE_TOOL_NAME,
+  pollResults: POLL_RESULTS_TOOL_NAME,
+  buttonPresses: BUTTON_PRESSES_TOOL_NAME,
+};
 
 function formatMessage(
   bot: string,
@@ -8091,7 +8110,11 @@ async function routeButtonPress(
   };
   const toMain = (note?: string) => {
     $.ui.toast(`Telegram · ${bot} · ${who} pressed "${event.text}"`);
-    void $.prompt.submit({ text: note === undefined ? text : `${text}\n(teleclaude: ${note}.)` });
+    const prompt =
+      promptFormatOption === "envelope" ? buttonPressEnvelope(bot, event, ENVELOPE_TOOLS) : text;
+    void $.prompt.submit({
+      text: note === undefined ? prompt : `${prompt}\n(teleclaude: ${note}.)`,
+    });
   };
   const delegation = delegations.get(bot);
   if (
