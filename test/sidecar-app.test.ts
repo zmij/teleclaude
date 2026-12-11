@@ -735,6 +735,21 @@ describe("sidecar with Telegram, store and sessions", () => {
       );
     });
 
+    it("notes an alert's start and end in the recent events", async () => {
+      await restartWith(status);
+      await vi.waitFor(() => expect(ownerSent()).toHaveLength(1));
+      telegram.fail({ kind: "conflict" });
+      await vi.waitFor(() =>
+        expect(edits().at(-1)?.params.text).toEqual(expect.stringContaining("⚠️ polling stopped")),
+      );
+      await request({ type: "resume-polling", sessionId: "a" });
+      await vi.waitFor(() =>
+        expect(
+          edits().some((e) => String(e.params.text).includes("✅ polling stopped: over")),
+        ).toBe(true),
+      );
+    });
+
     it("sends a message per notice again with status-message off", async () => {
       await restartWith({ ...status, enabled: false });
       await attachedSession("a");
@@ -4235,7 +4250,12 @@ describe("sidecar with Telegram, store and sessions", () => {
       });
     }
 
-    it("alerts the owner when polling stops, with no session attached, and tells of the recovery", async () => {
+    const alertEdits = () =>
+      telegram.apiCalls.filter(
+        (call) => call.method === "editMessageText" && call.params.chat_id === OWNER,
+      );
+
+    it("alerts the owner when polling stops, with no session attached, and edits it on recovery", async () => {
       telegram.fail({ kind: "conflict" });
       await vi.waitFor(() =>
         expect(ownerTexts()).toEqual([
@@ -4245,10 +4265,21 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(ownerTexts()[0]?.text).toContain("another program polls the same bot");
 
       await request({ type: "resume-polling", sessionId: "a" });
+      // The alert becomes a one-line recovery; no second message.
+      await vi.waitFor(() => expect(alertEdits()).toHaveLength(1));
+      expect(alertEdits()[0]?.params.text).toMatch(/^✅ .*: polling stopped .*, recovered$/);
+      expect(ownerTexts()).toHaveLength(1);
+    });
+
+    it("sends the recovery quietly when the alert can't be edited", async () => {
+      telegram.apiErrors.set("editMessageText", "400: Bad Request: message to edit not found");
+      telegram.fail({ kind: "conflict" });
+      await vi.waitFor(() => expect(ownerTexts()).toHaveLength(1));
+      await request({ type: "resume-polling", sessionId: "a" });
       await vi.waitFor(() => expect(ownerTexts()).toHaveLength(2));
       // Recoveries follow the bot's quiet-notices setting (on in these tests).
       expect(ownerTexts()[1]).toEqual({
-        text: expect.stringContaining("receives Telegram messages again"),
+        text: expect.stringMatching(/polling stopped .*, recovered$/),
         silent: true,
       });
     });
@@ -4275,13 +4306,14 @@ describe("sidecar with Telegram, store and sessions", () => {
       telegram.fail({ kind: "conflict" });
       await vi.waitFor(() => expect(ownerTexts()).toHaveLength(1));
       await request({ type: "resume-polling", sessionId: "a" });
-      await vi.waitFor(() => expect(ownerTexts()).toHaveLength(2));
+      await vi.waitFor(() => expect(alertEdits()).toHaveLength(1));
 
       telegram.fail({ kind: "conflict" });
       await request({ type: "resume-polling", sessionId: "a" });
       // Within the cooldown: neither a second alert nor a recovery for it.
       await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(ownerTexts()).toHaveLength(2);
+      expect(ownerTexts()).toHaveLength(1);
+      expect(alertEdits()).toHaveLength(1);
     });
 
     it("sends nothing for a kind that is turned off, but still tells the session", async () => {
@@ -4305,8 +4337,9 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(ownerTexts()[0]?.text).toContain("429: Too Many Requests");
 
       telegram.activity = { recentErrors: 0 };
-      await vi.waitFor(() => expect(ownerTexts()).toHaveLength(2), { timeout: 5000 });
-      expect(ownerTexts()[1]?.text).toContain("without errors again");
+      await vi.waitFor(() => expect(alertEdits()).toHaveLength(1), { timeout: 5000 });
+      expect(alertEdits()[0]?.params.text).toMatch(/: Telegram errors .*, recovered$/);
+      expect(ownerTexts()).toHaveLength(1);
     });
   });
 
