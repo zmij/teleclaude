@@ -233,7 +233,10 @@ Open pages can follow along without the person reloading: every response carries
 exist (#157) a publish also sends a `version` event so open pages reload at once. Before #157 the SDK
 can poll `<mount>_tc/version` (a few bytes, every 3 seconds, only with `reload: "auto"`).
 
-### Live mode (owner only)
+### Live mode (deferred)
+
+**Decided: not in the first version.** One-call snapshots are the iteration loop; live mode is
+kept here as a possible later addition, with the limits it would need.
 
 `app_publish` with `live: true` serves the folder **directly from disk**, without snapshots: the agent
 writes a file and the next reload shows it, with no publish call at all. This is the fastest loop,
@@ -263,7 +266,8 @@ their storage across restarts like any app.
 
 Scratch apps belong to the bot, not the session: they survive session changes and sidecar restarts
 (the registry is in the store). They are discarded on `app_discard`, at `expires`, or after 7 days
-without a request (configurable; `apps list` shows the last use). Model routes answer 503 while no
+without a request (configurable; `apps list` shows the last use). The owner gets a notice a day
+before an unused app is discarded. Model routes answer 503 while no
 session is attached; files and deterministic routes keep working.
 
 ## 4. Access
@@ -293,7 +297,8 @@ bot's allowlist (except `public`, which identifies nobody and so grants nothing 
    group, so the ticket never passes through the model or a tool result. Works in any browser and in
    Telegram's in-app browser. Forwarding an unused link hands it over, which is why it is single-use
    and short-lived and goes to one person's own chat.
-2. **`public`**, explicit. No identification: static files and `GET static-json` routes only;
+2. **`public`**, explicit, and at first only for permanent apps declared in the config (`app_publish`
+   refuses it). No identification: static files and `GET static-json` routes only;
    storage writes and model routes are refused (there would be nobody to rate-limit or attribute).
    Rate limits apply per client address (taken from `X-Forwarded-For` only when the connection comes
    from loopback, i.e. the tunnel).
@@ -424,7 +429,7 @@ export interface AppUser {
 export interface AppContext {
   readonly app: string;
   readonly mount: string; // e.g. "/tlc/proto/cats/"
-  readonly version: number | "live";
+  readonly version: number;
   readonly user: AppUser;
   readonly param?: string; // from an entry link or a Telegram launch, unsigned or signed: see docs
   readonly telegram: boolean; // opened as a Telegram Mini App
@@ -528,7 +533,7 @@ Per app, under `<mount>`:
 | -------------------------- | ------------------- | --------------------------------------------------------------------------------------------- |
 | `` (the mount), files      | GET                 | the entry and files; needs a session unless `public` (section 4)                              |
 | `_tc/whoami`               | GET                 | the context for the SDK, or 401                                                               |
-| `_tc/version`              | GET                 | the current version (or the newest modification time in live mode)                            |
+| `_tc/version`              | GET                 | the current version                                                                           |
 | `_tc/auth`                 | POST                | later: Telegram `initData` → session                                                          |
 | `_tc/logout`               | POST                | ends the session                                                                              |
 | `_tc/api/<route>[/<rest>]` | GET or POST         | the route's handler                                                                           |
@@ -589,14 +594,14 @@ session creates with `app_push` (each with an access rule like a route's). A rin
 
 ## 8. Session tools
 
-| Tool          | Parameters                                                                                                                                                         | Result                                                                                   |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `app_publish` | `dir` (absolute path of the app folder), optional `id`, `mount`, `replace`, `live`, `title`, `access`, `isolation`, `expires`, `command`                           | id, mount, version, the URL; or every validation error. Creates or replaces in one call. |
-| `app_link`    | `app`, `user_id`, optional `chat_id` (a group: sent ephemerally), `text`, `param`                                                                                  | "sent" or why not; the sidecar sends the entry link itself, the result never contains it |
-| `app_discard` | `app`                                                                                                                                                              | confirmation; sessions and links revoked, the mount answers 410, storage kept 7 days     |
-| `apps`        | `action`: `list` (scratch and permanent apps, mounts, versions, access, live, expiry, last use), `storage` (read or write), `reload` (re-snapshot a permanent app) | the list or the values (values are people's data)                                        |
-| `app_push`    | `app`, `channel`, `type`, `data` (JSON, at most 64 KiB), optional channel `access` when new                                                                        | event id                                                                                 |
-| `app_answer`  | `request`, `status`, `body`                                                                                                                                        | delivered, or why not                                                                    |
+| Tool          | Parameters                                                                                                                                                   | Result                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `app_publish` | `dir` (absolute path of the app folder), optional `id`, `mount`, `replace`, `title`, `access`, `isolation`, `expires`, `command`                             | id, mount, version, the URL; or every validation error. Creates or replaces in one call. |
+| `app_link`    | `app`, `user_id`, optional `chat_id` (a group: sent ephemerally), `text`, `param`                                                                            | "sent" or why not; the sidecar sends the entry link itself, the result never contains it |
+| `app_discard` | `app`                                                                                                                                                        | confirmation; sessions and links revoked, the mount answers 410, storage kept 7 days     |
+| `apps`        | `action`: `list` (scratch and permanent apps, mounts, versions, access, expiry, last use), `storage` (read or write), `reload` (re-snapshot a permanent app) | the list or the values (values are people's data)                                        |
+| `app_push`    | `app`, `channel`, `type`, `data` (JSON, at most 64 KiB), optional channel `access` when new                                                                  | event id                                                                                 |
+| `app_answer`  | `request`, `status`, `body`                                                                                                                                  | delivered, or why not                                                                    |
 
 The URL in `app_publish`'s result is the plain app URL (no secret in it): opening it without a
 session shows a short page saying to ask the bot for a link. The owner usually gets
@@ -758,15 +763,15 @@ the owner's machine. Worth a look for permanent apps that must stay up when the 
 
 The order follows the priorities: scratch apps in a browser first, Telegram launch last.
 
-| Part                                                               | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [#154](https://github.com/zmij/teleclaude/issues/154) scratch apps | `apps:` config incl. `permanent`; mounts (validation, reservation, no nesting, conflicts); manifest validation (routes parsed, only `static-json` served); snapshots and live mode; no-store caching and `_tc/version`; entry links, sessions, `public`; `path` isolation and its CSP; `app_publish`, `app_link`, `app_discard`, `apps list/reload`; SDK `connect`, `api.call`, `reload: "auto"` by polling. Store: apps, sessions (schema bump). |
-| [#155](https://github.com/zmij/teleclaude/issues/155) routes       | `storage` handlers and table; `_tc/storage`; `apps storage`; per-route access and limits; SDK `storage`.                                                                                                                                                                                                                                                                                                                                          |
-| [#156](https://github.com/zmij/teleclaude/issues/156) models       | `triage`, `delegate`, `agent` routes; `app_answer`; `sync`/`async`; the `app-request` envelope kind; helper tools.                                                                                                                                                                                                                                                                                                                                |
-| [#157](https://github.com/zmij/teleclaude/issues/157) live         | `_tc/events`, ring buffer and replay, `app_push`, storage `notify`, `version` events (reload without polling), async answers over events; SDK `events`.                                                                                                                                                                                                                                                                                           |
-| [#158](https://github.com/zmij/teleclaude/issues/158) apps         | The control panel and the PR diff viewer under `examples/apps/`, and the skill's guide to prototyping with apps.                                                                                                                                                                                                                                                                                                                                  |
-| [#160](https://github.com/zmij/teleclaude/issues/160) Telegram     | `initData` auth, `_tc/auth`, the launcher, `app` buttons, `apps menu`, the direct link; `sandbox` isolation (most useful inside Telegram, where a reload relaunches).                                                                                                                                                                                                                                                                             |
-| later                                                              | `origin` isolation (wildcard domain); `external` handlers with #70; Login Widget for permanent public sites.                                                                                                                                                                                                                                                                                                                                      |
+| Part                                                               | Contents                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [#154](https://github.com/zmij/teleclaude/issues/154) scratch apps | `apps:` config incl. `permanent`; mounts (validation, reservation, no nesting, conflicts); manifest validation (routes parsed, only `static-json` served); snapshots; no-store caching and `_tc/version`; entry links, sessions, `public`; `path` isolation and its CSP; `app_publish`, `app_link`, `app_discard`, `apps list/reload`; SDK `connect`, `api.call`, `reload: "auto"` by polling. Store: apps, sessions (schema bump). |
+| [#155](https://github.com/zmij/teleclaude/issues/155) routes       | `storage` handlers and table; `_tc/storage`; `apps storage`; per-route access and limits; SDK `storage`.                                                                                                                                                                                                                                                                                                                            |
+| [#156](https://github.com/zmij/teleclaude/issues/156) models       | `triage`, `delegate`, `agent` routes; `app_answer`; `sync`/`async`; the `app-request` envelope kind; helper tools.                                                                                                                                                                                                                                                                                                                  |
+| [#157](https://github.com/zmij/teleclaude/issues/157) live         | `_tc/events`, ring buffer and replay, `app_push`, storage `notify`, `version` events (reload without polling), async answers over events; SDK `events`.                                                                                                                                                                                                                                                                             |
+| [#158](https://github.com/zmij/teleclaude/issues/158) apps         | The control panel and the PR diff viewer under `examples/apps/`, and the skill's guide to prototyping with apps.                                                                                                                                                                                                                                                                                                                    |
+| [#160](https://github.com/zmij/teleclaude/issues/160) Telegram     | `initData` auth, `_tc/auth`, the launcher, `app` buttons, `apps menu`, the direct link; `sandbox` isolation (most useful inside Telegram, where a reload relaunches).                                                                                                                                                                                                                                                               |
+| later                                                              | `origin` isolation (wildcard domain); `external` handlers with #70; Login Widget for permanent public sites.                                                                                                                                                                                                                                                                                                                        |
 
 After #154 alone, the main loop works: publish, reload, iterate; permanent static sites too.
 
@@ -779,18 +784,17 @@ After #154 alone, the main loop works: publish, reload, iterate; permanent stati
   after #157.
 - **#158** is unchanged; the control panel then works from a browser too, through an entry link.
 
-## Open questions for the owner
+## Decisions (approved by the owner)
 
-1. **Default mount** for a scratch app without one: `/apps/<id>/` (proposed), or a configurable
-   prefix such as `/proto/`?
-2. **Entry links:** sent by the sidecar into the person's chat as a button (proposed, the model never
-   sees them), or also returned to the session for pasting elsewhere?
-3. **Session length:** 24 hours sliding, at most 7 days (proposed)?
-4. **Live mode:** worth having at all, given the half-written-file and stray-file trade-offs, or are
-   one-call snapshots fast enough? (Proposed: keep it, owner-only, 24-hour lapse.)
-5. **Isolation:** is `path` (apps on the origin trust each other) acceptable as the default for
-   owner-only prototypes? Would you set up a wildcard domain for `origin` isolation later?
-6. **Scratch app lifetime:** discard after 7 days without use (proposed), or keep until discarded?
-7. **`public` apps:** allowed for scratch apps, or only for permanent ones from the config?
-8. **Telegram launch phase:** register the BotFather short name (and the Main Mini App?) when that
-   phase starts; the launcher path is `<public>/_tc/launch`.
+1. **Default mount:** `/apps/<id>/` when `app_publish` names no `mount`; any other mount can be
+   chosen.
+2. **Entry links:** sent only by the sidecar, into the person's chat. Never returned to the session.
+3. **Session length:** 24 hours, extended while in use, up to 7 days.
+4. **Live mode:** not in the first version; snapshots are the loop (section 3).
+5. **Isolation:** `path` is the default for owner-only prototypes. A wildcard domain for `origin`
+   isolation is up to the owner, later.
+6. **Scratch app lifetime:** discarded after 7 days without use, with a notice to the owner a day
+   before.
+7. **`public`:** only for permanent apps declared in the config, at first.
+8. **Telegram launch:** the BotFather registrations (a direct-link short name, maybe the Main Mini
+   App) are decided when that phase (#160) starts; one short name is probably enough.
