@@ -192,6 +192,7 @@ than the bot's `stale-after` are handed over as one backlog notice per topic ins
 Instead of polling, GitHub can deliver a repository's events as they happen. That needs a
 listener reachable from GitHub: one bot's sidecar runs a small HTTP server, usually on
 `127.0.0.1` with a tunnel (ngrok, Cloudflare Tunnel, Tailscale Funnel, ...) in front of it.
+The same listener serves [Mini Apps](apps.md).
 
 ```yaml
 # ~/.config/teleclaude/config.yaml: the private file, never a settings file
