@@ -26097,6 +26097,9 @@ var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
 var DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
 var MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
 var MAX_CODE_RUNS = 8;
+var OWNER_NOTICE_LIMIT = 20;
+var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
+var TOPIC_CREATE_LIMIT = 5;
 var MAX_WIRE_LINE = 1024 * 1024;
 var CODE_STORAGE_MAX_KEYS = 1e4;
 var CODE_STORAGE_MAX_VALUE = 256 * 1024;
@@ -38223,6 +38226,10 @@ var CodeCommands = class {
   #pushes = /* @__PURE__ */ new Map();
   /** Runs showing a chat action, so it is stopped when they end. */
   #showing = /* @__PURE__ */ new WeakSet();
+  /** Recent sends to the owner's chat per command, for OWNER_NOTICE_LIMIT. */
+  #ownerSends = /* @__PURE__ */ new Map();
+  /** Recent topics created per command, for TOPIC_CREATE_LIMIT. */
+  #topicsMade = /* @__PURE__ */ new Map();
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
@@ -38457,7 +38464,7 @@ var CodeCommands = class {
   }
   async #call(name, spec, invocation, target, call, args, timeLeft) {
     const result = await this.#dispatch(name, spec, invocation, target, call, args, timeLeft);
-    if (this.#showing.has(target) && (call === "send" || call === "media" || call === "stickers" && args.op === "send")) {
+    if (this.#showing.has(target) && (call === "send" && args.to === void 0 || call === "media" || call === "stickers" && args.op === "send")) {
       this.#showing.delete(target);
       this.#deps.host.chatAction?.(target, void 0, 0);
     }
@@ -38465,18 +38472,8 @@ var CodeCommands = class {
   }
   async #dispatch(name, spec, invocation, target, call, args, timeLeft) {
     switch (call) {
-      case "send": {
-        const text3 = requireText(args.text, "text", 4096 * 4);
-        const sent = await this.#deps.host.send(target, text3, {
-          ...formatOf(args),
-          ...buttonsOf(name, args),
-          ...args.once === true && { once: true },
-          ...args.silent === true && { silent: true },
-          ...args.ephemeral === true && { ephemeral: true },
-          ...replyOf(args, invocation)
-        });
-        return sent;
-      }
+      case "send":
+        return this.#send(name, invocation, target, args);
       case "edit": {
         const messageId = requireId(args.message, "message");
         const summary = await this.#deps.host.edit(target, messageId, {
@@ -38552,6 +38549,87 @@ var CodeCommands = class {
         return {};
       }
     }
+  }
+  /**
+   * `send`: to the run's own chat, or with `to: "owner"` to the bot owner's
+   * private chat (text only, OWNER_NOTICE_LIMIT an hour, any command). With
+   * `topic`, in the topic of that name where the chat has topics; the result
+   * says where it went (`thread`) and why not, when it didn't (`note`).
+   */
+  async #send(name, invocation, target, args) {
+    if (args.thread !== void 0) {
+      throw new CallError("give topic (a topic's name), not thread");
+    }
+    if (args.to !== void 0 && args.to !== "owner") {
+      throw new CallError(`to must be "owner" (or left out for the run's own chat)`);
+    }
+    const toOwner = args.to === "owner";
+    const topic = args.topic === void 0 ? void 0 : topicNameOf(args.topic);
+    const notWith = toOwner ? ["buttons", "reply", "ephemeral", "once"] : topic !== void 0 ? ["reply", "ephemeral"] : [];
+    for (const key of notWith) {
+      if (args[key] !== void 0 && args[key] !== false) {
+        throw new CallError(
+          `${key} is not for ${toOwner ? "messages to the owner" : "messages to a topic"}`
+        );
+      }
+    }
+    const text3 = requireText(args.text, "text", toOwner ? 4096 : 4096 * 4);
+    if (toOwner) {
+      this.#countOwnerSend(name);
+    }
+    const chatId = toOwner ? this.#deps.ownerId : target.chatId;
+    let threadId = toOwner ? void 0 : target.threadId;
+    let choice;
+    if (topic !== void 0) {
+      const choose = this.#deps.host.topic;
+      if (choose === void 0) {
+        throw new CallError("this sidecar cannot send to topics");
+      }
+      choice = await choose(chatId, topic, this.#mayCreateTopic(name));
+      if (choice.created === true) {
+        this.#topicsMade.get(name)?.push(this.#now());
+      }
+      threadId = choice.threadId ?? threadId;
+    }
+    const where = toOwner ? { chatId, threadId, userId: target.userId, replyToEphemeral: void 0, by: target.by } : { ...target, threadId };
+    const sent = await this.#deps.host.send(where, text3, {
+      ...formatOf(args),
+      ...!toOwner && buttonsOf(name, args),
+      ...!toOwner && args.once === true && { once: true },
+      ...args.silent === true && { silent: true },
+      ...!toOwner && args.ephemeral === true && { ephemeral: true },
+      ...!toOwner && replyOf(args, invocation)
+    });
+    return {
+      ...sent,
+      ...choice?.threadId !== void 0 && { thread: choice.threadId },
+      ...choice?.note !== void 0 && {
+        note: sent.note === void 0 ? choice.note : `${choice.note}; ${sent.note}`
+      }
+    };
+  }
+  #countOwnerSend(name) {
+    const now = this.#now();
+    const recent = (this.#ownerSends.get(name) ?? []).filter(
+      (at) => now - at < OWNER_NOTICE_WINDOW_MS
+    );
+    if (recent.length >= OWNER_NOTICE_LIMIT) {
+      this.#ownerSends.set(name, recent);
+      throw new CallError(
+        `/${name} sent the owner ${OWNER_NOTICE_LIMIT} messages this hour; try again later`
+      );
+    }
+    recent.push(now);
+    this.#ownerSends.set(name, recent);
+  }
+  /** Whether the command may create another topic this hour (and keeps the count trimmed). */
+  #mayCreateTopic(name) {
+    const now = this.#now();
+    const recent = (this.#topicsMade.get(name) ?? []).filter(
+      (at) => now - at < OWNER_NOTICE_WINDOW_MS
+    );
+    this.#topicsMade.set(name, recent);
+    return recent.length < TOPIC_CREATE_LIMIT;
   }
   /** A chat action in the run's own chat: `{action, durationMs?}`, or `{stop: true}`. */
   #chatAction(target, args) {
@@ -38766,6 +38844,13 @@ function buttonsOf(command, args) {
   };
 }
 __name(buttonsOf, "buttonsOf");
+function topicNameOf(value) {
+  if (typeof value !== "string" || value.trim() === "" || value.trim().length > 128 || /[\r\n]/.test(value)) {
+    throw new CallError("topic must be a topic's name: 1 to 128 characters on one line");
+  }
+  return value.trim();
+}
+__name(topicNameOf, "topicNameOf");
 function replyOf(args, invocation) {
   if (args.reply === true) {
     return invocation.message === void 0 ? {} : { replyTo: invocation.message };
@@ -38776,6 +38861,68 @@ function replyOf(args, invocation) {
   return { replyTo: requireId(args.reply, "reply") };
 }
 __name(replyOf, "replyOf");
+
+// src/sidecar/command-topics.ts
+var CommandTopics = class {
+  static {
+    __name(this, "CommandTopics");
+  }
+  #deps;
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /**
+   * Where a message to `chatId` with `topic: name` goes. `mayCreate` is false
+   * when the command has created enough topics for now.
+   */
+  async choose(chatId, name, mayCreate) {
+    if (chatId === this.#deps.ownerId) {
+      try {
+        const threadId = await this.#deps.dmTopics.named(name);
+        return threadId === void 0 ? { note: "the owner's chat has no topics: sent to the chat" } : { threadId };
+      } catch (error2) {
+        return { note: `${error2.message}: sent to the chat` };
+      }
+    }
+    if (chatId > 0) {
+      return { note: "named topics are kept only in the owner's private chat: sent to the chat" };
+    }
+    let group;
+    try {
+      group = await this.#deps.describeGroup(chatId);
+    } catch (error2) {
+      return { note: `cannot tell whether the chat has topics (${error2.message})` };
+    }
+    if (!group.isForum) {
+      return { note: "the chat has no topics: sent to the chat" };
+    }
+    const wanted = name.trim().toLowerCase();
+    const known = this.#deps.seen(chatId).find((topic) => !topic.closed && topic.name?.trim().toLowerCase() === wanted);
+    if (known !== void 0) {
+      return { threadId: known.threadId };
+    }
+    if (!group.canCreate) {
+      return {
+        note: `the bot may not create the topic "${name.trim()}" here: sent to this thread`
+      };
+    }
+    if (!mayCreate) {
+      return { note: `the command created enough topics for now: sent to this thread` };
+    }
+    try {
+      const threadId = await this.#deps.create(chatId, name.trim());
+      this.#deps.remember(chatId, threadId, name.trim());
+      return { threadId, created: true };
+    } catch (error2) {
+      this.#deps.log(
+        `creating topic "${name.trim()}" in ${chatId} failed: ${error2.message}`
+      );
+      return {
+        note: `creating the topic failed (${error2.message}): sent to this thread`
+      };
+    }
+  }
+};
 
 // src/shared/usage.ts
 function shortCount(n) {
@@ -40808,10 +40955,16 @@ var DM_TOPIC_NAMES = {
   general: "General",
   status: "Status"
 };
+function topicName(role) {
+  return role.startsWith("topic:") ? role.slice("topic:".length) : DM_TOPIC_NAMES[role];
+}
+__name(topicName, "topicName");
+var TOPIC_NAME_MAX = 128;
+var MAX_NAMED_TOPICS = 20;
 var DM_TOPICS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS dm_topics (
     chat_id     INTEGER NOT NULL,
-    role        TEXT    NOT NULL,   -- general | status
+    role        TEXT    NOT NULL,   -- general | status | topic:<name>
     thread_id   INTEGER NOT NULL,
     created_at  INTEGER NOT NULL,
     PRIMARY KEY (chat_id, role)
@@ -40835,6 +40988,11 @@ var DmTopicStore = class {
          ON CONFLICT (chat_id, role) DO UPDATE SET thread_id = excluded.thread_id,
            created_at = excluded.created_at`
     ).run(chatId, role, threadId, at);
+  }
+  /** How many named topics (`topic:<name>`) a chat has. */
+  namedCount(chatId) {
+    const row = this.#db.prepare("SELECT COUNT(*) AS n FROM dm_topics WHERE chat_id = ? AND role LIKE 'topic:%'").get(chatId);
+    return row.n;
   }
   /** The role a thread of a chat has, if it is one of the standing topics. */
   roleOf(chatId, threadId) {
@@ -40882,6 +41040,35 @@ var DmTopics = class {
     this.#enabled = { value, at: now };
     return value;
   }
+  /** Whether a private chat has topics: eligible, and the bot's private chats have them. */
+  async threaded(chatId) {
+    return this.#eligible(chatId) && await this.#topicsEnabled();
+  }
+  /**
+   * A topic of the owner's chat with this name, made on first use and kept
+   * (made again when deleted), for code commands. Undefined when the chat has
+   * no topics, creating failed, or the owner's chat has MAX_NAMED_TOPICS
+   * already. Throws on a bad name.
+   */
+  async named(name) {
+    const trimmed = name.trim();
+    if (trimmed === "" || trimmed.length > TOPIC_NAME_MAX || /[\r\n]/.test(trimmed)) {
+      throw new Error(`a topic name is 1 to ${TOPIC_NAME_MAX} characters on one line`);
+    }
+    const chatId = this.#deps.ownerId;
+    if (!await this.threaded(chatId)) {
+      return void 0;
+    }
+    const role = `topic:${trimmed}`;
+    const known = this.known(chatId, role);
+    if (known !== void 0) {
+      return known;
+    }
+    if (this.#deps.store.namedCount(chatId) >= MAX_NAMED_TOPICS) {
+      throw new Error(`the owner's chat has ${MAX_NAMED_TOPICS} named topics already`);
+    }
+    return this.#create(chatId, role);
+  }
   /** A known standing topic, without creating anything. */
   known(chatId, role) {
     try {
@@ -40927,9 +41114,7 @@ var DmTopics = class {
     if (!this.#eligible(chatId) || !await this.#topicsEnabled()) {
       return void 0;
     }
-    this.#deps.log(
-      `the ${DM_TOPIC_NAMES[role]} topic in chat ${chatId} is gone; creating it again`
-    );
+    this.#deps.log(`the ${topicName(role)} topic in chat ${chatId} is gone; creating it again`);
     this.#failedAt.delete(`${chatId}:${role}`);
     return this.#create(chatId, role);
   }
@@ -40945,14 +41130,14 @@ var DmTopics = class {
     }
     const creating = (async () => {
       try {
-        const threadId = await this.#deps.create(chatId, DM_TOPIC_NAMES[role]);
+        const threadId = await this.#deps.create(chatId, topicName(role));
         this.#deps.store.set(chatId, role, threadId, this.#deps.now());
         this.#failedAt.delete(key);
         return threadId;
       } catch (error2) {
         this.#failedAt.set(key, this.#deps.now());
         this.#deps.log(
-          `creating the ${DM_TOPIC_NAMES[role]} topic in chat ${chatId} failed: ${error2.message}`
+          `creating the ${topicName(role)} topic in chat ${chatId} failed: ${error2.message}`
         );
         return void 0;
       } finally {
@@ -54526,6 +54711,27 @@ async function startSidecar(deps) {
     });
   }
   const appsHttp = apps === void 0 ? void 0 : new AppsHttp(apps);
+  const commandTopics = new CommandTopics({
+    ownerId: bot.ownerId,
+    dmTopics,
+    describeGroup: /* @__PURE__ */ __name(async (chatId) => {
+      const info2 = await telegram.describeGroup(chatId, identity.id);
+      return {
+        isForum: info2.isForum,
+        canCreate: info2.status === "creator" || info2.status === "administrator" && info2.rights.includes("can_manage_topics")
+      };
+    }, "describeGroup"),
+    seen: /* @__PURE__ */ __name((chatId) => store.topics(chatId), "seen"),
+    create: /* @__PURE__ */ __name(async (chatId, name) => {
+      const topic = await telegram.callApi("createForumTopic", { chat_id: chatId, name });
+      if (typeof topic?.message_thread_id !== "number") {
+        throw new Error("Telegram returned no topic");
+      }
+      return topic.message_thread_id;
+    }, "create"),
+    remember: /* @__PURE__ */ __name((chatId, threadId, name) => store.updateTopic(chatId, threadId, { name }, now()), "remember"),
+    log: log2
+  });
   const codeCommands = new CodeCommands({
     storage: store.apps,
     ownerId: bot.ownerId,
@@ -54636,6 +54842,7 @@ async function startSidecar(deps) {
         await sendText(target.chatId, text3, target.threadId, target.by);
       }, "sendAnswer"),
       stickers: /* @__PURE__ */ __name((action, actor) => stickers.run(parseStickersAction(action), actor), "stickers"),
+      topic: /* @__PURE__ */ __name((chatId, name, mayCreate) => commandTopics.choose(chatId, name, mayCreate), "topic"),
       chatAction: /* @__PURE__ */ __name((target, action, ms) => {
         if (action === void 0) {
           typing.stop(target.chatId, target.threadId);

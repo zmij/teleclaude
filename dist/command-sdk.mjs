@@ -92,6 +92,9 @@ function connect(input = process.stdin, output = process.stdout) {
         append: /* @__PURE__ */ __name((key, value, scope) => storage("append", { key, value }, scope), "append")
       },
       stickers: /* @__PURE__ */ __name((action) => call("stickers", action), "stickers"),
+      owner: {
+        send: /* @__PURE__ */ __name((text, options = {}) => call("send", { text, ...options, to: "owner" }), "send")
+      },
       chatAction: /* @__PURE__ */ __name(async (action, options = {}) => {
         await call("chatAction", action === null ? { stop: true } : { action, ...options });
       }, "chatAction"),
