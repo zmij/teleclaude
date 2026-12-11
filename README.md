@@ -97,6 +97,7 @@ In Telegram, the bot answers these itself, without involving Claude:
 | `/users`                 | you, privately | Who has access                                                           |
 | `/info`                  | you, privately | The bot's settings and its rights in groups                              |
 | `/usage [range] [by]`    | you, privately | Tokens the sessions spent through the bot ([Metering](docs/metering.md)) |
+| `/inline [on\|off]`      | you, privately | Inline mode on or off ([Messages](docs/messages.md#inline-mode))         |
 
 Your own Telegram commands come from `commands` in the config and from the project file; see
 [Messages](docs/messages.md#the-bots-own-commands).

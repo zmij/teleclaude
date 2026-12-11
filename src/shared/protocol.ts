@@ -1376,6 +1376,17 @@ export interface BotSettings {
   topicSidebar?: boolean;
   /** Bot management mode: may create and manage other bots for users. */
   canManageBots: boolean;
+  /** Inline mode: people may type `@bot query` in any chat (BotFather /setinline, or setMySettings). */
+  supportsInlineQueries?: boolean;
+  /** The hint shown in the input field in inline mode; absent means Telegram's default. */
+  inlineQueryPlaceholder?: string;
+}
+
+/** Settings the bot may change on itself (Bot API 10.5 setMySettings); left out stays unchanged. */
+export interface MySettings {
+  supportsInlineQueries?: boolean;
+  /** The inline input hint; "" restores Telegram's default. */
+  inlineQueryPlaceholder?: string;
 }
 
 export interface GroupRef {

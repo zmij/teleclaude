@@ -15,7 +15,7 @@ import {
   type TranscribeConfig,
 } from "../src/shared/config.js";
 import type { GuardConfig, GuardRules } from "../src/shared/guard.js";
-import type { SessionEvent } from "../src/shared/protocol.js";
+import type { MySettings, SessionEvent } from "../src/shared/protocol.js";
 import type { CustomEmojiInfo } from "../src/shared/reactions.js";
 import type { TagWatch } from "../src/shared/tags.js";
 import { logFilePath, otlpFileSink, RotatingFile } from "../src/shared/telemetry/files.js";
@@ -182,6 +182,10 @@ class FakeTelegram implements TelegramPort {
   #nextWidgetMessage = 7000;
   /** Bot Management Mode, as getMe reports it. */
   canManageBots = false;
+  /** Inline mode and its placeholder, as getMe reports them; setMySettings changes them. */
+  supportsInlineQueries = false;
+  inlineQueryPlaceholder: string | undefined;
+  readonly mySettings: MySettings[] = [];
 
   widgetQuery(query: TgWidgetQuery) {
     return this.#onWidgetQuery?.(query);
@@ -395,7 +399,25 @@ class FakeTelegram implements TelegramPort {
       canReadAllGroupMessages: true,
       topicsEnabled: this.topicsEnabled,
       canManageBots: this.canManageBots,
+      supportsInlineQueries: this.supportsInlineQueries,
+      ...(this.inlineQueryPlaceholder !== undefined && {
+        inlineQueryPlaceholder: this.inlineQueryPlaceholder,
+      }),
     };
+  }
+
+  async setMySettings(settings: MySettings) {
+    this.mySettings.push(settings);
+    const refusal = this.apiErrors.get("setMySettings");
+    if (refusal !== undefined) {
+      throw new Error(refusal);
+    }
+    if (settings.supportsInlineQueries !== undefined) {
+      this.supportsInlineQueries = settings.supportsInlineQueries;
+    }
+    if (settings.inlineQueryPlaceholder !== undefined) {
+      this.inlineQueryPlaceholder = settings.inlineQueryPlaceholder || undefined;
+    }
   }
 
   async describeGroup(chatId: number) {
@@ -1186,7 +1208,18 @@ describe("sidecar with Telegram, store and sessions", () => {
       { scope: "all_group_chats", commands: ["start", "hello", "help", "status"] },
       {
         scope: `chat:${OWNER}`,
-        commands: ["start", "hello", "help", "status", "allow", "revoke", "users", "info", "usage"],
+        commands: [
+          "start",
+          "hello",
+          "help",
+          "status",
+          "allow",
+          "revoke",
+          "users",
+          "info",
+          "usage",
+          "inline",
+        ],
       },
     ]);
   });
@@ -2214,6 +2247,45 @@ describe("sidecar with Telegram, store and sessions", () => {
         entities: [{ type: "bot_command", offset: 0, length: 6 }],
       });
       expect(telegram.sent.slice(before).some((sent) => /claude-opus/.test(sent.text))).toBe(false);
+    });
+
+    it("switches inline mode with /inline, for the owner only", async () => {
+      const inline = (from: number, text: string): TgMessage => ({
+        ...dm(from, text),
+        entities: [{ type: "bot_command", offset: 0, length: 7 }],
+      });
+      await telegram.receive(inline(OWNER, "/inline"));
+      expect(telegram.sent.at(-1)?.text).toBe("Inline mode is off.");
+      expect(telegram.mySettings).toEqual([]);
+
+      await telegram.receive(inline(OWNER, "/inline on Ask the cat…"));
+      expect(telegram.mySettings.at(-1)).toEqual({
+        supportsInlineQueries: true,
+        inlineQueryPlaceholder: "Ask the cat…",
+      });
+      expect(telegram.sent.at(-1)?.text).toBe(
+        'Inline mode is on (placeholder: "Ask the cat…").\nInline queries (@test_bot …) are not answered yet.',
+      );
+
+      await telegram.receive(inline(OWNER, "/inline on"));
+      expect(telegram.mySettings.at(-1)).toEqual({ supportsInlineQueries: true });
+      expect(telegram.sent.at(-1)?.text).toContain('"Ask the cat…"');
+
+      await telegram.receive(inline(OWNER, "/inline off"));
+      expect(telegram.mySettings.at(-1)).toEqual({ supportsInlineQueries: false });
+      expect(telegram.sent.at(-1)?.text).toBe("Inline mode is off.");
+
+      await telegram.receive(inline(OWNER, "/inline sideways"));
+      expect(telegram.sent.at(-1)?.text).toMatch(/^Usage: \/inline/);
+
+      telegram.apiErrors.set("setMySettings", "Bad Request: not allowed");
+      await telegram.receive(inline(OWNER, "/inline on"));
+      expect(telegram.sent.at(-1)?.text).toBe("Telegram refused: Bad Request: not allowed");
+
+      const calls = telegram.mySettings.length;
+      await telegram.receive(inline(FRIEND, "/inline on"));
+      expect(telegram.mySettings).toHaveLength(calls);
+      expect(telegram.supportsInlineQueries).toBe(false);
     });
   });
 
