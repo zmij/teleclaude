@@ -5,6 +5,19 @@ import path from "node:path";
 import { inspect } from "node:util";
 import { parse } from "yaml";
 import {
+  DAY_MS as APP_DAY_MS,
+  type AppsConfig,
+  checkAppId,
+  checkMount,
+  DEFAULT_MAX_APP_BYTES,
+  DEFAULT_MAX_APPS,
+  DEFAULT_UNUSED_AFTER_MS,
+  mountsOverlap,
+  type PermanentAppConfig,
+  parseAccess,
+  parseBytes,
+} from "./apps.js";
+import {
   BOOST_PLACEHOLDERS,
   BOOST_THANKS_ROUTES,
   type BoostConfig,
@@ -348,6 +361,11 @@ export interface BotConfig {
    * file only): GitHub's, for `watch:` repositories with `source: webhook`.
    */
   webhooks?: WebhooksConfig;
+  /**
+   * Mini Apps (`apps:`): served on this bot's webhook listener, which it
+   * needs; scratch apps sessions publish and permanent apps from the config.
+   */
+  apps?: AppsConfig;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -704,6 +722,8 @@ export interface CommandConfig {
    * its sender and the bot see it, and the answer goes back the same way.
    */
   ephemeral?: boolean;
+  /** The sidecar answers with an entry link to this app (or a refusal); see docs/apps.md. */
+  app?: string;
 }
 
 /** Telegram allows lowercase letters, digits and underscores, up to 32 characters. */
@@ -994,6 +1014,7 @@ export function parseConfig(
           "guard",
           "watch",
           "webhooks",
+          "apps",
         ],
         where,
       );
@@ -1014,6 +1035,15 @@ export function parseConfig(
         bot.watch === undefined || bot.watch === null
           ? undefined
           : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
+      const apps =
+        bot.apps === undefined || bot.apps === null
+          ? undefined
+          : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
+      if (apps !== undefined && webhooks === undefined) {
+        throw new ConfigError(
+          `${where}.apps: apps are served on the webhook listener; configure webhooks: for this bot too`,
+        );
+      }
       const webhookRepo = watch?.github?.repos.find((repo) => !isPolled(repo));
       if (webhookRepo !== undefined && webhooks?.github === undefined) {
         throw new ConfigError(
@@ -1086,6 +1116,12 @@ export function parseConfig(
             : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
       const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
       const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
+      const appCommand = [...commands].find(([, command]) => command.app !== undefined);
+      if (appCommand !== undefined && apps === undefined) {
+        throw new ConfigError(
+          `${where}.commands.${appCommand[0]}: app commands need apps: configured for this bot`,
+        );
+      }
       // A bot's own transcribe section replaces the top-level one; `false` turns it off.
       const transcribe =
         bot.transcribe === false
@@ -1146,6 +1182,7 @@ export function parseConfig(
         ...(guard !== undefined && { guard }),
         ...(watch !== undefined && { watch }),
         ...(webhooks !== undefined && { webhooks }),
+        ...(apps !== undefined && { apps }),
         ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
       });
     }
@@ -1228,7 +1265,7 @@ function parseCommands(
   where: string,
   baseDir: string | undefined,
 ): ReadonlyMap<string, CommandConfig> {
-  const commands = parseCommandEntries(value, where, { baseDir });
+  const commands = parseCommandEntries(value, where, { baseDir, apps: true });
   // /start is always in the menu; without a response it goes to the session.
   if (!commands.has("start")) {
     commands.set("start", { description: DEFAULT_START_DESCRIPTION });
@@ -1243,7 +1280,7 @@ function parseCommands(
 export function parseCommandEntries(
   value: unknown,
   where: string,
-  options: { baseDir?: string | undefined } = {},
+  options: { baseDir?: string | undefined; apps?: boolean } = {},
 ): Map<string, CommandConfig> {
   const commands = new Map<string, CommandConfig>();
   const entries = value === undefined ? {} : expectMap(value, where);
@@ -1258,7 +1295,19 @@ export function parseCommandEntries(
       throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
     }
     const map = spec === null ? {} : expectMap(spec, at);
-    rejectUnknownKeys(map, ["description", "response", "photo", "ephemeral"], at);
+    rejectUnknownKeys(
+      map,
+      ["description", "response", "photo", "ephemeral", ...(options.apps === true ? ["app"] : [])],
+      at,
+    );
+    if (map.app !== undefined) {
+      if (typeof map.app !== "string" || checkAppId(map.app) !== undefined) {
+        throw new ConfigError(`${at}.app must be the id of an app`);
+      }
+      if (map.response !== undefined || map.photo !== undefined || name === "start") {
+        throw new ConfigError(`${at}: a command that opens an app has no response or photo`);
+      }
+    }
     const description =
       map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : undefined);
     if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
@@ -1280,6 +1329,7 @@ export function parseCommandEntries(
       ...(typeof map.response === "string" && { response: map.response }),
       ...(photo !== undefined && { photo }),
       ...(map.ephemeral === true && { ephemeral: true }),
+      ...(typeof map.app === "string" && { app: map.app }),
     });
   }
   return commands;
@@ -2600,6 +2650,97 @@ function parseWebhooks(value: unknown, where: string): WebhooksConfig {
     }
   }
   return { host, port, basePath, ...(github !== undefined && { github }) };
+}
+
+const APPS_KEYS = ["public-url", "max-apps", "max-app-bytes", "unused-after", "permanent"];
+const PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
+
+/**
+ * `apps:`: `public-url` (what the tunnel serves the listener's base path
+ * as), optional limits, and `permanent` apps: a map of id to `{mount, dir,
+ * title?, access?}`, snapshotted at start-up and on reload.
+ */
+function parseApps(value: unknown, where: string, baseDir: string | undefined): AppsConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, APPS_KEYS, where);
+  const publicUrl = map["public-url"];
+  if (
+    typeof publicUrl !== "string" ||
+    !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(publicUrl.trim())
+  ) {
+    throw new ConfigError(
+      `${where}.public-url must be the https URL the tunnel serves the base path as, such as https://example.com/tlc (no trailing slash)`,
+    );
+  }
+  const maxApps = map["max-apps"] ?? DEFAULT_MAX_APPS;
+  if (
+    typeof maxApps !== "number" ||
+    !Number.isSafeInteger(maxApps) ||
+    maxApps < 1 ||
+    maxApps > 500
+  ) {
+    throw new ConfigError(`${where}.max-apps must be a number from 1 to 500`);
+  }
+  const maxAppBytes =
+    map["max-app-bytes"] === undefined ? DEFAULT_MAX_APP_BYTES : parseBytes(map["max-app-bytes"]);
+  if (maxAppBytes === undefined || maxAppBytes > 512 * 1024 * 1024) {
+    throw new ConfigError(`${where}.max-app-bytes must be a size such as 20MiB (at most 512MiB)`);
+  }
+  const unusedAfterMs =
+    map["unused-after"] === undefined
+      ? DEFAULT_UNUSED_AFTER_MS
+      : parseDuration(map["unused-after"], `${where}.unused-after`);
+  if (unusedAfterMs < 2 * APP_DAY_MS) {
+    throw new ConfigError(`${where}.unused-after must be at least 2d`);
+  }
+  const permanent: PermanentAppConfig[] = [];
+  if (map.permanent !== undefined && map.permanent !== null) {
+    for (const [id, raw] of Object.entries(expectMap(map.permanent, `${where}.permanent`))) {
+      const at = `${where}.permanent.${id}`;
+      const why = checkAppId(id);
+      if (why !== undefined) {
+        throw new ConfigError(`${at}: ${why}`);
+      }
+      const entry = expectMap(raw, at);
+      rejectUnknownKeys(entry, PERMANENT_APP_KEYS, at);
+      const mount = entry.mount;
+      if (typeof mount !== "string") {
+        throw new ConfigError(`${at}.mount must be a path such as /board/`);
+      }
+      const bad = checkMount(mount);
+      if (bad !== undefined) {
+        throw new ConfigError(`${at}: ${bad}`);
+      }
+      const clash = permanent.find((other) => mountsOverlap(other.mount, mount));
+      if (clash !== undefined) {
+        throw new ConfigError(
+          `${at}: mount ${mount} nests with ${clash.mount} of permanent app ${clash.id}`,
+        );
+      }
+      if (typeof entry.dir !== "string" || entry.dir.trim() === "") {
+        throw new ConfigError(`${at}.dir must be the app's folder`);
+      }
+      const title = entry.title;
+      if (
+        title !== undefined &&
+        (typeof title !== "string" || title.trim() === "" || title.length > 64)
+      ) {
+        throw new ConfigError(`${at}.title must be 1-64 characters`);
+      }
+      const access = parseAccess(entry.access);
+      if (typeof access === "object" && "error" in access) {
+        throw new ConfigError(`${at}: ${access.error}`);
+      }
+      permanent.push({
+        id,
+        mount,
+        dir: resolvePath(entry.dir, `${at}.dir`, baseDir),
+        ...(typeof title === "string" && { title: title.trim() }),
+        access,
+      });
+    }
+  }
+  return { publicUrl: publicUrl.trim(), maxApps, maxAppBytes, unusedAfterMs, permanent };
 }
 
 /** One process can bind an address: two bots may not listen on the same one. */

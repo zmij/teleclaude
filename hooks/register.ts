@@ -510,8 +510,34 @@ interface ManagedBotsOutcome {
   }[];
 }
 
+/** An app, as the sidecar reports it (src/shared/apps.ts AppInfo). */
+interface AppView {
+  id: string;
+  kind: "scratch" | "config";
+  title: string;
+  mount: string;
+  url: string;
+  version: number;
+  access: string;
+  files: number;
+  bytes: number;
+  command?: string;
+  createdBy?: string;
+  updatedAt: number;
+  lastUsedAt?: number;
+  discardAt?: number;
+}
+
 interface CtlResult {
   ok: boolean;
+  /** `ctl apps`: what was done, the app(s), files left out, notes. Never an entry link. */
+  apps?: {
+    summary: string;
+    app?: AppView;
+    apps?: AppView[];
+    skipped?: string[];
+    notes?: string[];
+  };
   /** `ctl tags`: the watched hashtags (config, this session's changes, in force). */
   tags?: TagsReport;
   /** `ctl topic-watches`: the watched forum topics (config, this session's, in force). */
@@ -1018,6 +1044,14 @@ const ACCESS_TOOL = "access";
 const ACCESS_TOOL_NAME = "mcp__teleclaude__access";
 const BOTS_TOOL = "bots";
 const BOTS_TOOL_NAME = "mcp__teleclaude__bots";
+const APP_PUBLISH_TOOL = "app_publish";
+const APP_PUBLISH_TOOL_NAME = "mcp__teleclaude__app_publish";
+const APP_LINK_TOOL = "app_link";
+const APP_LINK_TOOL_NAME = "mcp__teleclaude__app_link";
+const APP_DISCARD_TOOL = "app_discard";
+const APP_DISCARD_TOOL_NAME = "mcp__teleclaude__app_discard";
+const APPS_TOOL = "apps";
+const APPS_TOOL_NAME = "mcp__teleclaude__apps";
 const WIDGET_HANDLER_TOOL_NAME = "mcp__teleclaude__widget_handler";
 /** The widget helper agent's type (it gets only the widget tools). */
 const WIDGET_AGENT_PREFIX = "widgets-";
@@ -2411,6 +2445,115 @@ export const register: Register = (on, options) => {
         isDeferred: true,
       });
       await $.tool.register({
+        name: APP_PUBLISH_TOOL,
+        description:
+          "Publish a Mini App the bot serves on its web listener: copies the folder's files (an " +
+          "optional app.json manifest sets title, entry, files, csp, access and routes) into a " +
+          "new version and serves it at its mount, with no caching, so a reload shows it. Same id " +
+          "again replaces it (create or replace in one call); an unchanged folder is a no-op. " +
+          "Default mount /apps/<id>/. Owner only unless access says otherwise. The result gives " +
+          "the plain URL (no secret): send the person an entry link with app_link once; later " +
+          "versions need only a reload. Only static files and static-json routes are served yet.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            dir: { type: "string", description: "Absolute path of the app's folder." },
+            id: {
+              type: "string",
+              description: "3-40 of a-z, 0-9, -; default the manifest's, else the folder's name.",
+            },
+            mount: {
+              type: "string",
+              description:
+                "Where it is served under the bot's base URL, such as /proto/cats/ (lower case, " +
+                "starts and ends with /). Default /apps/<id>/ (or where it already is).",
+            },
+            replace: {
+              type: "boolean",
+              description: "Take over a mount another scratch app holds (that app is discarded).",
+            },
+            title: { type: "string", description: "1-64 characters." },
+            access: {
+              description:
+                'Who may open it: "owner" (default), or {users: [ids], dm: bool, group: bool, ' +
+                "chats: [group ids]}. Never wider than the bot's own access lists.",
+            },
+            expires: {
+              type: "string",
+              description: "Discard it after this long (30m to 30d) or at an ISO time.",
+            },
+            command: {
+              type: "object",
+              description:
+                "A bot command that sends people who may open the app an entry link, such as " +
+                '{"name": "cats", "description": "Cat gallery"}; removed when the app is discarded.',
+              properties: { name: { type: "string" }, description: { type: "string" } },
+            },
+            bot: { type: "string", description: "The bot; defaults to the latest one." },
+          },
+          required: ["dir"],
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
+        name: APP_LINK_TOOL,
+        description:
+          "Send a person an entry link to an app: the bot itself sends a button to their private " +
+          "chat (or, with a group's chat_id, ephemerally there), single use, valid 10 minutes, " +
+          "and opening it signs that browser in to the app for up to 7 days. The link never " +
+          "reaches you. Send one after the first publish; later versions need only a reload.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            app: { type: "string", description: "The app's id." },
+            user_id: { type: "integer", description: "Who gets it; defaults to the owner." },
+            chat_id: {
+              type: "integer",
+              description: "A group to send it in ephemerally; default the person's private chat.",
+            },
+            text: { type: "string", description: "The message above the button." },
+            param: {
+              type: "string",
+              description: "A value the app gets as param (up to 64 of A-Z, a-z, 0-9, _, -).",
+            },
+            bot: { type: "string", description: "The bot; defaults to the latest one." },
+          },
+          required: ["app"],
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
+        name: APP_DISCARD_TOOL,
+        description:
+          "Discard a scratch app: its URL answers 410, its links and sessions end and its bot " +
+          "command goes. Permanent apps from the config can't be discarded.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            app: { type: "string", description: "The app's id." },
+            bot: { type: "string", description: "The bot; defaults to the latest one." },
+          },
+          required: ["app"],
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
+        name: APPS_TOOL,
+        description:
+          "The bot's Mini Apps: list (scratch and permanent apps, mounts, URLs, versions, access, " +
+          "last use, when unused ones go) or reload (take the config's permanent apps' folders " +
+          "again; app names one).",
+        inputSchema: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["list", "reload"], description: "Default list." },
+            app: { type: "string", description: "For reload: one permanent app." },
+            bot: { type: "string", description: "The bot; defaults to the latest one." },
+          },
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
         name: BOTS_TOOL,
         description:
           "Bots a teleclaude bot manages (Telegram's Bot Management Mode, turned on for the " +
@@ -3667,6 +3810,71 @@ export const register: Register = (on, options) => {
       : { deny: failure(result) };
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: the access request failed" },
+  );
+
+  on("tool.run", { tool: APP_PUBLISH_TOOL_NAME }, async ($, e) => {
+    const input = e as unknown as Record<string, unknown>;
+    if (typeof input.dir !== "string" || !input.dir.startsWith("/")) {
+      return { deny: "dir must be the absolute path of the app's folder" };
+    }
+    return appsTool($, e, input, {
+      kind: "publish",
+      dir: input.dir,
+      ...compact({
+        id: input.id,
+        mount: input.mount,
+        replace: input.replace === true ? true : undefined,
+        title: input.title,
+        access: input.access,
+        expires: input.expires,
+        command: input.command,
+      }),
+    });
+  }).catch((_$, e, next) =>
+    next.called ? next(e) : { deny: "teleclaude: publishing the app failed" },
+  );
+
+  on("tool.run", { tool: APP_LINK_TOOL_NAME }, async ($, e) => {
+    const input = e as unknown as Record<string, unknown>;
+    if (typeof input.app !== "string" || input.app === "") {
+      return { deny: "app is required: the app's id" };
+    }
+    return appsTool($, e, input, {
+      kind: "link",
+      app: input.app,
+      ...compact({
+        userId: input.user_id,
+        chatId: input.chat_id,
+        text: input.text,
+        param: input.param,
+      }),
+    });
+  }).catch((_$, e, next) =>
+    next.called ? next(e) : { deny: "teleclaude: sending the entry link failed" },
+  );
+
+  on("tool.run", { tool: APP_DISCARD_TOOL_NAME }, async ($, e) => {
+    const input = e as unknown as Record<string, unknown>;
+    if (typeof input.app !== "string" || input.app === "") {
+      return { deny: "app is required: the app's id" };
+    }
+    return appsTool($, e, input, { kind: "discard", app: input.app });
+  }).catch((_$, e, next) =>
+    next.called ? next(e) : { deny: "teleclaude: discarding the app failed" },
+  );
+
+  on("tool.run", { tool: APPS_TOOL_NAME }, async ($, e) => {
+    const input = e as unknown as Record<string, unknown>;
+    const kind = input.action === "reload" ? "reload" : "list";
+    if (input.action !== undefined && input.action !== "list" && input.action !== "reload") {
+      return { deny: "action must be list or reload" };
+    }
+    return appsTool($, e, input, {
+      kind,
+      ...(kind === "reload" && typeof input.app === "string" && { app: input.app }),
+    });
+  }).catch((_$, e, next) =>
+    next.called ? next(e) : { deny: "teleclaude: the apps request failed" },
   );
 
   on("tool.run", { tool: BOTS_TOOL_NAME }, async ($, e) => {
@@ -6505,6 +6713,65 @@ function formatArgs(format: unknown, linkPreview: unknown): string[] {
     args.push(`--link-preview=${JSON.stringify(linkPreview)}`);
   }
   return args;
+}
+
+/** Runs an apps action for the main session (helpers never publish or send links). */
+async function appsTool(
+  $: EngineInterface,
+  e: { agentId?: string | undefined },
+  input: Record<string, unknown>,
+  action: Record<string, unknown>,
+): Promise<{ result: string } | { deny: string }> {
+  if (e.agentId !== undefined && botOfAgent(e.agentId) !== undefined) {
+    return { deny: "apps are the main session's" };
+  }
+  const bot =
+    typeof input.bot === "string" && input.bot !== ""
+      ? input.bot
+      : (lastChat?.bot ?? (await defaultBot($)));
+  if (bot === undefined) {
+    return { deny: "no default bot for this project; name one" };
+  }
+  const result = await ctl($, ["apps"], bot, JSON.stringify(action));
+  return result.ok && result.apps !== undefined
+    ? { result: formatApps(result.apps) }
+    : { deny: failure(result) };
+}
+
+/** The outcome of an apps action, for the session. */
+function formatApps(outcome: NonNullable<CtlResult["apps"]>): string {
+  const lines = [outcome.summary];
+  const describe = (app: AppView): string => {
+    const parts = [
+      `${app.id} (${app.kind === "config" ? "permanent" : "scratch"}): ${app.title}`,
+      `${app.url} v${app.version}`,
+      `access: ${app.access}`,
+      `${app.files} file(s), ${app.bytes} bytes`,
+    ];
+    if (app.command !== undefined) {
+      parts.push(`command ${app.command}`);
+    }
+    if (app.lastUsedAt !== undefined) {
+      parts.push(`last opened ${new Date(app.lastUsedAt).toISOString()}`);
+    }
+    if (app.discardAt !== undefined) {
+      parts.push(`discarded ${new Date(app.discardAt).toISOString()} unless used`);
+    }
+    return parts.join("; ");
+  };
+  if (outcome.app !== undefined) {
+    lines.push(describe(outcome.app));
+  }
+  for (const app of outcome.apps ?? []) {
+    lines.push(`• ${describe(app)}`);
+  }
+  if (outcome.skipped !== undefined && outcome.skipped.length > 0) {
+    lines.push(`Left out: ${outcome.skipped.join(", ")}`);
+  }
+  for (const note of outcome.notes ?? []) {
+    lines.push(`Note: ${note}`);
+  }
+  return lines.join("\n");
 }
 
 function failure(result: CtlResult): string {

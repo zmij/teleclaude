@@ -7238,4 +7238,93 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(telegram.sent).toEqual([]);
     });
   });
+
+  describe("Mini Apps", () => {
+    const appsBot: BotConfig = {
+      ...bot,
+      webhooks: { host: "127.0.0.1", port: 0, basePath: "/tlc" },
+      apps: {
+        publicUrl: "https://apps.example.test/tlc",
+        maxApps: 5,
+        maxAppBytes: 1024 * 1024,
+        unusedAfterMs: 7 * 24 * 60 * 60 * 1000,
+        permanent: [],
+      },
+    };
+
+    beforeEach(async () => {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: appsBot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        appsDir: path.join(dir, "apps"),
+      });
+    });
+
+    async function publishDemo(): Promise<void> {
+      const app = path.join(dir, "demo");
+      await mkdir(app, { recursive: true });
+      await writeFile(path.join(app, "index.html"), "<p>demo</p>");
+      const reply = await request({
+        type: "apps",
+        sessionId: "s1",
+        action: {
+          kind: "publish",
+          dir: app,
+          command: { name: "demo", description: "Open the demo" },
+        },
+      });
+      expect(reply.apps?.summary).toMatch(/Published demo version 1/);
+    }
+
+    it("sends entry links as a url button the session never sees, and answers app commands", async () => {
+      await attachedSession("s1");
+      await publishDemo();
+      const linked = await request({
+        type: "apps",
+        sessionId: "s1",
+        action: { kind: "link", app: "demo" },
+      });
+      const sent = telegram.sent.at(-1);
+      expect(sent?.chatId).toBe(OWNER);
+      const keyboard = [...telegram.keyboards.values()].at(-1);
+      const url = keyboard?.inline_keyboard[0]?.[0]?.url as string;
+      expect(url).toMatch(/^https:\/\/apps\.example\.test\/tlc\/_tc\/enter\/[A-Za-z0-9_-]{43}$/);
+      const ticket = url.split("/").at(-1) as string;
+      expect(JSON.stringify(linked)).not.toContain(ticket);
+      expect(JSON.stringify(storedSent())).not.toContain(ticket);
+      const history = store.history({ chatId: OWNER, range: { kind: "last", count: 5 }, limit: 5 });
+      expect(JSON.stringify(history)).not.toContain(ticket);
+
+      // The command joins the menu and is answered by the sidecar.
+      await vi.waitFor(() =>
+        expect(telegram.menus.some((menu) => menu.commands.includes("demo"))).toBe(true),
+      );
+      const before = telegram.keyboards.size;
+      const command = (from: number): TgMessage => ({
+        ...dm(from, "/demo"),
+        entities: [{ type: "bot_command", offset: 0, length: 5 }],
+      });
+      await telegram.receive(command(OWNER));
+      expect(telegram.keyboards.size).toBe(before + 1);
+      // Someone with DM access but not the app's: refused, no link.
+      await telegram.receive(command(PEN_PAL));
+      expect(telegram.sent.at(-1)).toMatchObject({
+        chatId: PEN_PAL,
+        text: "Sorry, you can't open that app.",
+      });
+      expect(telegram.keyboards.size).toBe(before + 1);
+    });
+
+    it("refuses apps requests from a session that isn't attached", async () => {
+      await expect(
+        request({ type: "apps", sessionId: "nobody", action: { kind: "list" } }),
+      ).rejects.toThrow(/attached session/);
+    });
+  });
 });

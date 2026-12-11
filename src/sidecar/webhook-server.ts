@@ -33,6 +33,11 @@ export interface WebhookServerDeps {
   events: Logger;
   /** A verified GitHub delivery to handle (called after the answer went out). */
   onGithub: (event: string, payload: unknown) => Promise<unknown>;
+  /**
+   * Other paths under the base path (Mini Apps, `apps:`), given the path after
+   * the base; resolves false when it isn't theirs (answered 404).
+   */
+  apps?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<boolean>;
   now?: () => number;
 }
 
@@ -190,6 +195,17 @@ export class WebhookServer {
       return;
     }
     if (path !== `${base}${GITHUB_WEBHOOK_PATH}`) {
+      const apps = this.#deps.apps;
+      const sub = path.slice(base.length);
+      if (
+        apps !== undefined &&
+        path.startsWith(base) &&
+        sub.startsWith("/") &&
+        !sub.startsWith("/webhooks/") &&
+        (await apps(req, res, sub))
+      ) {
+        return;
+      }
       answer(res, 404, "not found");
       return;
     }

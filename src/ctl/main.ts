@@ -84,6 +84,9 @@
 //       changing access wait for the owner's confirmation)
 //   node ctl.mjs tags --session <id> [--bot <name>] [--set]   (watched hashtags; --set replaces
 //       the session's changes with the JSON list of {tag, watch?} on stdin)
+//   node ctl.mjs apps --session <id> [--bot <name>]  < apps action (JSON, such as
+//       {"kind":"publish","dir":"/abs/app"} | {"kind":"link","app":"cats"} | {"kind":"list"};
+//       see src/shared/apps.ts; entry links are sent by the sidecar, never printed)
 //   node ctl.mjs topic-watches --session <id> [--bot <name>] [--set]   (watched forum topics;
 //       --set replaces the session's with the JSON list of {chat, topic, route, ...} on stdin)
 
@@ -91,6 +94,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import { parseAdminAction } from "../shared/admin.js";
+import { parseAppsAction } from "../shared/apps.js";
 import {
   type ButtonRows,
   type ButtonWho,
@@ -767,6 +771,17 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         by: values.by,
         ...(values.photo !== undefined && { photo: values.photo }),
       };
+    }
+    case "apps": {
+      let action: unknown;
+      try {
+        action = JSON.parse(await readStdin());
+      } catch {
+        throw new Error(
+          'apps reads the action as JSON on stdin, such as {"kind":"publish","dir":"/abs/app"}',
+        );
+      }
+      return { type: "apps", sessionId, action: parseAppsAction(action) };
     }
     case "guard-decide": {
       // The triage model's decision on a join request the guard handed over; the reason on stdin.
