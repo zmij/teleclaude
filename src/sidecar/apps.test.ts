@@ -11,6 +11,7 @@ import { Logger } from "../shared/telemetry/logger.js";
 import { SDK_JS } from "./app-sdk.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsError, AppsService, type LinkDelivery, type SharedLinkPost } from "./apps-service.js";
+import { GithubProxy } from "./github-proxy.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { route } from "./routing.js";
 import { MessageStore } from "./store.js";
@@ -78,7 +79,7 @@ interface Harness {
 
 let h: Harness;
 
-async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
+async function harness(config: Partial<AppsConfig> = {}, github?: GithubProxy): Promise<Harness> {
   const root = await mkdtemp(path.join(tmpdir(), "apps-"));
   const store = MessageStore.open(path.join(root, "bot.sqlite"));
   store.grant({ id: FRIEND, name: "Friend" }, "dm");
@@ -138,6 +139,7 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
     now: () => clock.now,
     home: path.join(root, "home"),
     checkInitData: (data, now) => checkInitData(data, KEY, now),
+    ...(github !== undefined && { github }),
   });
   await service.start();
   const http = new AppsHttp(service);
@@ -216,12 +218,14 @@ beforeEach(async () => {
   h = await harness();
 });
 
-afterEach(async () => {
+async function teardown(): Promise<void> {
   h.service.stop();
   await h.server.close();
   h.store.close();
   await rm(h.root, { recursive: true, force: true });
-});
+}
+
+afterEach(teardown);
 
 describe("publishing", () => {
   it("publishes a folder at its default mount, and serves it only with a session", async () => {
@@ -650,6 +654,81 @@ describe("routes", () => {
       (await fetch(`${h.base}/tlc/apps/demo/_tc/api/nope`, { headers: { cookie } })).status,
     ).toBe(404);
     expect((await fetch(`${h.base}/tlc/apps/demo/_tc/api/diff`)).status).toBe(401);
+  });
+});
+
+describe("github routes", () => {
+  const TOKEN = "github_pat_fake_for_tests_only";
+  const manifest = JSON.stringify({
+    routes: { gh: { handler: { type: "github", repo: "zmij/teleclaude" } } },
+  });
+
+  it("answers 503 when the bot has no GitHub token", async () => {
+    await publish(await folder("board", { "index.html": "x", "app.json": manifest }));
+    const cookie = await enter("board");
+    const answer = await fetch(`${h.base}/tlc/apps/board/_tc/api/gh/issues`, {
+      headers: { cookie },
+    });
+    expect(answer.status).toBe(503);
+    expect(((await answer.json()) as { error: { code: string } }).error.code).toBe("unavailable");
+  });
+
+  it("reads GitHub through the bot's token for people with access, and nothing else", async () => {
+    const asked: { url: string; auth: string | null }[] = [];
+    const github = new GithubProxy({
+      config: { token: { kind: "env", name: "GH" }, repos: ["zmij/teleclaude"] },
+      env: { GH: TOKEN },
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        asked.push({ url: String(input), auth: new Headers(init?.headers).get("authorization") });
+        return new Response('[{"number":7}]', {
+          status: 200,
+          headers: { etag: '"e1"', "x-ratelimit-remaining": "4999" },
+        });
+      }) as typeof fetch,
+    });
+    await teardown();
+    h = await harness({}, github);
+    await publish(await folder("board", { "index.html": "x", "app.json": manifest }));
+    const cookie = await enter("board");
+    const answer = await fetch(`${h.base}/tlc/apps/board/_tc/api/gh/pulls?state=all&per_page=100`, {
+      headers: { cookie },
+    });
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual([{ number: 7 }]);
+    expect(answer.headers.get("x-ratelimit-remaining")).toBe("4999");
+    expect(answer.headers.get("etag")).toBe('"e1"');
+    expect(asked).toEqual([
+      {
+        url: "https://api.github.com/repos/zmij/teleclaude/pulls?per_page=100&state=all",
+        auth: `Bearer ${TOKEN}`,
+      },
+    ]);
+    const again = await fetch(`${h.base}/tlc/apps/board/_tc/api/gh/pulls?state=all&per_page=100`, {
+      headers: { cookie, "if-none-match": '"e1"' },
+    });
+    expect(again.status).toBe(304);
+    for (const target of [
+      "/tlc/apps/board/_tc/api/gh/..%2F..%2Fuser",
+      "/tlc/apps/board/_tc/api/gh/issues%2F1",
+      "/tlc/apps/board/_tc/api/gh/contents/README.md",
+      "/tlc/apps/board/_tc/api/gh/https:%2F%2Fevil.example",
+      "/tlc/apps/board/_tc/api/gh//evil.example/x",
+    ]) {
+      const refused = await raw(target, cookie);
+      expect([400, 404], target).toContain(refused.status);
+      expect(refused.body).not.toContain(TOKEN);
+    }
+    expect((await raw("/tlc/apps/board/_tc/api/gh/issues?access_token=x", cookie)).status).toBe(
+      400,
+    );
+    const post = await fetch(`${h.base}/tlc/apps/board/_tc/api/gh/issues`, {
+      method: "POST",
+      headers: { cookie, origin: ORIGIN, "x-teleclaude": "1" },
+    });
+    expect(post.status).toBe(405);
+    expect((await fetch(`${h.base}/tlc/apps/board/_tc/api/gh/issues`)).status).toBe(401);
+    expect(asked).toHaveLength(1);
+    expect(h.logs.join("\n")).not.toContain(TOKEN);
   });
 });
 

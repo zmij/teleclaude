@@ -453,7 +453,8 @@ Named routes at `<mount>_tc/api/<name>` (a `/<rest>` after the name is the handl
 ```
 
 - `method`: `GET` or `POST` (default). Routes that change storage must be `POST`.
-- `handler`: `static-json` serves one of the app's `.json` files; `storage` runs `op` on namespace
+- `handler`: `static-json` serves one of the app's `.json` files; `github` reads a repository
+  through the bot's token (see [GitHub routes](#github-routes)); `storage` runs `op` on namespace
   `ns`. The key comes from the path (`api/vote/red`), else the body's `key` (`POST`) or `?key=`
   (`GET`); `value`, `by`, `prefix` and `limit` from the body or the query. The namespace's `read`
   and `write` rights apply on top of the route's access. `triage`, `delegate` and `agent`: see
@@ -463,6 +464,70 @@ Named routes at `<mount>_tc/api/<name>` (a `/<rest>` after the name is the handl
 - `limits`: `body` (default 64KiB, at most 1MiB), `rate` per person (`60/min` by default, `6/min`
   for model routes; also `5/s` or `100/h`), `timeout` (how long a sync model route waits: default
   `15s`, at most `120s`). Over a limit: 413, or 429 with `Retry-After`.
+
+## GitHub routes
+
+An app can read one GitHub repository through a token the bot holds, so a board isn't limited
+to GitHub's 60 unauthenticated requests an hour and can read a private repository. The token
+never reaches the page, the model or the logs; the route only reads.
+
+The bot's private `config.yaml` (never a settings file) names the token and the repositories
+apps may read:
+
+```yaml
+telegram:
+  my_bot:
+    github:
+      token-file: ~/.config/teleclaude/github-token # chmod 600; or token-env: GITHUB_TOKEN
+      # token-command: [~/bin/github-app-token] # or a program printing a token (no shell, no PATH lookup)
+      # token-ttl-minutes: 50 # with token-command: how long its token is kept; default 50
+      repos: [zmij/teleclaude] # required: the only repositories apps may read
+```
+
+- Use a **fine-grained personal access token**, limited to those repositories, read-only:
+  _Metadata_, _Contents_, _Issues_ and _Pull requests_. Or a GitHub App's installation token
+  through `token-command` (installation tokens last an hour, so keep `token-ttl-minutes` under
+  60). A file or variable is read again after a minute; a command's token is kept for its
+  lifetime, and read again early if GitHub refuses it.
+- Restart the sidecar after changing it.
+
+The route names one repository, which must also be in the bot's `repos`:
+
+```json
+{ "routes": { "gh": { "handler": { "type": "github", "repo": "zmij/teleclaude" } } } }
+```
+
+Its method is `GET` (the default for `github` routes; nothing else is accepted). The path after
+the route's name is the part after `repos/<owner>/<name>` in GitHub's REST API, and only these
+are read:
+
+| Path                                                             | GitHub                    |
+| ---------------------------------------------------------------- | ------------------------- |
+| (none)                                                           | the repository            |
+| `issues`, `issues/<n>`, `issues/<n>/comments`, `issues/comments` | issues and their comments |
+| `pulls`, `pulls/<n>`, `pulls/<n>/comments`, `pulls/<n>/commits`  | pull requests             |
+| `labels`                                                         | labels                    |
+| `commits`, `commits/<sha>`                                       | commits                   |
+
+The query may carry only `state`, `sort`, `direction`, `per_page` (up to 100), `page`, `labels`
+and `since`, each once. Anything else is refused before GitHub is asked: other paths (404),
+encoded slashes and `..` (400 or 404), other parameters (400).
+
+```js
+const pulls = await app.api.call("gh", undefined, {
+  path: "pulls?state=all&sort=updated&direction=desc&per_page=100",
+});
+```
+
+- Without a token the route answers 503 `unavailable`: fall back to calling `api.github.com`
+  from the page (public repositories only, 60 requests an hour per visitor's address).
+- Answers are cached for 30 seconds and then revalidated with GitHub's `ETag`, which doesn't count
+  against the rate limit. The page gets `ETag`, `Link` (pagination) and `X-RateLimit-*`; GitHub's
+  rate limit comes back as 429 `rate_limited` with `Retry-After`. A refused token is a 502, as is
+  an answer over 4 MiB.
+- Who may call it follows the route's `access` like any route; public apps can't have one.
+  Everyone who may open the app reads the repository with the bot's token, so give a private
+  repository's route only to apps for people who may see it.
 
 ## Model routes
 
@@ -649,6 +714,10 @@ is.
 - **Entry links and session cookies** are stored hashed and never logged; at `info` the log has
   the app id and the person's id. Sandboxed apps' bearer tokens and file capabilities aren't
   stored at all (they are signed) and never logged.
+- **GitHub tokens** stay in the sidecar: requests are built from a fixed list of read-only paths
+  and query parameters on `https://api.github.com` (no redirects followed), for repositories the
+  bot's config allows; the token is never logged, sent to a page or shown to the model, and a
+  failing `token-command`'s output is never logged.
 - **Telegram launch data** is checked with a key derived from the bot token, which stays in the
   sidecar; the data itself is never stored or logged, only why it was refused.
 - **Data the app shows** (route answers, storage values) is people's data: insert it as text,

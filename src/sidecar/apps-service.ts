@@ -53,6 +53,7 @@ import {
   tempName,
   versionDigest,
 } from "./apps-snapshot.js";
+import type { GithubProxy } from "./github-proxy.js";
 import { type InitDataCheck, splitStartParam, startParamOf } from "./init-data.js";
 import type { AppButtonTarget } from "./store.js";
 
@@ -149,6 +150,8 @@ export interface AppsDeps {
    * from the bot token); without it a random key, so they end with the sidecar.
    */
   tokenKey?: Buffer;
+  /** The read-only GitHub proxy behind `github` routes (#186); without it they answer 503. */
+  github?: GithubProxy;
   events: Logger;
   now?: () => number;
   /** The home directory, which is never an app folder (tests set it). */
@@ -233,6 +236,11 @@ export class AppsService {
 
   get config(): AppsConfig {
     return this.#deps.config;
+  }
+
+  /** The GitHub proxy for `github` routes, when the bot has one. */
+  get github(): GithubProxy | undefined {
+    return this.#deps.github;
   }
 
   get basePath(): string {

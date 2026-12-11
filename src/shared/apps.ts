@@ -6,6 +6,8 @@
  * See docs/apps.md (and the design, docs/design/apps-sdk.md).
  */
 
+import { GITHUB_REPO } from "./github-access.js";
+
 /** Who may open an app (apart from the owner, who always may). */
 export type AppAccess =
   | "owner"
@@ -110,6 +112,8 @@ export interface AppRoute {
   handler:
     | { type: "static-json"; file: string }
     | { type: "storage"; ns: string; op: StorageOp }
+    /** Read-only GitHub REST reads for one repository, with the bot's token (#186). */
+    | { type: "github"; repo: string }
     | ModelHandler;
 }
 
@@ -1025,7 +1029,12 @@ function parseRoutes(
         errors.push(`${at}: unknown ${key} (${ROUTE_KEYS.join(", ")})`);
       }
     }
-    const method = route.method ?? "POST";
+    const rawHandler = route.handler as Record<string, unknown> | null | undefined;
+    const method =
+      route.method ??
+      (rawHandler !== null && typeof rawHandler === "object" && rawHandler.type === "github"
+        ? "GET"
+        : "POST");
     if (method !== "GET" && method !== "POST") {
       errors.push(`${at}.method must be GET or POST`);
       continue;
@@ -1082,6 +1091,28 @@ function parseRoutes(
         };
         break;
       }
+      case "github": {
+        const known = Object.keys(handler).filter((key) => !["type", "repo"].includes(key));
+        if (known.length > 0) {
+          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, repo)`);
+        }
+        const repo = handler.repo;
+        if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
+          errors.push(`${at}.handler.repo must be the owner/name of a GitHub repository`);
+          continue;
+        }
+        if (method !== "GET") {
+          errors.push(`${at}: github routes only read, so the method must be GET`);
+          continue;
+        }
+        routes[name] = {
+          method,
+          access,
+          limits,
+          handler: { type: "github", repo: repo.toLowerCase() },
+        };
+        break;
+      }
       case "triage":
       case "delegate":
       case "agent": {
@@ -1095,7 +1126,9 @@ function parseRoutes(
         errors.push(`${at}: external handlers are not available yet`);
         break;
       default:
-        errors.push(`${at}.handler.type must be static-json, storage, triage, delegate or agent`);
+        errors.push(
+          `${at}.handler.type must be static-json, storage, github, triage, delegate or agent`,
+        );
     }
   }
   return routes;
