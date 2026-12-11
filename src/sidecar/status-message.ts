@@ -187,7 +187,8 @@ export class StatusBoard {
   start(note: string, dropped?: string): void {
     const stored = this.#safeCurrent();
     if (stored !== undefined) {
-      this.#recent = recentLinesOf(stored.text);
+      // Lines noted before the start (an alert raised early) follow the old ones.
+      this.#recent = [...recentLinesOf(stored.text), ...this.#recent].slice(-RECENT);
     }
     this.#push(note);
     // A session can attach again while the sidecar starts, before the board
@@ -217,6 +218,12 @@ export class StatusBoard {
     } else {
       this.#schedule();
     }
+  }
+
+  /** A line for the recent events that is no lifecycle notice (an alert starting or ending). */
+  note(text: string): void {
+    this.#push(text);
+    this.#schedule();
   }
 
   /** Something the message shows changed (polling, transcription): update it soon. */

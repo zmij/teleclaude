@@ -2933,6 +2933,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     });
   };
 
+  // The status board is set up below; alerts note their starts and ends in it.
+  let noteStatus: ((text: string) => void) | undefined;
   const alerts = new Alerts({
     config: bot.alerts,
     bot: bot.name,
@@ -2947,7 +2949,24 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         // The store may be what the alert is about.
         log(`recording an alert failed: ${(error as Error).message}`);
       }
+      return messageIds[0];
     },
+    edit: async (messageId, text) => {
+      await telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: messageId,
+        text,
+      });
+      try {
+        const own = store.ownMessage(bot.ownerId, { messageId });
+        if (own !== undefined) {
+          store.recordEdit(own, text, "sidecar");
+        }
+      } catch (error) {
+        log(`recording an alert's edit failed: ${(error as Error).message}`);
+      }
+    },
+    note: (text) => noteStatus?.(text),
     notify: (event) => server.notifyAttached(event),
     log: (level, event, body, kind) => events[level](event, body, { kind }),
     count: (kind, phase) => telemetry.alert(kind, phase),
@@ -3082,6 +3101,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           log: (level, event, body, attributes) => events[level](event, body, attributes),
         })
       : undefined;
+  if (statusBoard !== undefined) {
+    noteStatus = (text) => statusBoard.note(text);
+  }
   /** The session attached when the previous sidecar stopped, if any: it may still come back. */
   const droppedAtStart = ((): string | undefined => {
     const latest = store.sessions.latest();
