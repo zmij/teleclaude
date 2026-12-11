@@ -25953,6 +25953,26 @@ function parseAppsAction(value) {
         ...param !== void 0 && { param }
       };
     }
+    case "menu": {
+      const userId = integer("userId");
+      if (userId !== void 0 && userId <= 0) {
+        throw new Error("userId must be a Telegram user id: menu buttons are for private chats");
+      }
+      const id = text3("app", 40);
+      const menuText = text3("text", 64);
+      if (menuText !== void 0 && menuText.trim() === "") {
+        throw new Error("text must not be empty");
+      }
+      if (id === void 0 && menuText !== void 0) {
+        throw new Error("text is the app button's; without an app the default menu comes back");
+      }
+      return {
+        kind: "menu",
+        ...id !== void 0 && { app: id },
+        ...userId !== void 0 && { userId },
+        ...menuText !== void 0 && { text: menuText }
+      };
+    }
     case "discard":
       return { kind: "discard", app: app() };
     case "list":
@@ -26077,7 +26097,9 @@ function parseAppsAction(value) {
       };
     }
     default:
-      throw new Error("kind must be publish, link, discard, list, reload, storage, push or answer");
+      throw new Error(
+        "kind must be publish, link, menu, discard, list, reload, storage, push or answer"
+      );
   }
 }
 __name(parseAppsAction, "parseAppsAction");
@@ -31014,15 +31036,28 @@ function parseButton(value, where) {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value;
-  const known = ["text", "label", "toast", "reply", "who", "url", "copy"];
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
   const text3 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
-  const kinds = ["url", "copy"].filter((key) => button[key] !== void 0);
+  const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
   if (kinds.length > 1) {
-    throw new Error(`${where}: a button is a link (url) or a copy button (copy), not both`);
+    throw new Error(
+      `${where}: a button is one of a link (url), a copy button (copy) or an app button (app)`
+    );
+  }
+  if (button.app !== void 0) {
+    if (callbackOnly(button)) {
+      throw new Error(
+        `${where}: label, toast, reply and who are for callback buttons, not app buttons`
+      );
+    }
+    if (typeof button.app !== "string" || !APP_ID2.test(button.app)) {
+      throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
+    }
+    return { text: text3, app: button.app };
   }
   if (button.url !== void 0) {
     if (callbackOnly(button)) {
@@ -31055,6 +31090,7 @@ function parseButton(value, where) {
   };
 }
 __name(parseButton, "parseButton");
+var APP_ID2 = /^[a-z][a-z0-9-]{2,39}$/;
 function callbackOnly(button) {
   return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);
 }
@@ -31067,7 +31103,7 @@ function textField(value, what, max) {
 }
 __name(textField, "textField");
 function isCallbackButton(button) {
-  return !("url" in button) && !("copy" in button);
+  return !("url" in button) && !("copy" in button) && !("app" in button);
 }
 __name(isCallbackButton, "isCallbackButton");
 
@@ -37372,6 +37408,8 @@ var AppsService = class {
         return this.#serial(() => this.#publish(action, by));
       case "link":
         return this.link(action);
+      case "menu":
+        return this.#menu(action);
       case "discard":
         return this.#serial(() => this.#discardBySession(action.app));
       case "list":
@@ -38241,6 +38279,67 @@ var AppsService = class {
     });
     return { token, userId };
   }
+  /**
+   * How an app button (`{text, app}` in `buttons`) goes out in a chat: the
+   * Mini App itself in a private chat; elsewhere the app's direct link when
+   * one is set up, else a button whose press sends the presser their own
+   * entry link (as the app's command does). Throws AppsError for an unknown app.
+   */
+  appButton(appId, chatId) {
+    const app = this.#apps.get(appId);
+    if (app === void 0 || app.discardedAt !== void 0) {
+      throw new AppsError(`there is no app ${appId}`);
+    }
+    if (chatId > 0 && this.launches) {
+      return { web_app: { url: this.url(app) } };
+    }
+    const direct = this.directLink(app);
+    return direct === void 0 ? "press" : { url: direct };
+  }
+  /**
+   * The app's direct Mini App link (`https://t.me/<bot>/<name>?startapp=...`),
+   * which opens it inside Telegram from any chat, groups included. Undefined
+   * until direct links are set up for the bot (#160).
+   */
+  directLink(_app) {
+    return void 0;
+  }
+  /** Sets (or, without an app, resets) a private chat's menu button. */
+  async #menu(action) {
+    const setMenuButton = this.#deps.setMenuButton;
+    if (setMenuButton === void 0) {
+      throw new AppsError("this bot can't set menu buttons");
+    }
+    const userId = action.userId ?? this.#deps.ownerId;
+    const who2 = userId === this.#deps.ownerId ? "the owner's" : `${userId}'s`;
+    if (action.app === void 0) {
+      await setMenuButton(userId, void 0);
+      return { summary: `Reset ${who2} menu button to Telegram's default.` };
+    }
+    const app = this.#apps.get(action.app);
+    if (app === void 0 || app.discardedAt !== void 0) {
+      throw new AppsError(`there is no app ${action.app}`);
+    }
+    if (!this.launches) {
+      throw new AppsError(
+        "Mini App launches aren't set up, so a menu button couldn't sign anyone in"
+      );
+    }
+    if (await this.openerAccess(app.spec.access, userId) === void 0) {
+      throw new AppsError(
+        `${userId} may not open ${app.id} (access: ${describeAccess(app.spec.access)}); change its access first`
+      );
+    }
+    const text3 = action.text ?? app.title.slice(0, 64);
+    await setMenuButton(userId, { text: text3, url: this.url(app) });
+    this.#deps.events.info("apps.menu_set", "a chat's menu button opens an app", {
+      app: app.id,
+      user_id: userId
+    });
+    return {
+      summary: `${who2[0]?.toUpperCase()}${who2.slice(1)} menu button "${text3}" now opens ${app.id} inside Telegram.`
+    };
+  }
   /** Whether Mini App launches can sign people in. */
   get launches() {
     return this.#deps.checkInitData !== void 0;
@@ -39071,7 +39170,7 @@ function buttonsOf(command, args) {
   return {
     buttons: rows.map(
       (row) => row.map(
-        (button) => "url" in button || "copy" in button ? button : { ...button, label: codeButtonLabel(command, button.label ?? button.text) }
+        (button) => "url" in button || "copy" in button || "app" in button ? button : { ...button, label: codeButtonLabel(command, button.label ?? button.text) }
       )
     )
   };
@@ -48277,7 +48376,7 @@ var BUTTONS_SCHEMA = `
     message_id  INTEGER,            -- set once sent: the Telegram id, or the ephemeral id
     ephemeral   INTEGER NOT NULL DEFAULT 0,
     position    INTEGER NOT NULL,   -- row * 100 + column
-    kind        TEXT    NOT NULL,   -- callback | url | copy
+    kind        TEXT    NOT NULL,   -- callback | url | copy | app
     text        TEXT    NOT NULL,
     label       TEXT,               -- callback buttons: what the session gets back
     toast       TEXT,
@@ -48994,8 +49093,19 @@ var MessageStore = class _MessageStore {
    * Stores the buttons for a message about to be sent and returns Telegram's
    * keyboard for them: callback buttons carry `b:<id>`, never the label.
    * The ids are attached to the message once it is sent ({@link attachButtons}).
+   * App buttons go out as `appButton` says for this chat; without it they are
+   * refused (apps aren't set up).
    */
-  createButtons(chatId, rows, once, at = Date.now(), who2 = "access") {
+  createButtons(chatId, rows, once, at = Date.now(), who2 = "access", appButton) {
+    const targets = /* @__PURE__ */ new Map();
+    for (const button of rows.flat()) {
+      if ("app" in button && !targets.has(button.app)) {
+        if (appButton === void 0) {
+          throw new Error("app buttons need Mini Apps, which aren't set up for this bot");
+        }
+        targets.set(button.app, appButton(button.app));
+      }
+    }
     const insert = this.#db.prepare(
       `INSERT INTO buttons (chat_id, position, kind, text, label, toast, private_reply, once,
                             who, created_at)
@@ -49004,8 +49114,8 @@ var MessageStore = class _MessageStore {
     const ids = [];
     const keyboard = rows.map(
       (row, r) => row.map((button, c) => {
-        const kind = "url" in button ? "url" : "copy" in button ? "copy" : "callback";
-        const label = isCallbackButton(button) ? button.label ?? button.text : null;
+        const kind = "url" in button ? "url" : "copy" in button ? "copy" : "app" in button ? "app" : "callback";
+        const label = isCallbackButton(button) ? button.label ?? button.text : "app" in button ? button.app : null;
         const toast = isCallbackButton(button) ? button.toast ?? null : null;
         const reply = isCallbackButton(button) ? button.reply ?? null : null;
         const buttonWho = isCallbackButton(button) ? button.who ?? who2 : "access";
@@ -49028,6 +49138,12 @@ var MessageStore = class _MessageStore {
         }
         if ("copy" in button) {
           return { text: button.text, copy_text: { text: button.copy } };
+        }
+        if ("app" in button) {
+          const target = targets.get(button.app);
+          if (target !== void 0 && target !== "press") {
+            return { text: button.text, ...target };
+          }
         }
         return { text: button.text, callback_data: `b:${id}` };
       })
@@ -49061,9 +49177,9 @@ var MessageStore = class _MessageStore {
       return void 0;
     }
     const row = this.#db.prepare(
-      `SELECT id, chat_id, message_id, ephemeral, text, label, toast, private_reply, once,
+      `SELECT id, chat_id, message_id, ephemeral, kind, text, label, toast, private_reply, once,
                 who, removed_at
-         FROM buttons WHERE id = ? AND kind = 'callback'`
+         FROM buttons WHERE id = ? AND kind IN ('callback', 'app')`
     ).get(Number(match[1]));
     if (row === void 0 || row.chat_id !== chatId || row.message_id !== messageId || row.ephemeral === 1 !== ephemeral) {
       return void 0;
@@ -49079,7 +49195,8 @@ var MessageStore = class _MessageStore {
       ...row.private_reply !== null && { privateReply: row.private_reply },
       once: row.once === 1,
       ownerOnly: row.who === "owner",
-      removed: row.removed_at !== null
+      removed: row.removed_at !== null,
+      ...row.kind === "app" && row.label !== null && { app: row.label }
     };
   }
   /**
@@ -53038,6 +53155,10 @@ async function startSidecar(deps) {
     const session = `session ${server.attachedLabel ?? "(unknown)"}`;
     return via === void 0 ? session : `${via}, ${session}`;
   }, "sessionBy");
+  const appButtonsIn = /* @__PURE__ */ __name((chatId) => {
+    const service = apps;
+    return service === void 0 ? void 0 : (appId) => service.appButton(appId, chatId);
+  }, "appButtonsIn");
   const withButtons = /* @__PURE__ */ __name(async (chatId, options, ephemeral, send) => {
     if (options?.buttons === void 0) {
       return send(void 0);
@@ -53047,7 +53168,8 @@ async function startSidecar(deps) {
       options.buttons,
       options.once === true,
       Date.now(),
-      options.who
+      options.who,
+      appButtonsIn(chatId)
     );
     let messageIds;
     try {
@@ -53325,7 +53447,14 @@ async function startSidecar(deps) {
     }
     let created;
     if (request.buttons !== void 0) {
-      created = store.createButtons(chatId, request.buttons, false, Date.now(), request.who);
+      created = store.createButtons(
+        chatId,
+        request.buttons,
+        false,
+        Date.now(),
+        request.who,
+        appButtonsIn(chatId)
+      );
     }
     const markup = created !== void 0 ? { reply_markup: created.keyboard } : request.removeButtons === true ? { reply_markup: { inline_keyboard: [] } } : {};
     const preview = linkPreviewOptions(request.linkPreview);
@@ -54370,6 +54499,27 @@ async function startSidecar(deps) {
       return;
     }
     const threadOfPress = message.is_topic_message === true ? message.message_thread_id : void 0;
+    if (button.app !== void 0) {
+      let notice;
+      if (apps === void 0) {
+        notice = "Apps are not set up for this bot.";
+      } else {
+        await apps.answerCommand(
+          button.app,
+          {
+            userId: press.from.id,
+            chatId: message.chat.id,
+            ...threadOfPress !== void 0 && { threadId: threadOfPress }
+          },
+          async (text3) => {
+            notice = text3;
+          }
+        );
+      }
+      await answer2(notice);
+      store.recordPress(button, pressUser(press.from), true);
+      return;
+    }
     if (button.privateReply !== void 0) {
       try {
         const sent = await telegram.callApi("sendMessage", {
@@ -54945,6 +55095,12 @@ async function startSidecar(deps) {
         await telegram.memberStatus(chatId, userId)
       ), "isMember"),
       sendLink: sendAppLink,
+      setMenuButton: /* @__PURE__ */ __name(async (chatId, app) => {
+        await telegram.callApi("setChatMenuButton", {
+          chat_id: chatId,
+          menu_button: app === void 0 ? { type: "default" } : { type: "web_app", text: app.text, web_app: { url: app.url } }
+        });
+      }, "setMenuButton"),
       checkInitData: /* @__PURE__ */ __name((raw, now2) => checkInitData(raw, appsKey, now2), "checkInitData"),
       notifyOwner: /* @__PURE__ */ __name(async (text3) => {
         await sendText(bot.ownerId, text3, void 0, "sidecar", { silent: true });

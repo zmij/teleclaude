@@ -23084,6 +23084,26 @@ function parseAppsAction(value) {
         ...param !== void 0 && { param }
       };
     }
+    case "menu": {
+      const userId = integer2("userId");
+      if (userId !== void 0 && userId <= 0) {
+        throw new Error("userId must be a Telegram user id: menu buttons are for private chats");
+      }
+      const id = text3("app", 40);
+      const menuText = text3("text", 64);
+      if (menuText !== void 0 && menuText.trim() === "") {
+        throw new Error("text must not be empty");
+      }
+      if (id === void 0 && menuText !== void 0) {
+        throw new Error("text is the app button's; without an app the default menu comes back");
+      }
+      return {
+        kind: "menu",
+        ...id !== void 0 && { app: id },
+        ...userId !== void 0 && { userId },
+        ...menuText !== void 0 && { text: menuText }
+      };
+    }
     case "discard":
       return { kind: "discard", app: app() };
     case "list":
@@ -23208,7 +23228,9 @@ function parseAppsAction(value) {
       };
     }
     default:
-      throw new Error("kind must be publish, link, discard, list, reload, storage, push or answer");
+      throw new Error(
+        "kind must be publish, link, menu, discard, list, reload, storage, push or answer"
+      );
   }
 }
 __name(parseAppsAction, "parseAppsAction");
@@ -26511,15 +26533,28 @@ function parseButton(value, where) {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value;
-  const known = ["text", "label", "toast", "reply", "who", "url", "copy"];
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
   const text3 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
-  const kinds = ["url", "copy"].filter((key) => button[key] !== void 0);
+  const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
   if (kinds.length > 1) {
-    throw new Error(`${where}: a button is a link (url) or a copy button (copy), not both`);
+    throw new Error(
+      `${where}: a button is one of a link (url), a copy button (copy) or an app button (app)`
+    );
+  }
+  if (button.app !== void 0) {
+    if (callbackOnly(button)) {
+      throw new Error(
+        `${where}: label, toast, reply and who are for callback buttons, not app buttons`
+      );
+    }
+    if (typeof button.app !== "string" || !APP_ID2.test(button.app)) {
+      throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
+    }
+    return { text: text3, app: button.app };
   }
   if (button.url !== void 0) {
     if (callbackOnly(button)) {
@@ -26552,6 +26587,7 @@ function parseButton(value, where) {
   };
 }
 __name(parseButton, "parseButton");
+var APP_ID2 = /^[a-z][a-z0-9-]{2,39}$/;
 function callbackOnly(button) {
   return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);
 }
