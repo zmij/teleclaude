@@ -131,6 +131,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
   [Messages](docs/messages.md#buttons).
 - [Widgets](docs/widgets.md): small HTML pages in messages that a session creates, updates and
   answers; a status dashboard example.
+- [Mini Apps](docs/apps.md): small web apps a session publishes in one call and people open from
+  an entry link the bot sends; permanent apps from the config; served on the webhook listener.
 - [Transcribing voice notes](docs/transcription.md) (opt-in).
 - [Permission prompts in Telegram](docs/permission-relay.md) (opt-in): answer Claude Code's
   permission prompts from Telegram while they stay open in the app; the first answer counts.
@@ -241,6 +243,13 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       base-path: /tlc # optional: a prefix for every route; GitHub delivers to <base-path>/webhooks/github
       github:
         secret-file: ~/.config/teleclaude/secrets/github-webhook # the webhook secret (chmod 600), or secret: "…" inline
+    apps: # optional: Mini Apps served on this bot's webhook listener (needs webhooks:); see docs/apps.md
+      public-url: https://example.com/tlc # what your tunnel serves the listener's base-path as (https, no trailing slash)
+      max-apps: 30 # optional: scratch apps at once; default 30
+      max-app-bytes: 20MiB # optional: the files of one version; default 20MiB
+      unused-after: 7d # optional: scratch apps nobody opened for this long are discarded (you're told a day before); default 7d
+      permanent: # optional: apps served from folders, snapshotted at start and on apps reload
+        board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), public or {users, dm, group, chats}
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
       max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6
@@ -270,6 +279,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       about: { description: "What this is", response: "Our bot.", photo: ~/pics/banner.png } # with a picture
       hello: { description: "Get a greeting" } # no response: goes to the session
       secret: { description: "Ask privately", ephemeral: true } # in groups: only sender and bot see it
+      board: { description: "Open the board", app: board } # sends an entry link to the app (needs apps:); see docs/apps.md
     delegation: # optional: defaults for /teleclaude delegate; see docs/delegation.md
       mode: delegate+triage # off | triage | delegate | delegate+triage; default delegate
       triage: { model: haiku, instructions: "Answer greetings and pings." } # optional: the triage model's definition

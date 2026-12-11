@@ -4,6 +4,7 @@ import {
   type AdminOutcome,
   parseAdminAction,
 } from "./admin.js";
+import { type AppsAction, type AppsOutcome, parseAppsAction } from "./apps.js";
 import {
   type ButtonPress,
   type ButtonRows,
@@ -501,6 +502,11 @@ type RequestKind =
    * The triage model's decision on a join request the guard handed over
    * (guard-request): carried out once, if it is still waiting.
    */
+  /**
+   * Mini Apps (`apps:`): publish, link, discard, list or reload; the attached
+   * session only. An entry link is sent by the sidecar and never returned.
+   */
+  | { id: number; type: "apps"; sessionId: string; action: AppsAction }
   | {
       id: number;
       type: "guard-decide";
@@ -1256,6 +1262,8 @@ export type ErrorCode =
   | "welcome-failed"
   /** The triage model's guard decision was refused (unknown or expired request) or failed. */
   | "guard-failed"
+  /** An apps request was refused (every reason listed) or failed, or the bot serves no apps. */
+  | "apps-failed"
   /** Keeping messages or managing pins failed, or this sidecar keeps no store. */
   | "retention-failed"
   /** The session's runtime settings could not be recorded. */
@@ -1438,6 +1446,7 @@ export type Response =
       permission?: PermissionOutcome;
       welcome?: WelcomeOutcome;
       guard?: GuardOutcome;
+      apps?: AppsOutcome;
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
 
@@ -2444,6 +2453,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         by,
         ...(photo !== undefined && { photo: photo as string }),
       };
+    }
+    case "apps": {
+      try {
+        return { id, type, sessionId, action: parseAppsAction(record.action) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
     }
     case "guard-decide": {
       const requestId = optionalInteger(record, "requestId");

@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { chmod } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import type { AdminAction, AdminOutcome, TopicWatchSpec } from "../shared/admin.js";
+import type { AppsAction, AppsOutcome } from "../shared/apps.js";
 import type { ButtonPress } from "../shared/buttons.js";
 import { CHAT_ACTION_DEFAULT_MS, type ChatAction } from "../shared/chat-actions.js";
 import type { CommandConfig } from "../shared/config.js";
@@ -263,6 +264,8 @@ export interface SidecarServerOptions {
     decision: GuardDecision;
     reason?: string;
   }) => Promise<GuardOutcome>;
+  /** Mini Apps (`apps:`): runs the attached session's request. Throws to refuse, with every reason. */
+  apps?: (action: AppsAction) => Promise<AppsOutcome>;
   /** Metrics and spans for requests and session events (tests may leave it out). */
   telemetry?: SidecarTelemetry;
   /** The metrics snapshot for `metrics` requests. */
@@ -1446,6 +1449,29 @@ export class SidecarServer {
           this.#write(connection, { type: "response", id, ok: true, welcome });
         } catch (error) {
           this.#respond(connection, id, "welcome-failed", error as Error);
+        }
+        return;
+      }
+      case "apps": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.apps;
+        if (run === undefined) {
+          this.#respond(
+            connection,
+            id,
+            "apps-failed",
+            "this bot serves no apps: configure apps: (and webhooks:) for it",
+          );
+          return;
+        }
+        try {
+          const apps = await run(request.action);
+          this.#write(connection, { type: "response", id, ok: true, apps });
+        } catch (error) {
+          this.#respond(connection, id, "apps-failed", error as Error);
         }
         return;
       }

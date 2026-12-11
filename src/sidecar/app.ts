@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import type { AppsAction } from "../shared/apps.js";
 import {
   type BotConfig,
   botFileKey,
@@ -9,6 +10,7 @@ import {
   DEFAULT_STRANGERS,
   defaultConfigPath,
   managedBotsPath,
+  RESERVED_COMMANDS,
   type Secret,
   type StrangersConfig,
   strangerRules,
@@ -63,6 +65,8 @@ import {
   Alerts,
   pollingStopDetail,
 } from "./alerts.js";
+import { AppsHttp } from "./apps-http.js";
+import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { BoostService } from "./boosts.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { DmThreads, DmTopics, dmTopicPort } from "./dm-topics.js";
@@ -105,7 +109,7 @@ import {
   SidecarServer,
 } from "./server.js";
 import { StatusBoard } from "./status-message.js";
-import { KEEP_FOREVER, type MessageStore } from "./store.js";
+import { dataDir, KEEP_FOREVER, type MessageStore } from "./store.js";
 import { AccessRequests, StrangerGate } from "./strangers.js";
 import { hashtagsOf, matchTags, type TagMatch, tagDelivery, tagRetention } from "./tags.js";
 import {
@@ -238,8 +242,10 @@ async function publishMenus(
 export function mergeCommands(
   configured: ReadonlyMap<string, CommandConfig>,
   project: Record<string, CommandConfig>,
+  apps: ReadonlyMap<string, { description: string; app: string }> = new Map(),
 ): ReadonlyMap<string, CommandConfig> {
-  return new Map([...configured, ...Object.entries(project)]);
+  // Apps' commands never replace a configured or project command.
+  return new Map<string, CommandConfig>([...apps, ...configured, ...Object.entries(project)]);
 }
 
 /** The reaction a collected (forwarded, not delivered) message gets. */
@@ -388,6 +394,8 @@ export interface SidecarDeps {
   watchHttp?: HttpGet;
   /** The first watch poll this long after start (tests shorten it; default 10 s). */
   watchStartDelayMs?: number;
+  /** Where app snapshots are kept (tests use a temp dir; default the data dir's apps/<bot>). */
+  appsDir?: string;
 }
 
 export interface Sidecar {
@@ -479,7 +487,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     now,
   });
 
-  const commands = () => mergeCommands(bot.commands, server.attachedCommands);
+  // Mini Apps (apps:), created with the webhook listener they are served on.
+  let apps: AppsService | undefined;
+  const commands = () => mergeCommands(bot.commands, server.attachedCommands, apps?.commands());
   // Menu updates run one at a time, so the last change wins.
   let menus = Promise.resolve();
   const updateMenus = (): void => {
@@ -1339,6 +1349,26 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       await sendText(message.chat.id, REFUSAL, threadOf(message), "sidecar");
       return;
     }
+    if (decision.action === "respond" && decision.app !== undefined) {
+      if (apps === undefined || message.from === undefined) {
+        await answerIn(message, "Apps are not set up for this bot.");
+        return;
+      }
+      const threadId = threadOf(message);
+      await apps.answerCommand(
+        decision.app,
+        {
+          userId: message.from.id,
+          chatId: message.chat.id,
+          ...(threadId !== undefined && { threadId }),
+          ...(message.ephemeral_message_id !== undefined && {
+            replyToEphemeral: message.ephemeral_message_id,
+          }),
+        },
+        (text) => answerIn(message, text),
+      );
+      return;
+    }
     if (decision.action === "respond") {
       await answerResponse(message, decision);
       return;
@@ -1395,7 +1425,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         decision.action === "command"
           ? `command:${decision.command}`
           : decision.action === "respond"
-            ? `respond:${decision.text ?? ""}:${decision.photo ?? ""}`
+            ? `respond:${decision.text ?? ""}:${decision.photo ?? ""}:${decision.app ?? ""}`
             : "refuse";
       backlog.answers.set(key, { message, decision });
     }
@@ -2869,7 +2899,76 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       topicQueue.event(sessionEvent);
     }
   };
-  // Webhooks (webhooks:): GitHub's deliveries for the watches with source: webhook.
+  /**
+   * Sends an entry link to an app: a url button in the person's private
+   * chat, or ephemerally in a group, never publicly (a group that can't take
+   * an ephemeral message gets nothing; the link goes to the private chat).
+   * The button is sent as is, not stored: the link never reaches history.
+   */
+  const sendAppLink = async (link: LinkDelivery): Promise<string> => {
+    const replyMarkup: InlineKeyboard = {
+      inline_keyboard: [[{ text: link.button, url: link.url }]],
+    };
+    if (link.chatId !== undefined && link.chatId < 0) {
+      const plan = await planEphemeral(link.chatId, {
+        toUserId: link.userId,
+        replyToEphemeral: link.replyToEphemeral,
+      });
+      if ("ephemeral" in plan) {
+        const messageIds = await telegram.send(link.chatId, link.text, {
+          threadId: link.threadId,
+          ephemeral: plan.ephemeral,
+          replyMarkup,
+        });
+        recordSent({
+          chatId: link.chatId,
+          threadId: link.threadId,
+          messageIds,
+          text: link.text,
+          by: "sidecar",
+          ephemeralTo: link.userId,
+        });
+        return "ephemerally in the group";
+      }
+    }
+    const threadId = await dmThreads.resolve(link.userId, undefined);
+    const messageIds = await telegram.send(link.userId, link.text, { threadId, replyMarkup });
+    recordSent({ chatId: link.userId, threadId, messageIds, text: link.text, by: "sidecar" });
+    return link.chatId !== undefined && link.chatId < 0
+      ? "in their private chat: the group can't take an ephemeral message now"
+      : "in their private chat";
+  };
+  if (bot.apps !== undefined && bot.webhooks !== undefined) {
+    apps = new AppsService({
+      config: bot.apps,
+      basePath: bot.webhooks.basePath,
+      dir: deps.appsDir ?? path.join(dataDir(), "apps", bot.fileKey),
+      store: store.apps,
+      ownerId: bot.ownerId,
+      accessOf: (userId) => store.accessOf(userId, bot.ownerId),
+      isMember: async (chatId, userId) =>
+        ["creator", "administrator", "member", "restricted"].includes(
+          await telegram.memberStatus(chatId, userId),
+        ),
+      sendLink: sendAppLink,
+      notifyOwner: async (text) => {
+        await sendText(bot.ownerId, text, undefined, "sidecar", { silent: true });
+      },
+      commandTaken: (name) =>
+        Object.hasOwn(BOT_COMMANDS, name) || RESERVED_COMMANDS.includes(name)
+          ? "one of teleclaude's own commands"
+          : bot.commands.has(name)
+            ? "a command of the bot's configuration"
+            : Object.hasOwn(server.attachedCommands, name)
+              ? "a command of the session's project"
+              : undefined,
+      onCommandsChange: () => updateMenus(),
+      events: events.child("apps"),
+      now,
+    });
+  }
+  const appsHttp = apps === undefined ? undefined : new AppsHttp(apps);
+  // Webhooks (webhooks:): GitHub's deliveries for the watches with source: webhook, and the apps.
   const webhooks =
     bot.webhooks === undefined
       ? undefined
@@ -2877,6 +2976,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           config: bot.webhooks,
           events: events.child("webhook"),
           onGithub: (event, payload) => watch.handleWebhook(event, payload),
+          ...(appsHttp !== undefined && {
+            apps: (req, res, sub) => appsHttp.handle(req, res, sub),
+          }),
           now,
         });
   const welcome = new WelcomeService({
@@ -3112,7 +3214,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       ...(bot.permissionRelay && { permissionRelay: true }),
       ...(deps.scope !== undefined && { scope: deps.scope }),
       ...((bot.watch?.github !== undefined || webhooks !== undefined) && {
-        watches: [...(webhooks !== undefined ? [webhooks.describe()] : []), ...watch.describe()],
+        watches: [
+          ...(webhooks !== undefined ? [webhooks.describe()] : []),
+          ...(apps !== undefined ? [apps.describe()] : []),
+          ...watch.describe(),
+        ],
       }),
     };
   };
@@ -3382,6 +3488,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     bots: (ask) => handleBotsRequest(managed, ask),
     welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
     guardDecide: (d) => guard.decideFromHelper(d.requestId, d.decision, d.reason),
+    ...(apps !== undefined && {
+      apps: (action: AppsAction) => (apps as AppsService).run(action, sessionBy()),
+    }),
     access: (ask) =>
       handleAccessRequest(
         {
@@ -3627,6 +3736,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   polls.restore();
   startPolling();
   watch.start();
+  try {
+    await apps?.start();
+  } catch (error) {
+    events.warn("apps.start_failed", "the apps could not be prepared", {
+      error: (error as Error).message,
+    });
+  }
   await webhooks?.start();
   statusBoard?.start(`Sidecar started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
   // Groups heard from before but never recorded: asked about one at a time, in the background.
@@ -3663,6 +3779,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       welcome.stop();
       guard.stop();
       watch.stop();
+      apps?.stop();
       await webhooks?.close();
       await statusBoard?.close();
       await menus;

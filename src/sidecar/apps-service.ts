@@ -1,0 +1,970 @@
+import { createHash, randomBytes } from "node:crypto";
+import { readdir, rename, rm } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+import {
+  type AppAccess,
+  type AppInfo,
+  type AppSpec,
+  type AppsAction,
+  type AppsConfig,
+  type AppsOutcome,
+  checkMount,
+  DAY_MS,
+  DEFAULT_UNUSED_AFTER_MS,
+  defaultMount,
+  describeAccess,
+  LINKS_PER_HOUR,
+  mountsOverlap,
+  OWNER_LINKS_PER_HOUR,
+  type PermanentAppConfig,
+  parseAppSpec,
+  SESSION_IDLE_MS,
+  SESSION_MAX_MS,
+  TICKET_TTL_MS,
+} from "../shared/apps.js";
+import type { SenderAccess } from "../shared/protocol.js";
+import type { Logger } from "../shared/telemetry/logger.js";
+import type { AppRecord, AppSession, AppStore } from "./app-store.js";
+import {
+  checkFolder,
+  copyFiles,
+  readManifest,
+  selectFiles,
+  tempName,
+  versionDigest,
+} from "./apps-snapshot.js";
+
+/**
+ * Mini Apps (#154): scratch apps sessions publish and permanent apps from
+ * the config, served by the webhook listener (apps-http.ts). Keeps the
+ * registry (in the store and in memory), takes snapshots, sends entry links
+ * (the link never reaches a session), answers app commands, and discards
+ * scratch apps that expire or go unused. See docs/apps.md.
+ */
+
+/** How the person asking got access to an app, as the sidecar decided. */
+export type OpenerAccess = "owner" | "dm" | "group" | "both" | "chat" | "user";
+
+/** Where an entry link goes; the sidecar sends it (app.ts), never a session. */
+export interface LinkDelivery {
+  userId: number;
+  /** A group to send it to ephemerally; otherwise the person's private chat. */
+  chatId?: number;
+  threadId?: number;
+  /** The ephemeral message (a command) it answers, if any. */
+  replyToEphemeral?: number;
+  text: string;
+  button: string;
+  url: string;
+}
+
+export interface AppsDeps {
+  config: AppsConfig;
+  /** The listener's base path ("" or such as /tlc). */
+  basePath: string;
+  /** Where snapshots are kept (one folder per app, one per version). */
+  dir: string;
+  store: AppStore;
+  ownerId: number;
+  accessOf: (userId: number) => SenderAccess;
+  /** Whether a person is a member of a group (for `access.chats`); cached here 5 minutes. */
+  isMember?: (chatId: number, userId: number) => Promise<boolean>;
+  /** Sends an entry link; resolves with where it went, rejects with why not. */
+  sendLink: (link: LinkDelivery) => Promise<string>;
+  /** A notice to the owner (an app about to go, or gone). */
+  notifyOwner: (text: string) => Promise<void>;
+  /** Why a bot command name can't be an app's (configured, teleclaude's, the project's), or undefined. */
+  commandTaken: (name: string) => string | undefined;
+  /** App commands changed: the menus need publishing again. */
+  onCommandsChange: () => void;
+  events: Logger;
+  now?: () => number;
+  /** The home directory, which is never an app folder (tests set it). */
+  home?: string;
+}
+
+/** How long a discarded app answers 410 before it is forgotten. */
+export const DISCARDED_KEPT_MS = 7 * DAY_MS;
+/** How often lifetimes and expired sessions are checked. */
+export const SWEEP_INTERVAL_MS = 10 * 60 * 1000;
+/** How long a previous version's files stay, for requests still reading them. */
+export const OLD_VERSION_GRACE_MS = 5000;
+/** Group membership answers are remembered this long. */
+const MEMBER_TTL_MS = 5 * 60 * 1000;
+/** Last-use and session times are written at most this often per app and session. */
+const TOUCH_EVERY_MS = 60_000;
+
+export class AppsError extends Error {
+  override name = "AppsError";
+}
+
+export function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export function newToken(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+export class AppsService {
+  readonly #deps: AppsDeps;
+  readonly #now: () => number;
+  /** Apps by id, discarded ones included, as in the store. */
+  readonly #apps = new Map<string, AppRecord>();
+  readonly #links = new Map<number, number[]>();
+  readonly #members = new Map<string, { member: boolean; at: number }>();
+  readonly #touched = new Map<string, number>();
+  readonly #timers = new Set<NodeJS.Timeout>();
+  #sweepTimer: NodeJS.Timeout | undefined;
+  /** Publishes run one at a time. */
+  #queue: Promise<unknown> = Promise.resolve();
+
+  constructor(deps: AppsDeps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+    for (const app of deps.store.all()) {
+      this.#apps.set(app.id, app);
+    }
+  }
+
+  get config(): AppsConfig {
+    return this.#deps.config;
+  }
+
+  get basePath(): string {
+    return this.#deps.basePath;
+  }
+
+  get events(): Logger {
+    return this.#deps.events;
+  }
+
+  now(): number {
+    return this.#now();
+  }
+
+  /** Takes the permanent apps' snapshots, drops leftovers, and starts the lifetime checks. */
+  async start(): Promise<void> {
+    await this.#serial(() => this.#syncPermanent());
+    await this.#pruneFolders();
+    await this.sweep();
+    this.#sweepTimer = setInterval(() => {
+      this.sweep().catch((error: unknown) => {
+        this.#deps.events.warn("apps.sweep_failed", "checking the apps' lifetimes failed", {
+          error: (error as Error).message,
+        });
+      });
+    }, SWEEP_INTERVAL_MS);
+    this.#sweepTimer.unref();
+  }
+
+  stop(): void {
+    clearInterval(this.#sweepTimer);
+    for (const timer of this.#timers) {
+      clearTimeout(timer);
+    }
+    this.#timers.clear();
+  }
+
+  /** Apps that are served. */
+  live(): AppRecord[] {
+    return [...this.#apps.values()].filter((app) => app.discardedAt === undefined);
+  }
+
+  /** Discarded apps not yet forgotten (their mounts answer 410). */
+  discarded(): AppRecord[] {
+    return [...this.#apps.values()].filter((app) => app.discardedAt !== undefined);
+  }
+
+  get(id: string): AppRecord | undefined {
+    return this.#apps.get(id);
+  }
+
+  /** The folder an app's current version is served from. */
+  versionDir(app: AppRecord): string {
+    return path.join(this.#deps.dir, app.id, String(app.version));
+  }
+
+  /** The plain URL of an app (no secret in it). */
+  url(app: { mount: string }): string {
+    return `${this.#deps.config.publicUrl}${app.mount}`;
+  }
+
+  /** Bot commands of scratch apps: name → description and app. */
+  commands(): Map<string, { description: string; app: string }> {
+    const out = new Map<string, { description: string; app: string }>();
+    for (const app of this.live()) {
+      if (app.command !== undefined) {
+        out.set(app.command.name, { description: app.command.description, app: app.id });
+      }
+    }
+    return out;
+  }
+
+  /** One line for status. */
+  describe(): string {
+    const live = this.live();
+    const permanent = live.filter((app) => app.kind === "config").length;
+    return `apps: ${live.length - permanent} scratch, ${permanent} permanent at ${this.#deps.config.publicUrl}`;
+  }
+
+  /** Runs a session's request. Throws AppsError with every reason it is refused. */
+  async run(action: AppsAction, by: string): Promise<AppsOutcome> {
+    switch (action.kind) {
+      case "publish":
+        return this.#serial(() => this.#publish(action, by));
+      case "link":
+        return this.link(action);
+      case "discard":
+        return this.#serial(() => this.#discardBySession(action.app));
+      case "list":
+        return { summary: this.#listSummary(), apps: this.live().map((app) => this.info(app)) };
+      case "reload":
+        return this.#serial(() => this.#reload(action.app));
+    }
+  }
+
+  info(app: AppRecord): AppInfo {
+    const bytes = Object.values(app.files).reduce((sum, file) => sum + file.size, 0);
+    const discardAt =
+      app.kind === "config"
+        ? undefined
+        : Math.min(
+            app.spec.expiresAt ?? Number.POSITIVE_INFINITY,
+            Math.max(app.updatedAt, app.lastUsedAt ?? 0) + this.#unusedAfter(),
+          );
+    return {
+      id: app.id,
+      kind: app.kind,
+      title: app.title,
+      mount: app.mount,
+      url: this.url(app),
+      version: app.version,
+      access: describeAccess(app.spec.access),
+      files: Object.keys(app.files).length,
+      bytes,
+      ...(app.command !== undefined && { command: `/${app.command.name}` }),
+      ...(app.createdBy !== undefined && { createdBy: app.createdBy }),
+      updatedAt: app.updatedAt,
+      ...(app.lastUsedAt !== undefined && { lastUsedAt: app.lastUsedAt }),
+      ...(discardAt !== undefined && Number.isFinite(discardAt) && { discardAt }),
+    };
+  }
+
+  #unusedAfter(): number {
+    return this.#deps.config.unusedAfterMs ?? DEFAULT_UNUSED_AFTER_MS;
+  }
+
+  #listSummary(): string {
+    const live = this.live();
+    if (live.length === 0) {
+      return "No apps yet. Publish one with app_publish.";
+    }
+    return `${live.length} app(s)`;
+  }
+
+  #serial<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.#queue.then(task, task);
+    this.#queue = run.catch(() => undefined);
+    return run;
+  }
+
+  async #publish(
+    action: Extract<AppsAction, { kind: "publish" }>,
+    by: string,
+  ): Promise<AppsOutcome> {
+    const { config } = this.#deps;
+    const now = this.#now();
+    const folderError = await checkFolder(action.dir, this.#deps.home ?? homedir());
+    if (folderError !== undefined) {
+      throw new AppsError(folderError);
+    }
+    const read = await readManifest(action.dir);
+    if ("error" in read) {
+      throw new AppsError(read.error);
+    }
+    const parsed = parseAppSpec(
+      read.manifest,
+      {
+        ...(action.id !== undefined && { id: action.id }),
+        ...(action.title !== undefined && { title: action.title }),
+        ...(action.access !== undefined && { access: action.access }),
+        ...(action.isolation !== undefined && { isolation: action.isolation }),
+        ...(action.expires !== undefined && { expires: action.expires }),
+      },
+      { folder: path.basename(action.dir), now, allowPublic: false },
+    );
+    const errors = "errors" in parsed ? [...parsed.errors] : [];
+    const spec = "errors" in parsed ? undefined : parsed;
+    const id = spec?.id ?? action.id;
+    const existing = id === undefined ? undefined : this.#apps.get(id);
+    if (existing?.kind === "config") {
+      errors.push(`${id} is a permanent app from the config; sessions can't change it`);
+    }
+    const mount = action.mount ?? existing?.mount ?? (id !== undefined ? defaultMount(id) : "");
+    const mountError = checkMount(mount);
+    if (mountError !== undefined) {
+      errors.push(mountError);
+    }
+    const replaced: AppRecord[] = [];
+    if (mountError === undefined) {
+      for (const other of this.live()) {
+        if (other.id === id || !mountsOverlap(other.mount, mount)) {
+          continue;
+        }
+        if (other.kind === "config") {
+          errors.push(`mount ${mount} nests with ${other.mount}, permanent app ${other.id}'s`);
+        } else if (other.mount === mount && action.replace === true) {
+          replaced.push(other);
+        } else if (other.mount === mount) {
+          errors.push(`mount ${mount} is app ${other.id}'s; pass replace to take it over`);
+        } else {
+          errors.push(`mount ${mount} nests with ${other.mount}, app ${other.id}'s`);
+        }
+      }
+    }
+    if (existing === undefined || existing.discardedAt !== undefined) {
+      const scratch = this.live().filter((app) => app.kind === "scratch").length - replaced.length;
+      if (scratch >= config.maxApps) {
+        errors.push(
+          `the bot already serves ${scratch} scratch apps (max-apps ${config.maxApps}); discard one first`,
+        );
+      }
+    }
+    if (action.command !== undefined) {
+      const taken = this.#deps.commandTaken(action.command.name);
+      const other = this.live().find(
+        (app) => app.id !== id && app.command?.name === action.command?.name,
+      );
+      if (taken !== undefined) {
+        errors.push(`/${action.command.name}: ${taken}`);
+      } else if (other !== undefined && !replaced.includes(other)) {
+        errors.push(`/${action.command.name} already opens app ${other.id}`);
+      }
+    }
+    if (spec === undefined || errors.length > 0) {
+      throw new AppsError(errors.join("\n"));
+    }
+    const selection = await selectFiles(action.dir, spec, { maxBytes: config.maxAppBytes });
+    if (selection.errors.length > 0) {
+      throw new AppsError(selection.errors.join("\n"));
+    }
+    const appDir = path.join(this.#deps.dir, spec.id);
+    const temp = path.join(appDir, tempName());
+    const copied = await copyFiles(action.dir, selection.files, temp, config.maxAppBytes);
+    if ("error" in copied) {
+      throw new AppsError(copied.error);
+    }
+    const { files } = copied;
+    const digest = versionDigest(files, spec);
+    const command = action.command ?? existing?.command;
+    const live = existing !== undefined && existing.discardedAt === undefined;
+    if (
+      live &&
+      existing.digest === digest &&
+      existing.mount === mount &&
+      action.command === undefined
+    ) {
+      await rm(temp, { recursive: true, force: true });
+      const kept: AppRecord = {
+        ...existing,
+        spec: {
+          ...existing.spec,
+          ...(spec.expiresAt !== undefined && { expiresAt: spec.expiresAt }),
+        },
+        updatedAt: now,
+      };
+      delete kept.warnedAt;
+      this.#save(kept);
+      return {
+        summary: `${spec.id} is unchanged: still version ${existing.version} at ${this.url(existing)}`,
+        app: this.info(kept),
+        ...(selection.skipped.length > 0 && { skipped: selection.skipped }),
+      };
+    }
+    const version = (existing?.version ?? 0) + 1;
+    await rename(temp, path.join(appDir, String(version)));
+    for (const other of replaced) {
+      await this.#discard(other, `replaced by ${spec.id}`);
+    }
+    const moved = live && existing.mount !== mount;
+    if (moved || (existing !== undefined && !live)) {
+      // Sessions and links are scoped to the old path.
+      this.#deps.store.revoke(spec.id);
+    }
+    const record: AppRecord = {
+      id: spec.id,
+      kind: "scratch",
+      mount,
+      title: spec.title,
+      version,
+      spec,
+      files,
+      digest,
+      sourceDir: path.resolve(action.dir),
+      ...(command !== undefined && { command }),
+      createdBy: live ? (existing.createdBy ?? by) : by,
+      createdAt: live ? existing.createdAt : now,
+      updatedAt: now,
+      ...(live && existing.lastUsedAt !== undefined && { lastUsedAt: existing.lastUsedAt }),
+    };
+    this.#save(record);
+    if (live) {
+      this.#dropLater(path.join(appDir, String(existing.version)));
+    }
+    if (command?.name !== existing?.command?.name || existing?.discardedAt !== undefined) {
+      this.#deps.onCommandsChange();
+    }
+    this.#deps.events.info("apps.published", "an app was published", {
+      app: spec.id,
+      mount,
+      version,
+      files: Object.keys(files).length,
+    });
+    const notes: string[] = [];
+    const unserved = Object.entries(spec.routes).filter(
+      ([, route]) => route.handler.type !== "static-json",
+    );
+    if (unserved.length > 0) {
+      notes.push(
+        `routes ${unserved.map(([name]) => name).join(", ")} are kept but answer 501 until storage and model routes are available`,
+      );
+    }
+    if (moved) {
+      notes.push(`moved from ${existing.mount}: earlier links and sessions ended`);
+    }
+    const first = !live || moved;
+    return {
+      summary:
+        `${first ? "Published" : "Updated"} ${spec.id} version ${version} at ${this.url(record)}` +
+        (first
+          ? ". Send an entry link with app_link (the person opens it once; later versions need only a reload)."
+          : ". Open pages show it on reload."),
+      app: this.info(record),
+      ...(selection.skipped.length > 0 && { skipped: selection.skipped }),
+      ...(notes.length > 0 && { notes }),
+    };
+  }
+
+  #save(app: AppRecord): void {
+    this.#deps.store.put(app);
+    this.#apps.set(app.id, app);
+  }
+
+  #dropLater(folder: string): void {
+    const timer = setTimeout(() => {
+      this.#timers.delete(timer);
+      rm(folder, { recursive: true, force: true }).catch(() => undefined);
+    }, OLD_VERSION_GRACE_MS);
+    timer.unref();
+    this.#timers.add(timer);
+  }
+
+  async #discardBySession(id: string): Promise<AppsOutcome> {
+    const app = this.#apps.get(id);
+    if (app === undefined || app.discardedAt !== undefined) {
+      throw new AppsError(`there is no app ${id}`);
+    }
+    if (app.kind === "config") {
+      throw new AppsError(`${id} is a permanent app from the config; remove it there`);
+    }
+    await this.#discard(app, "discarded by the session");
+    return {
+      summary: `Discarded ${id}: ${this.url(app)} answers 410 now, its links and sessions ended.`,
+    };
+  }
+
+  async #discard(app: AppRecord, reason: string): Promise<void> {
+    const now = this.#now();
+    this.#deps.store.discard(app.id, now, reason);
+    const { command: _command, ...rest } = app;
+    this.#apps.set(app.id, { ...rest, discardedAt: now, discardReason: reason });
+    await rm(path.join(this.#deps.dir, app.id), { recursive: true, force: true });
+    if (app.command !== undefined) {
+      this.#deps.onCommandsChange();
+    }
+    this.#deps.events.info("apps.discarded", "an app was discarded", { app: app.id, reason });
+  }
+
+  async #reload(id: string | undefined): Promise<AppsOutcome> {
+    if (id !== undefined && !this.#deps.config.permanent.some((app) => app.id === id)) {
+      throw new AppsError(`${id} is not a permanent app; reload takes the config's apps`);
+    }
+    const results = await this.#syncPermanent(id);
+    return {
+      summary: results.length === 0 ? "No permanent apps in the config." : results.join("\n"),
+      apps: this.live()
+        .filter((app) => app.kind === "config")
+        .map((app) => this.info(app)),
+    };
+  }
+
+  /** Snapshots the config's apps (or one), and forgets permanent apps gone from it. */
+  async #syncPermanent(only?: string): Promise<string[]> {
+    const lines: string[] = [];
+    const declared = new Set(this.#deps.config.permanent.map((app) => app.id));
+    if (only === undefined) {
+      for (const app of [...this.#apps.values()]) {
+        if (app.kind === "config" && !declared.has(app.id)) {
+          this.#deps.store.remove(app.id);
+          this.#apps.delete(app.id);
+          await rm(path.join(this.#deps.dir, app.id), { recursive: true, force: true });
+        }
+      }
+    }
+    for (const config of this.#deps.config.permanent) {
+      if (only !== undefined && config.id !== only) {
+        continue;
+      }
+      try {
+        lines.push(await this.#snapshotPermanent(config));
+      } catch (error) {
+        const reason = (error as Error).message;
+        lines.push(`${config.id}: not updated: ${reason}`);
+        this.#deps.events.warn("apps.permanent_failed", "a permanent app could not be taken", {
+          app: config.id,
+          reason,
+        });
+      }
+    }
+    return lines;
+  }
+
+  async #snapshotPermanent(config: PermanentAppConfig): Promise<string> {
+    const now = this.#now();
+    const folderError = await checkFolder(config.dir, "/nonexistent-home");
+    if (folderError !== undefined) {
+      throw new Error(folderError);
+    }
+    const read = await readManifest(config.dir);
+    if ("error" in read) {
+      throw new Error(read.error);
+    }
+    const parsed = parseAppSpec(
+      read.manifest,
+      { id: config.id, title: config.title ?? config.id, access: config.access },
+      { folder: path.basename(config.dir), now, allowPublic: true },
+    );
+    if ("errors" in parsed) {
+      throw new Error(parsed.errors.join("; "));
+    }
+    const spec: AppSpec = { ...parsed, access: config.access };
+    delete spec.expiresAt;
+    const selection = await selectFiles(config.dir, spec, {
+      maxBytes: this.#deps.config.maxAppBytes,
+    });
+    if (selection.errors.length > 0) {
+      throw new Error(selection.errors.join("; "));
+    }
+    // A scratch app in the way of a permanent one goes: the config wins.
+    for (const other of this.live()) {
+      if (
+        other.id !== config.id &&
+        other.kind === "scratch" &&
+        mountsOverlap(other.mount, config.mount)
+      ) {
+        await this.#discard(other, `permanent app ${config.id} takes ${config.mount}`);
+        await this.#deps.notifyOwner(
+          `App ${other.id} at ${this.url(other)} was discarded: permanent app ${config.id} takes ${config.mount}.`,
+        );
+      }
+    }
+    const existing = this.#apps.get(config.id);
+    if (existing !== undefined && existing.kind !== "config") {
+      await this.#discard(existing, "the config declares a permanent app of this id");
+      this.#deps.store.remove(config.id);
+      this.#apps.delete(config.id);
+    }
+    const current = this.#apps.get(config.id);
+    const appDir = path.join(this.#deps.dir, config.id);
+    const temp = path.join(appDir, tempName());
+    const copied = await copyFiles(
+      config.dir,
+      selection.files,
+      temp,
+      this.#deps.config.maxAppBytes,
+    );
+    if ("error" in copied) {
+      throw new Error(copied.error);
+    }
+    const { files } = copied;
+    const digest = versionDigest(files, spec);
+    if (current !== undefined && current.digest === digest && current.mount === config.mount) {
+      await rm(temp, { recursive: true, force: true });
+      return `${config.id}: unchanged, version ${current.version} at ${this.url(current)}`;
+    }
+    const version = (current?.version ?? 0) + 1;
+    await rename(temp, path.join(appDir, String(version)));
+    if (current !== undefined && current.mount !== config.mount) {
+      this.#deps.store.revoke(config.id);
+    }
+    const record: AppRecord = {
+      id: config.id,
+      kind: "config",
+      mount: config.mount,
+      title: spec.title,
+      version,
+      spec,
+      files,
+      digest,
+      sourceDir: config.dir,
+      createdBy: "config",
+      createdAt: current?.createdAt ?? now,
+      updatedAt: now,
+      ...(current?.lastUsedAt !== undefined && { lastUsedAt: current.lastUsedAt }),
+    };
+    this.#save(record);
+    if (current !== undefined) {
+      this.#dropLater(path.join(appDir, String(current.version)));
+    }
+    this.#deps.events.info("apps.permanent_taken", "a permanent app's snapshot was taken", {
+      app: config.id,
+      version,
+    });
+    return `${config.id}: version ${version} at ${this.url(record)}`;
+  }
+
+  /** Removes version folders that aren't served and copies left half-way. */
+  async #pruneFolders(): Promise<void> {
+    let ids: string[];
+    try {
+      ids = await readdir(this.#deps.dir);
+    } catch {
+      return;
+    }
+    for (const id of ids) {
+      const app = this.#apps.get(id);
+      const folder = path.join(this.#deps.dir, id);
+      if (app === undefined || app.discardedAt !== undefined) {
+        await rm(folder, { recursive: true, force: true });
+        continue;
+      }
+      for (const name of await readdir(folder).catch(() => [] as string[])) {
+        if (name !== String(app.version)) {
+          await rm(path.join(folder, name), { recursive: true, force: true });
+        }
+      }
+    }
+  }
+
+  /**
+   * Expired and unused scratch apps go (the owner is told a day before an
+   * unused one goes, and when it went); expired sessions and links end;
+   * discarded apps are forgotten after a week.
+   */
+  async sweep(): Promise<void> {
+    const now = this.#now();
+    this.#deps.store.prune(now, SESSION_IDLE_MS, SESSION_MAX_MS);
+    const unusedAfter = this.#unusedAfter();
+    for (const app of [...this.#apps.values()]) {
+      if (app.discardedAt !== undefined) {
+        if (now - app.discardedAt >= DISCARDED_KEPT_MS) {
+          this.#deps.store.remove(app.id);
+          this.#apps.delete(app.id);
+        }
+        continue;
+      }
+      if (app.kind !== "scratch") {
+        continue;
+      }
+      const active = Math.max(app.updatedAt, app.lastUsedAt ?? 0);
+      if (app.spec.expiresAt !== undefined && now >= app.spec.expiresAt) {
+        await this.#discard(app, "expired");
+        await this.#deps.notifyOwner(`App ${app.id} (${app.title}) expired and was discarded.`);
+      } else if (now - active >= unusedAfter) {
+        await this.#discard(app, "unused");
+        await this.#deps.notifyOwner(
+          `App ${app.id} (${app.title}) was discarded: nobody opened it for ${Math.round(unusedAfter / DAY_MS)} days.`,
+        );
+      } else if (now - active >= unusedAfter - DAY_MS && app.warnedAt === undefined) {
+        this.#deps.store.markWarned(app.id, now);
+        this.#apps.set(app.id, { ...app, warnedAt: now });
+        await this.#deps.notifyOwner(
+          `App ${app.id} (${app.title}) at ${this.url(app)} hasn't been opened for ` +
+            `${Math.round((now - active) / DAY_MS)} days; it will be discarded tomorrow unless ` +
+            "someone opens it or the session publishes it again.",
+        );
+      }
+    }
+  }
+
+  /** Whether (and how) a person may open an app; undefined: they may not. */
+  async openerAccess(access: AppAccess, userId: number): Promise<OpenerAccess | undefined> {
+    const bot = this.#deps.accessOf(userId);
+    if (bot === "owner") {
+      return "owner";
+    }
+    if (bot === "none" || access === "owner") {
+      return undefined;
+    }
+    if (access === "public") {
+      return bot;
+    }
+    if (access.users.includes(userId)) {
+      return "user";
+    }
+    if (access.dm && (bot === "dm" || bot === "both")) {
+      return "dm";
+    }
+    if (access.group && (bot === "group" || bot === "both")) {
+      return "group";
+    }
+    for (const chatId of access.chats) {
+      if (await this.#isMember(chatId, userId)) {
+        return "chat";
+      }
+    }
+    return undefined;
+  }
+
+  async #isMember(chatId: number, userId: number): Promise<boolean> {
+    const check = this.#deps.isMember;
+    if (check === undefined) {
+      return false;
+    }
+    const key = `${chatId}:${userId}`;
+    const known = this.#members.get(key);
+    const now = this.#now();
+    if (known !== undefined && now - known.at < MEMBER_TTL_MS) {
+      return known.member;
+    }
+    let member = false;
+    try {
+      member = await check(chatId, userId);
+    } catch {
+      member = false;
+    }
+    this.#members.set(key, { member, at: now });
+    return member;
+  }
+
+  /** Counts a link for a person; returns minutes to wait when over the limit. */
+  #rateLimit(userId: number): number | undefined {
+    const now = this.#now();
+    const limit = userId === this.#deps.ownerId ? OWNER_LINKS_PER_HOUR : LINKS_PER_HOUR;
+    const recent = (this.#links.get(userId) ?? []).filter((at) => now - at < 3_600_000);
+    if (recent.length >= limit) {
+      this.#links.set(userId, recent);
+      return Math.max(1, Math.ceil(((recent[0] as number) + 3_600_000 - now) / 60_000));
+    }
+    recent.push(now);
+    this.#links.set(userId, recent);
+    return undefined;
+  }
+
+  /** Sends a person an entry link (`app_link`); the result never holds the link. */
+  async link(action: Extract<AppsAction, { kind: "link" }>): Promise<AppsOutcome> {
+    const app = this.#apps.get(action.app);
+    if (app === undefined || app.discardedAt !== undefined) {
+      throw new AppsError(`there is no app ${action.app}`);
+    }
+    const userId = action.userId ?? this.#deps.ownerId;
+    if (action.chatId !== undefined && action.chatId > 0 && action.chatId !== userId) {
+      throw new AppsError(
+        "an entry link goes to the person's own private chat, or ephemerally in a group (chat_id of the group)",
+      );
+    }
+    if ((await this.openerAccess(app.spec.access, userId)) === undefined) {
+      throw new AppsError(
+        `${userId} may not open ${app.id} (access: ${describeAccess(app.spec.access)}); change its access first`,
+      );
+    }
+    const wait = this.#rateLimit(userId);
+    if (wait !== undefined) {
+      throw new AppsError(`too many entry links for ${userId}; try again in ${wait} min`);
+    }
+    const where = await this.#sendTicket(app, {
+      userId,
+      ...(action.chatId !== undefined && action.chatId < 0 && { chatId: action.chatId }),
+      ...(action.threadId !== undefined && { threadId: action.threadId }),
+      ...(action.text !== undefined && { text: action.text }),
+      ...(action.param !== undefined && { param: action.param }),
+    });
+    return {
+      summary: `Sent ${userId === this.#deps.ownerId ? "the owner" : userId} an entry link to ${app.id} (${where}); it works once, for 10 minutes.`,
+    };
+  }
+
+  async #sendTicket(
+    app: AppRecord,
+    target: {
+      userId: number;
+      chatId?: number;
+      threadId?: number;
+      replyToEphemeral?: number;
+      text?: string;
+      param?: string;
+    },
+  ): Promise<string> {
+    const ticket = newToken();
+    const hash = hashToken(ticket);
+    this.#deps.store.addTicket(hash, {
+      app: app.id,
+      userId: target.userId,
+      mount: app.mount,
+      ...(target.param !== undefined && { param: target.param }),
+      expiresAt: this.#now() + TICKET_TTL_MS,
+    });
+    try {
+      const where = await this.#deps.sendLink({
+        userId: target.userId,
+        ...(target.chatId !== undefined && { chatId: target.chatId }),
+        ...(target.threadId !== undefined && { threadId: target.threadId }),
+        ...(target.replyToEphemeral !== undefined && { replyToEphemeral: target.replyToEphemeral }),
+        text:
+          target.text ??
+          `${app.title}: tap the button to open it. The link works once, for 10 minutes.`,
+        button: `Open ${app.title}`.slice(0, 64),
+        url: `${this.#deps.config.publicUrl}/_tc/enter/${ticket}`,
+      });
+      this.#deps.events.info("apps.link_sent", "an entry link was sent", {
+        app: app.id,
+        user_id: target.userId,
+      });
+      return where;
+    } catch (error) {
+      this.#deps.store.takeTicket(hash);
+      throw new AppsError(`the link could not be sent: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Answers an app command (`/cats`): an entry link for a person who may
+   * open the app, else a short refusal through `reply`. Never involves a
+   * session.
+   */
+  async answerCommand(
+    appId: string,
+    from: {
+      userId: number;
+      chatId: number;
+      threadId?: number;
+      replyToEphemeral?: number;
+    },
+    reply: (text: string) => Promise<void>,
+  ): Promise<void> {
+    const app = this.#apps.get(appId);
+    if (app === undefined || app.discardedAt !== undefined) {
+      await reply("That app isn't available right now.");
+      return;
+    }
+    if ((await this.openerAccess(app.spec.access, from.userId)) === undefined) {
+      this.#deps.events.info("apps.command_refused", "an app command was refused", {
+        app: app.id,
+        user_id: from.userId,
+      });
+      await reply("Sorry, you can't open that app.");
+      return;
+    }
+    const wait = this.#rateLimit(from.userId);
+    if (wait !== undefined) {
+      await reply(`Too many links in an hour; try again in ${wait} min.`);
+      return;
+    }
+    try {
+      await this.#sendTicket(app, {
+        userId: from.userId,
+        ...(from.chatId < 0 && { chatId: from.chatId }),
+        ...(from.threadId !== undefined && { threadId: from.threadId }),
+        ...(from.replyToEphemeral !== undefined && { replyToEphemeral: from.replyToEphemeral }),
+      });
+    } catch (error) {
+      this.#deps.events.warn("apps.command_failed", "an app command's link could not be sent", {
+        app: app.id,
+        user_id: from.userId,
+        error: (error as Error).message,
+      });
+      await reply(
+        from.chatId < 0
+          ? "I couldn't send you the link: start a private chat with me first, then try again."
+          : "I couldn't send you the link; try again later.",
+      );
+    }
+  }
+
+  /** Redeems an entry link: a new session for its person, or why not. */
+  async enter(
+    ticket: string,
+  ): Promise<{ app: AppRecord; token: string } | { status: number; message: string }> {
+    const taken = this.#deps.store.takeTicket(hashToken(ticket));
+    const gone = {
+      status: 410,
+      message: "This link was already used or has expired. Ask the bot for a new one.",
+    };
+    if (taken === undefined || taken.expiresAt <= this.#now()) {
+      return gone;
+    }
+    const app = this.#apps.get(taken.app);
+    if (app === undefined || app.discardedAt !== undefined || app.mount !== taken.mount) {
+      return gone;
+    }
+    if ((await this.openerAccess(app.spec.access, taken.userId)) === undefined) {
+      return { status: 403, message: "You may not open this app any more." };
+    }
+    const token = newToken();
+    const now = this.#now();
+    this.#deps.store.addSession(hashToken(token), {
+      app: app.id,
+      userId: taken.userId,
+      ...(taken.param !== undefined && { param: taken.param }),
+      createdAt: now,
+      lastAt: now,
+    });
+    this.touch(app);
+    this.#deps.events.info("apps.entered", "an entry link was used", {
+      app: app.id,
+      user_id: taken.userId,
+    });
+    return { app, token };
+  }
+
+  /** The person a session cookie stands for, if it is current and they still have access. */
+  async identify(
+    app: AppRecord,
+    token: string,
+  ): Promise<{ session: AppSession; access: OpenerAccess; hash: string } | undefined> {
+    const hash = hashToken(token);
+    const session = this.#deps.store.session(hash);
+    const now = this.#now();
+    if (session === undefined || session.app !== app.id) {
+      return undefined;
+    }
+    if (now - session.lastAt >= SESSION_IDLE_MS || now - session.createdAt >= SESSION_MAX_MS) {
+      this.#deps.store.endSession(hash);
+      return undefined;
+    }
+    const access = await this.openerAccess(app.spec.access, session.userId);
+    if (access === undefined) {
+      this.#deps.store.endSession(hash);
+      return undefined;
+    }
+    const key = `session:${hash}`;
+    if (now - (this.#touched.get(key) ?? 0) >= TOUCH_EVERY_MS) {
+      this.#touched.set(key, now);
+      this.#deps.store.slideSession(hash, now);
+    }
+    return { session, access, hash };
+  }
+
+  endSession(hash: string): void {
+    this.#deps.store.endSession(hash);
+    this.#touched.delete(`session:${hash}`);
+  }
+
+  /** Records that an app was used (at most once a minute). */
+  touch(app: AppRecord): void {
+    const now = this.#now();
+    const key = `app:${app.id}`;
+    if (now - (this.#touched.get(key) ?? 0) < TOUCH_EVERY_MS) {
+      return;
+    }
+    this.#touched.set(key, now);
+    this.#deps.store.touch(app.id, now);
+    const current = this.#apps.get(app.id);
+    if (current !== undefined) {
+      const { warnedAt: _warned, ...rest } = current;
+      this.#apps.set(app.id, { ...rest, lastUsedAt: now });
+    }
+  }
+}

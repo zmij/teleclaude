@@ -24,6 +24,7 @@ import type {
 import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
 import { hashtagsInText, tagsColumn } from "../shared/tags.js";
 import { ADMIN_SCHEMA, AdminStore } from "./admin-store.js";
+import { APPS_SCHEMA, AppStore } from "./app-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
@@ -77,7 +78,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 32;
+const SCHEMA_VERSION = 33;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -647,6 +648,8 @@ export class MessageStore {
   readonly watch: WatchStore;
   /** Standing topics of private chats with topics (General, Status). */
   readonly dmTopics: DmTopicStore;
+  /** Mini Apps: the apps served, browser sessions and entry-link tickets. */
+  readonly apps: AppStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -664,6 +667,7 @@ export class MessageStore {
     this.guard = new GuardStore(db);
     this.watch = new WatchStore(db);
     this.dmTopics = new DmTopicStore(db);
+    this.apps = new AppStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -840,6 +844,7 @@ export class MessageStore {
     }
     db.exec(WATCH_SCHEMA); // 30 → 31: what the watches last saw
     db.exec(DM_TOPICS_SCHEMA); // 31 → 32: standing topics of private chats
+    db.exec(APPS_SCHEMA); // 32 → 33: Mini Apps, their sessions and entry-link tickets
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
