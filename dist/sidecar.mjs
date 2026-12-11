@@ -31527,13 +31527,15 @@ function parseStickersAction(value) {
     case "send": {
       const chatId = optionalInteger(map, "chatId");
       const threadId = optionalInteger(map, "threadId");
+      const replyTo = optionalInteger(map, "replyTo");
       return {
         kind,
         op: "send",
         name,
         position: position(),
         ...chatId !== void 0 && { chatId },
-        ...threadId !== void 0 && { threadId }
+        ...threadId !== void 0 && { threadId },
+        ...replyTo !== void 0 && { replyTo }
       };
     }
     default:
@@ -39669,14 +39671,22 @@ var CodeCommands = class {
           }
           return { path: entry.path, ...typeof entry.kind === "string" && { kind: entry.kind } };
         });
-        return this.#deps.host.media(target, parsed, {
-          ...args.caption !== void 0 && {
-            caption: requireText(args.caption, "caption", 1024)
-          },
-          ...formatOf(args),
-          ...buttonsOf(name, args),
-          ...args.silent === true && { silent: true }
-        });
+        const caption = args.caption === void 0 ? void 0 : requireText(args.caption, "caption", 1024);
+        const { where, choice } = await this.#topicTarget(name, target, args);
+        const reply = replyOf(args, invocation);
+        const sent = await this.#replying(
+          where,
+          target,
+          reply.replyTo,
+          (replyTo) => this.#deps.host.media(where, parsed, {
+            ...caption !== void 0 && { caption },
+            ...formatOf(args),
+            ...buttonsOf(name, args),
+            ...args.silent === true && { silent: true },
+            ...replyTo !== void 0 && { replyTo }
+          })
+        );
+        return withWhere(sent.result, choice, sent.note);
       }
       case "delete": {
         const ids = Array.isArray(args.messages) ? args.messages : [args.message];
@@ -39702,7 +39712,7 @@ var CodeCommands = class {
       case "push":
         return this.#push(name, invocation, target, args, timeLeft);
       case "stickers":
-        return this.#stickers(invocation, target, args);
+        return this.#stickers(name, invocation, target, args);
       case "chatAction":
         return this.#chatAction(target, args);
       case "log": {
@@ -39727,7 +39737,7 @@ var CodeCommands = class {
     }
     const toOwner = args.to === "owner";
     const topic = args.topic === void 0 ? void 0 : topicNameOf(args.topic);
-    const notWith = toOwner ? ["buttons", "reply", "ephemeral", "once"] : topic !== void 0 ? ["reply", "ephemeral"] : [];
+    const notWith = toOwner ? ["buttons", "reply", "ephemeral", "once"] : topic !== void 0 ? ["ephemeral"] : [];
     for (const key of notWith) {
       if (args[key] !== void 0 && args[key] !== false) {
         throw new CallError(
@@ -39754,21 +39764,68 @@ var CodeCommands = class {
       threadId = choice.threadId ?? threadId;
     }
     const where = toOwner ? { chatId, threadId, userId: target.userId, replyToEphemeral: void 0, by: target.by } : { ...target, threadId };
-    const sent = await this.#deps.host.send(where, text3, {
-      ...formatOf(args),
-      ...!toOwner && buttonsOf(name, args),
-      ...!toOwner && args.once === true && { once: true },
-      ...args.silent === true && { silent: true },
-      ...!toOwner && args.ephemeral === true && { ephemeral: true },
-      ...!toOwner && replyOf(args, invocation)
-    });
-    return {
-      ...sent,
-      ...choice?.threadId !== void 0 && { thread: choice.threadId },
-      ...choice?.note !== void 0 && {
-        note: sent.note === void 0 ? choice.note : `${choice.note}; ${sent.note}`
-      }
-    };
+    const reply = toOwner ? {} : replyOf(args, invocation);
+    const sent = await this.#replying(
+      where,
+      target,
+      reply.replyTo,
+      (replyTo) => this.#deps.host.send(where, text3, {
+        ...formatOf(args),
+        ...!toOwner && buttonsOf(name, args),
+        ...!toOwner && args.once === true && { once: true },
+        ...args.silent === true && { silent: true },
+        ...!toOwner && args.ephemeral === true && { ephemeral: true },
+        ...replyTo !== void 0 && { replyTo }
+      })
+    );
+    return withWhere(sent.result, choice, sent.note);
+  }
+  /**
+   * Where a media or sticker send of the run's own chat goes: with `topic`,
+   * the topic of that name where the chat has topics (made when the command
+   * may), else the run's own thread with the choice's note.
+   */
+  async #topicTarget(name, target, args) {
+    if (args.topic === void 0) {
+      return { where: target };
+    }
+    const topic = topicNameOf(args.topic);
+    if (args.ephemeral !== void 0 && args.ephemeral !== false) {
+      throw new CallError("ephemeral is not for messages to a topic");
+    }
+    const choose = this.#deps.host.topic;
+    if (choose === void 0) {
+      throw new CallError("this sidecar cannot send to topics");
+    }
+    const choice = await choose(target.chatId, topic, this.#mayCreateTopic(name));
+    if (choice.created === true) {
+      this.#topicsMade.get(name)?.push(this.#now());
+    }
+    return { where: { ...target, threadId: choice.threadId ?? target.threadId }, choice };
+  }
+  /**
+   * Sends with a reply. A reply into another topic than the command's own
+   * (Bot API 7.0 allows replies across a forum's topics) that Telegram
+   * refuses is sent again without it, with a note: the message matters more
+   * than the reply.
+   */
+  async #replying(where, from, replyTo, send) {
+    const crossing = replyTo !== void 0 && where.threadId !== from.threadId;
+    if (!crossing) {
+      return { result: await send(replyTo) };
+    }
+    try {
+      return { result: await send(replyTo) };
+    } catch (error2) {
+      const why = error2 instanceof Error ? error2.message : String(error2);
+      this.#deps.events.warn("commands.reply_across_topics", `sent without the reply: ${why}`, {
+        chat_id: where.chatId
+      });
+      return {
+        result: await send(void 0),
+        note: "sent without the reply: Telegram refused a reply across topics"
+      };
+    }
   }
   #countOwnerSend(name) {
     const now = this.#now();
@@ -39924,7 +39981,7 @@ var CodeCommands = class {
     }
     return { request, ...got };
   }
-  async #stickers(invocation, target, args) {
+  async #stickers(name, invocation, target, args) {
     const stickers = this.#deps.host.stickers;
     if (stickers === void 0) {
       throw new CallError("this sidecar has no sticker operations yet");
@@ -39941,17 +39998,42 @@ var CodeCommands = class {
       }
     }
     const sends = args.kind === "pack" && args.op === "send";
+    if (!sends) {
+      for (const key of ["topic", "reply"]) {
+        if (args[key] !== void 0) {
+          throw new CallError(`${key} is only for sending a sticker (kind pack, op send)`);
+        }
+      }
+    }
+    if (sends && args.topic !== void 0 && args.threadId !== void 0) {
+      throw new CallError("give topic (a topic's name) or threadId, not both");
+    }
+    if (args.replyTo !== void 0) {
+      throw new CallError("give reply (true for the command's message, or a message id)");
+    }
+    const { where, choice } = sends ? await this.#topicTarget(name, target, args) : { where: target, choice: void 0 };
+    const reply = sends ? replyOf(args, invocation) : {};
+    const thread = args.threadId === void 0 ? where.threadId : args.threadId;
     const action = {
       ...args,
       ...sends && { chatId: target.chatId },
-      ...sends && target.threadId !== void 0 && args.threadId === void 0 && { threadId: target.threadId },
+      ...sends && thread !== void 0 && { threadId: thread },
       ...source !== void 0 && source !== null && typeof source === "object" && "messageId" in source && { source: { ...source, chatId: target.chatId } }
     };
     delete action.chat;
-    return stickers(action, {
+    delete action.topic;
+    delete action.reply;
+    const actor = {
       userId: invocation.user.id,
       owner: invocation.user.id === this.#deps.ownerId
-    });
+    };
+    const sent = await this.#replying(
+      { ...where, threadId: thread },
+      target,
+      reply.replyTo,
+      (replyTo) => stickers({ ...action, ...replyTo !== void 0 && { replyTo } }, actor)
+    );
+    return sends ? withWhere(sent.result, choice, sent.note) : sent.result;
   }
   #prunePushes() {
     const now = this.#now();
@@ -40013,6 +40095,21 @@ function topicNameOf(value) {
   return value.trim();
 }
 __name(topicNameOf, "topicNameOf");
+function withWhere(result, choice, extra) {
+  const own = result !== null && typeof result === "object" && "note" in result ? result.note : void 0;
+  const notes = [choice?.note, typeof own === "string" ? own : void 0, extra].filter(
+    (one) => one !== void 0
+  );
+  if (choice?.threadId === void 0 && notes.length === 0) {
+    return result;
+  }
+  return {
+    ...result,
+    ...choice?.threadId !== void 0 && { thread: choice.threadId },
+    ...notes.length > 0 && { note: notes.join("; ") }
+  };
+}
+__name(withWhere, "withWhere");
 function replyOf(args, invocation) {
   if (args.reply === true) {
     return invocation.message === void 0 ? {} : { replyTo: invocation.message };
@@ -41621,7 +41718,8 @@ var Telegram = class {
       ...threadId !== void 0 && { message_thread_id: threadId },
       ...options.silent === true && { disable_notification: true },
       ...ephemeralParams(options.ephemeral),
-      ...options.replyMarkup !== void 0 && { reply_markup: options.replyMarkup }
+      ...options.replyMarkup !== void 0 && { reply_markup: options.replyMarkup },
+      ...replyParams(options)
     };
     const spoiler = options.spoiler === true ? { has_spoiler: true } : {};
     const sent = await (async () => {
@@ -41666,7 +41764,8 @@ var Telegram = class {
     });
     const sent = await this.#api.sendMediaGroup(chatId, media, {
       ...threadId !== void 0 && { message_thread_id: threadId },
-      ...options.silent === true && { disable_notification: true }
+      ...options.silent === true && { disable_notification: true },
+      ...replyParams(options)
     });
     return sent.map((message) => message.message_id);
   }
@@ -42111,6 +42210,13 @@ function withInputFiles(value) {
   return value;
 }
 __name(withInputFiles, "withInputFiles");
+function replyParams(options) {
+  if (options.replyTo === void 0 || options.ephemeral !== void 0) {
+    return {};
+  }
+  return { reply_parameters: { message_id: options.replyTo, allow_sending_without_reply: true } };
+}
+__name(replyParams, "replyParams");
 
 // src/sidecar/dm-topics.ts
 var DM_TOPIC_NAMES = {
@@ -43388,7 +43494,8 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntit
     spoiler: request.spoiler,
     ...ephemeral !== void 0 && { ephemeral },
     ...replyMarkup !== void 0 && { replyMarkup },
-    ...captionEntities !== void 0 && { captionEntities }
+    ...captionEntities !== void 0 && { captionEntities },
+    ...request.replyTo !== void 0 && { replyTo: request.replyTo }
   });
 }
 __name(sendMedia, "sendMedia");
@@ -47205,7 +47312,10 @@ var StickerService = class {
         const sent = await this.#call("sendSticker", {
           chat_id: chatId,
           sticker: sticker.file_id,
-          ...action.threadId !== void 0 && { message_thread_id: action.threadId }
+          ...action.threadId !== void 0 && { message_thread_id: action.threadId },
+          ...action.replyTo !== void 0 && {
+            reply_parameters: { message_id: action.replyTo, allow_sending_without_reply: true }
+          }
         });
         const messageId = sent?.message_id;
         return {
@@ -56093,7 +56203,8 @@ async function startSidecar(deps) {
           files,
           ...captioned !== void 0 && { caption: captioned.formatted.text },
           ...options.silent === true && { silent: true },
-          ...options.buttons !== void 0 && { buttons: options.buttons }
+          ...options.buttons !== void 0 && { buttons: options.buttons },
+          ...options.replyTo !== void 0 && { replyTo: options.replyTo }
         };
         const messageIds = await withButtons(
           target.chatId,

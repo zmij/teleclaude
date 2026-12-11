@@ -27138,13 +27138,15 @@ function parseStickersAction(value) {
     case "send": {
       const chatId = optionalInteger(map, "chatId");
       const threadId = optionalInteger(map, "threadId");
+      const replyTo = optionalInteger(map, "replyTo");
       return {
         kind,
         op: "send",
         name,
         position: position(),
         ...chatId !== void 0 && { chatId },
-        ...threadId !== void 0 && { threadId }
+        ...threadId !== void 0 && { threadId },
+        ...replyTo !== void 0 && { replyTo }
       };
     }
     default:
