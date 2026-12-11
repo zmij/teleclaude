@@ -29,7 +29,8 @@ import {
 } from "../shared/apps.js";
 import type { SenderAccess } from "../shared/protocol.js";
 import type { Logger } from "../shared/telemetry/logger.js";
-import { AppRequests } from "./app-requests.js";
+import { AppEvents, type EventAudience } from "./app-events.js";
+import { AppRequests, answerResponse } from "./app-requests.js";
 import { runStorage, type StorageAnswer, type StorageRequest } from "./app-storage.js";
 import type { AppRecord, AppSession, AppStore } from "./app-store.js";
 import {
@@ -93,6 +94,8 @@ export interface AppsDeps {
   now?: () => number;
   /** The home directory, which is never an app folder (tests set it). */
   home?: string;
+  /** How often open event streams get a keep-alive line (tests shorten it). */
+  heartbeatMs?: number;
 }
 
 /** How long a discarded app answers 410 before it is forgotten. */
@@ -133,15 +136,31 @@ export class AppsService {
 
   /** Requests to model routes waiting for their answer (#156). */
   readonly requests: AppRequests;
+  /** Open pages' event streams and the events they get (#157). */
+  readonly channels: AppEvents;
+  /** Named channels' access, per app, as the session set it (kept until the sidecar restarts). */
 
   constructor(deps: AppsDeps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    this.channels = new AppEvents({
+      now: () => this.#now(),
+      ...(deps.heartbeatMs !== undefined && { heartbeatMs: deps.heartbeatMs }),
+    });
     this.requests = new AppRequests({
       notify: (event) => deps.notifySession?.(event) ?? false,
       now: () => this.#now(),
       answered: ({ app, by, ms }) =>
         deps.events.info("apps.answered", "a model route was answered", { app, by, ms }),
+      asyncAnswered: ({ id, app, userId, answer }) => {
+        const { status, body } = answerResponse(answer);
+        this.channels.push(app, {
+          channel: "user",
+          type: "answer",
+          data: { request: id, status, body },
+          audience: { userId },
+        });
+      },
     });
     for (const app of deps.store.all()) {
       this.#apps.set(app.id, app);
@@ -181,6 +200,7 @@ export class AppsService {
 
   stop(): void {
     this.requests.stop();
+    this.channels.stop();
     clearInterval(this.#sweepTimer);
     for (const timer of this.#timers) {
       clearTimeout(timer);
@@ -245,6 +265,8 @@ export class AppsService {
         return this.#serial(() => this.#reload(action.app));
       case "storage":
         return this.#storageBySession(action);
+      case "push":
+        return this.#push(action);
       case "answer":
         try {
           return {
@@ -288,8 +310,88 @@ export class AppsService {
         ns,
         op: request.op,
       });
+      if (spec.notify) {
+        // Open pages that may read the namespace (in user scope: that person's) hear of it.
+        const perUser = spec.scope === "user" && scopeKey !== undefined && scopeKey !== "";
+        this.channels.push(app.id, {
+          channel: perUser ? "user" : "app",
+          type: "storage",
+          data: {
+            ns,
+            op: request.op,
+            ...(request.key !== undefined && { key: request.key }),
+            ...((request.op === "set" || request.op === "append") && {
+              value: request.value ?? null,
+            }),
+            ...(request.op === "incr" && { value: answer.result.value }),
+            ...(request.op === "append" && { length: answer.result.length }),
+          },
+          audience: {
+            right: spec.read,
+            ...(perUser && { userId: Number(scopeKey) }),
+          },
+        });
+      }
     }
     return answer;
+  }
+
+  /** The session (or a helper) sends an event to an app's open pages. */
+  async #push(action: Extract<AppsAction, { kind: "push" }>): Promise<AppsOutcome> {
+    const app = this.#apps.get(action.app);
+    if (app === undefined || app.discardedAt !== undefined) {
+      throw new AppsError(`there is no app ${action.app}`);
+    }
+    let audience: EventAudience = {};
+    if (action.channel === "user") {
+      const userId = action.user as number;
+      if ((await this.openerAccess(app.spec.access, userId)) === undefined) {
+        throw new AppsError(`${userId} may not open ${app.id}, so they have no pages to push to`);
+      }
+      audience = { userId };
+    } else if (action.channel !== "app") {
+      // A named channel's access is kept in the store (until the app goes).
+      const access = action.access ?? this.#deps.store.channelAccess(app.id, action.channel);
+      if (access === undefined) {
+        throw new AppsError(
+          `channel ${action.channel} is new: give its access (app, owner or a list of user ids)`,
+        );
+      }
+      if (action.access !== undefined) {
+        this.#deps.store.setChannelAccess(app.id, action.channel, access, this.#now());
+      }
+      audience = { access };
+    }
+    const { id, streams } = this.channels.push(app.id, {
+      channel: action.channel,
+      type: action.type,
+      ...(action.data !== undefined && { data: action.data }),
+      audience,
+    });
+    this.#deps.events.info("apps.pushed", "an event was pushed to an app", {
+      app: app.id,
+      channel: action.channel,
+      type: action.type,
+      streams,
+    });
+    return {
+      summary:
+        `Pushed ${action.type} on ${app.id}'s ${action.channel} channel (event ${id}); ` +
+        (streams === 0
+          ? "no open page may see it right now (it is kept 10 minutes for pages that reconnect)."
+          : `${streams} open page(s) got it.`),
+      event: { id, streams },
+    };
+  }
+
+  /** A new version is served: open pages hear of it, and their people are checked again. */
+  #announceVersion(app: AppRecord): void {
+    this.channels.push(app.id, {
+      channel: "_version",
+      type: "version",
+      data: { version: app.version },
+    });
+    void this.channels.recheck(app.id);
   }
 
   /** The session reads or writes an app's storage, in any scope (the owner's agent). */
@@ -531,6 +633,11 @@ export class AppsService {
     if (live) {
       this.#dropLater(path.join(appDir, String(existing.version)));
     }
+    if (moved) {
+      this.channels.closeApp(spec.id);
+    } else {
+      this.#announceVersion(record);
+    }
     if (command?.name !== existing?.command?.name || existing?.discardedAt !== undefined) {
       this.#deps.onCommandsChange();
     }
@@ -549,9 +656,6 @@ export class AppsService {
         `model routes ${modelRoutes.map(([name]) => name).join(", ")} come to this session (or its helpers) as app requests; answer each with app_answer. They answer 503 while no session is attached`,
       );
     }
-    if (Object.values(spec.storage).some((ns) => ns.notify)) {
-      notes.push("storage notify takes effect once live updates are available");
-    }
     if (moved) {
       notes.push(`moved from ${existing.mount}: earlier links and sessions ended`);
     }
@@ -561,7 +665,7 @@ export class AppsService {
         `${first ? "Published" : "Updated"} ${spec.id} version ${version} at ${this.url(record)}` +
         (first
           ? ". Send an entry link with app_link (the person opens it once; later versions need only a reload)."
-          : ". Open pages show it on reload."),
+          : '. Open pages get a version event (the SDK\'s reload: "auto" reloads them).'),
       app: this.info(record),
       ...(selection.skipped.length > 0 && { skipped: selection.skipped }),
       ...(notes.length > 0 && { notes }),
@@ -601,6 +705,7 @@ export class AppsService {
     this.#deps.store.discard(app.id, now, reason);
     const { command: _command, ...rest } = app;
     this.#apps.set(app.id, { ...rest, discardedAt: now, discardReason: reason });
+    this.channels.closeApp(app.id);
     await rm(path.join(this.#deps.dir, app.id), { recursive: true, force: true });
     if (app.command !== undefined) {
       this.#deps.onCommandsChange();
@@ -630,6 +735,7 @@ export class AppsService {
         if (app.kind === "config" && !declared.has(app.id)) {
           this.#deps.store.remove(app.id);
           this.#apps.delete(app.id);
+          this.channels.closeApp(app.id);
           await rm(path.join(this.#deps.dir, app.id), { recursive: true, force: true });
         }
       }
@@ -738,6 +844,11 @@ export class AppsService {
     this.#save(record);
     if (current !== undefined) {
       this.#dropLater(path.join(appDir, String(current.version)));
+      if (current.mount !== config.mount) {
+        this.channels.closeApp(config.id);
+      } else {
+        this.#announceVersion(record);
+      }
     }
     this.#deps.events.info("apps.permanent_taken", "a permanent app's snapshot was taken", {
       app: config.id,

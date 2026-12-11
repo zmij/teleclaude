@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { type AppSpec, normalizeSpec } from "../shared/apps.js";
+import { type AppSpec, normalizeSpec, type RouteAccess } from "../shared/apps.js";
 
 /**
  * Mini Apps (schema 33): the apps the bot serves (scratch and permanent),
@@ -64,6 +64,22 @@ export const APP_STORAGE_SCHEMA = `
     bytes       INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL,
     PRIMARY KEY (app, ns, scope_key, key)
+  );
+`;
+
+/**
+ * Mini Apps' named event channels (schema 36): who may receive each, as the
+ * session gave it (JSON: "app", "owner" or a list of user ids). Only what the
+ * sidecar needs to enforce delivery; events themselves are never stored. Goes
+ * when the app is discarded or forgotten.
+ */
+export const APP_CHANNELS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS app_channels (
+    app         TEXT    NOT NULL,
+    channel     TEXT    NOT NULL,
+    access      TEXT    NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (app, channel)
   );
 `;
 
@@ -234,6 +250,7 @@ export class AppStore {
         "UPDATE apps SET discarded_at = ?, discard_reason = ?, command = NULL, command_description = NULL WHERE id = ?",
       )
       .run(at, reason, id);
+    this.#db.prepare("DELETE FROM app_channels WHERE app = ?").run(id);
     this.revoke(id);
   }
 
@@ -244,7 +261,35 @@ export class AppStore {
   remove(id: string): void {
     this.#db.prepare("DELETE FROM apps WHERE id = ?").run(id);
     this.#db.prepare("DELETE FROM app_storage WHERE app = ?").run(id);
+    this.#db.prepare("DELETE FROM app_channels WHERE app = ?").run(id);
     this.revoke(id);
+  }
+
+  /** A named event channel's access, if the session has given it. */
+  channelAccess(app: string, channel: string): RouteAccess | undefined {
+    const row = this.#db
+      .prepare("SELECT access FROM app_channels WHERE app = ? AND channel = ?")
+      .get(app, channel) as { access: string } | undefined;
+    return row === undefined ? undefined : (JSON.parse(row.access) as RouteAccess);
+  }
+
+  /** Sets a named event channel's access. */
+  setChannelAccess(app: string, channel: string, access: RouteAccess, at: number): void {
+    this.#db
+      .prepare(
+        `INSERT INTO app_channels (app, channel, access, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (app, channel) DO UPDATE SET access = excluded.access, updated_at = excluded.updated_at`,
+      )
+      .run(app, channel, JSON.stringify(access), at);
+  }
+
+  /** The named event channels of an app and their access. */
+  channels(app: string): Array<{ channel: string; access: RouteAccess }> {
+    return (
+      this.#db
+        .prepare("SELECT channel, access FROM app_channels WHERE app = ? ORDER BY channel")
+        .all(app) as Array<{ channel: string; access: string }>
+    ).map((row) => ({ channel: row.channel, access: JSON.parse(row.access) as RouteAccess }));
   }
 
   storageGet(app: string, ns: string, scopeKey: string, key: string): StoredValue | undefined {

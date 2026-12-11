@@ -444,6 +444,36 @@ describe("parseAppsAction answer", () => {
   });
 });
 
+describe("parseAppsAction push", () => {
+  it("validates a push", () => {
+    expect(
+      parseAppsAction({ kind: "push", app: "board", channel: "app", type: "moved", data: [1] }),
+    ).toEqual({ kind: "push", app: "board", channel: "app", type: "moved", data: [1] });
+    expect(
+      parseAppsAction({ kind: "push", app: "board", channel: "user", type: "ping", user: 42 }),
+    ).toEqual({ kind: "push", app: "board", channel: "user", type: "ping", user: 42 });
+    expect(
+      parseAppsAction({
+        kind: "push",
+        app: "board",
+        channel: "reviewers",
+        type: "turn.next",
+        access: [42, 43],
+      }),
+    ).toMatchObject({ channel: "reviewers", access: [42, 43] });
+    const push = (extra: Record<string, unknown>) => () =>
+      parseAppsAction({ kind: "push", app: "board", channel: "app", type: "x", ...extra });
+    expect(push({ channel: "_version" })).toThrow(/channel must be/);
+    expect(push({ channel: "Big" })).toThrow(/channel must be/);
+    expect(push({ type: "no spaces" })).toThrow(/type must be/);
+    expect(push({ data: "x".repeat(65 * 1024) })).toThrow(/at most 65536/);
+    expect(push({ channel: "user" })).toThrow(/needs user/);
+    expect(push({ user: 42 })).toThrow(/only for the user channel/);
+    expect(push({ access: "owner" })).toThrow(/access is for named channels/);
+    expect(push({ channel: "team", access: "everyone" })).toThrow(/access/);
+  });
+});
+
 describe("parseRate and storage keys", () => {
   it("parses rates", () => {
     expect(parseRate("60/min")).toEqual({ count: 60, windowMs: 60_000 });
