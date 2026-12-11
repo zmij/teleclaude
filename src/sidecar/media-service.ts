@@ -98,6 +98,9 @@ export async function sendMedia(
   if (request.caption !== undefined && request.caption.length > MAX_CAPTION_LENGTH) {
     throw new Error(`captions are limited to ${MAX_CAPTION_LENGTH} characters`);
   }
+  if (files.some((file) => file.kind === "sticker") && request.caption !== undefined) {
+    throw new Error("a sticker takes no caption: send the text as its own message");
+  }
   if (files.length > 1 && replyMarkup !== undefined) {
     throw new Error("Telegram puts no buttons under an album: send one file, or a text with them");
   }

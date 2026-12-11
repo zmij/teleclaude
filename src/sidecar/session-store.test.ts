@@ -98,7 +98,7 @@ describe("SessionStore", () => {
     store.sessions.attached("s1", "a", undefined, 1000);
     expect(store.sessions.latest()).toMatchObject({ sessionId: "s1" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 35 });
     check.close();
   });
 
@@ -149,7 +149,7 @@ describe("SessionStore", () => {
     store.sessions.saveSettings("s1", "{}");
     expect(store.sessions.settings("s1")).toBe("{}");
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 35 });
     check.close();
   });
 
@@ -191,7 +191,7 @@ describe("SessionStore", () => {
       ],
     });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 35 });
     expect(check.prepare("SELECT count(*) AS n FROM moved_messages").get()).toEqual({ n: 0 });
     check.close();
     // Settings already in the new names stay as they are.

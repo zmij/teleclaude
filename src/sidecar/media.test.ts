@@ -53,8 +53,15 @@ describe("describing media", () => {
   });
 
   it("hides file ids and says what can be downloaded", () => {
-    const summary = toDescription({ kind: "sticker", fileId: "F", fileUniqueId: "U" });
-    expect(summary).toEqual({ kind: "sticker", description: "[sticker]", downloadable: false });
+    const summary = toDescription({ kind: "video_note", fileId: "F", fileUniqueId: "U" });
+    expect(summary).toEqual({
+      kind: "video_note",
+      description: "[video note]",
+      downloadable: false,
+    });
+    expect(toDescription({ kind: "sticker", fileId: "F", fileUniqueId: "U" }).downloadable).toBe(
+      true,
+    );
     expect(toDescription({ kind: "voice", fileId: "F", fileUniqueId: "U" }).downloadable).toBe(
       true,
     );

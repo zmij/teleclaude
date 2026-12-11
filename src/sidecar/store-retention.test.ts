@@ -245,7 +245,7 @@ describe("MessageStore retention and pins", () => {
     expect(store.setKeep({ chatId: OWNER, range: list(1) }, KEEP_FOREVER, "keep")).toBe(1);
     expect(store.markPinned({ chatId: OWNER, messageId: 1, at: 1, source: "bot" })).toBe(true);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 35 });
     check.close();
   });
 });

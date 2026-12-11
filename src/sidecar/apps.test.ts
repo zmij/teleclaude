@@ -1260,7 +1260,7 @@ describe("the store", () => {
     expect(store.apps.takeTicket("h")).toBeUndefined();
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 35 });
     check.close();
   });
 
@@ -1276,7 +1276,7 @@ describe("the store", () => {
     expect(store.apps.storageGet("poll", "votes", "41", "x")).toMatchObject({ json: "1" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 35 });
     check.close();
   });
 

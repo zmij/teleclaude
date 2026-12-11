@@ -52,6 +52,7 @@ import {
   parsePollSpec,
 } from "./polls.js";
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
+import { parseStickersAction, type StickersAction, type StickersOutcome } from "./stickers.js";
 import {
   MAX_TAG_OVERRIDES,
   normalizeTag,
@@ -520,6 +521,8 @@ type RequestKind =
    * session only. An entry link is sent by the sidecar and never returned.
    */
   | { id: number; type: "apps"; sessionId: string; action: AppsAction }
+  /** Stickers (#163): make a sticker file, or manage the bot's sticker sets. */
+  | { id: number; type: "stickers"; sessionId: string; action: StickersAction }
   /** An answer to a code command's push (#165), from the session or one of its helpers. */
   | {
       id: number;
@@ -1092,7 +1095,7 @@ export interface MediaSummary {
   height?: number;
   duration?: number;
   emoji?: string;
-  /** Whether a session may download it (stickers and video notes are only described). */
+  /** Whether a session may download it (video notes are only described). */
   downloadable: boolean;
   /** For voice and video notes transcribed before: whether it worked, and the text. */
   transcription?: "ok" | "failed";
@@ -1104,7 +1107,7 @@ export interface MediaSummary {
 /** A file a session asks to send; the sidecar reads `path` at send time. */
 export interface OutgoingFile {
   path: string;
-  kind?: "photo" | "document" | "video" | "audio" | "voice" | "animation";
+  kind?: "photo" | "document" | "video" | "audio" | "voice" | "animation" | "sticker";
 }
 
 /** Upper bounds for send-media requests, checked again against Telegram's limits when sending. */
@@ -1285,6 +1288,8 @@ export type ErrorCode =
   | "guard-failed"
   /** An apps request was refused (every reason listed) or failed, or the bot serves no apps. */
   | "apps-failed"
+  /** A stickers request was refused or Telegram refused it. */
+  | "stickers-failed"
   | "command-failed"
   /** Keeping messages or managing pins failed, or this sidecar keeps no store. */
   | "retention-failed"
@@ -1469,6 +1474,7 @@ export type Response =
       welcome?: WelcomeOutcome;
       guard?: GuardOutcome;
       apps?: AppsOutcome;
+      stickers?: StickersOutcome;
       commandAnswer?: { summary: string };
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
@@ -2484,6 +2490,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError((error as Error).message);
       }
     }
+    case "stickers": {
+      try {
+        return { id, type, sessionId, action: parseStickersAction(record.action) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
+    }
     case "command-answer": {
       const by = record.by;
       if (by !== undefined && (typeof by !== "string" || !/^[a-z]{1,16}$/.test(by))) {
@@ -2563,6 +2576,7 @@ const OUTGOING_KINDS: readonly string[] = [
   "audio",
   "voice",
   "animation",
+  "sticker",
 ];
 
 function parseHistoryRange(value: unknown): HistoryRange {

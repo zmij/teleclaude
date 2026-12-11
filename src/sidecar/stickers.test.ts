@@ -1,0 +1,480 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import jpeg from "jpeg-js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { fullSetName, parseStickersAction } from "../shared/stickers.js";
+import {
+  cutOut,
+  decode,
+  decodeProblem,
+  encodePng,
+  fitSize,
+  outline,
+  type Rgba,
+  resize,
+  sniff,
+  trim,
+} from "./image.js";
+import type { MediaInfo } from "./media.js";
+import { makeStickerPng, makeThumbnailPng, StickerService } from "./stickers.js";
+import { MessageStore } from "./store.js";
+import { withInputFiles } from "./telegram.js";
+import { ffmpegEncoder, sniffVideo } from "./video-sticker.js";
+
+/** A picture: a red disc on a white background, `size` square. */
+function disc(size: number, background: [number, number, number] = [255, 255, 255]): Rgba {
+  const data = new Uint8Array(size * size * 4);
+  const r = size / 3;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const o = (y * size + x) * 4;
+      const inside = (x - size / 2) ** 2 + (y - size / 2) ** 2 < r * r;
+      const [cr, cg, cb] = inside ? [220, 20, 30] : background;
+      data[o] = cr;
+      data[o + 1] = cg;
+      data[o + 2] = cb;
+      data[o + 3] = 255;
+    }
+  }
+  return { width: size, height: size, data };
+}
+
+const alphaAt = (image: Rgba, x: number, y: number) => image.data[(y * image.width + x) * 4 + 3];
+
+describe("image", () => {
+  it("round-trips RGBA through its PNG encoder and decoder", () => {
+    const image = disc(37);
+    image.data[3] = 7; // some transparency
+    const png = encodePng(image);
+    expect(sniff(png)).toEqual({ format: "png", width: 37, height: 37 });
+    expect(decode(png)).toEqual(image);
+  });
+
+  it("reads the size of JPEG, GIF and WEBP pictures from their headers", () => {
+    const rgba = disc(40);
+    const jpg = jpeg.encode({ width: 40, height: 40, data: Buffer.from(rgba.data) }, 90).data;
+    expect(sniff(jpg)).toEqual({ format: "jpeg", width: 40, height: 40 });
+    expect(decode(jpg).width).toBe(40);
+    const gif = Buffer.from("GIF89a\x20\x00\x10\x00\x00\x00\x00", "latin1");
+    expect(sniff(gif)).toEqual({ format: "gif", width: 32, height: 16 });
+    const webp = Buffer.alloc(30);
+    webp.write("RIFF", 0, "latin1");
+    webp.write("WEBPVP8X", 8, "latin1");
+    webp.writeUIntLE(511, 24, 3);
+    webp.writeUIntLE(299, 27, 3);
+    expect(sniff(webp)).toEqual({ format: "webp", width: 512, height: 300 });
+    expect(sniff(Buffer.from("not a picture at all, really"))).toBeUndefined();
+  });
+
+  it("refuses what it can't or shouldn't decode, before decoding", () => {
+    expect(decodeProblem(undefined, 10)).toMatch(/not a PNG or JPEG/);
+    expect(decodeProblem({ format: "webp", width: 1, height: 1 }, 10)).toMatch(/WEBP/);
+    expect(decodeProblem({ format: "png", width: 9000, height: 10 }, 10)).toMatch(/8192/);
+    expect(decodeProblem({ format: "png", width: 5000, height: 5000 }, 10)).toMatch(/megapixels/);
+    expect(decodeProblem({ format: "png", width: 5, height: 5 }, 30 * 1024 * 1024)).toMatch(
+      /20 MB/,
+    );
+    // A PNG header claiming a huge size is refused without inflating anything.
+    const png = encodePng(disc(4));
+    png.writeUInt32BE(100_000, 16);
+    expect(() => decode(png)).toThrow(/8192/);
+  });
+
+  it("cuts out a plain background connected to the edges, and trims to the shape", () => {
+    const { image, removed } = cutOut(disc(60));
+    expect(removed).toBeGreaterThan(1000);
+    expect(alphaAt(image, 0, 0)).toBe(0);
+    expect(alphaAt(image, 30, 30)).toBe(255);
+    const trimmed = trim(image);
+    expect(trimmed.width).toBeLessThan(45);
+    expect(trimmed.width).toBeGreaterThan(35);
+  });
+
+  it("draws a round outline around the shape, growing the canvas", () => {
+    const shape = trim(cutOut(disc(60)).image);
+    const out = outline(shape, 4);
+    expect(out.width).toBe(shape.width + 10);
+    // The middle of the top edge is now the outline's white.
+    const top = (4 * out.width + Math.floor(out.width / 2)) * 4;
+    expect([...out.data.subarray(top, top + 4)]).toEqual([255, 255, 255, 255]);
+    expect(alphaAt(out, 0, 0)).toBe(0);
+  });
+
+  it("resizes to fit the longest side", () => {
+    expect(fitSize(1024, 600, 512)).toEqual({ width: 512, height: 300 });
+    expect(fitSize(100, 400, 512)).toEqual({ width: 128, height: 512 });
+    const small = resize(disc(100), 50, 50);
+    expect(small.width).toBe(50);
+    expect(small.data[(25 * 50 + 25) * 4]).toBe(220);
+    const big = resize(disc(10), 40, 40);
+    expect(big.height).toBe(40);
+  });
+});
+
+describe("sticker files", () => {
+  it("makes a 512 px PNG from a JPEG, deterministically", () => {
+    const rgba = disc(300);
+    const wide: Rgba = { width: 600, height: 300, data: new Uint8Array(600 * 300 * 4).fill(255) };
+    for (let y = 0; y < 300; y++) {
+      wide.data.set(rgba.data.subarray(y * 1200, (y + 1) * 1200), y * 2400);
+    }
+    const jpg = jpeg.encode({ width: 600, height: 300, data: Buffer.from(wide.data) }, 90).data;
+    const one = makeStickerPng(jpg);
+    expect([one.width, one.height]).toEqual([512, 256]);
+    expect(one.data.length).toBeLessThanOrEqual(512 * 1024);
+    expect(makeStickerPng(jpg).data.equals(one.data)).toBe(true);
+    const cut = makeStickerPng(jpg, { cutout: true, outline: 6 });
+    expect(Math.max(cut.width, cut.height)).toBe(512);
+    expect(alphaAt(decode(cut.data), 0, 0)).toBe(0);
+  });
+
+  it("makes 100×100 thumbnails, centred", () => {
+    const thumb = makeThumbnailPng(
+      encodePng({ width: 200, height: 100, data: new Uint8Array(200 * 100 * 4).fill(200) }),
+    );
+    const image = decode(thumb.data);
+    expect([image.width, image.height]).toEqual([100, 100]);
+    expect(alphaAt(image, 50, 10)).toBe(0);
+    expect(alphaAt(image, 50, 50)).toBe(200);
+  });
+
+  it("knows GIF, MP4 and WebM files", () => {
+    expect(sniffVideo(Buffer.from("GIF89a....", "latin1"))).toBe("gif");
+    expect(sniffVideo(Buffer.from("\x00\x00\x00\x18ftypmp42....", "latin1"))).toBe("mp4");
+    expect(sniffVideo(Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1]))).toBe("webm");
+    expect(sniffVideo(encodePng(disc(2)))).toBeUndefined();
+  });
+
+  it("says plainly when ffmpeg isn't there", async () => {
+    await expect(ffmpegEncoder("/nonexistent/ffmpeg")("/in.gif", "/out.webm", 300)).rejects.toThrow(
+      /need ffmpeg/,
+    );
+  });
+});
+
+describe("parseStickersAction", () => {
+  it("accepts the actions and refuses bad ones with the reason", () => {
+    expect(
+      parseStickersAction({
+        kind: "create",
+        source: { messageId: 5 },
+        dir: "/tmp",
+        cleanup: { cutout: { tolerance: 30 }, outline: 4 },
+      }),
+    ).toEqual({
+      kind: "create",
+      source: { messageId: 5 },
+      dir: "/tmp",
+      cleanup: { cutout: { tolerance: 30 }, outline: 4 },
+    });
+    expect(
+      parseStickersAction({
+        kind: "pack",
+        op: "create",
+        name: "cats",
+        title: "Cats",
+        stickers: [{ source: { path: "/a.png" }, emoji: "🐈" }],
+      }),
+    ).toMatchObject({ stickers: [{ source: { path: "/a.png" }, emoji: ["🐈"] }] });
+    expect(parseStickersAction({ kind: "pack", op: "list" })).toEqual({ kind: "pack", op: "list" });
+    expect(() =>
+      parseStickersAction({ kind: "create", source: { path: "a.png" }, dir: "/t" }),
+    ).toThrow(/absolute/);
+    expect(() => parseStickersAction({ kind: "pack", op: "zap", name: "x" })).toThrow(/op must/);
+    expect(() => parseStickersAction({ kind: "pack", op: "remove", name: "x" })).toThrow(
+      /position/,
+    );
+    expect(() =>
+      parseStickersAction({ kind: "pack", op: "emoji", name: "x", position: 0, emoji: [] }),
+    ).toThrow(/emoji/);
+    expect(() =>
+      parseStickersAction({
+        kind: "create",
+        source: { path: "/a" },
+        dir: "/t",
+        cleanup: { outline: 99 },
+      }),
+    ).toThrow(/outline/);
+  });
+
+  it("names sets <name>_by_<bot>, as Telegram requires", () => {
+    expect(fullSetName("cats", "tcldbot")).toBe("cats_by_tcldbot");
+    expect(fullSetName("cats_by_tcldbot", "tcldbot")).toBe("cats_by_tcldbot");
+    expect(() => fullSetName("2cats", "tcldbot")).toThrow(/starts with a letter/);
+    expect(() => fullSetName("ca__ts", "tcldbot")).toThrow(/single underscores/);
+    expect(() => fullSetName("x".repeat(60), "tcldbot")).toThrow(/64/);
+  });
+});
+
+describe("withInputFiles", () => {
+  it("turns { localFile } markers into uploads at any depth", () => {
+    const out = withInputFiles({
+      name: "x",
+      stickers: [{ sticker: { localFile: "/a.png" }, emoji_list: ["🙂"] }, { sticker: "fileid" }],
+    }) as { stickers: { sticker: unknown }[] };
+    expect(out.stickers[0]?.sticker?.constructor.name).toBe("InputFile");
+    expect(out.stickers[1]?.sticker).toBe("fileid");
+  });
+});
+
+describe("StickerService", () => {
+  const OWNER = 41;
+  let dir: string;
+  let store: MessageStore;
+  let calls: { method: string; params: Record<string, unknown> }[];
+  let set: {
+    name: string;
+    title: string;
+    stickers: { file_id: string; file_unique_id: string; emoji?: string }[];
+  };
+  let media: Map<string, MediaInfo>;
+  let encoded: { input: string; bitrate: number }[];
+  let service: StickerService;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "stickers-test-"));
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    calls = [];
+    encoded = [];
+    set = { name: "cats_by_tbot", title: "Cats", stickers: [] };
+    media = new Map();
+    service = new StickerService({
+      telegram: {
+        callApiWithFiles: async (method, params) => {
+          calls.push({ method, params });
+          // The uploaded files must still be there while Telegram reads them.
+          for (const entry of JSON.stringify(params).matchAll(/"localFile":"([^"]+)"/g)) {
+            await readFile(entry[1] as string);
+          }
+          if (method === "createNewStickerSet" || method === "addStickerToSet") {
+            const list =
+              method === "createNewStickerSet" ? (params.stickers as unknown[]) : [params.sticker];
+            for (const _ of list) {
+              const n = set.stickers.length;
+              set.stickers.push({ file_id: `f${n}`, file_unique_id: `u${n}`, emoji: "🐈" });
+            }
+          }
+          if (method === "getStickerSet") {
+            return set;
+          }
+          if (method === "sendSticker") {
+            return { message_id: 77 };
+          }
+          return true;
+        },
+        downloadFile: async (fileId, destination) => {
+          await writeFile(destination, encodePng(disc(64)));
+          return fileId.length;
+        },
+      },
+      store: store.stickers,
+      botUsername: () => "tbot",
+      ownerId: OWNER,
+      mediaFor: (chatId, messageId) => media.get(`${chatId}:${messageId}`),
+      defaultChat: () => OWNER,
+      videoEncoder: async (input, output, bitrate) => {
+        encoded.push({ input, bitrate });
+        await writeFile(
+          output,
+          Buffer.concat([
+            Buffer.from([0x1a, 0x45, 0xdf, 0xa3]),
+            Buffer.alloc(bitrate > 300 ? 300_000 : 1000),
+          ]),
+        );
+      },
+      now: () => 1000,
+    });
+  });
+
+  afterEach(async () => {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const owner = { userId: OWNER, owner: true };
+
+  it("creates a set from a picture, converting it, and remembers the set", async () => {
+    const picture = path.join(dir, "cat.png");
+    await writeFile(picture, encodePng(disc(200)));
+    const outcome = await service.run(
+      parseStickersAction({
+        kind: "pack",
+        op: "create",
+        name: "cats",
+        title: "Cats",
+        stickers: [{ source: { path: picture }, emoji: ["🐈"] }],
+      }),
+      owner,
+    );
+    const create = calls.find((call) => call.method === "createNewStickerSet");
+    expect(create?.params).toMatchObject({
+      user_id: OWNER,
+      name: "cats_by_tbot",
+      title: "Cats",
+      stickers: [
+        {
+          format: "static",
+          emoji_list: ["🐈"],
+          sticker: { localFile: expect.stringMatching(/\.png$/) },
+        },
+      ],
+    });
+    expect(outcome.set).toMatchObject({
+      name: "cats_by_tbot",
+      url: "https://t.me/addstickers/cats_by_tbot",
+      count: 1,
+    });
+    expect(outcome.notes?.[0]).toMatch(/converted a 200×200 png to a 512×512 PNG/);
+    expect(JSON.stringify(outcome)).not.toContain('"f0"');
+    expect((await service.run({ kind: "pack", op: "list" }, owner)).sets).toEqual([
+      {
+        name: "cats_by_tbot",
+        title: "Cats",
+        url: "https://t.me/addstickers/cats_by_tbot",
+        ownerId: OWNER,
+        createdAt: 1000,
+      },
+    ]);
+  });
+
+  it("adds a received sticker by its file id, and a GIF as a video sticker", async () => {
+    store.stickers.add({ name: "cats_by_tbot", title: "Cats", ownerId: 7, createdAt: 1 });
+    media.set(`${OWNER}:5`, {
+      kind: "sticker",
+      fileId: "their-sticker",
+      fileUniqueId: "x",
+      mime: "image/webp",
+    });
+    await service.run(
+      { kind: "pack", op: "add", name: "cats", sticker: { source: { messageId: 5 } } },
+      owner,
+    );
+    expect(calls.at(-2)?.params).toMatchObject({
+      user_id: 7,
+      sticker: { sticker: "their-sticker", format: "static", emoji_list: ["🙂"] },
+    });
+    const gif = path.join(dir, "cat.gif");
+    await writeFile(gif, Buffer.from("GIF89a\x10\x00\x10\x00 rest", "latin1"));
+    const outcome = await service.run(
+      { kind: "pack", op: "add", name: "cats", sticker: { source: { path: gif }, emoji: ["😹"] } },
+      owner,
+    );
+    // The first bitrate made a file over 256 KB; the next fitted.
+    expect(encoded.map((entry) => entry.bitrate)).toEqual([600, 400, 250]);
+    expect(calls.at(-2)?.params).toMatchObject({
+      sticker: { format: "video", emoji_list: ["😹"] },
+    });
+    expect(outcome.notes).toEqual(["encoded a GIF as a WebM video sticker"]);
+    media.set(`${OWNER}:6`, {
+      kind: "sticker",
+      fileId: "tgs",
+      fileUniqueId: "y",
+      mime: "application/x-tgsticker",
+    });
+    await expect(
+      service.run(
+        { kind: "pack", op: "add", name: "cats", sticker: { source: { messageId: 6 } } },
+        owner,
+      ),
+    ).rejects.toThrow(/TGS/);
+  });
+
+  it("finds stickers by position, sends them, and keeps deleting for the owner", async () => {
+    set.stickers = [
+      { file_id: "a", file_unique_id: "ua", emoji: "🐈" },
+      { file_id: "b", file_unique_id: "ub", emoji: "😹" },
+    ];
+    await service.run({ kind: "pack", op: "remove", name: "cats", position: -1 }, owner);
+    expect(calls.at(-2)).toEqual({ method: "deleteStickerFromSet", params: { sticker: "b" } });
+    await service.run({ kind: "pack", op: "move", name: "cats", position: 0, to: 1 }, owner);
+    expect(calls.at(-2)?.params).toEqual({ sticker: "a", position: 1 });
+    await expect(
+      service.run({ kind: "pack", op: "emoji", name: "cats", position: 5, emoji: ["🙂"] }, owner),
+    ).rejects.toThrow(/none at 5/);
+    const sent = await service.run(
+      { kind: "pack", op: "send", name: "cats", position: 1, chatId: -100, threadId: 3 },
+      owner,
+    );
+    expect(calls.at(-1)).toEqual({
+      method: "sendSticker",
+      params: { chat_id: -100, sticker: "b", message_thread_id: 3 },
+    });
+    expect(sent.messageId).toBe(77);
+    const info = await service.run({ kind: "pack", op: "info", name: "cats" }, owner);
+    expect(info.set?.stickers).toEqual([
+      { position: 0, fileUniqueId: "ua", emoji: "🐈" },
+      { position: 1, fileUniqueId: "ub", emoji: "😹" },
+    ]);
+    await expect(
+      service.run({ kind: "pack", op: "delete", name: "cats" }, { userId: 9, owner: false }),
+    ).rejects.toThrow(/owner/);
+    store.stickers.add({ name: "cats_by_tbot", title: "Cats", ownerId: OWNER, createdAt: 1 });
+    await service.run({ kind: "pack", op: "delete", name: "cats" }, owner);
+    expect(store.stickers.all()).toEqual([]);
+  });
+
+  it("makes sticker files from a message's photo into the session's directory", async () => {
+    media.set(`${OWNER}:9`, {
+      kind: "photo",
+      fileId: "photo",
+      fileUniqueId: "p",
+      mime: "image/jpeg",
+    });
+    const outcome = await service.run(
+      { kind: "create", source: { messageId: 9 }, dir, cleanup: { cutout: true } },
+      owner,
+    );
+    expect(outcome.sticker).toMatchObject({ format: "static", width: 512, height: 512 });
+    expect(outcome.sticker?.path.startsWith(dir)).toBe(true);
+    const made = decode(await readFile(outcome.sticker?.path as string));
+    expect(alphaAt(made, 0, 0)).toBe(0);
+    await expect(
+      service.run({ kind: "create", source: { messageId: 10 }, dir }, owner),
+    ).rejects.toThrow(/no stored media/);
+  });
+
+  it("passes on Telegram's refusals with the method", async () => {
+    const refusing = new StickerService({
+      telegram: {
+        callApiWithFiles: async () => {
+          throw new Error("Bad Request: STICKERSET_INVALID");
+        },
+        downloadFile: async () => 0,
+      },
+      store: store.stickers,
+      botUsername: () => "tbot",
+      ownerId: OWNER,
+      mediaFor: () => undefined,
+      defaultChat: () => OWNER,
+    });
+    await expect(refusing.run({ kind: "pack", op: "info", name: "cats" }, owner)).rejects.toThrow(
+      "Telegram refused getStickerSet: Bad Request: STICKERSET_INVALID",
+    );
+  });
+});
+
+describe("the sticker sets table", () => {
+  it("upgrades a schema 34 store with it", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "stickers-upgrade-"));
+    const file = path.join(dir, "bot.sqlite");
+    MessageStore.open(file).close();
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE sticker_sets; PRAGMA user_version = 34;");
+    db.close();
+    const store = MessageStore.open(file);
+    store.stickers.add({ name: "a_by_b", title: "A", ownerId: 1, createdAt: 2 });
+    expect(store.stickers.get("a_by_b")).toEqual({
+      name: "a_by_b",
+      title: "A",
+      ownerId: 1,
+      createdAt: 2,
+    });
+    store.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 35 });
+    check.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+});

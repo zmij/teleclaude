@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { GrammyError, HttpError } from "grammy";
 import { describe, expect, it } from "vitest";
 import { Secret } from "../shared/config.js";
@@ -151,6 +154,43 @@ describe("Telegram.send", () => {
     bodies.length = 0;
     await telegram.send(1, "loud");
     expect(bodies[0]).not.toHaveProperty("disable_notification");
+  });
+});
+
+describe("Telegram.sendMedia", () => {
+  it("sends a document album with content detection off, so a .webp stays a file", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "album-"));
+    await writeFile(path.join(dir, "a.png"), "png");
+    await writeFile(path.join(dir, "b.webp"), "webp");
+    const bodies: string[] = [];
+    const fetchFake = (async (_input: string | URL | Request, init?: RequestInit) => {
+      bodies.push(
+        await new Response(init?.body as ConstructorParameters<typeof Response>[0]).text(),
+      );
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          result: [
+            { message_id: 1, date: 0, chat: { id: 1, type: "private" } },
+            { message_id: 2, date: 0, chat: { id: 1, type: "private" } },
+          ],
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const telegram = new Telegram(new Secret("1:fake"), () => {}, { fetch: fetchFake });
+    const ids = await telegram.sendMedia(
+      1,
+      [
+        { path: path.join(dir, "a.png"), kind: "document" },
+        { path: path.join(dir, "b.webp"), kind: "document" },
+      ],
+      {},
+    );
+    expect(ids).toEqual([1, 2]);
+    const media = /"type":"document"[^\]]*/.exec(bodies[0] ?? "")?.[0] ?? "";
+    expect(media.match(/"disable_content_type_detection":true/g)).toHaveLength(2);
+    await rm(dir, { recursive: true, force: true });
   });
 });
 

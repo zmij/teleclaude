@@ -141,6 +141,7 @@ import {
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { RestartError, restartSidecar } from "../shared/restart.js";
 import { delegateSettings, listBots, resolveTarget, widgetSettings } from "../shared/sidecar.js";
+import { parseStickersAction } from "../shared/stickers.js";
 import { defaultTelemetryDir } from "../shared/telemetry/files.js";
 import { renderPrometheus } from "../shared/telemetry/metrics.js";
 import { envStatus, installEnv, uninstallEnv } from "../shared/transcription-env.js";
@@ -772,6 +773,17 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         by: values.by,
         ...(values.photo !== undefined && { photo: values.photo }),
       };
+    }
+    case "stickers": {
+      let action: unknown;
+      try {
+        action = JSON.parse(await readStdin());
+      } catch {
+        throw new Error(
+          'stickers reads the action as JSON on stdin, such as {"kind":"pack","op":"list"}',
+        );
+      }
+      return { type: "stickers", sessionId, action: parseStickersAction(action) };
     }
     case "apps": {
       let action: unknown;

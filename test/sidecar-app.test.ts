@@ -217,6 +217,14 @@ class FakeTelegram implements TelegramPort {
     return this.apiResults.has(method) ? this.apiResults.get(method) : true;
   }
 
+  /** Calls that upload files (the sticker methods); answered like callApi. */
+  readonly uploadCalls: { method: string; params: Record<string, unknown> }[] = [];
+
+  async callApiWithFiles(method: string, params: Record<string, unknown>) {
+    this.uploadCalls.push({ method, params });
+    return this.callApi(method, params);
+  }
+
   async setChatPhoto(chatId: number, path: string) {
     this.chatPhotos.push({ chatId, path });
   }
@@ -1747,7 +1755,7 @@ describe("sidecar with Telegram, store and sessions", () => {
       await telegram.receive({
         ...dm(OWNER, "x"),
         text: undefined,
-        sticker: { file_id: "S", file_unique_id: "S1", emoji: "👍" },
+        video_note: { file_id: "V", file_unique_id: "V1", length: 240, duration: 3 },
       });
       await expect(download({ messageId: nextId - 1 })).rejects.toThrow(/only be described/);
       await telegram.receive({
@@ -1757,6 +1765,60 @@ describe("sidecar with Telegram, store and sessions", () => {
       });
       await expect(download({ messageId: nextId - 1 })).rejects.toThrow(/at most 20 MB/);
       expect(telegram.downloads).toEqual([]);
+    });
+
+    it("downloads received stickers, and runs sticker set requests in allowed chats only", async () => {
+      await attachedSession("a");
+      await telegram.receive({
+        ...dm(OWNER, "x"),
+        text: undefined,
+        sticker: { file_id: "S", file_unique_id: "S1", emoji: "👍", is_video: true },
+      });
+      const reply = await request({
+        type: "download",
+        sessionId: "a",
+        messageId: nextId - 1,
+        dir,
+      });
+      expect(reply.download).toMatchObject({ kind: "sticker", mime: "video/webm" });
+      expect(reply.download?.path).toMatch(/-sticker\.webm$/);
+
+      telegram.apiResults.set("getStickerSet", {
+        name: "cats_by_test_bot",
+        title: "Cats",
+        stickers: [{ file_id: "ST", file_unique_id: "SU", emoji: "🐈" }],
+      });
+      telegram.apiResults.set("sendSticker", { message_id: 321 });
+      const sent = await request({
+        type: "stickers",
+        sessionId: "a",
+        action: { kind: "pack", op: "send", name: "cats", position: 0 },
+      });
+      expect(sent.stickers).toMatchObject({ messageId: 321 });
+      expect(telegram.uploadCalls.at(-1)).toEqual({
+        method: "sendSticker",
+        params: { chat_id: OWNER, sticker: "ST" },
+      });
+      await expect(
+        request({
+          type: "stickers",
+          sessionId: "a",
+          action: { kind: "pack", op: "send", name: "cats", position: 0, chatId: GROUP },
+        }),
+      ).rejects.toThrow(/only the owner's chat/);
+      await expect(
+        request({
+          type: "stickers",
+          sessionId: "a",
+          action: { kind: "pack", op: "nope" },
+        } as never),
+      ).rejects.toThrow(/op must/);
+      const list = await request({
+        type: "stickers",
+        sessionId: "a",
+        action: { kind: "pack", op: "list" },
+      });
+      expect(list.stickers?.summary).toMatch(/no sticker sets/);
     });
 
     it("sends single files and albums from the session's paths", async () => {
