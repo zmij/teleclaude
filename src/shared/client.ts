@@ -30,6 +30,7 @@ import {
 import type { TagsResult } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsResult } from "./telemetry/query.js";
+import type { TopicWatchesResult } from "./topic-watch.js";
 import type { WelcomeOutcome } from "./welcome.js";
 import type { WidgetOutcome } from "./widgets.js";
 
@@ -50,6 +51,7 @@ export interface Reply {
   health?: HealthReport;
   metrics?: MetricData[];
   tags?: TagsResult;
+  topicWatches?: TopicWatchesResult;
   settings?: Record<string, unknown>;
   info?: InfoResult;
   history?: HistoryResult;
@@ -165,6 +167,7 @@ export class SidecarConnection {
         ...(message.health !== undefined && { health: message.health }),
         ...(message.metrics !== undefined && { metrics: message.metrics }),
         ...(message.tags !== undefined && { tags: message.tags }),
+        ...(message.topicWatches !== undefined && { topicWatches: message.topicWatches }),
         ...(message.settings !== undefined && { settings: message.settings }),
         ...(message.info !== undefined && { info: message.info }),
         ...(message.history !== undefined && { history: message.history }),

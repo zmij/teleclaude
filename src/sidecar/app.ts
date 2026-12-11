@@ -51,6 +51,7 @@ import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/
 import { Logger } from "../shared/telemetry/logger.js";
 import { queryLogs } from "../shared/telemetry/query.js";
 import type { Span } from "../shared/telemetry/traces.js";
+import { findTopicWatch, type TopicWatchSessionEvent } from "../shared/topic-watch.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
 import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
 import { applyGrant, handleAccessRequest } from "./access-requests.js";
@@ -64,6 +65,7 @@ import {
 } from "./alerts.js";
 import { BoostService } from "./boosts.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
+import { DmThreads, DmTopics, dmTopicPort } from "./dm-topics.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import {
@@ -76,6 +78,7 @@ import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { MembershipLearner } from "./membership.js";
 import { noticeSilent } from "./notices.js";
+import { OwnerTopic } from "./owner-topic.js";
 import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 import { PermissionRelay } from "./permission-relay.js";
 import { PollManager } from "./polls.js";
@@ -117,12 +120,14 @@ import {
   type TelegramPort,
 } from "./telegram.js";
 import { SidecarTelemetry } from "./telemetry.js";
+import { asTopicDelivery, matchTopic, TopicQueue } from "./topic-watch.js";
 import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
 import { WatchService } from "./watch.js";
 import { fetchGet, type HttpGet } from "./watch-github.js";
+import { WebhookServer } from "./webhook-server.js";
 import { joinSourceOf, type WelcomePost, WelcomeService } from "./welcome.js";
 import { WidgetService } from "./widgets.js";
 
@@ -270,6 +275,16 @@ export const CUSTOM_REACTION_REFUSED =
  * Unaddressed group messages a watched tag may still deliver: not addressed
  * to the bot, addressed by someone without access, or forwarded (as data).
  */
+/** Telegram's service message about a forum topic: created, edited, closed or reopened. */
+function isTopicService(message: TgMessage): boolean {
+  return (
+    message.forum_topic_created !== undefined ||
+    message.forum_topic_edited !== undefined ||
+    message.forum_topic_closed !== undefined ||
+    message.forum_topic_reopened !== undefined
+  );
+}
+
 const TAG_DISPATCH_REASONS: ReadonlySet<IgnoreReason> = new Set<IgnoreReason>([
   "not-addressed",
   "not-allowed",
@@ -387,7 +402,39 @@ export interface Sidecar {
  * attached session, and private messages from strangers are refused.
  */
 export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
-  const { bot, telegram, store, log } = deps;
+  const { bot, store, log } = deps;
+  const now = deps.now ?? Date.now;
+  // In private chats with topics, messages that name no thread go to the topic
+  // the owner last wrote in (owner-topic.ts) in the owner's chat, else to the
+  // chat's General topic; the owner's chat also gets a Status topic for the
+  // pinned status board (dm-topics.ts).
+  const ownerTopic = new OwnerTopic(bot.ownerId, () =>
+    store.lastThreadFrom(bot.ownerId, bot.ownerId),
+  );
+  const dmTopics = new DmTopics({
+    ownerId: bot.ownerId,
+    disabled: bot.dmTopics === false,
+    topicsEnabled: async () => (await deps.telegram.describeBot()).topicsEnabled,
+    hasDmAccess: (userId) => {
+      const access = store.accessOf(userId, bot.ownerId);
+      return access === "owner" || access === "dm" || access === "both";
+    },
+    create: async (chatId, name) => {
+      const topic = (await deps.telegram.callApi("createForumTopic", {
+        chat_id: chatId,
+        name,
+      })) as { message_thread_id?: unknown } | undefined;
+      if (typeof topic?.message_thread_id !== "number") {
+        throw new Error("Telegram returned no topic");
+      }
+      return topic.message_thread_id;
+    },
+    store: store.dmTopics,
+    now,
+    log,
+  });
+  const dmThreads = new DmThreads(bot.ownerId, ownerTopic, dmTopics);
+  const telegram = dmTopicPort(deps.telegram, dmThreads);
   // Metrics and spans; tests that don't care get an in-memory one that writes nothing.
   const telemetry = deps.telemetry ?? new SidecarTelemetry();
   /** Spans of admin actions waiting for the owner's confirmation, by action id. */
@@ -399,7 +446,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
   const events =
     deps.logger ?? new Logger({ level: "debug", sinks: [(record) => log(record.body)] });
-  const now = deps.now ?? Date.now;
   const startedAt = now();
   const build = deps.build ?? readBuild();
   // Event-loop delay for health: sampled continuously, p99 since the last health check.
@@ -616,6 +662,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     by: string,
     extras?: ButtonsOption & DeliveryOption,
   ): Promise<number[]> => {
+    threadId = await dmThreads.resolve(chatId, threadId);
     const messageIds = await withButtons(chatId, extras, false, (keyboard) =>
       telegram.send(chatId, text, {
         threadId,
@@ -1674,8 +1721,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     store,
     ownerId: bot.ownerId,
     sendToOwner: async (text, keyboard) => {
-      const messageIds = await telegram.send(bot.ownerId, text, { replyMarkup: keyboard });
-      recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
+      const threadId = await dmThreads.resolve(bot.ownerId, undefined);
+      const messageIds = await telegram.send(bot.ownerId, text, {
+        replyMarkup: keyboard,
+        threadId,
+      });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "sidecar" });
       const [id] = messageIds;
       if (id === undefined) {
         throw new Error("Telegram returned no message for the request");
@@ -2018,19 +2069,72 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       )
         ? undispatched
         : matchedTags;
+    // A watched forum topic (watch: topics:, topic_watch): its messages are
+    // routed like a watched tag's, unless a watched tag already dispatches it.
+    const threadId = threadOf(message);
+    const topicWatch =
+      message.chat.type === "supergroup" && tagged.dispatch === undefined
+        ? findTopicWatch(server.topicWatches, message.chat.id, threadId)
+        : undefined;
+    let topicMatch: TagMatch | undefined;
+    if (
+      topicWatch !== undefined &&
+      !store.topicClosed(topicWatch.chatId, topicWatch.threadId) &&
+      !isTopicService(message)
+    ) {
+      const matched = matchTopic(
+        topicWatch,
+        message.from !== undefined && allowedIn(message.chat.type, message.from.id),
+        stranger,
+      );
+      const { dispatch: _gated, ...gated } = matched;
+      topicMatch =
+        stranger &&
+        matched.dispatch !== undefined &&
+        message.from !== undefined &&
+        !strangerGate.admit(
+          message.from.id,
+          bot.strangers !== undefined
+            ? strangerRules(bot.strangers, message.chat.id).ratePerHour
+            : DEFAULT_STRANGERS.ratePerHour,
+        )
+          ? gated
+          : matched;
+    }
+    const forTopic = topicMatch?.dispatch !== undefined;
+    // What dispatches the message when it did not address the bot.
+    const watched = forTopic && topicMatch !== undefined ? topicMatch : tagged;
     if (message.from !== undefined && message.from.is_bot !== true) {
       // A person wrote: peer bots may talk in this chat again.
       peerGuard.human(message.chat.id);
     }
-    const decision = stale ? routed : guardPeer(message, routed, tagged);
-    // Not addressed to the bot, but it carries a watched tag: delivered for the tag.
+    const decision = stale ? routed : guardPeer(message, routed, watched);
+    // Not addressed to the bot, but it carries a watched tag (or is in a
+    // watched topic): delivered for the watch.
     const forTag =
       decision.action === "ignore" &&
       TAG_DISPATCH_REASONS.has(decision.reason) &&
       message.chat.type !== "private" &&
       message.chat.type !== "channel" &&
       !stale &&
-      tagged.dispatch !== undefined;
+      watched.dispatch !== undefined;
+    /** The delivery's tag: the watched tag's, else the topic watch's. */
+    const deliveryTag = (addressed: boolean, forwardedFrom?: string): TagDelivery | undefined => {
+      if (tagged.matched.length > 0 && (addressed || !forTopic)) {
+        return tagDelivery(tagged, addressed, forwardedFrom);
+      }
+      if (topicMatch === undefined || topicWatch === undefined || !forTopic) {
+        return undefined;
+      }
+      const delivery = tagDelivery(topicMatch, addressed, forwardedFrom);
+      return delivery === undefined
+        ? undefined
+        : asTopicDelivery(
+            delivery,
+            topicWatch.threadId,
+            store.topicName(topicWatch.chatId, topicWatch.threadId),
+          );
+    };
     const recorded: Route =
       stale && decision.action === "forward"
         ? { action: "stale" }
@@ -2038,6 +2142,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           ? { action: "tagged" }
           : decision;
     const row = store.record(message, recorded, undefined, tags);
+    if (message.chat.type === "private") {
+      ownerTopic.seen(message.chat.id, message.from?.id, threadId);
+      // A person's first message sets up their chat's standing topics (#149).
+      void dmTopics.ensure(message.chat.id);
+    }
+    if (message.chat.type === "supergroup" && threadId !== undefined && isTopicService(message)) {
+      onTopicService(message, threadId);
+    }
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
     if (message.pinned_message !== undefined) {
@@ -2087,11 +2199,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       // session is attached).
       const forwardedFrom =
         message.forward_origin !== undefined ? originName(message.forward_origin) : undefined;
-      await server.deliverMessage(
-        await incoming(message, messageText(message) ?? "", {
-          tag: tagDelivery(tagged, false, forwardedFrom),
-        }),
-      );
+      const delivery = await incoming(message, messageText(message) ?? "", {
+        tag: deliveryTag(false, forwardedFrom),
+      });
+      if (!(await server.deliverMessage(delivery)) && forTopic) {
+        // Only the attached session can run a topic watch's route: kept for the next one.
+        topicQueue.message(delivery, message.date * 1000);
+      }
       return;
     }
     if (decision.action === "command" || decision.action === "respond") {
@@ -2113,13 +2227,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     const delivery = await incoming(message, decision.text, {
       ...(decision.command !== undefined && { command: decision.command }),
-      ...(tagged.matched.length > 0 && { tag: tagDelivery(tagged, true) }),
+      ...(deliveryTag(true) !== undefined && { tag: deliveryTag(true) }),
     });
-    const threadId = delivery.chat.threadId;
     const ephemeral = delivery.ephemeral?.id;
     const delivered = await server.deliverMessage(delivery);
     if (delivered && ephemeral === undefined) {
-      typing.start(chat.id, threadId);
+      typing.start(chat.id, delivery.chat.threadId);
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
     }
   };
@@ -2684,6 +2797,88 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     now,
     ...(deps.watchStartDelayMs !== undefined && { startDelayMs: deps.watchStartDelayMs }),
   });
+  // Watched forum topics (watch: topics:, topic_watch): what came while no
+  // session was attached waits for the next one.
+  const topicQueue = new TopicQueue({
+    store: store.watch,
+    events: events.child("topic_watch"),
+    watches: () => server.topicWatches,
+    staleAfterMs: () => bot.staleAfterMs,
+    deliver: (message) => server.deliverMessage(message),
+    notify: (event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    now,
+  });
+  /**
+   * A watched topic was closed, reopened or renamed: a session's watch on a
+   * closed topic ends (the session is told); the event goes to the main
+   * session when the watch routes it, or waits for the next one.
+   */
+  const onTopicService = (message: TgMessage, threadId: number): void => {
+    const chatId = message.chat.id;
+    const watch = findTopicWatch(server.topicWatches, chatId, threadId);
+    const event: TopicWatchSessionEvent["event"] | undefined =
+      message.forum_topic_closed !== undefined
+        ? "topic-closed"
+        : message.forum_topic_reopened !== undefined
+          ? "topic-reopened"
+          : message.forum_topic_edited?.name !== undefined
+            ? "topic-renamed"
+            : undefined;
+    if (event === undefined) {
+      return;
+    }
+    const topic = store.topicName(chatId, threadId);
+    if (event === "topic-closed" && server.endSessionTopicWatch(chatId, threadId)) {
+      server.notifyAttached({
+        type: "topic-watch-ended",
+        chatId,
+        threadId,
+        ...(topic !== undefined && { topic }),
+        reason: "closed",
+      });
+    }
+    if (watch === undefined || !watch.events.includes(event)) {
+      return;
+    }
+    const by = message.from;
+    const name = senderName(by);
+    const sessionEvent: TopicWatchSessionEvent = {
+      type: "topic-watch-event",
+      chatId,
+      ...(message.chat.title !== undefined && { chatTitle: message.chat.title }),
+      threadId,
+      ...(topic !== undefined && { topic }),
+      event,
+      ...(by !== undefined && { by: { id: by.id, ...(name !== undefined && { name }) } }),
+      at: message.date * 1000,
+    };
+    events.info("topic_watch.event", "a watched topic changed", {
+      chat_id: chatId,
+      thread_id: threadId,
+      event,
+    });
+    if (server.isAttached) {
+      server.notifyAttached(sessionEvent);
+    } else {
+      topicQueue.event(sessionEvent);
+    }
+  };
+  // Webhooks (webhooks:): GitHub's deliveries for the watches with source: webhook.
+  const webhooks =
+    bot.webhooks === undefined
+      ? undefined
+      : new WebhookServer({
+          config: bot.webhooks,
+          events: events.child("webhook"),
+          onGithub: (event, payload) => watch.handleWebhook(event, payload),
+          now,
+        });
   const welcome = new WelcomeService({
     config: () => bot.welcome,
     ownerId: bot.ownerId,
@@ -2746,11 +2941,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       });
     },
     tellOwner: async (text, keyboard, queued, sound) => {
+      const threadId = await dmThreads.resolve(bot.ownerId, undefined);
       const messageIds = await telegram.send(bot.ownerId, text, {
         ...(keyboard !== undefined && { replyMarkup: keyboard }),
+        threadId,
         silent: !sound && noticeSilent(queued ? "join-queued" : "join-decided", bot.quietNotices),
       });
-      recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "sidecar" });
       const [id] = messageIds;
       if (id === undefined) {
         throw new Error("Telegram returned no message for the notice");
@@ -2914,7 +3111,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       ...(permissions.pending > 0 && { pendingPermissions: permissions.pending }),
       ...(bot.permissionRelay && { permissionRelay: true }),
       ...(deps.scope !== undefined && { scope: deps.scope }),
-      ...(bot.watch?.github !== undefined && { watches: watch.describe() }),
+      ...((bot.watch?.github !== undefined || webhooks !== undefined) && {
+        watches: [...(webhooks !== undefined ? [webhooks.describe()] : []), ...watch.describe()],
+      }),
     };
   };
 
@@ -2940,11 +3139,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     bot: bot.name,
     now,
     send: async (text, notice) => {
+      const threadId = await dmThreads.resolve(bot.ownerId, undefined);
       const messageIds = await telegram.send(bot.ownerId, text, {
+        threadId,
         silent: noticeSilent(notice, bot.quietNotices),
       });
       try {
-        recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
+        recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "sidecar" });
       } catch (error) {
         // The store may be what the alert is about.
         log(`recording an alert failed: ${(error as Error).message}`);
@@ -3016,14 +3217,19 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const statusBoard =
     statusConfig?.enabled === true && !bot.setupMode
       ? new StatusBoard({
-          send: async (text) => {
-            const [messageId] = await telegram.send(bot.ownerId, text, { silent: true });
+          send: async (text, threadId) => {
+            const [messageId] = await deps.telegram.send(bot.ownerId, text, {
+              silent: true,
+              ...(threadId !== undefined && { threadId }),
+            });
             if (messageId === undefined) {
               throw new Error("Telegram returned no message id");
             }
             telemetry.sent("sidecar", 1);
             return messageId;
           },
+          // In a private chat with topics, the board lives in the owner's Status topic.
+          thread: () => dmTopics.thread(bot.ownerId, "status"),
           edit: async (messageId, text) => {
             await telegram.callApi("editMessageText", {
               chat_id: bot.ownerId,
@@ -3076,7 +3282,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           },
           store: {
             current: () => store.statusMessage(bot.ownerId),
-            sent: (messageId, text) => store.recordStatusMessage(bot.ownerId, messageId, text),
+            sent: (messageId, text, threadId) =>
+              store.recordStatusMessage(bot.ownerId, messageId, text, now(), threadId),
             edited: (row, text) => store.updateStatusText(row, text),
             retired: (row) => store.retireStatusMessage(row),
             pinned: (messageId) => {
@@ -3091,8 +3298,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             },
           },
           sendLine: async (text) => {
-            const messageIds = await telegram.send(bot.ownerId, text, { silent: true });
-            recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
+            const threadId = await dmThreads.resolve(bot.ownerId, undefined);
+            const messageIds = await telegram.send(bot.ownerId, text, { silent: true, threadId });
+            recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "sidecar" });
           },
           now,
           disconnectedAfterMs: statusConfig.disconnectedAfterMs,
@@ -3229,6 +3437,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     quietNotices: bot.quietNotices,
     ...(statusBoard !== undefined && { statusBoard }),
     tagWatches: bot.tags,
+    ...(bot.watch?.topics !== undefined && { topicWatches: bot.watch.topics }),
+    topicClosed: (chatId, threadId) => store.topicClosed(chatId, threadId),
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
     polling: {
       get active() {
@@ -3378,6 +3588,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
               error: (error as Error).message,
             });
           });
+          topicQueue.flush().catch((error: unknown) => {
+            events.warn("topic_watch.flush_failed", "handing queued topic messages over failed", {
+              error: (error as Error).message,
+            });
+          });
         }, 0).unref();
       }
     },
@@ -3412,6 +3627,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   polls.restore();
   startPolling();
   watch.start();
+  await webhooks?.start();
   statusBoard?.start(`Sidecar started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
   // Groups heard from before but never recorded: asked about one at a time, in the background.
   membership.backfill(store.groupsWithoutMembership()).catch((error: unknown) => {
@@ -3447,6 +3663,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       welcome.stop();
       guard.stop();
       watch.stop();
+      await webhooks?.close();
       await statusBoard?.close();
       await menus;
       await telegram.stopPolling();

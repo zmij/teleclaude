@@ -4,6 +4,7 @@ import {
   describeRepoWatch,
   type GithubWatchConfig,
   githubEventName,
+  isPolled,
   MAX_QUEUED_WATCH_EVENTS,
   type RepoWatch,
   type WatchBacklogEvent,
@@ -13,7 +14,7 @@ import {
   watchValues,
 } from "../shared/watch.js";
 import { renderTemplate } from "../shared/welcome.js";
-import { GITHUB_API, type HttpGet, pollGithubRepo } from "./watch-github.js";
+import { GITHUB_API, type HttpGet, pollGithubRepo, webhookEvent } from "./watch-github.js";
 import type { WatchStore } from "./watch-store.js";
 
 /**
@@ -73,7 +74,7 @@ export class WatchService {
     return this.#deps.config()?.github;
   }
 
-  /** Starts polling, if anything is watched. */
+  /** Starts polling, if anything is watched (webhook repositories wait for deliveries). */
   start(): void {
     const github = this.#github;
     if (github === undefined) {
@@ -84,15 +85,45 @@ export class WatchService {
       github.repos.map((watch) => watch.repo),
     );
     const first = this.#now() + (this.#deps.startDelayMs ?? 10_000);
-    for (const watch of github.repos) {
+    for (const watch of github.repos.filter(isPolled)) {
       this.#runs.set(watch.repo, { nextAt: first, failures: 0 });
     }
     this.#deps.events.info("watch.started", "watching GitHub repositories", {
       repos: github.repos.length,
+      by_webhook: github.repos.filter((watch) => !isPolled(watch)).length,
       interval_ms: github.intervalMs,
     });
     this.#schedule();
   }
+
+  /**
+   * A verified GitHub webhook delivery (its X-GitHub-Event and parsed body):
+   * routed when it is an issue or pull request event for a repository this
+   * bot watches with `source: webhook`, ignored otherwise (a polled
+   * repository's events come from its polls, so none arrives twice).
+   */
+  async handleWebhook(name: string, payload: unknown): Promise<"routed" | "ignored"> {
+    const event = webhookEvent(name, payload);
+    if (event === undefined) {
+      return "ignored";
+    }
+    const watch = this.#github?.repos.find((repo) => repo.repo === event.repo);
+    if (watch === undefined || isPolled(watch)) {
+      this.#deps.events.debug(
+        "watch.webhook_ignored",
+        "a delivery for a repository not watched by webhook",
+        {
+          repo: event.repo,
+        },
+      );
+      return "ignored";
+    }
+    this.#delivered.set(watch.repo, this.#now());
+    await this.#route(watch, event);
+    return "routed";
+  }
+
+  readonly #delivered = new Map<string, number>();
 
   stop(): void {
     this.#stopped = true;
@@ -116,7 +147,7 @@ export class WatchService {
     if (github === undefined) {
       return;
     }
-    for (const watch of github.repos) {
+    for (const watch of github.repos.filter(isPolled)) {
       const now = this.#now();
       if (now < this.#pausedUntil) {
         return;
@@ -385,8 +416,12 @@ export class WatchService {
     const counts = this.#deps.store.queueCounts("github");
     const lines = github.repos.map((watch) => {
       const run = this.#runs.get(watch.repo);
-      const polled =
-        run?.lastPolledAt !== undefined
+      const delivered = this.#delivered.get(watch.repo);
+      const polled = !isPolled(watch)
+        ? delivered !== undefined
+          ? `last delivery ${Math.max(0, Math.round((now - delivered) / 60_000))} min ago`
+          : "no delivery yet"
+        : run?.lastPolledAt !== undefined
           ? `last polled ${Math.max(0, Math.round((now - run.lastPolledAt) / 60_000))} min ago`
           : "not polled yet";
       const count = counts.get(watch.repo);

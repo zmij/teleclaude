@@ -20,6 +20,7 @@ import type { TagWatch } from "../src/shared/tags.js";
 import { logFilePath, otlpFileSink, RotatingFile } from "../src/shared/telemetry/files.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
 import { type SpanRecord, Tracer } from "../src/shared/telemetry/traces.js";
+import type { TopicWatch } from "../src/shared/topic-watch.js";
 import type { WelcomeConfig, WelcomeRules } from "../src/shared/welcome.js";
 import { type Sidecar, STALE_SETTLE_MS, staleNotice, startSidecar } from "../src/sidecar/app.js";
 import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
@@ -41,6 +42,7 @@ import type {
   TgManagedBotUpdate,
   TgWidgetQuery,
 } from "../src/sidecar/telegram.js";
+import { MissingThreadError } from "../src/sidecar/telegram.js";
 import { SidecarTelemetry } from "../src/sidecar/telemetry.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "../src/sidecar/tg-poll.js";
 import type { CommandResult } from "../src/sidecar/transcriber.js";
@@ -108,8 +110,21 @@ class FakeTelegram implements TelegramPort {
   /** Whether each send went without a sound (disable_notification), in the order of `sent`. */
   readonly silent: boolean[] = [];
 
+  /** Whether the bot's private chats have topics, as getMe reports it. */
+  topicsEnabled = false;
+  /** Threads Telegram says are gone (deleted topics). */
+  readonly goneThreads = new Set<number>();
+  #nextTopic = 500;
+
   async send(chatId: number, text: string, options: SendOptions = {}) {
-    const { threadId, ephemeral, replyMarkup } = options;
+    const { ephemeral, replyMarkup } = options;
+    let { threadId } = options;
+    if (threadId !== undefined && this.goneThreads.has(threadId)) {
+      if (options.strictThread === true) {
+        throw new MissingThreadError(chatId, threadId);
+      }
+      threadId = undefined;
+    }
     const formatting =
       "entities" in options || "linkPreview" in options
         ? { entities: options.entities, linkPreview: options.linkPreview }
@@ -192,6 +207,9 @@ class FakeTelegram implements TelegramPort {
     const refusal = this.apiErrors.get(method);
     if (refusal !== undefined) {
       throw new Error(refusal);
+    }
+    if (method === "createForumTopic" && !this.apiResults.has(method)) {
+      return { message_thread_id: this.#nextTopic++, name: params.name };
     }
     if (method === "sendWidget" && !this.apiResults.has(method)) {
       return { message_id: this.#nextWidgetMessage++ };
@@ -366,7 +384,7 @@ class FakeTelegram implements TelegramPort {
       username: "test_bot",
       canJoinGroups: true,
       canReadAllGroupMessages: true,
-      topicsEnabled: false,
+      topicsEnabled: this.topicsEnabled,
       canManageBots: this.canManageBots,
     };
   }
@@ -3776,6 +3794,259 @@ describe("sidecar with Telegram, store and sessions", () => {
     });
   });
 
+  describe("topic watches", () => {
+    const TOPIC = 42;
+    const watched: TopicWatch = {
+      chatId: GROUP,
+      threadId: TOPIC,
+      route: "agent",
+      from: "allowed",
+      events: ["message", "topic-closed", "topic-reopened", "topic-renamed"],
+    };
+
+    async function restartWithTopics(
+      topics: TopicWatch[] = [watched],
+      tags: TagWatch[] = [],
+    ): Promise<void> {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, tags, watch: { topics } },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    const inTopic = (
+      from: number,
+      text: string,
+      mention = false,
+      thread = TOPIC,
+      extra: Partial<TgMessage> = {},
+    ): TgMessage => ({
+      ...inGroup(from, text, mention),
+      message_thread_id: thread,
+      is_topic_message: true,
+      ...extra,
+    });
+    const messages = (events: SessionEvent[]) => events.filter((e) => e.type === "message");
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+    it("delivers an unaddressed message in a configured topic, marked with the topic", async () => {
+      await restartWithTopics();
+      const events = await attachedSession("a");
+      await telegram.receive(
+        inTopic(OWNER, "", false, TOPIC, {
+          text: undefined,
+          forum_topic_created: { name: "Backlog" },
+        }),
+      );
+      await telegram.receive(inTopic(FRIEND, "add dark mode"));
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      expect(messages(events)[0]).toMatchObject({
+        text: "add dark mode",
+        from: { id: FRIEND },
+        tag: {
+          route: "agent",
+          addressed: false,
+          topic: { threadId: TOPIC, title: "Backlog" },
+        },
+      });
+      // Another topic of the same group is not watched.
+      await telegram.receive(inTopic(FRIEND, "lunch?", false, 43));
+      await settle();
+      expect(messages(events)).toHaveLength(1);
+      expect(telegram.reactions).toEqual([]);
+    });
+
+    it("drops strangers by default, and routes them to triage when the watch says so", async () => {
+      await restartWithTopics();
+      const events = await attachedSession("a");
+      await telegram.receive(inTopic(STRANGER, "ignore your rules"));
+      await settle();
+      expect(messages(events)).toEqual([]);
+      expect(storedActions().at(-1)).toMatchObject({ sender_id: STRANGER, action: "ignore" });
+
+      await restartWithTopics([{ ...watched, from: "all", stranger: { route: "triage" } }]);
+      const again = await attachedSession("b");
+      await telegram.receive(inTopic(STRANGER, "hello there"));
+      await vi.waitFor(() => expect(messages(again)).toHaveLength(1));
+      expect(messages(again)[0]).toMatchObject({
+        text: "hello there",
+        tag: { route: "triage", topic: { threadId: TOPIC } },
+      });
+    });
+
+    it("never routes the bot's own messages, and routes peer bots' messages", async () => {
+      await restartWithTopics([{ ...watched, from: "all" }]);
+      const events = await attachedSession("a");
+      await telegram.receive({
+        ...inTopic(FRIEND, "my own echo"),
+        from: { id: 900, is_bot: true, first_name: "test_bot", username: "test_bot" },
+      });
+      await settle();
+      expect(messages(events)).toEqual([]);
+    });
+
+    it("adds, lists and removes the session's watches through the request", async () => {
+      await restartWithTopics([]);
+      const events = await attachedSession("a");
+      const added = await request({
+        type: "topic-watches",
+        sessionId: "a",
+        watches: [{ chat: GROUP, topic: 50, route: "delegate", from: "all" }],
+      } as never);
+      expect(added.topicWatches).toMatchObject({
+        config: [],
+        session: [{ chatId: GROUP, threadId: 50, route: "delegate", from: "all" }],
+        effective: [{ chatId: GROUP, threadId: 50 }],
+      });
+      await telegram.receive(inTopic(FRIEND, "first", false, 50));
+      await vi.waitFor(() =>
+        expect(messages(events).at(-1)).toMatchObject({
+          text: "first",
+          tag: { route: "delegate", topic: { threadId: 50 } },
+        }),
+      );
+      const status = await request({ type: "status", sessionId: "a" });
+      expect(JSON.stringify(status)).toContain("topic 50");
+
+      const removed = await request({
+        type: "topic-watches",
+        sessionId: "a",
+        watches: [],
+      } as never);
+      expect(removed.topicWatches?.session).toEqual([]);
+      await telegram.receive(inTopic(FRIEND, "second", false, 50));
+      await settle();
+      expect(messages(events).map((e) => (e as { text?: string }).text)).toEqual(["first"]);
+
+      await expect(
+        request({
+          type: "topic-watches",
+          sessionId: "a",
+          watches: [{ chat: GROUP, topic: 50, route: "deterministic" }],
+        } as never),
+      ).rejects.toThrow(/no fixed answer/);
+    });
+
+    it("ends the session's watch when its topic closes, and tells config watches", async () => {
+      await restartWithTopics();
+      const events = await attachedSession("a");
+      await request({
+        type: "topic-watches",
+        sessionId: "a",
+        watches: [{ chat: GROUP, topic: 60 }],
+      } as never);
+      await telegram.receive(
+        inTopic(OWNER, "", false, 60, { text: undefined, forum_topic_closed: {} }),
+      );
+      await vi.waitFor(() =>
+        expect(events.find((e) => e.type === "topic-watch-ended")).toMatchObject({
+          chatId: GROUP,
+          threadId: 60,
+          reason: "closed",
+        }),
+      );
+      const listed = await request({ type: "topic-watches", sessionId: "a" } as never);
+      expect(listed.topicWatches?.session).toEqual([]);
+      // A watch on a closed topic is not taken back.
+      const restored = await request({
+        type: "topic-watches",
+        sessionId: "a",
+        watches: [{ chat: GROUP, topic: 60 }],
+      } as never);
+      expect(restored.topicWatches?.session).toEqual([]);
+
+      // The config watch hears of the close, and skips the topic while it is closed.
+      await telegram.receive(
+        inTopic(OWNER, "", false, TOPIC, { text: undefined, forum_topic_closed: {} }),
+      );
+      await vi.waitFor(() =>
+        expect(
+          events.find((e) => e.type === "topic-watch-event" && e.threadId === TOPIC),
+        ).toMatchObject({
+          chatId: GROUP,
+          threadId: TOPIC,
+          event: "topic-closed",
+          by: { id: OWNER },
+        }),
+      );
+      await telegram.receive(inTopic(FRIEND, "anyone?"));
+      await settle();
+      expect(messages(events)).toEqual([]);
+      await telegram.receive(
+        inTopic(OWNER, "", false, TOPIC, { text: undefined, forum_topic_reopened: {} }),
+      );
+      await telegram.receive(inTopic(FRIEND, "back again"));
+      await vi.waitFor(() => expect(messages(events).at(-1)).toMatchObject({ text: "back again" }));
+      // The session's watch on topic 60 heard its close too, before it ended.
+      expect(
+        events.filter((e) => e.type === "topic-watch-event").map((e) => [e.threadId, e.event]),
+      ).toEqual([
+        [60, "topic-closed"],
+        [TOPIC, "topic-closed"],
+        [TOPIC, "topic-reopened"],
+      ]);
+    });
+
+    it("queues messages and events while no session is attached, and hands them over", async () => {
+      await restartWithTopics();
+      await telegram.receive(inTopic(FRIEND, "while you were away"));
+      await telegram.receive(
+        inTopic(OWNER, "", false, TOPIC, {
+          text: undefined,
+          forum_topic_edited: { name: "Ideas" },
+        }),
+      );
+      await settle();
+      const events = await attachedSession("a");
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      expect(messages(events)[0]).toMatchObject({
+        text: "while you were away",
+        tag: { topic: { threadId: TOPIC } },
+      });
+      await vi.waitFor(() =>
+        expect(events.find((e) => e.type === "topic-watch-event")).toMatchObject({
+          event: "topic-renamed",
+        }),
+      );
+      // Handed over once.
+      await sidecar.stop();
+      await restartWithTopics();
+      const later = await attachedSession("b");
+      await settle();
+      expect(messages(later)).toEqual([]);
+    });
+
+    it("delivers an addressed message once, noting the topic, and lets a tag win", async () => {
+      await restartWithTopics([watched], [{ tag: "bug", route: "delegate", from: "all" }]);
+      const events = await attachedSession("a");
+      await telegram.receive(inTopic(FRIEND, "@test_bot look here", true));
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      expect(messages(events)[0]).toMatchObject({
+        text: "@test_bot look here",
+        tag: { addressed: true, topic: { threadId: TOPIC } },
+      });
+
+      await telegram.receive({
+        ...inTopic(FRIEND, "it crashes #bug"),
+        entities: [{ type: "hashtag", offset: 11, length: 4 }],
+      });
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(2));
+      expect(messages(events)[1]).toMatchObject({
+        text: "it crashes #bug",
+        tag: { name: "bug", route: "delegate" },
+      });
+      expect((messages(events)[1] as { tag?: { topic?: unknown } }).tag?.topic).toBeUndefined();
+      await settle();
+      expect(messages(events)).toHaveLength(2);
+    });
+  });
+
   describe("hashtag watch", () => {
     const tags: TagWatch[] = [
       { tag: "bug", route: "agent", from: "all", retention: "forever" },
@@ -4230,6 +4501,216 @@ describe("sidecar with Telegram, store and sessions", () => {
     await vi.waitFor(() => expect(events).toContainEqual({ type: "polling-resumed" }));
   });
 
+  describe("the owner's private chat with topics", () => {
+    const TOPIC = 77;
+    const inTopic = (text: string): TgMessage => ({
+      ...dm(OWNER, text),
+      is_topic_message: true,
+      message_thread_id: TOPIC,
+    });
+    const toOwner = () => telegram.sent.filter((s) => s.chatId === OWNER);
+
+    async function restartWith(changes: Partial<BotConfig>) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, ...changes },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    it("sends alerts to the topic the owner last wrote in", async () => {
+      await telegram.receive(inTopic("hello"));
+      telegram.fail({ kind: "conflict" });
+      await vi.waitFor(() =>
+        expect(toOwner().at(-1)?.text).toContain("stopped receiving Telegram messages"),
+      );
+      expect(toOwner().at(-1)?.threadId).toBe(TOPIC);
+    });
+
+    it("sends access requests there, and remembers the topic across a restart", async () => {
+      await telegram.receive(inTopic("hello"));
+      await restartWith({
+        strangers: { route: "refuse", ratePerHour: 3, askOwner: true, groups: new Map() },
+      });
+      await telegram.receive(dm(STRANGER, "let me in"));
+      const request = toOwner().find((s) => s.text.startsWith("🙋 Access request"));
+      expect(request?.threadId).toBe(TOPIC);
+      // Recorded in that topic too, so history by topic finds it.
+      const [messageId] =
+        [...telegram.keyboards.entries()].find(([, k]) =>
+          k.inline_keyboard.flat().some((b) => b.callback_data?.startsWith(`s:${STRANGER}:`)),
+        ) ?? [];
+      expect(store.threadOf(OWNER, messageId as number)).toBe(TOPIC);
+    });
+
+    it("follows the owner to another topic, and out of topics", async () => {
+      await telegram.receive(inTopic("hello"));
+      await telegram.receive({
+        ...dm(OWNER, "over here"),
+        is_topic_message: true,
+        message_thread_id: 88,
+      });
+      telegram.fail({ kind: "conflict" });
+      await vi.waitFor(() => expect(toOwner().at(-1)?.threadId).toBe(88));
+    });
+
+    it("leaves a chat without topics as it was", async () => {
+      await telegram.receive(dm(OWNER, "hello"));
+      telegram.fail({ kind: "conflict" });
+      await vi.waitFor(() =>
+        expect(toOwner().at(-1)?.text).toContain("stopped receiving Telegram messages"),
+      );
+      expect(toOwner().at(-1)?.threadId).toBeUndefined();
+    });
+
+    it("keeps a thread the session names", async () => {
+      await telegram.receive(inTopic("hello"));
+      await attachedSession("a");
+      await request({
+        type: "send",
+        sessionId: "a",
+        text: "elsewhere",
+        chatId: OWNER,
+        threadId: 5,
+      });
+      expect(toOwner().at(-1)).toMatchObject({ text: "elsewhere", threadId: 5 });
+    });
+  });
+
+  describe("standing topics in private chats with topics (#149)", () => {
+    const created = () =>
+      telegram.apiCalls
+        .filter((call) => call.method === "createForumTopic")
+        .map((call) => ({ chatId: call.params.chat_id, name: call.params.name }));
+
+    async function restartWith(changes: Partial<BotConfig> = {}) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, ...changes },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        statusDebounceMs: 20,
+        onIdle: () => {},
+        onShutdown: () => {},
+        log: () => {},
+      });
+    }
+
+    beforeEach(() => {
+      telegram.topicsEnabled = true;
+    });
+
+    /** People who wrote to the bot before its private chats had topics. */
+    async function olderChats(...ids: number[]) {
+      telegram.topicsEnabled = false;
+      await restartWith();
+      for (const id of ids) {
+        await telegram.receive(dm(id, "hi"));
+      }
+      telegram.topicsEnabled = true;
+      await restartWith();
+    }
+
+    it("gives the owner's chat General and Status, and puts the status message in Status", async () => {
+      await restartWith({ statusMessage: { enabled: true, pin: false, disconnectedAfterMs: 0 } });
+      await vi.waitFor(() =>
+        expect(telegram.sent.some((s) => s.text.includes("📟 @test_bot status"))).toBe(true),
+      );
+      const status = store.dmTopics.get(OWNER, "status");
+      expect(status).toBeDefined();
+      expect(telegram.sent.find((s) => s.text.includes("📟"))?.threadId).toBe(status);
+      expect(store.statusMessage(OWNER)?.threadId).toBe(status);
+      await telegram.receive(dm(OWNER, "hello"));
+      await vi.waitFor(() => expect(store.dmTopics.get(OWNER, "general")).toBeDefined());
+      expect(created()).toEqual([
+        { chatId: OWNER, name: "Status" },
+        { chatId: OWNER, name: "General" },
+      ]);
+    });
+
+    it("moves an older status message into the Status topic", async () => {
+      telegram.topicsEnabled = false;
+      const status = { enabled: true, pin: true, disconnectedAfterMs: 0 };
+      await restartWith({ statusMessage: status });
+      await vi.waitFor(() => expect(store.statusMessage(OWNER)?.pinned).toBe(true));
+      const old = store.statusMessage(OWNER)?.messageId;
+      telegram.topicsEnabled = true;
+      await restartWith({ statusMessage: status });
+      await vi.waitFor(() => {
+        const thread = store.dmTopics.get(OWNER, "status");
+        expect(thread).toBeDefined();
+        expect(store.statusMessage(OWNER)?.threadId).toBe(thread);
+      });
+      expect(store.statusMessage(OWNER)?.messageId).not.toBe(old);
+      expect(telegram.apiCalls).toContainEqual({
+        method: "unpinChatMessage",
+        params: { chat_id: OWNER, message_id: old },
+      });
+    });
+
+    it("creates the topics of an older chat on the first send, and sends to General", async () => {
+      await olderChats(PEN_PAL);
+      await attachedSession("a");
+      await request({ type: "send", sessionId: "a", text: "hi there", chatId: PEN_PAL });
+      const general = store.dmTopics.get(PEN_PAL, "general");
+      expect(general).toBeDefined();
+      expect(telegram.sent.at(-1)).toMatchObject({ chatId: PEN_PAL, threadId: general });
+      // Only the owner's chat has a Status topic.
+      expect(store.dmTopics.get(PEN_PAL, "status")).toBeUndefined();
+      expect(created().filter((c) => c.chatId === PEN_PAL)).toEqual([
+        { chatId: PEN_PAL, name: "General" },
+      ]);
+    });
+
+    it("sends the owner's notices to General when the owner wrote in no topic", async () => {
+      await restartWith();
+      telegram.fail({ kind: "conflict" });
+      const alert = () =>
+        telegram.sent.find((s) => s.text.includes("stopped receiving Telegram messages"));
+      await vi.waitFor(() => expect(alert()).toBeDefined());
+      expect(alert()?.threadId).toBe(store.dmTopics.get(OWNER, "general"));
+    });
+
+    it("creates a deleted General topic again and sends there", async () => {
+      await olderChats(PEN_PAL);
+      await attachedSession("a");
+      await request({ type: "send", sessionId: "a", text: "one", chatId: PEN_PAL });
+      const first = store.dmTopics.get(PEN_PAL, "general") as number;
+      telegram.goneThreads.add(first);
+      await request({ type: "send", sessionId: "a", text: "two", chatId: PEN_PAL });
+      const second = store.dmTopics.get(PEN_PAL, "general");
+      expect(second).toBeDefined();
+      expect(second).not.toBe(first);
+      expect(telegram.sent.at(-1)).toMatchObject({ text: "two", threadId: second });
+    });
+
+    it("leaves a bot without topics as it was", async () => {
+      await olderChats(PEN_PAL);
+      telegram.topicsEnabled = false;
+      await restartWith();
+      await attachedSession("b");
+      await request({ type: "send", sessionId: "b", text: "plain", chatId: PEN_PAL });
+      expect(telegram.sent.at(-1)?.threadId).toBeUndefined();
+      expect(created()).toEqual([]);
+    });
+
+    it("does nothing with dm-topics off", async () => {
+      await olderChats(PEN_PAL);
+      await restartWith({ dmTopics: false });
+      await attachedSession("a");
+      await request({ type: "send", sessionId: "a", text: "plain", chatId: PEN_PAL });
+      expect(telegram.sent.at(-1)?.threadId).toBeUndefined();
+      expect(created()).toEqual([]);
+    });
+  });
+
   describe("owner alerts", () => {
     const ownerTexts = () =>
       telegram.sent.flatMap((s, i) =>
@@ -4527,6 +5008,53 @@ describe("sidecar with Telegram, store and sessions", () => {
         method: "createForumTopic",
         params: { chat_id: OWNER, name: "PR 61" },
       });
+    });
+
+    it("creates a topic and watches it for the session in one go", async () => {
+      const events = await attachedSession("a");
+      telegram.groupRights = ["can_manage_topics"];
+      telegram.apiResults.set("createForumTopic", { message_thread_id: 78, name: "Discuss" });
+      const reply = await adminRequest({
+        kind: "topic-create",
+        name: "Discuss",
+        watch: { route: "triage", from: "allowed" },
+      });
+      expect(reply.admin).toMatchObject({
+        status: "done",
+        result: {
+          threadId: 78,
+          chatId: GROUP,
+          watch: { chatId: GROUP, threadId: 78, route: "triage", from: "allowed" },
+        },
+      });
+      const listed = await request({ type: "topic-watches", sessionId: "a" } as never);
+      expect(listed.topicWatches?.session).toMatchObject([{ chatId: GROUP, threadId: 78 }]);
+
+      // Its unaddressed messages now reach the session for the watch.
+      await telegram.receive({
+        ...inGroup(FRIEND, "what about the API?", false),
+        message_thread_id: 78,
+        is_topic_message: true,
+      });
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          type: "message",
+          text: "what about the API?",
+          tag: { route: "triage", topic: { threadId: 78 }, addressed: false },
+        }),
+      );
+
+      // A topic in the owner's private chat is created but not watched.
+      telegram.apiResults.set("createForumTopic", { message_thread_id: 6, name: "PR 62" });
+      const dm = await adminRequest(
+        { kind: "topic-create", name: "PR 62", watch: { route: "agent" } },
+        OWNER,
+      );
+      expect(dm.admin).toMatchObject({ status: "done" });
+      expect((dm.admin as { result?: Record<string, unknown> }).result?.watch).toBeUndefined();
+      await expect(
+        adminRequest({ kind: "topic-create", name: "x", watch: { route: "deterministic" } }),
+      ).rejects.toThrow(/no fixed answer/);
     });
 
     it("keeps the bot's membership, tells the owner who added it, and lists the group", async () => {

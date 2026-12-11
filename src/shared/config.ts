@@ -51,6 +51,7 @@ import {
   type TagStrangerRoute,
   type TagWatch,
 } from "./tags.js";
+import { TOPIC_EVENTS, type TopicEventName, type TopicWatch } from "./topic-watch.js";
 import {
   DEFAULT_GITHUB_BUDGET_PER_HOUR,
   DEFAULT_WATCH_INTERVAL_MS,
@@ -60,11 +61,13 @@ import {
   type GithubEventName,
   type GithubWatchConfig,
   githubRequestsPerHour,
+  isPolled,
   MIN_WATCH_INTERVAL_MS,
   type RepoWatch,
   WATCH_PLACEHOLDERS,
   type WatchConfig,
 } from "./watch.js";
+import { LOOPBACK_HOSTS, type WebhooksConfig } from "./webhooks.js";
 import {
   DEFAULT_WELCOME_MAX_PER_MINUTE,
   MAX_WELCOME_RETENTION_MS,
@@ -268,6 +271,12 @@ export interface BotConfig {
    */
   quietNotices: boolean;
   /**
+   * In private chats with topics, keep a General topic (and a Status topic in
+   * the owner's chat, for the status message) and send there what names no
+   * topic (`dm-topics`, default true). `false` turns it off.
+   */
+  dmTopics?: false;
+  /**
    * Stream the attached session's working text into a Telegram draft in the
    * private chat it is answering (`stream-drafts`, default false), until its
    * reply replaces it. Private chats only: Telegram has no drafts elsewhere.
@@ -334,6 +343,11 @@ export interface BotConfig {
    * like tags. Opt-in; the first source polls public GitHub repositories.
    */
   watch?: WatchConfig;
+  /**
+   * An HTTP listener for deliveries from outside (`webhooks:`, private config
+   * file only): GitHub's, for `watch:` repositories with `source: webhook`.
+   */
+  webhooks?: WebhooksConfig;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -965,6 +979,7 @@ export function parseConfig(
           "pins-from",
           "keep-reaction",
           "quiet-notices",
+          "dm-topics",
           "stream-drafts",
           "permission-relay",
           "permission-relay-timeout",
@@ -978,6 +993,7 @@ export function parseConfig(
           "boosts",
           "guard",
           "watch",
+          "webhooks",
         ],
         where,
       );
@@ -990,10 +1006,20 @@ export function parseConfig(
         bot.guard === undefined || bot.guard === null
           ? undefined
           : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
+      const webhooks =
+        bot.webhooks === undefined || bot.webhooks === null
+          ? undefined
+          : parseWebhooks(bot.webhooks, `${where}.webhooks`);
       const watch =
         bot.watch === undefined || bot.watch === null
           ? undefined
           : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
+      const webhookRepo = watch?.github?.repos.find((repo) => !isPolled(repo));
+      if (webhookRepo !== undefined && webhooks?.github === undefined) {
+        throw new ConfigError(
+          `${where}.watch.github.repos.${webhookRepo.repo}: source webhook needs webhooks.github with a secret for this bot`,
+        );
+      }
       const boosts =
         bot.boosts === undefined || bot.boosts === null
           ? undefined
@@ -1008,6 +1034,10 @@ export function parseConfig(
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
+      }
+      const dmTopics = bot["dm-topics"] ?? true;
+      if (typeof dmTopics !== "boolean") {
+        throw new ConfigError(`${where}: dm-topics must be true or false`);
       }
       const streamDrafts = bot["stream-drafts"] ?? false;
       if (typeof streamDrafts !== "boolean") {
@@ -1097,6 +1127,7 @@ export function parseConfig(
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...(keepReaction !== undefined && { keepReaction }),
         quietNotices,
+        ...(!dmTopics && { dmTopics: false as const }),
         ...(streamDrafts && { streamDrafts: true }),
         permissionRelay,
         permissionRelayTimeoutMs,
@@ -1114,6 +1145,7 @@ export function parseConfig(
         ...(boosts !== undefined && { boosts }),
         ...(guard !== undefined && { guard }),
         ...(watch !== undefined && { watch }),
+        ...(webhooks !== undefined && { webhooks }),
         ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
       });
     }
@@ -1122,6 +1154,7 @@ export function parseConfig(
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
   }
   checkGithubBudget(bots, source);
+  checkWebhookListeners(bots, source);
 
   const defaultBot = root["default-bot"];
   if (defaultBot !== undefined) {
@@ -2248,9 +2281,9 @@ function parseGuardAnswer(
   };
 }
 
-const WATCH_KEYS = ["github"];
+const WATCH_KEYS = ["github", "topics"];
 const GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
-const REPO_WATCH_KEYS = ["events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
+const REPO_WATCH_KEYS = ["source", "events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
 const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /**
@@ -2263,10 +2296,120 @@ const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseWatch(value: unknown, where: string, baseDir: string | undefined): WatchConfig {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, WATCH_KEYS, where);
-  if (map.github === undefined || map.github === null) {
-    return {};
+  const topics =
+    map.topics === undefined || map.topics === null
+      ? []
+      : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
+  return {
+    ...(map.github !== undefined &&
+      map.github !== null && { github: parseGithubWatch(map.github, `${where}.github`, baseDir) }),
+    ...(topics.length > 0 && { topics }),
+  };
+}
+
+/**
+ * `watch: topics:`: group chat id → topic (thread) id → a topic watch (see
+ * {@link parseTopicWatch}); an empty entry takes the defaults.
+ */
+function parseTopicWatches(
+  value: unknown,
+  where: string,
+  baseDir: string | undefined,
+): TopicWatch[] {
+  const watches: TopicWatch[] = [];
+  for (const [chatKey, topics] of Object.entries(expectMap(value, where))) {
+    const at = `${where}.${chatKey}`;
+    const chatId = Number(chatKey);
+    if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      throw new ConfigError(`${at}: topics are keyed by a group's chat id (negative)`);
+    }
+    for (const [threadKey, entry] of Object.entries(expectMap(topics, at))) {
+      const entryAt = `${at}.${threadKey}`;
+      const threadId = Number(threadKey);
+      if (!Number.isSafeInteger(threadId) || threadId <= 0) {
+        throw new ConfigError(`${entryAt}: a topic is keyed by its thread id`);
+      }
+      watches.push(
+        parseTopicWatch(chatId, threadId, entry ?? {}, entryAt, { files: true, baseDir }),
+      );
+    }
   }
-  return { github: parseGithubWatch(map.github, `${where}.github`, baseDir) };
+  return watches;
+}
+
+const TOPIC_WATCH_KEYS = ["route", "instructions", "model", "from", "events"];
+/** Keys only the owner's files may set: never a session's topic_watch request. */
+const TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
+
+/**
+ * One topic watch, from the config or from a session's topic_watch request:
+ * `route` (agent by default, delegate or triage; a topic's messages have no
+ * fixed answer, so never deterministic), the helper's `instructions` and
+ * `model`, `from` (all or allowed), the `events` it routes (TOPIC_EVENTS, all
+ * by default), and, from the owner's files only, `stranger:` (triage, or off:
+ * the default, strangers' messages are kept, never routed).
+ */
+export function parseTopicWatch(
+  chatId: number,
+  threadId: number,
+  value: unknown,
+  where: string,
+  options: TagWatchOptions = {},
+): TopicWatch {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(
+    map,
+    options.files === true ? [...TOPIC_WATCH_KEYS, ...TOPIC_WATCH_FILE_KEYS] : TOPIC_WATCH_KEYS,
+    where,
+  );
+  const readInstructions = (file: unknown, at: string): string =>
+    readInstructionsFile(file, at, options.baseDir);
+  const spec = looseRouteSpecOf(map, where, {
+    allowed: TAG_ROUTES,
+    default: "agent",
+    refused: {
+      deterministic:
+        "a topic's messages have no fixed answer; route them to agent, delegate or triage",
+    },
+    readInstructions,
+  });
+  const definition = looseRouteDefinition(spec);
+  const watch: TopicWatch = {
+    chatId,
+    threadId,
+    route: spec.route,
+    from: "all",
+    events: [...TOPIC_EVENTS],
+    ...(definition?.instructions !== undefined && { instructions: definition.instructions }),
+    ...(definition?.model !== undefined && { model: definition.model }),
+  };
+  if (map.from !== undefined) {
+    if (typeof map.from !== "string" || !(TAG_FROM as readonly string[]).includes(map.from)) {
+      throw new ConfigError(`${where}.from must be one of ${TAG_FROM.join(", ")}`);
+    }
+    watch.from = map.from as TagFrom;
+  }
+  if (map.events !== undefined) {
+    if (!Array.isArray(map.events) || map.events.length === 0) {
+      throw new ConfigError(`${where}.events must list events: ${TOPIC_EVENTS.join(", ")}`);
+    }
+    const events: TopicEventName[] = [];
+    for (const event of map.events) {
+      if (!(TOPIC_EVENTS as readonly unknown[]).includes(event)) {
+        throw new ConfigError(
+          `${where}.events: unknown event ${String(event)}; known: ${TOPIC_EVENTS.join(", ")}`,
+        );
+      }
+      if (!events.includes(event as TopicEventName)) {
+        events.push(event as TopicEventName);
+      }
+    }
+    watch.events = events;
+  }
+  if (map.stranger !== undefined) {
+    watch.stranger = parseTagStranger(map.stranger, `${where}.stranger`, readInstructions);
+  }
+  return watch;
 }
 
 function parseGithubWatch(
@@ -2377,15 +2520,103 @@ function parseRepoWatch(
   if (format !== undefined && format !== "plain" && format !== "markdown" && format !== "html") {
     throw new ConfigError(`${where}.format must be plain, markdown or html`);
   }
+  const source = map.source;
+  if (source !== undefined && source !== "poll" && source !== "webhook") {
+    throw new ConfigError(`${where}.source must be poll or webhook`);
+  }
   return {
     ...spec,
     repo,
+    ...(source === "webhook" && { source }),
     events,
     ...(typeof chat === "number" && { chat }),
     ...(typeof topic === "number" && { topic }),
     text: text.trim(),
     ...(format !== undefined && { format }),
   };
+}
+
+const WEBHOOKS_KEYS = ["listen", "base-path", "public", "github"];
+const GITHUB_WEBHOOK_KEYS = ["secret", "secret-file"];
+
+/**
+ * `webhooks:` (private config file only): `listen` (host:port, default
+ * 127.0.0.1:8470), `base-path` (a prefix such as /tlc, default none),
+ * `public: true` to allow a non-loopback address, and the secret GitHub
+ * signs deliveries with: `github.secret`, or `github.secret-file`, a file
+ * holding it (read when the listener starts; refused if group or others can
+ * read it).
+ */
+function parseWebhooks(value: unknown, where: string): WebhooksConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, WEBHOOKS_KEYS, where);
+  const listen = map.listen ?? "127.0.0.1:8470";
+  if (typeof listen !== "string") {
+    throw new ConfigError(`${where}.listen must be host:port, such as 127.0.0.1:8470`);
+  }
+  const match = /^(?:\[([^\]]+)\]|([^:]+)):(\d{1,5})$/.exec(listen.trim());
+  const port = match === null ? Number.NaN : Number(match[3]);
+  if (match === null || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new ConfigError(`${where}.listen must be host:port, such as 127.0.0.1:8470`);
+  }
+  const host = (match[1] ?? match[2]) as string;
+  if (map.public !== undefined && typeof map.public !== "boolean") {
+    throw new ConfigError(`${where}.public must be true or false`);
+  }
+  if (!LOOPBACK_HOSTS.includes(host) && map.public !== true) {
+    throw new ConfigError(
+      `${where}.listen: ${host} is not a loopback address; put a tunnel in front of 127.0.0.1, or set public: true to listen there anyway`,
+    );
+  }
+  const basePath = map["base-path"] ?? "";
+  if (
+    typeof basePath !== "string" ||
+    (basePath !== "" && !/^(\/[A-Za-z0-9._~-]+)+$/.test(basePath))
+  ) {
+    throw new ConfigError(`${where}.base-path must be a path such as /tlc (no trailing slash)`);
+  }
+  let github: WebhooksConfig["github"];
+  if (map.github !== undefined && map.github !== null) {
+    const entry = expectMap(map.github, `${where}.github`);
+    rejectUnknownKeys(entry, GITHUB_WEBHOOK_KEYS, `${where}.github`);
+    const secret = entry.secret;
+    const file = entry["secret-file"];
+    if ((secret === undefined) === (file === undefined)) {
+      throw new ConfigError(`${where}.github needs secret or secret-file (one of them)`);
+    }
+    if (file !== undefined) {
+      if (typeof file !== "string" || file.trim() === "") {
+        throw new ConfigError(`${where}.github.secret-file must be the path of the secret's file`);
+      }
+      github = { secretFile: normaliseDir(file.trim(), `${where}.github.secret-file`) };
+    } else {
+      if (typeof secret !== "string" || secret.trim().length < 16) {
+        // The value is never quoted back: it is a secret.
+        throw new ConfigError(
+          `${where}.github.secret must be the webhook secret set on GitHub, at least 16 characters`,
+        );
+      }
+      github = { secret: new Secret(secret.trim()) };
+    }
+  }
+  return { host, port, basePath, ...(github !== undefined && { github }) };
+}
+
+/** One process can bind an address: two bots may not listen on the same one. */
+function checkWebhookListeners(bots: ReadonlyMap<string, BotConfig>, source: string): void {
+  const seen = new Map<string, string>();
+  for (const bot of bots.values()) {
+    if (bot.webhooks === undefined) {
+      continue;
+    }
+    const other = seen.get(String(bot.webhooks.port));
+    if (other !== undefined) {
+      throw new ConfigError(
+        `${source}: webhooks of ${other} and ${bot.name} both listen on port ${bot.webhooks.port}; one bot hosts the listener`,
+      );
+    }
+    seen.set(String(bot.webhooks.port), bot.name);
+  }
 }
 
 /**
@@ -2568,7 +2799,7 @@ function resolvePath(value: unknown, where: string, baseDir: string | undefined)
 }
 
 /** Keys a bot's settings file may not hold: secrets stay in the private config file. */
-const SECRET_BOT_KEYS = ["api-key"];
+const SECRET_BOT_KEYS = ["api-key", "webhooks"];
 
 function readSettingsFile(file: string): string {
   return readFileSync(file, "utf8");

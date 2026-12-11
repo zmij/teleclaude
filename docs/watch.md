@@ -10,10 +10,10 @@ the same way a [hashtag watch](tags.md) routes a tagged message:
 
 Watches are opt-in: without a `watch:` section nothing is polled.
 
-The first source is **GitHub, polled anonymously**: the issues and pull requests of public
-repositories. Several more are planned as follow-ups: a token for private repositories and higher
-limits ([#137](https://github.com/zmij/teleclaude/issues/137)), webhooks instead of polling
-([#138](https://github.com/zmij/teleclaude/issues/138)), and pluggable sources
+The first source is **GitHub**: the issues and pull requests of public repositories, polled
+anonymously, or delivered by GitHub's [webhooks](#webhooks) to a listener behind a tunnel. More
+are planned as follow-ups: a token for private repositories and higher limits
+([#137](https://github.com/zmij/teleclaude/issues/137)), and pluggable sources
 ([#139](https://github.com/zmij/teleclaude/issues/139)).
 
 ## Configuration
@@ -117,10 +117,151 @@ shares that, as does anything else that calls the API without a token.
 - **Other failures:** these back off, up to an hour.
 - **Missing or private repositories:** these are retried hourly. `status` says why.
 
+## Topics
+
+A bot can also watch **forum topics** of its groups: every message in a watched topic reaches
+the watch's route without an @mention, as a watched hashtag's would. It suits a backlog topic
+where people drop ideas, or a topic a session opened to discuss something with the team.
+
+```yaml
+telegram:
+  my_bot:
+    watch:
+      topics:
+        -1001234567890: # a group (supergroup) chat id
+          57: # a topic's thread id (its link ends in it; the topics tool lists them)
+            route: triage # agent (default), delegate or triage
+            instructions: Thank people for ideas; pass on the ones that need a decision.
+            model: haiku
+            from: all # optional: all (default) or allowed (only people with access)
+            events: [message, topic-closed] # optional: default all
+            stranger: { route: triage } # optional: people without access go to triage; default dropped
+          144: {} # every message to the main session
+```
+
+The events are `message`, `topic-closed`, `topic-reopened` and `topic-renamed`. Messages go to
+the route; the topic's own changes (closed, reopened, renamed) go to the main session as a short
+notice. Helper routes take their definition as for hashtags: `instructions` (or
+`instructions-file`) and `model`, or a `triage:` / `delegate:` map. `deterministic` is refused:
+a topic's messages have no fixed answer.
+
+Who reaches the route:
+
+- People with access, as data with their access marked, like any group message.
+- People without any access are dropped by default: their messages are stored, never routed.
+  `stranger: { route: triage }` hands them to a triage model instead (never the session).
+- The bot's own messages never route. Peer bots' messages route as data, through the usual
+  [peer guards](peers.md).
+
+A message reaches the session once:
+
+- One that addresses the bot comes as a normal message, with a note that it was posted in a
+  watched topic.
+- One that carries a watched hashtag with a route goes to the hashtag's route, not the topic's.
+
+### From a session
+
+The main session manages its own topic watches with the `topic_watch` tool: `list`, `add` (a
+chat id and a thread id, with a `route`, `instructions`, `model`, `from` and `events`), `remove`
+and `reset` (drop all of the session's). A session cannot set `stranger` or an
+`instructions-file`: those are the config's. A topic the config watches keeps the config's
+watch. The plugin remembers the session's watches across reloads and sends them again after a
+sidecar restart; they end when the session disconnects or another session takes the bot over.
+
+A session that opens a topic can watch it in the same step: `manage_topics` with action `create`
+takes an optional `route` (`agent`, `delegate` or `triage`, with `instructions`, `model` and
+`from`; leave it out or give `none` for no watch). The topic is created and watched at once, and
+the result names the watch. Only group topics are watched, not topics in the bot's private chat;
+a create that waits for the owner's confirmation is not watched.
+
+### When a topic closes
+
+Closing a topic ends every session watch on it: the session is told, and the plugin forgets the
+watch (reopening the topic does not bring it back; add it again). A config watch stays, but
+skips the topic while it is closed: messages posted there meanwhile are stored, not routed. It
+picks up again when the topic reopens.
+
+### With no session attached
+
+Messages and topic events for the `agent`, `delegate` and `triage` routes wait for the next
+session, like other watch events: at most 100 per topic, the oldest dropped first. Messages older
+than the bot's `stale-after` are handed over as one backlog notice per topic instead.
+
+## Webhooks
+
+Instead of polling, GitHub can deliver a repository's events as they happen. That needs a
+listener reachable from GitHub: one bot's sidecar runs a small HTTP server, usually on
+`127.0.0.1` with a tunnel (ngrok, Cloudflare Tunnel, Tailscale Funnel, ...) in front of it.
+
+```yaml
+# ~/.config/teleclaude/config.yaml: the private file, never a settings file
+telegram:
+  my_bot:
+    api-key: "…"
+    owner-id: 987654
+    webhooks:
+      listen: 127.0.0.1:8470 # optional: the default; loopback only unless public: true
+      base-path: /tlc # optional: a prefix for every route
+      github:
+        secret-file: ~/.config/teleclaude/secrets/github-webhook # or secret: "…" inline
+```
+
+and, in the same bot's `watch:` (which may live in its settings file):
+
+```yaml
+watch:
+  github:
+    repos:
+      zmij/teleclaude:
+        source: webhook # delivered, never polled
+        route: agent
+```
+
+- **One listener:** only one process can bind an address, so one bot per machine hosts it, and
+  the config is refused when two bots would listen on the same port. In this version a bot routes
+  deliveries for its own watches only: a repository watched with `source: webhook` must be on the
+  bot that hosts the listener.
+- **The secret:** GitHub signs every delivery with it (`X-Hub-Signature-256`, an HMAC-SHA256 of the
+  body). `secret-file` points to a file holding it, read when the sidecar starts, with one trailing
+  newline or spaces trimmed. The file must be readable by its owner only (`chmod 600`); otherwise,
+  or when it is missing, the listener refuses every delivery and `status` says why. The secret is
+  at least 16 characters, and never appears in a log or in status. `webhooks:` is refused in a
+  settings file.
+- **What is accepted:** `POST <base-path>/webhooks/github` with `application/json`, at most 1 MiB,
+  correctly signed. Without a usable secret the answer is `403`, with a wrong or missing signature
+  `401`. A `ping` is answered `200`. Issue and pull request events are answered `202` and handled
+  after the answer; other events are answered `204` and ignored. A delivery id seen before (one of
+  the last 1000, since the sidecar started) is answered again but not handled twice.
+- **Routing:** an issue or pull request opened, closed (merged, for a pull request that was) or
+  reopened goes to the repository's route exactly as a polled event does, queued when no session
+  is attached. A delivery for a repository that is polled, or not watched, is ignored, so no event
+  arrives twice.
+- **No fallback poll:** a webhook repository is never polled, so it costs none of the anonymous
+  budget. A delivery missed while the sidecar was down can be redelivered from the webhook's
+  "Recent Deliveries" page on GitHub.
+- **Health:** `GET <base-path>/health` answers `ok`, for checking the tunnel.
+
+### Setting it up on GitHub
+
+On the repository (Settings → Webhooks → Add webhook), or on a GitHub App (its webhook settings):
+
+- **Payload URL:** the tunnel's address plus `<base-path>/webhooks/github`, for example
+  `https://example.ngrok.app/tlc/webhooks/github`.
+- **Content type:** `application/json`.
+- **Secret:** the same value as in `secret-file`. One way to make one:
+  `install -m 600 /dev/null ~/.config/teleclaude/secrets/github-webhook` and then
+  `openssl rand -hex 32 > ~/.config/teleclaude/secrets/github-webhook` (keep the folder `chmod 700`).
+- **Events:** Issues and Pull requests (a GitHub App also needs read access to them).
+
+The sidecar answers GitHub's first `ping`, and `/teleclaude status` then shows the time of the
+last delivery.
+
 ## Status
 
-`/teleclaude status` lists each watch with its route, events and interval, and how it's doing:
-last polled, rate-limited, failing, or not found. It also shows how many events are queued for
+`/teleclaude status` lists each watch with its route, events and interval (or "by webhook"), and
+how it's doing: last polled, last delivery, rate-limited, failing, or not found. With a listener,
+its first line says where it listens, when the last GitHub delivery came, and how many were
+refused for a bad signature. It also shows how many events are queued for
 the next session, and how many were dropped because the queue was full.
 
 The log records each event's repository, number, event and route (`watch.delivered`,
