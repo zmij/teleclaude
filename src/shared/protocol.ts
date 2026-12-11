@@ -2493,6 +2493,10 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "stickers": {
       try {
         return { id, type, sessionId, action: parseStickersAction(record.action) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
+    }
     case "command-answer": {
       const by = record.by;
       if (by !== undefined && (typeof by !== "string" || !/^[a-z]{1,16}$/.test(by))) {
