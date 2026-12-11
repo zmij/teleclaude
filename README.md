@@ -132,7 +132,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
 - [Widgets](docs/widgets.md): small HTML pages in messages that a session creates, updates and
   answers; a status dashboard example.
 - [Mini Apps](docs/apps.md): small web apps a session publishes in one call and people open from
-  an entry link the bot sends; permanent apps from the config; served on the webhook listener.
+  an entry link the bot sends; per-app storage and routes over it; permanent apps from the config;
+  served on the webhook listener.
 - [Transcribing voice notes](docs/transcription.md) (opt-in).
 - [Permission prompts in Telegram](docs/permission-relay.md) (opt-in): answer Claude Code's
   permission prompts from Telegram while they stay open in the app; the first answer counts.
@@ -247,6 +248,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       public-url: https://example.com/tlc # what your tunnel serves the listener's base-path as (https, no trailing slash)
       max-apps: 30 # optional: scratch apps at once; default 30
       max-app-bytes: 20MiB # optional: the files of one version; default 20MiB
+      storage-bytes: 5MiB # optional: what one app's storage may hold (keys and values); default 5MiB
       unused-after: 7d # optional: scratch apps nobody opened for this long are discarded (you're told a day before); default 7d
       permanent: # optional: apps served from folders, snapshotted at start and on apps reload
         board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), public or {users, dm, group, chats}
