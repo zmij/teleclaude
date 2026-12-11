@@ -25073,6 +25073,7 @@ var MAX_PUSH_BYTES = 64 * 1024;
 var CHANNEL_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 var EVENT_TYPE = /^[a-z][a-z0-9_.-]{0,39}$/;
 var STORAGE_API_RATE = { count: 120, windowMs: 6e4 };
+var AUTH_RATE = { count: 20, windowMs: 6e4 };
 var TICKET_TTL_MS = 10 * 60 * 1e3;
 var SESSION_IDLE_MS = DAY_MS;
 var SESSION_MAX_MS = 7 * DAY_MS;
@@ -35323,6 +35324,17 @@ export async function connect(options = {}) {
   if (!mount) {
     throw new AppError(probe.status === 401 ? "unauthorized" : "not_found", probe.status, "not a teleclaude app page");
   }
+  if (probe.status === 401) {
+    // Opened as a Telegram Mini App without a session yet: sign in with the launch data.
+    const tg = globalThis.Telegram && globalThis.Telegram.WebApp;
+    if (tg && tg.initData) {
+      await request(mount + "_tc/auth", {
+        method: "POST",
+        body: JSON.stringify({ initData: tg.initData }),
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+  }
   const context = await request(mount + "_tc/whoami");
   const storageUrl = (ns, key) =>
     mount + "_tc/storage/" + encodeURIComponent(ns) + "/" + encodeURIComponent(key);
@@ -35763,9 +35775,89 @@ var AppsHttp = class {
     });
     res.end(body);
   }
+  /**
+   * `<mount>_tc/auth`: signs a person in from a Telegram Mini App launch.
+   * POST `{"initData": "..."}` (Telegram.WebApp.initData) with `X-Teleclaude: 1`
+   * from the app's own origin; answers with the session cookie. Sessions
+   * from a launch use `SameSite=None; Partitioned`, since Telegram Web opens
+   * Mini Apps in a frame; writes still need the header and the Origin.
+   */
+  async #auth(req, res, app, headers) {
+    if (req.method !== "POST") {
+      json(res, 405, headers, error("bad_request", "POST only"));
+      return;
+    }
+    if (req.headers["x-teleclaude"] !== "1" || req.headers.origin !== this.#origin) {
+      json(
+        res,
+        403,
+        headers,
+        error("forbidden", "missing X-Teleclaude header or a foreign Origin")
+      );
+      return;
+    }
+    const wait = this.#limit(`${app.id}:auth`, req, { access: "public" }, AUTH_RATE);
+    if (wait !== void 0) {
+      json(res, 429, headers, error("rate_limited", "too many sign-ins"), {
+        "retry-after": String(wait)
+      });
+      return;
+    }
+    const body = await readJson(req, 8192);
+    if (!body.ok) {
+      json(res, body.status, headers, error(body.code, body.message));
+      return;
+    }
+    const initData = body.value?.initData;
+    if (typeof initData !== "string") {
+      json(res, 400, headers, error("bad_request", 'expected {"initData": string}'));
+      return;
+    }
+    const outcome = await this.#apps.launch(app, initData);
+    if ("status" in outcome) {
+      json(res, outcome.status, headers, error(outcome.code, outcome.message));
+      return;
+    }
+    const target = `${this.#apps.basePath}${app.mount}`;
+    json(
+      res,
+      200,
+      headers,
+      { user: { id: outcome.userId } },
+      {
+        "set-cookie": `tc_${app.id}=${outcome.token}; Path=${target}; Max-Age=${Math.floor(SESSION_MAX_MS / 1e3)}; HttpOnly; Secure; SameSite=None; Partitioned`
+      }
+    );
+  }
+  /**
+   * The page a person without a session gets. Opened as a Telegram Mini App
+   * (the launch data is in the URL fragment as `tgWebAppData`), it signs in
+   * through `_tc/auth` and reloads, keeping the fragment for the app's own
+   * telegram-web-app.js; anywhere else it asks for an entry link.
+   */
+  #launchPage(res, app, headers) {
+    const target = `${this.#apps.basePath}${app.mount}`;
+    const nonce = randomBytes3(16).toString("base64");
+    const message = `${app.title} needs an entry link: ask the bot (or its session) to send you one.`;
+    const script = this.#apps.launches ? `<script nonce="${nonce}">(function(){var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m)return;var p=document.getElementById("m"),k="tc_auth_"+${JSON.stringify(app.id)};var tried=Number(sessionStorage.getItem(k)||0);if(Date.now()-tried<15000){p.textContent="This browser didn't keep the app's sign-in. Open it in the Telegram app, or ask the bot for an entry link.";return;}p.textContent="Opening "+${JSON.stringify(app.title)}+"\u2026";fetch(${JSON.stringify(`${target}_tc/auth`)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify({initData:decodeURIComponent(m[1])})}).then(function(r){return r.json().then(function(b){if(r.ok){sessionStorage.setItem(k,String(Date.now()));location.reload();}else{p.textContent=(b&&b.error&&b.error.message)||"Sign-in failed.";}});}).catch(function(){p.textContent="Sign-in failed; try again.";});})();</script>` : "";
+    const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>${script}`;
+    res.writeHead(401, {
+      ...headers,
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#publicUrl}${app.mount}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff"
+    });
+    res.end(body);
+  }
   async #app(req, res, app, rest) {
     const method = req.method ?? "GET";
     const headers = this.#headers(app);
+    if (rest === `${TC_SEGMENT}/auth`) {
+      await this.#auth(req, res, app, headers);
+      return;
+    }
     const token = cookie(req, `tc_${app.id}`);
     const identified = token === void 0 ? void 0 : await this.#apps.identify(app, token);
     let person2;
@@ -35775,7 +35867,8 @@ var AppsHttp = class {
         access: identified.access,
         ...identified.session.param !== void 0 && { param: identified.session.param },
         hash: identified.hash,
-        token
+        token,
+        ...identified.session.telegram === true && { telegram: true }
       };
     } else if (app.spec.access === "public") {
       if (!this.#admitVisitor(req)) {
@@ -35791,12 +35884,7 @@ var AppsHttp = class {
       if (api || method !== "GET") {
         json(res, 401, headers, error("unauthorized", "no session: ask the bot for an entry link"));
       } else {
-        page(
-          res,
-          401,
-          `${app.title} needs an entry link: ask the bot (or its session) to send you one.`,
-          headers
-        );
+        this.#launchPage(res, app, headers);
       }
       return;
     }
@@ -35874,7 +35962,7 @@ var AppsHttp = class {
         version: app.version,
         user: { ...person2.userId !== void 0 && { id: person2.userId }, access: person2.access },
         ...person2.param !== void 0 && { param: person2.param },
-        telegram: false
+        telegram: person2.telegram === true
       });
       return;
     }
@@ -37065,6 +37153,83 @@ function tempName() {
 }
 __name(tempName, "tempName");
 
+// src/sidecar/init-data.ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+var INIT_DATA_MAX = 4096;
+var INIT_DATA_MAX_AGE_S = 3600;
+var INIT_DATA_MAX_SKEW_S = 300;
+function webAppKey(token) {
+  return createHmac("sha256", "WebAppData").update(token.reveal()).digest();
+}
+__name(webAppKey, "webAppKey");
+function checkInitData(raw, key, nowMs) {
+  if (typeof raw !== "string" || raw === "" || raw.length > INIT_DATA_MAX) {
+    return { ok: false, reason: "no init data, or too long" };
+  }
+  const fields = /* @__PURE__ */ new Map();
+  for (const [name, value] of new URLSearchParams(raw)) {
+    if (fields.has(name)) {
+      return { ok: false, reason: `duplicate field ${name}` };
+    }
+    fields.set(name, value);
+  }
+  const hash = fields.get("hash");
+  if (hash === void 0 || !/^[0-9a-f]{64}$/.test(hash)) {
+    return { ok: false, reason: "no hash" };
+  }
+  fields.delete("hash");
+  const check = [...fields.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, value]) => `${name}=${value}`).join("\n");
+  const expected = createHmac("sha256", key).update(check).digest();
+  if (!timingSafeEqual(expected, Buffer.from(hash, "hex"))) {
+    return { ok: false, reason: "bad signature" };
+  }
+  const authDate = Number(fields.get("auth_date"));
+  if (!Number.isSafeInteger(authDate) || authDate <= 0) {
+    return { ok: false, reason: "no auth_date" };
+  }
+  const now = Math.floor(nowMs / 1e3);
+  if (now - authDate > INIT_DATA_MAX_AGE_S) {
+    return { ok: false, reason: "expired" };
+  }
+  if (authDate - now > INIT_DATA_MAX_SKEW_S) {
+    return { ok: false, reason: "from the future" };
+  }
+  const userJson = fields.get("user");
+  if (userJson === void 0) {
+    return { ok: false, reason: "no user" };
+  }
+  let user;
+  try {
+    user = JSON.parse(userJson);
+  } catch {
+    return { ok: false, reason: "bad user" };
+  }
+  const id = user?.id;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+    return { ok: false, reason: "bad user" };
+  }
+  if (user.is_bot === true) {
+    return { ok: false, reason: "a bot" };
+  }
+  const startParam = fields.get("start_param");
+  const chatType = fields.get("chat_type");
+  return {
+    ok: true,
+    data: {
+      userId: id,
+      authDate,
+      ...startParam !== void 0 && startParam !== "" && { startParam },
+      ...chatType !== void 0 && { chatType }
+    }
+  };
+}
+__name(checkInitData, "checkInitData");
+function splitStartParam(value) {
+  const at = value.indexOf("--");
+  return at < 0 ? { app: value } : { app: value.slice(0, at), param: value.slice(at + 2) };
+}
+__name(splitStartParam, "splitStartParam");
+
 // src/sidecar/apps-service.ts
 var DISCARDED_KEPT_MS = 7 * DAY_MS;
 var SWEEP_INTERVAL_MS = 10 * 60 * 1e3;
@@ -37925,7 +38090,14 @@ var AppsService = class {
         ...target.replyToEphemeral !== void 0 && { replyToEphemeral: target.replyToEphemeral },
         text: target.text ?? `${app.title}: tap the button to open it. The link works once, for 10 minutes.`,
         button: `Open ${app.title}`.slice(0, 64),
-        url: `${this.#deps.config.publicUrl}/_tc/enter/${ticket}`
+        url: `${this.#deps.config.publicUrl}/_tc/enter/${ticket}`,
+        // A Mini App launch carries no parameter of ours, so only plain opens get one.
+        ...this.launches && target.param === void 0 && {
+          webApp: {
+            url: this.url(app),
+            text: target.text ?? `${app.title}: tap the button to open it here in Telegram. "Open in browser" works once, for 10 minutes.`
+          }
+        }
       });
       this.#deps.events.info("apps.link_sent", "an entry link was sent", {
         app: app.id,
@@ -38011,6 +38183,67 @@ var AppsService = class {
       user_id: taken.userId
     });
     return { app, token };
+  }
+  /**
+   * Signs a person in from a Telegram Mini App launch (`<mount>_tc/auth`):
+   * checks initData's signature and age, binds a link launch's `start_param`
+   * to this app, decides access as for an entry link, and starts the same
+   * kind of session.
+   */
+  async launch(app, raw) {
+    const check = this.#deps.checkInitData;
+    if (check === void 0) {
+      return { status: 404, code: "not_found", message: "Mini App launches are not set up" };
+    }
+    const checked = check(raw, this.#now());
+    if (!checked.ok) {
+      this.#deps.events.info("apps.launch_refused", "a Mini App launch was refused", {
+        app: app.id,
+        reason: checked.reason
+      });
+      return {
+        status: 401,
+        code: "unauthorized",
+        message: `launch data refused: ${checked.reason}`
+      };
+    }
+    const { userId, startParam } = checked.data;
+    let param;
+    if (startParam !== void 0) {
+      const split = splitStartParam(startParam);
+      if (split.app !== app.id) {
+        return { status: 403, code: "forbidden", message: "this launch is for another app" };
+      }
+      param = split.param;
+    }
+    if (await this.openerAccess(app.spec.access, userId) === void 0) {
+      this.#deps.events.info("apps.launch_refused", "a Mini App launch was refused", {
+        app: app.id,
+        user_id: userId,
+        reason: "no access"
+      });
+      return { status: 403, code: "forbidden", message: "you may not open this app" };
+    }
+    const token = newToken();
+    const now = this.#now();
+    this.#deps.store.addSession(hashToken(token), {
+      app: app.id,
+      userId,
+      ...param !== void 0 && param !== "" && { param },
+      createdAt: now,
+      lastAt: now,
+      telegram: true
+    });
+    this.touch(app);
+    this.#deps.events.info("apps.launched", "a Mini App launch signed someone in", {
+      app: app.id,
+      user_id: userId
+    });
+    return { token, userId };
+  }
+  /** Whether Mini App launches can sign people in. */
+  get launches() {
+    return this.#deps.checkInitData !== void 0;
   }
   /** The person a session cookie stands for, if it is current and they still have access. */
   async identify(app, token) {
@@ -46571,7 +46804,8 @@ var APPS_SCHEMA = `
     user_id     INTEGER NOT NULL,
     param       TEXT,
     created_at  INTEGER NOT NULL,
-    last_at     INTEGER NOT NULL
+    last_at     INTEGER NOT NULL,
+    via         TEXT                  -- 'telegram': started from a Mini App launch (initData)
   );
   CREATE INDEX IF NOT EXISTS app_sessions_by_app ON app_sessions (app);
   CREATE TABLE IF NOT EXISTS app_tickets (
@@ -46802,26 +47036,28 @@ var AppStore = class {
   }
   addSession(hash, session) {
     this.#db.prepare(
-      "INSERT INTO app_sessions (token_hash, app, user_id, param, created_at, last_at) VALUES (?, ?, ?, ?, ?, ?)"
+      "INSERT INTO app_sessions (token_hash, app, user_id, param, created_at, last_at, via) VALUES (?, ?, ?, ?, ?, ?, ?)"
     ).run(
       hash,
       session.app,
       session.userId,
       session.param ?? null,
       session.createdAt,
-      session.lastAt
+      session.lastAt,
+      session.telegram === true ? "telegram" : null
     );
   }
   session(hash) {
     const row = this.#db.prepare(
-      "SELECT app, user_id, param, created_at, last_at FROM app_sessions WHERE token_hash = ?"
+      "SELECT app, user_id, param, created_at, last_at, via FROM app_sessions WHERE token_hash = ?"
     ).get(hash);
     return row === void 0 ? void 0 : {
       app: row.app,
       userId: row.user_id,
       ...row.param !== null && { param: row.param },
       createdAt: row.created_at,
-      lastAt: row.last_at
+      lastAt: row.last_at,
+      ...row.via === "telegram" && { telegram: true }
     };
   }
   slideSession(hash, at) {
@@ -47997,7 +48233,7 @@ function storePath(bot, dir = dataDir()) {
   return path14.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 36;
+var SCHEMA_VERSION = 37;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -48473,6 +48709,10 @@ var MessageStore = class _MessageStore {
     db.exec(APP_STORAGE_SCHEMA);
     db.exec(STICKER_SETS_SCHEMA);
     db.exec(APP_CHANNELS_SCHEMA);
+    const appSessionColumns = db.prepare("PRAGMA table_info(app_sessions)").all();
+    if (!appSessionColumns.some((column) => column.name === "via")) {
+      db.exec("ALTER TABLE app_sessions ADD COLUMN via TEXT");
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -51642,7 +51882,7 @@ var WatchService = class {
 };
 
 // src/sidecar/webhook-server.ts
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac as createHmac2, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 import { readFile as readFile9, stat as stat10 } from "node:fs/promises";
 import { createServer as createServer2 } from "node:http";
 var REMEMBERED_DELIVERIES = 1e3;
@@ -51909,8 +52149,8 @@ function signatureMatches(secret, body, signature) {
     return false;
   }
   const given = Buffer.from(signature.slice("sha256=".length), "hex");
-  const expected = createHmac("sha256", secret).update(body).digest();
-  return given.length === expected.length && timingSafeEqual(given, expected);
+  const expected = createHmac2("sha256", secret).update(body).digest();
+  return given.length === expected.length && timingSafeEqual2(given, expected);
 }
 __name(signatureMatches, "signatureMatches");
 
@@ -54678,11 +54918,22 @@ async function startSidecar(deps) {
       }
     }
     const threadId = await dmThreads.resolve(link.userId, void 0);
-    const messageIds = await telegram.send(link.userId, link.text, { threadId, replyMarkup });
-    recordSent({ chatId: link.userId, threadId, messageIds, text: link.text, by: "sidecar" });
+    const text3 = link.webApp?.text ?? link.text;
+    const privateMarkup = link.webApp === void 0 ? replyMarkup : {
+      inline_keyboard: [
+        [{ text: link.button, web_app: { url: link.webApp.url } }],
+        [{ text: "Open in browser", url: link.url }]
+      ]
+    };
+    const messageIds = await telegram.send(link.userId, text3, {
+      threadId,
+      replyMarkup: privateMarkup
+    });
+    recordSent({ chatId: link.userId, threadId, messageIds, text: text3, by: "sidecar" });
     return link.chatId !== void 0 && link.chatId < 0 ? "in their private chat: the group can't take an ephemeral message now" : "in their private chat";
   }, "sendAppLink");
   if (bot.apps !== void 0 && bot.webhooks !== void 0) {
+    const appsKey = webAppKey(bot.token);
     apps = new AppsService({
       config: bot.apps,
       basePath: bot.webhooks.basePath,
@@ -54694,6 +54945,7 @@ async function startSidecar(deps) {
         await telegram.memberStatus(chatId, userId)
       ), "isMember"),
       sendLink: sendAppLink,
+      checkInitData: /* @__PURE__ */ __name((raw, now2) => checkInitData(raw, appsKey, now2), "checkInitData"),
       notifyOwner: /* @__PURE__ */ __name(async (text3) => {
         await sendText(bot.ownerId, text3, void 0, "sidecar", { silent: true });
       }, "notifyOwner"),
