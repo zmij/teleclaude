@@ -131,6 +131,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
   [Messages](docs/messages.md#buttons).
 - [Widgets](docs/widgets.md): small HTML pages in messages that a session creates, updates and
   answers; a status dashboard example.
+- [Stickers](docs/stickers.md): sticker files from pictures and GIFs (cut-out, outline), and the
+  bot's own sticker sets.
 - [Mini Apps](docs/apps.md): small web apps a session publishes in one call and people open from
   an entry link the bot sends; per-app storage and routes over it; permanent apps from the config;
   served on the webhook listener.

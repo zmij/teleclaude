@@ -10,7 +10,8 @@ with the caption, and the message id. Nothing is downloaded unless Claude asks.
   a generated name, never the sender's file name, and returns the path, type and size.
 - The file belongs to the session, which deletes it when done; the sidecar keeps no files.
 - Telegram lets bots download at most 20 MB.
-- Stickers and video notes are only described. Voice messages can be downloaded, and turned into
+- Video notes are only described; stickers download as `.webp`, `.tgs` or `.webm` (see
+  [Stickers](stickers.md) for making and sending them). Voice messages can be downloaded, and turned into
   text with `transcribe` once [transcription](transcription.md) is set up.
 
 ## Sending files

@@ -10596,6 +10596,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.welcome !== void 0 && { welcome: message.welcome },
         ...message.guard !== void 0 && { guard: message.guard },
         ...message.apps !== void 0 && { apps: message.apps },
+        ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer }
       });
     } else {
