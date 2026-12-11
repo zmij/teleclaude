@@ -28,6 +28,7 @@ import {
   type TranscribeResult,
   type UsageReport,
 } from "./protocol.js";
+import type { StickersOutcome } from "./stickers.js";
 import type { TagsResult } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsResult } from "./telemetry/query.js";
@@ -78,6 +79,7 @@ export interface Reply {
   welcome?: WelcomeOutcome;
   guard?: GuardOutcome;
   apps?: AppsOutcome;
+  stickers?: StickersOutcome;
 }
 
 /** A connection to a sidecar's IPC socket. */
@@ -195,6 +197,7 @@ export class SidecarConnection {
         ...(message.welcome !== undefined && { welcome: message.welcome }),
         ...(message.guard !== undefined && { guard: message.guard }),
         ...(message.apps !== undefined && { apps: message.apps }),
+        ...(message.stickers !== undefined && { stickers: message.stickers }),
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

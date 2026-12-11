@@ -25,7 +25,7 @@ export type MediaKind =
   | "sticker"
   | "video_note";
 
-/** Kinds the session may download; stickers and video notes are only described. */
+/** Kinds the session may download; video notes are only described. */
 export const DOWNLOADABLE: readonly MediaKind[] = [
   "photo",
   "document",
@@ -33,6 +33,7 @@ export const DOWNLOADABLE: readonly MediaKind[] = [
   "audio",
   "voice",
   "animation",
+  "sticker",
 ];
 
 /** The media of one message, as stored. */
@@ -66,6 +67,9 @@ interface TgFile {
   duration?: number | undefined;
   length?: number | undefined;
   emoji?: string | undefined;
+  /** Stickers: a TGS animation, or a WEBM video. */
+  is_animated?: boolean | undefined;
+  is_video?: boolean | undefined;
 }
 
 /** The media fields of a Telegram message. */
@@ -100,10 +104,19 @@ export function mediaOf(message: TgMedia): MediaInfo | undefined {
   ];
   for (const [kind, file] of kinds) {
     if (file !== undefined) {
-      return fromFile(kind, file);
+      return fromFile(kind, file, kind === "sticker" ? stickerMime(file) : undefined);
     }
   }
   return undefined;
+}
+
+/** Telegram gives stickers no MIME type: static ones are WEBP, animated TGS, video WEBM. */
+function stickerMime(file: TgFile): string {
+  return file.is_animated === true
+    ? "application/x-tgsticker"
+    : file.is_video === true
+      ? "video/webm"
+      : "image/webp";
 }
 
 function fromFile(kind: MediaKind, file: TgFile, mime?: string): MediaInfo {
@@ -221,6 +234,7 @@ const MIME_EXTENSIONS: Record<string, string> = {
   "application/pdf": "pdf",
   "application/zip": "zip",
   "text/plain": "txt",
+  "application/x-tgsticker": "tgs",
 };
 
 const KIND_EXTENSIONS: Partial<Record<MediaKind, string>> = {
@@ -229,6 +243,7 @@ const KIND_EXTENSIONS: Partial<Record<MediaKind, string>> = {
   video: "mp4",
   animation: "mp4",
   video_note: "mp4",
+  sticker: "webp",
 };
 
 /**
@@ -258,7 +273,7 @@ export function downloadName(
 }
 
 /** Kinds a session may send. */
-export type SendKind = "photo" | "document" | "video" | "audio" | "voice" | "animation";
+export type SendKind = "photo" | "document" | "video" | "audio" | "voice" | "animation" | "sticker";
 export const SEND_KINDS: readonly SendKind[] = [
   "photo",
   "document",
@@ -266,6 +281,7 @@ export const SEND_KINDS: readonly SendKind[] = [
   "audio",
   "voice",
   "animation",
+  "sticker",
 ];
 
 const EXTENSION_KINDS: Record<string, SendKind> = {
@@ -305,5 +321,5 @@ export function albumProblem(kinds: readonly SendKind[]): string | undefined {
   if (visual || one) {
     return undefined;
   }
-  return "an album can mix photos and videos, or hold only documents or only audio; voice messages and GIFs go one at a time (send them separately, or as documents)";
+  return "an album can mix photos and videos, or hold only documents or only audio; voice messages, GIFs and stickers go one at a time (send them separately, or as documents)";
 }

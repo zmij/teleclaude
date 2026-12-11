@@ -442,6 +442,12 @@ export interface TelegramPort {
    * topics, pins, invite links, members…) and returns Telegram's result.
    */
   callApi(method: string, params: Record<string, unknown>): Promise<unknown>;
+  /**
+   * As callApi, for methods that upload files (the sticker methods): any
+   * `{ localFile: path }` in the parameters, at any depth, is uploaded as
+   * that file. The method name comes from the sidecar's own code.
+   */
+  callApiWithFiles(method: string, params: Record<string, unknown>): Promise<unknown>;
   /** Sets a group's photo from a local file. */
   setChatPhoto(chatId: number, path: string): Promise<void>;
   /** Publishes a command list for Telegram's command menu, in a scope (default: everywhere). */
@@ -677,6 +683,15 @@ export class Telegram implements TelegramPort {
           return this.#api.sendVoice(chatId, input, common);
         case "document":
           return this.#api.sendDocument(chatId, input, common);
+        case "sticker": {
+          // Stickers take no caption.
+          const {
+            caption: _caption,
+            caption_entities: _entities,
+            ...rest
+          } = common as Record<string, unknown>;
+          return this.#api.sendSticker(chatId, input, rest);
+        }
       }
     })();
     return sentId(sent, options.ephemeral);
@@ -698,6 +713,9 @@ export class Telegram implements TelegramPort {
           options.captionEntities.length > 0 && { caption_entities: options.captionEntities }),
         ...(options.spoiler === true &&
           (file.kind === "photo" || file.kind === "video") && { has_spoiler: true }),
+        // Telegram sniffs a document's content and takes a .webp for a sticker, which an
+        // album can't hold ("wrong file identifier"): documents go as plain files.
+        ...(file.kind === "document" && { disable_content_type_detection: true }),
       };
       return item as InputMediaPhoto | InputMediaVideo | InputMediaAudio | InputMediaDocument;
     });
@@ -897,6 +915,11 @@ export class Telegram implements TelegramPort {
       throw new Error(`unknown Bot API method ${method}`);
     }
     return call.call(this.#api.raw, params);
+  }
+
+  async callApiWithFiles(method: string, params: Record<string, unknown>): Promise<unknown> {
+    // grammY uploads an InputFile wherever it sits in the payload (attach:// for nested ones).
+    return this.callApi(method, withInputFiles(params) as Record<string, unknown>);
   }
 
   async setChatPhoto(chatId: number, path: string): Promise<void> {
@@ -1314,4 +1337,20 @@ export function fileDownloadUrl(
 ): string {
   const prefix = environment === "test" ? "test/" : "";
   return `https://api.telegram.org/file/bot${token}/${prefix}${filePath}`;
+}
+
+/** Replaces each `{ localFile: path }` in a Bot API payload with an InputFile, at any depth. */
+export function withInputFiles(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(withInputFiles);
+  }
+  if (value !== null && typeof value === "object" && !(value instanceof InputFile)) {
+    const map = value as Record<string, unknown>;
+    const keys = Object.keys(map);
+    if (keys.length === 1 && keys[0] === "localFile" && typeof map.localFile === "string") {
+      return new InputFile(map.localFile);
+    }
+    return Object.fromEntries(keys.map((key) => [key, withInputFiles(map[key])]));
+  }
+  return value;
 }

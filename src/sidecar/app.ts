@@ -48,6 +48,7 @@ import {
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSidecar } from "../shared/restart.js";
+import type { StickersAction } from "../shared/stickers.js";
 import { byPriority, type TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
 import { Logger } from "../shared/telemetry/logger.js";
@@ -109,6 +110,7 @@ import {
   SidecarServer,
 } from "./server.js";
 import { StatusBoard } from "./status-message.js";
+import { StickerService } from "./stickers.js";
 import { dataDir, KEEP_FOREVER, type MessageStore } from "./store.js";
 import { AccessRequests, StrangerGate } from "./strangers.js";
 import { hashtagsOf, matchTags, type TagMatch, tagDelivery, tagRetention } from "./tags.js";
@@ -485,6 +487,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       }
     },
     now,
+  });
+
+  // Stickers (#163): sticker files and the bot's sticker sets, for sessions (and code commands, #165).
+  const stickers = new StickerService({
+    telegram,
+    store: store.stickers,
+    botUsername: () => identity.username,
+    ownerId: bot.ownerId,
+    mediaFor: (chatId, messageId) => store.mediaFor(chatId, messageId),
+    defaultChat: () => bot.ownerId,
   });
 
   // Mini Apps (apps:), created with the webhook listener they are served on.
@@ -3498,6 +3510,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     ...(apps !== undefined && {
       apps: (action: AppsAction) => (apps as AppsService).run(action, sessionBy()),
     }),
+    // The attached session acts for the owner; the server checked the chats it reaches.
+    stickers: (action: StickersAction) =>
+      stickers.run(action, { userId: bot.ownerId, owner: true }),
     access: (ask) =>
       handleAccessRequest(
         {

@@ -47,6 +47,7 @@ import {
   SessionStore,
   upgradeSessionSettings,
 } from "./session-store.js";
+import { STICKER_SETS_SCHEMA, StickerSetStore } from "./sticker-store.js";
 import { WATCH_SCHEMA, WatchStore } from "./watch-store.js";
 
 /** The id of the message a message really replies to, for the store: none for an ephemeral target or a forum topic's first message. */
@@ -78,7 +79,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 34;
+const SCHEMA_VERSION = 35;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -650,6 +651,8 @@ export class MessageStore {
   readonly dmTopics: DmTopicStore;
   /** Mini Apps: the apps served, browser sessions and entry-link tickets. */
   readonly apps: AppStore;
+  /** The sticker sets the bot created. */
+  readonly stickers: StickerSetStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -668,6 +671,7 @@ export class MessageStore {
     this.watch = new WatchStore(db);
     this.dmTopics = new DmTopicStore(db);
     this.apps = new AppStore(db);
+    this.stickers = new StickerSetStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -846,6 +850,7 @@ export class MessageStore {
     db.exec(DM_TOPICS_SCHEMA); // 31 → 32: standing topics of private chats
     db.exec(APPS_SCHEMA); // 32 → 33: Mini Apps, their sessions and entry-link tickets
     db.exec(APP_STORAGE_SCHEMA); // 33 → 34: Mini Apps' storage
+    db.exec(STICKER_SETS_SCHEMA); // 34 → 35: the sticker sets the bot created
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

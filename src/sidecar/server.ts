@@ -55,6 +55,7 @@ import {
   type UsageReport,
 } from "../shared/protocol.js";
 import { customReaction } from "../shared/reactions.js";
+import type { StickerSource, StickersAction, StickersOutcome } from "../shared/stickers.js";
 import {
   applyTagOverrides,
   describeTagWatch,
@@ -266,6 +267,11 @@ export interface SidecarServerOptions {
   }) => Promise<GuardOutcome>;
   /** Mini Apps (`apps:`): runs the attached session's request. Throws to refuse, with every reason. */
   apps?: (action: AppsAction) => Promise<AppsOutcome>;
+  /**
+   * Stickers: runs the attached session's request (as the owner); the chats it
+   * reaches are checked here first. Throws to refuse, with the reason.
+   */
+  stickers?: (action: StickersAction) => Promise<StickersOutcome>;
   /** Metrics and spans for requests and session events (tests may leave it out). */
   telemetry?: SidecarTelemetry;
   /** The metrics snapshot for `metrics` requests. */
@@ -1475,6 +1481,35 @@ export class SidecarServer {
         }
         return;
       }
+      case "stickers": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.stickers;
+        if (run === undefined) {
+          this.#respond(connection, id, "stickers-failed", "this sidecar does not handle stickers");
+          return;
+        }
+        // The chats the action reaches (a send's, a source message's), the owner's by default.
+        const action = withDefaultChat(request.action, this.#options.ownerChatId);
+        if (chatsOf(action).some((chat) => !this.#options.canSendTo(chat))) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "only the owner's chat and chats where an allowed user addressed the bot, and groups the bot is in",
+          );
+          return;
+        }
+        try {
+          const stickers = await run(action);
+          this.#write(connection, { type: "response", id, ok: true, stickers });
+        } catch (error) {
+          this.#respond(connection, id, "stickers-failed", error as Error);
+        }
+        return;
+      }
       case "guard-decide": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
@@ -1998,4 +2033,65 @@ function buttonsOf(request: ButtonsOption): ButtonsOption | undefined {
         ...(request.once === true && { once: true }),
         ...(request.who !== undefined && { who: request.who }),
       };
+}
+
+/** The chats a stickers action reaches: a send's, and its source messages'. */
+function chatsOf(action: StickersAction): number[] {
+  const chats: number[] = [];
+  const source = (entry: StickerSource | undefined) => {
+    if (entry !== undefined && "messageId" in entry && entry.chatId !== undefined) {
+      chats.push(entry.chatId);
+    }
+  };
+  if (action.kind === "create") {
+    source(action.source);
+    return chats;
+  }
+  switch (action.op) {
+    case "create":
+      for (const sticker of action.stickers) {
+        source(sticker.source);
+      }
+      break;
+    case "add":
+    case "replace":
+      source(action.sticker.source);
+      break;
+    case "thumbnail":
+      source(action.source);
+      break;
+    case "send":
+      if (action.chatId !== undefined) {
+        chats.push(action.chatId);
+      }
+      break;
+    default:
+      break;
+  }
+  return chats;
+}
+
+/** The action with `chatId` filled in wherever it names a message or a send without a chat. */
+function withDefaultChat(action: StickersAction, chatId: number): StickersAction {
+  const fill = (source: StickerSource): StickerSource =>
+    "messageId" in source ? { ...source, chatId: source.chatId ?? chatId } : source;
+  if (action.kind === "create") {
+    return { ...action, source: fill(action.source) };
+  }
+  switch (action.op) {
+    case "create":
+      return {
+        ...action,
+        stickers: action.stickers.map((sticker) => ({ ...sticker, source: fill(sticker.source) })),
+      };
+    case "add":
+    case "replace":
+      return { ...action, sticker: { ...action.sticker, source: fill(action.sticker.source) } };
+    case "thumbnail":
+      return action.source === undefined ? action : { ...action, source: fill(action.source) };
+    case "send":
+      return { ...action, chatId: action.chatId ?? chatId };
+    default:
+      return action;
+  }
 }

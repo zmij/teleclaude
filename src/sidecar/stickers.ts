@@ -1,0 +1,584 @@
+/**
+ * Stickers (#163): makes sticker files from pictures and manages the bot's
+ * sticker sets through the Bot API.
+ *
+ * The one entry point is `StickerService.run(action, actor)`: sessions reach
+ * it through the `stickers` request, and code commands (#165) and app routes
+ * call it the same way. Every action is validated first
+ * (`parseStickersAction` in src/shared/stickers.ts); failures throw an Error
+ * whose message is the reason, for the caller to pass on. Outcomes never hold
+ * Telegram file ids.
+ *
+ * Which chats a send may go to is the caller's check (sessions: the server's
+ * canSendTo; code commands: the invocation's chat).
+ */
+
+import { createHash } from "node:crypto";
+import { lstat, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  fullSetName,
+  type StickerCleanup,
+  type StickerFile,
+  type StickerInput,
+  type StickerSetView,
+  type StickerSource,
+  type StickersAction,
+  type StickersOutcome,
+  setUrl,
+} from "../shared/stickers.js";
+import {
+  cutOut,
+  decode,
+  decodeProblem,
+  encodePng,
+  fitSize,
+  MAX_INPUT_BYTES,
+  outline,
+  posterize,
+  type Rgba,
+  resize,
+  sniff,
+  trim,
+} from "./image.js";
+import type { MediaInfo } from "./media.js";
+import type { StickerSetStore } from "./sticker-store.js";
+import type { TelegramPort } from "./telegram.js";
+import {
+  encodeVideoSticker,
+  ffmpegEncoder,
+  MAX_VIDEO_STICKER_BYTES,
+  sniffVideo,
+  type VideoEncoder,
+  type VideoFormat,
+} from "./video-sticker.js";
+
+/** Telegram's limits for static stickers and set thumbnails. */
+export const STICKER_SIDE = 512;
+export const MAX_STICKER_BYTES = 512 * 1024;
+export const THUMBNAIL_SIDE = 100;
+export const MAX_THUMBNAIL_BYTES = 128 * 1024;
+const DEFAULT_EMOJI = ["🙂"];
+
+/** Who runs an action: deleting a set is the owner's. */
+export interface StickerActor {
+  userId: number;
+  owner: boolean;
+}
+
+export interface StickerServiceOptions {
+  telegram: Pick<TelegramPort, "callApiWithFiles" | "downloadFile">;
+  store: StickerSetStore;
+  /** The bot's username (set names end in _by_<it>). */
+  botUsername: () => string;
+  ownerId: number;
+  /** A stored message's media, for sources given by message id. */
+  mediaFor: (chatId: number, messageId: number) => MediaInfo | undefined;
+  /** The chat a source or send means when it names none (the latest chat). */
+  defaultChat: () => number;
+  /** Encodes video stickers; default ffmpeg on the PATH (tests pass a fake). */
+  videoEncoder?: VideoEncoder;
+  now?: () => number;
+}
+
+/** A sticker as Telegram's getStickerSet returns it (the parts read here). */
+interface TgSticker {
+  file_id: string;
+  file_unique_id: string;
+  emoji?: string;
+}
+
+interface TgStickerSet {
+  name: string;
+  title: string;
+  stickers: TgSticker[];
+}
+
+/** A sticker ready to hand Telegram: a local file to upload, or a file id it already has. */
+type Prepared = ({ localFile: string } | { fileId: string }) & { format: "static" | "video" };
+
+export class StickerService {
+  readonly #o: StickerServiceOptions;
+
+  constructor(options: StickerServiceOptions) {
+    this.#o = options;
+  }
+
+  async run(action: StickersAction, actor: StickerActor): Promise<StickersOutcome> {
+    if (action.kind === "create") {
+      const sticker = await this.makeFile(action.source, action.dir, action.cleanup);
+      return {
+        summary: `made a ${sticker.format === "video" ? "video" : `${sticker.width}×${sticker.height}`} sticker, ${Math.round(sticker.bytes / 1024)} KB: ${sticker.path}`,
+        sticker,
+      };
+    }
+    if (action.op === "list") {
+      const sets = this.#o.store.all().map(
+        (set): StickerSetView => ({
+          name: set.name,
+          title: set.title,
+          url: setUrl(set.name),
+          ownerId: set.ownerId,
+          createdAt: set.createdAt,
+        }),
+      );
+      return {
+        summary:
+          sets.length === 0
+            ? "the bot has created no sticker sets"
+            : `${sets.length} sticker set(s)`,
+        sets,
+      };
+    }
+    const name = fullSetName(action.name, this.#o.botUsername());
+    switch (action.op) {
+      case "create":
+        return this.#withTemp(async (temp) => {
+          const ownerId = action.userId ?? this.#o.ownerId;
+          const notes: string[] = [];
+          const stickers = [];
+          for (const input of action.stickers) {
+            stickers.push(await this.#inputSticker(input, temp, notes));
+          }
+          await this.#call("createNewStickerSet", {
+            user_id: ownerId,
+            name,
+            title: action.title,
+            stickers,
+          });
+          this.#o.store.add({ name, title: action.title, ownerId, createdAt: this.#now() });
+          const set = await this.#view(name);
+          return {
+            summary: `created ${set.url} with ${stickers.length} sticker(s)`,
+            set,
+            ...(notes.length > 0 && { notes }),
+          };
+        });
+      case "add":
+        return this.#withTemp(async (temp) => {
+          const notes: string[] = [];
+          await this.#call("addStickerToSet", {
+            user_id: this.#ownerOf(name),
+            name,
+            sticker: await this.#inputSticker(action.sticker, temp, notes),
+          });
+          const set = await this.#view(name);
+          return {
+            summary: `added sticker ${(set.count ?? 1) - 1} to ${set.url}`,
+            set,
+            ...(notes.length > 0 && { notes }),
+          };
+        });
+      case "remove": {
+        const sticker = await this.#at(name, action.position);
+        await this.#call("deleteStickerFromSet", { sticker: sticker.file_id });
+        return {
+          summary: `removed sticker ${action.position} from ${setUrl(name)}`,
+          set: await this.#view(name),
+        };
+      }
+      case "move": {
+        const sticker = await this.#at(name, action.position);
+        await this.#call("setStickerPositionInSet", {
+          sticker: sticker.file_id,
+          position: action.to,
+        });
+        return {
+          summary: `moved sticker ${action.position} to ${action.to}`,
+          set: await this.#view(name),
+        };
+      }
+      case "replace":
+        return this.#withTemp(async (temp) => {
+          const notes: string[] = [];
+          const old = await this.#at(name, action.position);
+          await this.#call("replaceStickerInSet", {
+            user_id: this.#ownerOf(name),
+            name,
+            old_sticker: old.file_id,
+            sticker: await this.#inputSticker(action.sticker, temp, notes),
+          });
+          return {
+            summary: `replaced sticker ${action.position}`,
+            set: await this.#view(name),
+            ...(notes.length > 0 && { notes }),
+          };
+        });
+      case "emoji": {
+        const sticker = await this.#at(name, action.position);
+        await this.#call("setStickerEmojiList", {
+          sticker: sticker.file_id,
+          emoji_list: action.emoji,
+        });
+        return { summary: `sticker ${action.position} now stands for ${action.emoji.join("")}` };
+      }
+      case "keywords": {
+        const sticker = await this.#at(name, action.position);
+        await this.#call("setStickerKeywords", {
+          sticker: sticker.file_id,
+          keywords: action.keywords,
+        });
+        return {
+          summary: `set ${action.keywords.length} keyword(s) on sticker ${action.position}`,
+        };
+      }
+      case "title":
+        await this.#call("setStickerSetTitle", { name, title: action.title });
+        this.#o.store.setTitle(name, action.title);
+        return { summary: `renamed ${setUrl(name)} to ${JSON.stringify(action.title)}` };
+      case "thumbnail":
+        return this.#withTemp(async (temp) => {
+          const notes: string[] = [];
+          const thumbnail =
+            action.source === undefined
+              ? undefined
+              : await this.#prepare(action.source, temp, notes, "thumbnail");
+          await this.#call("setStickerSetThumbnail", {
+            name,
+            user_id: this.#ownerOf(name),
+            format: thumbnail?.format ?? "static",
+            ...(thumbnail !== undefined && {
+              thumbnail:
+                "fileId" in thumbnail ? thumbnail.fileId : { localFile: thumbnail.localFile },
+            }),
+          });
+          return {
+            summary:
+              thumbnail === undefined
+                ? "cleared the set's thumbnail (Telegram shows the first sticker)"
+                : "set the thumbnail",
+            ...(notes.length > 0 && { notes }),
+          };
+        });
+      case "delete":
+        if (!actor.owner) {
+          throw new Error("only the bot's owner may delete a sticker set");
+        }
+        await this.#call("deleteStickerSet", { name });
+        this.#o.store.remove(name);
+        return { summary: `deleted ${name}` };
+      case "info":
+        return this.#info(name);
+      case "send": {
+        const sticker = await this.#at(name, action.position);
+        const chatId = action.chatId ?? this.#o.defaultChat();
+        const sent = (await this.#call("sendSticker", {
+          chat_id: chatId,
+          sticker: sticker.file_id,
+          ...(action.threadId !== undefined && { message_thread_id: action.threadId }),
+        })) as { message_id?: number } | undefined;
+        const messageId = sent?.message_id;
+        return {
+          summary: `sent sticker ${action.position} of ${name} to chat ${chatId}`,
+          ...(messageId !== undefined && { messageId }),
+        };
+      }
+    }
+  }
+
+  /**
+   * Makes a sticker file into `dir`, under a name from its content: a 512 px
+   * PNG from a picture (PNG or JPEG, with optional clean-up), or a WebM VP9
+   * video sticker from a GIF or short video (needs ffmpeg). Throws with the reason.
+   */
+  async makeFile(
+    source: StickerSource,
+    dir: string,
+    cleanup?: StickerCleanup,
+  ): Promise<StickerFile> {
+    if (!path.isAbsolute(dir)) {
+      throw new Error("dir must be an absolute path");
+    }
+    const info = await stat(dir).catch(() => undefined);
+    if (info === undefined || !info.isDirectory()) {
+      throw new Error(`${dir} is not a directory`);
+    }
+    return this.#withTemp(async (temp) => {
+      const bytes = await this.#read(source, temp);
+      const video = sniffVideo(bytes);
+      let data: Buffer;
+      let width: number | undefined;
+      let height: number | undefined;
+      let extension: "png" | "webm";
+      if (video !== undefined) {
+        const webm = await this.#video(bytes, video, temp);
+        data = await readFile(webm);
+        extension = "webm";
+      } else {
+        const png = makeStickerPng(bytes, cleanup);
+        data = png.data;
+        width = png.width;
+        height = png.height;
+        extension = "png";
+      }
+      const name = `sticker-${createHash("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
+      const destination = path.join(dir, name);
+      if ((await lstat(destination).catch(() => undefined))?.isSymbolicLink()) {
+        throw new Error(`${destination} is a symbolic link`);
+      }
+      await writeFile(destination, data, { mode: 0o644 });
+      return {
+        path: destination,
+        format: extension === "webm" ? "video" : "static",
+        bytes: data.length,
+        ...(width !== undefined && height !== undefined && { width, height }),
+      };
+    });
+  }
+
+  /** A GIF or video, written to a temporary file, encoded as a video sticker; returns its path. */
+  async #video(bytes: Uint8Array, format: VideoFormat, temp: string): Promise<string> {
+    const input = path.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
+    const output = path.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
+    await writeFile(input, bytes);
+    await encodeVideoSticker(this.#o.videoEncoder ?? ffmpegEncoder(), input, output);
+    return output;
+  }
+
+  async #info(name: string): Promise<StickersOutcome> {
+    const set = await this.#view(name);
+    return { summary: `${set.title}: ${set.count} sticker(s), ${set.url}`, set };
+  }
+
+  /** The InputSticker for a set call. */
+  async #inputSticker(
+    input: StickerInput,
+    temp: string,
+    notes: string[],
+  ): Promise<Record<string, unknown>> {
+    const prepared = await this.#prepare(input.source, temp, notes, "sticker");
+    return {
+      sticker: "fileId" in prepared ? prepared.fileId : { localFile: prepared.localFile },
+      format: prepared.format,
+      emoji_list: input.emoji ?? DEFAULT_EMOJI,
+      ...(input.keywords !== undefined && { keywords: input.keywords }),
+    };
+  }
+
+  /**
+   * A picture as Telegram takes it for a sticker (512 on its longest side)
+   * or a thumbnail (100×100): a received sticker by its file id; a file that
+   * already fits as it is; a PNG or JPEG converted to fit, or a GIF or video
+   * encoded as a video sticker (noted).
+   */
+  async #prepare(
+    source: StickerSource,
+    temp: string,
+    notes: string[],
+    use: "sticker" | "thumbnail",
+  ): Promise<Prepared> {
+    if ("messageId" in source) {
+      const media = this.#media(source);
+      if (media.kind === "sticker" && use === "sticker") {
+        if (media.mime === "application/x-tgsticker") {
+          throw new Error("animated (TGS) stickers can't be added: only static and video ones");
+        }
+        return { fileId: media.fileId, format: media.mime === "video/webm" ? "video" : "static" };
+      }
+    }
+    const bytes = await this.#read(source, temp);
+    const file = path.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
+    const video = sniffVideo(bytes);
+    if (
+      video === "webm" &&
+      bytes.length <= (use === "sticker" ? MAX_VIDEO_STICKER_BYTES : MAX_THUMBNAIL_BYTES)
+    ) {
+      await writeFile(`${file}.webm`, bytes);
+      return { localFile: `${file}.webm`, format: "video" };
+    }
+    if (video !== undefined) {
+      if (use === "thumbnail") {
+        throw new Error("a set's thumbnail here is a picture (PNG or JPEG), not a video");
+      }
+      notes.push(`encoded a ${video.toUpperCase()} as a WebM video sticker`);
+      return { localFile: await this.#video(bytes, video, temp), format: "video" };
+    }
+    const header = sniff(bytes);
+    const fits =
+      header !== undefined &&
+      (header.format === "png" || header.format === "webp") &&
+      (use === "sticker"
+        ? Math.max(header.width, header.height) === STICKER_SIDE &&
+          bytes.length <= MAX_STICKER_BYTES
+        : header.width === THUMBNAIL_SIDE &&
+          header.height === THUMBNAIL_SIDE &&
+          bytes.length <= MAX_THUMBNAIL_BYTES);
+    if (fits) {
+      const name = `${file}.${header.format}`;
+      await writeFile(name, bytes);
+      return { localFile: name, format: "static" };
+    }
+    const converted = use === "sticker" ? makeStickerPng(bytes) : makeThumbnailPng(bytes);
+    notes.push(
+      `converted a ${header?.width ?? "?"}×${header?.height ?? "?"} ${header?.format ?? "picture"} to a ${converted.width}×${converted.height} PNG`,
+    );
+    await writeFile(`${file}.png`, converted.data);
+    return { localFile: `${file}.png`, format: "static" };
+  }
+
+  /** The bytes of a source: a local file, or a stored message's media downloaded. */
+  async #read(source: StickerSource, temp: string): Promise<Uint8Array> {
+    if ("path" in source) {
+      if (!path.isAbsolute(source.path)) {
+        throw new Error(`${source.path}: paths must be absolute`);
+      }
+      const info = await stat(source.path).catch(() => undefined);
+      if (info === undefined || !info.isFile()) {
+        throw new Error(`${source.path} is not a readable file`);
+      }
+      if (info.size > MAX_INPUT_BYTES) {
+        throw new Error(`${source.path} is larger than 20 MB`);
+      }
+      return readFile(source.path);
+    }
+    const media = this.#media(source);
+    if (media.kind !== "photo" && media.kind !== "document" && media.kind !== "sticker") {
+      throw new Error(`message ${source.messageId} holds a ${media.kind}, not a picture`);
+    }
+    if (media.size !== undefined && media.size > MAX_INPUT_BYTES) {
+      throw new Error("the picture is larger than 20 MB");
+    }
+    const file = path.join(temp, `download-${source.messageId}`);
+    await this.#o.telegram.downloadFile(media.fileId, file);
+    return readFile(file);
+  }
+
+  #media(source: { messageId: number; chatId?: number }): MediaInfo {
+    const chatId = source.chatId ?? this.#o.defaultChat();
+    const media = this.#o.mediaFor(chatId, source.messageId);
+    if (media === undefined) {
+      throw new Error(`message ${source.messageId} in chat ${chatId} has no stored media`);
+    }
+    return media;
+  }
+
+  async #view(name: string): Promise<StickerSetView> {
+    const set = await this.#set(name);
+    const stored = this.#o.store.get(name);
+    return {
+      name: set.name,
+      title: set.title,
+      url: setUrl(set.name),
+      count: set.stickers.length,
+      stickers: set.stickers.map((sticker, position) => ({
+        position,
+        fileUniqueId: sticker.file_unique_id,
+        ...(sticker.emoji !== undefined && { emoji: sticker.emoji }),
+      })),
+      ...(stored !== undefined && { ownerId: stored.ownerId, createdAt: stored.createdAt }),
+    };
+  }
+
+  async #set(name: string): Promise<TgStickerSet> {
+    const set = (await this.#call("getStickerSet", { name })) as TgStickerSet | undefined;
+    if (set === undefined || !Array.isArray(set.stickers)) {
+      throw new Error(`Telegram returned no sticker set ${name}`);
+    }
+    return set;
+  }
+
+  /** The sticker at a position (negative counts from the end). */
+  async #at(name: string, position: number): Promise<TgSticker> {
+    const { stickers } = await this.#set(name);
+    const index = position < 0 ? stickers.length + position : position;
+    const sticker = stickers[index];
+    if (sticker === undefined) {
+      throw new Error(`the set has ${stickers.length} sticker(s); there is none at ${position}`);
+    }
+    return sticker;
+  }
+
+  /** The user a set belongs to: as stored for sets the bot made, else the owner. */
+  #ownerOf(name: string): number {
+    return this.#o.store.get(name)?.ownerId ?? this.#o.ownerId;
+  }
+
+  async #call(method: string, params: Record<string, unknown>): Promise<unknown> {
+    try {
+      return await this.#o.telegram.callApiWithFiles(method, params);
+    } catch (error) {
+      throw new Error(`Telegram refused ${method}: ${(error as Error).message}`);
+    }
+  }
+
+  async #withTemp<T>(work: (dir: string) => Promise<T>): Promise<T> {
+    const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-sticker-"));
+    try {
+      return await work(dir);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  #now(): number {
+    return (this.#o.now ?? Date.now)();
+  }
+}
+
+/** A PNG and its size. */
+export interface Png {
+  data: Buffer;
+  width: number;
+  height: number;
+}
+
+/**
+ * Makes a sticker PNG: decode (PNG or JPEG, checked first), clean up, fit to
+ * 512 on the longest side, encode; colours are rounded step by step until it
+ * is under Telegram's 512 KB. Deterministic: the same input gives the same file.
+ */
+export function makeStickerPng(bytes: Uint8Array, cleanup: StickerCleanup = {}): Png {
+  let image = decode(bytes);
+  if (cleanup.cutout !== undefined && cleanup.cutout !== false) {
+    const tolerance = typeof cleanup.cutout === "object" ? cleanup.cutout.tolerance : undefined;
+    image = cutOut(image, tolerance).image;
+  }
+  if (cleanup.trim ?? cleanup.cutout !== undefined) {
+    image = trim(image);
+  }
+  const border = cleanup.outline ?? 0;
+  if (border > 0) {
+    // Fit first so the outline's width is in the result's pixels, leaving room for it.
+    const inner = fitSize(image.width, image.height, STICKER_SIDE - 2 * (border + 1));
+    image = outline(resize(image, inner.width, inner.height), border);
+  }
+  const size = fitSize(image.width, image.height, STICKER_SIDE);
+  return encodeUnder(resize(image, size.width, size.height), MAX_STICKER_BYTES);
+}
+
+/** A 100×100 thumbnail PNG: fitted, centred on a transparent square. */
+export function makeThumbnailPng(bytes: Uint8Array): Png {
+  const header = sniff(bytes);
+  const problem = decodeProblem(header, bytes.length);
+  if (problem !== undefined) {
+    throw new Error(problem);
+  }
+  const image = decode(bytes);
+  const size = fitSize(image.width, image.height, THUMBNAIL_SIDE);
+  const small = resize(image, size.width, size.height);
+  const square: Rgba = {
+    width: THUMBNAIL_SIDE,
+    height: THUMBNAIL_SIDE,
+    data: new Uint8Array(THUMBNAIL_SIDE * THUMBNAIL_SIDE * 4),
+  };
+  const left = Math.floor((THUMBNAIL_SIDE - small.width) / 2);
+  const top = Math.floor((THUMBNAIL_SIDE - small.height) / 2);
+  for (let y = 0; y < small.height; y++) {
+    square.data.set(
+      small.data.subarray(y * small.width * 4, (y + 1) * small.width * 4),
+      ((top + y) * THUMBNAIL_SIDE + left) * 4,
+    );
+  }
+  return encodeUnder(square, MAX_THUMBNAIL_BYTES);
+}
+
+function encodeUnder(image: Rgba, limit: number): Png {
+  for (const bits of [8, 7, 6, 5, 4]) {
+    const data = encodePng(bits === 8 ? image : posterize(image, bits));
+    if (data.length <= limit) {
+      return { data, width: image.width, height: image.height };
+    }
+  }
+  throw new Error(`the picture doesn't fit in ${limit / 1024} KB even with fewer colours`);
+}

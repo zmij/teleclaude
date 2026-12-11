@@ -80,7 +80,7 @@ describe("MessageStore hashtags", () => {
     expect(tagged("ui")).toEqual([1]);
     expect(tagged("b")).toEqual([]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 35 });
     check.close();
   });
 });
