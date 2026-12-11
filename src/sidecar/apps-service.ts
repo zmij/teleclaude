@@ -18,6 +18,7 @@ import {
   DIRECT_LINK_MAIN,
   defaultMount,
   describeAccess,
+  idFromFolder,
   isModelHandler,
   LINKS_PER_HOUR,
   mountsOverlap,
@@ -187,6 +188,8 @@ export class AppsService {
   readonly #links = new Map<number, number[]>();
   readonly #members = new Map<string, { member: boolean; at: number }>();
   readonly #touched = new Map<string, number>();
+  /** People's first names and usernames, as Telegram last showed them (display only). */
+  readonly #names = new Map<number, { firstName?: string; username?: string }>();
   readonly #timers = new Set<NodeJS.Timeout>();
   #sweepTimer: NodeJS.Timeout | undefined;
   /** Publishes run one at a time. */
@@ -579,6 +582,32 @@ export class AppsService {
     return this.#deps.config.unusedAfterMs ?? DEFAULT_UNUSED_AFTER_MS;
   }
 
+  /**
+   * Notes a person's first name and username, from a message or a Mini App
+   * launch, for `whoami`. Display data only: never used to decide anything.
+   */
+  noteUser(user: { id: number; firstName?: string; username?: string }): void {
+    if (user.firstName === undefined && user.username === undefined) {
+      return;
+    }
+    this.#names.delete(user.id);
+    this.#names.set(user.id, {
+      ...(user.firstName !== undefined && { firstName: user.firstName }),
+      ...(user.username !== undefined && { username: user.username }),
+    });
+    if (this.#names.size > MAX_NAMES) {
+      const oldest = this.#names.keys().next().value;
+      if (oldest !== undefined) {
+        this.#names.delete(oldest);
+      }
+    }
+  }
+
+  /** What `noteUser` last saw for a person, if anything. */
+  nameOf(userId: number): { firstName?: string; username?: string } | undefined {
+    return this.#names.get(userId);
+  }
+
   #listSummary(): string {
     const live = this.live();
     if (live.length === 0) {
@@ -607,6 +636,35 @@ export class AppsService {
     if ("error" in read) {
       throw new AppsError(read.error);
     }
+    // On a republish the title, access and expiry carry over unless the call or
+    // app.json gives new ones, as the mount does: a republish shouldn't quietly
+    // lock people out.
+    const manifest =
+      read.manifest !== null && typeof read.manifest === "object" && !Array.isArray(read.manifest)
+        ? (read.manifest as Record<string, unknown>)
+        : {};
+    const guessedId =
+      action.id ??
+      (typeof manifest.id === "string" ? manifest.id : idFromFolder(path.basename(action.dir)));
+    const before = guessedId === undefined ? undefined : this.#apps.get(guessedId);
+    const previous =
+      before !== undefined && before.kind === "scratch" && before.discardedAt === undefined
+        ? before
+        : undefined;
+    const kept = [
+      // Owner-only is the default anyway: nothing worth saying.
+      ...(previous !== undefined &&
+      previous.spec.access !== "owner" &&
+      action.access === undefined &&
+      manifest.access === undefined
+        ? ["access"]
+        : []),
+      ...(previous?.spec.expiresAt !== undefined &&
+      action.expires === undefined &&
+      manifest.expires === undefined
+        ? ["expiry"]
+        : []),
+    ];
     const parsed = parseAppSpec(
       read.manifest,
       {
@@ -616,7 +674,18 @@ export class AppsService {
         ...(action.isolation !== undefined && { isolation: action.isolation }),
         ...(action.expires !== undefined && { expires: action.expires }),
       },
-      { folder: path.basename(action.dir), now, allowPublic: false },
+      {
+        folder: path.basename(action.dir),
+        now,
+        allowPublic: false,
+        ...(previous !== undefined && {
+          previous: {
+            title: previous.spec.title,
+            access: previous.spec.access,
+            ...(previous.spec.expiresAt !== undefined && { expiresAt: previous.spec.expiresAt }),
+          },
+        }),
+      },
     );
     const errors = "errors" in parsed ? [...parsed.errors] : [];
     const spec = "errors" in parsed ? undefined : parsed;
@@ -761,6 +830,11 @@ export class AppsService {
     }
     if (moved) {
       notes.push(`moved from ${existing.mount}: earlier links and sessions ended`);
+    }
+    if (kept.length > 0 && spec.id === previous?.id) {
+      notes.push(
+        `kept the previous version's ${kept.join(" and ")} (access: ${describeAccess(spec.access)}); pass access or expires to change them`,
+      );
     }
     const first = !live || moved;
     return {
@@ -1353,6 +1427,7 @@ export class AppsService {
       };
     }
     const { userId, startParam } = checked.data;
+    this.noteUser({ id: userId, ...nameFields(checked.data) });
     let param: string | undefined;
     if (startParam !== undefined && startParamIs === "param") {
       param = /^[A-Za-z0-9_-]{1,64}$/.test(startParam) ? startParam : undefined;
@@ -1426,6 +1501,7 @@ export class AppsService {
       };
     }
     const { startParam, userId } = checked.data;
+    this.noteUser({ id: userId, ...nameFields(checked.data) });
     const choose = async () => {
       const list: { id: string; title: string }[] = [];
       for (const app of this.live()) {
@@ -1777,4 +1853,17 @@ export class AppsService {
       this.#apps.set(app.id, { ...rest, lastUsedAt: now });
     }
   }
+}
+
+/** How many people's names `noteUser` keeps (least recently seen go first). */
+const MAX_NAMES = 10_000;
+
+function nameFields(data: { firstName?: string; username?: string }): {
+  firstName?: string;
+  username?: string;
+} {
+  return {
+    ...(data.firstName !== undefined && { firstName: data.firstName }),
+    ...(data.username !== undefined && { username: data.username }),
+  };
 }

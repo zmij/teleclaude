@@ -2554,7 +2554,8 @@ export const register: Register = (on, options) => {
           "Publish a Mini App the bot serves on its web listener: copies the folder's files (an " +
           "optional app.json manifest sets title, entry, files, csp, access and routes) into a " +
           "new version and serves it at its mount, with no caching, so a reload shows it. Same id " +
-          "again replaces it (create or replace in one call); an unchanged folder is a no-op. " +
+          "again replaces it (create or replace in one call), keeping its mount, access, expiry " +
+          "and title unless given anew; an unchanged folder is a no-op. " +
           "Default mount /apps/<id>/. Owner only unless access says otherwise. The result gives " +
           "the plain URL (no secret): send the person an entry link with app_link once; later " +
           "versions need only a reload. Static files, static-json and storage routes are served " +

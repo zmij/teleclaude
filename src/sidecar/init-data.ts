@@ -18,6 +18,9 @@ export const INIT_DATA_MAX_SKEW_S = 300;
 
 export interface InitData {
   userId: number;
+  /** The person's first name and username, as Telegram signed them: display data only. */
+  firstName?: string;
+  username?: string;
   /** When Telegram signed it, in Unix seconds. */
   authDate: number;
   /** `startapp` of a link launch. */
@@ -88,15 +91,24 @@ export function checkInitData(raw: string, key: Buffer, nowMs: number): InitData
   }
   const startParam = fields.get("start_param");
   const chatType = fields.get("chat_type");
+  const firstName = displayText((user as { first_name?: unknown }).first_name);
+  const username = displayText((user as { username?: unknown }).username);
   return {
     ok: true,
     data: {
       userId: id,
+      ...(firstName !== undefined && { firstName }),
+      ...(username !== undefined && { username }),
       authDate,
       ...(startParam !== undefined && startParam !== "" && { startParam }),
       ...(chatType !== undefined && { chatType }),
     },
   };
+}
+
+/** A short display string (names are display data, never trusted for anything else). */
+function displayText(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" && value.length <= 256 ? value : undefined;
 }
 
 /**

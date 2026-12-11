@@ -2221,6 +2221,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           ? { action: "tagged" }
           : decision;
     const row = store.record(message, recorded, undefined, tags);
+    // Apps' whoami shows people's first names (display only).
+    if (message.from !== undefined && !message.from.is_bot) {
+      apps?.noteUser({
+        id: message.from.id,
+        ...(message.from.first_name !== undefined && { firstName: message.from.first_name }),
+        ...(message.from.username !== undefined && { username: message.from.username }),
+      });
+    }
     if (message.chat.type === "private") {
       ownerTopic.seen(message.chat.id, message.from?.id, threadId);
       // A person's first message sets up their chat's standing topics (#149).

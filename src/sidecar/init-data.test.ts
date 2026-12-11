@@ -29,7 +29,7 @@ describe("checkInitData", () => {
     });
     expect(checkInitData(raw, KEY, NOW)).toEqual({
       ok: true,
-      data: { userId: 42, authDate: NOW_S - 60 },
+      data: { userId: 42, firstName: "Ann & Bob = ok?", authDate: NOW_S - 60 },
     });
   });
 

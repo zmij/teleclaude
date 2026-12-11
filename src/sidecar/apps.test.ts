@@ -285,6 +285,48 @@ describe("publishing", () => {
     expect(await version.json()).toEqual({ version: 2 });
   });
 
+  it("keeps the previous access, expiry and title on a republish that gives none", async () => {
+    const dir = await folder("demo", { "index.html": "v1" });
+    await publish(dir, { access: { dm: true }, expires: "2d", title: "Demo" });
+    const first = h.service.get("demo");
+    await writeFile(path.join(dir, "index.html"), "v2");
+    const outcome = await publish(dir);
+    expect(outcome.summary).toMatch(/Updated demo version 2/);
+    expect(outcome.notes?.join("\n")).toMatch(/kept the previous version's access and expiry/);
+    const app = h.service.get("demo");
+    expect(app?.spec.access).toEqual(first?.spec.access);
+    expect(app?.spec.expiresAt).toBe(first?.spec.expiresAt);
+    expect(app?.title).toBe("Demo");
+    // A friend with DM access can still open it.
+    await enter("demo", FRIEND);
+  });
+
+  it("replaces access given on the call, or in app.json, on a republish", async () => {
+    const dir = await folder("demo", { "index.html": "v1" });
+    await publish(dir, { access: { dm: true } });
+    await writeFile(path.join(dir, "index.html"), "v2");
+    const called = await publish(dir, { access: "owner" });
+    expect(h.service.get("demo")?.spec.access).toBe("owner");
+    expect(called.notes?.join("\n") ?? "").not.toMatch(/kept the previous/);
+    await writeFile(path.join(dir, "app.json"), JSON.stringify({ access: { dm: true } }));
+    await writeFile(path.join(dir, "index.html"), "v3");
+    await publish(dir);
+    expect(h.service.get("demo")?.spec.access).toMatchObject({ dm: true });
+    // The call wins over app.json.
+    await writeFile(path.join(dir, "index.html"), "v4");
+    await publish(dir, { access: "owner" });
+    expect(h.service.get("demo")?.spec.access).toBe("owner");
+  });
+
+  it("starts a discarded app afresh: nothing is kept from before", async () => {
+    const dir = await folder("demo", { "index.html": "v1" });
+    await publish(dir, { access: { dm: true }, title: "Demo" });
+    await h.service.run({ kind: "discard", app: "demo" }, "session test");
+    await publish(dir);
+    expect(h.service.get("demo")?.spec.access).toBe("owner");
+    expect(h.service.get("demo")?.title).toBe("demo");
+  });
+
   it("serves a snapshot: later changes to the folder aren't served until published", async () => {
     const dir = await folder("demo", { "index.html": "v1" });
     await publish(dir);
@@ -1674,6 +1716,36 @@ describe("Telegram Mini App launches", () => {
     const who = await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
     expect(await who.json()).toMatchObject({ user: { id: FRIEND, access: "dm" }, telegram: true });
     expect(h.logs.join("\n")).not.toContain(cookie.split("=")[1]);
+  });
+
+  it("tells the page the person's first name and username from the launch data", async () => {
+    await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
+    const data = initData(FRIEND, {
+      user: JSON.stringify({ id: FRIEND, first_name: "Ann", username: "ann_t" }),
+    });
+    const response = await auth("/apps/demo/", data);
+    const cookie = (response.headers.get("set-cookie") as string).split(";")[0] as string;
+    const who = await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
+    expect(((await who.json()) as { user: unknown }).user).toEqual({
+      id: FRIEND,
+      firstName: "Ann",
+      username: "ann_t",
+      access: "dm",
+    });
+  });
+
+  it("tells an entry link's page the name the bot last saw, and nothing when it saw none", async () => {
+    await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
+    const cookie = await enter("demo", FRIEND);
+    const before = await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
+    expect(((await before.json()) as { user: unknown }).user).toEqual({ id: FRIEND, access: "dm" });
+    h.service.noteUser({ id: FRIEND, firstName: "Ann" });
+    const after = await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
+    expect(((await after.json()) as { user: unknown }).user).toEqual({
+      id: FRIEND,
+      firstName: "Ann",
+      access: "dm",
+    });
   });
 
   it("refuses launch data that is forged, old, or for someone without access", async () => {
