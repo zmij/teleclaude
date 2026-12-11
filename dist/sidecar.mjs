@@ -25014,6 +25014,79 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
 
+// src/shared/github-access.ts
+var GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
+var DEFAULT_TOKEN_TTL_MINUTES = 50;
+var KEYS = ["token-env", "token-file", "token-command", "token-ttl-minutes", "repos"];
+function parseGithubAccess(value, where, resolvePath2) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be a map`);
+  }
+  const map = value;
+  for (const key of Object.keys(map)) {
+    if (!KEYS.includes(key)) {
+      throw new Error(`${where}: unknown ${key} (${KEYS.join(", ")})`);
+    }
+  }
+  const given = ["token-env", "token-file", "token-command"].filter(
+    (key) => map[key] !== void 0 && map[key] !== null
+  );
+  if (given.length !== 1) {
+    throw new Error(`${where} needs one of token-env, token-file or token-command`);
+  }
+  if (map["token-ttl-minutes"] !== void 0 && given[0] !== "token-command") {
+    throw new Error(`${where}.token-ttl-minutes is for token-command`);
+  }
+  let token;
+  if (given[0] === "token-env") {
+    const name = map["token-env"];
+    if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) {
+      throw new Error(`${where}.token-env must be the name of an environment variable`);
+    }
+    token = { kind: "env", name };
+  } else if (given[0] === "token-file") {
+    const file = map["token-file"];
+    if (typeof file !== "string" || file.trim() === "") {
+      throw new Error(`${where}.token-file must be the path of the token's file`);
+    }
+    token = { kind: "file", path: resolvePath2(file.trim(), `${where}.token-file`) };
+  } else {
+    const command = map["token-command"];
+    const argv = typeof command === "string" ? [command] : command;
+    if (!Array.isArray(argv) || argv.length === 0 || argv.length > 20 || argv.some((part) => typeof part !== "string" || part === "")) {
+      throw new Error(
+        `${where}.token-command must be a program, or a list of the program and its arguments`
+      );
+    }
+    const [program, ...args] = argv;
+    const ttl = map["token-ttl-minutes"] ?? DEFAULT_TOKEN_TTL_MINUTES;
+    if (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < 1 || ttl > 1440) {
+      throw new Error(`${where}.token-ttl-minutes must be a whole number from 1 to 1440`);
+    }
+    token = {
+      kind: "command",
+      argv: [resolvePath2(program, `${where}.token-command`), ...args],
+      ttlMs: ttl * 6e4
+    };
+  }
+  const repos = map.repos;
+  if (!Array.isArray(repos) || repos.length === 0) {
+    throw new Error(`${where}.repos must list the owner/name repositories apps may read`);
+  }
+  const list = [];
+  for (const repo of repos) {
+    if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
+      throw new Error(`${where}.repos: ${JSON.stringify(repo)} is not owner/name`);
+    }
+    const lower = repo.toLowerCase();
+    if (!list.includes(lower)) {
+      list.push(lower);
+    }
+  }
+  return { token, repos: list };
+}
+__name(parseGithubAccess, "parseGithubAccess");
+
 // src/shared/apps.ts
 var CSP_DIRECTIVES = [
   "connect",
@@ -25728,7 +25801,8 @@ function parseRoutes(value, storage, errors) {
         errors.push(`${at}: unknown ${key} (${ROUTE_KEYS.join(", ")})`);
       }
     }
-    const method = route2.method ?? "POST";
+    const rawHandler = route2.handler;
+    const method = route2.method ?? (rawHandler !== null && typeof rawHandler === "object" && rawHandler.type === "github" ? "GET" : "POST");
     if (method !== "GET" && method !== "POST") {
       errors.push(`${at}.method must be GET or POST`);
       continue;
@@ -25780,6 +25854,28 @@ function parseRoutes(value, storage, errors) {
         };
         break;
       }
+      case "github": {
+        const known = Object.keys(handler).filter((key) => !["type", "repo"].includes(key));
+        if (known.length > 0) {
+          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, repo)`);
+        }
+        const repo = handler.repo;
+        if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
+          errors.push(`${at}.handler.repo must be the owner/name of a GitHub repository`);
+          continue;
+        }
+        if (method !== "GET") {
+          errors.push(`${at}: github routes only read, so the method must be GET`);
+          continue;
+        }
+        routes[name] = {
+          method,
+          access,
+          limits,
+          handler: { type: "github", repo: repo.toLowerCase() }
+        };
+        break;
+      }
       case "triage":
       case "delegate":
       case "agent": {
@@ -25793,7 +25889,9 @@ function parseRoutes(value, storage, errors) {
         errors.push(`${at}: external handlers are not available yet`);
         break;
       default:
-        errors.push(`${at}.handler.type must be static-json, storage, triage, delegate or agent`);
+        errors.push(
+          `${at}.handler.type must be static-json, storage, github, triage, delegate or agent`
+        );
     }
   }
   return routes;
@@ -28120,7 +28218,8 @@ function parseConfig(text3, source = "config", managed, options = {}) {
           "guard",
           "watch",
           "webhooks",
-          "apps"
+          "apps",
+          "github"
         ],
         where
       );
@@ -28130,6 +28229,17 @@ function parseConfig(text3, source = "config", managed, options = {}) {
       const webhooks = bot.webhooks === void 0 || bot.webhooks === null ? void 0 : parseWebhooks(bot.webhooks, `${where}.webhooks`);
       const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
       const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
+      let github;
+      if (bot.github !== void 0 && bot.github !== null) {
+        try {
+          github = parseGithubAccess(bot.github, `${where}.github`, normaliseDir);
+        } catch (cause) {
+          if (cause instanceof ConfigError) {
+            throw cause;
+          }
+          throw new ConfigError(cause.message);
+        }
+      }
       if (apps !== void 0 && webhooks === void 0) {
         throw new ConfigError(
           `${where}.apps: apps are served on the webhook listener; configure webhooks: for this bot too`
@@ -28235,6 +28345,7 @@ function parseConfig(text3, source = "config", managed, options = {}) {
         ...watch !== void 0 && { watch },
         ...webhooks !== void 0 && { webhooks },
         ...apps !== void 0 && { apps },
+        ...github !== void 0 && { github },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -29804,7 +29915,7 @@ function resolvePath(value, where, baseDir) {
   return path.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
-var SECRET_BOT_KEYS = ["api-key", "webhooks"];
+var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
 function readSettingsFile(file) {
   return readFileSync(file, "utf8");
 }
@@ -36645,6 +36756,10 @@ var AppsService = class {
   get config() {
     return this.#deps.config;
   }
+  /** The GitHub proxy for `github` routes, when the bot has one. */
+  get github() {
+    return this.#deps.github;
+  }
   get basePath() {
     return this.#deps.basePath;
   }
@@ -38675,6 +38790,9 @@ var AppsHttp = class {
         case "storage":
           await this.#storageRoute(req, res, app, route2, restPath, person2, headers);
           return;
+        case "github":
+          await this.#githubRoute(req, res, route2.handler.repo, restPath, headers);
+          return;
         default:
           await this.#modelRoute(req, res, app, name, route2, restPath, person2, headers);
           return;
@@ -38689,6 +38807,42 @@ var AppsHttp = class {
       return;
     }
     json(res, 404, headers, error("not_found", "not found"));
+  }
+  /**
+   * A `github` route (#186): `_tc/api/<route>/<path>?<query>`, one read-only
+   * GitHub REST read of the route's repository, asked with the bot's token
+   * (which never reaches the page). Without a token: 503, so the page can
+   * fall back to asking GitHub itself.
+   */
+  async #githubRoute(req, res, repo, restPath, headers) {
+    const proxy = this.#apps.github;
+    if (proxy === void 0) {
+      json(res, 503, headers, error("unavailable", "the bot has no GitHub token configured"));
+      return;
+    }
+    const raw = req.headers["if-none-match"];
+    const answer2 = await proxy.get(
+      repo,
+      restPath.filter((part, at) => !(part === "" && at === restPath.length - 1)),
+      queryOf(req),
+      typeof raw === "string" ? raw : void 0
+    );
+    if (answer2.status === 304) {
+      res.writeHead(304, { ...headers, ...answer2.headers });
+      res.end();
+      return;
+    }
+    if (answer2.status === 200) {
+      res.writeHead(200, {
+        ...headers,
+        ...answer2.headers,
+        "content-type": "application/json; charset=utf-8",
+        "content-length": String(answer2.body.length)
+      });
+      res.end(req.method === "HEAD" ? void 0 : answer2.body);
+      return;
+    }
+    json(res, answer2.status, headers, error(answer2.code, answer2.message), answer2.headers);
   }
   /**
    * `_tc/storage/<ns>[/<key>]`: GET a key, or list the namespace (`?prefix=`,
@@ -42510,6 +42664,349 @@ function dmTopicPort(port, threads) {
 }
 __name(dmTopicPort, "dmTopicPort");
 
+// src/sidecar/github-proxy.ts
+import { execFile } from "node:child_process";
+import { readFile as readFile5 } from "node:fs/promises";
+var GITHUB_API = "https://api.github.com";
+var FRESH_MS = 3e4;
+var MAX_CACHED = 200;
+var MAX_BODY_BYTES = 4 * 1024 * 1024;
+var TIMEOUT_MS = 15e3;
+var REREAD_MS = 6e4;
+var PASSED_HEADERS = [
+  "etag",
+  "link",
+  "x-ratelimit-limit",
+  "x-ratelimit-remaining",
+  "x-ratelimit-reset",
+  "x-ratelimit-used",
+  "x-ratelimit-resource"
+];
+var QUERY_RULES = {
+  state: /^(open|closed|all)$/,
+  sort: /^(created|updated|comments|popularity|long-running)$/,
+  direction: /^(asc|desc)$/,
+  per_page: /^(100|[1-9][0-9]?)$/,
+  page: /^(100|[1-9][0-9]?)$/,
+  // Label names: printable text without control characters, comma-separated.
+  labels: new RegExp("^\\P{Cc}{1,200}$", "u"),
+  since: /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?(\.\d{1,3})?(Z|[+-]\d{2}:\d{2}))?$/
+};
+var NUMBER = /^[1-9][0-9]{0,9}$/;
+var SHA = /^[0-9a-fA-F]{7,64}$/;
+function allowedPath(segments) {
+  const [a, b, c, ...more] = segments;
+  if (more.length > 0) {
+    return false;
+  }
+  if (a === void 0) {
+    return true;
+  }
+  switch (a) {
+    case "issues":
+      return b === void 0 || NUMBER.test(b) && (c === void 0 || c === "comments") || b === "comments" && c === void 0;
+    case "pulls":
+      return b === void 0 || NUMBER.test(b) && (c === void 0 || c === "comments" || c === "commits");
+    case "labels":
+      return b === void 0;
+    case "commits":
+      return b === void 0 || SHA.test(b) && c === void 0;
+    default:
+      return false;
+  }
+}
+__name(allowedPath, "allowedPath");
+function checkQuery(query) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const [key, value] of query) {
+    const rule = QUERY_RULES[key];
+    if (rule === void 0) {
+      return { ok: false, reason: `${key} isn't a query parameter github routes pass` };
+    }
+    if (seen.has(key)) {
+      return { ok: false, reason: `${key} is given twice` };
+    }
+    seen.add(key);
+    if (!rule.test(value)) {
+      return { ok: false, reason: `${key} has a value github routes don't pass` };
+    }
+  }
+  return { ok: true };
+}
+__name(checkQuery, "checkQuery");
+var GithubProxy = class {
+  static {
+    __name(this, "GithubProxy");
+  }
+  #deps;
+  #fetch;
+  #now;
+  #cache = /* @__PURE__ */ new Map();
+  #token;
+  #pending;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#fetch = deps.fetch ?? fetch;
+    this.#now = deps.now ?? Date.now;
+  }
+  /** Whether the bot has a token source configured. */
+  get configured() {
+    return this.#deps.config !== void 0;
+  }
+  /** Whether apps may read this repository (lower-case owner/name). */
+  allows(repo) {
+    return this.#deps.config?.repos.includes(repo.toLowerCase()) ?? false;
+  }
+  /**
+   * One read for a route: `repo` is the route's, `segments` the raw path after
+   * the route's name, `query` the page's. `ifNoneMatch` is the page's own
+   * validator, answered 304 when it still holds.
+   */
+  async get(repo, segments, query, ifNoneMatch) {
+    const config = this.#deps.config;
+    if (config === void 0) {
+      return fail(503, "unavailable", "the bot has no GitHub token configured");
+    }
+    if (!this.allows(repo)) {
+      return fail(403, "forbidden", "the bot doesn't let apps read that repository");
+    }
+    if (!allowedPath(segments)) {
+      return fail(
+        404,
+        "not_found",
+        "github routes read only the repository, issues, pulls, labels and commits"
+      );
+    }
+    const checked = checkQuery(query);
+    if (!checked.ok) {
+      return fail(400, "bad_request", checked.reason);
+    }
+    const [owner, name] = repo.toLowerCase().split("/");
+    const sorted = new URLSearchParams([...query].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+    const search = sorted.toString();
+    const url = new URL(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}${segments.map((part) => `/${part}`).join("")}`,
+      GITHUB_API
+    );
+    url.search = search;
+    if (url.origin !== GITHUB_API) {
+      return fail(404, "not_found", "not a GitHub read");
+    }
+    const key = url.pathname + url.search;
+    const cached = this.#cache.get(key);
+    const now = this.#now();
+    if (cached !== void 0 && now - cached.at < FRESH_MS) {
+      return this.#answer(cached, ifNoneMatch);
+    }
+    const token = await this.#currentToken();
+    if (token === void 0) {
+      return fail(503, "unavailable", "the bot's GitHub token couldn't be read");
+    }
+    let response;
+    try {
+      response = await this.#fetch(url, {
+        method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: {
+          accept: "application/vnd.github+json",
+          "x-github-api-version": "2022-11-28",
+          "user-agent": "teleclaude",
+          authorization: `Bearer ${token.reveal()}`,
+          ...cached?.etag !== void 0 && { "if-none-match": cached.etag }
+        }
+      });
+    } catch (cause) {
+      this.#log("github.proxy.failed", `GitHub didn't answer: ${cause.name}`, repo, key);
+      if (cached !== void 0) {
+        return this.#answer(cached, ifNoneMatch);
+      }
+      return fail(502, "unavailable", "GitHub didn't answer");
+    }
+    const headers = passed(response.headers);
+    if (response.status === 304 && cached !== void 0) {
+      cached.at = now;
+      Object.assign(cached.headers, rateHeaders(headers));
+      this.#log("github.proxy", "revalidated", repo, key, 304);
+      return this.#answer(cached, ifNoneMatch);
+    }
+    if (response.status === 200) {
+      const body = await readCapped(response);
+      if (body === void 0) {
+        return fail(502, "unavailable", "GitHub's answer is too big", headers);
+      }
+      const entry = {
+        status: 200,
+        body,
+        headers,
+        etag: response.headers.get("etag") ?? void 0,
+        at: now
+      };
+      this.#remember(key, entry);
+      this.#log("github.proxy", "fetched", repo, key, 200);
+      return this.#answer(entry, ifNoneMatch);
+    }
+    await response.body?.cancel().catch(() => void 0);
+    this.#log("github.proxy", "refused", repo, key, response.status);
+    const remaining = response.headers.get("x-ratelimit-remaining");
+    if (response.status === 429 || response.status === 403 && remaining === "0") {
+      const reset = Number(response.headers.get("x-ratelimit-reset"));
+      const retry = response.headers.get("retry-after") ?? (Number.isFinite(reset) && reset > 0 ? String(Math.max(1, Math.ceil(reset - now / 1e3))) : "60");
+      return fail(429, "rate_limited", "GitHub's rate limit for the bot's token is used up", {
+        ...headers,
+        "retry-after": retry
+      });
+    }
+    if (response.status === 401) {
+      this.#token = void 0;
+      return fail(502, "unavailable", "GitHub refused the bot's token", headers);
+    }
+    if (response.status === 404 || response.status === 403) {
+      return fail(404, "not_found", "GitHub has nothing there the bot's token may read", headers);
+    }
+    if (response.status === 422) {
+      return fail(400, "bad_request", "GitHub refused the query", headers);
+    }
+    return fail(502, "unavailable", `GitHub answered ${response.status}`, headers);
+  }
+  #answer(entry, ifNoneMatch) {
+    if (entry.etag !== void 0 && ifNoneMatch !== void 0 && ifNoneMatch === entry.etag) {
+      return { status: 304, headers: { ...entry.headers } };
+    }
+    return { status: 200, body: entry.body, headers: { ...entry.headers } };
+  }
+  #remember(key, entry) {
+    this.#cache.delete(key);
+    this.#cache.set(key, entry);
+    while (this.#cache.size > MAX_CACHED) {
+      const oldest = this.#cache.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#cache.delete(oldest);
+    }
+  }
+  async #currentToken() {
+    if (this.#token !== void 0 && this.#now() < this.#token.until) {
+      return this.#token.value;
+    }
+    this.#pending ??= this.#readToken().finally(() => {
+      this.#pending = void 0;
+    });
+    return this.#pending;
+  }
+  async #readToken() {
+    const source = this.#deps.config?.token;
+    let raw;
+    try {
+      if (source.kind === "env") {
+        raw = (this.#deps.env ?? process.env)[source.name];
+      } else if (source.kind === "file") {
+        raw = await (this.#deps.readFile ?? ((file) => readFile5(file, "utf8")))(source.path);
+      } else {
+        raw = await (this.#deps.runCommand ?? runTokenCommand)(source.argv);
+      }
+    } catch (cause) {
+      this.#deps.log?.(
+        "github.token.failed",
+        `the GitHub token couldn't be read (${source.kind}: ${cause.name})`,
+        { source: source.kind }
+      );
+      return void 0;
+    }
+    const value = raw?.trim();
+    if (value === void 0 || value === "" || /\s/.test(value)) {
+      this.#deps.log?.(
+        "github.token.failed",
+        `the GitHub token's ${source.kind} gave no usable token`,
+        { source: source.kind }
+      );
+      return void 0;
+    }
+    const secret = new Secret(value);
+    this.#token = {
+      value: secret,
+      until: this.#now() + (source.kind === "command" ? source.ttlMs : REREAD_MS)
+    };
+    return secret;
+  }
+  #log(event, text3, repo, path18, status) {
+    this.#deps.log?.(event, text3, { repo, path: path18, ...status !== void 0 && { status } });
+  }
+};
+function fail(status, code, message, headers = {}) {
+  return { status, code, message, headers: rateHeaders(headers) };
+}
+__name(fail, "fail");
+function passed(headers) {
+  const out = {};
+  for (const name of PASSED_HEADERS) {
+    const value = headers.get(name);
+    if (value !== null) {
+      out[name] = value;
+    }
+  }
+  return out;
+}
+__name(passed, "passed");
+function rateHeaders(headers) {
+  const out = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.startsWith("x-ratelimit-") || name === "retry-after") {
+      out[name] = value;
+    }
+  }
+  return out;
+}
+__name(rateHeaders, "rateHeaders");
+async function readCapped(response) {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    await response.body?.cancel().catch(() => void 0);
+    return void 0;
+  }
+  const reader = response.body?.getReader();
+  if (reader === void 0) {
+    return Buffer.alloc(0);
+  }
+  const chunks = [];
+  let size = 0;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => void 0);
+      return void 0;
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
+__name(readCapped, "readCapped");
+function runTokenCommand(argv) {
+  const [program, ...args] = argv;
+  return new Promise((resolve2, reject) => {
+    execFile(
+      program,
+      args,
+      { timeout: TIMEOUT_MS, maxBuffer: 64 * 1024, windowsHide: true },
+      (error2, stdout) => {
+        if (error2 !== null) {
+          const failure = new Error("the token command failed");
+          failure.name = error2.name === "Error" ? "CommandFailed" : error2.name;
+          reject(failure);
+          return;
+        }
+        resolve2(stdout);
+      }
+    );
+  });
+}
+__name(runTokenCommand, "runTokenCommand");
+
 // src/sidecar/guard.ts
 var INVITE_RIGHT = "can_invite_users";
 var GUARD_QUERY_TIMEOUT_MS = 7e3;
@@ -43034,7 +43531,7 @@ __name(groupText, "groupText");
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
 import { randomBytes as randomBytes9 } from "node:crypto";
-import { chmod as chmod2, mkdir as mkdir3, open as open2, readFile as readFile5, rename as rename3, rm as rm4 } from "node:fs/promises";
+import { chmod as chmod2, mkdir as mkdir3, open as open2, readFile as readFile6, rename as rename3, rm as rm4 } from "node:fs/promises";
 import path11 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
 function sectionOf(environment) {
@@ -43048,7 +43545,7 @@ __name(sectionOf, "sectionOf");
 async function readMaps(file) {
   let text3;
   try {
-    text3 = await readFile5(file, "utf8");
+    text3 = await readFile6(file, "utf8");
   } catch (error2) {
     if (error2.code === "ENOENT") {
       return {};
@@ -46424,7 +46921,7 @@ var StatusBoard = class {
 
 // src/sidecar/stickers.ts
 import { createHash as createHash4 } from "node:crypto";
-import { lstat as lstat4, mkdtemp, readFile as readFile6, rm as rm5, stat as stat6, writeFile } from "node:fs/promises";
+import { lstat as lstat4, mkdtemp, readFile as readFile7, rm as rm5, stat as stat6, writeFile } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
 import path13 from "node:path";
 
@@ -47059,7 +47556,7 @@ function posterize(image, bits) {
 __name(posterize, "posterize");
 
 // src/sidecar/video-sticker.ts
-import { execFile } from "node:child_process";
+import { execFile as execFile2 } from "node:child_process";
 import { stat as stat5 } from "node:fs/promises";
 var MAX_VIDEO_STICKER_BYTES = 256 * 1024;
 var MAX_VIDEO_STICKER_SECONDS = 3;
@@ -47107,7 +47604,7 @@ function ffmpegEncoder(binary = process.env.TELECLAUDE_FFMPEG || "ffmpeg") {
       "good",
       output
     ];
-    execFile(
+    execFile2(
       binary,
       args,
       { timeout: 12e4, maxBuffer: 1024 * 1024 },
@@ -47347,7 +47844,7 @@ var StickerService = class {
       let extension;
       if (video !== void 0) {
         const webm = await this.#video(bytes2, video, temp);
-        data = await readFile6(webm);
+        data = await readFile7(webm);
         extension = "webm";
       } else {
         const png = makeStickerPng(bytes2, cleanup);
@@ -47449,7 +47946,7 @@ var StickerService = class {
       if (info2.size > MAX_INPUT_BYTES) {
         throw new Error(`${source.path} is larger than 20 MB`);
       }
-      return readFile6(source.path);
+      return readFile7(source.path);
     }
     const media = this.#media(source);
     if (media.kind !== "photo" && media.kind !== "document" && media.kind !== "sticker") {
@@ -47460,7 +47957,7 @@ var StickerService = class {
     }
     const file = path13.join(temp, `download-${source.messageId}`);
     await this.#o.telegram.downloadFile(media.fileId, file);
-    return readFile6(file);
+    return readFile7(file);
   }
   #media(source) {
     const chatId = source.chatId ?? this.#o.defaultChat();
@@ -51726,20 +52223,20 @@ var TopicQueue = class {
 };
 
 // src/sidecar/transcriber.ts
-import { execFile as execFile3 } from "node:child_process";
+import { execFile as execFile4 } from "node:child_process";
 import { mkdtemp as mkdtemp2, rm as rm7 } from "node:fs/promises";
 import { tmpdir as tmpdir3 } from "node:os";
 import path16 from "node:path";
 
 // src/shared/transcription-env.ts
-import { execFile as execFile2 } from "node:child_process";
+import { execFile as execFile3 } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir4, readdir as readdir3, readFile as readFile8, rm as rm6, stat as stat8, writeFile as writeFile2 } from "node:fs/promises";
+import { mkdir as mkdir4, readdir as readdir3, readFile as readFile9, rm as rm6, stat as stat8, writeFile as writeFile2 } from "node:fs/promises";
 import path15 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/sidecar/lock.ts
-import { open as open3, readFile as readFile7, stat as stat7, unlink } from "node:fs/promises";
+import { open as open3, readFile as readFile8, stat as stat7, unlink } from "node:fs/promises";
 import { connect as connect2 } from "node:net";
 var DEFAULT_GRACE_MS = 1e4;
 var BREAK_STALE_MS = 1e4;
@@ -51859,7 +52356,7 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
 }
 __name(breakStaleLock, "breakStaleLock");
 async function readPid(file) {
-  const text3 = await readFile7(file, "utf8").catch(() => "");
+  const text3 = await readFile8(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text3.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
@@ -51874,7 +52371,7 @@ var MARKER = ".teleclaude-whisper";
 var PACKAGES = ["faster-whisper==1.2.1", "av<16"];
 var GPU_PACKAGES = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"];
 var runProgram = /* @__PURE__ */ __name((program, args) => new Promise((resolve2) => {
-  execFile2(
+  execFile3(
     program,
     [...args],
     { maxBuffer: 16 * 1024 * 1024, timeout: 60 * 60 * 1e3 },
@@ -51915,7 +52412,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile8(path15.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile9(path15.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -52063,7 +52560,7 @@ __name(lastLines, "lastLines");
 
 // src/sidecar/transcriber.ts
 var runCommand = /* @__PURE__ */ __name((program, args, timeoutMs) => new Promise((resolve2) => {
-  execFile3(
+  execFile4(
     program,
     [...args],
     { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 },
@@ -52353,7 +52850,7 @@ function keyOf(chatId, threadId) {
 __name(keyOf, "keyOf");
 
 // src/sidecar/watch-github.ts
-var GITHUB_API = "https://api.github.com";
+var GITHUB_API2 = "https://api.github.com";
 var HTTP_TIMEOUT_MS = 3e4;
 function fetchGet(timeoutMs = HTTP_TIMEOUT_MS) {
   return async (url, headers) => {
@@ -52417,7 +52914,7 @@ var HEADERS = {
   // GitHub refuses requests without a User-Agent; a generic one, nothing about the user.
   "user-agent": "teleclaude"
 };
-async function pollGithubRepo(repo, state, http, now, api = GITHUB_API) {
+async function pollGithubRepo(repo, state, http, now, api = GITHUB_API2) {
   const cursor = state.cursor();
   const base = `${api}/repos/${repo}/issues?state=all&sort=updated&per_page=100`;
   const url = cursor?.since === void 0 ? `${base}&direction=desc` : `${base}&direction=asc&since=${encodeURIComponent(cursor.since)}`;
@@ -52723,7 +53220,7 @@ var WatchService = class {
       },
       this.#deps.http,
       this.#now(),
-      this.#deps.api ?? GITHUB_API
+      this.#deps.api ?? GITHUB_API2
     );
     const now = this.#now();
     const log2 = this.#deps.events;
@@ -52968,7 +53465,7 @@ var WatchService = class {
 
 // src/sidecar/webhook-server.ts
 import { createHmac as createHmac3, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
-import { readFile as readFile9, stat as stat10 } from "node:fs/promises";
+import { readFile as readFile10, stat as stat10 } from "node:fs/promises";
 import { createServer as createServer2 } from "node:http";
 var REMEMBERED_DELIVERIES = 1e3;
 var WebhookServer = class {
@@ -53051,7 +53548,7 @@ var WebhookServer = class {
       if ((info2.mode & 63) !== 0) {
         throw new Error("group or others can read it; chmod 600 it");
       }
-      const value = (await readFile9(file, "utf8")).trim();
+      const value = (await readFile10(file, "utf8")).trim();
       if (value.length < 16) {
         throw new Error("it holds no secret of at least 16 characters");
       }
@@ -53240,7 +53737,7 @@ function signatureMatches(secret, body, signature) {
 __name(signatureMatches, "signatureMatches");
 
 // src/sidecar/widgets.ts
-import { readFile as readFile10, stat as stat11 } from "node:fs/promises";
+import { readFile as readFile11, stat as stat11 } from "node:fs/promises";
 var WIDGET_AUTO_ANSWER_MS = 12e3;
 var WIDGET_UPDATE_INTERVAL_MS = 1e3;
 var WIDGET_INERT_AFTER_MS = 3e4;
@@ -53832,7 +54329,7 @@ async function readLayout(path18) {
       `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
     );
   }
-  const bytes2 = await readFile10(path18);
+  const bytes2 = await readFile11(path18);
   const text3 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text3;
 }
@@ -56095,6 +56592,20 @@ async function startSidecar(deps) {
       }, "setMenuButton"),
       checkInitData: /* @__PURE__ */ __name((raw, now2) => checkInitData(raw, appsKey, now2), "checkInitData"),
       tokenKey: appTokenKey(bot.token),
+      ...bot.github !== void 0 && {
+        github: new GithubProxy({
+          config: bot.github,
+          ...deps.githubFetch !== void 0 && { fetch: deps.githubFetch },
+          log: /* @__PURE__ */ __name((event, text3, attributes) => {
+            const log3 = events.child("apps");
+            if (event.endsWith(".failed")) {
+              log3.warn(event, text3, attributes);
+            } else {
+              log3.debug(event, text3, attributes);
+            }
+          }, "log")
+        })
+      },
       notifyOwner: /* @__PURE__ */ __name(async (text3) => {
         await sendText(bot.ownerId, text3, void 0, "sidecar", { silent: true });
       }, "notifyOwner"),

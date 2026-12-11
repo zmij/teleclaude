@@ -7615,6 +7615,79 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
 
+// src/shared/github-access.ts
+var GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
+var DEFAULT_TOKEN_TTL_MINUTES = 50;
+var KEYS = ["token-env", "token-file", "token-command", "token-ttl-minutes", "repos"];
+function parseGithubAccess(value, where, resolvePath2) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be a map`);
+  }
+  const map = value;
+  for (const key of Object.keys(map)) {
+    if (!KEYS.includes(key)) {
+      throw new Error(`${where}: unknown ${key} (${KEYS.join(", ")})`);
+    }
+  }
+  const given = ["token-env", "token-file", "token-command"].filter(
+    (key) => map[key] !== void 0 && map[key] !== null
+  );
+  if (given.length !== 1) {
+    throw new Error(`${where} needs one of token-env, token-file or token-command`);
+  }
+  if (map["token-ttl-minutes"] !== void 0 && given[0] !== "token-command") {
+    throw new Error(`${where}.token-ttl-minutes is for token-command`);
+  }
+  let token;
+  if (given[0] === "token-env") {
+    const name = map["token-env"];
+    if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) {
+      throw new Error(`${where}.token-env must be the name of an environment variable`);
+    }
+    token = { kind: "env", name };
+  } else if (given[0] === "token-file") {
+    const file = map["token-file"];
+    if (typeof file !== "string" || file.trim() === "") {
+      throw new Error(`${where}.token-file must be the path of the token's file`);
+    }
+    token = { kind: "file", path: resolvePath2(file.trim(), `${where}.token-file`) };
+  } else {
+    const command = map["token-command"];
+    const argv = typeof command === "string" ? [command] : command;
+    if (!Array.isArray(argv) || argv.length === 0 || argv.length > 20 || argv.some((part) => typeof part !== "string" || part === "")) {
+      throw new Error(
+        `${where}.token-command must be a program, or a list of the program and its arguments`
+      );
+    }
+    const [program, ...args] = argv;
+    const ttl = map["token-ttl-minutes"] ?? DEFAULT_TOKEN_TTL_MINUTES;
+    if (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < 1 || ttl > 1440) {
+      throw new Error(`${where}.token-ttl-minutes must be a whole number from 1 to 1440`);
+    }
+    token = {
+      kind: "command",
+      argv: [resolvePath2(program, `${where}.token-command`), ...args],
+      ttlMs: ttl * 6e4
+    };
+  }
+  const repos = map.repos;
+  if (!Array.isArray(repos) || repos.length === 0) {
+    throw new Error(`${where}.repos must list the owner/name repositories apps may read`);
+  }
+  const list = [];
+  for (const repo of repos) {
+    if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
+      throw new Error(`${where}.repos: ${JSON.stringify(repo)} is not owner/name`);
+    }
+    const lower = repo.toLowerCase();
+    if (!list.includes(lower)) {
+      list.push(lower);
+    }
+  }
+  return { token, repos: list };
+}
+__name(parseGithubAccess, "parseGithubAccess");
+
 // src/shared/apps.ts
 var DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
 var DIRECT_LINK_MAIN = "main-app";
@@ -8672,7 +8745,8 @@ function parseConfig(text, source = "config", managed, options = {}) {
           "guard",
           "watch",
           "webhooks",
-          "apps"
+          "apps",
+          "github"
         ],
         where
       );
@@ -8682,6 +8756,17 @@ function parseConfig(text, source = "config", managed, options = {}) {
       const webhooks = bot.webhooks === void 0 || bot.webhooks === null ? void 0 : parseWebhooks(bot.webhooks, `${where}.webhooks`);
       const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
       const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
+      let github;
+      if (bot.github !== void 0 && bot.github !== null) {
+        try {
+          github = parseGithubAccess(bot.github, `${where}.github`, normaliseDir);
+        } catch (cause) {
+          if (cause instanceof ConfigError) {
+            throw cause;
+          }
+          throw new ConfigError(cause.message);
+        }
+      }
       if (apps !== void 0 && webhooks === void 0) {
         throw new ConfigError(
           `${where}.apps: apps are served on the webhook listener; configure webhooks: for this bot too`
@@ -8787,6 +8872,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
         ...watch !== void 0 && { watch },
         ...webhooks !== void 0 && { webhooks },
         ...apps !== void 0 && { apps },
+        ...github !== void 0 && { github },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -10392,7 +10478,7 @@ function resolvePath(value, where, baseDir) {
   return path.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
-var SECRET_BOT_KEYS = ["api-key", "webhooks"];
+var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
 function readSettingsFile(file) {
   return readFileSync(file, "utf8");
 }
