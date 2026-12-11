@@ -188,6 +188,8 @@ ${extra}`).bots.get("a");
   it("sends the sidecar's lifecycle notices quietly unless quiet-notices is off", () => {
     expect(bot("")?.quietNotices).toBe(true);
     expect(bot("    quiet-notices: false")?.quietNotices).toBe(false);
+    expect(bot("")?.dmTopics).toBeUndefined();
+    expect(bot("    dm-topics: false")?.dmTopics).toBe(false);
     expect(() => bot("    quiet-notices: sometimes")).toThrow(
       /quiet-notices must be true or false/,
     );

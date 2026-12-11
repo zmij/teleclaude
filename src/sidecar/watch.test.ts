@@ -639,7 +639,7 @@ describe("WatchService", () => {
     store.watch.setCursor("github", "a/b", { since: "x", baselineAt: T0 });
     expect(store.watch.cursor("github", "a/b")).toEqual({ since: "x", baselineAt: T0 });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 31 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 32 });
     check.close();
   });
 });

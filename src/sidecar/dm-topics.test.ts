@@ -1,0 +1,249 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  CREATE_RETRY_MS,
+  DM_TOPICS_SCHEMA,
+  DmThreads,
+  DmTopicStore,
+  DmTopics,
+  dmTopicPort,
+  TOPICS_ENABLED_TTL_MS,
+} from "./dm-topics.js";
+import { OwnerTopic } from "./owner-topic.js";
+import { MessageStore } from "./store.js";
+import { MissingThreadError, type SendOptions, type TelegramPort } from "./telegram.js";
+
+const OWNER = 41;
+const FRIEND = 42;
+const NOBODY = 43;
+
+function memoryStore(): DmTopicStore {
+  const db = new DatabaseSync(":memory:");
+  db.exec(DM_TOPICS_SCHEMA);
+  return new DmTopicStore(db);
+}
+
+function topics(overrides: Partial<ConstructorParameters<typeof DmTopics>[0]> = {}) {
+  let clock = 1_000_000;
+  let next = 100;
+  const creates: { chatId: number; name: string }[] = [];
+  let enabledCalls = 0;
+  const state = { enabled: true, failCreate: false };
+  const dm = new DmTopics({
+    ownerId: OWNER,
+    topicsEnabled: async () => {
+      enabledCalls++;
+      return state.enabled;
+    },
+    hasDmAccess: (id) => id === FRIEND,
+    create: async (chatId, name) => {
+      creates.push({ chatId, name });
+      if (state.failCreate) {
+        throw new Error("Bad Request: not enough rights");
+      }
+      return next++;
+    },
+    store: memoryStore(),
+    now: () => clock,
+    log: () => {},
+    ...overrides,
+  });
+  return {
+    dm,
+    creates,
+    state,
+    enabledCalls: () => enabledCalls,
+    advance: (ms: number) => {
+      clock += ms;
+    },
+  };
+}
+
+describe("DmTopics", () => {
+  it("gives the owner General and Status, people with DM access General, others nothing", async () => {
+    const t = topics();
+    await t.dm.ensure(OWNER);
+    await t.dm.ensure(FRIEND);
+    await t.dm.ensure(NOBODY);
+    expect(t.creates).toEqual([
+      { chatId: OWNER, name: "General" },
+      { chatId: OWNER, name: "Status" },
+      { chatId: FRIEND, name: "General" },
+    ]);
+    expect(await t.dm.thread(FRIEND, "status")).toBeUndefined();
+    expect(await t.dm.thread(-100, "general")).toBeUndefined();
+    // Known now: nothing created again.
+    await t.dm.ensure(OWNER);
+    expect(t.creates).toHaveLength(3);
+  });
+
+  it("creates nothing while the bot's private chats have no topics, asking Telegram once in a while", async () => {
+    const t = topics();
+    t.state.enabled = false;
+    expect(await t.dm.thread(OWNER, "general")).toBeUndefined();
+    expect(await t.dm.thread(OWNER, "general")).toBeUndefined();
+    expect(t.enabledCalls()).toBe(1);
+    t.state.enabled = true;
+    t.advance(TOPICS_ENABLED_TTL_MS);
+    expect(await t.dm.thread(OWNER, "general")).toBe(100);
+    expect(t.enabledCalls()).toBe(2);
+  });
+
+  it("creates nothing when turned off", async () => {
+    const t = topics({ disabled: true });
+    await t.dm.ensure(OWNER);
+    expect(t.creates).toEqual([]);
+  });
+
+  it("creates a topic once when two sends ask together", async () => {
+    const t = topics();
+    const [a, b] = await Promise.all([
+      t.dm.thread(FRIEND, "general"),
+      t.dm.thread(FRIEND, "general"),
+    ]);
+    expect(a).toBe(100);
+    expect(b).toBe(100);
+    expect(t.creates).toHaveLength(1);
+  });
+
+  it("waits before trying again after creating failed", async () => {
+    const t = topics();
+    t.state.failCreate = true;
+    expect(await t.dm.thread(FRIEND, "general")).toBeUndefined();
+    expect(await t.dm.thread(FRIEND, "general")).toBeUndefined();
+    expect(t.creates).toHaveLength(1);
+    t.state.failCreate = false;
+    t.advance(CREATE_RETRY_MS);
+    expect(await t.dm.thread(FRIEND, "general")).toBe(100);
+  });
+
+  it("creates a standing topic again, and knows which role a thread has", async () => {
+    const t = topics();
+    const general = await t.dm.thread(OWNER, "general");
+    expect(t.dm.roleOf(OWNER, general as number)).toBe("general");
+    expect(t.dm.roleOf(OWNER, 999)).toBeUndefined();
+    const again = await t.dm.recreate(OWNER, "general");
+    expect(again).not.toBe(general);
+    expect(t.dm.known(OWNER, "general")).toBe(again);
+  });
+});
+
+class Port {
+  readonly sends: { chatId: number; text: string; options: SendOptions }[] = [];
+  readonly gone = new Set<number>();
+  #secret = "private field";
+  async send(chatId: number, text: string, options: SendOptions = {}) {
+    if (options.threadId !== undefined && this.gone.has(options.threadId)) {
+      if (options.strictThread === true) {
+        throw new MissingThreadError(chatId, options.threadId);
+      }
+      this.sends.push({ chatId, text, options: { ...options, threadId: undefined } });
+      return [1];
+    }
+    this.sends.push({ chatId, text, options });
+    return [1];
+  }
+  secret() {
+    return this.#secret;
+  }
+}
+
+function port(ownerThread: number | undefined) {
+  const t = topics();
+  const owner = new OwnerTopic(OWNER, () => ownerThread);
+  const threads = new DmThreads(OWNER, owner, t.dm);
+  const raw = new Port();
+  return {
+    ...t,
+    owner,
+    threads,
+    raw,
+    telegram: dmTopicPort(raw as unknown as TelegramPort, threads),
+  };
+}
+
+describe("dmTopicPort", () => {
+  it("sends the owner's messages to the owner's topic, else General; others to General", async () => {
+    const p = port(7);
+    await p.telegram.send(OWNER, "a");
+    await p.telegram.send(FRIEND, "b");
+    p.owner.seen(OWNER, OWNER, undefined);
+    await p.telegram.send(OWNER, "c");
+    expect(p.raw.sends.map((s) => s.options.threadId)).toEqual([7, 100, 101]);
+  });
+
+  it("keeps a given thread, groups, ephemeral sends and chats without DM access as they are", async () => {
+    const p = port(undefined);
+    await p.telegram.send(OWNER, "a", { threadId: 3 });
+    await p.telegram.send(-100, "b");
+    await p.telegram.send(OWNER, "c", { ephemeral: { receiverId: OWNER } });
+    await p.telegram.send(NOBODY, "d");
+    expect(p.raw.sends.map((s) => s.options.threadId)).toEqual([
+      3,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(p.creates).toEqual([]);
+  });
+
+  it("creates a deleted standing topic again and sends there, once", async () => {
+    const p = port(undefined);
+    await p.telegram.send(FRIEND, "a");
+    p.raw.gone.add(100);
+    await p.telegram.send(FRIEND, "b");
+    expect(p.raw.sends.map((s) => [s.text, s.options.threadId])).toEqual([
+      ["a", 100],
+      ["b", 101],
+    ]);
+  });
+
+  it("forgets the owner's deleted topic for General", async () => {
+    const p = port(7);
+    p.raw.gone.add(7);
+    await p.telegram.send(OWNER, "a");
+    expect(p.raw.sends.at(-1)?.options.threadId).toBe(100);
+    expect(p.owner.current()).toBeUndefined();
+  });
+
+  it("lets the port send a thread it doesn't keep to the chat itself", async () => {
+    const p = port(undefined);
+    p.raw.gone.add(3);
+    await p.telegram.send(OWNER, "a", { threadId: 3 });
+    expect(p.raw.sends.at(-1)?.options.threadId).toBeUndefined();
+    expect(p.creates).toEqual([]);
+  });
+
+  it("passes other methods through, bound to the port", () => {
+    const p = port(undefined);
+    expect((p.telegram as unknown as Port).secret()).toBe("private field");
+  });
+});
+
+describe("the dm_topics table", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "dm-topics-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("upgrades a schema 31 store with it", () => {
+    const file = path.join(dir, "bot.sqlite");
+    MessageStore.open(file).close();
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE dm_topics; PRAGMA user_version = 31;");
+    db.close();
+    const store = MessageStore.open(file);
+    store.dmTopics.set(OWNER, "status", 9, 1);
+    expect(store.dmTopics.get(OWNER, "status")).toBe(9);
+    store.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 32 });
+    check.close();
+  });
+});

@@ -64,6 +64,7 @@ import {
 } from "./alerts.js";
 import { BoostService } from "./boosts.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
+import { DmThreads, DmTopics, dmTopicPort } from "./dm-topics.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import {
@@ -76,7 +77,7 @@ import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { MembershipLearner } from "./membership.js";
 import { noticeSilent } from "./notices.js";
-import { OwnerTopic, ownerTopicPort } from "./owner-topic.js";
+import { OwnerTopic } from "./owner-topic.js";
 import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 import { PermissionRelay } from "./permission-relay.js";
 import { PollManager } from "./polls.js";
@@ -389,13 +390,38 @@ export interface Sidecar {
  */
 export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const { bot, store, log } = deps;
-  // In a private chat with topics, the sidecar's messages to the owner go to the
-  // topic the owner last wrote in (see owner-topic.ts); the pinned status board
-  // stays outside, through deps.telegram.
+  const now = deps.now ?? Date.now;
+  // In private chats with topics, messages that name no thread go to the topic
+  // the owner last wrote in (owner-topic.ts) in the owner's chat, else to the
+  // chat's General topic; the owner's chat also gets a Status topic for the
+  // pinned status board (dm-topics.ts).
   const ownerTopic = new OwnerTopic(bot.ownerId, () =>
     store.lastThreadFrom(bot.ownerId, bot.ownerId),
   );
-  const telegram = ownerTopicPort(deps.telegram, ownerTopic);
+  const dmTopics = new DmTopics({
+    ownerId: bot.ownerId,
+    disabled: bot.dmTopics === false,
+    topicsEnabled: async () => (await deps.telegram.describeBot()).topicsEnabled,
+    hasDmAccess: (userId) => {
+      const access = store.accessOf(userId, bot.ownerId);
+      return access === "owner" || access === "dm" || access === "both";
+    },
+    create: async (chatId, name) => {
+      const topic = (await deps.telegram.callApi("createForumTopic", {
+        chat_id: chatId,
+        name,
+      })) as { message_thread_id?: unknown } | undefined;
+      if (typeof topic?.message_thread_id !== "number") {
+        throw new Error("Telegram returned no topic");
+      }
+      return topic.message_thread_id;
+    },
+    store: store.dmTopics,
+    now,
+    log,
+  });
+  const dmThreads = new DmThreads(bot.ownerId, ownerTopic, dmTopics);
+  const telegram = dmTopicPort(deps.telegram, dmThreads);
   // Metrics and spans; tests that don't care get an in-memory one that writes nothing.
   const telemetry = deps.telemetry ?? new SidecarTelemetry();
   /** Spans of admin actions waiting for the owner's confirmation, by action id. */
@@ -407,7 +433,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
   const events =
     deps.logger ?? new Logger({ level: "debug", sinks: [(record) => log(record.body)] });
-  const now = deps.now ?? Date.now;
   const startedAt = now();
   const build = deps.build ?? readBuild();
   // Event-loop delay for health: sampled continuously, p99 since the last health check.
@@ -624,7 +649,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     by: string,
     extras?: ButtonsOption & DeliveryOption,
   ): Promise<number[]> => {
-    threadId = ownerTopic.resolve(chatId, threadId);
+    threadId = await dmThreads.resolve(chatId, threadId);
     const messageIds = await withButtons(chatId, extras, false, (keyboard) =>
       telegram.send(chatId, text, {
         threadId,
@@ -1683,7 +1708,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     store,
     ownerId: bot.ownerId,
     sendToOwner: async (text, keyboard) => {
-      const threadId = ownerTopic.current();
+      const threadId = await dmThreads.resolve(bot.ownerId, undefined);
       const messageIds = await telegram.send(bot.ownerId, text, {
         replyMarkup: keyboard,
         threadId,
@@ -2053,6 +2078,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const row = store.record(message, recorded, undefined, tags);
     if (message.chat.type === "private") {
       ownerTopic.seen(message.chat.id, message.from?.id, threadOf(message));
+      // A person's first message sets up their chat's standing topics (#149).
+      void dmTopics.ensure(message.chat.id);
     }
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
@@ -2762,7 +2789,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       });
     },
     tellOwner: async (text, keyboard, queued, sound) => {
-      const threadId = ownerTopic.current();
+      const threadId = await dmThreads.resolve(bot.ownerId, undefined);
       const messageIds = await telegram.send(bot.ownerId, text, {
         ...(keyboard !== undefined && { replyMarkup: keyboard }),
         threadId,
@@ -2958,7 +2985,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     bot: bot.name,
     now,
     send: async (text, notice) => {
-      const threadId = ownerTopic.current();
+      const threadId = await dmThreads.resolve(bot.ownerId, undefined);
       const messageIds = await telegram.send(bot.ownerId, text, {
         threadId,
         silent: noticeSilent(notice, bot.quietNotices),
@@ -3036,14 +3063,19 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const statusBoard =
     statusConfig?.enabled === true && !bot.setupMode
       ? new StatusBoard({
-          send: async (text) => {
-            const [messageId] = await deps.telegram.send(bot.ownerId, text, { silent: true });
+          send: async (text, threadId) => {
+            const [messageId] = await deps.telegram.send(bot.ownerId, text, {
+              silent: true,
+              ...(threadId !== undefined && { threadId }),
+            });
             if (messageId === undefined) {
               throw new Error("Telegram returned no message id");
             }
             telemetry.sent("sidecar", 1);
             return messageId;
           },
+          // In a private chat with topics, the board lives in the owner's Status topic.
+          thread: () => dmTopics.thread(bot.ownerId, "status"),
           edit: async (messageId, text) => {
             await telegram.callApi("editMessageText", {
               chat_id: bot.ownerId,
@@ -3096,7 +3128,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           },
           store: {
             current: () => store.statusMessage(bot.ownerId),
-            sent: (messageId, text) => store.recordStatusMessage(bot.ownerId, messageId, text),
+            sent: (messageId, text, threadId) =>
+              store.recordStatusMessage(bot.ownerId, messageId, text, now(), threadId),
             edited: (row, text) => store.updateStatusText(row, text),
             retired: (row) => store.retireStatusMessage(row),
             pinned: (messageId) => {
@@ -3111,8 +3144,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             },
           },
           sendLine: async (text) => {
-            const messageIds = await telegram.send(bot.ownerId, text, { silent: true });
-            recordSent({ chatId: bot.ownerId, messageIds, text, by: "sidecar" });
+            const threadId = await dmThreads.resolve(bot.ownerId, undefined);
+            const messageIds = await telegram.send(bot.ownerId, text, { silent: true, threadId });
+            recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "sidecar" });
           },
           now,
           disconnectedAfterMs: statusConfig.disconnectedAfterMs,
