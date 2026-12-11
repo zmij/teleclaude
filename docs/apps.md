@@ -8,11 +8,12 @@ declared in the config and served from folders.
 
 So far ([#153](https://github.com/zmij/teleclaude/issues/153), parts
 [#154](https://github.com/zmij/teleclaude/issues/154),
-[#155](https://github.com/zmij/teleclaude/issues/155) and
-[#156](https://github.com/zmij/teleclaude/issues/156)): static files, `static-json` routes,
-per-app **storage** with deterministic routes over it, and **model routes** that triage, a helper
-agent or the session answers. Live events and launching apps as Telegram Mini Apps come in later
-parts. The design is in [design/apps-sdk.md](design/apps-sdk.md).
+[#155](https://github.com/zmij/teleclaude/issues/155),
+[#156](https://github.com/zmij/teleclaude/issues/156) and
+[#157](https://github.com/zmij/teleclaude/issues/157)): static files, `static-json` routes,
+per-app **storage** with deterministic routes over it, **model routes** that triage, a helper
+agent or the session answers, and **live events** pushed to open pages. Launching apps as
+Telegram Mini Apps comes in a later part. The design is in [design/apps-sdk.md](design/apps-sdk.md).
 
 - [Setting it up](#setting-it-up)
 - [Publishing](#publishing)
@@ -22,6 +23,7 @@ parts. The design is in [design/apps-sdk.md](design/apps-sdk.md).
 - [Storage](#storage)
 - [Routes](#routes)
 - [Model routes](#model-routes)
+- [Live events](#live-events)
 - [Bot commands that open an app](#bot-commands-that-open-an-app)
 - [Permanent apps](#permanent-apps)
 - [Lifetime](#lifetime)
@@ -166,7 +168,7 @@ An app keeps data in **namespaces** it declares, in the bot's store, answered by
 | `write`     | who may write: the same; default `access` for `user` scope, `owner` for `app` scope.                                                       |
 | `max-keys`  | keys per scope (the app, or each person); default 1000, at most 10000.                                                                     |
 | `max-value` | bytes of one value as JSON; default 4KiB, at most 64KiB.                                                                                   |
-| `notify`    | writes send an event to open pages; accepted, takes effect with live updates.                                                              |
+| `notify`    | writes send a `storage` [event](#live-events) to open pages whose people may read the namespace.                                           |
 
 `storage-bytes` lowers the cap on everything the app stores (keys and values); the config's
 `storage-bytes` is the most it can be. Keys are 1-128 of `A-Z a-z 0-9 . _ ~ -`, not starting with a
@@ -254,7 +256,7 @@ A route can be answered by a model, in the same vocabulary as
 
 - `triage`: a small model (`model`, default `haiku`) answers from the route's `instructions`; when
   they don't say how, the request goes to the session.
-- `delegate`: a helper agent with only `app_answer` answers (one per app and route, started when
+- `delegate`: a helper agent with only `app_answer` and `app_push` (for its own app) answers (one per app and route, started when
   the first request comes); if it can't start, the session answers.
 - `agent`: the session itself answers.
 - `instructions` (up to 8000 characters) or `instructions-file` (one of the app's files, read from
@@ -264,7 +266,8 @@ A route can be answered by a model, in the same vocabulary as
 - `mode`: `sync` (default): the call waits for the answer up to the route's `timeout`, then gets
   504. `async`: the call gets `202 {"request": "<id>"}` at once, and the answer is collected from
   `<mount>_tc/requests/<id>` (202 while pending, then the answer) for 10 minutes, by the person who
-  asked only. The client library does that by itself. Use `async` for `agent` routes: the session
+  asked only. The answer is also pushed to the asker's open pages as an `answer` event on their
+  `user` channel; the client library waits for that, and asks `_tc/requests` only as a fallback. Use `async` for `agent` routes: the session
   may be busy.
 
 What reaches the model: the app (id, title, version, URL), the route, the method, the path after
@@ -279,6 +282,36 @@ also on `error.body`). An answer after the deadline is refused.
 
 Model routes answer 503 while no session is attached to the bot; static and storage routes keep
 working. At most 20 requests per app (200 in all) wait for an answer at once; more get 429.
+
+## Live events
+
+Open pages can listen to `<mount>_tc/events`, a stream of server-sent events (one per page; the
+client library opens it). Each event has an `id`, a `channel`, a `type` and JSON `data`:
+
+| Channel    | Who gets it                                        | What sends it                                                         |
+| ---------- | -------------------------------------------------- | --------------------------------------------------------------------- |
+| `app`      | everyone with the app open                         | `app_push`; `storage` events of `notify` namespaces in app scope      |
+| `user`     | one person's pages                                 | `app_push` with `user`; `answer` (async routes); per-person `storage` |
+| `_version` | everyone                                           | `version` (`{version}`) when a new version is served                  |
+| a name     | the channel's `access`: `owner`, `app` or user ids | `app_push`                                                            |
+
+- **`app_push`** (the session, or an app's helper agent for its own app): `app`, `channel`,
+  `type` (a-z, 0-9, `_ . -`), `data` (any JSON, at most 64KiB), `user` for the `user` channel
+  (someone who may open the app). A named channel (a-z, 0-9, `-`) needs `access` the first time
+  it is used; the sidecar keeps it (across restarts, until the app is discarded), and a later
+  `access` changes it. The result gives the event's id and how many open pages got it.
+- **`storage` events** carry `{ns, op, key, value}` (`value` is the new value for `set` and
+  `append`, the total for `incr`; `append` adds `length`), only to people the namespace's `read`
+  right lets read it; per-person namespaces only to that person.
+- **Missed events**: each app keeps its last 500 events (10 minutes, 4MiB). A page that
+  reconnects with `Last-Event-ID` gets what it missed; when that is gone (or the sidecar
+  restarted) the stream starts with a `reset` event, and the page should read its state again.
+- **Limits**: at most 4 streams per person per app, 30 connections a minute. A keep-alive comment
+  goes out every 25 seconds, and each time the person is checked again: a stream ends when their
+  session or access ends, and when the app is discarded or moved.
+
+Event data from `app_push` is the session's; `storage` and `answer` events carry what people
+wrote: pages show it as text, never as HTML.
 
 ## Bot commands that open an app
 
@@ -342,14 +375,21 @@ Pages can load `<base-path>/_tc/sdk/teleclaude.js` (types at `teleclaude.d.ts`):
 - `api.call(route, body?, options?)` calls a route; errors are `AppError` with a `code`
   (`unauthorized`, `forbidden`, `not_found`, `gone`, `rate_limited`, `unavailable`,
   `unprocessable`, `timeout`, …) and, for a model's refusal, its `body`. An async model route's
-  answer is awaited by itself (asking every 1 to 5 seconds, up to `timeoutMs` or 10 minutes).
+  answer is awaited by itself, up to `timeoutMs` or 10 minutes: it comes as an event, and
+  `_tc/requests` is asked as a fallback (every 15 seconds while the stream is open, every 1 to 5
+  seconds while it isn't).
 - `storage.get(ns, key)` (undefined when not set), `set(ns, key, value)`, `delete(ns, key)`,
   `list(ns, { prefix, limit })`, `incr(ns, key, by?)` and `append(ns, key, value)`: see
   [Storage](#storage).
-- `reload: "auto"` reloads the page when a new version is published (it checks `_tc/version`
-  every 3 seconds while the page is visible); `onVersion` instead of reloading.
-- `events` reports `closed` for now; `ui.theme()` follows Telegram's theme inside Telegram, else
-  the system's.
+- `events.subscribe(channels, onEvent, onState?)` (`channels` a list or `"all"`) returns an
+  unsubscribe function. All subscriptions share one stream, which reconnects by itself (after 1
+  to 30 seconds) and resumes with `Last-Event-ID`. `onState` hears `open`, `reconnecting`,
+  `reset` (events were missed: read the state again) and `closed` (refused for good, e.g. the
+  session ended).
+- `reload: "auto"` reloads the page when a `version` event says a new version is published;
+  `onVersion` instead of reloading. While the stream is down it checks `_tc/version` every 3
+  seconds instead.
+- `ui.theme()` follows Telegram's theme inside Telegram, else the system's.
 
 Every request carries `X-Teleclaude: 1`; requests other than `GET` without it, or from another
 origin, are refused.
@@ -375,3 +415,9 @@ origin, are refused.
   come from the session cookie, never from the request); a request can't change apps, access or
   the bot. Bodies are never logged; the log has the app, who answered and how long it took.
   Public apps can't have model routes.
+- **Events** go only to streams whose person may see them (the channel's audience, the
+  namespace's read right, the person a `user` event is for), checked when the event is sent and
+  again with every keep-alive. Public visitors get no `user`, `storage` or restricted
+  named-channel events. Events live in the sidecar's memory only and are never logged; the log
+  has the app, channel, type and how many pages got it. The store keeps only each named channel's
+  access; data an app needs to keep belongs in its storage namespaces.

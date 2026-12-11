@@ -24018,13 +24018,13 @@ var require_decoder = __commonJS({
         return code[0].children;
       }
       __name(buildHuffmanTable, "buildHuffmanTable");
-      function decodeScan(data, offset, frame, components, resetInterval, spectralStart, spectralEnd, successivePrev, successive, opts) {
-        var precision = frame.precision;
-        var samplesPerLine = frame.samplesPerLine;
-        var scanLines = frame.scanLines;
-        var mcusPerLine = frame.mcusPerLine;
-        var progressive = frame.progressive;
-        var maxH = frame.maxH, maxV = frame.maxV;
+      function decodeScan(data, offset, frame2, components, resetInterval, spectralStart, spectralEnd, successivePrev, successive, opts) {
+        var precision = frame2.precision;
+        var samplesPerLine = frame2.samplesPerLine;
+        var scanLines = frame2.scanLines;
+        var mcusPerLine = frame2.mcusPerLine;
+        var progressive = frame2.progressive;
+        var maxH = frame2.maxH, maxV = frame2.maxV;
         var startOffset = offset, bitsData = 0, bitsCount = 0;
         function readBit() {
           if (bitsCount > 0) {
@@ -24220,7 +24220,7 @@ var require_decoder = __commonJS({
         if (componentsLength == 1) {
           mcuExpected = components[0].blocksPerLine * components[0].blocksPerColumn;
         } else {
-          mcuExpected = mcusPerLine * frame.mcusPerColumn;
+          mcuExpected = mcusPerLine * frame2.mcusPerColumn;
         }
         if (!resetInterval) resetInterval = mcuExpected;
         var h, v;
@@ -24273,7 +24273,7 @@ var require_decoder = __commonJS({
         return offset - startOffset;
       }
       __name(decodeScan, "decodeScan");
-      function buildComponentData(frame, component) {
+      function buildComponentData(frame2, component) {
         var lines = [];
         var blocksPerLine = component.blocksPerLine;
         var blocksPerColumn = component.blocksPerColumn;
@@ -24454,23 +24454,23 @@ var require_decoder = __commonJS({
             return array;
           }
           __name(readDataBlock, "readDataBlock");
-          function prepareComponents(frame2) {
+          function prepareComponents(frame3) {
             var maxH2 = 1, maxV2 = 1;
             var component2, componentId2;
-            for (componentId2 in frame2.components) {
-              if (frame2.components.hasOwnProperty(componentId2)) {
-                component2 = frame2.components[componentId2];
+            for (componentId2 in frame3.components) {
+              if (frame3.components.hasOwnProperty(componentId2)) {
+                component2 = frame3.components[componentId2];
                 if (maxH2 < component2.h) maxH2 = component2.h;
                 if (maxV2 < component2.v) maxV2 = component2.v;
               }
             }
-            var mcusPerLine = Math.ceil(frame2.samplesPerLine / 8 / maxH2);
-            var mcusPerColumn = Math.ceil(frame2.scanLines / 8 / maxV2);
-            for (componentId2 in frame2.components) {
-              if (frame2.components.hasOwnProperty(componentId2)) {
-                component2 = frame2.components[componentId2];
-                var blocksPerLine = Math.ceil(Math.ceil(frame2.samplesPerLine / 8) * component2.h / maxH2);
-                var blocksPerColumn = Math.ceil(Math.ceil(frame2.scanLines / 8) * component2.v / maxV2);
+            var mcusPerLine = Math.ceil(frame3.samplesPerLine / 8 / maxH2);
+            var mcusPerColumn = Math.ceil(frame3.scanLines / 8 / maxV2);
+            for (componentId2 in frame3.components) {
+              if (frame3.components.hasOwnProperty(componentId2)) {
+                component2 = frame3.components[componentId2];
+                var blocksPerLine = Math.ceil(Math.ceil(frame3.samplesPerLine / 8) * component2.h / maxH2);
+                var blocksPerColumn = Math.ceil(Math.ceil(frame3.scanLines / 8) * component2.v / maxV2);
                 var blocksPerLineForMcu = mcusPerLine * component2.h;
                 var blocksPerColumnForMcu = mcusPerColumn * component2.v;
                 var blocksToAllocate = blocksPerColumnForMcu * blocksPerLineForMcu;
@@ -24487,16 +24487,16 @@ var require_decoder = __commonJS({
                 component2.blocks = blocks;
               }
             }
-            frame2.maxH = maxH2;
-            frame2.maxV = maxV2;
-            frame2.mcusPerLine = mcusPerLine;
-            frame2.mcusPerColumn = mcusPerColumn;
+            frame3.maxH = maxH2;
+            frame3.maxV = maxV2;
+            frame3.mcusPerLine = mcusPerLine;
+            frame3.mcusPerColumn = mcusPerColumn;
           }
           __name(prepareComponents, "prepareComponents");
           var jfif = null;
           var adobe = null;
           var pixels = null;
-          var frame, resetInterval;
+          var frame2, resetInterval;
           var quantizationTables = [], frames = [];
           var huffmanTablesAC = [], huffmanTablesDC = [];
           var fileMarker = readUint16();
@@ -24606,15 +24606,15 @@ var require_decoder = __commonJS({
               // SOF1 (Start of Frame, Extended DCT)
               case 65474:
                 readUint16();
-                frame = {};
-                frame.extended = fileMarker === 65473;
-                frame.progressive = fileMarker === 65474;
-                frame.precision = data[offset++];
-                frame.scanLines = readUint16();
-                frame.samplesPerLine = readUint16();
-                frame.components = {};
-                frame.componentsOrder = [];
-                var pixelsInFrame = frame.scanLines * frame.samplesPerLine;
+                frame2 = {};
+                frame2.extended = fileMarker === 65473;
+                frame2.progressive = fileMarker === 65474;
+                frame2.precision = data[offset++];
+                frame2.scanLines = readUint16();
+                frame2.samplesPerLine = readUint16();
+                frame2.components = {};
+                frame2.componentsOrder = [];
+                var pixelsInFrame = frame2.scanLines * frame2.samplesPerLine;
                 if (pixelsInFrame > maxResolutionInPixels) {
                   var exceededAmount = Math.ceil((pixelsInFrame - maxResolutionInPixels) / 1e6);
                   throw new Error(`maxResolutionInMP limit exceeded by ${exceededAmount}MP`);
@@ -24629,16 +24629,16 @@ var require_decoder = __commonJS({
                   if (h <= 0 || v <= 0) {
                     throw new Error("Invalid sampling factor, expected values above 0");
                   }
-                  frame.componentsOrder.push(componentId);
-                  frame.components[componentId] = {
+                  frame2.componentsOrder.push(componentId);
+                  frame2.components[componentId] = {
                     h,
                     v,
                     quantizationIdx: qId
                   };
                   offset += 3;
                 }
-                prepareComponents(frame);
-                frames.push(frame);
+                prepareComponents(frame2);
+                frames.push(frame2);
                 break;
               case 65476:
                 var huffmanLength = readUint16();
@@ -24670,7 +24670,7 @@ var require_decoder = __commonJS({
                 var selectorsCount = data[offset++];
                 var components = [], component;
                 for (i = 0; i < selectorsCount; i++) {
-                  component = frame.components[data[offset++]];
+                  component = frame2.components[data[offset++]];
                   var tableSpec = data[offset++];
                   component.huffmanTableDC = huffmanTablesDC[tableSpec >> 4];
                   component.huffmanTableAC = huffmanTablesAC[tableSpec & 15];
@@ -24682,7 +24682,7 @@ var require_decoder = __commonJS({
                 var processed = decodeScan(
                   data,
                   offset,
-                  frame,
+                  frame2,
                   components,
                   resetInterval,
                   spectralStart,
@@ -24726,17 +24726,17 @@ var require_decoder = __commonJS({
               delete cp[j].quantizationIdx;
             }
           }
-          this.width = frame.samplesPerLine;
-          this.height = frame.scanLines;
+          this.width = frame2.samplesPerLine;
+          this.height = frame2.scanLines;
           this.jfif = jfif;
           this.adobe = adobe;
           this.components = [];
-          for (var i = 0; i < frame.componentsOrder.length; i++) {
-            var component = frame.components[frame.componentsOrder[i]];
+          for (var i = 0; i < frame2.componentsOrder.length; i++) {
+            var component = frame2.components[frame2.componentsOrder[i]];
             this.components.push({
-              lines: buildComponentData(frame, component),
-              scaleX: component.h / frame.maxH,
-              scaleY: component.v / frame.maxV
+              lines: buildComponentData(frame2, component),
+              scaleX: component.h / frame2.maxH,
+              scaleY: component.v / frame2.maxV
             });
           }
         }, "parse"),
@@ -25062,6 +25062,16 @@ var MAX_PENDING_PER_APP = 20;
 var MAX_PENDING = 200;
 var REQUESTS_POLL_RATE = { count: 120, windowMs: 6e4 };
 var MODEL_NAME = /^[a-z][a-z0-9.-]{0,63}$/;
+var EVENT_BUFFER_MAX = 500;
+var EVENT_BUFFER_TTL_MS = 10 * 60 * 1e3;
+var EVENT_BUFFER_BYTES = 4 * 1024 * 1024;
+var EVENT_HEARTBEAT_MS = 25e3;
+var MAX_STREAMS_PER_PERSON = 4;
+var MAX_STREAMS = 500;
+var EVENTS_CONNECT_RATE = { count: 30, windowMs: 6e4 };
+var MAX_PUSH_BYTES = 64 * 1024;
+var CHANNEL_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+var EVENT_TYPE = /^[a-z][a-z0-9_.-]{0,39}$/;
 var STORAGE_API_RATE = { count: 120, windowMs: 6e4 };
 var TICKET_TTL_MS = 10 * 60 * 1e3;
 var SESSION_IDLE_MS = DAY_MS;
@@ -25990,6 +26000,54 @@ function parseAppsAction(value) {
         ...limit !== void 0 && { limit }
       };
     }
+    case "push": {
+      const channel = text3("channel", 40);
+      if (channel === void 0 || channel !== "app" && channel !== "user" && !CHANNEL_NAME.test(channel)) {
+        throw new Error(
+          "channel must be app (everyone who may open the app), user (one person) or a name of a-z, 0-9 and - (up to 40, starting with a letter)"
+        );
+      }
+      const type = text3("type", 40);
+      if (type === void 0 || !EVENT_TYPE.test(type)) {
+        throw new Error("type must be up to 40 of a-z, 0-9, _, . and -, starting with a letter");
+      }
+      if (map.data !== void 0) {
+        const size = Buffer.byteLength(JSON.stringify(map.data) ?? "");
+        if (size > MAX_PUSH_BYTES) {
+          throw new Error(`data is ${size} bytes as JSON; at most ${MAX_PUSH_BYTES}`);
+        }
+      }
+      const user = integer("user");
+      if (user !== void 0 && user <= 0) {
+        throw new Error("user must be a Telegram user id");
+      }
+      if (channel === "user" && user === void 0) {
+        throw new Error("the user channel needs user: whose pages get the event");
+      }
+      if (channel !== "user" && user !== void 0) {
+        throw new Error("user is only for the user channel");
+      }
+      let access;
+      if (map.access !== void 0 && map.access !== null) {
+        if (channel === "app" || channel === "user") {
+          throw new Error(`access is for named channels; ${channel} has its own`);
+        }
+        const errors = [];
+        access = parseRouteAccess(map.access, "access", errors);
+        if (errors.length > 0) {
+          throw new Error(errors.join("; "));
+        }
+      }
+      return {
+        kind: "push",
+        app: app(),
+        channel,
+        type,
+        ...map.data !== void 0 && { data: map.data },
+        ...user !== void 0 && { user },
+        ...access !== void 0 && { access }
+      };
+    }
     case "answer": {
       const request = text3("request", 64);
       if (request === void 0 || !REQUEST_ID.test(request)) {
@@ -26018,7 +26076,7 @@ function parseAppsAction(value) {
       };
     }
     default:
-      throw new Error("kind must be publish, link, discard, list, reload, storage or answer");
+      throw new Error("kind must be publish, link, discard, list, reload, storage, push or answer");
   }
 }
 __name(parseAppsAction, "parseAppsAction");
@@ -34979,9 +35037,183 @@ function recoveryText(kind, bot) {
 __name(recoveryText, "recoveryText");
 
 // src/sidecar/apps-http.ts
-import { randomBytes as randomBytes2 } from "node:crypto";
+import { randomBytes as randomBytes3 } from "node:crypto";
 import { readFile as readFile3 } from "node:fs/promises";
 import path7 from "node:path";
+
+// src/sidecar/app-requests.ts
+import { randomBytes as randomBytes2 } from "node:crypto";
+var ANSWER_CODES = {
+  400: "bad_request",
+  403: "forbidden",
+  404: "not_found",
+  422: "unprocessable"
+};
+function answerResponse(answer2) {
+  if (answer2.status === 200) {
+    return { status: 200, body: answer2.body ?? null };
+  }
+  const own = answer2.body;
+  const ownError = own !== null && typeof own === "object" && own.error !== null && typeof own.error === "object" ? own.error : void 0;
+  const code = ANSWER_CODES[answer2.status] ?? "server";
+  return {
+    status: answer2.status,
+    body: {
+      error: {
+        code: typeof ownError?.code === "string" ? ownError.code : code,
+        message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code
+      },
+      ...ownError === void 0 && answer2.body !== void 0 && { body: answer2.body }
+    }
+  };
+}
+__name(answerResponse, "answerResponse");
+var AppRequests = class {
+  static {
+    __name(this, "AppRequests");
+  }
+  #deps;
+  #pending = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** How many wait (or, async, keep their answer). */
+  get size() {
+    this.#prune();
+    return this.#pending.size;
+  }
+  /**
+   * Opens a request and hands it to the session. `timeoutMs` bounds a sync
+   * request; an async one may be answered (and collected) for
+   * ASYNC_ANSWER_TTL_MS. The promise settles with the answer, or undefined
+   * when a sync request timed out (an async one's settles at once).
+   */
+  open(event, timeoutMs) {
+    this.#prune();
+    if (this.#pending.size >= MAX_PENDING) {
+      return {
+        ok: false,
+        status: 429,
+        code: "rate_limited",
+        message: "too many requests are waiting for an answer"
+      };
+    }
+    let forApp = 0;
+    for (const entry2 of this.#pending.values()) {
+      if (entry2.app === event.app.id && entry2.answer === void 0) {
+        forApp += 1;
+      }
+    }
+    if (forApp >= MAX_PENDING_PER_APP) {
+      return {
+        ok: false,
+        status: 429,
+        code: "rate_limited",
+        message: "too many of this app's requests are waiting for an answer"
+      };
+    }
+    const now = this.#deps.now();
+    const id = `r${randomBytes2(12).toString("base64url")}`;
+    const deadline = now + (event.mode === "async" ? ASYNC_ANSWER_TTL_MS : timeoutMs);
+    const entry = {
+      id,
+      app: event.app.id,
+      userId: event.user.id,
+      mode: event.mode,
+      deadline,
+      opened: now
+    };
+    const answer2 = new Promise((resolve2) => {
+      if (event.mode === "sync") {
+        entry.resolve = resolve2;
+        entry.timer = setTimeout(() => {
+          this.#pending.delete(id);
+          resolve2(void 0);
+        }, timeoutMs);
+      } else {
+        resolve2(void 0);
+      }
+    });
+    this.#pending.set(id, entry);
+    const delivered = this.#deps.notify({ type: "app-request", request: id, deadline, ...event });
+    if (!delivered) {
+      this.#drop(id);
+      return {
+        ok: false,
+        status: 503,
+        code: "unavailable",
+        message: "nobody is there to answer this route now"
+      };
+    }
+    return { ok: true, id, answer: answer2 };
+  }
+  /** Records an answer; throws with why it can't be (unknown, too late, answered). */
+  answer(id, answer2, by) {
+    this.#prune();
+    const entry = this.#pending.get(id);
+    if (entry === void 0) {
+      throw new Error(
+        `request ${id} is not waiting for an answer: unknown, already timed out (the page got 504) or expired`
+      );
+    }
+    if (entry.answer !== void 0) {
+      throw new Error(`request ${id} was already answered`);
+    }
+    entry.answer = answer2;
+    this.#deps.answered?.({
+      app: entry.app,
+      by: by ?? "unknown",
+      ms: this.#deps.now() - entry.opened
+    });
+    if (entry.mode === "sync") {
+      if (entry.timer !== void 0) {
+        clearTimeout(entry.timer);
+      }
+      this.#pending.delete(id);
+      entry.resolve?.(answer2);
+      return `answered request ${id} (${answer2.status})`;
+    }
+    this.#deps.asyncAnswered?.({ id, app: entry.app, userId: entry.userId, answer: answer2 });
+    return `answered request ${id} (${answer2.status}); the asker's open page gets it`;
+  }
+  /**
+   * An async request's state, for the person who made it: the answer,
+   * "pending", or undefined (unknown, someone else's, or expired).
+   */
+  collect(id, app, userId) {
+    this.#prune();
+    const entry = this.#pending.get(id);
+    if (entry === void 0 || entry.mode !== "async" || entry.app !== app || entry.userId !== userId) {
+      return void 0;
+    }
+    return entry.answer ?? "pending";
+  }
+  /** Ends every wait (the sidecar stops): sync requests answer 504. */
+  stop() {
+    for (const id of [...this.#pending.keys()]) {
+      this.#drop(id);
+    }
+  }
+  #drop(id) {
+    const entry = this.#pending.get(id);
+    if (entry === void 0) {
+      return;
+    }
+    this.#pending.delete(id);
+    if (entry.timer !== void 0) {
+      clearTimeout(entry.timer);
+    }
+    entry.resolve?.(void 0);
+  }
+  #prune() {
+    const now = this.#deps.now();
+    for (const [id, entry] of this.#pending) {
+      if (entry.mode === "async" && entry.deadline <= now) {
+        this.#pending.delete(id);
+      }
+    }
+  }
+};
 
 // src/sidecar/app-sdk.ts
 var SDK_JS = `// teleclaude Mini Apps SDK. Served by the teleclaude sidecar; see docs/apps.md.
@@ -35010,6 +35242,48 @@ const sleep = (ms, signal) =>
     if (signal) signal.addEventListener("abort", () => { clearTimeout(timer); reject(new AppError("timeout", 0, "aborted")); }, { once: true });
   });
 
+function errorFrom(status, body, retryAfter, statusText) {
+  const error = (body && body.error) || {};
+  const retry = retryAfter || error.retry_after;
+  return new AppError(
+    error.code || CODES[status] || "server",
+    status,
+    error.message || statusText || CODES[status] || "server",
+    retry || undefined,
+    body && body.body,
+  );
+}
+
+/**
+ * Reads a server-sent event stream from a fetch body, calling onFrame with
+ * each frame's { id, event, data } until the stream ends.
+ */
+async function readFrames(body, onFrame) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true }).split("\\r\\n").join("\\n");
+    for (let end = buffer.indexOf("\\n\\n"); end >= 0; end = buffer.indexOf("\\n\\n")) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const frame = { data: "" };
+      for (const line of block.split("\\n")) {
+        if (line === "" || line[0] === ":") continue;
+        const colon = line.indexOf(":");
+        const field = colon < 0 ? line : line.slice(0, colon);
+        let text = colon < 0 ? "" : line.slice(colon + 1);
+        if (text[0] === " ") text = text.slice(1);
+        if (field === "data") frame.data += (frame.data ? "\\n" : "") + text;
+        else if (field === "id" || field === "event") frame[field] = text;
+      }
+      onFrame(frame);
+    }
+  }
+}
+
 async function request(url, init, timeoutMs, signal, onAccepted) {
   const controller = new AbortController();
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
@@ -35031,15 +35305,7 @@ async function request(url, init, timeoutMs, signal, onAccepted) {
   const type = response.headers.get("content-type") || "";
   const body = type.includes("json") ? await response.json().catch(() => undefined) : undefined;
   if (!response.ok) {
-    const error = (body && body.error) || {};
-    const retry = Number(response.headers.get("retry-after")) || error.retry_after;
-    throw new AppError(
-      error.code || CODES[response.status] || "server",
-      response.status,
-      error.message || response.statusText,
-      retry || undefined,
-      body && body.body,
-    );
+    throw errorFrom(response.status, body, Number(response.headers.get("retry-after")), response.statusText);
   }
   const pending = response.status === 202 && response.headers.get("x-teleclaude-request");
   if (pending && onAccepted) return onAccepted(pending);
@@ -35067,23 +35333,129 @@ export async function connect(options = {}) {
     const dark = globalThis.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches;
     return { color_scheme: dark ? "dark" : "light" };
   };
+  // One event stream per page (_tc/events), open while anything listens:
+  // fetch streaming, resumed with Last-Event-ID, retried after 1-30 s.
+  const listeners = new Set();
+  let streamState = "closed";
+  let streamRunning = false;
+  let streamRefused = false;
+  let lastEventId;
+  let streamAbort;
+  const notify = (state, only) => {
+    for (const listener of only ? [only] : [...listeners]) {
+      if (listener.onState) {
+        try { listener.onState(state); } catch (_error) { /* a listener's own failure */ }
+      }
+    }
+  };
+  const setState = (state) => {
+    if (state === streamState) return;
+    streamState = state;
+    notify(state);
+  };
+  const dispatch = (event) => {
+    for (const listener of [...listeners]) {
+      if (listener.channels && !listener.channels.has(event.channel)) continue;
+      try { listener.onEvent(event); } catch (_error) { /* a listener's own failure */ }
+    }
+  };
+  const runStream = async () => {
+    streamRunning = true;
+    let backoff = 1000;
+    while (listeners.size > 0) {
+      const controller = new AbortController();
+      streamAbort = controller;
+      try {
+        const headers = { "X-Teleclaude": "1", Accept: "text/event-stream" };
+        if (lastEventId) headers["Last-Event-ID"] = lastEventId;
+        const response = await fetch(mount + "_tc/events", { credentials: "same-origin", cache: "no-store", headers, signal: controller.signal });
+        if ([401, 403, 404, 410].includes(response.status)) {
+          streamRefused = true;
+          break;
+        }
+        if (response.ok && response.body) {
+          setState("open");
+          backoff = 1000;
+          await readFrames(response.body, (frame) => {
+            if (frame.id) lastEventId = frame.id;
+            if (frame.event === "reset") {
+              notify("reset");
+              return;
+            }
+            if (!frame.data) return;
+            let parsed;
+            try { parsed = JSON.parse(frame.data); } catch (_error) { return; }
+            dispatch({ id: frame.id, channel: parsed.channel, type: parsed.type, data: parsed.data });
+          });
+        }
+      } catch (_error) {
+        // Dropped: reconnect below.
+      }
+      if (listeners.size === 0) break;
+      setState("reconnecting");
+      await sleep(backoff);
+      backoff = Math.min(backoff * 2, 30000);
+    }
+    streamRunning = false;
+    streamAbort = undefined;
+    setState("closed");
+  };
+  const listen = (channels, onEvent, onState) => {
+    const listener = { channels: channels === "all" ? undefined : new Set(channels), onEvent, onState };
+    if (streamRefused) {
+      notify("closed", listener);
+      return () => {};
+    }
+    listeners.add(listener);
+    if (!streamRunning) runStream();
+    else if (streamState !== "closed") notify(streamState, listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0 && streamAbort) streamAbort.abort();
+    };
+  };
   const app = {
     ...context,
     api: {
       call(route, body, callOptions = {}) {
         const method = callOptions.method || (body === undefined ? "GET" : "POST");
         const path = callOptions.path ? "/" + String(callOptions.path).replace(/^\\/+/, "") : "";
-        // An async model route answers 202 with a request id: wait for the
-        // answer by asking _tc/requests/<id>, every 1 s at first, then 5 s.
-        const collect = async (id) => {
-          const until = Date.now() + Math.min(callOptions.timeoutMs || ASYNC_WAIT_MS, ASYNC_WAIT_MS);
-          for (let wait = 1000; ; wait = Math.min(wait + 1000, 5000)) {
-            if (Date.now() + wait > until) throw new AppError("timeout", 504, "no answer in time");
-            await sleep(wait, callOptions.signal);
-            const answer = await request(mount + "_tc/requests/" + encodeURIComponent(id), { method: "GET" }, undefined, callOptions.signal, () => undefined);
-            if (answer !== undefined) return answer;
-          }
-        };
+        // An async model route answers 202 with a request id. The answer
+        // comes as an "answer" event on the person's "user" channel; asking
+        // _tc/requests/<id> is the fallback: every 1-5 s while the stream
+        // is down, every 15 s while it is open.
+        const collect = (id) =>
+          new Promise((resolve, reject) => {
+            let done = false;
+            let stop = () => {};
+            const finish = (settle, value) => {
+              if (done) return;
+              done = true;
+              stop();
+              settle(value);
+            };
+            stop = listen(["user"], (event) => {
+              const data = event.data;
+              if (event.type !== "answer" || !data || data.request !== id) return;
+              if (data.status >= 200 && data.status < 300) finish(resolve, data.body);
+              else finish(reject, errorFrom(data.status, data.body));
+            });
+            const poll = async () => {
+              const until = Date.now() + Math.min(callOptions.timeoutMs || ASYNC_WAIT_MS, ASYNC_WAIT_MS);
+              for (let wait = 1000; !done; wait = streamState === "open" ? 15000 : Math.min(wait + 1000, 5000)) {
+                if (Date.now() + wait > until) throw new AppError("timeout", 504, "no answer in time");
+                await sleep(wait, callOptions.signal);
+                if (done) return undefined;
+                const answer = await request(mount + "_tc/requests/" + encodeURIComponent(id), { method: "GET" }, undefined, callOptions.signal, () => undefined);
+                if (answer !== undefined) return answer;
+              }
+              return undefined;
+            };
+            poll().then(
+              (answer) => finish(resolve, answer),
+              (error) => finish(reject, error),
+            );
+          });
         return request(
           mount + "_tc/api/" + encodeURIComponent(route) + path,
           method === "GET"
@@ -35129,9 +35501,8 @@ export async function connect(options = {}) {
       },
     },
     events: {
-      subscribe(_channels, _onEvent, onState) {
-        if (onState) onState("closed");
-        return () => {};
+      subscribe(channels, onEvent, onState) {
+        return listen(channels, onEvent, onState);
       },
     },
     ui: {
@@ -35148,16 +35519,24 @@ export async function connect(options = {}) {
     },
   };
   if (options.reload === "auto" || options.onVersion) {
+    // A new version arrives as a "version" event on the "_version" channel;
+    // while the stream is down, _tc/version is asked every 3 s instead.
     let current = context.version;
+    const seen = (version) => {
+      if (!(version > current)) return;
+      current = version;
+      if (options.onVersion) options.onVersion(version);
+      else location.reload();
+    };
+    listen(["_version"], (event) => {
+      if (event.type === "version" && event.data) seen(event.data.version);
+    });
     const poll = async () => {
-      if (document.visibilityState === "visible") {
+      const page = globalThis.document;
+      if (streamState !== "open" && (!page || page.visibilityState === "visible")) {
         try {
           const { version } = await request(mount + "_tc/version");
-          if (version > current) {
-            current = version;
-            if (options.onVersion) options.onVersion(version);
-            else location.reload();
-          }
+          seen(version);
         } catch (_error) {
           // The next poll tries again.
         }
@@ -35239,12 +35618,19 @@ export interface TeleclaudeApp extends AppContext {
     incr(ns: string, key: string, by?: number): Promise<number>;
     append(ns: string, key: string, value: unknown): Promise<number>;
   };
-  /** Not available yet: subscribing reports "closed". */
+  /**
+   * Live events (_tc/events): "app" (everyone who may open the app), "user"
+   * (this person only: async answers, per-person storage notify), "_version"
+   * and the named channels sessions push to. One stream serves every
+   * subscription; it reconnects by itself and resumes where it left off, or
+   * reports "reset" when events were missed (read the state again then).
+   * "closed" for good when the server refuses the stream. Returns unsubscribe.
+   */
   events: {
     subscribe<T = unknown>(
       channels: string[] | "all",
       onEvent: (event: AppEvent<T>) => void,
-      onState?: (state: "open" | "reconnecting" | "closed") => void,
+      onState?: (state: "open" | "reconnecting" | "reset" | "closed") => void,
     ): () => void;
   };
   ui: {
@@ -35361,7 +35747,7 @@ var AppsHttp = class {
     }
     const { app, token } = outcome;
     const target = `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes2(16).toString("base64");
+    const nonce = randomBytes3(16).toString("base64");
     const body = `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p>Opening ${escapeHtml(app.title)}\u2026 <a href="${escapeHtml(target)}">Continue</a></p><script nonce="${nonce}">location.replace(${JSON.stringify(target)});</script>`;
     res.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
@@ -35384,7 +35770,8 @@ var AppsHttp = class {
         userId: identified.session.userId,
         access: identified.access,
         ...identified.session.param !== void 0 && { param: identified.session.param },
-        hash: identified.hash
+        hash: identified.hash,
+        token
       };
     } else if (app.spec.access === "public") {
       if (!this.#admitVisitor(req)) {
@@ -35560,6 +35947,10 @@ var AppsHttp = class {
           await this.#modelRoute(req, res, app, name, route2, restPath, person2, headers);
           return;
       }
+    }
+    if (sub === "events") {
+      this.#events(req, res, app, person2, headers);
+      return;
     }
     if (sub.startsWith("requests/")) {
       this.#collect(req, res, app, sub.slice("requests/".length), person2, headers);
@@ -35775,6 +36166,88 @@ var AppsHttp = class {
     }
     sendAnswer(res, headers, answer2);
   }
+  /**
+   * `_tc/events`: the app's live event stream (server-sent events) for this
+   * person, the events they may see. `?channels=a,b` narrows it;
+   * `Last-Event-ID` (header, or `?last=`) replays what came after it. The
+   * person is checked again with every keep-alive; the stream ends when
+   * their session or access does, or the app goes.
+   */
+  #events(req, res, app, person2, headers) {
+    if ((req.method ?? "GET") !== "GET") {
+      json(res, 405, headers, error("bad_request", "GET only"));
+      return;
+    }
+    const wait = this.#limit(`${app.id}:events`, req, person2, EVENTS_CONNECT_RATE);
+    if (wait !== void 0) {
+      json(res, 429, headers, error("rate_limited", "too many connections"), {
+        "retry-after": String(wait)
+      });
+      return;
+    }
+    const query = queryOf(req);
+    const asked = query.get("channels");
+    const channels = asked === null || asked === "" ? void 0 : new Set(asked.split(",").filter((name) => /^_?[a-z][a-z0-9-]{0,39}$/.test(name)));
+    const header2 = req.headers["last-event-id"];
+    const lastEventId = typeof header2 === "string" ? header2 : query.get("last") ?? void 0;
+    const key = person2.userId !== void 0 ? `u${person2.userId}` : `a${clientAddress(req)}`;
+    let open4 = true;
+    let started = false;
+    const opened = this.#apps.channels.subscribe(
+      {
+        app: app.id,
+        person: {
+          ...person2.userId !== void 0 && { userId: person2.userId },
+          access: person2.access
+        },
+        key,
+        ...channels !== void 0 && { channels },
+        write: /* @__PURE__ */ __name((text3) => {
+          if (!open4 || res.writableEnded || res.destroyed) {
+            return false;
+          }
+          if (!started) {
+            started = true;
+            res.writeHead(200, {
+              ...headers,
+              "content-type": "text/event-stream; charset=utf-8",
+              "cache-control": "no-store",
+              "x-accel-buffering": "no"
+            });
+          }
+          res.write(text3);
+          return true;
+        }, "write"),
+        end: /* @__PURE__ */ __name(() => {
+          open4 = false;
+          if (!res.writableEnded) {
+            res.end();
+          }
+        }, "end"),
+        alive: /* @__PURE__ */ __name(async () => {
+          const current = this.#apps.get(app.id);
+          if (current === void 0 || current.discardedAt !== void 0 || current.mount !== app.mount) {
+            return false;
+          }
+          if (person2.token === void 0) {
+            return current.spec.access === "public";
+          }
+          return await this.#apps.identify(current, person2.token) !== void 0;
+        }, "alive")
+      },
+      lastEventId
+    );
+    if (!opened.ok) {
+      json(res, opened.status, headers, error(opened.code, opened.message), {
+        ...opened.status === 429 && { "retry-after": "30" }
+      });
+      return;
+    }
+    res.on("close", () => {
+      open4 = false;
+      opened.close();
+    });
+  }
   /** `_tc/requests/<id>`: an async request's answer, for the person who made it. */
   #collect(req, res, app, id, person2, headers) {
     const method = req.method ?? "GET";
@@ -35955,27 +36428,9 @@ function cookie(req, name) {
   return void 0;
 }
 __name(cookie, "cookie");
-var ANSWER_CODES = {
-  400: "bad_request",
-  403: "forbidden",
-  404: "not_found",
-  422: "unprocessable"
-};
 function sendAnswer(res, headers, answer2) {
-  if (answer2.status === 200) {
-    json(res, 200, headers, answer2.body ?? null);
-    return;
-  }
-  const own = answer2.body;
-  const ownError = own !== null && typeof own === "object" && own.error !== null && typeof own.error === "object" ? own.error : void 0;
-  const code = ANSWER_CODES[answer2.status] ?? "server";
-  json(res, answer2.status, headers, {
-    error: {
-      code: typeof ownError?.code === "string" ? ownError.code : code,
-      message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code
-    },
-    ...ownError === void 0 && answer2.body !== void 0 && { body: answer2.body }
-  });
+  const { status, body } = answerResponse(answer2);
+  json(res, status, headers, body);
 }
 __name(sendAnswer, "sendAnswer");
 function error(code, message) {
@@ -36022,156 +36477,254 @@ function escapeHtml(text3) {
 __name(escapeHtml, "escapeHtml");
 
 // src/sidecar/apps-service.ts
-import { createHash as createHash3, randomBytes as randomBytes5 } from "node:crypto";
+import { createHash as createHash3, randomBytes as randomBytes6 } from "node:crypto";
 import { readdir as readdir2, rename, rm as rm2 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
 import path9 from "node:path";
 
-// src/sidecar/app-requests.ts
-import { randomBytes as randomBytes3 } from "node:crypto";
-var AppRequests = class {
+// src/sidecar/app-events.ts
+import { randomBytes as randomBytes4 } from "node:crypto";
+function canSee(audience, person2) {
+  const owner = person2.access === "owner";
+  if (audience.userId !== void 0 && person2.userId !== audience.userId) {
+    return false;
+  }
+  if (audience.access !== void 0 && audience.access !== "app") {
+    if (person2.userId === void 0) {
+      return false;
+    }
+    if (!owner && (audience.access === "owner" || !audience.access.includes(person2.userId))) {
+      return false;
+    }
+  }
+  if (audience.right !== void 0) {
+    if (person2.userId === void 0 || audience.right === "none") {
+      return false;
+    }
+    if (audience.right === "owner" && !owner) {
+      return false;
+    }
+  }
+  return true;
+}
+__name(canSee, "canSee");
+function frame(event) {
+  const data = JSON.stringify({ channel: event.channel, type: event.type, data: event.data });
+  return `id: ${event.id}
+data: ${data}
+
+`;
+}
+__name(frame, "frame");
+var AppEvents = class {
   static {
-    __name(this, "AppRequests");
+    __name(this, "AppEvents");
   }
-  #deps;
-  #pending = /* @__PURE__ */ new Map();
-  constructor(deps) {
-    this.#deps = deps;
+  #now;
+  #boot = randomBytes4(4).toString("hex");
+  #logs = /* @__PURE__ */ new Map();
+  #subs = /* @__PURE__ */ new Set();
+  #heartbeat;
+  #heartbeatMs;
+  constructor(options) {
+    this.#now = options.now;
+    this.#heartbeatMs = options.heartbeatMs ?? EVENT_HEARTBEAT_MS;
   }
-  /** How many wait (or, async, keep their answer). */
-  get size() {
-    this.#prune();
-    return this.#pending.size;
+  /** Open streams, in all or of one app. */
+  streams(app) {
+    if (app === void 0) {
+      return this.#subs.size;
+    }
+    let count = 0;
+    for (const sub of this.#subs) {
+      if (sub.app === app) {
+        count += 1;
+      }
+    }
+    return count;
   }
   /**
-   * Opens a request and hands it to the session. `timeoutMs` bounds a sync
-   * request; an async one may be answered (and collected) for
-   * ASYNC_ANSWER_TTL_MS. The promise settles with the answer, or undefined
-   * when a sync request timed out (an async one's settles at once).
+   * Adds an event to an app's log and sends it to the open streams that may
+   * see it. Returns its id and how many streams got it.
    */
-  open(event, timeoutMs) {
-    this.#prune();
-    if (this.#pending.size >= MAX_PENDING) {
-      return {
-        ok: false,
-        status: 429,
-        code: "rate_limited",
-        message: "too many requests are waiting for an answer"
-      };
-    }
-    let forApp = 0;
-    for (const entry2 of this.#pending.values()) {
-      if (entry2.app === event.app.id && entry2.answer === void 0) {
-        forApp += 1;
-      }
-    }
-    if (forApp >= MAX_PENDING_PER_APP) {
-      return {
-        ok: false,
-        status: 429,
-        code: "rate_limited",
-        message: "too many of this app's requests are waiting for an answer"
-      };
-    }
-    const now = this.#deps.now();
-    const id = `r${randomBytes3(12).toString("base64url")}`;
-    const deadline = now + (event.mode === "async" ? ASYNC_ANSWER_TTL_MS : timeoutMs);
+  push(app, event) {
+    const log2 = this.#log(app);
+    log2.seq += 1;
+    const data = event.data === void 0 ? null : event.data;
     const entry = {
-      id,
-      app: event.app.id,
-      userId: event.user.id,
-      mode: event.mode,
-      deadline,
-      opened: now
+      id: `${this.#boot}-${log2.seq}`,
+      seq: log2.seq,
+      channel: event.channel,
+      type: event.type,
+      data,
+      at: this.#now(),
+      bytes: Buffer.byteLength(JSON.stringify(data)),
+      audience: event.audience ?? {}
     };
-    const answer2 = new Promise((resolve2) => {
-      if (event.mode === "sync") {
-        entry.resolve = resolve2;
-        entry.timer = setTimeout(() => {
-          this.#pending.delete(id);
-          resolve2(void 0);
-        }, timeoutMs);
-      } else {
-        resolve2(void 0);
+    log2.events.push(entry);
+    log2.bytes += entry.bytes;
+    this.#prune(log2);
+    const text3 = frame(entry);
+    let streams = 0;
+    for (const sub of [...this.#subs]) {
+      if (sub.app === app && this.#wants(sub, entry)) {
+        streams += 1;
+        if (!sub.write(text3)) {
+          this.#drop(sub);
+        }
       }
-    });
-    this.#pending.set(id, entry);
-    const delivered = this.#deps.notify({ type: "app-request", request: id, deadline, ...event });
-    if (!delivered) {
-      this.#drop(id);
+    }
+    return { id: entry.id, streams };
+  }
+  /** How many open streams of an app would get an event with this channel and audience. */
+  reach(app, channel, audience) {
+    let count = 0;
+    for (const sub of this.#subs) {
+      if (sub.app === app && (sub.channels === void 0 || sub.channels.has(channel)) && canSee(audience, sub.person)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+  /**
+   * Opens a stream: replays what came after `lastEventId` (or starts with a
+   * `reset` event when that is no longer known), then sends events as they
+   * come. Refused over the per-person and overall limits.
+   */
+  subscribe(sub, lastEventId) {
+    if (this.#subs.size >= MAX_STREAMS) {
       return {
         ok: false,
         status: 503,
         code: "unavailable",
-        message: "nobody is there to answer this route now"
+        message: "too many open event streams"
       };
     }
-    return { ok: true, id, answer: answer2 };
-  }
-  /** Records an answer; throws with why it can't be (unknown, too late, answered). */
-  answer(id, answer2, by) {
-    this.#prune();
-    const entry = this.#pending.get(id);
-    if (entry === void 0) {
-      throw new Error(
-        `request ${id} is not waiting for an answer: unknown, already timed out (the page got 504) or expired`
-      );
-    }
-    if (entry.answer !== void 0) {
-      throw new Error(`request ${id} was already answered`);
-    }
-    entry.answer = answer2;
-    this.#deps.answered?.({
-      app: entry.app,
-      by: by ?? "unknown",
-      ms: this.#deps.now() - entry.opened
-    });
-    if (entry.mode === "sync") {
-      if (entry.timer !== void 0) {
-        clearTimeout(entry.timer);
+    let mine = 0;
+    for (const other of this.#subs) {
+      if (other.app === sub.app && other.key === sub.key) {
+        mine += 1;
       }
-      this.#pending.delete(id);
-      entry.resolve?.(answer2);
-      return `answered request ${id} (${answer2.status})`;
     }
-    return `answered request ${id} (${answer2.status}); the page collects it`;
-  }
-  /**
-   * An async request's state, for the person who made it: the answer,
-   * "pending", or undefined (unknown, someone else's, or expired).
-   */
-  collect(id, app, userId) {
-    this.#prune();
-    const entry = this.#pending.get(id);
-    if (entry === void 0 || entry.mode !== "async" || entry.app !== app || entry.userId !== userId) {
-      return void 0;
+    if (mine >= MAX_STREAMS_PER_PERSON) {
+      return {
+        ok: false,
+        status: 429,
+        code: "rate_limited",
+        message: `at most ${MAX_STREAMS_PER_PERSON} open event streams per person per app`
+      };
     }
-    return entry.answer ?? "pending";
+    this.#subs.add(sub);
+    sub.write("retry: 2000\n: open\n\n");
+    if (lastEventId !== void 0 && lastEventId !== "") {
+      const log2 = this.#log(sub.app);
+      this.#prune(log2);
+      const [boot, seqText] = lastEventId.split("-");
+      const seq = Number(seqText);
+      const oldest = log2.events[0]?.seq ?? log2.seq + 1;
+      if (boot !== this.#boot || !Number.isSafeInteger(seq) || seq < oldest - 1 || seq > log2.seq) {
+        sub.write(`event: reset
+data: {}
+
+`);
+      } else {
+        for (const event of log2.events) {
+          if (event.seq > seq && this.#wants(sub, event)) {
+            sub.write(frame(event));
+          }
+        }
+      }
+    }
+    this.#startHeartbeat();
+    return { ok: true, close: /* @__PURE__ */ __name(() => this.#drop(sub), "close") };
   }
-  /** Ends every wait (the sidecar stops): sync requests answer 504. */
+  /** Checks every stream of an app (or all) again now: access, sessions. */
+  async recheck(app) {
+    await Promise.all(
+      [...this.#subs].filter((sub) => app === void 0 || sub.app === app).map(async (sub) => {
+        let alive = true;
+        try {
+          alive = sub.alive === void 0 ? true : await sub.alive();
+        } catch {
+          alive = false;
+        }
+        if (!alive) {
+          this.#end(sub);
+        }
+      })
+    );
+  }
+  /** Ends an app's streams and forgets its events (discarded, moved). */
+  closeApp(app) {
+    for (const sub of [...this.#subs]) {
+      if (sub.app === app) {
+        this.#end(sub);
+      }
+    }
+    this.#logs.delete(app);
+  }
+  /** Ends every stream (the sidecar stops). */
   stop() {
-    for (const id of [...this.#pending.keys()]) {
-      this.#drop(id);
+    for (const sub of [...this.#subs]) {
+      this.#end(sub);
+    }
+    this.#stopHeartbeat();
+  }
+  /** Sends the keep-alive line to every stream, then checks their people again. */
+  async beat() {
+    for (const sub of [...this.#subs]) {
+      if (!sub.write(": keep-alive\n\n")) {
+        this.#drop(sub);
+      }
+    }
+    await this.recheck();
+  }
+  #wants(sub, event) {
+    if (sub.channels !== void 0 && !sub.channels.has(event.channel)) {
+      return false;
+    }
+    return canSee(event.audience, sub.person);
+  }
+  #log(app) {
+    let log2 = this.#logs.get(app);
+    if (log2 === void 0) {
+      log2 = { seq: 0, events: [], bytes: 0 };
+      this.#logs.set(app, log2);
+    }
+    return log2;
+  }
+  #prune(log2) {
+    const now = this.#now();
+    while (log2.events.length > 0 && (log2.events.length > EVENT_BUFFER_MAX || log2.bytes > EVENT_BUFFER_BYTES || now - log2.events[0].at > EVENT_BUFFER_TTL_MS)) {
+      const dropped = log2.events.shift();
+      log2.bytes -= dropped.bytes;
     }
   }
-  #drop(id) {
-    const entry = this.#pending.get(id);
-    if (entry === void 0) {
+  #end(sub) {
+    this.#drop(sub);
+    try {
+      sub.end();
+    } catch {
+    }
+  }
+  #drop(sub) {
+    this.#subs.delete(sub);
+    if (this.#subs.size === 0) {
+      this.#stopHeartbeat();
+    }
+  }
+  #startHeartbeat() {
+    if (this.#heartbeat !== void 0) {
       return;
     }
-    this.#pending.delete(id);
-    if (entry.timer !== void 0) {
-      clearTimeout(entry.timer);
-    }
-    entry.resolve?.(void 0);
+    this.#heartbeat = setInterval(() => {
+      void this.beat();
+    }, this.#heartbeatMs);
+    this.#heartbeat.unref();
   }
-  #prune() {
-    const now = this.#deps.now();
-    for (const [id, entry] of this.#pending) {
-      if (entry.mode === "async" && entry.deadline <= now) {
-        this.#pending.delete(id);
-      }
-    }
+  #stopHeartbeat() {
+    clearInterval(this.#heartbeat);
+    this.#heartbeat = void 0;
   }
 };
 
@@ -36288,7 +36841,7 @@ function write(store, target, key, existing, value, result) {
 __name(write, "write");
 
 // src/sidecar/apps-snapshot.ts
-import { createHash as createHash2, randomBytes as randomBytes4 } from "node:crypto";
+import { createHash as createHash2, randomBytes as randomBytes5 } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat as lstat2, mkdir as mkdir2, open, readdir, readFile as readFile4, rm } from "node:fs/promises";
 import path8 from "node:path";
@@ -36504,7 +37057,7 @@ function versionDigest(files, spec) {
 }
 __name(versionDigest, "versionDigest");
 function tempName() {
-  return `.tmp-${randomBytes4(6).toString("hex")}`;
+  return `.tmp-${randomBytes5(6).toString("hex")}`;
 }
 __name(tempName, "tempName");
 
@@ -36525,7 +37078,7 @@ function hashToken(token) {
 }
 __name(hashToken, "hashToken");
 function newToken() {
-  return randomBytes5(32).toString("base64url");
+  return randomBytes6(32).toString("base64url");
 }
 __name(newToken, "newToken");
 var AppsService = class {
@@ -36545,13 +37098,29 @@ var AppsService = class {
   #queue = Promise.resolve();
   /** Requests to model routes waiting for their answer (#156). */
   requests;
+  /** Open pages' event streams and the events they get (#157). */
+  channels;
+  /** Named channels' access, per app, as the session set it (kept until the sidecar restarts). */
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    this.channels = new AppEvents({
+      now: /* @__PURE__ */ __name(() => this.#now(), "now"),
+      ...deps.heartbeatMs !== void 0 && { heartbeatMs: deps.heartbeatMs }
+    });
     this.requests = new AppRequests({
       notify: /* @__PURE__ */ __name((event) => deps.notifySession?.(event) ?? false, "notify"),
       now: /* @__PURE__ */ __name(() => this.#now(), "now"),
-      answered: /* @__PURE__ */ __name(({ app, by, ms }) => deps.events.info("apps.answered", "a model route was answered", { app, by, ms }), "answered")
+      answered: /* @__PURE__ */ __name(({ app, by, ms }) => deps.events.info("apps.answered", "a model route was answered", { app, by, ms }), "answered"),
+      asyncAnswered: /* @__PURE__ */ __name(({ id, app, userId, answer: answer2 }) => {
+        const { status, body } = answerResponse(answer2);
+        this.channels.push(app, {
+          channel: "user",
+          type: "answer",
+          data: { request: id, status, body },
+          audience: { userId }
+        });
+      }, "asyncAnswered")
     });
     for (const app of deps.store.all()) {
       this.#apps.set(app.id, app);
@@ -36585,6 +37154,7 @@ var AppsService = class {
   }
   stop() {
     this.requests.stop();
+    this.channels.stop();
     clearInterval(this.#sweepTimer);
     for (const timer of this.#timers) {
       clearTimeout(timer);
@@ -36641,6 +37211,8 @@ var AppsService = class {
         return this.#serial(() => this.#reload(action.app));
       case "storage":
         return this.#storageBySession(action);
+      case "push":
+        return this.#push(action);
       case "answer":
         try {
           return {
@@ -36677,8 +37249,80 @@ var AppsService = class {
         ns,
         op: request.op
       });
+      if (spec.notify) {
+        const perUser = spec.scope === "user" && scopeKey !== void 0 && scopeKey !== "";
+        this.channels.push(app.id, {
+          channel: perUser ? "user" : "app",
+          type: "storage",
+          data: {
+            ns,
+            op: request.op,
+            ...request.key !== void 0 && { key: request.key },
+            ...(request.op === "set" || request.op === "append") && {
+              value: request.value ?? null
+            },
+            ...request.op === "incr" && { value: answer2.result.value },
+            ...request.op === "append" && { length: answer2.result.length }
+          },
+          audience: {
+            right: spec.read,
+            ...perUser && { userId: Number(scopeKey) }
+          }
+        });
+      }
     }
     return answer2;
+  }
+  /** The session (or a helper) sends an event to an app's open pages. */
+  async #push(action) {
+    const app = this.#apps.get(action.app);
+    if (app === void 0 || app.discardedAt !== void 0) {
+      throw new AppsError(`there is no app ${action.app}`);
+    }
+    let audience = {};
+    if (action.channel === "user") {
+      const userId = action.user;
+      if (await this.openerAccess(app.spec.access, userId) === void 0) {
+        throw new AppsError(`${userId} may not open ${app.id}, so they have no pages to push to`);
+      }
+      audience = { userId };
+    } else if (action.channel !== "app") {
+      const access = action.access ?? this.#deps.store.channelAccess(app.id, action.channel);
+      if (access === void 0) {
+        throw new AppsError(
+          `channel ${action.channel} is new: give its access (app, owner or a list of user ids)`
+        );
+      }
+      if (action.access !== void 0) {
+        this.#deps.store.setChannelAccess(app.id, action.channel, access, this.#now());
+      }
+      audience = { access };
+    }
+    const { id, streams } = this.channels.push(app.id, {
+      channel: action.channel,
+      type: action.type,
+      ...action.data !== void 0 && { data: action.data },
+      audience
+    });
+    this.#deps.events.info("apps.pushed", "an event was pushed to an app", {
+      app: app.id,
+      channel: action.channel,
+      type: action.type,
+      streams
+    });
+    return {
+      summary: `Pushed ${action.type} on ${app.id}'s ${action.channel} channel (event ${id}); ` + (streams === 0 ? "no open page may see it right now (it is kept 10 minutes for pages that reconnect)." : `${streams} open page(s) got it.`),
+      event: { id, streams }
+    };
+  }
+  /** A new version is served: open pages hear of it, and their people are checked again. */
+  #announceVersion(app) {
+    this.channels.push(app.id, {
+      channel: "_version",
+      type: "version",
+      data: { version: app.version }
+    });
+    void this.channels.recheck(app.id);
   }
   /** The session reads or writes an app's storage, in any scope (the owner's agent). */
   #storageBySession(action) {
@@ -36901,6 +37545,11 @@ var AppsService = class {
     if (live) {
       this.#dropLater(path9.join(appDir, String(existing.version)));
     }
+    if (moved) {
+      this.channels.closeApp(spec.id);
+    } else {
+      this.#announceVersion(record);
+    }
     if (command?.name !== existing?.command?.name || existing?.discardedAt !== void 0) {
       this.#deps.onCommandsChange();
     }
@@ -36919,15 +37568,12 @@ var AppsService = class {
         `model routes ${modelRoutes.map(([name]) => name).join(", ")} come to this session (or its helpers) as app requests; answer each with app_answer. They answer 503 while no session is attached`
       );
     }
-    if (Object.values(spec.storage).some((ns) => ns.notify)) {
-      notes.push("storage notify takes effect once live updates are available");
-    }
     if (moved) {
       notes.push(`moved from ${existing.mount}: earlier links and sessions ended`);
     }
     const first = !live || moved;
     return {
-      summary: `${first ? "Published" : "Updated"} ${spec.id} version ${version} at ${this.url(record)}` + (first ? ". Send an entry link with app_link (the person opens it once; later versions need only a reload)." : ". Open pages show it on reload."),
+      summary: `${first ? "Published" : "Updated"} ${spec.id} version ${version} at ${this.url(record)}` + (first ? ". Send an entry link with app_link (the person opens it once; later versions need only a reload)." : `. Open pages get a version event (the SDK's reload: "auto" reloads them).`),
       app: this.info(record),
       ...selection.skipped.length > 0 && { skipped: selection.skipped },
       ...notes.length > 0 && { notes }
@@ -36963,6 +37609,7 @@ var AppsService = class {
     this.#deps.store.discard(app.id, now, reason);
     const { command: _command, ...rest } = app;
     this.#apps.set(app.id, { ...rest, discardedAt: now, discardReason: reason });
+    this.channels.closeApp(app.id);
     await rm2(path9.join(this.#deps.dir, app.id), { recursive: true, force: true });
     if (app.command !== void 0) {
       this.#deps.onCommandsChange();
@@ -36988,6 +37635,7 @@ var AppsService = class {
         if (app.kind === "config" && !declared.has(app.id)) {
           this.#deps.store.remove(app.id);
           this.#apps.delete(app.id);
+          this.channels.closeApp(app.id);
           await rm2(path9.join(this.#deps.dir, app.id), { recursive: true, force: true });
         }
       }
@@ -37090,6 +37738,11 @@ var AppsService = class {
     this.#save(record);
     if (current !== void 0) {
       this.#dropLater(path9.join(appDir, String(current.version)));
+      if (current.mount !== config.mount) {
+        this.channels.closeApp(config.id);
+      } else {
+        this.#announceVersion(record);
+      }
     }
     this.#deps.events.info("apps.permanent_taken", "a permanent app's snapshot was taken", {
       app: config.id,
@@ -37545,7 +38198,7 @@ __name(boostValues, "boostValues");
 
 // src/sidecar/code-commands.ts
 import { spawn as spawn2 } from "node:child_process";
-import { randomBytes as randomBytes6 } from "node:crypto";
+import { randomBytes as randomBytes7 } from "node:crypto";
 import { mkdirSync as mkdirSync2 } from "node:fs";
 import path10 from "node:path";
 var CallError = class extends Error {
@@ -37946,7 +38599,7 @@ var CodeCommands = class {
       throw new CallError("too little of the run's time is left to wait for an answer");
     }
     this.#prunePushes();
-    const request = `c${randomBytes6(12).toString("base64url")}`;
+    const request = `c${randomBytes7(12).toString("base64url")}`;
     const deadline = this.#now() + (wait ? left - 1e3 : PUSH_ANSWER_TTL_MS);
     const pending3 = { command: name, target, wait, deadline };
     const answer2 = new Promise((resolve2) => {
@@ -40888,7 +41541,7 @@ __name(groupText, "groupText");
 
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes7 } from "node:crypto";
+import { randomBytes as randomBytes8 } from "node:crypto";
 import { chmod as chmod2, mkdir as mkdir3, open as open2, readFile as readFile5, rename as rename3, rm as rm4 } from "node:fs/promises";
 import path11 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
@@ -40928,7 +41581,7 @@ __name(readMaps, "readMaps");
 async function writePrivate(file, text3) {
   const dir = path11.dirname(file);
   await mkdir3(dir, { recursive: true, mode: 448 });
-  const temp = path11.join(dir, `.${path11.basename(file)}.${randomBytes7(6).toString("hex")}.tmp`);
+  const temp = path11.join(dir, `.${path11.basename(file)}.${randomBytes8(6).toString("hex")}.tmp`);
   const handle2 = await open2(temp, "wx", 384);
   try {
     await handle2.writeFile(text3, "utf8");
@@ -41551,7 +42204,7 @@ function peerGuardNotice(verdict, chat) {
 __name(peerGuardNotice, "peerGuardNotice");
 
 // src/sidecar/permission-relay.ts
-import { randomBytes as randomBytes8 } from "node:crypto";
+import { randomBytes as randomBytes9 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
 var VERDICTS = {
@@ -41658,7 +42311,7 @@ var PermissionRelay = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes8(6).toString("base64url");
+    const nonce = randomBytes9(6).toString("base64url");
     const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
     const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten(action.preview);
@@ -45718,6 +46371,15 @@ var APP_STORAGE_SCHEMA = `
     PRIMARY KEY (app, ns, scope_key, key)
   );
 `;
+var APP_CHANNELS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS app_channels (
+    app         TEXT    NOT NULL,
+    channel     TEXT    NOT NULL,
+    access      TEXT    NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (app, channel)
+  );
+`;
 function fromRow(row) {
   return {
     id: row.id,
@@ -45811,6 +46473,7 @@ var AppStore = class {
     this.#db.prepare(
       "UPDATE apps SET discarded_at = ?, discard_reason = ?, command = NULL, command_description = NULL WHERE id = ?"
     ).run(at, reason, id);
+    this.#db.prepare("DELETE FROM app_channels WHERE app = ?").run(id);
     this.revoke(id);
   }
   /**
@@ -45820,7 +46483,24 @@ var AppStore = class {
   remove(id) {
     this.#db.prepare("DELETE FROM apps WHERE id = ?").run(id);
     this.#db.prepare("DELETE FROM app_storage WHERE app = ?").run(id);
+    this.#db.prepare("DELETE FROM app_channels WHERE app = ?").run(id);
     this.revoke(id);
+  }
+  /** A named event channel's access, if the session has given it. */
+  channelAccess(app, channel) {
+    const row = this.#db.prepare("SELECT access FROM app_channels WHERE app = ? AND channel = ?").get(app, channel);
+    return row === void 0 ? void 0 : JSON.parse(row.access);
+  }
+  /** Sets a named event channel's access. */
+  setChannelAccess(app, channel, access, at) {
+    this.#db.prepare(
+      `INSERT INTO app_channels (app, channel, access, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (app, channel) DO UPDATE SET access = excluded.access, updated_at = excluded.updated_at`
+    ).run(app, channel, JSON.stringify(access), at);
+  }
+  /** The named event channels of an app and their access. */
+  channels(app) {
+    return this.#db.prepare("SELECT channel, access FROM app_channels WHERE app = ? ORDER BY channel").all(app).map((row) => ({ channel: row.channel, access: JSON.parse(row.access) }));
   }
   storageGet(app, ns, scopeKey, key) {
     const row = this.#db.prepare(
@@ -47093,7 +47773,7 @@ function storePath(bot, dir = dataDir()) {
   return path14.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 35;
+var SCHEMA_VERSION = 36;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -47568,6 +48248,7 @@ var MessageStore = class _MessageStore {
     db.exec(APPS_SCHEMA);
     db.exec(APP_STORAGE_SCHEMA);
     db.exec(STICKER_SETS_SCHEMA);
+    db.exec(APP_CHANNELS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -52301,7 +52982,7 @@ async function startSidecar(deps) {
     }
     return sent.messageId;
   }, "sendConfiguredPhoto");
-  const answerResponse = /* @__PURE__ */ __name(async (message, response) => {
+  const answerResponse2 = /* @__PURE__ */ __name(async (message, response) => {
     const { text: text3, photo } = response;
     if (photo === void 0) {
       if (text3 !== void 0) {
@@ -52461,7 +53142,7 @@ async function startSidecar(deps) {
       return;
     }
     if (decision.action === "respond") {
-      await answerResponse(message, decision);
+      await answerResponse2(message, decision);
       return;
     }
     const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;

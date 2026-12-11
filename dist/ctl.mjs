@@ -22833,6 +22833,11 @@ var MAX_ROUTE_BODY = 1024 * 1024;
 var ANSWER_STATUSES = [200, 400, 403, 404, 422];
 var MAX_ANSWER_BYTES = 256 * 1024;
 var ASYNC_ANSWER_TTL_MS = 10 * 60 * 1e3;
+var EVENT_BUFFER_TTL_MS = 10 * 60 * 1e3;
+var EVENT_BUFFER_BYTES = 4 * 1024 * 1024;
+var MAX_PUSH_BYTES = 64 * 1024;
+var CHANNEL_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+var EVENT_TYPE = /^[a-z][a-z0-9_.-]{0,39}$/;
 var TICKET_TTL_MS = 10 * 60 * 1e3;
 var SESSION_MAX_MS = 7 * DAY_MS;
 var RESERVED_MOUNTS = ["/webhooks/", "/health/", "/_tc/"];
@@ -22972,6 +22977,20 @@ function parseRate(value) {
   return { count: Number(match[1]), windowMs };
 }
 __name(parseRate, "parseRate");
+function parseRouteAccess(value, at, errors) {
+  if (value === void 0 || value === "app") {
+    return "app";
+  }
+  if (value === "owner") {
+    return "owner";
+  }
+  if (Array.isArray(value) && value.length > 0 && value.length <= 200 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
+    return value;
+  }
+  errors.push(`${at}.access must be app, owner or a list of Telegram user ids`);
+  return "owner";
+}
+__name(parseRouteAccess, "parseRouteAccess");
 var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
 var REQUEST_ID = /^r[A-Za-z0-9_-]{16}$/;
 function parseAppsAction(value) {
@@ -23113,6 +23132,54 @@ function parseAppsAction(value) {
         ...limit !== void 0 && { limit }
       };
     }
+    case "push": {
+      const channel = text3("channel", 40);
+      if (channel === void 0 || channel !== "app" && channel !== "user" && !CHANNEL_NAME.test(channel)) {
+        throw new Error(
+          "channel must be app (everyone who may open the app), user (one person) or a name of a-z, 0-9 and - (up to 40, starting with a letter)"
+        );
+      }
+      const type = text3("type", 40);
+      if (type === void 0 || !EVENT_TYPE.test(type)) {
+        throw new Error("type must be up to 40 of a-z, 0-9, _, . and -, starting with a letter");
+      }
+      if (map.data !== void 0) {
+        const size = Buffer.byteLength(JSON.stringify(map.data) ?? "");
+        if (size > MAX_PUSH_BYTES) {
+          throw new Error(`data is ${size} bytes as JSON; at most ${MAX_PUSH_BYTES}`);
+        }
+      }
+      const user = integer2("user");
+      if (user !== void 0 && user <= 0) {
+        throw new Error("user must be a Telegram user id");
+      }
+      if (channel === "user" && user === void 0) {
+        throw new Error("the user channel needs user: whose pages get the event");
+      }
+      if (channel !== "user" && user !== void 0) {
+        throw new Error("user is only for the user channel");
+      }
+      let access2;
+      if (map.access !== void 0 && map.access !== null) {
+        if (channel === "app" || channel === "user") {
+          throw new Error(`access is for named channels; ${channel} has its own`);
+        }
+        const errors = [];
+        access2 = parseRouteAccess(map.access, "access", errors);
+        if (errors.length > 0) {
+          throw new Error(errors.join("; "));
+        }
+      }
+      return {
+        kind: "push",
+        app: app(),
+        channel,
+        type,
+        ...map.data !== void 0 && { data: map.data },
+        ...user !== void 0 && { user },
+        ...access2 !== void 0 && { access: access2 }
+      };
+    }
     case "answer": {
       const request2 = text3("request", 64);
       if (request2 === void 0 || !REQUEST_ID.test(request2)) {
@@ -23141,7 +23208,7 @@ function parseAppsAction(value) {
       };
     }
     default:
-      throw new Error("kind must be publish, link, discard, list, reload, storage or answer");
+      throw new Error("kind must be publish, link, discard, list, reload, storage, push or answer");
   }
 }
 __name(parseAppsAction, "parseAppsAction");
