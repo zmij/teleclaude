@@ -4,36 +4,44 @@ Status: **design**, not implemented. Umbrella issue
 [#153](https://github.com/zmij/teleclaude/issues/153); parts
 [#154](https://github.com/zmij/teleclaude/issues/154)–[#158](https://github.com/zmij/teleclaude/issues/158).
 
-A session builds a small web app, the sidecar serves it and routes its requests, and people open it
-inside Telegram as a Mini App. This document fixes the pieces the parts build on: the manifest, the
-client library apps load, the server side (authentication, handlers, live updates), the session
-tools, the interface for external handlers, a security review, what Telegram allows for launching
-apps, and the order of work.
+A session builds small web apps, the sidecar serves them and routes their requests, and people open
+them in a browser or inside Telegram. The main use is **fast prototyping**: the agent writes a few
+files, publishes them in one tool call, the person reloads the page and asks for the next change.
+Beside those scratch apps, **permanent apps** are declared in the sidecar's config and served
+statically. Every app lives at a **mount point the user or the agent chooses**. Launching apps as
+Telegram Mini Apps (buttons, direct links, the menu button) comes later, on top of the same serving.
+
+This document fixes the pieces the parts build on: mounts, the manifest, publishing and the
+iteration loop, how people get access with and without Telegram, the client library, the server side
+(handlers, live updates), the session tools, external handlers, a security review, what Telegram
+allows for launching apps, and the order of work.
 
 ## Goals and non-goals
 
-Goals:
+Goals, in order:
 
-- **Deterministic serving.** Static files and simple data operations never involve a model.
-- **The app declares its routes.** Each route says who answers it: a built-in operation, a model
-  (triage, delegate, the session), and later an external handler.
-- **Access per app and per route,** decided by the sidecar from Telegram's signed launch data, never
-  from anything the page says about itself.
-- **Live updates** the session can push whenever it decides.
-- **Small:** the client library is one dependency-free file; the manifest is one JSON file.
+1. **Fast iteration on scratch apps.** Create or replace an app in one tool call; a reload shows the
+   change, with no stale caches. Many apps side by side, each at its own path.
+2. **Permanent apps** declared in the config: static files, served across restarts, owned by no
+   session.
+3. **Arbitrary mount points,** chosen by the user or the controlling agent, validated by the sidecar.
+4. **Deterministic serving.** Static files and simple data operations never involve a model.
+5. **The app declares its routes.** Each route says who answers it: a built-in operation, a model
+   (triage, delegate, the session), and later an external handler.
+6. **Access per app and per route,** decided by the sidecar, never from anything the page says about
+   itself; it works in a plain browser, not only inside Telegram.
+7. **Live updates** the session can push, including "reload, there is a new version".
+8. **Telegram launch** (later): `web_app` buttons, direct links, the menu button, `initData`.
 
-Non-goals (for now): serving apps from several bots through one listener; apps for people without
-any access to the bot; payments; Telegram's own Serverless hosting (see "Telegram Serverless"
-below).
+Non-goals (for now): apps of several bots behind one listener; payments; Telegram's own Serverless
+hosting (see "Telegram Serverless"); arbitrary server-side code in an app (only declared handlers).
 
 ## Where it runs
 
 The HTTP listener from [#152](https://github.com/zmij/teleclaude/pull/152) (`webhooks:` in the
-private config) already runs in one bot's sidecar, on loopback behind a tunnel, under a base path.
-Apps are served by the same listener under `<base>/apps/`. They belong to **the bot that hosts the
-listener**: checking Telegram's signature needs that bot's token, which only its sidecar holds.
-
-The sidecar doesn't know the public address the tunnel gives it, so apps need it once:
+private config) runs in one bot's sidecar, on loopback behind a tunnel, under a base path. Apps are
+served by the same listener, at mounts under that base path. They belong to **the bot that hosts the
+listener**: its sidecar holds the token that signs entry links and checks Telegram's launch data.
 
 ```yaml
 # ~/.config/teleclaude/config.yaml, under the hosting bot (the private file)
@@ -45,23 +53,70 @@ telegram:
       github: { secret-file: ~/.config/teleclaude/secrets/github-webhook }
     apps:
       public-url: https://wip.bandf.team/tlc # what the tunnel serves <base-path> as
-      direct-link: tlc # optional: a Mini App short name registered in BotFather (see Launch)
-      max-apps: 20 # optional
+      max-apps: 30 # optional: scratch apps at once
       max-app-bytes: 20MiB # optional: files of one version
       storage-bytes: 5MiB # optional: per app
+      permanent: # optional: apps served from the config, see "Permanent apps"
+        board:
+          mount: /board/
+          dir: ~/sites/board
+          access: public
+      direct-link: tlc # later, Telegram launch: a short name registered in BotFather
 ```
 
-`apps:` without `webhooks:` on the same bot is a configuration error. The rest of the document
-writes `<base>` for the base path and `<public>` for `public-url`.
+`apps:` without `webhooks:` on the same bot is a configuration error. The rest of the document writes
+`<base>` for the base path and `<public>` for `public-url`. With the tunnel above, an app mounted at
+`/proto/cats/` is `https://wip.bandf.team/tlc/proto/cats/`.
 
-## 1. The manifest
+## 1. Mount points
 
-An app is a folder the session writes: an `app.json` manifest plus its files. The sidecar never
-serves from that folder. On `app_create` and `app_update` it **copies** the declared files into its
-own data directory (`~/.local/share/teleclaude/apps/<bot>/<id>/<version>/`), so a later change to
-the session's folder, a symlink or a deleted file can't change what is served. Each update makes a
-new immutable version, switched to atomically; the previous version is kept until no token issued
-for it is alive, then deleted.
+A mount is the path, under `<base>`, where an app's root lives. The session chooses it when it
+publishes (`mount: "/proto/cats/"`), the config chooses it for permanent apps, and without one a
+scratch app gets `/apps/<id>/`.
+
+**Normal form,** checked and refused (never silently fixed) unless the mount already is:
+
+- starts and ends with `/`; 1 to 6 segments; at most 200 characters;
+- each segment matches `[a-z0-9][a-z0-9._-]{0,62}`: lower case, no leading `.`, `_` or `-`;
+- no empty segments (`//`), no `.` or `..` segments, no percent-encoding, no backslashes.
+
+**Reserved,** refused as a mount or as the start of one:
+
+| Path under `<base>` | Why                                                                  |
+| ------------------- | -------------------------------------------------------------------- |
+| `/webhooks/`        | GitHub deliveries (#152) and later webhook sources                   |
+| `/health`           | the tunnel check (#152)                                              |
+| `/_tc/`             | the sidecar's own pages: the SDK, entry links, the Telegram launcher |
+| `/`                 | the whole base: one app would shadow every other path                |
+
+Inside every mount, the segment `_tc/` is the sidecar's (authentication, API, storage, events); an
+app's files may not start with `_tc`.
+
+**No nesting.** No mount may be a prefix of another: `/proto/` and `/proto/cats/` can't both exist.
+That keeps routing unambiguous (a request path matches at most one mount, by prefix) and keeps the
+path-scoped browser protections below meaningful. Siblings are fine: `/proto/cats/` and
+`/proto/dogs/`.
+
+**Conflicts:**
+
+- A config (permanent) app's mount always wins. A session can't publish over it or inside it; the
+  error names the permanent app.
+- Two permanent apps that conflict are a configuration error at startup, with both names.
+- A session publishing at a mount another scratch app holds is refused with that app's id, unless it
+  passes `replace: true` **and** the app was published by a session of the same bot (all scratch apps
+  are the bot's, so in practice: the session may move or replace its bot's apps, never a permanent
+  one).
+- Moving an app to another mount (`app_publish` with the same `id` and a new `mount`) revokes its
+  sessions and entry links: they are scoped to the old path.
+
+**Routes nest under the mount:** files at `<mount><file>`, the sidecar's paths at `<mount>_tc/...`
+(see "Paths"), so everything an app needs is under its own prefix.
+
+## 2. The manifest
+
+An app is a folder: its files plus an optional `app.json`. **Without a manifest** the folder is a
+plain static app with defaults (entry `index.html`, every allowed file, owner only, no routes), which
+is the quickest start for a prototype.
 
 ```json
 {
@@ -72,15 +127,13 @@ for it is alive, then deleted.
   "expires": "7d",
   "csp": { "connect": [], "img": ["https://avatars.githubusercontent.com"], "inline-styles": true },
   "access": { "users": [296358158], "dm": false, "group": false, "chats": [-1005844804950] },
+  "isolation": "path",
   "storage": {
     "votes": { "scope": "user", "read": "access", "write": "access", "max-keys": 200 },
     "notes": { "scope": "app", "read": "access", "write": "owner" }
   },
   "routes": {
-    "diff": {
-      "method": "GET",
-      "handler": { "type": "static-json", "file": "diff.json" }
-    },
+    "diff": { "method": "GET", "handler": { "type": "static-json", "file": "diff.json" } },
     "comment": {
       "method": "POST",
       "handler": {
@@ -88,7 +141,7 @@ for it is alive, then deleted.
         "instructions": "A reviewer's comment on a line of the diff: record it on the PR."
       },
       "access": "owner",
-      "limits": { "body": "8KiB", "rate": "6/min", "timeout": "60s" },
+      "limits": { "body": "8KiB", "rate": "6/min" },
       "mode": "async"
     },
     "summary": {
@@ -104,88 +157,258 @@ for it is alive, then deleted.
 }
 ```
 
+The mount is **not** in the manifest: it's where the app is put, chosen at publish time or in the
+config, so the same folder can be published twice at different mounts under different ids.
+
 ### Fields
 
-| Field     | Rules                                                                                                                                                                                                                                                                                                                                                                                              |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`      | 3-40 of `a-z`, `0-9`, `-`, starting with a letter; unique per bot; never reused while a discarded app's tokens could be alive. `_` is reserved for the sidecar's own paths (`_sdk`, `_auth`, ...).                                                                                                                                                                                                 |
-| `title`   | 1-64 characters; shown in tool results and on buttons by default. People's text when shown back to the model.                                                                                                                                                                                                                                                                                      |
-| `entry`   | The HTML file served at `<base>/apps/<id>/`. Default `index.html`.                                                                                                                                                                                                                                                                                                                                 |
-| `files`   | Relative paths or simple globs (`*` within one folder). Each must resolve inside the app folder; no `..`, no absolute paths, no dotfiles, no symlinks (refused, not followed). Extensions limited to `.html .js .mjs .css .json .svg .png .jpg .jpeg .gif .webp .ico .woff2 .txt .map`; the content type comes from the extension, never from the file. Default: everything allowed in the folder. |
-| `expires` | Optional duration (`30m` … `30d`) or ISO time. At expiry the app is discarded (see `app_discard`) and the session told.                                                                                                                                                                                                                                                                            |
-| `csp`     | Extra origins the page may use, per directive: `connect`, `img`, `media`, `font`, `style`, `script`, `frame`. HTTPS origins only, no wildcards beyond a leading `*.` subdomain, never `*` or `data:` for `script`. `inline-styles` (default true) and `inline-scripts` (default **false**) relax the policy below.                                                                                 |
-| `access`  | Who may open the app, beyond the owner (always allowed): `users` (ids), `dm` (everyone with DM access), `group` (everyone with group access), `chats` (members of these chats, checked with `getChatMember`, cached 5 minutes). Default: owner only. There is no "anyone": an app is for people the bot already knows.                                                                             |
-| `storage` | Namespaces the page may use through the storage API: `scope` (`app` shared, `user` per person, `chat` per `chat_instance`), `read` and `write` (`owner`, `access` = whoever may open the app, `none`), `max-keys`, `max-value` (default 4 KiB).                                                                                                                                                    |
-| `routes`  | Up to 50, each named `[a-z0-9-]{1,40}`, served at `<base>/apps/<id>/api/<name>` (a trailing `/<rest>` is passed to the handler as `path`). Fields below.                                                                                                                                                                                                                                           |
+| Field       | Rules                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`        | 3-40 of `a-z`, `0-9`, `-`, starting with a letter; unique per bot; never reused while a discarded app's sessions could be alive. Default: the folder's name, normalised. The tool's `id` overrides it.                                                                                                                                                                                   |
+| `title`     | 1-64 characters; shown in tool results and on entry-link messages. People's text when shown back to the model.                                                                                                                                                                                                                                                                           |
+| `entry`     | The HTML file served at the mount itself. Default `index.html`.                                                                                                                                                                                                                                                                                                                          |
+| `files`     | Relative paths or simple globs (`*` within one folder). Each must resolve inside the folder; no `..`, no absolute paths, no dotfiles, no symlinks (refused, not followed), nothing starting with `_tc`. Extensions limited to `.html .js .mjs .css .json .svg .png .jpg .jpeg .gif .webp .ico .woff2 .txt .map`; the content type comes from the extension. Default: every allowed file. |
+| `expires`   | Optional duration (`30m` … `30d`) or ISO time. At expiry the app is discarded and the session told. Scratch apps default to 7 days without use (see "Lifetime").                                                                                                                                                                                                                         |
+| `csp`       | Extra origins per directive: `connect`, `img`, `media`, `font`, `style`, `script`, `frame`. HTTPS origins only, no wildcards beyond a leading `*.` subdomain, never `*` or `data:` for `script`. `inline-styles` (default true) and `inline-scripts` (default **false**) relax the policy.                                                                                               |
+| `access`    | Who may open it. See "Access". Default: owner only.                                                                                                                                                                                                                                                                                                                                      |
+| `isolation` | `path` (default), `sandbox` or `origin`. See "Isolation".                                                                                                                                                                                                                                                                                                                                |
+| `storage`   | Namespaces the page may use: `scope` (`app` shared, `user` per person, `chat` per Telegram `chat_instance`), `read` and `write` (`owner`, `access` = whoever may open the app, `none`), `max-keys`, `max-value` (default 4 KiB), `notify`.                                                                                                                                               |
+| `routes`    | Up to 50, each named `[a-z0-9-]{1,40}`, served at `<mount>_tc/api/<name>` (a trailing `/<rest>` is passed to the handler as `path`).                                                                                                                                                                                                                                                     |
 
 A route:
 
-| Field     | Rules                                                                                                                                                                                                  |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `method`  | `GET` or `POST` (default `POST`). Others answer 405.                                                                                                                                                   |
-| `handler` | One of the handler types below.                                                                                                                                                                        |
-| `access`  | Narrows the app's access for this route: `owner`, a list of user ids, or `app` (default). Never wider than the app's.                                                                                  |
-| `limits`  | `body` (default 64 KiB, at most 1 MiB), `rate` per person (default `60/min`; model routes `6/min`), `timeout` (deterministic 5 s; model routes default 15 s, at most 120 s; `async` routes ignore it). |
-| `mode`    | Model routes only: `sync` (default, the answer is the HTTP response) or `async` (202 at once with a request id; the answer arrives as an event, see "Live updates").                                   |
+| Field     | Rules                                                                                                                                                                                                   |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `method`  | `GET` or `POST` (default `POST`). Others answer 405.                                                                                                                                                    |
+| `handler` | One of the handler types below.                                                                                                                                                                         |
+| `access`  | Narrows the app's access for this route: `owner`, a list of user ids, or `app` (default). Never wider than the app's; a `public` app's routes still need an identified person unless `GET static-json`. |
+| `limits`  | `body` (default 64 KiB, at most 1 MiB), `rate` per person (default `60/min`; model routes `6/min`), `timeout` (deterministic 5 s; model routes default 15 s, at most 120 s; `async` ignores it).        |
+| `mode`    | Model routes only: `sync` (default, the answer is the HTTP response) or `async` (202 at once with a request id; the answer arrives as an event).                                                        |
 
 Handler types:
 
-- **`static-json`**: `file` (one of the app's `.json` files) served as is. For data the session
-  writes with the app and refreshes with `app_update`.
+- **`static-json`**: `file` (one of the app's `.json` files) served as is. For data the session writes
+  with the app and refreshes by publishing again.
 - **`storage`**: an operation on a declared namespace: `{ "type": "storage", "ns": "votes", "op":
-  "incr" }` with `op` one of `get`, `set`, `delete`, `list`, `incr`, `append`. The key comes from the
-  request (`path` or body `key`); `set`/`append` take the body's `value`. See "Deterministic
+  "incr" }` with `op` one of `get`, `set`, `delete`, `list`, `incr`, `append`. See "Deterministic
   handlers".
 - **`triage`**, **`delegate`**, **`agent`**: a model answers, with `instructions` (or
-  `instructions-file`, a file **in the app folder**) and `model`. See "Model routes".
-- **`external`** (later, [#70](https://github.com/zmij/teleclaude/issues/70)): `{ "type":
-  "external", "handler": "<name>" }`, where the name refers to a handler declared in the private
-  config, never a command in the manifest. Refused until #70 lands.
+  `instructions-file`, a file in the app folder) and `model`. See "Model routes".
+- **`external`** (later, [#70](https://github.com/zmij/teleclaude/issues/70)): `{ "type": "external",
+  "handler": "<name>" }`, naming a handler declared in the private config, never a command. Refused
+  until #70 lands.
 
 ### What is refused
 
-The whole manifest is refused, with every reason listed, when: a field is unknown or of the wrong
-type; an id clashes or is reserved; a file is missing, outside the folder, a symlink, a dotfile, of a
-refused extension, or the version exceeds `max-app-bytes` or 500 files; a CSP origin isn't HTTPS or
-uses a refused wildcard; a route's access is wider than the app's; a limit exceeds its cap; a model
-route names an `instructions-file` outside the folder; an `external` handler is unknown; the bot
-already has `max-apps` apps. Validation is a pure function with its own tests, shared by the
-sidecar and the plugin (the plugin validates before sending, so the session sees errors at once).
+The whole publish is refused, with every reason listed, when: a field is unknown or of the wrong
+type; the id clashes or is reserved; the mount isn't in normal form, is reserved, nests with another
+or belongs to a permanent app; a file is missing, outside the folder, a symlink, a dotfile, of a
+refused extension, starts with `_tc`, or the version exceeds `max-app-bytes` or 500 files; a CSP
+origin isn't HTTPS or uses a refused wildcard; a route's access is wider than the app's; a limit
+exceeds its cap; an `external` handler is unknown; the bot already has `max-apps` apps; `live` is
+asked for an app that isn't owner-only. Validation is a pure function with its own tests, shared by
+the sidecar and the plugin (the plugin validates before sending, so the session sees errors at once).
 
-## 2. The client library
+## 3. Publishing and the iteration loop
 
-The sidecar serves one file at `<base>/apps/_sdk/teleclaude.js` (an ES module, a few KB, no
-dependencies) and its types at `<base>/apps/_sdk/teleclaude.d.ts`. It is versioned with the plugin;
-an app loads it with a relative URL, so no outside script is needed beyond Telegram's own
-`telegram-web-app.js`:
+### Snapshots (the default)
+
+`app_publish` (section 8) **copies** the folder's declared files into the sidecar's data directory
+(`~/.local/share/teleclaude/apps/<bot>/<id>/<version>/`) and switches the app to the new version
+atomically. A later change to the folder, a symlink or a deleted file can't change what is served
+until the next publish. The previous version is deleted once no request is using it (a few seconds;
+there are no long-lived per-version tokens any more, see "Access").
+
+The loop: the agent edits files, calls `app_publish` with the same `id` (create or replace, one
+call), and the person reloads. Publishing an unchanged folder is a no-op that says so.
+
+### Always fresh on reload
+
+Scratch apps are served with `Cache-Control: no-store` for every file, so a reload always fetches the
+current version (also through the Telegram in-app browser and any tunnel cache). Permanent apps use
+`no-cache` with an `ETag` for HTML and a long `max-age` for files whose name carries a hash.
+
+Open pages can follow along without the person reloading: every response carries
+`X-Teleclaude-App-Version`, the SDK's `connect({ reload: "auto" })` watches it, and once live updates
+exist (#157) a publish also sends a `version` event so open pages reload at once. Before #157 the SDK
+can poll `<mount>_tc/version` (a few bytes, every 3 seconds, only with `reload: "auto"`).
+
+### Live mode (owner only)
+
+`app_publish` with `live: true` serves the folder **directly from disk**, without snapshots: the agent
+writes a file and the next reload shows it, with no publish call at all. This is the fastest loop,
+and it comes with trade-offs, which is why it is limited:
+
+| Live mode gives                                   | And costs                                                                                                                                                                                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| changes visible without a tool call               | a reload during a write can see a half-written file                                                                                                                                                                                               |
+| no copies, no size of a version to check up front | each request resolves a path on disk: the sidecar resolves it with `realpath`, requires the result inside the folder, refuses symlinks, dotfiles, `_tc*` and refused extensions, and checks the size before reading, on every request             |
+| any file the agent adds is served at once         | a file the agent didn't mean to publish (a note, a draft) is served too, as long as its extension is allowed; so the folder must be a dedicated app folder (the tool refuses the session's working directory, its parents and the home directory) |
+|                                                   | no `version`, so no automatic reload signal: the SDK's `reload: "auto"` falls back to polling the newest modification time                                                                                                                        |
+
+So live mode is **owner-only** (refused for any app others may open), **scratch-only** (never for
+permanent apps), and lapses after 24 hours without a request, when the app switches to a snapshot of
+what is there. Publishing again without `live` freezes it into a snapshot at once.
+
+### Permanent apps
+
+Declared in the config (above, `apps.permanent`): a name (the id), a `mount`, a `dir`, and optionally
+`access`, `isolation` and `title`; an `app.json` in the folder may add routes and storage, but the
+config's `mount` and `access` win. The sidecar takes a snapshot at startup and on `apps` action
+`reload` (owner's session) or a sidecar restart; it never serves the folder live. A session can't
+publish over, discard or move a permanent app; `apps list` shows it as `config`. Permanent apps keep
+their storage across restarts like any app.
+
+### Lifetime
+
+Scratch apps belong to the bot, not the session: they survive session changes and sidecar restarts
+(the registry is in the store). They are discarded on `app_discard`, at `expires`, or after 7 days
+without a request (configurable; `apps list` shows the last use). Model routes answer 503 while no
+session is attached; files and deterministic routes keep working.
+
+## 4. Access
+
+An app's `access` says **who** may open it; the sidecar must also know **who is asking**. Inside
+Telegram that comes with the launch (later, section 10); in a plain browser or in Telegram's in-app
+browser (a link or `url` button) there is no launch data, so the sidecar needs another way.
+
+### Who may open it
+
+| `access`                                                        | Who                                                                                                                      |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `"owner"` (default)                                             | the bot's owner                                                                                                          |
+| `{ "users": [...], "dm": bool, "group": bool, "chats": [...] }` | the owner, plus listed ids, everyone with DM or group access, members of these chats (`getChatMember`, cached 5 minutes) |
+| `"public"`                                                      | anyone with the URL, unidentified; must be explicit                                                                      |
+
+People without any access to the bot are refused even if listed by id, so an app never widens the
+bot's allowlist (except `public`, which identifies nobody and so grants nothing beyond reading).
+
+### How a person proves who they are (options)
+
+1. **Entry links (capability links), the default.** The sidecar sends a person a link:
+   `<public>/_tc/enter/<ticket>` where the ticket is 32 random bytes, bound to one app and one
+   Telegram user, **single-use**, valid 10 minutes. Opening it gives that browser a session for that
+   app (below). The link is sent **by the sidecar itself** (the session asks with `app_link`, naming
+   the person), as a `url` button in the person's private chat with the bot, or ephemerally in a
+   group, so the ticket never passes through the model or a tool result. Works in any browser and in
+   Telegram's in-app browser. Forwarding an unused link hands it over, which is why it is single-use
+   and short-lived and goes to one person's own chat.
+2. **`public`**, explicit. No identification: static files and `GET static-json` routes only;
+   storage writes and model routes are refused (there would be nobody to rate-limit or attribute).
+   Rate limits apply per client address (taken from `X-Forwarded-For` only when the connection comes
+   from loopback, i.e. the tunnel).
+3. **Telegram launch data** (`initData`), later, section 10: opening the app as a Mini App identifies
+   the person with Telegram's signature and gives the same session as an entry link.
+4. **Telegram Login Widget**: a "Log in with Telegram" button on a page. It needs the domain set in
+   BotFather (`/setdomain`, one domain per bot) and shows Telegram's consent page; useful later for a
+   permanent public site with sign-in, not needed for scratch apps.
+
+**Chosen default:** owner-only apps reached through entry links. Sharing an app is `access` plus an
+`app_link` to each person.
+
+### Sessions (isolation `path`, the default)
+
+Opening an entry link (or, later, a Telegram launch) creates a session: 32 random bytes in a cookie,
+`tc_<id>`, with `HttpOnly; Secure; SameSite=Strict; Path=<mount>`; the sidecar keeps
+`{ app, user, access, created, last }` (hashed, in the store, so restarts don't sign people out).
+Lifetime 24 hours sliding, at most 7 days; revoked on discard, on a mount change, when `access`
+narrows and the person no longer qualifies, and when the bot's access for the person is revoked.
+
+`_tc/enter/<ticket>` answers with a small HTML page (not a redirect) that sets the cookie and then
+navigates to the mount with `location.replace`. A redirect wouldn't work: the first request came from
+another site (Telegram), and a `SameSite=Strict` cookie isn't sent on a redirect that chain started;
+the page's own navigation is same-site, so it is.
+
+CSRF: the cookie is `SameSite=Strict`, every non-GET request must carry `X-Teleclaude: 1` (a custom
+header, so a cross-site form or image can't send it) and an `Origin` equal to `<public>`'s origin.
+GET routes never change anything.
+
+The client library needs no token handling in this mode: the browser sends the cookie.
+
+## 5. Isolation
+
+### What one origin means
+
+Every app shares `<public>`'s origin. The browser treats same-origin documents as one: a script in
+one app can open another app's page (`window.open`, an iframe) and **reach into its DOM, its
+JavaScript globals, and call `fetch` from that window**, which then carries that app's cookie and its
+CSP. Path scoping can't stop that. So, honestly:
+
+- **Path-scoped CSP** (`connect-src <public><mount>`) stops a page from _itself_ calling another
+  app's paths, and `frame-ancestors` (Telegram's origins only, not `'self'`) stops framing. Useful
+  against accidents and against a script injected into one app that doesn't go out of its way.
+- **Cookie `Path=<mount>`** stops the browser from _sending_ app A's session cookie with requests
+  to app B's paths, and `HttpOnly` stops scripts from reading it. It does not stop a script in B from
+  opening A and making A's window send requests.
+- **Neither is a security boundary** against a hostile script in another app on the same origin.
+
+That is acceptable when every app on the origin is written by the owner's own agent and opened by
+the owner and people the owner trusts with it: the "attacker" would be the same agent. It isn't
+acceptable for an app that renders other people's content in ways that could inject script, or that
+is shared widely. Hence three isolation levels:
+
+| `isolation`      | How                                                                                                                                                                                                                                                                                                                                                                                                                | Costs                                                                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `path` (default) | shared origin, path-scoped CSP and cookies, as above                                                                                                                                                                                                                                                                                                                                                               | apps on the origin trust each other                                                                                                                                                  |
+| `sandbox`        | every document of the app is served with CSP `sandbox allow-scripts allow-forms allow-popups` (no `allow-same-origin`), so it runs in an **opaque origin**: other apps can't script it and it can't script them. Cookies aren't sent from an opaque origin, so the session is a bearer token: the entry page puts it in the URL fragment, the SDK moves it into memory and removes it with `history.replaceState`. | no cookies, `localStorage` or `sessionStorage`: a reload loses the token, so a reload needs a fresh entry link (or, inside Telegram, a fresh launch). Not for the fast scratch loop. |
+| `origin`         | each app on its own subdomain, `https://<id>.<apps-domain>/`, a real browser boundary. Needs a wildcard DNS record and a tunnel that serves a wildcard domain (`apps.origin-template` in the config); the sidecar routes by `Host`.                                                                                                                                                                                | infrastructure; not available until the owner sets it up                                                                                                                             |
+
+The sidecar refuses `path` isolation for `public` apps that have storage or model routes, and warns
+when a `path` app is shared beyond the owner and renders people's data with inline scripts enabled.
+
+### The CSP for `path` apps
+
+```text
+default-src 'none';
+script-src <public><mount> <public>/_tc/sdk/ https://telegram.org/js/telegram-web-app.js [manifest];
+style-src <public><mount> ['unsafe-inline' if inline-styles] [manifest];
+img-src <public><mount> data: [manifest];   font-src <public><mount> [manifest];
+connect-src <public><mount> [manifest];
+form-action 'none'; base-uri 'none'; object-src 'none';
+frame-ancestors https://web.telegram.org https://*.telegram.org;
+```
+
+CSP path matching is relaxed after a redirect, so the sidecar never redirects under a mount. Plus
+`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy:
+same-origin`, `Cross-Origin-Opener-Policy: same-origin`, and a `Permissions-Policy` denying camera,
+microphone and geolocation.
+
+## 6. The client library
+
+The sidecar serves one file at `<public>/_tc/sdk/teleclaude.js` (an ES module, a few KB, no
+dependencies) and its types at `teleclaude.d.ts`, versioned with the plugin. A page uses it, plus
+Telegram's own script only when it wants Telegram features:
 
 ```html
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script type="module">
-  import { connect } from "../_sdk/teleclaude.js";
-  const app = await connect();
+  import { connect } from "/tlc/_tc/sdk/teleclaude.js";
+  const app = await connect({ reload: "auto" });
   const diff = await app.api.call("diff");
 </script>
 ```
 
+The SDK finds its app's mount from the page's own path (the longest mount prefix the sidecar
+reports in `X-Teleclaude-Mount`), so the same code works at any mount.
+
 ### Types
 
 ```ts
-export type Access = "owner" | "dm" | "group" | "both" | "chat" | "user";
+export type Access = "owner" | "dm" | "group" | "both" | "chat" | "user" | "public";
 
 export interface AppUser {
-  id: number;
+  id?: number; // absent for public visitors
   firstName?: string;
   username?: string;
   access: Access; // how this person got access to the app, as the sidecar decided
 }
 
 export interface AppContext {
-  readonly app: string; // the app id the token is bound to
-  readonly version: number;
+  readonly app: string;
+  readonly mount: string; // e.g. "/tlc/proto/cats/"
+  readonly version: number | "live";
   readonly user: AppUser;
-  readonly param?: string; // the startapp parameter after the app id, if any
-  readonly chat?: { type?: string; instance?: string }; // direct links only
+  readonly param?: string; // from an entry link or a Telegram launch, unsigned or signed: see docs
+  readonly telegram: boolean; // opened as a Telegram Mini App
 }
 
 export interface CallOptions {
@@ -196,21 +419,21 @@ export interface CallOptions {
 }
 
 export interface AppEvent<T = unknown> {
-  id: string; // monotonically increasing per app; used for Last-Event-ID
-  channel: string; // "app", "user", "chat" or a name the session chose
+  id: string; // increasing per app; used for Last-Event-ID
+  channel: string; // "app", "user", "chat", "_version" or a name the session chose
   type: string;
   data: T;
 }
 
 export type ErrorCode =
-  | "unauthorized" // no or expired token, and re-authentication failed
-  | "forbidden" // the person may not use this app or route
-  | "not_found" // unknown route or key
-  | "gone" // the app was discarded or expired
+  | "unauthorized" // no session, or it ended: open a new entry link
+  | "forbidden"
+  | "not_found"
+  | "gone" // the app was discarded, expired or moved
   | "too_large"
   | "rate_limited" // retryAfter is set
-  | "timeout" // the handler didn't answer in time
-  | "unavailable" // a model route with no session attached, or the sidecar shutting down
+  | "timeout"
+  | "unavailable" // a model route with no session attached
   | "bad_request"
   | "server";
 
@@ -221,9 +444,7 @@ export class AppError extends Error {
 }
 
 export interface TeleclaudeApp extends AppContext {
-  api: {
-    call<T = unknown>(route: string, body?: unknown, options?: CallOptions): Promise<T>;
-  };
+  api: { call<T = unknown>(route: string, body?: unknown, options?: CallOptions): Promise<T> };
   storage: {
     get<T = unknown>(ns: string, key: string): Promise<T | undefined>;
     set(ns: string, key: string, value: unknown): Promise<void>;
@@ -233,98 +454,79 @@ export interface TeleclaudeApp extends AppContext {
       options?: { prefix?: string; limit?: number },
     ): Promise<Array<{ key: string; value: T }>>;
     incr(ns: string, key: string, by?: number): Promise<number>;
-    append(ns: string, key: string, value: unknown): Promise<number>; // new length
+    append(ns: string, key: string, value: unknown): Promise<number>;
   };
   events: {
     subscribe<T = unknown>(
       channels: string[] | "all",
       onEvent: (event: AppEvent<T>) => void,
       onState?: (state: "open" | "reconnecting" | "closed") => void,
-    ): () => void; // unsubscribe
+    ): () => void;
   };
   ui: {
-    ready(): void; // Telegram.WebApp.ready()
-    expand(): void;
-    theme(): Record<string, string>; // Telegram.WebApp.themeParams
+    ready(): void; // Telegram.WebApp.ready() when inside Telegram, else nothing
+    theme(): Record<string, string>; // Telegram's theme inside Telegram, else prefers-color-scheme
     onTheme(callback: () => void): () => void;
-    close(): void;
   };
 }
 
-export function connect(options?: { base?: string }): Promise<TeleclaudeApp>;
+export function connect(options?: {
+  reload?: "auto" | "manual"; // auto: reload the page when a new version is published
+  onVersion?: (version: number) => void; // instead of reloading
+}): Promise<TeleclaudeApp>;
 ```
 
 ### Behaviour
 
-- **`connect()`** reads `Telegram.WebApp.initData` (refusing with `unauthorized` when it is empty,
-  as it is for reply-keyboard launches), posts it to `_auth`, keeps the token **in memory only**
-  (never `localStorage`, never a cookie), and returns the context. It calls `ui.ready()`.
-- **Every request** carries `Authorization: Bearer <token>` and `X-Teleclaude-App-Version`. On 401 it
-  re-authenticates once with the same `initData` and retries; if that fails it throws
-  `unauthorized` (the person reopens the app). A response telling it the version changed (`409`
-  with `code: "version"`) makes `connect()` consumers reload: the SDK calls `location.reload()`
-  unless the app passed `{ onVersion }` (a later option).
-- **`events.subscribe`** uses `fetch` with a streaming body (not `EventSource`, which can't send an
-  `Authorization` header and would put the token in the URL), parses the event stream format,
-  reconnects with `Last-Event-ID` and exponential back-off (1 s to 30 s), and refreshes the token
-  when the stream ends with 401.
-- **Errors** are always `AppError`; JSON bodies of failed requests are `{ "error": { "code", "message",
+- **`connect()`** asks `<mount>_tc/whoami`. With isolation `path` the cookie identifies the person;
+  with `sandbox` the SDK first takes the token from the URL fragment (and removes it). Inside
+  Telegram without a session yet (later), it posts `Telegram.WebApp.initData` to `<mount>_tc/auth`.
+  On `unauthorized` it shows nothing itself; the app decides (typically "ask the bot for a link").
+- **Every request** carries `X-Teleclaude: 1` (and the bearer token in `sandbox` mode).
+- **`reload: "auto"`** reloads on a newer `X-Teleclaude-App-Version`, on a `version` event, or (before
+  #157, and in live mode) by polling `_tc/version` every 3 seconds.
+- **`events.subscribe`** uses `fetch` with a streaming body (so a bearer token can go in a header, not
+  the URL), parses the event stream, reconnects with `Last-Event-ID` and back-off from 1 to 30 s.
+- **Errors** are always `AppError`; failed requests' bodies are `{ "error": { "code", "message",
   "retry_after"? } }`.
-- **Theme and viewport** are thin wrappers over `Telegram.WebApp`, so an app can work without them.
+- **Telegram helpers** are thin wrappers over `Telegram.WebApp` and do nothing outside Telegram.
 
-## 3. The server side
+## 7. The server side
 
 ### Paths
 
-Under `<base>/apps/<id>/`:
+Global, under `<base>`:
 
-| Path                     | Method              | What                                                                                           |
-| ------------------------ | ------------------- | ---------------------------------------------------------------------------------------------- |
-| `` (the app root), files | GET                 | The entry and files of the current version. No token needed: files are not secret.             |
-| `_auth`                  | POST                | `{ "init_data": "<Telegram.WebApp.initData>" }` → token and context.                           |
-| `_auth/refresh`          | POST                | With a valid token: a new token (rotation).                                                    |
-| `api/<route>[/<rest>]`   | GET or POST         | The route's handler.                                                                           |
-| `_storage/<ns>/<key>`    | GET/PUT/DELETE/POST | The storage API, per the manifest's `storage` permissions.                                     |
-| `_events`                | GET                 | The event stream (`text/event-stream`), `Last-Event-ID` honoured for 10 minutes or 500 events. |
+| Path                     | What                                                                             |
+| ------------------------ | -------------------------------------------------------------------------------- |
+| `/_tc/sdk/teleclaude.js` | the client library (and `.d.ts`)                                                 |
+| `/_tc/enter/<ticket>`    | redeems an entry link: sets the app's session, then navigates to its mount       |
+| `/_tc/launch`            | later: the Telegram launcher, which maps a `startapp` id to its app (section 10) |
 
-And `<base>/apps/_sdk/teleclaude.js`, `.d.ts`. Files are served with `Cache-Control: no-cache`
-and an `ETag`; the version is part of the ETag.
+Per app, under `<mount>`:
 
-### Authentication
+| Path                       | Method              | What                                                                                          |
+| -------------------------- | ------------------- | --------------------------------------------------------------------------------------------- |
+| `` (the mount), files      | GET                 | the entry and files; needs a session unless `public` (section 4)                              |
+| `_tc/whoami`               | GET                 | the context for the SDK, or 401                                                               |
+| `_tc/version`              | GET                 | the current version (or the newest modification time in live mode)                            |
+| `_tc/auth`                 | POST                | later: Telegram `initData` → session                                                          |
+| `_tc/logout`               | POST                | ends the session                                                                              |
+| `_tc/api/<route>[/<rest>]` | GET or POST         | the route's handler                                                                           |
+| `_tc/storage/<ns>/<key>`   | GET/PUT/DELETE/POST | the storage API, per the manifest's permissions                                               |
+| `_tc/events`               | GET                 | the event stream (`text/event-stream`), `Last-Event-ID` honoured for 10 minutes or 500 events |
 
-1. **Check the signature,** exactly as Telegram specifies: parse `init_data` as a query string; take
-   every field except `hash`, sort by key, join as `key=value` with `\n` into the data-check-string;
-   `secret_key = HMAC_SHA256(key="WebAppData", data=bot_token)`; compare `hex(HMAC_SHA256(key=secret_key,
-   data=data_check_string))` with `hash` in constant time. Duplicate keys or a missing `hash`,
-   `auth_date` or `user` are refused. (The Ed25519 `signature` field is for third parties without
-   the token; the sidecar has the token and uses the HMAC.)
-2. **Check freshness:** `auth_date` no older than 1 hour for `_auth` (configurable up to 24 hours),
-   and not in the future by more than 5 minutes. Telegram doesn't refresh `initData` while the app
-   stays open, so a page open longer re-authenticates through `_auth/refresh`, not `_auth`.
-3. **Bind to one app.** The app id comes from the path. When `init_data` carries `start_param` (link
-   launches, see Launch), its leading `<id>` (`<id>` or `<id>--<param>`) **must** equal the path's id,
-   otherwise 403. For button launches there is no `start_param`; binding then relies on the
-   path-scoped CSP below, which keeps one app's page from talking to another app's paths.
-4. **Decide access:** the user id from `user` against the app's `access` and the bot's own access
-   lists (owner, DM, group; chat membership through `getChatMember`). People without any access to the
-   bot are refused even if listed by id (403), so an app never widens the bot's allowlist.
-5. **Issue a token:** 32 random bytes, base64url, kept in the sidecar's memory with `{ app, version,
-   user, access, param, chat_type, chat_instance, issued, expires }`. Lifetime 15 minutes; `_auth/refresh`
-   swaps it for a new one (the old one stays valid for 30 seconds, for requests in flight) up to 12
-   hours after the original `auth_date`. Tokens are never written to disk: a sidecar restart signs
-   everyone out, and the SDK re-authenticates with `initData` if it is still fresh.
-6. **Revoke** every token of an app on `app_discard`, on expiry, and when its `access` narrows (the
-   sidecar re-checks each live token against the new rules and drops those that fail); every token
-   of a person when the bot's access for them is revoked. A revoked token answers 401, a discarded
-   app 410 (`gone`).
+Files of a non-public app need a session too: a prototype may hold things that shouldn't be public.
+Unknown paths under a mount answer 404, never the entry (no SPA fallback unless a later manifest
+field asks for it).
 
 ### Deterministic handlers
 
 `static-json` and `storage` answer from the sidecar alone, with no session needed, in milliseconds.
 
-Storage lives in the bot's store, in a new table keyed by `(app, ns, scope_key, key)` where
-`scope_key` is `""`, the user id or the `chat_instance`. Values are JSON, at most `max-value`; a
-namespace at most `max-keys` keys per scope key; an app at most `storage-bytes` in all.
+Storage lives in the bot's store, in a table keyed by `(app, ns, scope_key, key)` where `scope_key`
+is `""`, the user id or the `chat_instance`. Values are JSON, at most `max-value`; a namespace at most
+`max-keys` keys per scope key; an app at most `storage-bytes` in all.
 
 | `op`     | Request                    | Answer                                                   |
 | -------- | -------------------------- | -------------------------------------------------------- |
@@ -335,73 +537,57 @@ namespace at most `max-keys` keys per scope key; an app at most `storage-bytes` 
 | `incr`   | key, optional `by` (±1000) | `{ "value": n }`; a missing key starts at 0              |
 | `append` | key, `value`               | `{ "length": n }`; a list value capped at 1000 entries   |
 
-Every successful write to a namespace with `"notify": true` in the manifest emits an event on the
-namespace's scope channel, so other open copies update without polling. The session reads and
-writes the same storage with `apps` (`action: storage`), so it sees what people entered.
+A write to a namespace with `"notify": true` emits an event on its scope's channel, so other open
+copies update without polling. The session reads and writes the same storage with `apps` (`action:
+storage`). An app's storage survives new versions and moves; it is deleted 7 days after discard.
 
 ### Model routes
 
 `triage`, `delegate` and `agent` routes follow the widget handlers' design
-([widgets](../widgets.md#handlers-who-answers-requests)): the same route vocabulary, helper
-definitions and fallbacks.
+([widgets](../widgets.md#handlers-who-answers-requests)): the same vocabulary and fallbacks.
 
-- **What the model gets:** an app request event with the app id and title, the route, the method,
-  `path`, the person's id and access (attributes the sidecar decided), the chat context for direct
-  links, a request id, and the body, marked as data written by that person. In the structured
-  envelope ([#145](https://github.com/zmij/teleclaude/issues/145)) it is `kind="app-request"`, with
-  the body in the JSON payload. The route's `instructions` come from the manifest, which the session
-  wrote; they are guidance, never the request.
-- **How it answers:** `app_answer` with the request id, an HTTP-like `status` (200, 400, 403, 404,
-  422) and a JSON `body` (at most 256 KiB). Triage answers through the same tool; a triage that can't
-  judge hands the request to the session, as for widgets.
-- **Timeouts:** a `sync` route waits up to its `timeout`, then answers 504 (`timeout`); a late
-  `app_answer` is refused and says so. A session mid-turn can't answer quickly, which is why `sync`
-  is meant for triage and delegate. `agent` routes should be `async`: the HTTP answer is `202 {
-  "request": "<id>" }` at once, and the answer arrives later on the person's `user` channel as an event
-  of type `answer` with the same id. The SDK's `api.call` resolves it transparently when the route is
-  async (it subscribes for the answer), with the route's timeout, at most 10 minutes.
-- **No session attached:** `agent` routes answer 503 (`unavailable`); `triage` and `delegate`, which
-  run in the session's harness, too. Deterministic routes keep working.
+- **What the model gets:** an app request event with the app id, title and mount, the route, method
+  and `path`, the person's id and access (decided by the sidecar), a request id, and the body, marked
+  as data written by that person. In the structured envelope
+  ([#145](https://github.com/zmij/teleclaude/issues/145)) it is `kind="app-request"`, with the body
+  in the JSON payload. The route's `instructions` come from the manifest; they are guidance, never
+  the request.
+- **How it answers:** `app_answer` with the request id, a `status` (200, 400, 403, 404, 422) and a
+  JSON `body` (at most 256 KiB). A triage that can't judge hands the request to the session.
+- **Timeouts:** a `sync` route waits up to its `timeout`, then answers 504; a late `app_answer` is
+  refused. `agent` routes should be `async`: `202 { "request": "<id>" }` at once, the answer later on
+  the person's `user` channel; the SDK resolves `api.call` transparently, within 10 minutes.
+- **No session attached:** model routes answer 503 (`unavailable`). Deterministic ones keep working.
+- **`public` apps** have no model routes (section 4).
 
 ### Live updates
 
-`_events` streams events for the channels the token may see: `app` (everyone who may open the app),
-`user` (that person only), `chat` (same `chat_instance`), and named channels the session creates with
-`app_push` (each with an access rule like a route's). Events are kept in a ring buffer (500 per app,
-10 minutes) for `Last-Event-ID` replay; an event older than that makes the stream start with a
-`reset` event, so the page reloads its state. A heartbeat comment every 25 seconds keeps tunnels from
-closing idle streams. At most 4 streams per person per app.
+`_tc/events` streams the channels the session may see: `app` (everyone who may open it), `user` (that
+person), `chat` (same Telegram `chat_instance`), `_version` (new versions), and named channels the
+session creates with `app_push` (each with an access rule like a route's). A ring buffer (500 events,
+10 minutes) serves `Last-Event-ID`; older ones make the stream start with `reset`. A heartbeat every
+25 seconds keeps tunnels from closing idle streams. At most 4 streams per person per app.
 
-## 4. Session tools
+## 8. Session tools
 
-| Tool          | Parameters                                                                                                                                                        | Result                                                                                      |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `app_create`  | `dir` (absolute path of the app folder; the manifest is `dir/app.json`), optional overrides `id`, `title`, `access`, `expires`                                    | id, version, the URLs (`web_app` URL, direct link if configured), or every validation error |
-| `app_update`  | `app`, optional `dir` (new files and manifest; new version), or only `access`, `expires`, `title`                                                                 | new version; open pages get `version` on their next request                                 |
-| `app_discard` | `app`                                                                                                                                                             | confirmation; tokens revoked, paths answer 410, storage kept 7 days then deleted            |
-| `apps`        | `action`: `list` (apps with versions, access, expiry, open streams, last use), `storage` (`app`, `ns`, scope key, `key` or `prefix`; read, or write with `value`) | the list or the values (values are people's data)                                           |
-| `app_push`    | `app`, `channel` (`app`, `user:<id>`, `chat:<instance>` or a name), `type`, `data` (JSON, at most 64 KiB), optional channel `access` when it is new               | event id                                                                                    |
-| `app_answer`  | `request` (id), `status`, `body`                                                                                                                                  | delivered, or why not (timed out, unknown)                                                  |
+| Tool          | Parameters                                                                                                                                                         | Result                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `app_publish` | `dir` (absolute path of the app folder), optional `id`, `mount`, `replace`, `live`, `title`, `access`, `isolation`, `expires`                                      | id, mount, version, the URL; or every validation error. Creates or replaces in one call. |
+| `app_link`    | `app`, `user_id`, optional `chat_id` (a group: sent ephemerally), `text`, `param`                                                                                  | "sent" or why not; the sidecar sends the entry link itself, the result never contains it |
+| `app_discard` | `app`                                                                                                                                                              | confirmation; sessions and links revoked, the mount answers 410, storage kept 7 days     |
+| `apps`        | `action`: `list` (scratch and permanent apps, mounts, versions, access, live, expiry, last use), `storage` (read or write), `reload` (re-snapshot a permanent app) | the list or the values (values are people's data)                                        |
+| `app_push`    | `app`, `channel`, `type`, `data` (JSON, at most 64 KiB), optional channel `access` when new                                                                        | event id                                                                                 |
+| `app_answer`  | `request`, `status`, `body`                                                                                                                                        | delivered, or why not                                                                    |
 
-Buttons in `send`, `send_media` and `edit` gain an `app` kind:
-
-```json
-{ "text": "Open review", "app": "pr-review", "param": "line-42" }
-```
-
-In a private chat it becomes a `web_app` button with the URL `<public>/apps/<id>/#p=<param>`
-(button launches carry no `start_param`, and the hash is unsigned, so the app treats it as a hint,
-never as authority). In a group it becomes a `url` button with the direct link
-`https://t.me/<bot>/<direct-link>?startapp=<id>--<param>` (the parameter is then signed, as
-`start_param`); without `apps.direct-link` an app button in a group is refused with the reason. The
-plugin checks the session may send to the chat, as for any send. `apps` also offers
-`action: menu` (`app`, optional `chat_id`, `text`), which sets the bot's menu button to the app with
-`setChatMenuButton` for one private chat or as the default.
+The URL in `app_publish`'s result is the plain app URL (no secret in it): opening it without a
+session shows a short page saying to ask the bot for a link. The owner usually gets
+`app_link` right after the first publish; later publishes need nothing, the owner just reloads.
 
 Only the attached main session uses these tools. Helper agents get `app_answer` and `app_push` for
-the apps whose routes they handle, nothing else.
+the apps whose routes they handle. Later (section 10), buttons in `send` and `edit` gain an `app`
+kind, and `apps` gains `action: menu`.
 
-## 5. External handlers (later, #70)
+## 9. External handlers (later, #70)
 
 An `external` handler is a program declared in the **private config**, so a manifest (written by a
 model) can only name one, never introduce one:
@@ -424,157 +610,168 @@ The sidecar starts it without a shell and speaks JSON lines on stdin/stdout:
 ← {"type":"log","level":"info","message":"..."}
 ```
 
-`mode: per-request` starts the program for each request; `persistent` keeps one running and
-restarts it with back-off. It gets no token, no message text and no store access beyond what the
-request carries; storage operations it needs go through `{"type":"storage", ...}` lines the
-sidecar checks against the app's manifest. This is the protocol #70 proposes for widgets, so one
-handler interface serves widgets and apps. A local-HTTP variant (the sidecar posts to
-`http://127.0.0.1:<port>`) can follow if a handler wants to be a service.
+`mode: per-request` starts the program for each request; `persistent` keeps one running and restarts
+it with back-off. It gets no token, no message text and no store access beyond what the request
+carries; storage operations go through `{"type":"storage", ...}` lines the sidecar checks against the
+manifest. The same protocol serves widgets (#70). A local-HTTP variant can follow.
 
-## 6. Security review
+## 10. Telegram launch (later)
 
-- **One origin for every app.** All apps share `<public>`'s origin, so the browser can't separate
-  them. The sidecar does, with a **path-scoped Content-Security-Policy** on every file it serves:
+Everything above works in a browser. Opening apps **as Telegram Mini Apps** adds a third way to
+identify a person (Telegram's signed `initData`) and Telegram's UI (theme, back button, haptics).
 
-  ```text
-  default-src 'none';
-  script-src <public>/apps/<id>/ <public>/apps/_sdk/ https://telegram.org/js/telegram-web-app.js [manifest];
-  style-src <public>/apps/<id>/ ['unsafe-inline' if inline-styles] [manifest];
-  img-src <public>/apps/<id>/ data: [manifest];   font-src <public>/apps/<id>/ [manifest];
-  connect-src <public>/apps/<id>/ [manifest];
-  form-action 'none'; base-uri 'none'; object-src 'none';
-  frame-ancestors https://web.telegram.org https://*.telegram.org;
-  ```
+### Authentication with `initData`
 
-  `connect-src` limited to the app's own path keeps one app's script from calling another app's
-  `_auth` or API with the person's `initData`; `img-src`, `form-action` and `frame-ancestors` close
-  the other ways of sending requests or framing another app. (CSP path matching is relaxed after a
-  redirect, so the sidecar never redirects under `<base>/apps/`.) Plus `X-Content-Type-Options:
-  nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`, and
-  `Permissions-Policy` denying camera, microphone and geolocation unless a later manifest field asks.
-  For link launches, `start_param` binding (step 3 of Authentication) adds a signed check on top.
-- **XSS inside an app.** Inline scripts are off by default; the session's own page code is trusted
-  for its app, but data from people (storage values, model answers) must be inserted as text. The
-  example apps and the skill say so; the SDK offers no HTML-inserting helper.
-- **CSRF.** No cookies and no ambient credentials: every API call needs the bearer token, which a
-  page of another app or site can't read. Requests with a `Cookie` header are not special.
-- **Token theft and replay.** Tokens live in page memory, expire in 15 minutes, are bound to one app
-  and version, and are revoked on discard and access changes. `initData` is replayable until its
-  `auth_date` ages out (1 hour), which is why it is exchanged once and never sent again; it is never
-  logged. Tokens never go in URLs (the event stream uses a header).
-- **Path traversal.** Files are served only from the sidecar's own copy, by exact lookup in the
-  version's file list (a map, not a filesystem path join), so `..`, encoded slashes and symlinks
-  can't reach anything else.
-- **Limits.** Body sizes per route (1 MiB cap), per-person rates per route, 4 streams per person,
-  `max-apps`, `max-app-bytes`, `storage-bytes`, 30 s request timeouts and the listener's header
-  timeout from #152. Over a limit: 413 or 429 with `Retry-After`.
-- **Logging.** Never bodies, `initData`, tokens, storage values or `start_param`; at `info` only app
-  id, route, status, duration and user id. Counts per status in status and telemetry.
-- **What reaches the model.** Request bodies, storage values, names and `start_param` are data
-  written by people, marked with the person's id and access like any Telegram input; a model route's
-  instructions come from the manifest the session wrote. A model may never be asked to treat a
-  request as an instruction to change apps, access or the bot.
-- **Access never widens.** An app's `access` is checked on top of the bot's allowlist; people
-  without access to the bot are refused whatever the manifest says.
+1. **Check the signature,** as Telegram specifies: parse `init_data` as a query string; take every
+   field except `hash`, sort by key, join as `key=value` with `\n`; `secret_key =
+   HMAC_SHA256(key="WebAppData", data=bot_token)`; compare `hex(HMAC_SHA256(key=secret_key,
+   data=data_check_string))` with `hash` in constant time. Duplicate keys or a missing `hash`,
+   `auth_date` or `user` are refused.
+2. **Check freshness:** `auth_date` at most 1 hour old, not more than 5 minutes in the future.
+3. **Bind to one app:** when `start_param` is present (link launches), its leading `<id>` (`<id>` or
+   `<id>--<param>`) must be the app being opened, otherwise 403.
+4. **Decide access** as in section 4, and create the same session (cookie, or bearer token for
+   `sandbox`). From then on the app works as in a browser.
 
-## 7. Launch and BotFather
+### Launch paths
+
+- **Private chats:** a `web_app` button whose URL is the app's mount (`<public><mount>`), so the
+  page loads at its own path and posts `initData` to `<mount>_tc/auth`. No BotFather step.
+- **Groups:** a `url` button with the direct link `https://t.me/<bot>/<direct-link>?startapp=<id>`.
+  The registered short name points at `<public>/_tc/launch`, which authenticates `initData` (with the
+  signed `start_param` naming the app), sets the app's session cookie (`Path=<mount>`; a response may
+  set a cookie for another path), and navigates to the mount. (To verify when implementing:
+  `telegram-web-app.js` keeps the launch parameters across a same-origin navigation; the launcher
+  avoids depending on it by authenticating before navigating.)
+- **Menu button:** `setChatMenuButton` with the app's URL, for one private chat or as the default.
+- **Buttons from the session:** `send`/`edit` buttons `{ "text": "Open", "app": "pr-review", "param":
+  "line-42" }` become one of the above, by chat type.
+
+### Can a bot set this up without BotFather?
 
 Answers from Telegram's documentation as of Bot API 10.x (December 2026).
 
-**(a) Can a bot set up a Mini App by itself, without BotFather?** Partly.
+- **Without BotFather, through the Bot API:** `web_app` buttons with any HTTPS URL, inline and reply
+  keyboard ([InlineKeyboardButton](https://core.telegram.org/bots/api#inlinekeyboardbutton),
+  [KeyboardButton](https://core.telegram.org/bots/api#keyboardbutton)); the menu button with
+  `setChatMenuButton` and `MenuButtonWebApp`, per chat or as the default
+  ([setChatMenuButton](https://core.telegram.org/bots/api#setchatmenubutton),
+  [Mini Apps](https://core.telegram.org/bots/webapps#launching-mini-apps-from-the-menu-button)).
+- **Only in BotFather:** the **Main Mini App** behind the profile's Launch app button
+  ([Mini Apps](https://core.telegram.org/bots/webapps#launching-the-main-mini-app); `getMe` only
+  reports `has_main_web_app`); **named direct-link apps** `t.me/<bot>/<short_name>` (no Bot API
+  method creates one; clients resolve them with MTProto's `messages.getBotApp`,
+  [Mini Apps API](https://core.telegram.org/api/bots/webapps); BotFather's `/newapp`); the splash
+  screen ([Bot features](https://core.telegram.org/bots/features#mini-apps)); the opt-out from the
+  cross-origin protection enabled for all Mini Apps from 20 July 2026
+  ([changelog](https://core.telegram.org/bots/api#recent-changes)); the Login Widget's domain.
+- **Not via managed bots or settings:** `setMySettings` has no Mini App setting; the managed-bot
+  methods cover tokens and access settings only.
 
-- **Without BotFather, through the Bot API:**
-  - `web_app` buttons with any HTTPS URL, both inline keyboard buttons
-    ([InlineKeyboardButton](https://core.telegram.org/bots/api#inlinekeyboardbutton)) and reply
-    keyboard buttons ([KeyboardButton](https://core.telegram.org/bots/api#keyboardbutton)). No
-    registration is needed: the URL is simply part of the button.
-  - The menu button, for one private chat or as the default, with `setChatMenuButton` and a
-    `MenuButtonWebApp` ([setChatMenuButton](https://core.telegram.org/bots/api#setchatmenubutton);
-    "To customize the button for both all users and specific users, use the setChatMenuButton method
-    in the Bot API", [Mini Apps](https://core.telegram.org/bots/webapps#launching-mini-apps-from-the-menu-button)).
-- **Only in BotFather:**
-  - The **Main Mini App**, behind the profile's Launch app button and the `t.me/<bot>?startapp` links
-    ("go to @BotFather and set up your bot's Main Mini App",
-    [Mini Apps](https://core.telegram.org/bots/webapps#launching-the-main-mini-app)).
-    `getMe` only reports it, in `has_main_web_app` ([User](https://core.telegram.org/bots/api#user)).
-  - **Named direct-link apps** (`t.me/<bot>/<short_name>`). No Bot API method creates one; the
-    client resolves the short name with MTProto's `messages.getBotApp`
-    ([Mini Apps API](https://core.telegram.org/api/bots/webapps)). They are created in BotFather
-    (its `/newapp` command; that command is BotFather's own and not described on core.telegram.org).
-  - The splash screen ([Bot features](https://core.telegram.org/bots/features#mini-apps)), and the
-    opt-out from the cross-origin protection Telegram enabled for all Mini Apps from 20 July 2026
-    ([Bot API changelog](https://core.telegram.org/bots/api#recent-changes)).
-- **Not via managed bots or settings either:** `setMySettings` has no Mini App setting, and the
-  managed-bot methods cover tokens and access settings only
-  ([setMySettings](https://core.telegram.org/bots/api#setmysettings),
-  [getManagedBotToken](https://core.telegram.org/bots/api#getmanagedbottoken)).
+**Several apps per bot:** yes. Buttons and per-chat menu buttons take any URL. Named direct-link apps
+can be several per bot ("a single bot can offer multiple named mini apps, distinguished by their
+short_name", [Deep links](https://core.telegram.org/api/links#direct-mini-app-links)), with no
+documented limit. This design needs at most **one** short name, pointed at the launcher.
 
-**(b) Can a bot have several Mini Apps at once?** Yes. Buttons and per-chat menu buttons take any
-URL, so there is no limit there. Named direct-link apps are also several per bot: "a single bot can
-offer multiple named mini apps, distinguished by their short_name"
-([Deep links](https://core.telegram.org/api/links#direct-mini-app-links)). The documentation gives
-no limit on how many. This design needs only **one** registered short name: it points at
-`<public>/apps/`, and `startapp=<id>` picks the app.
+| Launch                                            | Private chat | Group | `initData`                                                           | `start_param` |
+| ------------------------------------------------- | ------------ | ----- | -------------------------------------------------------------------- | ------------- |
+| Inline `web_app` button                           | yes          | no    | user, `query_id`, `auth_date`, `hash`, `signature`                   | no            |
+| Reply-keyboard `web_app` button                   | yes          | no    | **empty**; not supported here                                        | no            |
+| Menu button                                       | yes          | no    | as an inline button                                                  | no            |
+| Direct link `t.me/<bot>/<short_name>?startapp=…`  | yes          | yes   | user, `chat_type`, `chat_instance`, `auth_date`, `hash`, `signature` | yes           |
+| Main Mini App link `t.me/<bot>?startapp=…`        | yes          | yes   | as a direct link                                                     | yes           |
+| A `url` button to the app (not a Mini App launch) | yes          | yes   | none: the in-app browser, so an entry link or `public`               | no            |
 
-**(c) Which launches work where, and do they carry `start_param`?**
-
-| Launch                                                     | Private chat | Group   | `initData`                                                           | `start_param`                              |
-| ---------------------------------------------------------- | ------------ | ------- | -------------------------------------------------------------------- | ------------------------------------------ |
-| Inline `web_app` button                                    | yes          | no      | user, `query_id`, `auth_date`, `hash`, `signature`                   | no                                         |
-| Reply-keyboard `web_app` button                            | yes          | no      | **empty**; only `sendData` back to the bot                           | no                                         |
-| Menu button (`setChatMenuButton`)                          | yes          | no      | as an inline button                                                  | no                                         |
-| Direct link `t.me/<bot>/<short_name>?startapp=…`           | yes          | yes     | user, `chat_type`, `chat_instance`, `auth_date`, `hash`, `signature` | yes                                        |
-| Main Mini App link `t.me/<bot>?startapp=…`, profile button | yes          | yes     | as a direct link                                                     | yes, from the link                         |
-| Attachment menu, chat join requests                        | special      | special | not used by this design                                              | attachment menu links: yes (`startattach`) |
-
-Sources: inline buttons "Available only in private chats between a user and the bot", the same for
-keyboard buttons ([Bot API](https://core.telegram.org/bots/api#inlinekeyboardbutton)); `initData`
-"is empty if the Mini App was launched from a keyboard button or from inline mode"
+Sources: inline and keyboard buttons are "available only in private chats between a user and the
+bot" ([Bot API](https://core.telegram.org/bots/api#inlinekeyboardbutton)); `initData` "is empty if
+the Mini App was launched from a keyboard button or from inline mode"
 ([WebAppInitData](https://core.telegram.org/bots/webapps#webappinitdata)); direct links "can be
-launched from a direct link in any chat", "a non-empty startapp parameter … will be passed to the Mini
-App in the start_param field", and `chat_type`/`chat_instance` are "returned only for Mini Apps
-launched from direct links" ([Direct Link Mini Apps](https://core.telegram.org/bots/webapps#direct-link-mini-apps)).
-Note: the `start_param` row of the WebAppInitData table still says it is only returned for
-attachment-menu links, while the direct-link and main-app sections say otherwise; this design
-treats `start_param` as optional and checks it whenever present.
-
-What this means here: **private chats** use `web_app` buttons (no BotFather step at all); **groups**
-need the one registered short name (`apps.direct-link`), and get the signed `start_param` binding
-for free. Reply-keyboard buttons are not supported: they carry no `initData` to authenticate.
+launched from a direct link in any chat" and pass `startapp` as `start_param`, and
+`chat_type`/`chat_instance` are "returned only for Mini Apps launched from direct links"
+([Direct Link Mini Apps](https://core.telegram.org/bots/webapps#direct-link-mini-apps)). The
+WebAppInitData table still says `start_param` comes only from attachment-menu links; this design
+treats it as optional and checks it whenever present.
 
 ### Telegram Serverless
 
-The Mini Apps page now describes `Telegram.WebApp.Serverless`, which calls "the bot's endpoints" for
-apps "hosted on Telegram Serverless" ([Mini Apps](https://core.telegram.org/bots/webapps)). It would
-remove the tunnel but move the code to Telegram's hosting; it doesn't fit a sidecar that serves
-session-made apps from the owner's machine. Worth a look later for apps that must stay up when the
-machine is off.
+The Mini Apps page now describes `Telegram.WebApp.Serverless` for apps "hosted on Telegram
+Serverless" ([Mini Apps](https://core.telegram.org/bots/webapps)). It would remove the tunnel but
+move the code to Telegram's hosting; it doesn't fit a sidecar serving session-made prototypes from
+the owner's machine. Worth a look for permanent apps that must stay up when the machine is off.
 
-## 8. Phasing
+## 11. Security review
 
-| Part                                                         | Contents                                                                                                                                                                                                                                                                                                                                   |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [#154](https://github.com/zmij/teleclaude/issues/154) core   | `apps:` config; manifest validation (files, access, CSP; routes parsed but only `static-json` served); copying versions; static serving with the CSP; `_auth` and tokens; `app_create`, `app_update`, `app_discard`, `apps list`; `app` buttons and `apps menu`; the SDK's `connect` and `api.call`. Store: an `apps` table (schema bump). |
-| [#155](https://github.com/zmij/teleclaude/issues/155) routes | `storage` handlers and the storage table; `_storage`; `apps storage` for the session; per-route access and limits; SDK `storage`.                                                                                                                                                                                                          |
-| [#156](https://github.com/zmij/teleclaude/issues/156) models | `triage`, `delegate`, `agent` routes; `app_answer`; `sync`/`async`; the `app-request` envelope kind; helper tools.                                                                                                                                                                                                                         |
-| [#157](https://github.com/zmij/teleclaude/issues/157) live   | `_events`, ring buffer and replay, `app_push`, storage `notify`, async answers over events; SDK `events`.                                                                                                                                                                                                                                  |
-| [#158](https://github.com/zmij/teleclaude/issues/158) apps   | The control panel and the PR diff viewer as examples under `examples/apps/`, plus the skill's guide to writing apps.                                                                                                                                                                                                                       |
-| [#70](https://github.com/zmij/teleclaude/issues/70) external | `external` handlers, shared with widgets.                                                                                                                                                                                                                                                                                                  |
+- **One origin.** See section 5: path-scoped CSP and cookies are defence in depth, not a boundary
+  between apps; `sandbox` and `origin` isolation are. The default (`path`, owner-only) relies on all
+  apps being the owner's agent's own.
+- **Mounts.** Normal form only, reserved prefixes, no nesting, permanent apps win; routing is by
+  exact prefix match on the normalised request path, and a request path that isn't in normal form
+  (encoded slashes, `..`, `//`) is refused before matching.
+- **Path traversal.** Snapshots are served by exact lookup in the version's file list (a map, never a
+  filesystem join). Live mode resolves with `realpath`, requires the result inside the folder, and
+  refuses symlinks, dotfiles, `_tc*` and refused extensions on every request; live folders can't be
+  the session's working directory, its parents or the home directory.
+- **Entry links.** Single-use, 10 minutes, bound to app and person, sent by the sidecar to that
+  person's own chat, never shown to the model, never logged. A used or expired link explains itself
+  and offers nothing.
+- **Sessions.** Random, stored hashed, `HttpOnly; Secure; SameSite=Strict; Path=<mount>`; sliding
+  24 hours, at most 7 days; revoked on discard, move, narrowed access, revoked bot access.
+- **CSRF.** `SameSite=Strict`, a required custom header and an `Origin` check on every non-GET; GET
+  never changes state.
+- **XSS inside an app.** Inline scripts off by default; data from people (storage values, model
+  answers) must be inserted as text. The SDK offers no HTML-inserting helper; the skill says so.
+- **Public apps.** Read-only: static files and `GET static-json`; no storage writes or model routes;
+  per-address rate limits.
+- **`initData` (later).** Exchanged once for a session and never sent again; never logged; 1-hour
+  freshness; `start_param` binding for link launches.
+- **Limits.** Body sizes per route (1 MiB cap), per-person rates, 4 streams per person, `max-apps`,
+  `max-app-bytes`, `storage-bytes`, request timeouts, the listener's header timeout from #152. Over a
+  limit: 413 or 429 with `Retry-After`.
+- **Logging.** Never bodies, tickets, cookies, `initData`, storage values or `start_param`; at `info`
+  only app id, mount, route, status, duration and user id.
+- **What reaches the model.** Request bodies, storage values, names and parameters are data written
+  by people, marked with the person's id and access; route instructions come from the manifest the
+  session wrote. A request can never ask the model to change apps, access or the bot.
+- **Access never widens.** An app's access is checked on top of the bot's allowlist; `public`
+  identifies nobody and allows only reading.
 
-Each part ships on its own: after #154, display-only apps work; after #155, forms and votes without a
-model.
+## 12. Phasing
+
+The order follows the priorities: scratch apps in a browser first, Telegram launch last.
+
+| Part                                                               | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [#154](https://github.com/zmij/teleclaude/issues/154) scratch apps | `apps:` config incl. `permanent`; mounts (validation, reservation, no nesting, conflicts); manifest validation (routes parsed, only `static-json` served); snapshots and live mode; no-store caching and `_tc/version`; entry links, sessions, `public`; `path` isolation and its CSP; `app_publish`, `app_link`, `app_discard`, `apps list/reload`; SDK `connect`, `api.call`, `reload: "auto"` by polling. Store: apps, sessions (schema bump). |
+| [#155](https://github.com/zmij/teleclaude/issues/155) routes       | `storage` handlers and table; `_tc/storage`; `apps storage`; per-route access and limits; SDK `storage`.                                                                                                                                                                                                                                                                                                                                          |
+| [#156](https://github.com/zmij/teleclaude/issues/156) models       | `triage`, `delegate`, `agent` routes; `app_answer`; `sync`/`async`; the `app-request` envelope kind; helper tools.                                                                                                                                                                                                                                                                                                                                |
+| [#157](https://github.com/zmij/teleclaude/issues/157) live         | `_tc/events`, ring buffer and replay, `app_push`, storage `notify`, `version` events (reload without polling), async answers over events; SDK `events`.                                                                                                                                                                                                                                                                                           |
+| [#158](https://github.com/zmij/teleclaude/issues/158) apps         | The control panel and the PR diff viewer under `examples/apps/`, and the skill's guide to prototyping with apps.                                                                                                                                                                                                                                                                                                                                  |
+| new: Telegram launch                                               | `initData` auth, `_tc/auth`, the launcher, `app` buttons, `apps menu`, the direct link; `sandbox` isolation (most useful inside Telegram, where a reload relaunches).                                                                                                                                                                                                                                                                             |
+| later                                                              | `origin` isolation (wildcard domain); `external` handlers with #70; Login Widget for permanent public sites.                                                                                                                                                                                                                                                                                                                                      |
+
+After #154 alone, the main loop works: publish, reload, iterate; permanent static sites too.
+
+### Proposed issue changes (for the owner to approve)
+
+- **#154** retitle to "feat(apps): scratch and permanent apps: mounts, publishing, entry links, static
+  serving", body as the first row above. Telegram parts move out.
+- **#157** add "`version` events: open pages reload on publish".
+- **New issue:** "feat(apps): launch apps as Telegram Mini Apps (initData, buttons, direct link, menu
+  button)", part of #153, after #157.
+- **#158** unchanged; the control panel then works from a browser too, through an entry link.
 
 ## Open questions for the owner
 
-1. **BotFather setup:** register one direct-link app (short name `tlc`?) pointing at
-   `https://wip.bandf.team/tlc/apps/`, needed only for app buttons in groups. Also a Main Mini App?
-2. **Who may open apps by default:** owner only (proposed), or the people with access in the chat
-   where the button was sent?
-3. **Lifetime:** should apps outlive the session that created them (proposed: yes, they belong to the
-   bot; model routes answer 503 while no session is attached), and a default `expires` (proposed:
-   none, but `apps list` shows idle apps)?
-4. **Inline scripts:** keep them off by default (proposed) at the cost of the session writing JS in
-   separate files?
-5. **Storage retention** after discard: 7 days (proposed), or delete at once?
-6. **Several bots:** forward app traffic for other bots' apps through their sidecars' sockets later,
-   or keep apps on the hosting bot only?
+1. **Default mount** for a scratch app without one: `/apps/<id>/` (proposed), or a configurable
+   prefix such as `/proto/`?
+2. **Entry links:** sent by the sidecar into the person's chat as a button (proposed, the model never
+   sees them), or also returned to the session for pasting elsewhere?
+3. **Session length:** 24 hours sliding, at most 7 days (proposed)?
+4. **Live mode:** worth having at all, given the half-written-file and stray-file trade-offs, or are
+   one-call snapshots fast enough? (Proposed: keep it, owner-only, 24-hour lapse.)
+5. **Isolation:** is `path` (apps on the origin trust each other) acceptable as the default for
+   owner-only prototypes? Would you set up a wildcard domain for `origin` isolation later?
+6. **Scratch app lifetime:** discard after 7 days without use (proposed), or keep until discarded?
+7. **`public` apps:** allowed for scratch apps, or only for permanent ones from the config?
+8. **Telegram launch phase:** register the BotFather short name (and the Main Mini App?) when that
+   phase starts; the launcher path is `<public>/_tc/launch`.
