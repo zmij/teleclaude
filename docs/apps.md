@@ -312,6 +312,11 @@ config's mount and access win. Sessions can't publish over, move or discard a pe
 scratch app in a permanent app's way is discarded. Permanent apps are served with `no-cache` and an
 `ETag`.
 
+**Dependencies are yours.** An app's pages, and any packages they bundle or load, are your code:
+keeping them up to date and secure is your job, not teleclaude's. teleclaude serves the files and
+enforces the manifest; it doesn't install, audit or update anything. The same holds for
+[commands handled by code](commands.md).
+
 ## Lifetime
 
 Scratch apps belong to the bot, not the session: they survive session changes and sidecar

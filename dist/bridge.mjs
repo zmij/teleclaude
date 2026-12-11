@@ -7737,10 +7737,46 @@ function parseAccess(value) {
   return { users, dm: map.dm === true, group: map.group === true, chats };
 }
 __name(parseAccess, "parseAccess");
+function parseRate(value) {
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const match = /^\s*(\d{1,6})\s*\/\s*(s|sec|min|m|h|hour)\s*$/.exec(value);
+  if (match === null || Number(match[1]) < 1) {
+    return void 0;
+  }
+  const unit = match[2];
+  const windowMs = unit.startsWith("s") ? 1e3 : unit.startsWith("h") ? 36e5 : 6e4;
+  return { count: Number(match[1]), windowMs };
+}
+__name(parseRate, "parseRate");
 
 // src/shared/boosts.ts
 var BOOST_THANKS_ROUTES = ["deterministic"];
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
+
+// src/shared/code-commands.ts
+var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
+var DEFAULT_CODE_TIMEOUT_MS = 6e4;
+var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
+var DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
+var MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
+var MAX_WIRE_LINE = 1024 * 1024;
+var CODE_STORAGE_MAX_VALUE = 256 * 1024;
+var PUSH_ANSWER_TTL_MS = 10 * 6e4;
+var MAX_PUSH_DATA = 32 * 1024;
+function parseTimeout(value) {
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const match = /^\s*(\d{1,5})\s*(s|m)\s*$/.exec(value);
+  if (match === null) {
+    return void 0;
+  }
+  const ms = Number(match[1]) * (match[2] === "s" ? 1e3 : 6e4);
+  return ms >= 1e3 && ms <= MAX_CODE_TIMEOUT_MS ? ms : void 0;
+}
+__name(parseTimeout, "parseTimeout");
 
 // src/shared/guard.ts
 var GUARD_DECISIONS = ["approve", "decline", "queue"];
@@ -8828,15 +8864,35 @@ function parseCommandEntries(value, where, options = {}) {
     const map = spec === null ? {} : expectMap(spec, at);
     rejectUnknownKeys(
       map,
-      ["description", "response", "photo", "ephemeral", ...options.apps === true ? ["app"] : []],
+      [
+        "description",
+        "response",
+        "photo",
+        "ephemeral",
+        // A session's commands arrive parsed already (the project file was read by ctl).
+        ...options.wire === true ? ["code"] : ["handler", "access", "limits"],
+        ...options.apps === true ? ["app"] : []
+      ],
       at
     );
+    const code = options.wire === true ? map.code === void 0 ? void 0 : checkCodeSpec(map.code, `${at}.code`) : map.handler === void 0 ? void 0 : parseCodeCommand(map, at, options.baseDir);
+    if (code !== void 0 && (name === "start" || map.response !== void 0 || map.photo !== void 0)) {
+      throw new ConfigError(
+        `${at}: a command with a handler has no response or photo (and /start has none)`
+      );
+    }
+    if (code === void 0 && (map.access !== void 0 || map.limits !== void 0)) {
+      throw new ConfigError(`${at}: access and limits are for commands with a handler`);
+    }
     if (map.app !== void 0) {
       if (typeof map.app !== "string" || checkAppId(map.app) !== void 0) {
         throw new ConfigError(`${at}.app must be the id of an app`);
       }
       if (map.response !== void 0 || map.photo !== void 0 || name === "start") {
         throw new ConfigError(`${at}: a command that opens an app has no response or photo`);
+      }
+      if (code !== void 0) {
+        throw new ConfigError(`${at}: a command either opens an app or has a handler`);
       }
     }
     const description = map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : void 0);
@@ -8855,12 +8911,143 @@ function parseCommandEntries(value, where, options = {}) {
       ...typeof map.response === "string" && { response: map.response },
       ...photo !== void 0 && { photo },
       ...map.ephemeral === true && { ephemeral: true },
-      ...typeof map.app === "string" && { app: map.app }
+      ...typeof map.app === "string" && { app: map.app },
+      ...code !== void 0 && { code }
     });
   }
   return commands;
 }
 __name(parseCommandEntries, "parseCommandEntries");
+function checkHandlerFiles(dir, run, at) {
+  let info;
+  try {
+    info = statSync(dir);
+  } catch (error) {
+    throw new ConfigError(`${at}.dir: cannot read ${dir}: ${error.message}`);
+  }
+  if (!info.isDirectory()) {
+    throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
+  }
+  if (typeof run !== "string" || run.trim() === "" || path.isAbsolute(run) || run.split(/[\\/]/).includes("..")) {
+    throw new ConfigError(`${at}.run must be a file in the handler's folder`);
+  }
+  const file = path.join(dir, run.trim());
+  let isFile = false;
+  try {
+    isFile = statSync(file).isFile();
+  } catch (error) {
+    throw new ConfigError(`${at}.run: cannot read ${file}: ${error.message}`);
+  }
+  if (!isFile) {
+    throw new ConfigError(`${at}.run: ${file} is not a file`);
+  }
+  return run.trim();
+}
+__name(checkHandlerFiles, "checkHandlerFiles");
+function checkHandlerArgs(args, at) {
+  if (!Array.isArray(args) || args.length > 32 || !args.every((arg) => typeof arg === "string" && arg.length <= 1024)) {
+    throw new ConfigError(`${at}.args must be a list of up to 32 texts`);
+  }
+  return args;
+}
+__name(checkHandlerArgs, "checkHandlerArgs");
+function checkCodeAccess(value, at) {
+  if (value === void 0 || value === "access") {
+    return "access";
+  }
+  if (value === "owner") {
+    return "owner";
+  }
+  if (Array.isArray(value) && value.length > 0 && value.length <= 200 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
+    return value;
+  }
+  throw new ConfigError(`${at} must be access, owner or a list of Telegram user ids`);
+}
+__name(checkCodeAccess, "checkCodeAccess");
+function parseCodeCommand(map, at, baseDir) {
+  const handler = expectMap(map.handler, `${at}.handler`);
+  rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
+  if (handler.type !== "code") {
+    throw new ConfigError(`${at}.handler.type must be code`);
+  }
+  if (typeof handler.dir !== "string" || handler.dir.trim() === "") {
+    throw new ConfigError(`${at}.handler.dir must be the path of a folder`);
+  }
+  const expanded = expandHome(handler.dir.trim());
+  let dir;
+  if (path.isAbsolute(expanded)) {
+    dir = expanded;
+  } else if (baseDir !== void 0) {
+    dir = path.resolve(baseDir, expanded);
+  } else {
+    throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
+  }
+  const run = checkHandlerFiles(dir, handler.run, `${at}.handler`);
+  const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
+  const access = checkCodeAccess(map.access, `${at}.access`);
+  const limits = {
+    rate: DEFAULT_CODE_RATE,
+    timeoutMs: DEFAULT_CODE_TIMEOUT_MS,
+    storageBytes: DEFAULT_CODE_STORAGE_BYTES
+  };
+  if (map.limits !== void 0) {
+    const given = expectMap(map.limits, `${at}.limits`);
+    rejectUnknownKeys(given, ["rate", "timeout", "storage-bytes"], `${at}.limits`);
+    if (given.rate !== void 0) {
+      const rate = parseRate(given.rate);
+      if (rate === void 0) {
+        throw new ConfigError(`${at}.limits.rate must be a rate such as 6/min or 1/s`);
+      }
+      limits.rate = rate;
+    }
+    if (given.timeout !== void 0) {
+      const timeout = parseTimeout(given.timeout);
+      if (timeout === void 0) {
+        throw new ConfigError(`${at}.limits.timeout must be from 1s to 10m, such as 60s or 2m`);
+      }
+      limits.timeoutMs = timeout;
+    }
+    if (given["storage-bytes"] !== void 0) {
+      const bytes = parseBytes(given["storage-bytes"]);
+      if (bytes === void 0 || bytes > MAX_CODE_STORAGE_BYTES) {
+        throw new ConfigError(
+          `${at}.limits.storage-bytes must be a size up to 100MiB, such as 5MiB`
+        );
+      }
+      limits.storageBytes = bytes;
+    }
+  }
+  return { handler: { type: "code", dir, run, args }, access, limits };
+}
+__name(parseCodeCommand, "parseCodeCommand");
+function checkCodeSpec(value, at) {
+  const map = expectMap(value, at);
+  rejectUnknownKeys(map, ["handler", "access", "limits"], at);
+  const handler = expectMap(map.handler, `${at}.handler`);
+  rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
+  if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
+    throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
+  }
+  const run = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
+  const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
+  const access = checkCodeAccess(map.access, `${at}.access`);
+  const limits = expectMap(map.limits, `${at}.limits`);
+  const rate = limits.rate;
+  const positive = /* @__PURE__ */ __name((n, max) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= max, "positive");
+  if (rate === void 0 || typeof rate !== "object" || !positive(rate.count, 1e6) || !positive(rate.windowMs, 36e5) || !positive(limits.timeoutMs, 6e5) || !positive(limits.storageBytes, MAX_CODE_STORAGE_BYTES)) {
+    throw new ConfigError(`${at}.limits are not valid`);
+  }
+  return {
+    handler: { type: "code", dir: handler.dir, run, args },
+    access,
+    limits: {
+      rate: { count: rate.count, windowMs: rate.windowMs },
+      timeoutMs: limits.timeoutMs,
+      storageBytes: limits.storageBytes
+    }
+  };
+}
+__name(checkCodeSpec, "checkCodeSpec");
 var PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
 var MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 function checkPhoto(value, where, baseDir) {
@@ -10408,7 +10595,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.permission !== void 0 && { permission: message.permission },
         ...message.welcome !== void 0 && { welcome: message.welcome },
         ...message.guard !== void 0 && { guard: message.guard },
-        ...message.apps !== void 0 && { apps: message.apps }
+        ...message.apps !== void 0 && { apps: message.apps },
+        ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

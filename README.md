@@ -134,6 +134,9 @@ Your own Telegram commands come from `commands` in the config and from the proje
 - [Mini Apps](docs/apps.md): small web apps a session publishes in one call and people open from
   an entry link the bot sends; per-app storage and routes over it; permanent apps from the config;
   served on the webhook listener.
+- [Commands handled by code](docs/commands.md): a bot command answered by a program of yours, run
+  by the sidecar with access, rate and time limits, and an SDK to send, react, use buttons, keep
+  data and hand tasks to a model.
 - [Transcribing voice notes](docs/transcription.md) (opt-in).
 - [Permission prompts in Telegram](docs/permission-relay.md) (opt-in): answer Claude Code's
   permission prompts from Telegram while they stay open in the app; the first answer counts.
@@ -282,6 +285,11 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       hello: { description: "Get a greeting" } # no response: goes to the session
       secret: { description: "Ask privately", ephemeral: true } # in groups: only sender and bot see it
       board: { description: "Open the board", app: board } # sends an entry link to the app (needs apps:); see docs/apps.md
+      dice: # answered by your program, run by the sidecar; see docs/commands.md
+        description: "Roll a die"
+        handler: { type: code, dir: ~/bots/dice, run: main.mjs } # .mjs/.js/.cjs run with Node; else executable
+        access: access # optional: access (default), owner, or a list of user ids
+        limits: { rate: 6/min, timeout: 30s, storage-bytes: 1MiB } # optional; defaults 10/min, 60s, 5MiB
     delegation: # optional: defaults for /teleclaude delegate; see docs/delegation.md
       mode: delegate+triage # off | triage | delegate | delegate+triage; default delegate
       triage: { model: haiku, instructions: "Answer greetings and pings." } # optional: the triage model's definition
