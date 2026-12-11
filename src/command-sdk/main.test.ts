@@ -54,6 +54,24 @@ describe("the command SDK", () => {
     client.close();
   });
 
+  it("turns chatAction into a wire call, null into a stop", async () => {
+    const { toHandler, fromHandler, written, answer } = pipes();
+    answer(invocation);
+    const client = await connect(toHandler, fromHandler);
+    const shown = client.chatAction("choose_sticker", { durationMs: 30_000 });
+    const stopped = client.chatAction(null);
+    await expect.poll(() => written.length).toBe(2);
+    expect(written).toEqual([
+      { id: 1, call: "chatAction", args: { action: "choose_sticker", durationMs: 30_000 } },
+      { id: 2, call: "chatAction", args: { stop: true } },
+    ]);
+    answer({ id: 1, ok: true, result: {} });
+    answer({ id: 2, ok: true, result: {} });
+    await expect(shown).resolves.toBeUndefined();
+    await expect(stopped).resolves.toBeUndefined();
+    client.close();
+  });
+
   it("rejects a failed call with the sidecar's reason", async () => {
     const { toHandler, fromHandler, answer } = pipes();
     answer(invocation);

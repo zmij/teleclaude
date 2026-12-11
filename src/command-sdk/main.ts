@@ -13,9 +13,10 @@
  * standard output: log with `tc.log` or to standard error.
  */
 import { createInterface } from "node:readline";
+import type { ChatAction } from "../shared/chat-actions.js";
 import type { CommandAnswer, Invocation, PushTarget } from "../shared/code-commands.js";
 
-export type { CommandAnswer, Invocation, PushTarget };
+export type { ChatAction, CommandAnswer, Invocation, PushTarget };
 
 /** A button under a message: a callback (its press runs the handler again), a link or a copy button. */
 export type Button =
@@ -92,6 +93,13 @@ export interface Client {
   };
   /** Sticker operations (docs/stickers.md), kept to this chat. */
   stickers(action: Record<string, unknown>): Promise<unknown>;
+  /**
+   * Shows a status under the chat's title while the run works, such as
+   * "choosing a sticker…" (`choose_sticker`) or "typing…": for `durationMs`
+   * (default 60 s, at most 5 minutes), until the run sends a message there, or
+   * until the run ends. `null` stops it.
+   */
+  chatAction(action: ChatAction | null, options?: { durationMs?: number }): Promise<void>;
   log(text: string): Promise<void>;
   /** Any call by name, for what the helpers above do not cover. */
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
@@ -196,6 +204,9 @@ export function connect(
         append: (key, value, scope) => storage("append", { key, value }, scope),
       },
       stickers: (action) => call("stickers", action),
+      chatAction: async (action, options = {}) => {
+        await call("chatAction", action === null ? { stop: true } : { action, ...options });
+      },
       log: async (text) => {
         await call("log", { text });
       },
