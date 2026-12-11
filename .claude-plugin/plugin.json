@@ -21,6 +21,13 @@
       "description": "Put permission prompts to the bot's owner in Telegram as well (for bots with permission-relay: true); the first answer counts. Its hooks watch every tool call, which turns off moving a running call to the background and its live output.",
       "default": false,
       "required": false
+    },
+    "promptFormat": {
+      "type": "string",
+      "title": "Prompt format",
+      "description": "How Telegram messages and button presses reach the session: prose (default), or envelope, an experimental structured <teleclaude-event> with ids in attributes and what people wrote in a JSON payload (issue #145).",
+      "default": "prose",
+      "required": false
     }
   },
   "types": "./types/index.d.ts"
