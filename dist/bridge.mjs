@@ -7616,6 +7616,7 @@ import path from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/apps.ts
+var DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
 var DEFAULT_MAX_APPS = 30;
 var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
@@ -10140,6 +10141,7 @@ var APPS_KEYS = [
   "max-app-bytes",
   "storage-bytes",
   "unused-after",
+  "direct-link",
   "permanent"
 ];
 var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
@@ -10167,6 +10169,12 @@ function parseApps(value, where, baseDir) {
   const unusedAfterMs = map["unused-after"] === void 0 ? DEFAULT_UNUSED_AFTER_MS : parseDuration(map["unused-after"], `${where}.unused-after`);
   if (unusedAfterMs < 2 * DAY_MS) {
     throw new ConfigError(`${where}.unused-after must be at least 2d`);
+  }
+  const directLink = map["direct-link"];
+  if (directLink !== void 0 && directLink !== null && (typeof directLink !== "string" || !DIRECT_LINK_NAME.test(directLink))) {
+    throw new ConfigError(
+      `${where}.direct-link must be the short name of the bot's Mini App from BotFather (3-30 of A-Z, a-z, 0-9 and _)`
+    );
   }
   const permanent = [];
   if (map.permanent !== void 0 && map.permanent !== null) {
@@ -10218,6 +10226,7 @@ function parseApps(value, where, baseDir) {
     maxAppBytes,
     storageBytes,
     unusedAfterMs,
+    ...typeof directLink === "string" && { directLink },
     permanent
   };
 }

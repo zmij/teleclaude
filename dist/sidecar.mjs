@@ -25031,6 +25031,7 @@ function isModelHandler(handler) {
   return MODEL_ROUTE_TYPES.includes(handler.type);
 }
 __name(isModelHandler, "isModelHandler");
+var DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
 var DEFAULT_MAX_APPS = 30;
 var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
@@ -25943,6 +25944,12 @@ function parseAppsAction(value) {
       if (param !== void 0 && !/^[A-Za-z0-9_-]+$/.test(param)) {
         throw new Error("param must be up to 64 of A-Z, a-z, 0-9, _ and -");
       }
+      if (map.shared !== void 0 && typeof map.shared !== "boolean") {
+        throw new Error("shared must be true or false");
+      }
+      if (map.shared === true && (chatId === void 0 || chatId >= 0 || userId !== void 0)) {
+        throw new Error("shared goes with a group's chatId and no userId: anyone there may tap it");
+      }
       return {
         kind: "link",
         app: app(),
@@ -25950,7 +25957,8 @@ function parseAppsAction(value) {
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId },
         ...linkText !== void 0 && { text: linkText },
-        ...param !== void 0 && { param }
+        ...param !== void 0 && { param },
+        ...map.shared === true && { shared: true }
       };
     }
     case "menu": {
@@ -29511,6 +29519,7 @@ var APPS_KEYS = [
   "max-app-bytes",
   "storage-bytes",
   "unused-after",
+  "direct-link",
   "permanent"
 ];
 var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
@@ -29538,6 +29547,12 @@ function parseApps(value, where, baseDir) {
   const unusedAfterMs = map["unused-after"] === void 0 ? DEFAULT_UNUSED_AFTER_MS : parseDuration(map["unused-after"], `${where}.unused-after`);
   if (unusedAfterMs < 2 * DAY_MS) {
     throw new ConfigError(`${where}.unused-after must be at least 2d`);
+  }
+  const directLink = map["direct-link"];
+  if (directLink !== void 0 && directLink !== null && (typeof directLink !== "string" || !DIRECT_LINK_NAME.test(directLink))) {
+    throw new ConfigError(
+      `${where}.direct-link must be the short name of the bot's Mini App from BotFather (3-30 of A-Z, a-z, 0-9 and _)`
+    );
   }
   const permanent = [];
   if (map.permanent !== void 0 && map.permanent !== null) {
@@ -29589,6 +29604,7 @@ function parseApps(value, where, baseDir) {
     maxAppBytes,
     storageBytes,
     unusedAfterMs,
+    ...typeof directLink === "string" && { directLink },
     permanent
   };
 }
@@ -35773,7 +35789,87 @@ var AppsHttp = class {
       await this.#enter(req, res, rest.slice("enter/".length));
       return;
     }
+    if (rest === "launch") {
+      await this.#directLaunch(req, res);
+      return;
+    }
     plain(res, 404, "not found");
+  }
+  /**
+   * `/_tc/launch`: the bot's Mini App (BotFather's Web App URL), which
+   * direct links `t.me/<bot>/<name>?startapp=<app>` open. GET is a small
+   * page that posts Telegram's launch data back here; POST checks it (the
+   * signed start_param names the app, the person is checked against the
+   * app's access), sets that app's session cookie and answers with the
+   * app's address, which the page then opens with the launch fragment kept.
+   */
+  async #directLaunch(req, res) {
+    const method = req.method ?? "GET";
+    const base = `${this.#apps.basePath}/${TC_SEGMENT}/launch`;
+    if (method === "GET" || method === "HEAD") {
+      if (this.#apps.config.directLink === void 0) {
+        page(res, 404, "Direct links are not set up for this bot.");
+        return;
+      }
+      const nonce = randomBytes3(16).toString("base64");
+      const script = `<script nonce="${nonce}">(function(){var p=document.getElementById("m");var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m){p.textContent="Open this from a link in Telegram.";return;}fetch(${JSON.stringify(base)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify({initData:decodeURIComponent(m[1])})}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&typeof b.url==="string"){location.replace(b.url+location.hash);}else{p.textContent=(b&&b.error&&b.error.message)||"Opening the app failed.";}});}).catch(function(){p.textContent="Opening the app failed; try again.";});})();</script>`;
+      const body2 = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>Opening\u2026</title><p id="m" style="font:16px system-ui;margin:2em">Opening\u2026</p>${script}`;
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#origin}${base}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff"
+      });
+      res.end(method === "HEAD" ? void 0 : body2);
+      return;
+    }
+    const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+    if (method !== "POST") {
+      json(res, 405, headers, error("bad_request", "GET or POST only"));
+      return;
+    }
+    if (req.headers["x-teleclaude"] !== "1" || req.headers.origin !== this.#origin) {
+      json(
+        res,
+        403,
+        headers,
+        error("forbidden", "missing X-Teleclaude header or a foreign Origin")
+      );
+      return;
+    }
+    const wait = this.#limit("launch", req, { access: "public" }, AUTH_RATE);
+    if (wait !== void 0) {
+      json(res, 429, headers, error("rate_limited", "too many sign-ins"), {
+        "retry-after": String(wait)
+      });
+      return;
+    }
+    const body = await readJson(req, 8192);
+    if (!body.ok) {
+      json(res, body.status, headers, error(body.code, body.message));
+      return;
+    }
+    const initData = body.value?.initData;
+    if (typeof initData !== "string") {
+      json(res, 400, headers, error("bad_request", 'expected {"initData": string}'));
+      return;
+    }
+    const outcome = await this.#apps.launchByLink(initData);
+    if ("status" in outcome) {
+      json(res, outcome.status, headers, error(outcome.code, outcome.message));
+      return;
+    }
+    const target = `${this.#apps.basePath}${outcome.app.mount}`;
+    json(
+      res,
+      200,
+      headers,
+      { url: target, user: { id: outcome.userId } },
+      {
+        "set-cookie": `tc_${outcome.app.id}=${outcome.token}; Path=${target}; Max-Age=${Math.floor(SESSION_MAX_MS / 1e3)}; HttpOnly; Secure; SameSite=None; Partitioned`
+      }
+    );
   }
   async #enter(req, res, ticket) {
     if (req.method === "HEAD") {
@@ -37260,8 +37356,12 @@ function checkInitData(raw, key, nowMs) {
   };
 }
 __name(checkInitData, "checkInitData");
+function startParamOf(app, param) {
+  return param === void 0 || param === "" ? app : `${app}__${param}`;
+}
+__name(startParamOf, "startParamOf");
 function splitStartParam(value) {
-  const at = value.indexOf("--");
+  const at = value.indexOf("__");
   return at < 0 ? { app: value } : { app: value.slice(0, at), param: value.slice(at + 2) };
 }
 __name(splitStartParam, "splitStartParam");
@@ -37384,6 +37484,19 @@ var AppsService = class {
   /** The plain URL of an app (no secret in it). */
   url(app) {
     return `${this.#deps.config.publicUrl}${app.mount}`;
+  }
+  /**
+   * The app's direct link (`t.me/<bot>/<name>?startapp=...`), which opens it
+   * as a Mini App from any chat; undefined without `direct-link` or before
+   * the bot knows its username.
+   */
+  directLink(app, param) {
+    const name = this.#deps.config.directLink;
+    const bot = this.#deps.botUsername?.();
+    if (name === void 0 || bot === void 0 || bot === "") {
+      return void 0;
+    }
+    return `https://t.me/${bot}/${name}?startapp=${startParamOf(app.id, param)}`;
   }
   /** Bot commands of scratch apps: name → description and app. */
   commands() {
@@ -38084,6 +38197,9 @@ var AppsService = class {
     if (app === void 0 || app.discardedAt !== void 0) {
       throw new AppsError(`there is no app ${action.app}`);
     }
+    if (action.shared === true) {
+      return this.#linkShared(app, action);
+    }
     const userId = action.userId ?? this.#deps.ownerId;
     if (action.chatId !== void 0 && action.chatId > 0 && action.chatId !== userId) {
       throw new AppsError(
@@ -38108,6 +38224,47 @@ var AppsService = class {
     });
     return {
       summary: `Sent ${userId === this.#deps.ownerId ? "the owner" : userId} an entry link to ${app.id} (${where}); it works once, for 10 minutes.`
+    };
+  }
+  /** `app_link` with shared: one direct link in a group, for whoever there may open the app. */
+  async #linkShared(app, action) {
+    const chatId = action.chatId;
+    if (chatId === void 0 || chatId >= 0) {
+      throw new AppsError("a shared link goes in a group: give the group's chat_id");
+    }
+    const post = this.#deps.postShared;
+    const url = this.directLink(app, action.param);
+    if (post === void 0 || url === void 0) {
+      throw new AppsError(
+        this.#deps.config.directLink === void 0 ? "shared links need the bot's Mini App: set apps.direct-link to its BotFather short name (docs/apps.md)" : "the bot doesn't know its username yet; try again in a moment"
+      );
+    }
+    if (app.spec.access === "owner") {
+      throw new AppsError(
+        `only the owner may open ${app.id}; change its access before sharing it in a group`
+      );
+    }
+    const wait = this.#rateLimit(chatId);
+    if (wait !== void 0) {
+      throw new AppsError(`too many shared links in ${chatId}; try again in ${wait} min`);
+    }
+    try {
+      await post({
+        chatId,
+        ...action.threadId !== void 0 && { threadId: action.threadId },
+        text: action.text ?? `${app.title}: tap the button to open it here in Telegram (for those who may open it).`,
+        button: `Open ${app.title}`.slice(0, 64),
+        url
+      });
+    } catch (error2) {
+      throw new AppsError(`the link could not be posted: ${error2.message}`);
+    }
+    this.#deps.events.info("apps.link_shared", "a direct link was posted in a group", {
+      app: app.id,
+      chat_id: chatId
+    });
+    return {
+      summary: `Posted a direct link to ${app.id} in ${chatId}: anyone there may tap it, and each person is checked against its access (${describeAccess(app.spec.access)}) when it opens.`
     };
   }
   async #sendTicket(app, target) {
@@ -38280,6 +38437,38 @@ var AppsService = class {
     return { token, userId };
   }
   /**
+   * Signs a person in from a direct link (`/_tc/launch`): the launch's
+   * signed `start_param` names the app (it can name nothing else), and the
+   * person is checked as by launch().
+   */
+  async launchByLink(raw) {
+    const check = this.#deps.checkInitData;
+    if (check === void 0 || this.#deps.config.directLink === void 0) {
+      return { status: 404, code: "not_found", message: "direct links are not set up" };
+    }
+    const checked = check(raw, this.#now());
+    if (!checked.ok) {
+      this.#deps.events.info("apps.launch_refused", "a direct-link launch was refused", {
+        reason: checked.reason
+      });
+      return {
+        status: 401,
+        code: "unauthorized",
+        message: `launch data refused: ${checked.reason}`
+      };
+    }
+    const startParam = checked.data.startParam;
+    if (startParam === void 0) {
+      return { status: 404, code: "not_found", message: "this link names no app" };
+    }
+    const app = this.#apps.get(splitStartParam(startParam).app);
+    if (app === void 0 || app.discardedAt !== void 0) {
+      return { status: 404, code: "not_found", message: "there is no such app (any more)" };
+    }
+    const outcome = await this.launch(app, raw);
+    return "status" in outcome ? outcome : { app, ...outcome };
+  }
+  /**
    * How an app button (`{text, app}` in `buttons`) goes out in a chat: the
    * Mini App itself in a private chat; elsewhere the app's direct link when
    * one is set up, else a button whose press sends the presser their own
@@ -38295,14 +38484,6 @@ var AppsService = class {
     }
     const direct = this.directLink(app);
     return direct === void 0 ? "press" : { url: direct };
-  }
-  /**
-   * The app's direct Mini App link (`https://t.me/<bot>/<name>?startapp=...`),
-   * which opens it inside Telegram from any chat, groups included. Undefined
-   * until direct links are set up for the bot (#160).
-   */
-  directLink(_app) {
-    return void 0;
   }
   /** Sets (or, without an app, resets) a private chat's menu button. */
   async #menu(action) {
@@ -55095,6 +55276,23 @@ async function startSidecar(deps) {
         await telegram.memberStatus(chatId, userId)
       ), "isMember"),
       sendLink: sendAppLink,
+      postShared: /* @__PURE__ */ __name(async (post) => {
+        if (!store.canReplyTo(post.chatId, bot.ownerId)) {
+          throw new Error("the bot may not post in that chat");
+        }
+        const messageIds = await telegram.send(post.chatId, post.text, {
+          threadId: post.threadId,
+          replyMarkup: { inline_keyboard: [[{ text: post.button, url: post.url }]] }
+        });
+        recordSent({
+          chatId: post.chatId,
+          threadId: post.threadId,
+          messageIds,
+          text: post.text,
+          by: "sidecar"
+        });
+      }, "postShared"),
+      botUsername: /* @__PURE__ */ __name(() => identity.username, "botUsername"),
       setMenuButton: /* @__PURE__ */ __name(async (chatId, app) => {
         await telegram.callApi("setChatMenuButton", {
           chat_id: chatId,
