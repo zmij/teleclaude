@@ -1248,7 +1248,22 @@ export type AppsAction =
       userId?: number;
       /** The button's text; defaults to the app's title. */
       text?: string;
+      /**
+       * The bot's default menu button (every private chat without one of its
+       * own) instead of one person's.
+       */
+      default?: boolean;
+      /** With default and no app: the button opens the list of apps (the launcher). */
+      list?: boolean;
     }
+  /** The bot's recorded `/newapp` direct links. */
+  | { kind: "direct_links" }
+  /** Records a `/newapp` direct link (BotFather's short name) for an app. */
+  | { kind: "direct_link_set"; app: string; name: string }
+  /** Forgets a recorded direct link (it stays in Telegram until deleted in BotFather). */
+  | { kind: "direct_link_remove"; name: string }
+  /** How to create an app's direct link in BotFather. */
+  | { kind: "direct_link_setup"; app: string }
   | { kind: "discard"; app: string }
   | { kind: "list" }
   | { kind: "reload"; app?: string }
@@ -1309,6 +1324,8 @@ export interface AppsOutcome {
   storage?: StorageResult;
   /** A pushed event: its id, and how many open pages may see it now. */
   event?: { id: string; streams: number };
+  /** The recorded `/newapp` direct links (direct_links). */
+  directLinks?: { name: string; app: string; url?: string; discarded?: boolean }[];
 }
 
 const COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
@@ -1455,7 +1472,20 @@ export function parseAppsAction(value: unknown): AppsAction {
       if (menuText !== undefined && menuText.trim() === "") {
         throw new Error("text must not be empty");
       }
-      if (id === undefined && menuText !== undefined) {
+      for (const flag of ["default", "list"]) {
+        if (map[flag] !== undefined && typeof map[flag] !== "boolean") {
+          throw new Error(`${flag} must be true or false`);
+        }
+      }
+      const bot = map.default === true;
+      const list = map.list === true;
+      if (bot && userId !== undefined) {
+        throw new Error("default is the bot-wide menu button: leave out userId");
+      }
+      if (list && (!bot || id !== undefined)) {
+        throw new Error("list goes with default and no app: the button opens the list of apps");
+      }
+      if (id === undefined && !list && menuText !== undefined) {
         throw new Error("text is the app button's; without an app the default menu comes back");
       }
       return {
@@ -1463,8 +1493,26 @@ export function parseAppsAction(value: unknown): AppsAction {
         ...(id !== undefined && { app: id }),
         ...(userId !== undefined && { userId }),
         ...(menuText !== undefined && { text: menuText }),
+        ...(bot && { default: true }),
+        ...(list && { list: true }),
       };
     }
+    case "direct_links":
+      return { kind: "direct_links" };
+    case "direct_link_set":
+    case "direct_link_remove": {
+      const name = text("name", 40);
+      if (name === undefined || !DIRECT_LINK_NAME.test(name)) {
+        throw new Error(
+          "name must be the Mini App's short name from BotFather (3-30 of A-Z, a-z, 0-9 and _)",
+        );
+      }
+      return map.kind === "direct_link_set"
+        ? { kind: "direct_link_set", app: app(), name }
+        : { kind: "direct_link_remove", name };
+    }
+    case "direct_link_setup":
+      return { kind: "direct_link_setup", app: app() };
     case "discard":
       return { kind: "discard", app: app() };
     case "list":
@@ -1593,7 +1641,7 @@ export function parseAppsAction(value: unknown): AppsAction {
     }
     default:
       throw new Error(
-        "kind must be publish, link, menu, discard, list, reload, storage, push or answer",
+        "kind must be publish, link, menu, discard, list, reload, storage, push, answer, direct_links, direct_link_set, direct_link_remove or direct_link_setup",
       );
   }
 }

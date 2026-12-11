@@ -24,6 +24,7 @@ link; and an app can run **sandboxed**, out of the other apps' reach. The design
 - [Opening an app inside Telegram](#opening-an-app-inside-telegram)
   - [App buttons and the menu button](#app-buttons-and-the-menu-button)
 - [Direct links: apps in groups](#direct-links-apps-in-groups)
+  - [An app's own direct link](#an-apps-own-direct-link)
 - [Sandboxed apps](#sandboxed-apps)
 - [Who may open an app](#who-may-open-an-app)
 - [The manifest](#the-manifest)
@@ -152,7 +153,15 @@ Any message the bot sends can carry a button that opens an app: an `app` button 
 The `apps` tool's `menu` action sets a private chat's **menu button** (the button left of the text
 field) to open an app inside Telegram: the owner's chat by default, or `user`'s. `text` is the
 button's label (default the app's title). Only someone who may open the app can get it; without
-`app`, Telegram's default menu comes back.
+`app`, the chat gets the bot's default menu button back.
+
+With `default: true` it sets the **bot's** menu button instead: what every private chat shows
+unless it was given one of its own (with `user`; those keep theirs until reset). It opens:
+
+- `app`: that app, through its own launcher (`<public-url>/_tc/launch/<app>`), so each person is
+  checked when it opens, and someone who may not open it sees the apps they may open instead;
+- `list: true`: the launcher (`<public-url>/_tc/launch`), which lists the apps each person may open;
+- neither: Telegram's default menu (the bot's commands).
 
 ## Direct links: apps in groups
 
@@ -215,8 +224,34 @@ When someone taps the button, Telegram opens the launcher with its signed launch
   cookie: the launcher opens the session's own page with a bearer token in the fragment.
 
 An [app button](#app-buttons-and-the-menu-button) in a group is the same direct link. Without
-`direct-link` the launcher answers 404, `shared` links are refused, and app buttons in groups fall
-back to a press that sends the presser their own entry link.
+`direct-link` (and without an [app's own link](#an-apps-own-direct-link)), `shared` links are
+refused, and app buttons in groups fall back to a press that sends the presser their own entry link.
+
+### An app's own direct link
+
+A bot may have many `/newapp` Mini Apps, each with its own short name and Web App URL. One of
+them can belong to a single app: its Web App URL is that app's launcher,
+`<public-url>/_tc/launch/<app>`, so the link `https://t.me/<bot>/<name>` opens that app and needs
+no `startapp` (a `param` travels as `?startapp=<param>`). Telegram offers no way for a bot to make,
+list or change these links: they are made in BotFather, and the session records them.
+
+1. The session asks `apps` with `action: direct_link_setup` and the app: the answer is the steps
+   and the exact Web App URL, ready to send to the owner.
+2. The owner makes the Mini App with `/newapp` in @BotFather, as above, with that Web App URL, and
+   sends back the short name.
+3. The session records it: `action: direct_link_set`, the app and `name`. From then on the app's
+   shared links, app buttons in groups and `app_link` use `https://t.me/<bot>/<name>` instead of the
+   bot's `direct-link`.
+
+`direct_links` lists the recorded links, and `direct_link_remove` forgets one (it stays in
+Telegram until deleted in BotFather with `/myapps`). The records are kept in the bot's store. An
+app may have several links; its links use the one recorded first. A link whose app is discarded is
+kept and listed as such: opened, it shows the apps the person may open, and it works again if an
+app with that id comes back.
+
+An app's launcher checks the person as any launch. A launch naming an app that isn't there, or that
+this person may not open, gets the list of apps they may open, the same as a launch naming none, so
+it tells nothing about apps they may not open.
 
 ## Sandboxed apps
 

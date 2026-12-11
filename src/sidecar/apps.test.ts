@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type AppRequestEvent, type AppsConfig, DAY_MS } from "../shared/apps.js";
+import { type AppRequestEvent, type AppsConfig, DAY_MS, parseAppsAction } from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { SDK_JS } from "./app-sdk.js";
@@ -64,7 +64,7 @@ interface Harness {
   /** Direct links posted in groups (a chat the bot may not post in: -999). */
   shared: SharedLinkPost[];
   /** Menu buttons set: whose chat, and the app (none: the default menu). */
-  menus: { chatId: number; app?: { text: string; url: string } }[];
+  menus: { chatId: number | undefined; app?: { text: string; url: string } }[];
   notices: string[];
   logs: string[];
   clock: { now: number };
@@ -2104,11 +2104,9 @@ describe("direct links", () => {
     expect(h.shared).toEqual([]);
   });
 
-  it("serves the launcher page only with a direct link", async () => {
-    const off = await fetch(`${h.base}/tlc/_tc/launch`);
-    expect(off.status).toBe(404);
+  it("serves the launcher page wherever Mini App launches are set up", async () => {
+    // No app called demo: nothing to open.
     expect((await launch(initData(OWNER, { start_param: "demo" }))).status).toBe(404);
-    await withDirectLink();
     const page = await fetch(`${h.base}/tlc/_tc/launch`);
     expect(page.status).toBe(200);
     const html = await page.text();
@@ -2182,6 +2180,201 @@ describe("direct links", () => {
     const put = await fetch(`${h.base}/tlc/_tc/launch`, { method: "PUT" });
     expect(put.status).toBe(405);
     expect((await launch(data)).status).toBe(200);
+  });
+});
+
+/** Signs in through an app's own launcher (`/_tc/launch/<app>`); the response. */
+function launchVia(app: string, data: string, extra: { app?: string } = {}) {
+  return fetch(`${h.base}/tlc/_tc/launch/${app}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-teleclaude": "1", origin: ORIGIN },
+    body: JSON.stringify({ initData: data, ...extra }),
+  });
+}
+
+describe("an app's own direct links", () => {
+  it("records, lists and forgets /newapp links, and links through them", async () => {
+    await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
+    // Nothing recorded, no direct-link: no direct link.
+    expect(h.service.directLink({ id: "demo" })).toBeUndefined();
+    expect((await h.service.run({ kind: "direct_links" }, "s")).directLinks).toEqual([]);
+    const set = await h.service.run(
+      { kind: "direct_link_set", app: "demo", name: "demo_board" },
+      "s",
+    );
+    expect(set.summary).toContain("https://t.me/test_bot/demo_board → demo");
+    expect(set.summary).toContain(`${PUBLIC_URL}/_tc/launch/demo`);
+    expect(h.service.directLink({ id: "demo" })).toBe("https://t.me/test_bot/demo_board");
+    // The path names the app, so the start parameter is only the app's param.
+    expect(h.service.directLink({ id: "demo" }, "line_42")).toBe(
+      "https://t.me/test_bot/demo_board?startapp=line_42",
+    );
+    expect(h.service.appButton("demo", -100)).toEqual({ url: "https://t.me/test_bot/demo_board" });
+    await h.service.run({ kind: "link", app: "demo", chatId: -100, shared: true }, "s");
+    expect(h.shared.at(-1)?.url).toBe("https://t.me/test_bot/demo_board");
+    // A second name for the same app: listed, but the first stays in use.
+    const second = await h.service.run(
+      { kind: "direct_link_set", app: "demo", name: "board2" },
+      "s",
+    );
+    expect(second.summary).toMatch(/keep using demo_board/);
+    expect((await h.service.run({ kind: "direct_links" }, "s")).directLinks).toEqual([
+      { name: "board2", app: "demo", url: "https://t.me/test_bot/board2" },
+      { name: "demo_board", app: "demo", url: "https://t.me/test_bot/demo_board" },
+    ]);
+    await h.service.run({ kind: "direct_link_remove", name: "demo_board" }, "s");
+    expect(h.service.directLink({ id: "demo" })).toBe("https://t.me/test_bot/board2");
+    await expect(
+      h.service.run({ kind: "direct_link_remove", name: "demo_board" }, "s"),
+    ).rejects.toThrow(/no direct link demo_board/);
+    await expect(
+      h.service.run({ kind: "direct_link_set", app: "nope", name: "nope_app" }, "s"),
+    ).rejects.toThrow(/no app nope/);
+    await expect(
+      h.service.run({ kind: "direct_link_set", app: "demo", name: "main-app" }, "s"),
+    ).rejects.toThrow(/shared Mini App/);
+  });
+
+  it("prefers an app's own link to the bot's shared one, and flags links of discarded apps", async () => {
+    await withDirectLink("main-app");
+    await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
+    await publish(await folder("other", { "index.html": "x" }), { access: { dm: true } });
+    await h.service.run({ kind: "direct_link_set", app: "demo", name: "demo_board" }, "s");
+    expect(h.service.directLink({ id: "demo" })).toBe("https://t.me/test_bot/demo_board");
+    expect(h.service.directLink({ id: "other" })).toBe("https://t.me/test_bot?startapp=other");
+    await h.service.run({ kind: "discard", app: "demo" }, "s");
+    const listed = await h.service.run({ kind: "direct_links" }, "s");
+    expect(listed.directLinks).toEqual([
+      { name: "demo_board", app: "demo", url: "https://t.me/test_bot/demo_board", discarded: true },
+    ]);
+    expect(listed.summary).toMatch(/the app is gone/);
+  });
+
+  it("keeps the links across a restart", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    await h.service.run({ kind: "direct_link_set", app: "demo", name: "demo_board" }, "s");
+    expect(h.store.apps.directLinks()).toEqual([
+      { name: "demo_board", app: "demo", createdAt: expect.any(Number) },
+    ]);
+    expect(h.store.apps.directLinkOf("demo")).toBe("demo_board");
+  });
+
+  it("opens the app its launcher names, with the start parameter as its param", async () => {
+    await publish(await folder("demo", { "index.html": "<h1>demo</h1>" }), {
+      access: { dm: true },
+    });
+    const page = await fetch(`${h.base}/tlc/_tc/launch/demo`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain('"/tlc/_tc/launch/demo"');
+    expect(page.headers.get("content-security-policy")).toContain(
+      `connect-src ${ORIGIN}/tlc/_tc/launch/demo`,
+    );
+    const response = await launchVia("demo", initData(FRIEND, { start_param: "line_42" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ url: "/tlc/apps/demo/", user: { id: FRIEND } });
+    const cookie = (response.headers.get("set-cookie") as string).split(";")[0] as string;
+    const who = await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
+    expect(await who.json()).toMatchObject({
+      user: { id: FRIEND },
+      param: "line_42",
+      telegram: true,
+    });
+    // Without a start parameter: no param.
+    expect((await launchVia("demo", initData(FRIEND))).status).toBe(200);
+    // Forged launch data is refused as anywhere else.
+    expect((await launchVia("demo", `${initData(FRIEND)}x`)).status).toBe(401);
+    // Not an app id: not a launcher.
+    expect((await fetch(`${h.base}/tlc/_tc/launch/..%2Fx`)).status).toBe(404);
+  });
+
+  it("shows the apps a person may open when its app is gone or not theirs, leaking nothing", async () => {
+    await publish(await folder("mine", { "index.html": "x" }), { title: "Owner only" });
+    await publish(await folder("demo", { "index.html": "x" }), {
+      access: { dm: true },
+      title: "Demo board",
+    });
+    const list = { choose: [{ id: "demo", title: "Demo board" }], user: { id: FRIEND } };
+    const notTheirs = await launchVia("mine", initData(FRIEND, { start_param: "x" }));
+    expect(notTheirs.status).toBe(200);
+    expect(notTheirs.headers.get("set-cookie")).toBeNull();
+    expect(await notTheirs.json()).toEqual(list);
+    const unknown = await launchVia("nope", initData(FRIEND));
+    expect(await unknown.json()).toEqual(list);
+    // Picking from that list opens the app picked, without the other's param.
+    const picked = await launchVia("mine", initData(FRIEND, { start_param: "x" }), {
+      app: "demo",
+    });
+    expect(picked.status).toBe(200);
+    const cookie = (picked.headers.get("set-cookie") as string).split(";")[0] as string;
+    const who = await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
+    expect(((await who.json()) as { param?: string }).param).toBeUndefined();
+    expect((await launchVia("mine", initData(FRIEND), { app: "mine" })).status).toBe(200);
+    expect(await (await launchVia("mine", initData(FRIEND), { app: "mine" })).json()).toEqual(list);
+    expect((await launchVia("nope", initData(FRIEND), { app: "gone" })).status).toBe(404);
+  });
+
+  it("explains how to make an app's link in BotFather", async () => {
+    await publish(await folder("demo", { "index.html": "x" }), { title: "Demo board" });
+    const { summary } = await h.service.run({ kind: "direct_link_setup", app: "demo" }, "s");
+    expect(summary).toContain("/newapp");
+    expect(summary).toContain("@test_bot");
+    expect(summary).toContain(`Web App URL: ${PUBLIC_URL}/_tc/launch/demo`);
+    expect(summary).toContain("direct_link_set");
+    await expect(h.service.run({ kind: "direct_link_setup", app: "nope" }, "s")).rejects.toThrow(
+      /no app nope/,
+    );
+  });
+
+  it("sets the bot's default menu button to an app, the list of apps, or Telegram's default", async () => {
+    await publish(await folder("demo", { "index.html": "x" }), {
+      access: { dm: true },
+      title: "Demo board",
+    });
+    const app = await h.service.run({ kind: "menu", app: "demo", default: true }, "s");
+    expect(h.menus.at(-1)).toEqual({
+      chatId: undefined,
+      app: { text: "Demo board", url: `${PUBLIC_URL}/_tc/launch/demo` },
+    });
+    expect(app.summary).toMatch(
+      /bot's menu button "Demo board" now opens demo in every private chat/,
+    );
+    expect(app.summary).toMatch(/keep it until it is reset/);
+    await h.service.run({ kind: "menu", default: true, list: true }, "s");
+    expect(h.menus.at(-1)).toEqual({
+      chatId: undefined,
+      app: { text: "Apps", url: `${PUBLIC_URL}/_tc/launch` },
+    });
+    await h.service.run({ kind: "menu", default: true }, "s");
+    expect(h.menus.at(-1)).toEqual({ chatId: undefined });
+    await expect(h.service.run({ kind: "menu", app: "nope", default: true }, "s")).rejects.toThrow(
+      /no app nope/,
+    );
+  });
+
+  it("validates the new actions", () => {
+    expect(parseAppsAction({ kind: "direct_link_set", app: "demo", name: "demo_board" })).toEqual({
+      kind: "direct_link_set",
+      app: "demo",
+      name: "demo_board",
+    });
+    expect(() => parseAppsAction({ kind: "direct_link_set", app: "demo", name: "a-b" })).toThrow(
+      /short name/,
+    );
+    expect(() => parseAppsAction({ kind: "direct_link_remove", name: "x" })).toThrow(/short name/);
+    expect(parseAppsAction({ kind: "direct_link_setup", app: "demo" })).toEqual({
+      kind: "direct_link_setup",
+      app: "demo",
+    });
+    expect(parseAppsAction({ kind: "menu", default: true, list: true })).toEqual({
+      kind: "menu",
+      default: true,
+      list: true,
+    });
+    expect(() => parseAppsAction({ kind: "menu", default: true, userId: 5 })).toThrow(/default/);
+    expect(() => parseAppsAction({ kind: "menu", list: true })).toThrow(/list goes with default/);
+    expect(() => parseAppsAction({ kind: "menu", default: true, list: true, app: "x" })).toThrow(
+      /list goes with default/,
+    );
   });
 });
 
@@ -2310,7 +2503,7 @@ describe("the store", () => {
     expect(store.apps.takeTicket("h")).toBeUndefined();
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
     check.close();
   });
 
@@ -2326,7 +2519,7 @@ describe("the store", () => {
     expect(store.apps.storageGet("poll", "votes", "41", "x")).toMatchObject({ json: "1" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
     check.close();
   });
 
@@ -2342,7 +2535,7 @@ describe("the store", () => {
     expect(store.apps.channelAccess("ask", "staff")).toEqual([FRIEND]);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
     check.close();
   });
 
@@ -2369,7 +2562,24 @@ describe("the store", () => {
     expect(store.apps.session("t")?.telegram).toBe(true);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
+    check.close();
+  });
+
+  it("upgrades a schema 37 store with the direct links table, keeping its apps", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    const file = path.join(h.root, "bot.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE app_direct_links; PRAGMA user_version = 37;");
+    db.close();
+    const store = MessageStore.open(file);
+    expect(store.apps.get("demo")?.id).toBe("demo");
+    expect(store.apps.directLinks()).toEqual([]);
+    store.apps.setDirectLink("demo_board", "demo", 1);
+    expect(store.apps.directLinkOf("demo")).toBe("demo_board");
+    store.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
     check.close();
   });
 

@@ -32,8 +32,10 @@ import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.j
  * Serves the apps on the webhook listener, under its base path:
  *
  * - `/_tc/sdk/teleclaude.js` (and `.d.ts`): the client library;
- * - `/_tc/launch`: the bot's Mini App for direct links (`t.me/<bot>/<name>`),
- *   which signs the person in to the app the launch names and opens it;
+ * - `/_tc/launch`: the bot's Mini App for direct links (`t.me/<bot>?startapp=`
+ *   or a shared `/newapp` one), which signs the person in to the app the
+ *   launch names and opens it; `/_tc/launch/<app>`: an app's own launcher
+ *   (the Web App URL of its `/newapp` link), where the path names the app;
  * - `/_tc/enter/<ticket>`: redeems an entry link with a small page that sets
  *   the app's session cookie and then navigates to the app (not a redirect:
  *   a SameSite=Strict cookie isn't sent on a redirect a cross-site click
@@ -164,6 +166,15 @@ export class AppsHttp {
       await this.#directLaunch(req, res);
       return;
     }
+    if (rest.startsWith("launch/")) {
+      const via = rest.slice("launch/".length);
+      if (checkAppId(via) !== undefined) {
+        plain(res, 404, "not found");
+        return;
+      }
+      await this.#directLaunch(req, res, via);
+      return;
+    }
     plain(res, 404, "not found");
   }
 
@@ -177,12 +188,12 @@ export class AppsHttp {
    * A sandboxed app gets no cookie: the answer is the session's page and a
    * bearer token, which the page passes on in the fragment.
    */
-  async #directLaunch(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async #directLaunch(req: IncomingMessage, res: ServerResponse, via?: string): Promise<void> {
     const method = req.method ?? "GET";
-    const base = `${this.#apps.basePath}/${TC_SEGMENT}/launch`;
+    const base = `${this.#apps.basePath}/${TC_SEGMENT}/launch${via === undefined ? "" : `/${via}`}`;
     if (method === "GET" || method === "HEAD") {
-      if (this.#apps.config.directLink === undefined) {
-        page(res, 404, "Direct links are not set up for this bot.");
+      if (!this.#apps.launches) {
+        page(res, 404, "Mini App launches are not set up for this bot.");
         return;
       }
       const nonce = randomBytes(16).toString("base64");
@@ -281,7 +292,7 @@ export class AppsHttp {
       );
       return;
     }
-    const outcome = await this.#apps.launchByLink(initData, chosen);
+    const outcome = await this.#apps.launchByLink(initData, chosen, via);
     if ("status" in outcome) {
       json(res, outcome.status, headers, error(outcome.code, outcome.message));
       return;

@@ -84,6 +84,29 @@ export const APP_CHANNELS_SCHEMA = `
   );
 `;
 
+/**
+ * Direct links of the bot's `/newapp` Mini Apps (schema 38): BotFather's
+ * short name → the app it opens. Only BotFather can create such a link (its
+ * Web App URL is `<public-url>/_tc/launch/<app>`); the session records it
+ * here, so links to that app use `t.me/<bot>/<name>`. Kept when the app is
+ * discarded (the link still exists in Telegram): listed as such, and in use
+ * again if an app with that id comes back.
+ */
+export const APP_DIRECT_LINKS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS app_direct_links (
+    name        TEXT    PRIMARY KEY,
+    app         TEXT    NOT NULL,
+    created_at  INTEGER NOT NULL
+  );
+`;
+
+/** A recorded direct link: BotFather's short name and the app it opens. */
+export interface DirectLinkRecord {
+  name: string;
+  app: string;
+  createdAt: number;
+}
+
 /** A stored value: its JSON text and the bytes it counts. */
 export interface StoredValue {
   key: string;
@@ -293,6 +316,40 @@ export class AppStore {
         .prepare("SELECT channel, access FROM app_channels WHERE app = ? ORDER BY channel")
         .all(app) as Array<{ channel: string; access: string }>
     ).map((row) => ({ channel: row.channel, access: JSON.parse(row.access) as RouteAccess }));
+  }
+
+  /** The recorded direct links, by name. */
+  directLinks(): DirectLinkRecord[] {
+    return (
+      this.#db
+        .prepare("SELECT name, app, created_at FROM app_direct_links ORDER BY name")
+        .all() as Array<{ name: string; app: string; created_at: number }>
+    ).map((row) => ({ name: row.name, app: row.app, createdAt: row.created_at }));
+  }
+
+  /** The direct link an app's links use: the oldest recorded for it. */
+  directLinkOf(app: string): string | undefined {
+    const row = this.#db
+      .prepare("SELECT name FROM app_direct_links WHERE app = ? ORDER BY created_at, rowid LIMIT 1")
+      .get(app) as { name: string } | undefined;
+    return row?.name;
+  }
+
+  /** Records (or repoints) a direct link. */
+  setDirectLink(name: string, app: string, at: number): void {
+    this.#db
+      .prepare(
+        `INSERT INTO app_direct_links (name, app, created_at) VALUES (?, ?, ?)
+         ON CONFLICT (name) DO UPDATE SET app = excluded.app, created_at = excluded.created_at`,
+      )
+      .run(name, app, at);
+  }
+
+  /** Forgets a direct link; whether there was one. */
+  removeDirectLink(name: string): boolean {
+    return (
+      Number(this.#db.prepare("DELETE FROM app_direct_links WHERE name = ?").run(name).changes) > 0
+    );
   }
 
   storageGet(app: string, ns: string, scopeKey: string, key: string): StoredValue | undefined {
