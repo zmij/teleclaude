@@ -92,6 +92,7 @@ attached, and the text after the frontmatter goes to the helpers when the sessio
 commands:
   deploy: { description: "Deploy the staging build" } # goes to the session
   hours: { description: "Office hours", response: "Usually 10 to 18 CET." } # answered by the bot
+  roll: { description: "Roll a die", handler: { type: code, dir: ../tools/roll, run: main.mjs } } # dir: from .claude/; see commands.md
 ---
 
 <!-- Notes for people; dropped before the text reaches a model. -->
