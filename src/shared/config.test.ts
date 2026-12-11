@@ -590,6 +590,50 @@ ${text}`).bots.get("a");
     expect(() => bot("    tags:\n      bug: {}\n      BUG: {}")).toThrow(/configured twice/);
   });
 
+  it("watches forum topics under watch: topics:, by chat and thread id", () => {
+    const topics = bot(`    watch:
+      topics:
+        "-100123":
+          7: {}
+          9:
+            route: triage
+            model: haiku
+            from: all
+            events: [message, topic-closed, message]
+            stranger:
+              route: triage`)?.watch?.topics;
+    expect(topics).toEqual([
+      {
+        chatId: -100123,
+        threadId: 7,
+        route: "agent",
+        from: "all",
+        events: ["message", "topic-closed", "topic-reopened", "topic-renamed"],
+      },
+      {
+        chatId: -100123,
+        threadId: 9,
+        route: "triage",
+        model: "haiku",
+        from: "all",
+        events: ["message", "topic-closed"],
+        stranger: { route: "triage" },
+      },
+    ]);
+    const watch = (yaml: string) => bot(`    watch:\n      topics:\n${yaml}`);
+    expect(() =>
+      watch(`        "-100123":\n          7:\n            route: deterministic`),
+    ).toThrow(/no fixed answer/);
+    expect(() => watch(`        "-100123":\n          7:\n            events: [typing]`)).toThrow(
+      /events/,
+    );
+    expect(() => watch(`        "100123":\n          7: {}`)).toThrow(/chat id/);
+    expect(() => watch(`        "-100123":\n          zero: {}`)).toThrow(/thread id|topic/);
+    expect(() => watch(`        "-100123":\n          7:\n            where: here`)).toThrow(
+      /unknown key "where"/,
+    );
+  });
+
   it("relays permission prompts only when permission-relay is on, waiting 10 minutes by default", () => {
     expect(bot("")?.permissionRelay).toBe(false);
     expect(bot("")?.permissionRelayTimeoutMs).toBe(10 * 60 * 1000);

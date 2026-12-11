@@ -44,12 +44,25 @@ export interface PersistedTagOverride {
 /** The key of the default handler among a bot's widget handlers (not a valid widget type). */
 export const DEFAULT_WIDGET_TYPE = "*";
 
+/** A forum topic the session watches (topic_watch), as the sidecar takes it. */
+export interface PersistedTopicWatch {
+  chat: number;
+  topic: number;
+  route?: "agent" | "delegate" | "triage";
+  instructions?: string;
+  model?: string;
+  from?: "allowed" | "all";
+  events?: string[];
+}
+
 export interface PersistedBot {
   delegation?: PersistedDelegation;
   /** Widget handlers chosen in this session, by widget type ({@link DEFAULT_WIDGET_TYPE}: default). */
   widgetHandlers?: Record<string, PersistedWidgetHandler>;
   /** Changes to the bot's watched hashtags made in this session, in order. */
   tagOverrides?: PersistedTagOverride[];
+  /** Forum topics this session watches, in order. */
+  topicWatches?: PersistedTopicWatch[];
 }
 
 export interface PersistedAttachments {
@@ -100,10 +113,12 @@ export function readAttachments(value: unknown): PersistedAttachments {
     const delegation = readDelegation((entry as { delegation?: unknown }).delegation);
     const handlers = readWidgetHandlers((entry as { widgetHandlers?: unknown }).widgetHandlers);
     const tags = readTagOverrides((entry as { tagOverrides?: unknown }).tagOverrides);
+    const topics = readTopicWatches((entry as { topicWatches?: unknown }).topicWatches);
     bots[bot] = {
       ...(delegation !== undefined && { delegation }),
       ...(handlers !== undefined && { widgetHandlers: handlers }),
       ...(tags !== undefined && { tagOverrides: tags }),
+      ...(topics !== undefined && { topicWatches: topics }),
     };
   }
   return { version: 1, bots };
@@ -163,6 +178,30 @@ function readTagOverrides(value: unknown): PersistedTagOverride[] | undefined {
     );
   }
   return overrides.length === 0 ? undefined : overrides;
+}
+
+/** Stored topic watches; the sidecar validates their settings again when they are sent. */
+function readTopicWatches(value: unknown): PersistedTopicWatch[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const watches: PersistedTopicWatch[] = [];
+  for (const entry of value) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      continue;
+    }
+    const watch = entry as Record<string, unknown>;
+    if (
+      typeof watch.chat !== "number" ||
+      !Number.isSafeInteger(watch.chat) ||
+      typeof watch.topic !== "number" ||
+      !Number.isSafeInteger(watch.topic)
+    ) {
+      continue;
+    }
+    watches.push(watch as unknown as PersistedTopicWatch);
+  }
+  return watches.length === 0 ? undefined : watches;
 }
 
 type PersistedWatch = NonNullable<PersistedTagOverride["watch"]>;
@@ -275,6 +314,29 @@ export function withTagOverrides(
     bots: {
       ...state.bots,
       [bot]: overrides.length === 0 ? rest : { ...rest, tagOverrides: overrides },
+    },
+  };
+}
+
+/**
+ * Records (or, with an empty list, clears) the forum topics the session
+ * watches on a bot. Only for a bot the session is attached to.
+ */
+export function withTopicWatches(
+  state: PersistedAttachments,
+  bot: string,
+  watches: PersistedTopicWatch[],
+): PersistedAttachments {
+  const entry = state.bots[bot];
+  if (entry === undefined) {
+    return state;
+  }
+  const { topicWatches: _old, ...rest } = entry;
+  return {
+    version: 1,
+    bots: {
+      ...state.bots,
+      [bot]: watches.length === 0 ? rest : { ...rest, topicWatches: watches },
     },
   };
 }

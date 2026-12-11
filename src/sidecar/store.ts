@@ -1037,6 +1037,14 @@ export class MessageStore {
     return row?.name ?? undefined;
   }
 
+  /** Whether the bot has seen a topic closed (and not reopened since). */
+  topicClosed(chatId: number, threadId: number): boolean {
+    const row = this.#db
+      .prepare("SELECT closed FROM topics WHERE chat_id = ? AND thread_id = ?")
+      .get(chatId, threadId) as { closed: number } | undefined;
+    return row?.closed === 1;
+  }
+
   /** The topics the bot has seen in a chat, most recently active first. */
   topics(chatId: number): TopicInfo[] {
     const rows = this.#db

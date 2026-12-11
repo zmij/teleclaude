@@ -442,7 +442,7 @@ export class AdminService {
         });
         return {
           summary: `created the topic "${topic.name}" (topic ${topic.message_thread_id})`,
-          result: { threadId: topic.message_thread_id, name: topic.name },
+          result: { chatId: id, threadId: topic.message_thread_id, name: topic.name },
         };
       }
       case "topic-edit":

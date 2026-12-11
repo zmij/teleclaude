@@ -225,6 +225,15 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
             chat: -1001234567890 # where a deterministic post goes (required for it), and where helpers may post
             topic: 57 # optional
             text: "{icon} {repo}#{number} {action}: {title}\n{url}" # optional; placeholders in docs/watch.md
+      topics: # forum topics whose every message is routed without an @mention; sessions add their own with topic_watch
+        -1001234567890: # a group chat id
+          57: # a topic's thread id
+            route: triage # optional: agent (default), delegate or triage (not deterministic)
+            instructions: "Thank people for ideas." # optional: for triage and delegate (or instructions-file, triage:, delegate:)
+            model: haiku # optional
+            from: all # optional: all (default) or allowed (only people with access)
+            events: [message, topic-closed] # optional: message, topic-closed, topic-reopened, topic-renamed; default all
+            stranger: { route: triage } # optional: people without access go to triage; default dropped (stored only)
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
       max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6

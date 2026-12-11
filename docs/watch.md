@@ -117,6 +117,76 @@ shares that, as does anything else that calls the API without a token.
 - **Other failures:** these back off, up to an hour.
 - **Missing or private repositories:** these are retried hourly. `status` says why.
 
+## Topics
+
+A bot can also watch **forum topics** of its groups: every message in a watched topic reaches
+the watch's route without an @mention, as a watched hashtag's would. It suits a backlog topic
+where people drop ideas, or a topic a session opened to discuss something with the team.
+
+```yaml
+telegram:
+  my_bot:
+    watch:
+      topics:
+        -1001234567890: # a group (supergroup) chat id
+          57: # a topic's thread id (its link ends in it; the topics tool lists them)
+            route: triage # agent (default), delegate or triage
+            instructions: Thank people for ideas; pass on the ones that need a decision.
+            model: haiku
+            from: all # optional: all (default) or allowed (only people with access)
+            events: [message, topic-closed] # optional: default all
+            stranger: { route: triage } # optional: people without access go to triage; default dropped
+          144: {} # every message to the main session
+```
+
+The events are `message`, `topic-closed`, `topic-reopened` and `topic-renamed`. Messages go to
+the route; the topic's own changes (closed, reopened, renamed) go to the main session as a short
+notice. Helper routes take their definition as for hashtags: `instructions` (or
+`instructions-file`) and `model`, or a `triage:` / `delegate:` map. `deterministic` is refused:
+a topic's messages have no fixed answer.
+
+Who reaches the route:
+
+- People with access, as data with their access marked, like any group message.
+- People without any access are dropped by default: their messages are stored, never routed.
+  `stranger: { route: triage }` hands them to a triage model instead (never the session).
+- The bot's own messages never route. Peer bots' messages route as data, through the usual
+  [peer guards](peers.md).
+
+A message reaches the session once:
+
+- One that addresses the bot comes as a normal message, with a note that it was posted in a
+  watched topic.
+- One that carries a watched hashtag with a route goes to the hashtag's route, not the topic's.
+
+### From a session
+
+The main session manages its own topic watches with the `topic_watch` tool: `list`, `add` (a
+chat id and a thread id, with a `route`, `instructions`, `model`, `from` and `events`), `remove`
+and `reset` (drop all of the session's). A session cannot set `stranger` or an
+`instructions-file`: those are the config's. A topic the config watches keeps the config's
+watch. The plugin remembers the session's watches across reloads and sends them again after a
+sidecar restart; they end when the session disconnects or another session takes the bot over.
+
+A session that opens a topic can watch it in the same step: `manage_topics` with action `create`
+takes an optional `route` (`agent`, `delegate` or `triage`, with `instructions`, `model` and
+`from`; leave it out or give `none` for no watch). The topic is created and watched at once, and
+the result names the watch. Only group topics are watched, not topics in the bot's private chat;
+a create that waits for the owner's confirmation is not watched.
+
+### When a topic closes
+
+Closing a topic ends every session watch on it: the session is told, and the plugin forgets the
+watch (reopening the topic does not bring it back; add it again). A config watch stays, but
+skips the topic while it is closed: messages posted there meanwhile are stored, not routed. It
+picks up again when the topic reopens.
+
+### With no session attached
+
+Messages and topic events for the `agent`, `delegate` and `triage` routes wait for the next
+session, like other watch events: at most 100 per topic, the oldest dropped first. Messages older
+than the bot's `stale-after` are handed over as one backlog notice per topic instead.
+
 ## Status
 
 `/teleclaude status` lists each watch with its route, events and interval, and how it's doing:
