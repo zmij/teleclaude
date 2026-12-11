@@ -287,7 +287,9 @@ a dashboard, a prototype to click through. The loop:
    single-use button; you never see the link. Opening it signs their browser in for up to a week.
    In a private chat the message also has a button that opens the app inside Telegram, as a Mini
    App, which keeps working (each launch signs in again); a link with a `param` has only the
-   browser link.
+   browser link. For a group, when the bot has a direct link (`apps.direct-link`), `app_link` with
+   `shared: true` and the group's `chat_id` posts one button everyone there may tap; each person
+   is checked against the app's access when it opens.
 4. From then on just publish again and tell the person to reload; pages that load the SDK with
    `connect({ reload: "auto" })` reload themselves. Don't send a new link for every version.
 

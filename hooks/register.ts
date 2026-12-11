@@ -2603,7 +2603,10 @@ export const register: Register = (on, options) => {
           "Send a person an entry link to an app: the bot itself sends a button to their private " +
           "chat (or, with a group's chat_id, ephemerally there), single use, valid 10 minutes, " +
           "and opening it signs that browser in to the app for up to 7 days. The link never " +
-          "reaches you. Send one after the first publish; later versions need only a reload.",
+          "reaches you. Send one after the first publish; later versions need only a reload. " +
+          "With shared and a group's chat_id, posts one direct link instead (needs the bot's " +
+          "apps.direct-link): anyone in the group may tap it, it opens inside Telegram, and each " +
+          "person is checked against the app's access.",
         inputSchema: {
           type: "object",
           properties: {
@@ -2612,6 +2615,11 @@ export const register: Register = (on, options) => {
             chat_id: {
               type: "integer",
               description: "A group to send it in ephemerally; default the person's private chat.",
+            },
+            thread_id: { type: "integer", description: "The group's topic, for shared." },
+            shared: {
+              type: "boolean",
+              description: "In a group (chat_id, no user_id): one direct link for everyone there.",
             },
             text: { type: "string", description: "The message above the button." },
             param: {
@@ -4169,8 +4177,10 @@ export const register: Register = (on, options) => {
       ...compact({
         userId: input.user_id,
         chatId: input.chat_id,
+        threadId: input.thread_id,
         text: input.text,
         param: input.param,
+        shared: input.shared,
       }),
     });
   }).catch((_$, e, next) =>

@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { Secret } from "../shared/config.js";
-import { checkInitData, splitStartParam, webAppKey } from "./init-data.js";
+import { checkInitData, splitStartParam, startParamOf, webAppKey } from "./init-data.js";
 
 const KEY = webAppKey(new Secret("123456:TEST-not-a-real-token"));
 const NOW = Date.parse("2026-12-11T12:00:00Z");
@@ -37,13 +37,13 @@ describe("checkInitData", () => {
     const raw = sign({
       auth_date: String(NOW_S),
       user: user(42),
-      start_param: "demo--x",
+      start_param: "demo__x",
       chat_type: "supergroup",
       chat_instance: "-1",
     });
     expect(checkInitData(raw, KEY, NOW)).toMatchObject({
       ok: true,
-      data: { userId: 42, startParam: "demo--x", chatType: "supergroup" },
+      data: { userId: 42, startParam: "demo__x", chatType: "supergroup" },
     });
   });
 
@@ -106,7 +106,19 @@ describe("checkInitData", () => {
 describe("splitStartParam", () => {
   it("splits the app id from its parameter", () => {
     expect(splitStartParam("demo")).toEqual({ app: "demo" });
-    expect(splitStartParam("demo--line-42")).toEqual({ app: "demo", param: "line-42" });
-    expect(splitStartParam("demo--a--b")).toEqual({ app: "demo", param: "a--b" });
+    expect(splitStartParam("demo__line-42")).toEqual({ app: "demo", param: "line-42" });
+    expect(splitStartParam("demo__a__b")).toEqual({ app: "demo", param: "a__b" });
+    // App ids may hold "--", never "_": the id is everything before the first "__".
+    expect(splitStartParam("my--app__x")).toEqual({ app: "my--app", param: "x" });
+  });
+
+  it("round-trips through startParamOf", () => {
+    expect(startParamOf("demo")).toBe("demo");
+    expect(startParamOf("demo", "")).toBe("demo");
+    expect(startParamOf("my--app", "a_b-c")).toBe("my--app__a_b-c");
+    expect(splitStartParam(startParamOf("my--app", "a_b-c"))).toEqual({
+      app: "my--app",
+      param: "a_b-c",
+    });
   });
 });
