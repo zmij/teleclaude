@@ -296,7 +296,11 @@ Apps unused for 7 days go (the owner is warned a day before). Access is the owne
 manifest or `access` says otherwise, and never wider than the bot's own allowlist; only permanent
 apps from the config can be public. Pages are served with a strict CSP: no inline scripts unless
 `inline-scripts`, other origins only as the manifest lists them. Anything people wrote that an app
-shows (route data, stored values) goes in as text, never as HTML.
+shows (route data, stored values) goes in as text, never as HTML. An app that shows other people's content, or
+is shared widely, can set `"isolation": "sandbox"` in `app.json`: its pages run in an opaque origin
+the other apps can't reach, and the SDK holds a bearer token instead of a cookie. Link its files
+relatively, keep state in storage (no `localStorage`), and expect a browser reload to need a new
+link (inside Telegram it signs in again by itself).
 
 **Storage** keeps an app's data without you: declare namespaces in `app.json` (`"votes": {"scope":
 "user"}` for per-person data, `"notes": {"scope": "app", "write": "owner"}` for shared data), and

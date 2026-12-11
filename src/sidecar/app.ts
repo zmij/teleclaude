@@ -68,6 +68,7 @@ import {
   Alerts,
   pollingStopDetail,
 } from "./alerts.js";
+import { appTokenKey } from "./app-tokens.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { BoostService } from "./boosts.js";
@@ -3059,6 +3060,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ),
       sendLink: sendAppLink,
       checkInitData: (raw, now) => checkInitData(raw, appsKey, now),
+      tokenKey: appTokenKey(bot.token),
       notifyOwner: async (text) => {
         await sendText(bot.ownerId, text, undefined, "sidecar", { silent: true });
       },

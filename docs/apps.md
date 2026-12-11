@@ -14,13 +14,14 @@ So far ([#153](https://github.com/zmij/teleclaude/issues/153), parts
 per-app **storage** with deterministic routes over it, **model routes** that triage, a helper
 agent or the session answers, and **live events** pushed to open pages. Apps also open **inside
 Telegram** as Mini Apps from a private chat ([#160](https://github.com/zmij/teleclaude/issues/160),
-first part); `app` buttons in messages, the menu button, direct links for groups and `sandbox`
-isolation come next. The design is in [design/apps-sdk.md](design/apps-sdk.md).
+first part), and an app can run **sandboxed**, out of the other apps' reach; `app` buttons in
+messages, the menu button and direct links for groups come next. The design is in [design/apps-sdk.md](design/apps-sdk.md).
 
 - [Setting it up](#setting-it-up)
 - [Publishing](#publishing)
 - [Opening an app: entry links](#opening-an-app-entry-links)
 - [Opening an app inside Telegram](#opening-an-app-inside-telegram)
+- [Sandboxed apps](#sandboxed-apps)
 - [Who may open an app](#who-may-open-an-app)
 - [The manifest](#the-manifest)
 - [Storage](#storage)
@@ -122,6 +123,47 @@ posts `Telegram.WebApp.initData` before asking `whoami`), and `whoami` says `tel
 a session from a launch. Sign-ins are limited to 20 a minute per address per app. No BotFather
 step is needed for this; nothing is sent to Telegram but the button.
 
+## Sandboxed apps
+
+All apps share the tunnel's origin. With `isolation: "path"` (the default) cookies and the CSP are
+scoped to each app's path, which keeps apps apart by accident but not against a hostile script in
+another app. `"isolation": "sandbox"` in the manifest makes it a real boundary:
+
+- every response of the app carries CSP `sandbox allow-scripts allow-forms allow-popups`, without
+  `allow-same-origin`, so its pages run in an **opaque origin**: other apps can't script them or
+  read what they fetch, and they can't script other apps;
+- such a page sends no cookies, and the app gets none: opening an entry link (or a Mini App
+  launch) takes the person to the session's own page, `<mount>_tc/s/<capability>/`, where the
+  app's files are served. The capability is signed, names the session and reads the app's files
+  only;
+- the API (`_tc/whoami`, storage, routes, events, ...) takes only a **bearer token**
+  (`Authorization: Bearer ...`), never a cookie. It arrives in the URL fragment (`#tc_token=...`);
+  the client library takes it out of the address at once and keeps it in memory. It lasts 15
+  minutes and the library renews it at `<mount>_tc/token` 5 minutes before it ends; it is bound
+  to the app, the person's session and the app's version. After a new version is published, an
+  old token can still ask `whoami`, `version`, `events` and `token` (to move on) but nothing else:
+  `reload: "auto"` renews it for the new version and reloads with it;
+- the API answers the page's cross-origin requests (CORS, `*`, never with credentials) and its
+  preflights.
+
+What it costs:
+
+- **Relative URLs only.** Link the app's files relatively (`./app.js`, `img/x.png`): an absolute
+  `<mount>app.js` isn't under the capability and isn't served. The SDK stays at
+  `<base-path>/_tc/sdk/teleclaude.js`.
+- **No `localStorage`, `sessionStorage` or cookies** in the page (an opaque origin has none); keep
+  state in the app's storage.
+- **A manual reload in a browser loses the token** (the files still load): the page then gets
+  `unauthorized` and needs a new entry link. Inside Telegram the library signs in again with the
+  launch data, so a reload there just works.
+- The page's address holds the capability: whoever gets it can read the app's files (not its
+  storage or routes) until the session ends.
+
+`whoami` says `isolation: "sandbox"`. Ending the session (`_tc/logout`, discarding or moving the
+app, taking away the person's access) ends its page and its tokens. Tokens and capabilities are
+signed with a key derived from the bot token, so they survive a sidecar restart; nothing new is
+stored.
+
 ## Who may open an app
 
 `access` (in the manifest or on `app_publish`; the tool's value wins):
@@ -164,7 +206,7 @@ An optional `app.json` in the folder:
 - `csp`: extra HTTPS origins per directive (`connect`, `img`, `media`, `font`, `style`, `script`,
   `frame`; a leading `*.` is the only wildcard), `inline-styles` (default true) and
   `inline-scripts` (default false).
-- `isolation`: only `path` (the default) for now.
+- `isolation`: `path` (the default) or `sandbox`: see [Sandboxed apps](#sandboxed-apps).
 - `storage`, `storage-bytes`: see [Storage](#storage).
 - `routes`: see [Routes](#routes).
 
@@ -420,20 +462,25 @@ Pages can load `<base-path>/_tc/sdk/teleclaude.js` (types at `teleclaude.d.ts`):
 - `ui.theme()` follows Telegram's theme inside Telegram, else the system's.
 
 Every request carries `X-Teleclaude: 1`; requests other than `GET` without it, or from another
-origin, are refused.
+origin, are refused. In a [sandboxed app](#sandboxed-apps) the library also takes the bearer token
+from the address, sends it with every request and renews it; `isolation` says which kind of app it
+is.
 
 ## Security
 
 - **One origin.** All apps share the tunnel's origin. Path-scoped cookies and a path-scoped CSP
   keep apps from using each other by accident, but a hostile script in one app could still open
   another app's page. That is fine while the apps are your own agent's; don't put pages that
-  render other people's content with inline scripts in an app shared widely.
+  render other people's content with inline scripts in an app shared widely, or make it a
+  [sandboxed app](#sandboxed-apps): an opaque origin, and an API that takes only its in-memory
+  bearer token.
 - **The CSP** of every app allows only its own mount, the SDK and Telegram's script, plus what its
   manifest adds; no inline scripts unless `inline-scripts`; framing only by Telegram.
 - **Paths** are checked before matching (no `..`, encoded characters or `//`), and files are looked
   up in the version's file list, never built from the request.
 - **Entry links and session cookies** are stored hashed and never logged; at `info` the log has
-  the app id and the person's id.
+  the app id and the person's id. Sandboxed apps' bearer tokens and file capabilities aren't
+  stored at all (they are signed) and never logged.
 - **Telegram launch data** is checked with a key derived from the bot token, which stays in the
   sidecar; the data itself is never stored or logged, only why it was refused.
 - **Data the app shows** (route answers, storage values) is people's data: insert it as text,

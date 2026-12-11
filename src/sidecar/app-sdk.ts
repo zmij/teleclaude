@@ -4,7 +4,9 @@
  * `api.call` (async model routes answered on the `user` event channel, with
  * `_tc/requests` as the fallback, #156), `storage` (#155), `events` over one
  * `_tc/events` stream and `reload: "auto"` on `version` events (#157), with
- * `_tc/version` polled while the stream is down. See docs/apps.md.
+ * `_tc/version` polled while the stream is down. Sandboxed apps (#160) take a
+ * bearer token from the URL fragment, keep it in memory only, send it on
+ * every request and renew it through `_tc/token`. See docs/apps.md.
  */
 
 export const SDK_JS = `// teleclaude Mini Apps SDK. Served by the teleclaude sidecar; see docs/apps.md.
@@ -75,6 +77,36 @@ async function readFrames(body, onFrame) {
   }
 }
 
+// A sandboxed app (#160) runs in an opaque origin without cookies: its bearer
+// token arrives in the URL fragment (tc_token=...), is taken out of the
+// address at once and lives in memory only.
+let bearer;
+let bearerExpires = 0;
+function expiryOf(token) {
+  try {
+    const payload = token.split(".")[0].replace(/-/g, "+").replace(/_/g, "/");
+    return Number(JSON.parse(atob(payload)).e) || 0;
+  } catch (_error) {
+    return 0;
+  }
+}
+function fragmentWithout() {
+  return location.hash.slice(1).split("&").filter((part) => part && !part.startsWith("tc_token=")).join("&");
+}
+function takeToken() {
+  const match = /[#&]tc_token=([A-Za-z0-9_.-]+)/.exec(location.hash);
+  if (!match) return;
+  bearer = match[1];
+  bearerExpires = expiryOf(bearer);
+  const rest = fragmentWithout();
+  try {
+    history.replaceState(history.state, "", location.pathname + location.search + (rest ? "#" + rest : ""));
+  } catch (_error) {
+    // The token stays in the address; it still works.
+  }
+}
+const withBearer = (headers) => (bearer ? { ...headers, Authorization: "Bearer " + bearer } : headers);
+
 async function request(url, init, timeoutMs, signal, onAccepted) {
   const controller = new AbortController();
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
@@ -85,7 +117,7 @@ async function request(url, init, timeoutMs, signal, onAccepted) {
       credentials: "same-origin",
       cache: "no-store",
       ...init,
-      headers: { "X-Teleclaude": "1", ...(init && init.headers) },
+      headers: withBearer({ "X-Teleclaude": "1", ...(init && init.headers) }),
       signal: controller.signal,
     });
   } catch (error) {
@@ -105,23 +137,56 @@ async function request(url, init, timeoutMs, signal, onAccepted) {
 
 /** Connects the page to its app: who is asking, the app's version, its routes. */
 export async function connect(options = {}) {
+  takeToken();
   const probe = await fetch(location.pathname, { method: "HEAD", credentials: "same-origin", cache: "no-store" });
   const mount = probe.headers.get("x-teleclaude-mount");
   if (!mount) {
     throw new AppError(probe.status === 401 ? "unauthorized" : "not_found", probe.status, "not a teleclaude app page");
   }
-  if (probe.status === 401) {
-    // Opened as a Telegram Mini App without a session yet: sign in with the launch data.
+  const sandboxed = globalThis.origin === "null";
+  if (probe.status === 401 || (sandboxed && !bearer)) {
+    // Opened as a Telegram Mini App without a session (or, sandboxed, without
+    // a token, e.g. after a reload): sign in with the launch data.
     const tg = globalThis.Telegram && globalThis.Telegram.WebApp;
     if (tg && tg.initData) {
-      await request(mount + "_tc/auth", {
+      const signed = await request(mount + "_tc/auth", {
         method: "POST",
         body: JSON.stringify({ initData: tg.initData }),
         headers: { "Content-Type": "application/json" },
       });
+      if (signed && signed.token) {
+        bearer = signed.token;
+        bearerExpires = signed.expiresAt || expiryOf(bearer);
+      }
     }
   }
   const context = await request(mount + "_tc/whoami");
+  // A sandboxed app's token lasts 15 minutes: renewed 5 minutes before it ends.
+  const renew = async () => {
+    const fresh = await request(mount + "_tc/token", { method: "POST" });
+    bearer = fresh.token;
+    bearerExpires = fresh.expiresAt;
+    return fresh;
+  };
+  const scheduleRenewal = () => {
+    if (!bearer) return;
+    setTimeout(() => {
+      renew().then(scheduleRenewal, () => {
+        if (Date.now() < bearerExpires) setTimeout(scheduleRenewal, 30000);
+      });
+    }, Math.max(5000, bearerExpires - Date.now() - 5 * 60 * 1000));
+  };
+  if (context.isolation === "sandbox") scheduleRenewal();
+  // A reload loses a sandboxed page's token, so it goes back into the fragment
+  // (renewed for the new version) for the reloaded page to take.
+  const reloadPage = async () => {
+    if (bearer) {
+      try { await renew(); } catch (_error) { /* the old token may still do */ }
+      const rest = fragmentWithout();
+      history.replaceState(history.state, "", location.pathname + location.search + "#" + (rest ? rest + "&" : "") + "tc_token=" + bearer);
+    }
+    location.reload();
+  };
   const storageUrl = (ns, key) =>
     mount + "_tc/storage/" + encodeURIComponent(ns) + "/" + encodeURIComponent(key);
   const jsonBody = (method, body) => ({
@@ -168,7 +233,7 @@ export async function connect(options = {}) {
       const controller = new AbortController();
       streamAbort = controller;
       try {
-        const headers = { "X-Teleclaude": "1", Accept: "text/event-stream" };
+        const headers = withBearer({ "X-Teleclaude": "1", Accept: "text/event-stream" });
         if (lastEventId) headers["Last-Event-ID"] = lastEventId;
         const response = await fetch(mount + "_tc/events", { credentials: "same-origin", cache: "no-store", headers, signal: controller.signal });
         if ([401, 403, 404, 410].includes(response.status)) {
@@ -328,7 +393,7 @@ export async function connect(options = {}) {
       if (!(version > current)) return;
       current = version;
       if (options.onVersion) options.onVersion(version);
-      else location.reload();
+      else reloadPage();
     };
     listen(["_version"], (event) => {
       if (event.type === "version" && event.data) seen(event.data.version);
@@ -368,6 +433,8 @@ export interface AppContext {
   readonly user: AppUser;
   readonly param?: string;
   readonly telegram: boolean;
+  /** "sandbox": the page runs in an opaque origin and the SDK holds its bearer token. */
+  readonly isolation: "path" | "sandbox";
 }
 
 export interface CallOptions {

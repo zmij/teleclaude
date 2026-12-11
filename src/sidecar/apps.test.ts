@@ -469,6 +469,7 @@ describe("entry links and sessions", () => {
       version: 1,
       user: { id: FRIEND, access: "dm" },
       telegram: false,
+      isolation: "path",
     });
     h.store.revoke(FRIEND, "dm");
     const after = await fetch(`${h.base}/tlc/apps/demo/`, { headers: { cookie } });
@@ -1732,6 +1733,228 @@ describe("Telegram Mini App launches", () => {
     });
     await h.service.run({ kind: "link", app: "demo", param: "x" }, "s");
     expect(h.links.at(-1)?.webApp).toBeUndefined();
+  });
+});
+
+describe("sandboxed apps", () => {
+  async function sandboxApp(extra: Record<string, unknown> = {}): Promise<void> {
+    await publish(
+      await folder("sbx", {
+        "index.html": "<h1>sandboxed</h1>",
+        "app.js": "export const x = 1;",
+        "app.json": JSON.stringify({
+          isolation: "sandbox",
+          access: { users: [], dm: true, group: false, chats: [] },
+          storage: { notes: { scope: "app", write: "access" } },
+          ...extra,
+        }),
+      }),
+    );
+  }
+
+  /** Opens an entry link to the sandboxed app: the session's page and its bearer token. */
+  async function enterSandbox(userId = OWNER): Promise<{ page: string; token: string }> {
+    await h.service.run({ kind: "link", app: "sbx", userId }, "session test");
+    const link = h.links.at(-1) as LinkDelivery;
+    const response = await fetch(h.local(link.url), { redirect: "manual" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie")).toBeNull();
+    const html = await response.text();
+    const match = /location\.replace\("([^"#]+)#tc_token=([A-Za-z0-9_.-]+)"\)/.exec(html);
+    expect(match).not.toBeNull();
+    return {
+      page: (match as RegExpExecArray)[1] as string,
+      token: (match as RegExpExecArray)[2] as string,
+    };
+  }
+
+  /** A request from the sandboxed page: its origin is opaque. */
+  function fromPage(target: string, token: string | undefined, init: RequestInit = {}) {
+    return fetch(`${h.base}${target}`, {
+      ...init,
+      headers: {
+        origin: "null",
+        "x-teleclaude": "1",
+        ...(token !== undefined && { authorization: `Bearer ${token}` }),
+        ...(init.headers as Record<string, string>),
+      },
+    });
+  }
+
+  it("serves the session's page under its capability, in an opaque origin, with no cookie", async () => {
+    await sandboxApp();
+    const { page, token } = await enterSandbox(FRIEND);
+    expect(page).toMatch(/^\/tlc\/apps\/sbx\/_tc\/s\/[0-9a-f]{64}\.[A-Za-z0-9_-]{43}\/$/);
+    const entry = await fetch(`${h.base}${page}`);
+    expect(entry.status).toBe(200);
+    expect(await entry.text()).toBe("<h1>sandboxed</h1>");
+    const csp = entry.headers.get("content-security-policy") as string;
+    expect(csp.startsWith("sandbox allow-scripts allow-forms allow-popups;")).toBe(true);
+    expect(csp).not.toContain("allow-same-origin");
+    expect(entry.headers.get("cross-origin-resource-policy")).toBe("cross-origin");
+    expect(entry.headers.get("access-control-allow-origin")).toBe("*");
+    expect(entry.headers.get("access-control-allow-credentials")).toBeNull();
+    const script = await fetch(`${h.base}${page}app.js`);
+    expect(await script.text()).toBe("export const x = 1;");
+    // The mount itself has no session to offer: the sign-in page.
+    expect((await fetch(`${h.base}/tlc/apps/sbx/`)).status).toBe(401);
+    // The capability is the app's and signed.
+    const forged = page.replace(/\.[A-Za-z0-9_-]{43}\/$/, `.${"A".repeat(43)}/`);
+    expect((await fetch(`${h.base}${forged}`)).status).toBe(401);
+    await publish(
+      await folder("other", { "index.html": "o", "app.json": '{"isolation":"sandbox"}' }),
+    );
+    const elsewhere = page.replace("/apps/sbx/", "/apps/other/");
+    expect((await fetch(`${h.base}${elsewhere}`)).status).toBe(401);
+    expect(h.logs.join("\n")).not.toContain(token);
+    expect(h.logs.join("\n")).not.toContain(page.split("/").at(-2) as string);
+  });
+
+  it("answers the API on the bearer token only, from the opaque origin", async () => {
+    await sandboxApp();
+    const { token } = await enterSandbox(FRIEND);
+    const who = await fromPage("/tlc/apps/sbx/_tc/whoami", token);
+    expect(await who.json()).toMatchObject({
+      app: "sbx",
+      user: { id: FRIEND, access: "dm" },
+      isolation: "sandbox",
+      version: 1,
+    });
+    expect(who.headers.get("access-control-expose-headers")).toContain("x-teleclaude-mount");
+    expect((await fromPage("/tlc/apps/sbx/_tc/whoami", undefined)).status).toBe(401);
+    expect((await fromPage("/tlc/apps/sbx/_tc/whoami", `${token}x`)).status).toBe(401);
+    const set = (headers: Record<string, string> = {}, bearer: string | null = token) =>
+      fromPage("/tlc/apps/sbx/_tc/storage/notes/a", bearer ?? undefined, {
+        method: "PUT",
+        headers: { "content-type": "application/json", ...headers },
+        body: "1",
+      });
+    expect((await set()).status).toBe(200);
+    expect((await set({ "x-teleclaude": "" })).status).toBe(403);
+    expect((await set({}, null)).status).toBe(401);
+    // A preflight needs no credentials and lets the token through.
+    const preflight = await fetch(`${h.base}/tlc/apps/sbx/_tc/storage/notes/a`, {
+      method: "OPTIONS",
+      headers: { origin: "null", "access-control-request-method": "PUT" },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-headers")).toContain("authorization");
+    // Another app's token doesn't open this one.
+    await publish(
+      await folder("other", {
+        "index.html": "o",
+        "app.json": JSON.stringify({ isolation: "sandbox", access: { dm: true } }),
+      }),
+    );
+    await h.service.run({ kind: "link", app: "other", userId: FRIEND }, "s");
+    const html = await (await fetch(h.local((h.links.at(-1) as LinkDelivery).url))).text();
+    const otherToken = (/tc_token=([A-Za-z0-9_.-]+)/.exec(html) as RegExpExecArray)[1] as string;
+    expect((await fromPage("/tlc/apps/sbx/_tc/whoami", otherToken)).status).toBe(401);
+  });
+
+  it("expires tokens, renews them, and binds them to the version", async () => {
+    await sandboxApp();
+    const { token } = await enterSandbox(FRIEND);
+    const renewed = await fromPage("/tlc/apps/sbx/_tc/token", token, { method: "POST" });
+    expect(renewed.status).toBe(200);
+    const fresh = (await renewed.json()) as { token: string; expiresAt: number; version: number };
+    expect(fresh.version).toBe(1);
+    expect(fresh.expiresAt).toBe(h.clock.now + 15 * 60_000);
+    // A new version: the old token may still move on, but not act.
+    await writeFile(path.join(h.root, "src", "sbx", "index.html"), "<h1>v2</h1>");
+    await publish(path.join(h.root, "src", "sbx"));
+    const stale = await fromPage("/tlc/apps/sbx/_tc/storage/notes/a", fresh.token);
+    expect(stale.status).toBe(410);
+    expect((await fromPage("/tlc/apps/sbx/_tc/whoami", fresh.token)).status).toBe(200);
+    const next = (await (
+      await fromPage("/tlc/apps/sbx/_tc/token", fresh.token, { method: "POST" })
+    ).json()) as { token: string; version: number };
+    expect(next.version).toBe(2);
+    expect((await fromPage("/tlc/apps/sbx/_tc/storage/notes/a", next.token)).status).toBe(404);
+    // Fifteen minutes on, it has expired: renewing needs a live token.
+    h.clock.now += 16 * 60_000;
+    expect((await fromPage("/tlc/apps/sbx/_tc/whoami", next.token)).status).toBe(401);
+    expect((await fromPage("/tlc/apps/sbx/_tc/token", next.token, { method: "POST" })).status).toBe(
+      401,
+    );
+  });
+
+  it("ends the page and the token with the session", async () => {
+    await sandboxApp();
+    const { page, token } = await enterSandbox(FRIEND);
+    const out = await fromPage("/tlc/apps/sbx/_tc/logout", token, { method: "POST" });
+    expect(out.status).toBe(200);
+    expect(out.headers.get("set-cookie")).toBeNull();
+    expect((await fromPage("/tlc/apps/sbx/_tc/whoami", token)).status).toBe(401);
+    expect((await fetch(`${h.base}${page}`)).status).toBe(401);
+    // Losing access ends it too.
+    const again = await enterSandbox(FRIEND);
+    h.store.revoke(FRIEND, "dm");
+    expect((await fetch(`${h.base}${again.page}`)).status).toBe(401);
+    expect((await fromPage("/tlc/apps/sbx/_tc/whoami", again.token)).status).toBe(401);
+  });
+
+  it("signs in from Telegram's launch data with a token instead of a cookie", async () => {
+    await sandboxApp();
+    const response = await auth("/apps/sbx/", initData(FRIEND), { origin: "null" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie")).toBeNull();
+    const body = (await response.json()) as { token: string; page: string; user: { id: number } };
+    expect(body.user).toEqual({ id: FRIEND });
+    expect((await fetch(`${h.base}${body.page}`)).status).toBe(200);
+    expect(await (await fromPage("/tlc/apps/sbx/_tc/whoami", body.token)).json()).toMatchObject({
+      telegram: true,
+    });
+    // Only a sandboxed app takes the opaque origin.
+    await publish(await folder("demo", { "index.html": "x" }));
+    expect((await auth("/apps/demo/", initData(OWNER), { origin: "null" })).status).toBe(403);
+    // The sign-in page moves on to the session's page with the token.
+    const signIn = await (await fetch(`${h.base}/tlc/apps/sbx/`)).text();
+    expect(signIn).toContain("b.page");
+    expect(signIn).toContain("tc_token=");
+  });
+
+  it("works through the client library, taking the token out of the address", async () => {
+    await sandboxApp();
+    const { page, token } = await enterSandbox(FRIEND);
+    const file = path.join(h.root, "teleclaude-sandbox.mjs");
+    await writeFile(file, SDK_JS);
+    const sdk = (await import(file)) as {
+      connect: () => Promise<{
+        isolation: string;
+        storage: {
+          get(ns: string, key: string): Promise<unknown>;
+          set(ns: string, key: string, value: unknown): Promise<void>;
+        };
+      }>;
+    };
+    const realFetch = globalThis.fetch;
+    const g = globalThis as Record<string, unknown>;
+    const replaced: string[] = [];
+    // A sandboxed page: an opaque origin, no cookies, the token in the fragment.
+    g.origin = "null";
+    g.location = { pathname: page, search: "", hash: `#tgWebAppVersion=8&tc_token=${token}` };
+    g.history = {
+      state: null,
+      replaceState: (_state: unknown, _title: string, url: string) => replaced.push(url),
+    };
+    globalThis.fetch = ((url: string, init: RequestInit = {}) =>
+      realFetch(`${h.base}${url}`, {
+        ...init,
+        headers: { ...(init.headers as Record<string, string>), origin: "null" },
+      })) as typeof fetch;
+    try {
+      const app = await sdk.connect();
+      expect(replaced).toEqual([`${page}#tgWebAppVersion=8`]);
+      expect(app.isolation).toBe("sandbox");
+      await app.storage.set("notes", "intro", "hi");
+      expect(await app.storage.get("notes", "intro")).toBe("hi");
+    } finally {
+      globalThis.fetch = realFetch;
+      delete g.location;
+      delete g.history;
+      delete g.origin;
+    }
   });
 });
 

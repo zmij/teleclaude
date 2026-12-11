@@ -24,7 +24,8 @@ import { type AppAnswer, answerResponse } from "./app-requests.js";
 import { SDK_DTS, SDK_JS } from "./app-sdk.js";
 import type { StorageRequest } from "./app-storage.js";
 import type { AppRecord } from "./app-store.js";
-import type { AppsService, OpenerAccess } from "./apps-service.js";
+import { bearerOf } from "./app-tokens.js";
+import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.js";
 
 /**
  * Serves the apps on the webhook listener, under its base path:
@@ -35,7 +36,11 @@ import type { AppsService, OpenerAccess } from "./apps-service.js";
  *   a SameSite=Strict cookie isn't sent on a redirect a cross-site click
  *   started);
  * - `<mount>...`: the app's files, and `<mount>_tc/{whoami,version,logout,api/<route>,
- *   storage/<ns>, requests/<id>, events}` (events: the live stream, #157).
+ *   storage/<ns>, requests/<id>, events}` (events: the live stream, #157);
+ * - for sandboxed apps (#160), `<mount>_tc/s/<capability>/...`: the app's
+ *   files for one session, and `<mount>_tc/token`: a fresh bearer token. Their
+ *   pages run in an opaque origin, so the API takes `Authorization: Bearer`
+ *   (never the cookie) and answers cross-origin requests (CORS).
  *
  * Files are looked up in the version's file list (never a filesystem path
  * built from the request). Request paths not in normal form are refused
@@ -53,12 +58,24 @@ interface Person {
   userId?: number;
   access: OpenerAccess | "public";
   param?: string;
+  /** The session's hash, to check the person again while a stream is open. */
   hash?: string;
-  /** The session cookie's token, to check the person again while a stream is open. */
-  token?: string;
   /** Signed in from a Telegram Mini App launch. */
   telegram?: boolean;
+  /** A sandboxed app's bearer token: the version it was issued for. */
+  version?: number;
 }
+
+/** What a sandboxed app's page may send cross-origin (its origin is opaque). */
+const PREFLIGHT = {
+  "access-control-allow-methods": "GET, HEAD, POST, PUT, DELETE",
+  "access-control-allow-headers":
+    "authorization, content-type, x-teleclaude, last-event-id, accept",
+  "access-control-max-age": "600",
+};
+
+/** What a page on a stale bearer token may still ask: enough to move to the new version. */
+const STALE_ALLOWED = new Set(["version", "whoami", "token", "events", "logout"]);
 
 export class AppsHttp {
   readonly #apps: AppsService;
@@ -126,6 +143,8 @@ export class AppsHttp {
         "cache-control": "no-cache",
         "x-content-type-options": "nosniff",
         "cross-origin-resource-policy": "same-origin",
+        // Sandboxed apps (an opaque origin) load it as a module, a CORS request.
+        "access-control-allow-origin": "*",
         "content-length": Buffer.byteLength(body),
       });
       res.end(method === "HEAD" ? undefined : body);
@@ -162,7 +181,12 @@ export class AppsHttp {
       return;
     }
     const { app, token } = outcome;
-    const target = `${this.#apps.basePath}${app.mount}`;
+    const sandbox = app.spec.isolation === "sandbox";
+    // A sandboxed app gets no cookie: its files are under the session's
+    // capability, and the page takes its bearer token from the fragment.
+    const target = sandbox
+      ? `${this.#apps.sandboxPage(app, hashToken(token))}#tc_token=${this.#apps.bearer(app, hashToken(token)).token}`
+      : `${this.#apps.basePath}${app.mount}`;
     const nonce = randomBytes(16).toString("base64");
     const body =
       `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">` +
@@ -172,7 +196,9 @@ export class AppsHttp {
     res.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
-      "set-cookie": `tc_${app.id}=${token}; Path=${target}; Max-Age=${Math.floor(SESSION_MAX_MS / 1000)}; HttpOnly; Secure; SameSite=Strict`,
+      ...(!sandbox && {
+        "set-cookie": `tc_${app.id}=${token}; Path=${target}; Max-Age=${Math.floor(SESSION_MAX_MS / 1000)}; HttpOnly; Secure; SameSite=Strict`,
+      }),
       "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
@@ -186,6 +212,8 @@ export class AppsHttp {
    * from the app's own origin; answers with the session cookie. Sessions
    * from a launch use `SameSite=None; Partitioned`, since Telegram Web opens
    * Mini Apps in a frame; writes still need the header and the Origin.
+   * A sandboxed app gets no cookie: the answer carries a bearer token and the
+   * session's page instead, and its own (opaque, "null") origin may ask.
    */
   async #auth(
     req: IncomingMessage,
@@ -197,7 +225,12 @@ export class AppsHttp {
       json(res, 405, headers, error("bad_request", "POST only"));
       return;
     }
-    if (req.headers["x-teleclaude"] !== "1" || req.headers.origin !== this.#origin) {
+    const sandbox = app.spec.isolation === "sandbox";
+    const origin = req.headers.origin;
+    if (
+      req.headers["x-teleclaude"] !== "1" ||
+      !(origin === this.#origin || (sandbox && origin === "null"))
+    ) {
       json(
         res,
         403,
@@ -229,6 +262,17 @@ export class AppsHttp {
       return;
     }
     const target = `${this.#apps.basePath}${app.mount}`;
+    if (sandbox) {
+      const hash = hashToken(outcome.token);
+      const bearer = this.#apps.bearer(app, hash);
+      json(res, 200, headers, {
+        user: { id: outcome.userId },
+        token: bearer.token,
+        expiresAt: bearer.expiresAt,
+        page: this.#apps.sandboxPage(app, hash),
+      });
+      return;
+    }
     json(
       res,
       200,
@@ -260,7 +304,9 @@ export class AppsHttp {
         `fetch(${JSON.stringify(`${target}_tc/auth`)},{method:"POST",credentials:"same-origin",` +
         `headers:{"Content-Type":"application/json","X-Teleclaude":"1"},` +
         `body:JSON.stringify({initData:decodeURIComponent(m[1])})})` +
-        `.then(function(r){return r.json().then(function(b){if(r.ok){sessionStorage.setItem(k,String(Date.now()));location.reload();}` +
+        `.then(function(r){return r.json().then(function(b){if(r.ok){sessionStorage.setItem(k,String(Date.now()));` +
+        // A sandboxed app: on to the session's page, the token in the fragment.
+        `if(b.page){location.replace(b.page+(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token));}else{location.reload();}}` +
         `else{p.textContent=(b&&b.error&&b.error.message)||"Sign-in failed.";}});})` +
         `.catch(function(){p.textContent="Sign-in failed; try again.";});})();</script>`
       : "";
@@ -287,23 +333,52 @@ export class AppsHttp {
   ): Promise<void> {
     const method = req.method ?? "GET";
     const headers = this.#headers(app);
+    const sandbox = app.spec.isolation === "sandbox";
+    if (sandbox && method === "OPTIONS") {
+      // A CORS preflight from the app's opaque origin; it carries no credentials.
+      res.writeHead(204, { ...headers, ...PREFLIGHT });
+      res.end();
+      return;
+    }
     if (rest === `${TC_SEGMENT}/auth`) {
       await this.#auth(req, res, app, headers);
       return;
     }
-    const token = cookie(req, `tc_${app.id}`);
-    const identified = token === undefined ? undefined : await this.#apps.identify(app, token);
+    if (sandbox && rest.startsWith(`${TC_SEGMENT}/s/`)) {
+      await this.#sandboxFile(req, res, app, rest.slice(TC_SEGMENT.length + 3), headers);
+      return;
+    }
     let person: Person | undefined;
-    if (identified !== undefined) {
-      person = {
-        userId: identified.session.userId,
-        access: identified.access,
-        ...(identified.session.param !== undefined && { param: identified.session.param }),
-        hash: identified.hash,
-        token: token as string,
-        ...(identified.session.telegram === true && { telegram: true }),
-      };
-    } else if (app.spec.access === "public") {
+    if (sandbox) {
+      // Only the bearer token: a cookie would be sent by other apps' pages too.
+      const raw = bearerOf(req.headers.authorization);
+      const bearer = raw === undefined ? undefined : this.#apps.readBearer(app, raw);
+      const identified =
+        bearer === undefined ? undefined : await this.#apps.identifyHash(app, bearer.session);
+      if (identified !== undefined && bearer !== undefined) {
+        person = {
+          userId: identified.session.userId,
+          access: identified.access,
+          ...(identified.session.param !== undefined && { param: identified.session.param }),
+          hash: identified.hash,
+          ...(identified.session.telegram === true && { telegram: true }),
+          version: bearer.version,
+        };
+      }
+    } else {
+      const token = cookie(req, `tc_${app.id}`);
+      const identified = token === undefined ? undefined : await this.#apps.identify(app, token);
+      if (identified !== undefined) {
+        person = {
+          userId: identified.session.userId,
+          access: identified.access,
+          ...(identified.session.param !== undefined && { param: identified.session.param }),
+          hash: identified.hash,
+          ...(identified.session.telegram === true && { telegram: true }),
+        };
+      }
+    }
+    if (person === undefined && app.spec.access === "public") {
       if (!this.#admitVisitor(req)) {
         json(res, 429, headers, error("rate_limited", "too many requests"), {
           "retry-after": "60",
@@ -322,13 +397,24 @@ export class AppsHttp {
       return;
     }
     if (method !== "GET" && method !== "HEAD") {
-      if (req.headers["x-teleclaude"] !== "1" || req.headers.origin !== this.#origin) {
+      // A sandboxed page's origin is opaque ("null"); its bearer token, which
+      // no other page has, stands in for the Origin check.
+      const origin = req.headers.origin;
+      const fromApp = origin === this.#origin || (sandbox && person.hash !== undefined);
+      if (req.headers["x-teleclaude"] !== "1" || !fromApp) {
         json(
           res,
           403,
           headers,
           error("forbidden", "missing X-Teleclaude header or a foreign Origin"),
         );
+        return;
+      }
+    }
+    if (api && person.version !== undefined && person.version !== app.version) {
+      const sub = rest.slice(TC_SEGMENT.length + 1).split("/")[0] ?? "";
+      if (!STALE_ALLOWED.has(sub)) {
+        json(res, 410, headers, error("gone", "the app has a newer version: reload"));
         return;
       }
     }
@@ -347,6 +433,44 @@ export class AppsHttp {
       json(res, 404, headers, error("not_found", "no such file"));
       return;
     }
+    await this.#serveFile(req, res, app, rel, headers);
+  }
+
+  /**
+   * `<mount>_tc/s/<capability>/<file>`: a sandboxed app's files for the
+   * session the capability names (the entry when no file). Read-only: the
+   * API needs the bearer token. The capability is in the address, so it is
+   * only ever shown to that person.
+   */
+  async #sandboxFile(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    rest: string,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      json(res, 405, headers, error("bad_request", "files answer GET only"));
+      return;
+    }
+    const slash = rest.indexOf("/");
+    const hash = slash < 0 ? undefined : this.#apps.readCapability(app, rest.slice(0, slash));
+    const identified = hash === undefined ? undefined : await this.#apps.identifyHash(app, hash);
+    if (identified === undefined) {
+      page(
+        res,
+        401,
+        `This page of ${app.title} has ended (or the link was wrong). Ask the bot for a new link.`,
+      );
+      return;
+    }
+    const file = rest.slice(slash + 1);
+    const rel = file === "" ? app.spec.entry : file;
+    if (app.files[rel] === undefined || rel.startsWith(TC_SEGMENT)) {
+      json(res, 404, headers, error("not_found", "no such file"));
+      return;
+    }
+    this.#apps.touch(app);
     await this.#serveFile(req, res, app, rel, headers);
   }
 
@@ -413,6 +537,25 @@ export class AppsHttp {
         user: { ...(person.userId !== undefined && { id: person.userId }), access: person.access },
         ...(person.param !== undefined && { param: person.param }),
         telegram: person.telegram === true,
+        isolation: app.spec.isolation,
+      });
+      return;
+    }
+    if (sub === "token") {
+      // A sandboxed page renews its bearer token (for the current version).
+      if (method !== "POST") {
+        json(res, 405, headers, error("bad_request", "POST only"));
+        return;
+      }
+      if (app.spec.isolation !== "sandbox" || person.hash === undefined) {
+        json(res, 404, headers, error("not_found", "only sandboxed apps' sessions have tokens"));
+        return;
+      }
+      const bearer = this.#apps.bearer(app, person.hash);
+      json(res, 200, headers, {
+        token: bearer.token,
+        expiresAt: bearer.expiresAt,
+        version: app.version,
       });
       return;
     }
@@ -429,9 +572,11 @@ export class AppsHttp {
         200,
         headers,
         {},
-        {
-          "set-cookie": `tc_${app.id}=; Path=${this.#apps.basePath}${app.mount}; Max-Age=0; HttpOnly; Secure; SameSite=Strict`,
-        },
+        app.spec.isolation === "sandbox"
+          ? {}
+          : {
+              "set-cookie": `tc_${app.id}=; Path=${this.#apps.basePath}${app.mount}; Max-Age=0; HttpOnly; Secure; SameSite=Strict`,
+            },
       );
       return;
     }
@@ -813,10 +958,10 @@ export class AppsHttp {
           ) {
             return false;
           }
-          if (person.token === undefined) {
+          if (person.hash === undefined) {
             return current.spec.access === "public";
           }
-          return (await this.#apps.identify(current, person.token)) !== undefined;
+          return (await this.#apps.identifyHash(current, person.hash)) !== undefined;
         },
       },
       lastEventId,
@@ -930,14 +1075,30 @@ export class AppsHttp {
   }
 
   #headers(app: AppRecord): Record<string, string> {
+    const sandbox = app.spec.isolation === "sandbox";
     return {
       "cache-control": app.kind === "scratch" ? "no-store" : "no-cache",
       "x-teleclaude-app-version": String(app.version),
       "x-teleclaude-mount": `${this.#apps.basePath}${app.mount}`,
-      "content-security-policy": appCsp(this.#publicUrl, app.mount, app.spec.csp),
+      "content-security-policy": appCsp(
+        this.#publicUrl,
+        app.mount,
+        app.spec.csp,
+        app.spec.isolation,
+      ),
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
-      "cross-origin-resource-policy": "same-origin",
+      // A sandboxed page's origin is opaque, so its own files and API calls
+      // are cross-origin. Nothing of it is ever sent with a cookie: files
+      // need the session's capability, the API its bearer token.
+      ...(sandbox
+        ? {
+            "cross-origin-resource-policy": "cross-origin",
+            "access-control-allow-origin": "*",
+            "access-control-expose-headers":
+              "x-teleclaude-mount, x-teleclaude-app-version, x-teleclaude-request, retry-after",
+          }
+        : { "cross-origin-resource-policy": "same-origin" }),
       "cross-origin-opener-policy": "same-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=()",
     };
