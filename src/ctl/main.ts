@@ -217,6 +217,7 @@ const options = {
   photo: { type: "string" },
   seconds: { type: "string" },
   stop: { type: "boolean" },
+  placeholder: { type: "string" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -456,6 +457,14 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.target !== undefined && { target: values.target }),
         ...(values.who !== undefined && { who: values.who }),
         ...(values.scope !== undefined && { scope: values.scope }),
+      } as RequestBody;
+    case "inline":
+      // The sidecar validates the values.
+      return {
+        type: "inline",
+        sessionId,
+        action: values.action ?? "status",
+        ...(values.placeholder !== undefined && { placeholder: values.placeholder }),
       } as RequestBody;
     case "settings": {
       let settings: unknown;

@@ -490,6 +490,36 @@ describe("access requests", () => {
   });
 });
 
+describe("inline requests", () => {
+  const inline = (body: Record<string, unknown>) =>
+    parseRequest({ id: 1, type: "inline", sessionId: "s", ...body });
+
+  it("parses status, on with or without a placeholder, and off", () => {
+    expect(inline({ action: "status" })).toEqual({
+      id: 1,
+      type: "inline",
+      sessionId: "s",
+      action: "status",
+    });
+    expect(inline({ action: "on", placeholder: "Ask…" })).toMatchObject({
+      action: "on",
+      placeholder: "Ask…",
+    });
+    expect(inline({ action: "on", placeholder: "" })).toMatchObject({ placeholder: "" });
+    expect(inline({ action: "off" })).toMatchObject({ action: "off" });
+  });
+
+  it.each([
+    [{}, /action must be one of/],
+    [{ action: "toggle" }, /action must be one of/],
+    [{ action: "off", placeholder: "x" }, /only on takes/],
+    [{ action: "on", placeholder: 5 }, /placeholder must be/],
+    [{ action: "on", placeholder: "x".repeat(257) }, /placeholder must be/],
+  ])("refuses %j", (body, error) => {
+    expect(() => inline(body)).toThrow(error);
+  });
+});
+
 describe("topics requests", () => {
   it("take an optional chat and refuse a malformed one", () => {
     expect(parseRequest({ id: 1, type: "topics", sessionId: "s" })).toEqual({

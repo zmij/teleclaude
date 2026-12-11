@@ -3892,6 +3892,20 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     usage: (range, by) => store.usage.report(range, by),
     bots: (ask) => handleBotsRequest(managed, ask),
+    inline: async (action, placeholder) => {
+      if (action !== "status") {
+        await deps.telegram.setMySettings({
+          supportsInlineQueries: action === "on",
+          ...(placeholder !== undefined && { inlineQueryPlaceholder: placeholder }),
+        });
+      }
+      const me = await deps.telegram.describeBot();
+      return {
+        username: me.username,
+        on: me.supportsInlineQueries === true,
+        ...(me.inlineQueryPlaceholder !== undefined && { placeholder: me.inlineQueryPlaceholder }),
+      };
+    },
     welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
     guardDecide: (d) => guard.decideFromHelper(d.requestId, d.decision, d.reason),
     commandAnswer: (answer, by) => codeCommands.answer(answer.request, answer, by),

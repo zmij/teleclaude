@@ -6718,6 +6718,40 @@ lines.on("line", async (line) => {
     });
   });
 
+  describe("inline requests from sessions", () => {
+    it("reads inline mode for any session, and changes it only for the attached one", async () => {
+      await attachedSession("a");
+      expect((await request({ type: "inline", sessionId: "b", action: "status" })).inline).toEqual({
+        username: "test_bot",
+        on: false,
+      });
+      await expect(request({ type: "inline", sessionId: "b", action: "on" })).rejects.toMatchObject(
+        { code: "not-attached" },
+      );
+      expect(telegram.mySettings).toEqual([]);
+
+      const on = await request({
+        type: "inline",
+        sessionId: "a",
+        action: "on",
+        placeholder: "Ask…",
+      });
+      expect(telegram.mySettings).toEqual([
+        { supportsInlineQueries: true, inlineQueryPlaceholder: "Ask…" },
+      ]);
+      expect(on.inline).toEqual({ username: "test_bot", on: true, placeholder: "Ask…" });
+
+      const off = await request({ type: "inline", sessionId: "a", action: "off" });
+      expect(telegram.mySettings.at(-1)).toEqual({ supportsInlineQueries: false });
+      expect(off.inline).toMatchObject({ on: false });
+
+      telegram.apiErrors.set("setMySettings", "Bad Request: not allowed");
+      await expect(request({ type: "inline", sessionId: "a", action: "on" })).rejects.toMatchObject(
+        { code: "inline-failed", message: /not allowed/ },
+      );
+    });
+  });
+
   describe("access requests from sessions", () => {
     // The outer setup grants FRIEND group access and PEN_PAL DM access.
     const PEER = 70;

@@ -16,6 +16,7 @@ import {
   type HistoryCount,
   type HistoryResult,
   type InfoResult,
+  type InlineState,
   type KeepResult,
   type OwnMessageOutcome,
   type PinsResult,
@@ -73,6 +74,7 @@ export interface Reply {
   admin?: AdminOutcome;
   access?: AccessOutcome;
   bots?: BotsOutcome;
+  inline?: InlineState;
   widget?: WidgetOutcome;
   own?: OwnMessageOutcome;
   permission?: PermissionOutcome;
@@ -192,6 +194,7 @@ export class SidecarConnection {
         ...(message.admin !== undefined && { admin: message.admin }),
         ...(message.access !== undefined && { access: message.access }),
         ...(message.bots !== undefined && { bots: message.bots }),
+        ...(message.inline !== undefined && { inline: message.inline }),
         ...(message.widget !== undefined && { widget: message.widget }),
         ...(message.own !== undefined && { own: message.own }),
         ...(message.permission !== undefined && { permission: message.permission }),

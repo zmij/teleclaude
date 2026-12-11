@@ -94,6 +94,8 @@ export const LIMITS = {
   sessionId: 256,
   label: 256,
   text: 64 * 1024,
+  /** Telegram checks the real limit; this only keeps requests sane. */
+  inlinePlaceholder: 256,
 } as const;
 
 /** Why a session stopped being attached. */
@@ -498,6 +500,17 @@ type RequestKind =
    * list, reading access and profile changes are immediate.
    */
   | ({ id: number; type: "bots"; sessionId: string } & BotsAsk)
+  /**
+   * The bot's inline mode (Bot API 10.5 setMySettings): status reads it; on
+   * (optionally with a placeholder) and off change it, attached session only.
+   */
+  | {
+      id: number;
+      type: "inline";
+      sessionId: string;
+      action: InlineAction;
+      placeholder?: string;
+    }
   /**
    * A helper's welcome for a join the sidecar handed over (welcome-request):
    * posted once, where the bot's settings say. `photo` names one of the
@@ -1278,6 +1291,8 @@ export type ErrorCode =
   | "access-failed"
   /** A managed-bots request was refused (not a manager, unknown bot) or failed. */
   | "bots-failed"
+  /** Telegram refused to read or change the bot's inline mode. */
+  | "inline-failed"
   /** A widget action was refused (invalid layout or data, unknown widget) or failed. */
   | "widget-failed"
   /** The permission relay could not ask the owner. */
@@ -1382,6 +1397,17 @@ export interface BotSettings {
   inlineQueryPlaceholder?: string;
 }
 
+export const INLINE_ACTIONS = ["status", "on", "off"] as const;
+export type InlineAction = (typeof INLINE_ACTIONS)[number];
+
+/** The bot's inline mode, as getMe reports it after an inline request. */
+export interface InlineState {
+  username: string;
+  on: boolean;
+  /** The input hint; absent means Telegram's default. */
+  placeholder?: string;
+}
+
 /** Settings the bot may change on itself (Bot API 10.5 setMySettings); left out stays unchanged. */
 export interface MySettings {
   supportsInlineQueries?: boolean;
@@ -1479,6 +1505,7 @@ export type Response =
       admin?: AdminOutcome;
       access?: AccessOutcome;
       bots?: BotsOutcome;
+      inline?: InlineState;
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
       permission?: PermissionOutcome;
@@ -2466,6 +2493,24 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "bots":
       return { id, type, sessionId, ...parseBotsAsk(record) };
+    case "inline": {
+      const { action, placeholder } = record;
+      if (typeof action !== "string" || !(INLINE_ACTIONS as readonly string[]).includes(action)) {
+        throw new ProtocolError(`action must be one of ${INLINE_ACTIONS.join(", ")}`);
+      }
+      if (placeholder === undefined) {
+        return { id, type, sessionId, action: action as InlineAction };
+      }
+      if (action !== "on") {
+        throw new ProtocolError("only on takes a placeholder");
+      }
+      if (typeof placeholder !== "string" || placeholder.length > LIMITS.inlinePlaceholder) {
+        throw new ProtocolError(
+          `placeholder must be text of at most ${LIMITS.inlinePlaceholder} characters ("" for Telegram's default)`,
+        );
+      }
+      return { id, type, sessionId, action: "on", placeholder };
+    }
     case "welcome-post": {
       const welcomeId = optionalInteger(record, "welcomeId");
       if (welcomeId === undefined || welcomeId <= 0) {
