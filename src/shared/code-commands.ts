@@ -94,6 +94,7 @@ export const WIRE_CALLS = [
   "storage",
   "history",
   "stickers",
+  "chatAction",
   "log",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];

@@ -5,6 +5,13 @@ import path from "node:path";
 import { STORAGE_OPS, type StorageNamespace, type StorageOp } from "../shared/apps.js";
 import { type ButtonRows, parseButtons } from "../shared/buttons.js";
 import {
+  CHAT_ACTION_DEFAULT_MS,
+  CHAT_ACTION_MAX_MS,
+  CHAT_ACTIONS,
+  type ChatAction,
+  isChatAction,
+} from "../shared/chat-actions.js";
+import {
   CODE_STORAGE_MAX_KEYS,
   CODE_STORAGE_MAX_VALUE,
   type CodeCommandSpec,
@@ -83,6 +90,11 @@ export interface CodeCommandsHost {
     action: Record<string, unknown>,
     actor: { userId: number; owner: boolean },
   ) => Promise<unknown>;
+  /**
+   * Shows a chat action ("choosing a sticker…") in the run's chat and thread
+   * for `ms`, or stops it (no action). The bot's next message there ends it too.
+   */
+  chatAction?: (target: RunTarget, action: ChatAction | undefined, ms: number) => void;
 }
 
 export interface CodeCommandsDeps {
@@ -132,6 +144,8 @@ export class CodeCommands {
   /** Recent run times per command and person, for the rate limit. */
   readonly #recent = new Map<string, number[]>();
   readonly #pushes = new Map<string, PendingPush>();
+  /** Runs showing a chat action, so it is stopped when they end. */
+  readonly #showing = new WeakSet<RunTarget>();
 
   constructor(deps: CodeCommandsDeps) {
     this.#deps = deps;
@@ -329,6 +343,10 @@ export class CodeCommands {
         ended = true;
         clearTimeout(killTimer);
         this.#children.delete(child);
+        if (this.#showing.has(target)) {
+          this.#showing.delete(target);
+          this.#deps.host.chatAction?.(target, undefined, 0);
+        }
         const error =
           spawnError ??
           (timedOut
@@ -403,6 +421,27 @@ export class CodeCommands {
   }
 
   async #call(
+    name: string,
+    spec: CodeCommandSpec,
+    invocation: Invocation,
+    target: RunTarget,
+    call: WireCall,
+    args: Record<string, unknown>,
+    timeLeft: () => number,
+  ): Promise<unknown> {
+    const result = await this.#dispatch(name, spec, invocation, target, call, args, timeLeft);
+    // A message from the run ends its chat action, as a message ends Telegram's.
+    if (
+      this.#showing.has(target) &&
+      (call === "send" || call === "media" || (call === "stickers" && args.op === "send"))
+    ) {
+      this.#showing.delete(target);
+      this.#deps.host.chatAction?.(target, undefined, 0);
+    }
+    return result;
+  }
+
+  async #dispatch(
     name: string,
     spec: CodeCommandSpec,
     invocation: Invocation,
@@ -497,12 +536,42 @@ export class CodeCommands {
         return this.#push(name, invocation, target, args, timeLeft);
       case "stickers":
         return this.#stickers(invocation, target, args);
+      case "chatAction":
+        return this.#chatAction(target, args);
       case "log": {
         const text = requireText(args.text, "text", 2000);
         this.#deps.events.info("commands.log", text, { command: name });
         return {};
       }
     }
+  }
+
+  /** A chat action in the run's own chat: `{action, durationMs?}`, or `{stop: true}`. */
+  #chatAction(target: RunTarget, args: Record<string, unknown>): unknown {
+    const show = this.#deps.host.chatAction;
+    if (show === undefined) {
+      throw new CallError("this sidecar cannot show chat actions");
+    }
+    if (args.stop === true || args.action === undefined || args.action === null) {
+      this.#showing.delete(target);
+      show(target, undefined, 0);
+      return {};
+    }
+    if (!isChatAction(args.action)) {
+      throw new CallError(`action must be one of ${CHAT_ACTIONS.join(", ")} (or stop: true)`);
+    }
+    const ms = args.durationMs ?? CHAT_ACTION_DEFAULT_MS;
+    if (
+      typeof ms !== "number" ||
+      !Number.isSafeInteger(ms) ||
+      ms < 1000 ||
+      ms > CHAT_ACTION_MAX_MS
+    ) {
+      throw new CallError(`durationMs must be from 1000 to ${CHAT_ACTION_MAX_MS}`);
+    }
+    this.#showing.add(target);
+    show(target, args.action, ms);
+    return {};
   }
 
   #storage(

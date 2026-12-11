@@ -58,6 +58,7 @@ describe("CodeCommands", () => {
   let answers: string[];
   let attached: boolean;
   let stickerCalls: { action: Record<string, unknown>; actor: unknown }[];
+  let actions: { chatId: number; action: string | undefined; ms: number }[];
   let commands: CodeCommands;
   let now: number;
 
@@ -81,6 +82,9 @@ describe("CodeCommands", () => {
     stickers: async (action, actor) => {
       stickerCalls.push({ action, actor });
       return { summary: "ok" };
+    },
+    chatAction: (target, action, ms) => {
+      actions.push({ chatId: target.chatId, action, ms });
     },
   });
 
@@ -122,6 +126,7 @@ describe("CodeCommands", () => {
     pushed = [];
     answers = [];
     stickerCalls = [];
+    actions = [];
     attached = true;
     now = 1_000_000;
     commands = new CodeCommands({
@@ -309,5 +314,36 @@ describe("CodeCommands", () => {
       { kind: "pack", op: "add", name: "cats", source: { messageId: 7, chatId: CHAT } },
     ]);
     expect(stickerCalls[0]?.actor).toEqual({ userId: FRIEND, owner: false });
+  });
+
+  it("shows a chat action in the run's chat until it sends a message", async () => {
+    const command = await spec(`
+      const bad = await call("chatAction", { action: "dancing" });
+      const long = await call("chatAction", { action: "typing", durationMs: 3_600_000 });
+      await call("chatAction", { action: "choose_sticker", durationMs: 30_000 });
+      await call("send", { text: [bad.error.includes("action must be"), long.error.includes("durationMs")].join(" ") });
+    `);
+    await commands.run("cat", command, call(), target());
+    expect(sent[0]?.text).toBe("true true");
+    expect(actions).toEqual([
+      { chatId: CHAT, action: "choose_sticker", ms: 30_000 },
+      { chatId: CHAT, action: undefined, ms: 0 },
+    ]);
+  });
+
+  it("stops a chat action the run left on when it ends, and stops on request", async () => {
+    const command = await spec(`
+      await call("chatAction", { action: "typing" });
+      await call("chatAction", { stop: true });
+      await call("chatAction", { action: "choose_sticker" });
+    `);
+    await commands.run("cat", command, call(), target());
+    expect(actions.map((one) => one.action)).toEqual([
+      "typing",
+      undefined,
+      "choose_sticker",
+      undefined,
+    ]);
+    expect(actions[0]?.ms).toBe(60_000);
   });
 });

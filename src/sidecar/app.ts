@@ -3173,6 +3173,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         await sendText(target.chatId, text, target.threadId, target.by);
       },
       stickers: (action, actor) => stickers.run(parseStickersAction(action), actor),
+      chatAction: (target, action, ms) => {
+        if (action === undefined) {
+          typing.stop(target.chatId, target.threadId);
+        } else {
+          typing.start(target.chatId, target.threadId, action, ms);
+        }
+      },
     },
   });
 

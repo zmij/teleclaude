@@ -115,6 +115,10 @@ Everything a run does stays in the chat (and thread) it was run in.
   and 256 KiB a value, within `storage-bytes`. It lives in the bot's database.
 - `push(to, task, {data, wait, model})`: see below.
 - `stickers(action)`: sticker operations, once the sidecar has them (see below).
+- `chatAction(action, {durationMs})`: a status under the chat's title while the run works, one of
+  Telegram's chat actions (`typing`, `choose_sticker`, `upload_photo`, … as the `chat_action` tool
+  takes them): for `durationMs` (default 60 s, at most 5 minutes), until the run sends a message
+  (`send`, `media` or a sticker), or until the run ends. `chatAction(null)` stops it.
 - `log(text)`: a line in the sidecar's log.
 - `call(name, args)`: any call by name, for the wire protocol below.
 
@@ -298,9 +302,10 @@ can be written in any language:
 
 1. The first line the program reads is the invocation (above, with `v: 1`).
 2. It writes calls, one JSON object a line: `{"id": 1, "call": "send", "args": {"text": "Hi"}}`.
-   Calls are `send`, `edit`, `react`, `media`, `delete`, `push`, `storage`, `history`, `stickers`
-   and `log`; their arguments are the SDK's, with the message id as `message` (`messages` for
-   several) and the storage operation as `op`.
+   Calls are `send`, `edit`, `react`, `media`, `delete`, `push`, `storage`, `history`, `stickers`,
+   `chatAction` (`{action, durationMs}` or `{stop: true}`) and `log`; their arguments are the
+   SDK's, with the message id as `message` (`messages` for several) and the storage operation as
+   `op`.
 3. The sidecar answers each, possibly out of order: `{"id": 1, "ok": true, "result": {...}}` or
    `{"id": 1, "ok": false, "error": "..."}`.
 4. The run ends when the program exits. A line over 1 MiB stops it.
