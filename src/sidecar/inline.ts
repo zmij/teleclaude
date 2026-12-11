@@ -1,0 +1,510 @@
+/**
+ * Inline mode (#184, docs/design/inline-mode.md): answers `@bot <query>` typed
+ * in any chat from the `inline:` config, without a model. The first word of
+ * the query picks a handler by keyword; the rest is its argument.
+ *
+ * - Access is by user (a query names no chat): the owner gets every handler,
+ *   people with DM access the handlers open to them, people with group-only
+ *   access nothing unless `group-users`, strangers an empty answer.
+ * - Answers are always personal (`is_personal`) and cached here per user,
+ *   query and offset for `cache`, the same time Telegram is told.
+ * - The query is untrusted and never reaches the session; logs carry the
+ *   handler, user id, chat type and outcome, the query text only at debug.
+ */
+
+import type { InlineConfig, InlineHandler, InlineHandlerType } from "../shared/inline.js";
+import { MAX_INLINE_RESULTS } from "../shared/inline.js";
+import type { SenderAccess } from "../shared/protocol.js";
+import type { Logger } from "../shared/telemetry/logger.js";
+import type { InlineUpdate } from "./telegram.js";
+
+/** A result list for answerInlineQuery (results are Bot API InlineQueryResult objects). */
+export interface InlineAnswer {
+  results: Record<string, unknown>[];
+  /** Seconds Telegram may cache it (per user: answers are always personal). */
+  cacheTime: number;
+  /** The offset of the next page; absent or "" when there is none. */
+  nextOffset?: string;
+  /** The button above the results (InlineQueryResultsButton). */
+  button?: { text: string; web_app: { url: string } };
+}
+
+/** An app a person may open, for the `apps` handler. */
+export interface InlineApp {
+  id: string;
+  title: string;
+  /** Its direct link (t.me/<bot>?startapp=…); absent when none is set up. */
+  link?: string;
+}
+
+/** What the `apps` handler needs from the bot's Mini Apps. */
+export interface InlineApps {
+  /** Whether Mini App launches are set up, so the launcher opens inside Telegram. */
+  readonly launches: boolean;
+  /** The bot's launcher: the list of apps the person may open. */
+  launcherUrl(): string;
+  /** The apps a person may open. */
+  openable(userId: number): Promise<InlineApp[]>;
+}
+
+/** A sticker of a set, as getStickerSet returns it (the parts read here). */
+export interface InlineSticker {
+  fileId: string;
+  emoji?: string;
+}
+
+export interface InlineDeps {
+  config: InlineConfig;
+  ownerId: number;
+  accessOf: (userId: number) => SenderAccess;
+  botUsername: () => string;
+  /** answerInlineQuery, always personal. */
+  answer: (queryId: string, answer: InlineAnswer) => Promise<void>;
+  /** The bot's Mini Apps, when it has any (`apps:`). */
+  apps?: () => InlineApps | undefined;
+  /** The stickers of a set the bot made, by its short name (without _by_<bot>). */
+  stickerSet?: (pack: string) => Promise<InlineSticker[]>;
+  events: Logger;
+  now?: () => number;
+}
+
+/** Counts since start-up, for the `inline` status. Never query text. */
+export interface InlineCounts {
+  /** Answers per handler (keyword), and for the menu and empty answers. */
+  answered: Record<string, number>;
+  /** Chosen results per handler (only with inline feedback on). */
+  chosen: Record<string, number>;
+  /** Queries from people without inline access, answered empty. */
+  strangers: number;
+  /** Different people with access who sent queries. */
+  people: number;
+}
+
+export interface InlineSummary {
+  handlers: {
+    keyword: string;
+    type: InlineHandlerType;
+    access: string;
+    description?: string;
+  }[];
+  default?: string;
+  menu: boolean;
+  groupUsers: boolean;
+  cacheSeconds: number;
+  counts: InlineCounts;
+}
+
+/** How long strangers' empty answers are cached (Telegram's default). */
+export const STRANGER_CACHE_SECONDS = 300;
+/** How long a sticker set's list is kept before asking Telegram again. */
+export const STICKER_SET_TTL_MS = 5 * 60_000;
+/** At most this many answers are kept in the cache. */
+const MAX_CACHED = 2000;
+/** An answer that failed (Telegram refused a lookup) is cached this briefly. */
+const FAILED_CACHE_SECONDS = 5;
+
+const EMPTY = "(empty)";
+const MENU = "(menu)";
+
+interface Computed {
+  answer: InlineAnswer;
+  /** The handler that answered, MENU, or EMPTY. */
+  handler: string;
+  outcome: "answered" | "empty" | "no-access" | "failed";
+  /** Kept in our cache (apps answers aren't: they follow publishes and access changes at once). */
+  cache: boolean;
+}
+
+type Person = "owner" | "access" | "none";
+
+export class InlineService {
+  readonly #d: InlineDeps;
+  readonly #cache = new Map<
+    string,
+    { answer: InlineAnswer; handler: string; outcome: Computed["outcome"]; until: number }
+  >();
+  readonly #sets = new Map<string, { stickers: InlineSticker[]; at: number }>();
+  readonly #answered = new Map<string, number>();
+  readonly #chosen = new Map<string, number>();
+  readonly #people = new Set<number>();
+  #strangers = 0;
+
+  constructor(deps: InlineDeps) {
+    this.#d = deps;
+  }
+
+  get config(): InlineConfig {
+    return this.#d.config;
+  }
+
+  async onUpdate(update: InlineUpdate): Promise<void> {
+    if (update.kind === "chosen") {
+      this.#onChosen(update);
+      return;
+    }
+    const started = this.#now();
+    const computed = await this.compute(
+      update.from.id,
+      update.query,
+      update.offset,
+      update.from.isBot,
+    );
+    if (computed.outcome === "no-access") {
+      this.#strangers++;
+    } else {
+      this.#people.add(update.from.id);
+      this.#answered.set(computed.handler, (this.#answered.get(computed.handler) ?? 0) + 1);
+    }
+    try {
+      await this.#d.answer(update.id, computed.answer);
+    } catch (error) {
+      this.#d.events.warn("inline.answer_failed", "Telegram refused an inline answer", {
+        handler: computed.handler,
+        user_id: update.from.id,
+        error: (error as Error).message,
+      });
+      return;
+    }
+    if (computed.outcome === "no-access") {
+      // Counted, not logged per query.
+      return;
+    }
+    const attributes = {
+      handler: computed.handler,
+      user_id: update.from.id,
+      chat_type: update.chatType,
+      outcome: computed.outcome,
+      results: computed.answer.results.length,
+      ms: this.#now() - started,
+    };
+    if (this.#d.events.enabled("debug")) {
+      this.#d.events.debug("inline.answered", "answered an inline query", {
+        ...attributes,
+        query_start: update.query.slice(0, 32),
+      });
+    } else {
+      this.#d.events.info("inline.answered", "answered an inline query", attributes);
+    }
+  }
+
+  /** The answer to one query; exported for tests. */
+  async compute(userId: number, query: string, offset: string, isBot = false): Promise<Computed> {
+    const person = isBot ? "none" : this.#person(userId);
+    if (person === "none") {
+      return {
+        answer: { results: [], cacheTime: STRANGER_CACHE_SECONDS },
+        handler: EMPTY,
+        outcome: "no-access",
+        cache: false,
+      };
+    }
+    const normalized = query.trim().replace(/\s+/g, " ");
+    const key = `${userId}\u0000${normalized}\u0000${offset}`;
+    const now = this.#now();
+    const cached = this.#cache.get(key);
+    if (cached !== undefined && cached.until > now) {
+      return {
+        answer: cached.answer,
+        handler: cached.handler,
+        outcome: cached.outcome,
+        cache: true,
+      };
+    }
+    const computed = await this.#compute(userId, person, normalized, offset);
+    if (computed.cache && computed.answer.cacheTime > 0) {
+      if (this.#cache.size >= MAX_CACHED) {
+        this.#evict(now);
+      }
+      this.#cache.set(key, {
+        answer: computed.answer,
+        handler: computed.handler,
+        outcome: computed.outcome,
+        until: now + computed.answer.cacheTime * 1000,
+      });
+    }
+    return computed;
+  }
+
+  /** Drops every cached answer (after a config or access change). */
+  clearCache(): void {
+    this.#cache.clear();
+    this.#sets.clear();
+  }
+
+  summary(): InlineSummary {
+    const config = this.#d.config;
+    return {
+      handlers: [...config.handlers.values()].map((handler) => ({
+        keyword: handler.keyword,
+        type: handler.type,
+        access:
+          typeof handler.access === "string"
+            ? handler.access
+            : `${handler.access.users.length} listed people`,
+        ...(handler.description !== undefined && { description: handler.description }),
+      })),
+      ...(config.default !== undefined && { default: config.default }),
+      menu: config.menu,
+      groupUsers: config.groupUsers,
+      cacheSeconds: Math.round(config.cacheMs / 1000),
+      counts: {
+        answered: Object.fromEntries(this.#answered),
+        chosen: Object.fromEntries(this.#chosen),
+        strangers: this.#strangers,
+        people: this.#people.size,
+      },
+    };
+  }
+
+  async #compute(userId: number, person: Person, query: string, offset: string): Promise<Computed> {
+    const config = this.#d.config;
+    const cacheTime = Math.round(config.cacheMs / 1000);
+    const empty = (): Computed => ({
+      answer: { results: [], cacheTime },
+      handler: EMPTY,
+      outcome: "empty",
+      cache: true,
+    });
+    if (query === "") {
+      return config.menu ? this.#menu(userId, person, cacheTime) : empty();
+    }
+    const word = (query.split(" ")[0] as string).toLowerCase();
+    let handler = config.handlers.get(word);
+    let argument = query.slice(word.length).trim();
+    if (handler === undefined && config.default !== undefined) {
+      handler = config.handlers.get(config.default);
+      argument = query;
+    }
+    if (handler === undefined || !this.#allows(handler, userId, person)) {
+      return empty();
+    }
+    try {
+      const answer = await this.#run(handler, userId, argument, offset, cacheTime);
+      return {
+        answer,
+        handler: handler.keyword,
+        outcome: answer.results.length === 0 && answer.button === undefined ? "empty" : "answered",
+        cache: handler.type !== "apps",
+      };
+    } catch (error) {
+      this.#d.events.warn("inline.handler_failed", "an inline handler failed", {
+        handler: handler.keyword,
+        user_id: userId,
+        error: (error as Error).message,
+      });
+      return {
+        answer: { results: [], cacheTime: FAILED_CACHE_SECONDS },
+        handler: handler.keyword,
+        outcome: "failed",
+        cache: false,
+      };
+    }
+  }
+
+  async #run(
+    handler: InlineHandler,
+    userId: number,
+    argument: string,
+    offset: string,
+    cacheTime: number,
+  ): Promise<InlineAnswer> {
+    switch (handler.type) {
+      case "static": {
+        const needle = argument.toLowerCase();
+        const results = handler.results
+          .map((result, index) => ({ result, index }))
+          .filter(
+            ({ result }) =>
+              needle === "" ||
+              result.title.toLowerCase().includes(needle) ||
+              (result.description?.toLowerCase().includes(needle) ?? false),
+          )
+          .map(({ result, index }) => ({
+            type: "article",
+            id: resultId(handler.keyword, String(index)),
+            title: result.title,
+            ...(result.description !== undefined && { description: result.description }),
+            ...(result.thumbnail !== undefined && { thumbnail_url: result.thumbnail }),
+            input_message_content: {
+              message_text: result.message.text,
+              ...(result.message.entities.length > 0 && { entities: result.message.entities }),
+            },
+            ...(result.url !== undefined && {
+              reply_markup: {
+                inline_keyboard: [[{ text: result.button ?? "Open", url: result.url }]],
+              },
+            }),
+          }));
+        return { results, cacheTime };
+      }
+      case "apps": {
+        const apps = this.#d.apps?.();
+        if (apps === undefined) {
+          return { results: [], cacheTime };
+        }
+        const openable = await apps.openable(userId);
+        if (openable.length === 0) {
+          return { results: [], cacheTime };
+        }
+        const needle = argument.toLowerCase();
+        const share = handler.offer !== "open";
+        const results = share
+          ? openable
+              .filter(
+                (app) =>
+                  app.link !== undefined &&
+                  (needle === "" ||
+                    app.id.toLowerCase().includes(needle) ||
+                    app.title.toLowerCase().includes(needle)),
+              )
+              .slice(0, MAX_INLINE_RESULTS)
+              .map((app) => ({
+                type: "article",
+                id: resultId(handler.keyword, app.id),
+                title: app.title,
+                description: "Post a link that opens this app",
+                input_message_content: { message_text: `📱 ${app.title}` },
+                reply_markup: { inline_keyboard: [[{ text: "Open", url: app.link as string }]] },
+              }))
+          : [];
+        const open = handler.offer !== "share" && apps.launches;
+        return {
+          results,
+          cacheTime,
+          ...(open && { button: { text: "Open apps", web_app: { url: apps.launcherUrl() } } }),
+        };
+      }
+      case "stickers": {
+        const stickers = await this.#stickers(handler.pack);
+        const matching = stickers
+          .map((sticker, index) => ({ sticker, index }))
+          .filter(({ sticker }) => sticker.emoji !== undefined && argument.includes(sticker.emoji));
+        const list =
+          matching.length > 0 ? matching : stickers.map((sticker, index) => ({ sticker, index }));
+        const start = /^\d{1,6}$/.test(offset) ? Number(offset) : 0;
+        const page = list.slice(start, start + handler.limit);
+        const next = start + handler.limit;
+        return {
+          results: page.map(({ sticker, index }) => ({
+            type: "sticker",
+            id: resultId(handler.keyword, String(index)),
+            sticker_file_id: sticker.fileId,
+          })),
+          cacheTime,
+          nextOffset: next < list.length ? String(next) : "",
+        };
+      }
+    }
+  }
+
+  #menu(userId: number, person: Person, cacheTime: number): Computed {
+    const bot = this.#d.botUsername();
+    const results = [...this.#d.config.handlers.values()]
+      .filter((handler) => this.#allows(handler, userId, person))
+      .slice(0, MAX_INLINE_RESULTS)
+      .map((handler) => ({
+        type: "article",
+        id: resultId("", `menu-${handler.keyword}`),
+        title: handler.keyword,
+        ...(handler.description !== undefined && { description: handler.description }),
+        input_message_content: { message_text: `Try @${bot} ${handler.keyword}` },
+        reply_markup: {
+          inline_keyboard: [
+            [
+              {
+                text: `@${bot} ${handler.keyword}`,
+                switch_inline_query_current_chat: `${handler.keyword} `,
+              },
+            ],
+          ],
+        },
+      }));
+    return {
+      answer: { results, cacheTime },
+      handler: MENU,
+      outcome: results.length === 0 ? "empty" : "answered",
+      cache: true,
+    };
+  }
+
+  #person(userId: number): Person {
+    if (userId === this.#d.ownerId) {
+      return "owner";
+    }
+    switch (this.#d.accessOf(userId)) {
+      case "owner":
+        return "owner";
+      case "dm":
+      case "both":
+        return "access";
+      case "group":
+        return this.#d.config.groupUsers ? "access" : "none";
+      default:
+        return "none";
+    }
+  }
+
+  #allows(handler: InlineHandler, userId: number, person: Person): boolean {
+    if (person === "owner") {
+      return true;
+    }
+    if (person === "none" || handler.access === "owner") {
+      return false;
+    }
+    return handler.access === "access" || handler.access.users.includes(userId);
+  }
+
+  async #stickers(pack: string): Promise<InlineSticker[]> {
+    const load = this.#d.stickerSet;
+    if (load === undefined) {
+      return [];
+    }
+    const now = this.#now();
+    const known = this.#sets.get(pack);
+    if (known !== undefined && now - known.at < STICKER_SET_TTL_MS) {
+      return known.stickers;
+    }
+    const stickers = await load(pack);
+    this.#sets.set(pack, { stickers, at: now });
+    return stickers;
+  }
+
+  #onChosen(update: Extract<InlineUpdate, { kind: "chosen" }>): void {
+    const handler = handlerOf(update.resultId);
+    this.#chosen.set(handler, (this.#chosen.get(handler) ?? 0) + 1);
+    this.#d.events.info("inline.chosen", "someone posted an inline result", {
+      handler,
+      user_id: update.from.id,
+    });
+  }
+
+  #evict(now: number): void {
+    for (const [key, entry] of this.#cache) {
+      if (entry.until <= now) {
+        this.#cache.delete(key);
+      }
+    }
+    // Still full: drop the oldest (Maps keep insertion order).
+    for (const key of this.#cache.keys()) {
+      if (this.#cache.size < MAX_CACHED) {
+        break;
+      }
+      this.#cache.delete(key);
+    }
+  }
+
+  #now(): number {
+    return (this.#d.now ?? Date.now)();
+  }
+}
+
+/** A result id: `<keyword>:<suffix>`, at most 64 bytes, so a chosen result names its handler. */
+function resultId(keyword: string, suffix: string): string {
+  return Buffer.from(`${keyword}:${suffix}`).subarray(0, 64).toString();
+}
+
+/** The handler a result id names; the menu's ids (empty keyword) count as the menu. */
+function handlerOf(id: string): string {
+  const keyword = id.slice(0, Math.max(0, id.indexOf(":")));
+  return keyword === "" ? MENU : keyword;
+}

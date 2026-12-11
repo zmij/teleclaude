@@ -53,6 +53,8 @@ export interface CommandContext {
   settings?: {
     describe: () => Promise<BotSettings>;
     set: (settings: MySettings) => Promise<void>;
+    /** The config's inline: keywords, when it has any: then queries are answered. */
+    keywords?: () => string[];
   };
 }
 
@@ -118,8 +120,8 @@ const INLINE_USAGE = "Usage: /inline [status | on [placeholder] | off]";
 
 /**
  * /inline [status | on [placeholder] | off]: reads or switches the bot's inline
- * mode (setMySettings). Inline queries are not answered yet; turning it on only
- * lets people type `@bot` in any chat.
+ * mode (setMySettings). Queries are answered from the bot's `inline:` config;
+ * without one, turning it on only lets people type `@bot` in any chat.
  */
 async function inlineCommand(args: string, context: CommandContext): Promise<string> {
   const settings = context.settings;
@@ -145,13 +147,17 @@ async function inlineCommand(args: string, context: CommandContext): Promise<str
       return INLINE_USAGE;
     }
     const bot = await settings.describe();
-    return describeInline(bot, verb === "status" ? undefined : verb);
+    return describeInline(bot, verb === "status" ? undefined : verb, settings.keywords?.());
   } catch (error) {
     return `Telegram refused: ${(error as Error).message}`;
   }
 }
 
-function describeInline(bot: BotSettings, changed: string | undefined): string {
+function describeInline(
+  bot: BotSettings,
+  changed: string | undefined,
+  keywords: string[] | undefined,
+): string {
   const on = bot.supportsInlineQueries === true;
   const state = `Inline mode is ${on ? "on" : "off"}`;
   const hint = `placeholder: ${bot.inlineQueryPlaceholder === undefined ? "Telegram's default" : `"${bot.inlineQueryPlaceholder}"`}`;
@@ -159,8 +165,14 @@ function describeInline(bot: BotSettings, changed: string | undefined): string {
   if (changed === "on" && !on) {
     lines.push("Telegram still reports it off; it may take a moment to apply.");
   }
-  if (on) {
-    lines.push(`Inline queries (@${bot.username} …) are not answered yet.`);
+  if (keywords === undefined) {
+    if (on) {
+      lines.push(
+        `Inline queries (@${bot.username} …) are not answered: there is no inline: config.`,
+      );
+    }
+  } else {
+    lines.push(`Keywords: ${keywords.map((keyword) => `@${bot.username} ${keyword}`).join(", ")}.`);
   }
   return lines.join("\n");
 }

@@ -52,6 +52,7 @@ import {
   type GuardRules,
   type GuardSourceKey,
 } from "./guard.js";
+import { type InlineConfig, parseInlineConfig } from "./inline.js";
 import { WELCOME_SOURCE_KEYS, type WelcomeSourceKey } from "./join-source.js";
 import { isReactionEmoji } from "./reactions.js";
 import {
@@ -385,6 +386,8 @@ export interface BotConfig {
    * source and the repositories apps may read through `github` routes (#186).
    */
   github?: GithubAccessConfig;
+  /** Inline mode (`inline:`): what `@bot <query>` answers in any chat (#184). */
+  inline?: InlineConfig;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -1037,6 +1040,7 @@ export function parseConfig(
           "webhooks",
           "apps",
           "github",
+          "inline",
         ],
         where,
       );
@@ -1071,6 +1075,23 @@ export function parseConfig(
           }
           throw new ConfigError((cause as Error).message);
         }
+      }
+      let inline: InlineConfig | undefined;
+      if (bot.inline !== undefined && bot.inline !== null) {
+        try {
+          inline = parseInlineConfig(bot.inline, `${where}.inline`);
+        } catch (cause) {
+          throw new ConfigError((cause as Error).message);
+        }
+      }
+      const appsHandler =
+        inline === undefined
+          ? undefined
+          : [...inline.handlers.values()].find((handler) => handler.type === "apps");
+      if (appsHandler !== undefined && bot.apps === undefined) {
+        throw new ConfigError(
+          `${where}.inline.handlers.${appsHandler.keyword}: an apps handler needs apps: configured for this bot`,
+        );
       }
       if (apps !== undefined && webhooks === undefined) {
         throw new ConfigError(
@@ -1217,6 +1238,7 @@ export function parseConfig(
         ...(webhooks !== undefined && { webhooks }),
         ...(apps !== undefined && { apps }),
         ...(github !== undefined && { github }),
+        ...(inline !== undefined && { inline }),
         ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
       });
     }

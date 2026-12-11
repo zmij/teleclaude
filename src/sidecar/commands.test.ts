@@ -269,7 +269,7 @@ describe("answerCommand", () => {
     );
     on = true;
     expect(await run("inline", "on  Search  things ")).toBe(
-      "Inline mode is on (placeholder: Telegram's default).\nInline queries (@test_bot …) are not answered yet.",
+      "Inline mode is on (placeholder: Telegram's default).\nInline queries (@test_bot …) are not answered: there is no inline: config.",
     );
     expect(changes).toEqual([
       { supportsInlineQueries: true },

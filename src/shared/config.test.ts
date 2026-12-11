@@ -33,6 +33,19 @@ telegram:
 `;
 
 describe("parseConfig", () => {
+  it("reads a bot's inline block", () => {
+    const config = parseConfig(
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    inline:\n      placeholder: hi\n      handlers:\n        x: { type: static, results: [{ title: t, text: t }] }`,
+    );
+    const inline = config.bots.get("a")?.inline;
+    expect(inline?.placeholder).toBe("hi");
+    expect([...(inline?.handlers.keys() ?? [])]).toEqual(["x"]);
+    expect(
+      parseConfig(`telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1`).bots.get("a")
+        ?.inline,
+    ).toBe(undefined);
+  });
+
   it("parses bots, default-bot and projects", () => {
     const config = parseConfig(
       `${twoBots}
@@ -80,6 +93,16 @@ projects:
       /owner-id must be your numeric/,
     ],
     ["an unknown default-bot", `${twoBots}\ndefault-bot: gamma`, /default-bot must name a bot/],
+    [
+      "an inline apps handler without apps",
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    inline:\n      handlers:\n        app: { type: apps }`,
+      /inline\.handlers\.app: an apps handler needs apps:/,
+    ],
+    [
+      "a bad inline block",
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    inline:\n      discovery: triage\n      handlers:\n        x: { type: static, results: [{ title: t, text: t }] }`,
+      /telegram\.a\.inline\.discovery: triage is not supported yet/,
+    ],
     [
       "a project mapped to an unknown bot",
       `${twoBots}\nprojects:\n  /srv/x: gamma`,
