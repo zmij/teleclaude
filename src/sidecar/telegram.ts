@@ -91,6 +91,8 @@ export interface InlineKeyboard {
     callback_data?: string;
     url?: string;
     copy_text?: { text: string };
+    /** A Telegram Mini App (private chats only). */
+    web_app?: { url: string };
   }[][];
 }
 

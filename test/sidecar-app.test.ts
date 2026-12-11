@@ -7515,7 +7515,14 @@ lines.on("line", async (line) => {
       const sent = telegram.sent.at(-1);
       expect(sent?.chatId).toBe(OWNER);
       const keyboard = [...telegram.keyboards.values()].at(-1);
-      const url = keyboard?.inline_keyboard[0]?.[0]?.url as string;
+      // In the private chat: the app as a Mini App, and the entry link for a browser.
+      expect(keyboard?.inline_keyboard[0]?.[0]).toEqual({
+        text: "Open demo",
+        web_app: { url: "https://apps.example.test/tlc/apps/demo/" },
+      });
+      expect(keyboard?.inline_keyboard[1]?.[0]?.text).toBe("Open in browser");
+      expect(sent?.text).toMatch(/open it here in Telegram/);
+      const url = keyboard?.inline_keyboard[1]?.[0]?.url as string;
       expect(url).toMatch(/^https:\/\/apps\.example\.test\/tlc\/_tc\/enter\/[A-Za-z0-9_-]{43}$/);
       const ticket = url.split("/").at(-1) as string;
       expect(JSON.stringify(linked)).not.toContain(ticket);

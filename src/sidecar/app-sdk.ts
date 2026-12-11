@@ -110,6 +110,17 @@ export async function connect(options = {}) {
   if (!mount) {
     throw new AppError(probe.status === 401 ? "unauthorized" : "not_found", probe.status, "not a teleclaude app page");
   }
+  if (probe.status === 401) {
+    // Opened as a Telegram Mini App without a session yet: sign in with the launch data.
+    const tg = globalThis.Telegram && globalThis.Telegram.WebApp;
+    if (tg && tg.initData) {
+      await request(mount + "_tc/auth", {
+        method: "POST",
+        body: JSON.stringify({ initData: tg.initData }),
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+  }
   const context = await request(mount + "_tc/whoami");
   const storageUrl = (ns, key) =>
     mount + "_tc/storage/" + encodeURIComponent(ns) + "/" + encodeURIComponent(key);

@@ -285,6 +285,9 @@ a dashboard, a prototype to click through. The loop:
    The result lists skipped files and every reason a publish is refused.
 3. `app_link` once, to the owner (the default) or a `user_id`: the bot sends that person a
    single-use button; you never see the link. Opening it signs their browser in for up to a week.
+   In a private chat the message also has a button that opens the app inside Telegram, as a Mini
+   App, which keeps working (each launch signs in again); a link with a `param` has only the
+   browser link.
 4. From then on just publish again and tell the person to reload; pages that load the SDK with
    `connect({ reload: "auto" })` reload themselves. Don't send a new link for every version.
 

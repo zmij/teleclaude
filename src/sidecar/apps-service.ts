@@ -41,6 +41,7 @@ import {
   tempName,
   versionDigest,
 } from "./apps-snapshot.js";
+import { type InitDataCheck, splitStartParam } from "./init-data.js";
 
 /**
  * Mini Apps (#154): scratch apps sessions publish and permanent apps from
@@ -64,6 +65,11 @@ export interface LinkDelivery {
   text: string;
   button: string;
   url: string;
+  /**
+   * The app as a Telegram Mini App (its mount), for a `web_app` button in
+   * the person's private chat; the entry link then becomes "Open in browser".
+   */
+  webApp?: { url: string; text: string };
 }
 
 export interface AppsDeps {
@@ -90,6 +96,11 @@ export interface AppsDeps {
    * none is attached (the route then answers 503).
    */
   notifySession?: (event: AppRequestEvent) => boolean;
+  /**
+   * Checks a Telegram Mini App launch's initData (init-data.ts, with the
+   * bot's key); without it, Mini App launches are refused.
+   */
+  checkInitData?: (raw: string, now: number) => InitDataCheck;
   events: Logger;
   now?: () => number;
   /** The home directory, which is never an app folder (tests set it). */
@@ -1049,6 +1060,16 @@ export class AppsService {
           `${app.title}: tap the button to open it. The link works once, for 10 minutes.`,
         button: `Open ${app.title}`.slice(0, 64),
         url: `${this.#deps.config.publicUrl}/_tc/enter/${ticket}`,
+        // A Mini App launch carries no parameter of ours, so only plain opens get one.
+        ...(this.launches &&
+          target.param === undefined && {
+            webApp: {
+              url: this.url(app),
+              text:
+                target.text ??
+                `${app.title}: tap the button to open it here in Telegram. "Open in browser" works once, for 10 minutes.`,
+            },
+          }),
       });
       this.#deps.events.info("apps.link_sent", "an entry link was sent", {
         app: app.id,
@@ -1149,6 +1170,74 @@ export class AppsService {
       user_id: taken.userId,
     });
     return { app, token };
+  }
+
+  /**
+   * Signs a person in from a Telegram Mini App launch (`<mount>_tc/auth`):
+   * checks initData's signature and age, binds a link launch's `start_param`
+   * to this app, decides access as for an entry link, and starts the same
+   * kind of session.
+   */
+  async launch(
+    app: AppRecord,
+    raw: string,
+  ): Promise<
+    { token: string; userId: number } | { status: number; code: string; message: string }
+  > {
+    const check = this.#deps.checkInitData;
+    if (check === undefined) {
+      return { status: 404, code: "not_found", message: "Mini App launches are not set up" };
+    }
+    const checked = check(raw, this.#now());
+    if (!checked.ok) {
+      this.#deps.events.info("apps.launch_refused", "a Mini App launch was refused", {
+        app: app.id,
+        reason: checked.reason,
+      });
+      return {
+        status: 401,
+        code: "unauthorized",
+        message: `launch data refused: ${checked.reason}`,
+      };
+    }
+    const { userId, startParam } = checked.data;
+    let param: string | undefined;
+    if (startParam !== undefined) {
+      const split = splitStartParam(startParam);
+      if (split.app !== app.id) {
+        return { status: 403, code: "forbidden", message: "this launch is for another app" };
+      }
+      param = split.param;
+    }
+    if ((await this.openerAccess(app.spec.access, userId)) === undefined) {
+      this.#deps.events.info("apps.launch_refused", "a Mini App launch was refused", {
+        app: app.id,
+        user_id: userId,
+        reason: "no access",
+      });
+      return { status: 403, code: "forbidden", message: "you may not open this app" };
+    }
+    const token = newToken();
+    const now = this.#now();
+    this.#deps.store.addSession(hashToken(token), {
+      app: app.id,
+      userId,
+      ...(param !== undefined && param !== "" && { param }),
+      createdAt: now,
+      lastAt: now,
+      telegram: true,
+    });
+    this.touch(app);
+    this.#deps.events.info("apps.launched", "a Mini App launch signed someone in", {
+      app: app.id,
+      user_id: userId,
+    });
+    return { token, userId };
+  }
+
+  /** Whether Mini App launches can sign people in. */
+  get launches(): boolean {
+    return this.#deps.checkInitData !== undefined;
   }
 
   /** The person a session cookie stands for, if it is current and they still have access. */

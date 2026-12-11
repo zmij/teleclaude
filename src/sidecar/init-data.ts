@@ -1,0 +1,109 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { Secret } from "../shared/config.js";
+
+/**
+ * Telegram Mini App launch data (`Telegram.WebApp.initData`), checked as
+ * Telegram specifies (https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app):
+ * every field but `hash`, sorted by key and joined as `key=value` lines, is
+ * signed with HMAC-SHA256 under `HMAC-SHA256("WebAppData", bot token)`.
+ * Pure and side-effect free; the key never leaves the closure app.ts keeps.
+ */
+
+/** The longest initData accepted (Telegram's are well under 2 KB). */
+export const INIT_DATA_MAX = 4096;
+/** How old a launch may be. */
+export const INIT_DATA_MAX_AGE_S = 3600;
+/** How far in the future a launch may claim to be (clock skew). */
+export const INIT_DATA_MAX_SKEW_S = 300;
+
+export interface InitData {
+  userId: number;
+  /** When Telegram signed it, in Unix seconds. */
+  authDate: number;
+  /** `startapp` of a link launch. */
+  startParam?: string;
+  /** For link launches: the kind of chat it was opened from. */
+  chatType?: string;
+}
+
+export type InitDataCheck = { ok: true; data: InitData } | { ok: false; reason: string };
+
+/** The signing key, from the bot token: `HMAC-SHA256(key="WebAppData", data=token)`. */
+export function webAppKey(token: Secret): Buffer {
+  return createHmac("sha256", "WebAppData").update(token.reveal()).digest();
+}
+
+/** Checks initData's signature, freshness and user; `nowMs` is the current time. */
+export function checkInitData(raw: string, key: Buffer, nowMs: number): InitDataCheck {
+  if (typeof raw !== "string" || raw === "" || raw.length > INIT_DATA_MAX) {
+    return { ok: false, reason: "no init data, or too long" };
+  }
+  const fields = new Map<string, string>();
+  for (const [name, value] of new URLSearchParams(raw)) {
+    if (fields.has(name)) {
+      return { ok: false, reason: `duplicate field ${name}` };
+    }
+    fields.set(name, value);
+  }
+  const hash = fields.get("hash");
+  if (hash === undefined || !/^[0-9a-f]{64}$/.test(hash)) {
+    return { ok: false, reason: "no hash" };
+  }
+  fields.delete("hash");
+  const check = [...fields.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, value]) => `${name}=${value}`)
+    .join("\n");
+  const expected = createHmac("sha256", key).update(check).digest();
+  if (!timingSafeEqual(expected, Buffer.from(hash, "hex"))) {
+    return { ok: false, reason: "bad signature" };
+  }
+  const authDate = Number(fields.get("auth_date"));
+  if (!Number.isSafeInteger(authDate) || authDate <= 0) {
+    return { ok: false, reason: "no auth_date" };
+  }
+  const now = Math.floor(nowMs / 1000);
+  if (now - authDate > INIT_DATA_MAX_AGE_S) {
+    return { ok: false, reason: "expired" };
+  }
+  if (authDate - now > INIT_DATA_MAX_SKEW_S) {
+    return { ok: false, reason: "from the future" };
+  }
+  const userJson = fields.get("user");
+  if (userJson === undefined) {
+    return { ok: false, reason: "no user" };
+  }
+  let user: unknown;
+  try {
+    user = JSON.parse(userJson);
+  } catch {
+    return { ok: false, reason: "bad user" };
+  }
+  const id = (user as { id?: unknown } | null)?.id;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+    return { ok: false, reason: "bad user" };
+  }
+  if ((user as { is_bot?: unknown }).is_bot === true) {
+    return { ok: false, reason: "a bot" };
+  }
+  const startParam = fields.get("start_param");
+  const chatType = fields.get("chat_type");
+  return {
+    ok: true,
+    data: {
+      userId: id,
+      authDate,
+      ...(startParam !== undefined && startParam !== "" && { startParam }),
+      ...(chatType !== undefined && { chatType }),
+    },
+  };
+}
+
+/**
+ * Splits a link launch's `start_param` (`<id>` or `<id>--<param>`); the
+ * id names the app, the rest is the app's own parameter.
+ */
+export function splitStartParam(value: string): { app: string; param?: string } {
+  const at = value.indexOf("--");
+  return at < 0 ? { app: value } : { app: value.slice(0, at), param: value.slice(at + 2) };
+}

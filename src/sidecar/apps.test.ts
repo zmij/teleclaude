@@ -1,3 +1,4 @@
+import { createHash, createHmac } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
@@ -5,11 +6,12 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type AppRequestEvent, type AppsConfig, DAY_MS } from "../shared/apps.js";
-import { parseConfig } from "../shared/config.js";
+import { parseConfig, Secret } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { SDK_JS } from "./app-sdk.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsError, AppsService, type LinkDelivery } from "./apps-service.js";
+import { checkInitData, webAppKey } from "./init-data.js";
 import { route } from "./routing.js";
 import { MessageStore } from "./store.js";
 import { WebhookServer } from "./webhook-server.js";
@@ -20,6 +22,37 @@ const STRANGER = 43;
 const PUBLIC_URL = "https://apps.example.test/tlc";
 const ORIGIN = "https://apps.example.test";
 const T0 = Date.parse("2026-12-11T12:00:00Z");
+const KEY = webAppKey(new Secret("123456:TEST-not-a-real-token"));
+
+/** Telegram launch data for a person, signed with the test bot's key. */
+function initData(userId: number, extra: Record<string, string> = {}, at = T0): string {
+  const fields: Record<string, string> = {
+    auth_date: String(Math.floor(at / 1000)),
+    query_id: "AAH",
+    user: JSON.stringify({ id: userId, first_name: "Test" }),
+    ...extra,
+  };
+  const check = Object.keys(fields)
+    .sort()
+    .map((key) => `${key}=${fields[key]}`)
+    .join("\n");
+  const hash = createHmac("sha256", KEY).update(check).digest("hex");
+  return new URLSearchParams({ ...fields, hash }).toString();
+}
+
+/** Signs in to an app with launch data; the response. */
+function auth(mount: string, data: string, headers: Record<string, string> = {}) {
+  return fetch(`${h.base}/tlc${mount}_tc/auth`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-teleclaude": "1",
+      origin: ORIGIN,
+      ...headers,
+    },
+    body: JSON.stringify({ initData: data }),
+  });
+}
 
 interface Harness {
   root: string;
@@ -88,6 +121,7 @@ async function harness(config: Partial<AppsConfig> = {}): Promise<Harness> {
     events: new Logger({ level: "debug", sinks: [(record) => logs.push(JSON.stringify(record))] }),
     now: () => clock.now,
     home: path.join(root, "home"),
+    checkInitData: (data, now) => checkInitData(data, KEY, now),
   });
   await service.start();
   const http = new AppsHttp(service);
@@ -1606,6 +1640,101 @@ describe("live events", () => {
   });
 });
 
+describe("Telegram Mini App launches", () => {
+  it("signs a person in from launch data, with the same session as an entry link", async () => {
+    await publish(await folder("demo", { "index.html": "<h1>hi</h1>" }), { access: { dm: true } });
+    const response = await auth("/apps/demo/", initData(FRIEND));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ user: { id: FRIEND } });
+    const setCookie = response.headers.get("set-cookie") as string;
+    expect(setCookie).toMatch(/^tc_demo=[A-Za-z0-9_-]{43}; Path=\/tlc\/apps\/demo\/;/);
+    expect(setCookie).toContain("HttpOnly; Secure; SameSite=None; Partitioned");
+    const cookie = setCookie.split(";")[0] as string;
+    const page = await fetch(`${h.base}/tlc/apps/demo/`, { headers: { cookie } });
+    expect(await page.text()).toBe("<h1>hi</h1>");
+    const who = await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
+    expect(await who.json()).toMatchObject({ user: { id: FRIEND, access: "dm" }, telegram: true });
+    expect(h.logs.join("\n")).not.toContain(cookie.split("=")[1]);
+  });
+
+  it("refuses launch data that is forged, old, or for someone without access", async () => {
+    await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
+    const forged = initData(FRIEND).replace(/hash=[0-9a-f]+/, `hash=${"0".repeat(64)}`);
+    expect((await auth("/apps/demo/", forged)).status).toBe(401);
+    const tampered = initData(STRANGER).replace(String(STRANGER), String(FRIEND));
+    expect((await auth("/apps/demo/", tampered)).status).toBe(401);
+    expect((await auth("/apps/demo/", initData(FRIEND, {}, T0 - 2 * 3600_000))).status).toBe(401);
+    expect((await auth("/apps/demo/", initData(STRANGER))).status).toBe(403);
+    // The owner-only default lets only the owner in.
+    await publish(await folder("mine", { "index.html": "x" }));
+    expect((await auth("/apps/mine/", initData(FRIEND))).status).toBe(403);
+    expect((await auth("/apps/mine/", initData(OWNER))).status).toBe(200);
+  });
+
+  it("needs the header and the app's own origin, and POST", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    expect((await auth("/apps/demo/", initData(OWNER), { "x-teleclaude": "" })).status).toBe(403);
+    expect(
+      (await auth("/apps/demo/", initData(OWNER), { origin: "https://evil.example" })).status,
+    ).toBe(403);
+    const get = await fetch(`${h.base}/tlc/apps/demo/_tc/auth`);
+    expect(get.status).toBe(405);
+    const bad = await fetch(`${h.base}/tlc/apps/demo/_tc/auth`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-teleclaude": "1", origin: ORIGIN },
+      body: JSON.stringify({ initData: 5 }),
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  it("binds a link launch's start_param to its app, and passes the parameter on", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    await publish(await folder("other", { "index.html": "x" }));
+    const elsewhere = initData(OWNER, { start_param: "other" });
+    expect((await auth("/apps/demo/", elsewhere)).status).toBe(403);
+    const response = await auth("/apps/demo/", initData(OWNER, { start_param: "demo--line-42" }));
+    expect(response.status).toBe(200);
+    const cookie = (response.headers.get("set-cookie") as string).split(";")[0] as string;
+    const who = await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
+    expect(await who.json()).toMatchObject({ param: "line-42", telegram: true });
+  });
+
+  it("limits sign-ins per address", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i += 1) {
+      statuses.push((await auth("/apps/demo/", "hash=00")).status);
+    }
+    expect(statuses.slice(0, 20).every((status) => status === 401)).toBe(true);
+    expect(statuses[20]).toBe(429);
+  });
+
+  it("gives a person without a session a page that signs in from Telegram's launch data", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    const page = await fetch(`${h.base}/tlc/apps/demo/`);
+    expect(page.status).toBe(401);
+    const html = await page.text();
+    expect(html).toMatch(/needs an entry link/);
+    expect(html).toContain("tgWebAppData");
+    expect(html).toContain('"/tlc/apps/demo/_tc/auth"');
+    const csp = page.headers.get("content-security-policy") as string;
+    expect(csp).toMatch(/script-src 'nonce-[A-Za-z0-9+/=]+'/);
+    expect(csp).toContain(`connect-src ${PUBLIC_URL}/apps/demo/`);
+    expect(csp).toContain("frame-ancestors https://web.telegram.org https://*.telegram.org");
+  });
+
+  it("offers a Mini App button with private-chat links, but not with a parameter", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    await h.service.run({ kind: "link", app: "demo" }, "s");
+    expect(h.links.at(-1)?.webApp).toEqual({
+      url: `${PUBLIC_URL}/apps/demo/`,
+      text: expect.stringMatching(/open it here in Telegram/),
+    });
+    await h.service.run({ kind: "link", app: "demo", param: "x" }, "s");
+    expect(h.links.at(-1)?.webApp).toBeUndefined();
+  });
+});
+
 describe("the store", () => {
   it("upgrades a schema 32 store with the apps tables", async () => {
     const file = path.join(h.root, "old.sqlite");
@@ -1622,7 +1751,7 @@ describe("the store", () => {
     expect(store.apps.takeTicket("h")).toBeUndefined();
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 36 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
     check.close();
   });
 
@@ -1638,7 +1767,7 @@ describe("the store", () => {
     expect(store.apps.storageGet("poll", "votes", "41", "x")).toMatchObject({ json: "1" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 36 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
     check.close();
   });
 
@@ -1654,7 +1783,34 @@ describe("the store", () => {
     expect(store.apps.channelAccess("ask", "staff")).toEqual([FRIEND]);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 36 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
+    check.close();
+  });
+
+  it("upgrades a schema 36 store with how sessions started, keeping them", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    const cookie = await enter("demo");
+    const file = path.join(h.root, "bot.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec("ALTER TABLE app_sessions DROP COLUMN via; PRAGMA user_version = 36;");
+    db.close();
+    const store = MessageStore.open(file);
+    const hash = createHash("sha256")
+      .update(cookie.split("=")[1] as string)
+      .digest("hex");
+    expect(store.apps.session(hash)).toMatchObject({ app: "demo", userId: OWNER });
+    expect(store.apps.session(hash)?.telegram).toBeUndefined();
+    store.apps.addSession("t", {
+      app: "demo",
+      userId: OWNER,
+      createdAt: 1,
+      lastAt: 1,
+      telegram: true,
+    });
+    expect(store.apps.session("t")?.telegram).toBe(true);
+    store.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
     check.close();
   });
 

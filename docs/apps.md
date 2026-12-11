@@ -12,12 +12,15 @@ So far ([#153](https://github.com/zmij/teleclaude/issues/153), parts
 [#156](https://github.com/zmij/teleclaude/issues/156) and
 [#157](https://github.com/zmij/teleclaude/issues/157)): static files, `static-json` routes,
 per-app **storage** with deterministic routes over it, **model routes** that triage, a helper
-agent or the session answers, and **live events** pushed to open pages. Launching apps as
-Telegram Mini Apps comes in a later part. The design is in [design/apps-sdk.md](design/apps-sdk.md).
+agent or the session answers, and **live events** pushed to open pages. Apps also open **inside
+Telegram** as Mini Apps from a private chat ([#160](https://github.com/zmij/teleclaude/issues/160),
+first part); `app` buttons in messages, the menu button, direct links for groups and `sandbox`
+isolation come next. The design is in [design/apps-sdk.md](design/apps-sdk.md).
 
 - [Setting it up](#setting-it-up)
 - [Publishing](#publishing)
 - [Opening an app: entry links](#opening-an-app-entry-links)
+- [Opening an app inside Telegram](#opening-an-app-inside-telegram)
 - [Who may open an app](#who-may-open-an-app)
 - [The manifest](#the-manifest)
 - [Storage](#storage)
@@ -93,6 +96,31 @@ an **entry link** the bot sends them:
 
 So the loop is: publish, `app_link` once, then publish again and reload as often as you like.
 A person gets at most 5 links an hour (the owner 30).
+
+## Opening an app inside Telegram
+
+In a private chat the link message has two buttons: **Open** with the app's title opens the app as a
+Telegram Mini App, in Telegram itself, and **Open in browser** is the entry link above. A link
+with a `param` has only the entry link, since a Mini App launch can't carry one of ours yet. In a
+group the link stays an entry link (Telegram allows Mini App buttons only in private chats).
+
+The Mini App button points at the app's own URL. Opened there without a session, the page signs
+in with Telegram's launch data (`initData`, which Telegram signs with the bot's token):
+
+- it posts it to `<mount>_tc/auth`, which checks the signature as Telegram specifies, refuses data
+  older than an hour (or more than 5 minutes ahead), and binds a link launch's `start_param`
+  (`<id>` or `<id>--<param>`) to that app;
+- access is decided as for an entry link, for the Telegram user in the data, and the session is
+  the same kind: 24 hours since last use, at most 7 days. Its cookie is
+  `HttpOnly; Secure; SameSite=None; Partitioned`, because Telegram Web opens Mini Apps in a frame;
+  writes still need `X-Teleclaude: 1` from the app's own origin;
+- then the page reloads into the app, keeping the launch data for the app's own
+  `telegram-web-app.js`. The button keeps working: each launch signs in again.
+
+The client library does the same when the page itself is served without a session (`connect()`
+posts `Telegram.WebApp.initData` before asking `whoami`), and `whoami` says `telegram: true` for
+a session from a launch. Sign-ins are limited to 20 a minute per address per app. No BotFather
+step is needed for this; nothing is sent to Telegram but the button.
 
 ## Who may open an app
 
@@ -406,6 +434,8 @@ origin, are refused.
   up in the version's file list, never built from the request.
 - **Entry links and session cookies** are stored hashed and never logged; at `info` the log has
   the app id and the person's id.
+- **Telegram launch data** is checked with a key derived from the bot token, which stays in the
+  sidecar; the data itself is never stored or logged, only why it was refused.
 - **Data the app shows** (route answers, storage values) is people's data: insert it as text,
   never as HTML.
 - **Storage** is checked against the namespace's rights on every request, never against what the

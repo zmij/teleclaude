@@ -473,7 +473,7 @@ describe("the sticker sets table", () => {
     });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 36 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 37 });
     check.close();
     await rm(dir, { recursive: true, force: true });
   });

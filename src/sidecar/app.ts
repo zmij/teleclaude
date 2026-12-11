@@ -77,6 +77,7 @@ import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { DmThreads, DmTopics, dmTopicPort } from "./dm-topics.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
+import { checkInitData, webAppKey } from "./init-data.js";
 import {
   applyManagedAction,
   handleBotsRequest,
@@ -3021,13 +3022,30 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       }
     }
     const threadId = await dmThreads.resolve(link.userId, undefined);
-    const messageIds = await telegram.send(link.userId, link.text, { threadId, replyMarkup });
-    recordSent({ chatId: link.userId, threadId, messageIds, text: link.text, by: "sidecar" });
+    // In the private chat the app can open as a Mini App, with the entry link
+    // as the way into a browser.
+    const text = link.webApp?.text ?? link.text;
+    const privateMarkup: InlineKeyboard =
+      link.webApp === undefined
+        ? replyMarkup
+        : {
+            inline_keyboard: [
+              [{ text: link.button, web_app: { url: link.webApp.url } }],
+              [{ text: "Open in browser", url: link.url }],
+            ],
+          };
+    const messageIds = await telegram.send(link.userId, text, {
+      threadId,
+      replyMarkup: privateMarkup,
+    });
+    recordSent({ chatId: link.userId, threadId, messageIds, text, by: "sidecar" });
     return link.chatId !== undefined && link.chatId < 0
       ? "in their private chat: the group can't take an ephemeral message now"
       : "in their private chat";
   };
   if (bot.apps !== undefined && bot.webhooks !== undefined) {
+    // The Mini App signing key, derived once from the token; never logged.
+    const appsKey = webAppKey(bot.token);
     apps = new AppsService({
       config: bot.apps,
       basePath: bot.webhooks.basePath,
@@ -3040,6 +3058,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           await telegram.memberStatus(chatId, userId),
         ),
       sendLink: sendAppLink,
+      checkInitData: (raw, now) => checkInitData(raw, appsKey, now),
       notifyOwner: async (text) => {
         await sendText(bot.ownerId, text, undefined, "sidecar", { silent: true });
       },
