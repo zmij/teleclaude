@@ -78,10 +78,19 @@ export interface WatchSessionEvent {
   event: WatchItemEvent;
 }
 
+/**
+ * How a repository's events arrive: `poll` (the default) asks GitHub every
+ * interval; `webhook` waits for GitHub to deliver them (`webhooks:` in the
+ * bot's config) and is never polled.
+ */
+export type RepoSource = "poll" | "webhook";
+
 /** One watched repository. */
 export interface RepoWatch extends RouteSpec<Route> {
   /** owner/name, lowercase. */
   repo: string;
+  /** Absent means poll. */
+  source?: RepoSource;
   /** The events routed; all of them by default. */
   events: readonly GithubEventName[];
   /** Where a deterministic post goes, and where helpers may post. */
@@ -136,9 +145,14 @@ export interface WatchBacklogEvent {
   count: number;
 }
 
-/** Requests an hour the polls of these watches make. */
+/** Whether a repository is polled (not left to webhooks). */
+export function isPolled(watch: RepoWatch): boolean {
+  return watch.source !== "webhook";
+}
+
+/** Requests an hour the polls of these watches make (webhook repositories make none). */
 export function githubRequestsPerHour(config: GithubWatchConfig): number {
-  return config.repos.length * (3_600_000 / config.intervalMs);
+  return config.repos.filter(isPolled).length * (3_600_000 / config.intervalMs);
 }
 
 /** The placeholders a deterministic post may use. */
@@ -198,5 +212,6 @@ export function describeRepoWatch(watch: RepoWatch, intervalMs: number): string 
       : ` in ${watch.chat}${watch.topic !== undefined ? ` topic ${watch.topic}` : ""}`;
   const events =
     watch.events.length === GITHUB_EVENTS.length ? "all events" : watch.events.join(", ");
-  return `github ${watch.repo} → ${watch.route}${where}, ${events}, every ${Math.round(intervalMs / 60_000)} min`;
+  const how = isPolled(watch) ? `every ${Math.round(intervalMs / 60_000)} min` : "by webhook";
+  return `github ${watch.repo} → ${watch.route}${where}, ${events}, ${how}`;
 }
