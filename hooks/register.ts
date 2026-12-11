@@ -599,6 +599,8 @@ interface AppView {
 
 interface CtlResult {
   ok: boolean;
+  /** `ctl inline`: the bot's inline mode after the request. */
+  inline?: { username: string; on: boolean; placeholder?: string };
   /** `ctl stickers`: what was done, a made sticker file, a set or the sets. No file ids. */
   stickers?: {
     summary: string;
@@ -1130,6 +1132,8 @@ const TOPIC_WATCH_TOOL_NAME = "mcp__teleclaude__topic_watch";
 const ACCESS_TOOL = "access";
 const ACCESS_TOOL_NAME = "mcp__teleclaude__access";
 const BOTS_TOOL = "bots";
+const INLINE_TOOL = "inline";
+const INLINE_TOOL_NAME = "mcp__teleclaude__inline";
 const BOTS_TOOL_NAME = "mcp__teleclaude__bots";
 const APP_PUBLISH_TOOL = "app_publish";
 const APP_PUBLISH_TOOL_NAME = "mcp__teleclaude__app_publish";
@@ -2930,6 +2934,27 @@ export const register: Register = (on, options) => {
         isDeferred: true,
       });
       await $.tool.register({
+        name: INLINE_TOOL,
+        description:
+          "A teleclaude bot's inline mode (people typing @bot in any chat): status reads it; on " +
+          'turns it on, optionally setting the placeholder shown in the input field ("" for ' +
+          "Telegram's default); off turns it off. Change it only on the owner's instructions. " +
+          "teleclaude does not answer inline queries yet, so @bot shows no results.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["status", "on", "off"] },
+            placeholder: {
+              type: "string",
+              description: "With on: the input field's hint; left out, it stays as it was.",
+            },
+            bot: { type: "string", description: "The bot; defaults to the latest one." },
+          },
+          required: ["action"],
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
         name: BOTS_TOOL,
         description:
           "Bots a teleclaude bot manages (Telegram's Bot Management Mode, turned on for the " +
@@ -4485,6 +4510,39 @@ export const register: Register = (on, options) => {
       : { deny: failure(result) };
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: answering the command request failed" },
+  );
+
+  on("tool.run", { tool: INLINE_TOOL_NAME }, async ($, e) => {
+    if (e.agentId !== undefined && botOfAgent(e.agentId) !== undefined) {
+      return { deny: "inline mode is for the main session" };
+    }
+    const input = e as unknown as Record<string, unknown>;
+    const bot =
+      typeof input.bot === "string" && input.bot !== ""
+        ? input.bot
+        : (lastChat?.bot ?? (await defaultBot($)));
+    if (bot === undefined) {
+      return { deny: "no default bot for this project; name one" };
+    }
+    const action = typeof input.action === "string" ? input.action : "status";
+    const args = ["inline", `--action=${action}`];
+    if (typeof input.placeholder === "string") {
+      args.push(`--placeholder=${input.placeholder}`);
+    }
+    const result = await ctl($, args, bot);
+    const inline = result.inline;
+    if (!result.ok || inline === undefined) {
+      return { deny: failure(result) };
+    }
+    const hint =
+      inline.placeholder === undefined ? "Telegram's default" : JSON.stringify(inline.placeholder);
+    return {
+      result: inline.on
+        ? `@${inline.username}: inline mode on (placeholder: ${hint}). Inline queries are not answered yet.`
+        : `@${inline.username}: inline mode off.`,
+    };
+  }).catch((_$, e, next) =>
+    next.called ? next(e) : { deny: "teleclaude: the inline request failed" },
   );
 
   on("tool.run", { tool: BOTS_TOOL_NAME }, async ($, e) => {

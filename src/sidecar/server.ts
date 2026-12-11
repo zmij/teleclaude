@@ -30,6 +30,8 @@ import {
   type HistoryMessage,
   type HistoryRange,
   type InfoResult,
+  type InlineAction,
+  type InlineState,
   type KeepResult,
   type KeepUntil,
   type MediaSummary,
@@ -251,6 +253,8 @@ export interface SidecarServerOptions {
   admin?: (chatId: number | undefined, action: AdminAction) => Promise<AdminOutcome>;
   /** Who may reach the session: list, revoke, or ask the owner to grant. Throws to refuse. */
   access?: (ask: AccessAsk) => Promise<AccessOutcome>;
+  /** Reads or changes the bot's inline mode. Throws when Telegram refuses. */
+  inline?: (action: InlineAction, placeholder?: string) => Promise<InlineState>;
   /** Bots this bot manages: list, create, rotate, access, profile. Throws to refuse. */
   bots?: (ask: BotsAsk) => Promise<BotsOutcome>;
   /** Posts a helper's welcome for a pending join (welcome-request). Throws to refuse. */
@@ -1550,6 +1554,24 @@ export class SidecarServer {
           this.#write(connection, { type: "response", id, ok: true, guard });
         } catch (error) {
           this.#respond(connection, id, "guard-failed", error as Error);
+        }
+        return;
+      }
+      case "inline": {
+        if (request.action !== "status" && !this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.inline;
+        if (run === undefined) {
+          this.#respond(connection, id, "inline-failed", "this sidecar cannot change inline mode");
+          return;
+        }
+        try {
+          const inline = await run(request.action, request.placeholder);
+          this.#write(connection, { type: "response", id, ok: true, inline });
+        } catch (error) {
+          this.#respond(connection, id, "inline-failed", error as Error);
         }
         return;
       }
