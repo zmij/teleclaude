@@ -229,6 +229,8 @@ export const EVENT_TYPE = /^[a-z][a-z0-9_.-]{0,39}$/;
 
 /** Requests per person per minute to an app's storage API (`_tc/storage`). */
 export const STORAGE_API_RATE = { count: 120, windowMs: 60_000 };
+/** Mini App sign-ins (`_tc/auth`) per address per app. */
+export const AUTH_RATE = { count: 20, windowMs: 60_000 };
 
 /** An entry link's lifetime, and a session's (sliding, and at most). */
 export const TICKET_TTL_MS = 10 * 60 * 1000;

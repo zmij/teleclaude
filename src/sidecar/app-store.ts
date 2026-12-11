@@ -34,7 +34,8 @@ export const APPS_SCHEMA = `
     user_id     INTEGER NOT NULL,
     param       TEXT,
     created_at  INTEGER NOT NULL,
-    last_at     INTEGER NOT NULL
+    last_at     INTEGER NOT NULL,
+    via         TEXT                  -- 'telegram': started from a Mini App launch (initData)
   );
   CREATE INDEX IF NOT EXISTS app_sessions_by_app ON app_sessions (app);
   CREATE TABLE IF NOT EXISTS app_tickets (
@@ -123,6 +124,8 @@ export interface AppSession {
   param?: string;
   createdAt: number;
   lastAt: number;
+  /** Started from a Telegram Mini App launch (initData), not an entry link. */
+  telegram?: boolean;
 }
 
 interface AppRow {
@@ -425,7 +428,7 @@ export class AppStore {
   addSession(hash: string, session: AppSession): void {
     this.#db
       .prepare(
-        "INSERT INTO app_sessions (token_hash, app, user_id, param, created_at, last_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO app_sessions (token_hash, app, user_id, param, created_at, last_at, via) VALUES (?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         hash,
@@ -434,16 +437,24 @@ export class AppStore {
         session.param ?? null,
         session.createdAt,
         session.lastAt,
+        session.telegram === true ? "telegram" : null,
       );
   }
 
   session(hash: string): AppSession | undefined {
     const row = this.#db
       .prepare(
-        "SELECT app, user_id, param, created_at, last_at FROM app_sessions WHERE token_hash = ?",
+        "SELECT app, user_id, param, created_at, last_at, via FROM app_sessions WHERE token_hash = ?",
       )
       .get(hash) as
-      | { app: string; user_id: number; param: string | null; created_at: number; last_at: number }
+      | {
+          app: string;
+          user_id: number;
+          param: string | null;
+          created_at: number;
+          last_at: number;
+          via: string | null;
+        }
       | undefined;
     return row === undefined
       ? undefined
@@ -453,6 +464,7 @@ export class AppStore {
           ...(row.param !== null && { param: row.param }),
           createdAt: row.created_at,
           lastAt: row.last_at,
+          ...(row.via === "telegram" && { telegram: true }),
         };
   }
 

@@ -79,7 +79,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 36;
+const SCHEMA_VERSION = 37;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -852,6 +852,13 @@ export class MessageStore {
     db.exec(APP_STORAGE_SCHEMA); // 33 → 34: Mini Apps' storage
     db.exec(STICKER_SETS_SCHEMA); // 34 → 35: the sticker sets the bot created
     db.exec(APP_CHANNELS_SCHEMA); // 35 → 36: Mini Apps' named event channels
+    const appSessionColumns = db.prepare("PRAGMA table_info(app_sessions)").all() as {
+      name: string;
+    }[];
+    if (!appSessionColumns.some((column) => column.name === "via")) {
+      // 36 → 37: how an app session started ('telegram': a Mini App launch).
+      db.exec("ALTER TABLE app_sessions ADD COLUMN via TEXT");
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

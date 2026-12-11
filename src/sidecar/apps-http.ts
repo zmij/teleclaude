@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import {
   type AppRoute,
+  AUTH_RATE,
   appCsp,
   contentTypeOf,
   EVENTS_CONNECT_RATE,
@@ -55,6 +56,8 @@ interface Person {
   hash?: string;
   /** The session cookie's token, to check the person again while a stream is open. */
   token?: string;
+  /** Signed in from a Telegram Mini App launch. */
+  telegram?: boolean;
 }
 
 export class AppsHttp {
@@ -177,6 +180,105 @@ export class AppsHttp {
     res.end(body);
   }
 
+  /**
+   * `<mount>_tc/auth`: signs a person in from a Telegram Mini App launch.
+   * POST `{"initData": "..."}` (Telegram.WebApp.initData) with `X-Teleclaude: 1`
+   * from the app's own origin; answers with the session cookie. Sessions
+   * from a launch use `SameSite=None; Partitioned`, since Telegram Web opens
+   * Mini Apps in a frame; writes still need the header and the Origin.
+   */
+  async #auth(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    if (req.method !== "POST") {
+      json(res, 405, headers, error("bad_request", "POST only"));
+      return;
+    }
+    if (req.headers["x-teleclaude"] !== "1" || req.headers.origin !== this.#origin) {
+      json(
+        res,
+        403,
+        headers,
+        error("forbidden", "missing X-Teleclaude header or a foreign Origin"),
+      );
+      return;
+    }
+    const wait = this.#limit(`${app.id}:auth`, req, { access: "public" }, AUTH_RATE);
+    if (wait !== undefined) {
+      json(res, 429, headers, error("rate_limited", "too many sign-ins"), {
+        "retry-after": String(wait),
+      });
+      return;
+    }
+    const body = await readJson(req, 8192);
+    if (!body.ok) {
+      json(res, body.status, headers, error(body.code, body.message));
+      return;
+    }
+    const initData = (body.value as { initData?: unknown } | undefined)?.initData;
+    if (typeof initData !== "string") {
+      json(res, 400, headers, error("bad_request", 'expected {"initData": string}'));
+      return;
+    }
+    const outcome = await this.#apps.launch(app, initData);
+    if ("status" in outcome) {
+      json(res, outcome.status, headers, error(outcome.code, outcome.message));
+      return;
+    }
+    const target = `${this.#apps.basePath}${app.mount}`;
+    json(
+      res,
+      200,
+      headers,
+      { user: { id: outcome.userId } },
+      {
+        "set-cookie": `tc_${app.id}=${outcome.token}; Path=${target}; Max-Age=${Math.floor(SESSION_MAX_MS / 1000)}; HttpOnly; Secure; SameSite=None; Partitioned`,
+      },
+    );
+  }
+
+  /**
+   * The page a person without a session gets. Opened as a Telegram Mini App
+   * (the launch data is in the URL fragment as `tgWebAppData`), it signs in
+   * through `_tc/auth` and reloads, keeping the fragment for the app's own
+   * telegram-web-app.js; anywhere else it asks for an entry link.
+   */
+  #launchPage(res: ServerResponse, app: AppRecord, headers: Record<string, string>): void {
+    const target = `${this.#apps.basePath}${app.mount}`;
+    const nonce = randomBytes(16).toString("base64");
+    const message = `${app.title} needs an entry link: ask the bot (or its session) to send you one.`;
+    const script = this.#apps.launches
+      ? `<script nonce="${nonce}">(function(){` +
+        `var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m)return;` +
+        `var p=document.getElementById("m"),k="tc_auth_"+${JSON.stringify(app.id)};` +
+        `var tried=Number(sessionStorage.getItem(k)||0);` +
+        `if(Date.now()-tried<15000){p.textContent="This browser didn't keep the app's sign-in. Open it in the Telegram app, or ask the bot for an entry link.";return;}` +
+        `p.textContent="Opening "+${JSON.stringify(app.title)}+"…";` +
+        `fetch(${JSON.stringify(`${target}_tc/auth`)},{method:"POST",credentials:"same-origin",` +
+        `headers:{"Content-Type":"application/json","X-Teleclaude":"1"},` +
+        `body:JSON.stringify({initData:decodeURIComponent(m[1])})})` +
+        `.then(function(r){return r.json().then(function(b){if(r.ok){sessionStorage.setItem(k,String(Date.now()));location.reload();}` +
+        `else{p.textContent=(b&&b.error&&b.error.message)||"Sign-in failed.";}});})` +
+        `.catch(function(){p.textContent="Sign-in failed; try again.";});})();</script>`
+      : "";
+    const body =
+      `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
+      `<meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title>` +
+      `<p id="m" style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>${script}`;
+    res.writeHead(401, {
+      ...headers,
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#publicUrl}${app.mount}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+    });
+    res.end(body);
+  }
+
   async #app(
     req: IncomingMessage,
     res: ServerResponse,
@@ -185,6 +287,10 @@ export class AppsHttp {
   ): Promise<void> {
     const method = req.method ?? "GET";
     const headers = this.#headers(app);
+    if (rest === `${TC_SEGMENT}/auth`) {
+      await this.#auth(req, res, app, headers);
+      return;
+    }
     const token = cookie(req, `tc_${app.id}`);
     const identified = token === undefined ? undefined : await this.#apps.identify(app, token);
     let person: Person | undefined;
@@ -195,6 +301,7 @@ export class AppsHttp {
         ...(identified.session.param !== undefined && { param: identified.session.param }),
         hash: identified.hash,
         token: token as string,
+        ...(identified.session.telegram === true && { telegram: true }),
       };
     } else if (app.spec.access === "public") {
       if (!this.#admitVisitor(req)) {
@@ -210,12 +317,7 @@ export class AppsHttp {
       if (api || method !== "GET") {
         json(res, 401, headers, error("unauthorized", "no session: ask the bot for an entry link"));
       } else {
-        page(
-          res,
-          401,
-          `${app.title} needs an entry link: ask the bot (or its session) to send you one.`,
-          headers,
-        );
+        this.#launchPage(res, app, headers);
       }
       return;
     }
@@ -310,7 +412,7 @@ export class AppsHttp {
         version: app.version,
         user: { ...(person.userId !== undefined && { id: person.userId }), access: person.access },
         ...(person.param !== undefined && { param: person.param }),
-        telegram: false,
+        telegram: person.telegram === true,
       });
       return;
     }
