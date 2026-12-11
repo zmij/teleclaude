@@ -53716,6 +53716,14 @@ async function startSidecar(deps) {
       return;
     }
     const by = message.from;
+    if (by?.id === identity.id) {
+      events.debug("topic_watch.own_event", "the bot changed a watched topic itself", {
+        chat_id: chatId,
+        thread_id: threadId,
+        event
+      });
+      return;
+    }
     const name = senderName(by);
     const sessionEvent = {
       type: "topic-watch-event",
