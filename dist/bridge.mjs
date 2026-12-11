@@ -8480,6 +8480,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
           "pins-from",
           "keep-reaction",
           "quiet-notices",
+          "dm-topics",
           "stream-drafts",
           "permission-relay",
           "permission-relay-timeout",
@@ -8511,6 +8512,10 @@ function parseConfig(text, source = "config", managed, options = {}) {
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
+      }
+      const dmTopics = bot["dm-topics"] ?? true;
+      if (typeof dmTopics !== "boolean") {
+        throw new ConfigError(`${where}: dm-topics must be true or false`);
       }
       const streamDrafts = bot["stream-drafts"] ?? false;
       if (typeof streamDrafts !== "boolean") {
@@ -8567,6 +8572,7 @@ function parseConfig(text, source = "config", managed, options = {}) {
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...keepReaction !== void 0 && { keepReaction },
         quietNotices,
+        ...!dmTopics && { dmTopics: false },
         ...streamDrafts && { streamDrafts: true },
         permissionRelay,
         permissionRelayTimeoutMs,

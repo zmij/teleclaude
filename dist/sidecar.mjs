@@ -24643,6 +24643,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
           "pins-from",
           "keep-reaction",
           "quiet-notices",
+          "dm-topics",
           "stream-drafts",
           "permission-relay",
           "permission-relay-timeout",
@@ -24674,6 +24675,10 @@ function parseConfig(text2, source = "config", managed, options = {}) {
       const quietNotices = bot["quiet-notices"] ?? true;
       if (typeof quietNotices !== "boolean") {
         throw new ConfigError(`${where}: quiet-notices must be true or false`);
+      }
+      const dmTopics = bot["dm-topics"] ?? true;
+      if (typeof dmTopics !== "boolean") {
+        throw new ConfigError(`${where}: dm-topics must be true or false`);
       }
       const streamDrafts = bot["stream-drafts"] ?? false;
       if (typeof streamDrafts !== "boolean") {
@@ -24730,6 +24735,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
         pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
         ...keepReaction !== void 0 && { keepReaction },
         quietNotices,
+        ...!dmTopics && { dmTopics: false },
         ...streamDrafts && { streamDrafts: true },
         permissionRelay,
         permissionRelayTimeoutMs,
@@ -31415,6 +31421,1842 @@ function describeScope(scope) {
 }
 __name(describeScope, "describeScope");
 
+// src/sidecar/telegram.ts
+var import_grammy = __toESM(require_mod2(), 1);
+import { createWriteStream } from "node:fs";
+import { rename, rm } from "node:fs/promises";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+
+// src/sidecar/telemetry.ts
+import { monitorEventLoopDelay } from "node:perf_hooks";
+
+// src/shared/telemetry/metrics.ts
+function seriesKey(attributes) {
+  return JSON.stringify(
+    Object.entries(attributes).filter(([, value]) => value !== void 0).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  );
+}
+__name(seriesKey, "seriesKey");
+function plain(attributes) {
+  const out = {};
+  for (const [key, value] of Object.entries(attributes)) {
+    if (value !== void 0) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+__name(plain, "plain");
+var Instrument = class {
+  constructor(definition, kind) {
+    this.definition = definition;
+    this.kind = kind;
+  }
+  definition;
+  kind;
+  static {
+    __name(this, "Instrument");
+  }
+};
+var Counter = class extends Instrument {
+  static {
+    __name(this, "Counter");
+  }
+  #series = /* @__PURE__ */ new Map();
+  add(value = 1, attributes = {}) {
+    if (this.kind === "counter" && value < 0) {
+      return;
+    }
+    const key = seriesKey(attributes);
+    const series = this.#series.get(key);
+    if (series === void 0) {
+      this.#series.set(key, { attributes: plain(attributes), value });
+    } else {
+      series.value += value;
+    }
+  }
+  collect() {
+    return {
+      ...this.#meta(),
+      points: [...this.#series.values()].map(({ attributes, value }) => ({ attributes, value }))
+    };
+  }
+  #meta() {
+    const { name, description, unit } = this.definition;
+    return { name, description, unit: unit ?? "1", kind: this.kind };
+  }
+};
+var ObservableGauge = class extends Instrument {
+  static {
+    __name(this, "ObservableGauge");
+  }
+  #observe;
+  constructor(definition, observe) {
+    super(definition, "gauge");
+    this.#observe = observe;
+  }
+  collect() {
+    const { name, description, unit } = this.definition;
+    let points = [];
+    try {
+      const observed = this.#observe();
+      if (typeof observed === "number" && Number.isFinite(observed)) {
+        points = [{ attributes: {}, value: observed }];
+      } else if (Array.isArray(observed)) {
+        points = observed.filter((point) => Number.isFinite(point.value)).map((point) => ({ attributes: plain(point.attributes), value: point.value }));
+      }
+    } catch {
+    }
+    return { name, description, unit: unit ?? "1", kind: "gauge", points };
+  }
+};
+var Histogram = class extends Instrument {
+  static {
+    __name(this, "Histogram");
+  }
+  #bounds;
+  #series = /* @__PURE__ */ new Map();
+  constructor(definition, bounds) {
+    super(definition, "histogram");
+    this.#bounds = [...bounds].sort((a, b) => a - b);
+  }
+  get bounds() {
+    return this.#bounds;
+  }
+  record(value, attributes = {}) {
+    if (!Number.isFinite(value)) {
+      return;
+    }
+    const key = seriesKey(attributes);
+    let series = this.#series.get(key);
+    if (series === void 0) {
+      series = {
+        attributes: plain(attributes),
+        counts: new Array(this.#bounds.length + 1).fill(0),
+        count: 0,
+        sum: 0,
+        min: value,
+        max: value
+      };
+      this.#series.set(key, series);
+    }
+    let index = this.#bounds.findIndex((bound) => value <= bound);
+    if (index === -1) {
+      index = this.#bounds.length;
+    }
+    series.counts[index] = series.counts[index] + 1;
+    series.count += 1;
+    series.sum += value;
+    series.min = Math.min(series.min, value);
+    series.max = Math.max(series.max, value);
+  }
+  collect() {
+    const { name, description, unit } = this.definition;
+    return {
+      name,
+      description,
+      unit: unit ?? "1",
+      kind: "histogram",
+      bounds: this.#bounds,
+      points: [...this.#series.values()].map((series) => ({
+        attributes: series.attributes,
+        histogram: {
+          count: series.count,
+          sum: series.sum,
+          bucketCounts: [...series.counts],
+          min: series.min,
+          max: series.max
+        }
+      }))
+    };
+  }
+};
+var MetricsRegistry = class {
+  static {
+    __name(this, "MetricsRegistry");
+  }
+  #instruments = /* @__PURE__ */ new Map();
+  counter(definition) {
+    return this.#add(new Counter(definition, "counter"));
+  }
+  upDown(definition) {
+    return this.#add(new Counter(definition, "updown"));
+  }
+  gauge(definition, observe) {
+    return this.#add(new ObservableGauge(definition, observe));
+  }
+  histogram(definition, bounds) {
+    return this.#add(new Histogram(definition, bounds));
+  }
+  /** Every metric's current values (series with no data are left out). */
+  collect() {
+    return [...this.#instruments.values()].map((instrument) => instrument.collect()).filter((metric) => metric.points.length > 0);
+  }
+  #add(instrument) {
+    const name = instrument.definition.name;
+    if (this.#instruments.has(name)) {
+      throw new Error(`metric ${name} is defined twice`);
+    }
+    this.#instruments.set(name, instrument);
+    return instrument;
+  }
+};
+var CUMULATIVE = 2;
+function nanos2(ms) {
+  return `${BigInt(Math.round(ms)) * 1000000n}`;
+}
+__name(nanos2, "nanos");
+function encodeMetricsLine(metrics, resource, scope, startedAt, now) {
+  const start = nanos2(startedAt);
+  const time = nanos2(now);
+  const encoded = metrics.map((metric) => {
+    const base = { name: metric.name, description: metric.description, unit: metric.unit };
+    if (metric.kind === "histogram") {
+      return {
+        ...base,
+        histogram: {
+          aggregationTemporality: CUMULATIVE,
+          dataPoints: metric.points.map((point) => {
+            const h = point.histogram;
+            return {
+              attributes: keyValues(point.attributes),
+              startTimeUnixNano: start,
+              timeUnixNano: time,
+              count: String(h.count),
+              sum: h.sum,
+              bucketCounts: h.bucketCounts.map(String),
+              explicitBounds: [...metric.bounds ?? []],
+              ...h.min !== void 0 && { min: h.min },
+              ...h.max !== void 0 && { max: h.max }
+            };
+          })
+        }
+      };
+    }
+    const dataPoints = metric.points.map((point) => ({
+      attributes: keyValues(point.attributes),
+      ...metric.kind !== "gauge" && { startTimeUnixNano: start },
+      timeUnixNano: time,
+      ...numberValue(point.value ?? 0)
+    }));
+    if (metric.kind === "gauge") {
+      return { ...base, gauge: { dataPoints } };
+    }
+    return {
+      ...base,
+      sum: {
+        aggregationTemporality: CUMULATIVE,
+        isMonotonic: metric.kind === "counter",
+        dataPoints
+      }
+    };
+  });
+  return JSON.stringify({
+    resourceMetrics: [
+      {
+        resource: { attributes: keyValues(resource) },
+        scopeMetrics: [
+          {
+            scope: {
+              name: scope.name,
+              ...scope.version !== void 0 && { version: scope.version }
+            },
+            metrics: encoded
+          }
+        ]
+      }
+    ]
+  });
+}
+__name(encodeMetricsLine, "encodeMetricsLine");
+function numberValue(value) {
+  return Number.isSafeInteger(value) ? { asInt: String(value) } : { asDouble: value };
+}
+__name(numberValue, "numberValue");
+
+// src/sidecar/telemetry.ts
+function classifyApiError(code) {
+  switch (code) {
+    case 400:
+      return "bad_request";
+    case 401:
+    case 403:
+      return "forbidden";
+    case 404:
+      return "not_found";
+    case 409:
+      return "conflict";
+    case 429:
+      return "rate_limited";
+    default:
+      return code !== void 0 && code >= 500 ? "server" : "error";
+  }
+}
+__name(classifyApiError, "classifyApiError");
+var DURATION_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
+var LAG_BUCKETS = [0.5, 1, 2, 5, 15, 60, 300, 1800];
+var WIDGET_ANSWER_BUCKETS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 12, 15];
+var TRANSCRIPTION_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 300];
+var PERMISSION_BUCKETS = [1, 2, 5, 10, 30, 60, 120, 300, 600, 1800];
+var SidecarTelemetry = class {
+  static {
+    __name(this, "SidecarTelemetry");
+  }
+  registry = new MetricsRegistry();
+  tracer;
+  startedAt;
+  #now;
+  #observations = {};
+  #loopDelay = monitorEventLoopDelay({ resolution: 20 });
+  #timer;
+  #apiRequests;
+  #apiDuration;
+  #rateLimited;
+  #retryAfter;
+  #pollingStops;
+  #updates;
+  #updateLag;
+  #routed;
+  #backlogHeld;
+  #tagged;
+  #peers;
+  #sent;
+  #sessionEvents;
+  #unattachedEvents;
+  #ipcRequests;
+  #ipcDuration;
+  #transcriptions;
+  #transcriptionDuration;
+  #pruned;
+  #kept;
+  #pins;
+  #widgetQueries;
+  #widgetAnswers;
+  #widgetAnswerDuration;
+  #permissionRequests;
+  #permissionOutcomes;
+  #permissionDuration;
+  #alerts;
+  #tokens;
+  #metered;
+  constructor(options = {}) {
+    this.#now = options.now ?? Date.now;
+    this.startedAt = this.#now();
+    this.tracer = options.tracer ?? new Tracer({ enabled: false });
+    this.#loopDelay.enable();
+    const r = this.registry;
+    this.#apiRequests = r.counter({
+      name: "teleclaude.telegram.requests",
+      description: "Bot API calls, by method and outcome",
+      unit: "{request}"
+    });
+    this.#apiDuration = r.histogram(
+      {
+        name: "teleclaude.telegram.request.duration",
+        description: "Bot API call duration (getUpdates excluded: it long-polls)",
+        unit: "s"
+      },
+      DURATION_BUCKETS
+    );
+    this.#rateLimited = r.counter({
+      name: "teleclaude.telegram.rate_limited",
+      description: "Bot API calls refused with 429 Too Many Requests",
+      unit: "{request}"
+    });
+    this.#retryAfter = r.counter({
+      name: "teleclaude.telegram.retry_after",
+      description: "Total retry_after Telegram asked for on 429 refusals",
+      unit: "s"
+    });
+    this.#pollingStops = r.counter({
+      name: "teleclaude.polling.stops",
+      description: "Times polling stopped, by reason",
+      unit: "{stop}"
+    });
+    this.#updates = r.counter({
+      name: "teleclaude.updates",
+      description: "Telegram updates received, by type",
+      unit: "{update}"
+    });
+    this.#updateLag = r.histogram(
+      {
+        name: "teleclaude.update.lag",
+        description: "Time from a message being sent to the sidecar receiving it",
+        unit: "s"
+      },
+      LAG_BUCKETS
+    );
+    this.#routed = r.counter({
+      name: "teleclaude.messages.routed",
+      description: "Received messages, by what routing did with them",
+      unit: "{message}"
+    });
+    this.#backlogHeld = r.counter({
+      name: "teleclaude.backlog.held",
+      description: "Late messages kept but not delivered (offline backlog)",
+      unit: "{message}"
+    });
+    this.#peers = r.counter({
+      name: "teleclaude.peers.messages",
+      description: "Peer-bot messages that would reach the session, by outcome (deliver, peer-rate-limited, peer-loop)",
+      unit: "{message}"
+    });
+    this.#tagged = r.counter({
+      name: "teleclaude.tags.matched",
+      description: "Messages with a watched hashtag, by tag and target (session, triage, agent, or none when only kept or left out by from: allowed)",
+      unit: "{message}"
+    });
+    this.#sent = r.counter({
+      name: "teleclaude.messages.sent",
+      description: "Messages the bot sent, by who sent them (session or sidecar)",
+      unit: "{message}"
+    });
+    this.#sessionEvents = r.counter({
+      name: "teleclaude.session.events",
+      description: "Events pushed to sessions, by type",
+      unit: "{event}"
+    });
+    this.#unattachedEvents = r.counter({
+      name: "teleclaude.session.events.unattached",
+      description: "Events for the attached session while none was attached",
+      unit: "{event}"
+    });
+    this.#ipcRequests = r.counter({
+      name: "teleclaude.ipc.requests",
+      description: "IPC requests, by type and outcome (ok or the error code)",
+      unit: "{request}"
+    });
+    this.#ipcDuration = r.histogram(
+      { name: "teleclaude.ipc.request.duration", description: "IPC request duration", unit: "s" },
+      DURATION_BUCKETS
+    );
+    this.#transcriptions = r.counter({
+      name: "teleclaude.transcriptions",
+      description: "Transcriptions run, by outcome",
+      unit: "{transcription}"
+    });
+    this.#transcriptionDuration = r.histogram(
+      { name: "teleclaude.transcription.duration", description: "Transcription time", unit: "s" },
+      TRANSCRIPTION_BUCKETS
+    );
+    this.#pruned = r.counter({
+      name: "teleclaude.store.pruned",
+      description: "Messages deleted past the retention period",
+      unit: "{message}"
+    });
+    this.#kept = r.counter({
+      name: "teleclaude.store.kept",
+      description: "Messages given their own retention, by reason (keep, reaction)",
+      unit: "{message}"
+    });
+    this.#pins = r.counter({
+      name: "teleclaude.store.pins",
+      description: "Pins recorded, by how the bot learned of them",
+      unit: "{pin}"
+    });
+    this.#widgetQueries = r.counter({
+      name: "teleclaude.widget.queries",
+      description: "Widget requests, by route (session, or why they were answered empty at once)",
+      unit: "{request}"
+    });
+    this.#widgetAnswers = r.counter({
+      name: "teleclaude.widget.answers",
+      description: "Widget requests answered, by who answered (a handler, or auto-empty)",
+      unit: "{request}"
+    });
+    this.#widgetAnswerDuration = r.histogram(
+      {
+        name: "teleclaude.widget.answer.duration",
+        description: "Time from a widget request to its answer, by who answered",
+        unit: "s"
+      },
+      WIDGET_ANSWER_BUCKETS
+    );
+    this.#alerts = r.counter({
+      name: "teleclaude.alerts",
+      description: "Owner alerts by kind and phase (raised, sent, suppressed by the cooldown, recovered, failed to send)",
+      unit: "{alert}"
+    });
+    const token = /* @__PURE__ */ __name((name, description) => r.counter({ name: `gen_ai.client.inference.usage.${name}`, description, unit: "{token}" }), "token");
+    this.#tokens = {
+      input: token("input_tokens", "Input (prompt) tokens used, including cached tokens"),
+      output: token("output_tokens", "Output tokens used"),
+      cacheRead: token("cache_read.input_tokens", "Input tokens served from the prompt cache"),
+      cacheWrite: token("cache_write.input_tokens", "Input tokens written to the prompt cache")
+    };
+    this.#metered = r.counter({
+      name: "teleclaude.meters",
+      description: "Requests that carried a meter, by route and whether they made a message",
+      unit: "{request}"
+    });
+    this.#permissionRequests = r.counter({
+      name: "teleclaude.permission.requests",
+      description: "Permission prompts put to the owner in Telegram",
+      unit: "{request}"
+    });
+    this.#permissionOutcomes = r.counter({
+      name: "teleclaude.permission.outcomes",
+      description: "Relayed permission prompts decided, by outcome (allowed, denied, timed-out, closed-app, ...)",
+      unit: "{request}"
+    });
+    this.#permissionDuration = r.histogram(
+      {
+        name: "teleclaude.permission.duration",
+        description: "Time from a relayed permission prompt to its outcome, by outcome",
+        unit: "s"
+      },
+      PERMISSION_BUCKETS
+    );
+    const o = /* @__PURE__ */ __name(() => this.#observations, "o");
+    const seconds = /* @__PURE__ */ __name((ms) => ms === void 0 ? void 0 : ms / 1e3, "seconds");
+    r.gauge(
+      { name: "teleclaude.build.info", description: "Always 1; the resource carries the version" },
+      () => 1
+    );
+    r.gauge(
+      {
+        name: "teleclaude.start_time",
+        description: "When the sidecar started (Unix time)",
+        unit: "s"
+      },
+      () => this.startedAt / 1e3
+    );
+    r.gauge({ name: "teleclaude.polling.active", description: "1 while polling Telegram" }, () => {
+      const active = o().pollingActive;
+      return active === void 0 ? void 0 : active() ? 1 : 0;
+    });
+    r.gauge(
+      {
+        name: "teleclaude.polling.last_ok",
+        description: "When getUpdates last succeeded (Unix time)",
+        unit: "s"
+      },
+      () => seconds(o().lastPollOkAt?.())
+    );
+    r.gauge(
+      {
+        name: "teleclaude.update.last",
+        description: "When the last update arrived (Unix time)",
+        unit: "s"
+      },
+      () => seconds(o().lastUpdateAt?.())
+    );
+    r.gauge(
+      {
+        name: "teleclaude.ipc.connections",
+        description: "Open IPC connections",
+        unit: "{connection}"
+      },
+      () => o().ipcConnections?.()
+    );
+    r.gauge(
+      { name: "teleclaude.ipc.sessions", description: "Registered sessions", unit: "{session}" },
+      () => o().ipcSessions?.()
+    );
+    r.gauge(
+      { name: "teleclaude.ipc.attached", description: "1 while a session is attached" },
+      () => {
+        const attached = o().ipcAttached;
+        return attached === void 0 ? void 0 : attached() ? 1 : 0;
+      }
+    );
+    r.gauge(
+      {
+        name: "teleclaude.transcription.queue",
+        description: "Voice notes waiting to be transcribed",
+        unit: "{transcription}"
+      },
+      () => o().transcriptionQueue?.()
+    );
+    r.gauge(
+      { name: "teleclaude.polls.open", description: "Open polls", unit: "{poll}" },
+      () => o().pollsOpen?.()
+    );
+    r.gauge(
+      {
+        name: "teleclaude.admin.pending",
+        description: "Admin actions waiting for the owner's confirmation",
+        unit: "{action}"
+      },
+      () => o().adminPending?.()
+    );
+    r.gauge(
+      { name: "teleclaude.widgets", description: "Widgets in flight", unit: "{widget}" },
+      () => o().widgets?.()
+    );
+    r.gauge(
+      {
+        name: "teleclaude.permission.pending",
+        description: "Relayed permission prompts waiting for an answer",
+        unit: "{request}"
+      },
+      () => o().permissionsPending?.()
+    );
+    r.gauge(
+      {
+        name: "teleclaude.typing.active",
+        description: "Chats showing the bot typing",
+        unit: "{chat}"
+      },
+      () => o().typingActive?.()
+    );
+    r.gauge(
+      { name: "teleclaude.store.size", description: "The store's database file", unit: "By" },
+      () => o().storeBytes?.()
+    );
+    r.gauge(
+      { name: "teleclaude.process.memory.rss", description: "Resident memory", unit: "By" },
+      () => process.memoryUsage().rss
+    );
+    r.gauge(
+      {
+        name: "teleclaude.event_loop.delay",
+        description: "Event-loop delay, p99 since the previous snapshot",
+        unit: "s"
+      },
+      () => {
+        const p99 = this.#loopDelay.percentile(99) / 1e9;
+        this.#loopDelay.reset();
+        return Number.isFinite(p99) && p99 > 0 ? p99 : void 0;
+      }
+    );
+  }
+  /** Where the gauges read from (the app sets these once its parts exist). */
+  observe(observations) {
+    this.#observations = { ...this.#observations, ...observations };
+  }
+  apiCall(method, outcome, seconds, retryAfter) {
+    this.#apiRequests.add(1, { method, outcome });
+    if (seconds !== void 0 && method !== "getUpdates") {
+      this.#apiDuration.record(seconds, { method });
+    }
+    if (outcome === "rate_limited") {
+      this.#rateLimited.add(1, { method });
+      if (retryAfter !== void 0 && retryAfter > 0) {
+        this.#retryAfter.add(retryAfter);
+      }
+    }
+  }
+  pollingStopped(reason) {
+    this.#pollingStops.add(1, { reason });
+  }
+  update(type, lagSeconds) {
+    this.#updates.add(1, { type });
+    if (lagSeconds !== void 0 && lagSeconds >= 0) {
+      this.#updateLag.record(lagSeconds);
+    }
+  }
+  routed(action) {
+    this.#routed.add(1, { action });
+  }
+  backlogHeld(count) {
+    this.#backlogHeld.add(count);
+  }
+  /** A message with a watched tag; `tag` is one of the watched tags, so labels stay bounded. */
+  tagged(tag, target) {
+    this.#tagged.add(1, { tag, target });
+  }
+  /** A peer bot's message that would reach the session: delivered or held back by a guard. */
+  peer(outcome) {
+    this.#peers.add(1, { outcome });
+  }
+  /**
+   * A session's meter: its tokens per model on the GenAI usage counters
+   * (strictly positive measurements only, as the conventions ask), and the
+   * request itself. The modality is `unknown`: usage reports don't split it.
+   */
+  metered(meter, session, message) {
+    this.#metered.add(1, { "teleclaude.route": meter.route, "teleclaude.message": message });
+    for (const model of meter.models) {
+      const attributes = {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": "anthropic",
+        "gen_ai.token.modality": "unknown",
+        "gen_ai.response.model": model.model,
+        "teleclaude.session": session,
+        "teleclaude.route": meter.route
+      };
+      const counts = [
+        [this.#tokens.input, model.input + model.cacheRead + model.cacheWrite],
+        [this.#tokens.output, model.output],
+        [this.#tokens.cacheRead, model.cacheRead],
+        [this.#tokens.cacheWrite, model.cacheWrite]
+      ];
+      for (const [counter, count] of counts) {
+        if (count > 0) {
+          counter.add(count, attributes);
+        }
+      }
+    }
+  }
+  sent(by, count) {
+    if (count > 0) {
+      this.#sent.add(count, { by });
+    }
+  }
+  sessionEvent(type, delivered) {
+    if (delivered) {
+      this.#sessionEvents.add(1, { type });
+    } else {
+      this.#unattachedEvents.add(1, { type });
+    }
+  }
+  ipcRequest(type, outcome, seconds) {
+    this.#ipcRequests.add(1, { type, outcome });
+    this.#ipcDuration.record(seconds, { type });
+  }
+  transcription(outcome, seconds) {
+    this.#transcriptions.add(1, { outcome });
+    this.#transcriptionDuration.record(seconds);
+  }
+  kept(count, reason = "keep") {
+    if (count > 0) {
+      this.#kept.add(count, { reason });
+    }
+  }
+  widgetQuery(route2) {
+    this.#widgetQueries.add(1, { route: route2 });
+  }
+  widgetAnswer(by, seconds) {
+    this.#widgetAnswers.add(1, { by });
+    this.#widgetAnswerDuration.record(seconds, { by });
+  }
+  alert(kind, phase) {
+    this.#alerts.add(1, { kind, phase });
+  }
+  permissionAsked() {
+    this.#permissionRequests.add(1);
+  }
+  permissionResolved(outcome, seconds) {
+    this.#permissionOutcomes.add(1, { outcome });
+    this.#permissionDuration.record(seconds, { outcome });
+  }
+  pinRecorded(source) {
+    this.#pins.add(1, { source });
+  }
+  pruned(count) {
+    if (count > 0) {
+      this.#pruned.add(count);
+    }
+  }
+  snapshot() {
+    return this.registry.collect();
+  }
+  /** Appends a metrics snapshot to `write` every `intervalMs` (and once at stop). */
+  startWriting(write, resource, scope, intervalMs) {
+    this.stopWriting();
+    const flush = /* @__PURE__ */ __name(() => {
+      try {
+        write(encodeMetricsLine(this.snapshot(), resource, scope, this.startedAt, this.#now()));
+      } catch {
+      }
+    }, "flush");
+    this.#timer = setInterval(flush, intervalMs);
+    this.#timer.unref();
+    this.#flush = flush;
+  }
+  #flush;
+  /** Stops writing snapshots, writing a last one first. */
+  stopWriting() {
+    if (this.#timer !== void 0) {
+      clearInterval(this.#timer);
+      this.#timer = void 0;
+      this.#flush?.();
+    }
+    this.#flush = void 0;
+  }
+  close() {
+    this.stopWriting();
+    this.#loopDelay.disable();
+  }
+};
+
+// src/sidecar/unrecognised.ts
+function describeUpdate(raw) {
+  const type = Object.keys(raw).find((key) => key !== "update_id") ?? "unknown";
+  const chatId = chatIdOf(raw[type]);
+  return { type, ...chatId !== void 0 && { chatId } };
+}
+__name(describeUpdate, "describeUpdate");
+function chatIdOf(payload) {
+  if (typeof payload !== "object" || payload === null) {
+    return void 0;
+  }
+  const { chat, message } = payload;
+  const id = chat?.id;
+  if (typeof id === "number") {
+    return id;
+  }
+  return message === void 0 ? void 0 : chatIdOf(message);
+}
+__name(chatIdOf, "chatIdOf");
+var CONTENT = /* @__PURE__ */ new Set([
+  "text",
+  "caption",
+  "photo",
+  "document",
+  "video",
+  "audio",
+  "voice",
+  "animation",
+  "sticker",
+  "video_note"
+]);
+var SERVICE = /* @__PURE__ */ new Set([
+  "pinned_message",
+  "forum_topic_created",
+  "forum_topic_edited",
+  "forum_topic_closed",
+  "forum_topic_reopened",
+  "general_forum_topic_hidden",
+  "general_forum_topic_unhidden",
+  "boost_added",
+  // Joins and leaves come as chat_member updates too.
+  "new_chat_members",
+  "left_chat_member"
+]);
+var METADATA = /* @__PURE__ */ new Set([
+  "message_id",
+  "message_thread_id",
+  "direct_messages_topic",
+  "from",
+  "sender_chat",
+  "sender_boost_count",
+  "sender_business_bot",
+  "sender_tag",
+  "date",
+  "business_connection_id",
+  "chat",
+  "forward_origin",
+  "is_topic_message",
+  "is_automatic_forward",
+  "reply_to_message",
+  "external_reply",
+  "quote",
+  "reply_to_story",
+  "reply_to_checklist_task_id",
+  "reply_to_poll_option_id",
+  "via_bot",
+  "edit_date",
+  "has_protected_content",
+  "is_from_offline",
+  "is_paid_post",
+  "media_group_id",
+  "author_signature",
+  "paid_star_count",
+  "entities",
+  "caption_entities",
+  "link_preview_options",
+  "effect_id",
+  "show_caption_above_media",
+  "has_media_spoiler",
+  "reply_markup",
+  "ephemeral_message_id",
+  "receiver_user"
+]);
+function unrecognisedMessage(message) {
+  const fields = Object.keys(message).filter((key) => message[key] !== void 0).sort();
+  if (fields.some((field2) => CONTENT.has(field2) || SERVICE.has(field2))) {
+    return void 0;
+  }
+  const unknown = fields.filter((field2) => !METADATA.has(field2));
+  return { kind: unknown.length > 0 ? unknown.join(",") : "none", fields };
+}
+__name(unrecognisedMessage, "unrecognisedMessage");
+var OncePerKind = class {
+  static {
+    __name(this, "OncePerKind");
+  }
+  #window;
+  #seen = /* @__PURE__ */ new Map();
+  /** `windowMs`: how long a kind is held back after it is let through. */
+  constructor(windowMs) {
+    this.#window = windowMs;
+  }
+  /**
+   * Whether to log this kind now: the number held back since it was last let through
+   * (0 the first time), or undefined to hold it back.
+   */
+  admit(kind, now) {
+    const seen = this.#seen.get(kind);
+    if (seen !== void 0 && now < seen.until) {
+      seen.held++;
+      return void 0;
+    }
+    if (seen === void 0 && this.#seen.size >= MAX_KINDS) {
+      this.#forgetExpired(now);
+    }
+    this.#seen.set(kind, { until: now + this.#window, held: 0 });
+    return seen?.held ?? 0;
+  }
+  #forgetExpired(now) {
+    for (const [kind, seen] of this.#seen) {
+      if (now >= seen.until) {
+        this.#seen.delete(kind);
+      }
+    }
+  }
+};
+var MAX_KINDS = 256;
+var UNRECOGNISED_WINDOW_MS = 60 * 60 * 1e3;
+
+// src/sidecar/telegram.ts
+var MAX_MESSAGE_LENGTH = 4096;
+var MissingThreadError = class extends Error {
+  constructor(chatId, threadId) {
+    super(`thread ${threadId} in chat ${chatId} not found`);
+    this.chatId = chatId;
+    this.threadId = threadId;
+    this.name = "MissingThreadError";
+  }
+  chatId;
+  threadId;
+  static {
+    __name(this, "MissingThreadError");
+  }
+};
+function displayName(user) {
+  const name = [user.first_name, user.last_name].filter((part) => typeof part === "string" && part !== "").join(" ");
+  return name === "" ? void 0 : name;
+}
+__name(displayName, "displayName");
+function parseInviteLink(raw) {
+  if (typeof raw !== "object" || raw === null) {
+    return void 0;
+  }
+  const r = raw;
+  const creatorRaw = r.creator;
+  let creator;
+  if (typeof creatorRaw === "object" && creatorRaw !== null && typeof creatorRaw.id === "number") {
+    const name = displayName(creatorRaw);
+    creator = {
+      id: creatorRaw.id,
+      ...typeof creatorRaw.username === "string" && { username: creatorRaw.username },
+      ...name !== void 0 && { name }
+    };
+  }
+  return {
+    ...typeof r.invite_link === "string" && { link: r.invite_link },
+    ...typeof r.name === "string" && r.name !== "" && { name: r.name },
+    ...creator !== void 0 && { creator },
+    ...typeof r.creates_join_request === "boolean" && { approval: r.creates_join_request }
+  };
+}
+__name(parseInviteLink, "parseInviteLink");
+var EPHEMERAL_REPLY_WINDOW_MS = 15e3;
+function parseBoostUpdate(kind, raw) {
+  if (raw === null || typeof raw !== "object") {
+    return void 0;
+  }
+  const u = raw;
+  const chat = u.chat;
+  if (chat === void 0 || typeof chat.id !== "number" || typeof chat.type !== "string") {
+    return void 0;
+  }
+  const boost = kind === "added" ? u.boost : u;
+  if (boost === void 0 || typeof boost.boost_id !== "string") {
+    return void 0;
+  }
+  const rawSource = boost.source;
+  const source = typeof rawSource?.source === "string" && BOOST_SOURCES.includes(rawSource.source) ? rawSource.source : "unknown";
+  const user = rawSource?.user;
+  const base = {
+    chat: {
+      id: chat.id,
+      type: chat.type,
+      ...typeof chat.title === "string" && { title: chat.title }
+    },
+    boostId: boost.boost_id,
+    source,
+    ...user !== void 0 && typeof user.id === "number" && { user }
+  };
+  if (kind === "added") {
+    if (typeof boost.add_date !== "number" || typeof boost.expiration_date !== "number") {
+      return void 0;
+    }
+    return { ...base, kind, addedAt: boost.add_date, expiresAt: boost.expiration_date };
+  }
+  if (typeof u.remove_date !== "number") {
+    return void 0;
+  }
+  return { ...base, kind, removedAt: u.remove_date };
+}
+__name(parseBoostUpdate, "parseBoostUpdate");
+var Telegram = class {
+  static {
+    __name(this, "Telegram");
+  }
+  #token;
+  #api;
+  #log;
+  #activity = new ApiActivity();
+  #fetch;
+  #telemetry;
+  #bot;
+  #environment;
+  constructor(token, log2, options = {}) {
+    this.#token = token;
+    this.#environment = options.environment ?? "production";
+    this.#fetch = options.fetch ?? fetch;
+    this.#api = new import_grammy.Api(token.reveal(), clientOptions(this.#environment, options.fetch).client);
+    this.#api.config.use(this.#observe);
+    this.#log = log2;
+    this.#telemetry = options.telemetry;
+  }
+  get activity() {
+    return this.#activity.snapshot();
+  }
+  /**
+   * Records every Bot API call's outcome: a successful getUpdates is the
+   * polling heartbeat, a failure is the last error (method and Telegram's
+   * description only; payloads are never looked at).
+   */
+  #observe = /* @__PURE__ */ __name(async (prev, method, payload, signal) => {
+    const telemetry = this.#telemetry;
+    const traced = telemetry?.tracer.enabled === true && method !== "getUpdates";
+    const span = traced ? telemetry.tracer.start(`telegram ${method}`, {
+      kind: "client",
+      attributes: { "telegram.method": method }
+    }) : void 0;
+    const started = performance.now();
+    const elapsed = /* @__PURE__ */ __name(() => (performance.now() - started) / 1e3, "elapsed");
+    try {
+      const result = await prev(method, payload, signal);
+      if (result.ok) {
+        if (method === "getUpdates") {
+          this.#activity.pollOk();
+        }
+        telemetry?.apiCall(method, "ok", elapsed());
+      } else {
+        this.#activity.error(method, `${result.error_code}: ${result.description}`);
+        const outcome = classifyApiError(result.error_code);
+        telemetry?.apiCall(method, outcome, elapsed(), result.parameters?.retry_after);
+        span?.setAttribute("telegram.error_code", result.error_code);
+        span?.fail(`${result.error_code}: ${result.description}`);
+      }
+      return result;
+    } catch (error) {
+      if (!signal?.aborted) {
+        this.#activity.error(method, describeError(error));
+        telemetry?.apiCall(method, "network", elapsed());
+        span?.fail(describeError(error));
+      }
+      throw error;
+    } finally {
+      span?.end();
+    }
+  }, "#observe");
+  async identify() {
+    const me = await this.#api.getMe();
+    if (!me.username) {
+      throw new Error("Telegram returned no username for the bot");
+    }
+    return { id: me.id, username: me.username };
+  }
+  async downloadFile(fileId, destination) {
+    const file = await this.#api.getFile(fileId);
+    if (file.file_path === void 0) {
+      throw new Error(
+        "Telegram gave no download path (files over 20 MB cannot be downloaded by bots)"
+      );
+    }
+    if (file.file_size !== void 0 && file.file_size > MAX_DOWNLOAD_BYTES) {
+      throw new Error("the file is larger than the 20 MB bots may download");
+    }
+    const response = await this.#fetch(
+      fileDownloadUrl(this.#token.reveal(), file.file_path, this.#environment)
+    ).catch(() => {
+      throw new Error("could not reach Telegram to download the file");
+    });
+    if (!response.ok || response.body === null) {
+      throw new Error(`Telegram refused the download (HTTP ${response.status})`);
+    }
+    const partial = `${destination}.partial`;
+    let size = 0;
+    const limit = new Transform({
+      transform(chunk, _encoding, done) {
+        size += chunk.length;
+        done(size > MAX_DOWNLOAD_BYTES ? new Error("the file is larger than 20 MB") : null, chunk);
+      }
+    });
+    try {
+      await pipeline(
+        Readable.fromWeb(response.body),
+        limit,
+        createWriteStream(partial, { flags: "wx", mode: 384 })
+      );
+      await rename(partial, destination);
+    } catch (error) {
+      await rm(partial, { force: true });
+      throw error;
+    }
+    return size;
+  }
+  async sendMedia(chatId, files, options) {
+    if (options.replyMarkup !== void 0 && files.length > 1) {
+      throw new Error(
+        "Telegram puts no buttons under an album: send one file, or a text with them"
+      );
+    }
+    if (options.ephemeral !== void 0 && files.length > 1) {
+      throw new Error(
+        "Telegram cannot send an album ephemerally: send the files one at a time, or publicly"
+      );
+    }
+    const send = /* @__PURE__ */ __name((threadId) => files.length === 1 ? this.#sendOne(chatId, files[0], options, threadId).then((id) => [id]) : this.#sendAlbum(chatId, files, options, threadId), "send");
+    try {
+      return await send(options.threadId);
+    } catch (error) {
+      if (options.threadId === void 0 || !isMissingThread(error)) {
+        throw error;
+      }
+      if (options.strictThread === true) {
+        throw new MissingThreadError(chatId, options.threadId);
+      }
+      this.#log(
+        `thread ${options.threadId} in chat ${chatId} is gone; sending to the chat instead`
+      );
+      return send(void 0);
+    }
+  }
+  async sendPhotoFile(chatId, photo, options) {
+    const input = "path" in photo ? new import_grammy.InputFile(photo.path) : photo.fileId;
+    const sent = await this.#api.sendPhoto(chatId, input, {
+      ...options.caption !== void 0 && { caption: options.caption },
+      ...options.threadId !== void 0 && { message_thread_id: options.threadId },
+      ...ephemeralParams(options.ephemeral)
+    });
+    const fileId = sent.photo?.at(-1)?.file_id;
+    return { messageId: sentId(sent, options.ephemeral), ...fileId !== void 0 && { fileId } };
+  }
+  async #sendOne(chatId, file, options, threadId) {
+    const input = new import_grammy.InputFile(file.path);
+    const common = {
+      ...options.caption !== void 0 && { caption: options.caption },
+      ...options.captionEntities !== void 0 && options.captionEntities.length > 0 && {
+        // grammY's MessageEntity is a union of literal types; ours are checked by format.ts.
+        caption_entities: options.captionEntities
+      },
+      ...threadId !== void 0 && { message_thread_id: threadId },
+      ...options.silent === true && { disable_notification: true },
+      ...ephemeralParams(options.ephemeral),
+      ...options.replyMarkup !== void 0 && { reply_markup: options.replyMarkup }
+    };
+    const spoiler = options.spoiler === true ? { has_spoiler: true } : {};
+    const sent = await (async () => {
+      switch (file.kind) {
+        case "photo":
+          return this.#api.sendPhoto(chatId, input, { ...common, ...spoiler });
+        case "video":
+          return this.#api.sendVideo(chatId, input, { ...common, ...spoiler });
+        case "animation":
+          return this.#api.sendAnimation(chatId, input, { ...common, ...spoiler });
+        case "audio":
+          return this.#api.sendAudio(chatId, input, common);
+        case "voice":
+          return this.#api.sendVoice(chatId, input, common);
+        case "document":
+          return this.#api.sendDocument(chatId, input, common);
+      }
+    })();
+    return sentId(sent, options.ephemeral);
+  }
+  async #sendAlbum(chatId, files, options, threadId) {
+    const media = files.map((file, index) => {
+      const item = {
+        type: file.kind,
+        media: new import_grammy.InputFile(file.path),
+        ...index === 0 && options.caption !== void 0 && { caption: options.caption },
+        ...index === 0 && options.captionEntities !== void 0 && options.captionEntities.length > 0 && { caption_entities: options.captionEntities },
+        ...options.spoiler === true && (file.kind === "photo" || file.kind === "video") && { has_spoiler: true }
+      };
+      return item;
+    });
+    const sent = await this.#api.sendMediaGroup(chatId, media, {
+      ...threadId !== void 0 && { message_thread_id: threadId },
+      ...options.silent === true && { disable_notification: true }
+    });
+    return sent.map((message) => message.message_id);
+  }
+  async react(chatId, messageId, reaction) {
+    await this.#api.setMessageReaction(
+      chatId,
+      messageId,
+      // Emoji are checked against Telegram's list by callers; grammY types them
+      // as a union of those.
+      reactionTypes(reaction)
+    );
+  }
+  async describeCustomEmoji(ids) {
+    const result = [];
+    for (let start = 0; start < ids.length; start += 200) {
+      const stickers = await this.#api.getCustomEmojiStickers(ids.slice(start, start + 200));
+      for (const sticker of stickers) {
+        const info2 = customEmojiInfo(sticker);
+        if (info2 !== void 0) {
+          result.push(info2);
+        }
+      }
+    }
+    return result;
+  }
+  async sendTyping(chatId, threadId, action = "typing") {
+    try {
+      await this.#api.sendChatAction(
+        chatId,
+        action,
+        threadId === void 0 ? {} : { message_thread_id: threadId }
+      );
+    } catch (error) {
+      if (threadId === void 0 || !isMissingThread(error)) {
+        throw error;
+      }
+      await this.#api.sendChatAction(chatId, action);
+    }
+  }
+  async send(chatId, text2, options = {}) {
+    const { ephemeral, replyMarkup } = options;
+    let thread = options.threadId;
+    const ids = [];
+    let first = true;
+    const parts = splitFormatted({ text: text2, entities: options.entities ?? [] }, MAX_MESSAGE_LENGTH);
+    for (const [index, { text: part, entities }] of parts.entries()) {
+      const target = ephemeral === void 0 || first ? ephemeral : { receiverId: ephemeral.receiverId };
+      const reply = first && ephemeral === void 0 && options.replyTo !== void 0 ? {
+        reply_parameters: {
+          message_id: options.replyTo,
+          allow_sending_without_reply: true
+        }
+      } : {};
+      first = false;
+      const markup = replyMarkup !== void 0 && index === parts.length - 1 ? { reply_markup: replyMarkup } : {};
+      const extra = {
+        ...ephemeralParams(target),
+        ...reply,
+        ...markup,
+        ...entities.length > 0 && { entities },
+        ...options.linkPreview !== void 0 && {
+          link_preview_options: options.linkPreview
+        },
+        ...options.silent === true && { disable_notification: true }
+      };
+      try {
+        const sent = await this.#api.sendMessage(chatId, part, {
+          ...thread !== void 0 && { message_thread_id: thread },
+          ...extra
+        });
+        ids.push(sentId(sent, target));
+      } catch (error) {
+        if (thread === void 0 || !isMissingThread(error)) {
+          throw error;
+        }
+        if (options.strictThread === true && ids.length === 0) {
+          throw new MissingThreadError(chatId, thread);
+        }
+        this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
+        thread = void 0;
+        ids.push(sentId(await this.#api.sendMessage(chatId, part, extra), target));
+      }
+    }
+    return ids;
+  }
+  async answerCallback(callbackId, text2) {
+    await this.#api.answerCallbackQuery(callbackId, text2 === void 0 ? {} : { text: text2 });
+  }
+  async removeButtons(chatId, messageId) {
+    await this.#api.editMessageReplyMarkup(chatId, messageId, {
+      reply_markup: { inline_keyboard: [] }
+    });
+  }
+  async sendPoll(args) {
+    let message;
+    try {
+      message = await this.#api.raw.sendPoll(args);
+    } catch (error) {
+      if (args.message_thread_id === void 0 || !isMissingThread(error)) {
+        throw error;
+      }
+      const { message_thread_id: _gone, ...rest } = args;
+      this.#log(`thread ${_gone} in chat ${args.chat_id} is gone; sending the poll to the chat`);
+      message = await this.#api.raw.sendPoll(rest);
+    }
+    if (message.poll === void 0) {
+      throw new Error("Telegram returned no poll");
+    }
+    return { messageId: message.message_id, poll: message.poll };
+  }
+  async stopPoll(chatId, messageId) {
+    return await this.#api.stopPoll(chatId, messageId);
+  }
+  async describeBot() {
+    const me = await this.#api.getMe();
+    return {
+      id: Number(me.id),
+      username: String(me.username ?? ""),
+      canJoinGroups: me.can_join_groups === true,
+      canReadAllGroupMessages: me.can_read_all_group_messages === true,
+      topicsEnabled: me.has_topics_enabled === true,
+      usersCreateTopics: me.allows_users_to_create_topics === true,
+      topicSidebar: me.has_topic_sidebar === true,
+      canManageBots: me.can_manage_bots === true
+    };
+  }
+  async describeGroup(chatId, botId) {
+    const [chat, member] = await Promise.all([
+      this.#api.getChat(chatId),
+      this.#api.getChatMember(chatId, botId)
+    ]);
+    const switchedOn = /* @__PURE__ */ __name((value) => Object.entries(value ?? {}).filter(([key, on]) => key.startsWith("can_") && on === true).map(([key]) => key), "switchedOn");
+    return {
+      id: Number(chat.id),
+      ...typeof chat.title === "string" && { title: chat.title },
+      type: String(chat.type),
+      status: String(member.status),
+      rights: switchedOn(member),
+      isForum: chat.is_forum === true,
+      joinToSend: chat.join_to_send_messages === true,
+      memberPermissions: switchedOn(chat.permissions)
+    };
+  }
+  async memberStatus(chatId, userId) {
+    return (await this.#api.getChatMember(chatId, userId)).status;
+  }
+  async callApi(method, params) {
+    const raw = this.#api.raw;
+    const call = raw[method];
+    if (typeof call !== "function") {
+      throw new Error(`unknown Bot API method ${method}`);
+    }
+    return call.call(this.#api.raw, params);
+  }
+  async setChatPhoto(chatId, path13) {
+    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path13));
+  }
+  async setCommands(commands, scope) {
+    const list = commands.map(({ command, description, ephemeral }) => ({
+      command,
+      description,
+      ...ephemeral === true && { is_ephemeral: true }
+    }));
+    await this.#api.setMyCommands(list, scope === void 0 ? {} : { scope });
+  }
+  get polling() {
+    return this.#bot?.isRunning() ?? false;
+  }
+  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost, onUnrecognised) {
+    if (this.#bot !== void 0) {
+      throw new Error("already polling");
+    }
+    const bot = new import_grammy.Bot(
+      this.#token.reveal(),
+      clientOptions(this.#environment, this.#fetch === fetch ? void 0 : this.#fetch)
+    );
+    bot.api.config.use(this.#observe);
+    bot.use((ctx, next) => {
+      this.#activity.update();
+      const telemetry = this.#telemetry;
+      if (telemetry === void 0) {
+        return next();
+      }
+      const update = ctx.update;
+      const type = Object.keys(update).find((key) => key !== "update_id") ?? "unknown";
+      const date = update[type]?.date;
+      telemetry.update(type, typeof date === "number" ? Date.now() / 1e3 - date : void 0);
+      return telemetry.tracer.withSpan(
+        "telegram update",
+        { kind: "consumer", parent: null, attributes: { "telegram.update.type": type } },
+        () => next()
+      );
+    });
+    if (onWidgetQuery !== void 0) {
+      bot.use((ctx, next) => {
+        const query = ctx.update.widget_query;
+        return query === void 0 ? next() : onWidgetQuery(query);
+      });
+    }
+    if (onManagedBot !== void 0) {
+      bot.use((ctx, next) => {
+        const update = ctx.update.managed_bot;
+        return update === void 0 ? next() : onManagedBot(update);
+      });
+    }
+    if (onBoost !== void 0) {
+      bot.use((ctx, next) => {
+        const raw = ctx.update;
+        const update = raw.chat_boost !== void 0 ? parseBoostUpdate("added", raw.chat_boost) : raw.removed_chat_boost !== void 0 ? parseBoostUpdate("removed", raw.removed_chat_boost) : void 0;
+        if (update !== void 0) {
+          return onBoost(update);
+        }
+        if (raw.chat_boost !== void 0 || raw.removed_chat_boost !== void 0) {
+          this.#log("a boost update could not be read; ignored");
+          return;
+        }
+        return next();
+      });
+    }
+    bot.on("message", (ctx) => onMessage(ctx.message));
+    if (onPoll !== void 0) {
+      bot.on("poll_answer", (ctx) => onPoll({ kind: "answer", answer: ctx.pollAnswer }));
+      bot.on("poll", (ctx) => onPoll({ kind: "poll", poll: ctx.poll }));
+    }
+    if (onReaction !== void 0) {
+      bot.on("message_reaction", (ctx) => {
+        const update = ctx.messageReaction;
+        const user = update.user;
+        const name = user === void 0 ? void 0 : [user.first_name, user.last_name].filter(Boolean).join(" ");
+        return onReaction({
+          kind: "change",
+          chatId: update.chat.id,
+          messageId: update.message_id,
+          ...user !== void 0 && {
+            user: {
+              id: user.id,
+              ...name && { name },
+              ...user.username !== void 0 && { username: user.username }
+            }
+          },
+          ...update.actor_chat !== void 0 && {
+            actor: update.actor_chat.title ?? `chat ${update.actor_chat.id}`
+          },
+          old: update.old_reaction,
+          new: update.new_reaction,
+          date: update.date
+        });
+      });
+      bot.on("message_reaction_count", (ctx) => {
+        const update = ctx.messageReactionCount;
+        return onReaction({
+          kind: "count",
+          chatId: update.chat.id,
+          messageId: update.message_id,
+          counts: update.reactions.map((count) => ({
+            type: count.type,
+            total: count.total_count
+          })),
+          date: update.date
+        });
+      });
+    }
+    if (onCallback !== void 0) {
+      bot.on("callback_query", (ctx) => onCallback(ctx.callbackQuery));
+    }
+    if (onMembership !== void 0) {
+      const member = /* @__PURE__ */ __name((kind, update) => {
+        const u = update;
+        const link = parseInviteLink(u.invite_link);
+        return onMembership({
+          kind,
+          chat: { id: u.chat.id, type: u.chat.type, ...u.chat.title && { title: u.chat.title } },
+          from: u.from,
+          old: u.old_chat_member,
+          new: u.new_chat_member,
+          ...link !== void 0 && { link },
+          ...u.via_join_request === true && { viaJoinRequest: true },
+          ...u.via_chat_folder_invite_link === true && { viaFolderLink: true },
+          date: u.date
+        });
+      }, "member");
+      bot.on("my_chat_member", (ctx) => member("bot", ctx.myChatMember));
+      bot.on("chat_member", (ctx) => member("member", ctx.chatMember));
+      bot.on("chat_join_request", (ctx) => {
+        const r = ctx.chatJoinRequest;
+        const queryId = typeof r.query_id === "string" && r.query_id !== "" ? r.query_id : typeof r.query_id === "number" ? String(r.query_id) : void 0;
+        const link = parseInviteLink(r.invite_link);
+        return onMembership({
+          kind: "join-request",
+          chat: { id: r.chat.id, type: r.chat.type, ...r.chat.title && { title: r.chat.title } },
+          from: r.from,
+          ...r.bio !== void 0 && { bio: r.bio },
+          ...r.invite_link !== void 0 && { inviteLink: r.invite_link.invite_link },
+          ...link !== void 0 && { link },
+          ...queryId !== void 0 && { queryId },
+          date: r.date
+        });
+      });
+    }
+    if (onUnrecognised !== void 0) {
+      bot.use((ctx) => {
+        onUnrecognised(describeUpdate(ctx.update));
+      });
+    }
+    bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
+    this.#bot = bot;
+    bot.start({
+      allowed_updates: [
+        "message",
+        "poll",
+        "poll_answer",
+        "message_reaction",
+        "message_reaction_count",
+        "callback_query",
+        // Membership: the bot's own status, others' (admins only, by name), join requests.
+        "my_chat_member",
+        "chat_member",
+        "chat_join_request",
+        // Requests from widgets (Bot API 10.4); grammY's update list predates it.
+        "widget_query",
+        // Bots this bot manages: created, new token, new owner (Bot API 9.6).
+        "managed_bot",
+        // Group boosts (administrators only, by name).
+        "chat_boost",
+        "removed_chat_boost"
+      ]
+    }).then(
+      () => ({ kind: "stopped" }),
+      (error) => classifyPollingError(error)
+    ).then((end) => {
+      if (this.#bot === bot) {
+        this.#bot = void 0;
+      }
+      onEnd(end);
+    });
+  }
+  async stopPolling() {
+    const bot = this.#bot;
+    this.#bot = void 0;
+    await bot?.stop();
+  }
+};
+function isMissingThread(error) {
+  return error instanceof import_grammy.GrammyError && error.error_code === 400 && /thread not found|topic.*(closed|deleted|not found)/i.test(error.description);
+}
+__name(isMissingThread, "isMissingThread");
+function classifyPollingError(error) {
+  if (error instanceof import_grammy.GrammyError) {
+    if (error.error_code === 409) {
+      return { kind: "conflict" };
+    }
+    if (error.error_code === 401) {
+      return { kind: "unauthorized" };
+    }
+  }
+  return { kind: "error", message: describeError(error) };
+}
+__name(classifyPollingError, "classifyPollingError");
+function describeError(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+__name(describeError, "describeError");
+function reactionTypes(reaction) {
+  if (reaction === void 0) {
+    return [];
+  }
+  const customId = customEmojiIdOf(reaction);
+  return customId !== void 0 ? [{ type: "custom_emoji", custom_emoji_id: customId }] : [{ type: "emoji", emoji: reaction }];
+}
+__name(reactionTypes, "reactionTypes");
+function customEmojiInfo(sticker) {
+  if (sticker.custom_emoji_id === void 0) {
+    return void 0;
+  }
+  return {
+    id: sticker.custom_emoji_id,
+    ...sticker.emoji !== void 0 && { emoji: sticker.emoji },
+    ...sticker.set_name !== void 0 && { setName: sticker.set_name },
+    format: sticker.is_video ? "video" : sticker.is_animated ? "animated" : "static"
+  };
+}
+__name(customEmojiInfo, "customEmojiInfo");
+function ephemeralParams(ephemeral) {
+  if (ephemeral === void 0) {
+    return {};
+  }
+  return {
+    ephemeral_message_parameters: { receiver_user_id: ephemeral.receiverId },
+    ...ephemeral.replyTo !== void 0 && {
+      reply_parameters: { ephemeral_message_id: ephemeral.replyTo }
+    }
+  };
+}
+__name(ephemeralParams, "ephemeralParams");
+function sentId(sent, ephemeral) {
+  if (ephemeral === void 0) {
+    return sent.message_id;
+  }
+  const id = sent.ephemeral_message_id;
+  if (typeof id !== "number") {
+    throw new Error("Telegram returned no ephemeral message id");
+  }
+  return id;
+}
+__name(sentId, "sentId");
+async function callApiAs(token, environment, method, params) {
+  const api = new import_grammy.Api(token.reveal(), clientOptions(environment).client);
+  const raw = api.raw;
+  return raw[method]?.call(api.raw, params);
+}
+__name(callApiAs, "callApiAs");
+function clientOptions(environment, customFetch) {
+  return {
+    client: {
+      environment: environment === "test" ? "test" : "prod",
+      // biome-ignore lint/suspicious/noExplicitAny: grammY types its fetch as node-fetch's; ours is the global one.
+      ...customFetch !== void 0 && { fetch: customFetch }
+    }
+  };
+}
+__name(clientOptions, "clientOptions");
+function fileDownloadUrl(token, filePath, environment) {
+  const prefix2 = environment === "test" ? "test/" : "";
+  return `https://api.telegram.org/file/bot${token}/${prefix2}${filePath}`;
+}
+__name(fileDownloadUrl, "fileDownloadUrl");
+
+// src/sidecar/dm-topics.ts
+var DM_TOPIC_NAMES = {
+  general: "General",
+  status: "Status"
+};
+var DM_TOPICS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS dm_topics (
+    chat_id     INTEGER NOT NULL,
+    role        TEXT    NOT NULL,   -- general | status
+    thread_id   INTEGER NOT NULL,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, role)
+  );
+`;
+var DmTopicStore = class {
+  static {
+    __name(this, "DmTopicStore");
+  }
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  get(chatId, role) {
+    const row = this.#db.prepare("SELECT thread_id FROM dm_topics WHERE chat_id = ? AND role = ?").get(chatId, role);
+    return row?.thread_id;
+  }
+  set(chatId, role, threadId, at = Date.now()) {
+    this.#db.prepare(
+      `INSERT INTO dm_topics (chat_id, role, thread_id, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (chat_id, role) DO UPDATE SET thread_id = excluded.thread_id,
+           created_at = excluded.created_at`
+    ).run(chatId, role, threadId, at);
+  }
+  /** The role a thread of a chat has, if it is one of the standing topics. */
+  roleOf(chatId, threadId) {
+    const row = this.#db.prepare("SELECT role FROM dm_topics WHERE chat_id = ? AND thread_id = ?").get(chatId, threadId);
+    return row?.role;
+  }
+};
+var TOPICS_ENABLED_TTL_MS = 10 * 6e4;
+var CREATE_RETRY_MS = 10 * 6e4;
+var DmTopics = class {
+  static {
+    __name(this, "DmTopics");
+  }
+  #deps;
+  #enabled;
+  /** Creations in flight, so two sends don't create the same topic twice. */
+  #creating = /* @__PURE__ */ new Map();
+  /** When creating failed, per chat and role. */
+  #failedAt = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** The roles a private chat gets: Status only in the owner's. */
+  roles(chatId) {
+    return chatId === this.#deps.ownerId ? ["general", "status"] : ["general"];
+  }
+  /** Whether a chat gets standing topics at all (before asking Telegram). */
+  #eligible(chatId) {
+    return this.#deps.disabled !== true && chatId > 0 && (chatId === this.#deps.ownerId || this.#deps.hasDmAccess(chatId));
+  }
+  async #topicsEnabled() {
+    const now = this.#deps.now();
+    if (this.#enabled !== void 0 && now - this.#enabled.at < TOPICS_ENABLED_TTL_MS) {
+      return this.#enabled.value;
+    }
+    let value = false;
+    try {
+      value = await this.#deps.topicsEnabled();
+    } catch (error) {
+      this.#deps.log(
+        `checking whether private chats have topics failed: ${error.message}`
+      );
+      value = this.#enabled?.value ?? false;
+    }
+    this.#enabled = { value, at: now };
+    return value;
+  }
+  /** A known standing topic, without creating anything. */
+  known(chatId, role) {
+    try {
+      return this.#deps.store.get(chatId, role);
+    } catch {
+      return void 0;
+    }
+  }
+  /** Whether a thread is one of a chat's standing topics. */
+  roleOf(chatId, threadId) {
+    try {
+      return this.#deps.store.roleOf(chatId, threadId);
+    } catch {
+      return void 0;
+    }
+  }
+  /**
+   * The thread of a chat's standing topic, created when missing. Undefined
+   * when the chat gets none (no topics, no DM access, turned off) or creating
+   * it failed.
+   */
+  async thread(chatId, role) {
+    if (!this.#eligible(chatId) || !this.roles(chatId).includes(role)) {
+      return void 0;
+    }
+    if (!await this.#topicsEnabled()) {
+      return void 0;
+    }
+    return this.known(chatId, role) ?? await this.#create(chatId, role);
+  }
+  /** Creates every standing topic a chat is missing (a person's first message). */
+  async ensure(chatId) {
+    try {
+      for (const role of this.roles(chatId)) {
+        await this.thread(chatId, role);
+      }
+    } catch (error) {
+      this.#deps.log(`setting up the topics of chat ${chatId} failed: ${error.message}`);
+    }
+  }
+  /** A standing topic Telegram says is gone: created again. */
+  async recreate(chatId, role) {
+    if (!this.#eligible(chatId) || !await this.#topicsEnabled()) {
+      return void 0;
+    }
+    this.#deps.log(
+      `the ${DM_TOPIC_NAMES[role]} topic in chat ${chatId} is gone; creating it again`
+    );
+    this.#failedAt.delete(`${chatId}:${role}`);
+    return this.#create(chatId, role);
+  }
+  #create(chatId, role) {
+    const key = `${chatId}:${role}`;
+    const failed = this.#failedAt.get(key);
+    if (failed !== void 0 && this.#deps.now() - failed < CREATE_RETRY_MS) {
+      return Promise.resolve(void 0);
+    }
+    const inFlight = this.#creating.get(key);
+    if (inFlight !== void 0) {
+      return inFlight;
+    }
+    const creating = (async () => {
+      try {
+        const threadId = await this.#deps.create(chatId, DM_TOPIC_NAMES[role]);
+        this.#deps.store.set(chatId, role, threadId, this.#deps.now());
+        this.#failedAt.delete(key);
+        return threadId;
+      } catch (error) {
+        this.#failedAt.set(key, this.#deps.now());
+        this.#deps.log(
+          `creating the ${DM_TOPIC_NAMES[role]} topic in chat ${chatId} failed: ${error.message}`
+        );
+        return void 0;
+      } finally {
+        this.#creating.delete(key);
+      }
+    })();
+    this.#creating.set(key, creating);
+    return creating;
+  }
+};
+var DmThreads = class {
+  static {
+    __name(this, "DmThreads");
+  }
+  #owner;
+  #topics;
+  #ownerId;
+  constructor(ownerId, owner, topics) {
+    this.#ownerId = ownerId;
+    this.#owner = owner;
+    this.#topics = topics;
+  }
+  get topics() {
+    return this.#topics;
+  }
+  /** The thread a message to `chatId` goes to: the one given, else as above. */
+  async resolve(chatId, threadId) {
+    if (threadId !== void 0 || chatId <= 0) {
+      return threadId;
+    }
+    if (chatId === this.#ownerId) {
+      const active = this.#owner.current();
+      if (active !== void 0) {
+        return active;
+      }
+    }
+    return this.#topics.thread(chatId, "general");
+  }
+  /**
+   * Whether a thread is one the sidecar picked or keeps (a standing topic or
+   * the owner's active one), so a send there should learn when it is gone
+   * instead of quietly landing outside every topic.
+   */
+  ours(chatId, threadId) {
+    if (threadId === void 0 || chatId <= 0) {
+      return false;
+    }
+    return this.#topics.roleOf(chatId, threadId) !== void 0 || chatId === this.#ownerId && this.#owner.current() === threadId;
+  }
+  /**
+   * A thread Telegram says is gone: a standing topic is created again; the
+   * owner's active topic is forgotten for General. Undefined: send to the chat.
+   */
+  async replacement(chatId, threadId) {
+    const role = this.#topics.roleOf(chatId, threadId);
+    if (role !== void 0) {
+      return this.#topics.recreate(chatId, role);
+    }
+    if (chatId === this.#ownerId && this.#owner.current() === threadId) {
+      this.#owner.gone(threadId);
+      return this.#topics.thread(chatId, "general");
+    }
+    return void 0;
+  }
+};
+function dmTopicPort(port, threads) {
+  async function deliver(chatId, options, go) {
+    if (options.ephemeral !== void 0 || chatId <= 0) {
+      return go(options);
+    }
+    const threadId = await threads.resolve(chatId, options.threadId);
+    const resolved = threadId === void 0 ? options : { ...options, threadId };
+    if (!threads.ours(chatId, threadId)) {
+      return go(resolved);
+    }
+    try {
+      return await go({ ...resolved, strictThread: true });
+    } catch (error) {
+      if (!(error instanceof MissingThreadError) || threadId === void 0) {
+        throw error;
+      }
+      const next = await threads.replacement(chatId, threadId);
+      const { threadId: _gone, ...rest } = resolved;
+      return go(next === void 0 ? rest : { ...rest, threadId: next });
+    }
+  }
+  __name(deliver, "deliver");
+  const send = /* @__PURE__ */ __name((chatId, text2, options = {}) => deliver(chatId, options, (o) => port.send(chatId, text2, o)), "send");
+  const sendMedia2 = /* @__PURE__ */ __name((chatId, files, options) => deliver(chatId, options, (o) => port.sendMedia(chatId, files, o)), "sendMedia");
+  return new Proxy(port, {
+    get(target, property) {
+      if (property === "send") {
+        return send;
+      }
+      if (property === "sendMedia") {
+        return sendMedia2;
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    }
+  });
+}
+__name(dmTopicPort, "dmTopicPort");
+
 // src/sidecar/guard.ts
 var INVITE_RIGHT = "can_invite_users";
 var GUARD_QUERY_TIMEOUT_MS = 7e3;
@@ -31939,7 +33781,7 @@ __name(groupText, "groupText");
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
 import { randomBytes as randomBytes2 } from "node:crypto";
-import { chmod as chmod2, mkdir as mkdir2, open, readFile as readFile3, rename, rm } from "node:fs/promises";
+import { chmod as chmod2, mkdir as mkdir2, open, readFile as readFile3, rename as rename2, rm as rm2 } from "node:fs/promises";
 import path7 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
 function sectionOf(environment) {
@@ -31988,9 +33830,9 @@ async function writePrivate(file, text2) {
   }
   try {
     await chmod2(temp, 384);
-    await rename(temp, file);
+    await rename2(temp, file);
   } catch (error) {
-    await rm(temp, { force: true });
+    await rm2(temp, { force: true });
     throw error;
   }
 }
@@ -32534,36 +34376,17 @@ var OwnerTopic = class {
     }
     return this.#thread;
   }
+  /** The owner's active topic is gone (deleted): forgotten until the owner writes again. */
+  gone(threadId) {
+    if (this.#thread === threadId) {
+      this.#thread = void 0;
+    }
+  }
   /** The thread a message to `chatId` goes to: the one given, else the owner's. */
   resolve(chatId, threadId) {
     return threadId !== void 0 || chatId !== this.#ownerId ? threadId : this.current();
   }
 };
-function ownerTopicPort(port, topic) {
-  const send = /* @__PURE__ */ __name((chatId, text2, options = {}) => port.send(chatId, text2, withThread(topic, chatId, options)), "send");
-  const sendMedia2 = /* @__PURE__ */ __name((chatId, files, options) => port.sendMedia(chatId, files, withThread(topic, chatId, options)), "sendMedia");
-  return new Proxy(port, {
-    get(target, property) {
-      if (property === "send") {
-        return send;
-      }
-      if (property === "sendMedia") {
-        return sendMedia2;
-      }
-      const value = Reflect.get(target, property, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    }
-  });
-}
-__name(ownerTopicPort, "ownerTopicPort");
-function withThread(topic, chatId, options) {
-  if (options.threadId !== void 0 || options.ephemeral !== void 0) {
-    return options;
-  }
-  const threadId = topic.resolve(chatId, void 0);
-  return threadId === void 0 ? options : { ...options, threadId };
-}
-__name(withThread, "withThread");
 
 // src/sidecar/peers.ts
 var MINUTE_MS = 6e4;
@@ -34966,8 +36789,19 @@ var StatusBoard = class {
       return;
     }
     const stored = this.#safeCurrent();
+    let thread;
+    try {
+      thread = await this.#deps.thread?.();
+    } catch {
+      thread = void 0;
+    }
     if (stored === void 0) {
-      await this.#sendNew(text2, "sent");
+      await this.#sendNew(text2, "sent", thread);
+      return;
+    }
+    if (thread !== void 0 && stored.threadId !== thread) {
+      await this.#retire(stored);
+      await this.#sendNew(text2, "moved", thread);
       return;
     }
     if (stored.text === text2) {
@@ -34988,11 +36822,8 @@ var StatusBoard = class {
         });
         return;
       }
-      this.#safeStore(() => this.#deps.store.retired(stored.row));
-      if (stored.pinned === true && this.#deps.unpin !== void 0) {
-        await this.#deps.unpin(stored.messageId).catch(() => void 0);
-      }
-      await this.#sendNew(text2, "replaced");
+      await this.#retire(stored);
+      await this.#sendNew(text2, "replaced", thread ?? stored.threadId);
       return;
     }
     this.#safeStore(() => this.#deps.store.edited(stored.row, text2));
@@ -35000,23 +36831,28 @@ var StatusBoard = class {
       message_id: stored.messageId
     });
   }
-  async #sendNew(text2, how) {
+  /** Lets an old status message go: an ordinary message again, and unpinned. */
+  async #retire(stored) {
+    this.#safeStore(() => this.#deps.store.retired(stored.row));
+    if (stored.pinned === true && this.#deps.unpin !== void 0) {
+      await this.#deps.unpin(stored.messageId).catch(() => void 0);
+    }
+  }
+  async #sendNew(text2, how, threadId) {
     let messageId;
     try {
-      messageId = await this.#deps.send(text2);
+      messageId = await this.#deps.send(text2, threadId);
     } catch (error) {
       this.#deps.log("warn", "status.failed", "sending the status message failed", {
         error: error.message
       });
       return;
     }
-    this.#safeStore(() => this.#deps.store.sent(messageId, text2));
-    this.#deps.log(
-      "info",
-      `status.${how}`,
-      how === "sent" ? "status message sent" : "status message replaced",
-      { message_id: messageId }
-    );
+    this.#safeStore(() => this.#deps.store.sent(messageId, text2, threadId));
+    this.#deps.log("info", `status.${how}`, `status message ${how}`, {
+      message_id: messageId,
+      ...threadId !== void 0 && { thread_id: threadId }
+    });
   }
   /** Pins the current status message when configured and not yet pinned. */
   async #ensurePinned() {
@@ -36429,7 +38265,7 @@ function storePath(bot, dir = dataDir()) {
   return path9.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 31;
+var SCHEMA_VERSION = 32;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -36732,6 +38568,8 @@ var MessageStore = class _MessageStore {
   /** Join requests the guard answered. */
   guard;
   watch;
+  /** Standing topics of private chats with topics (General, Status). */
+  dmTopics;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -36747,6 +38585,7 @@ var MessageStore = class _MessageStore {
     this.boosts = new BoostStore(db);
     this.guard = new GuardStore(db);
     this.watch = new WatchStore(db);
+    this.dmTopics = new DmTopicStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -36891,6 +38730,7 @@ var MessageStore = class _MessageStore {
       `);
     }
     db.exec(WATCH_SCHEMA);
+    db.exec(DM_TOPICS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -37128,7 +38968,7 @@ var MessageStore = class _MessageStore {
    */
   statusMessage(chatId) {
     const row = this.#db.prepare(
-      `SELECT id, message_id, text, pinned_at FROM messages
+      `SELECT id, message_id, text, pinned_at, thread_id FROM messages
          WHERE chat_id = ? AND sent_by = 'status' AND deleted_at IS NULL
          ORDER BY id DESC LIMIT 1`
     ).get(chatId);
@@ -37136,12 +38976,13 @@ var MessageStore = class _MessageStore {
       row: row.id,
       messageId: row.message_id,
       text: row.text ?? "",
-      pinned: row.pinned_at !== null
+      pinned: row.pinned_at !== null,
+      ...row.thread_id !== null && { threadId: row.thread_id }
     };
   }
   /** Records a new status message, kept past the bot's retention so a restart finds it. */
-  recordStatusMessage(chatId, messageId, text2, at = Date.now()) {
-    this.recordSent({ chatId, messageIds: [messageId], text: text2, by: "status" }, at);
+  recordStatusMessage(chatId, messageId, text2, at = Date.now(), threadId) {
+    this.recordSent({ chatId, threadId, messageIds: [messageId], text: text2, by: "status" }, at);
     this.#db.prepare(
       `UPDATE messages SET keep_until = ?, keep_reason = 'status'
          WHERE chat_id = ? AND message_id = ? AND sent_by = 'status'`
@@ -38640,1569 +40481,6 @@ function tagDelivery(match, addressed, forwardedFrom) {
   };
 }
 __name(tagDelivery, "tagDelivery");
-
-// src/sidecar/telegram.ts
-var import_grammy = __toESM(require_mod2(), 1);
-import { createWriteStream } from "node:fs";
-import { rename as rename2, rm as rm2 } from "node:fs/promises";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
-
-// src/sidecar/telemetry.ts
-import { monitorEventLoopDelay } from "node:perf_hooks";
-
-// src/shared/telemetry/metrics.ts
-function seriesKey(attributes) {
-  return JSON.stringify(
-    Object.entries(attributes).filter(([, value]) => value !== void 0).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-  );
-}
-__name(seriesKey, "seriesKey");
-function plain(attributes) {
-  const out = {};
-  for (const [key, value] of Object.entries(attributes)) {
-    if (value !== void 0) {
-      out[key] = value;
-    }
-  }
-  return out;
-}
-__name(plain, "plain");
-var Instrument = class {
-  constructor(definition, kind) {
-    this.definition = definition;
-    this.kind = kind;
-  }
-  definition;
-  kind;
-  static {
-    __name(this, "Instrument");
-  }
-};
-var Counter = class extends Instrument {
-  static {
-    __name(this, "Counter");
-  }
-  #series = /* @__PURE__ */ new Map();
-  add(value = 1, attributes = {}) {
-    if (this.kind === "counter" && value < 0) {
-      return;
-    }
-    const key = seriesKey(attributes);
-    const series = this.#series.get(key);
-    if (series === void 0) {
-      this.#series.set(key, { attributes: plain(attributes), value });
-    } else {
-      series.value += value;
-    }
-  }
-  collect() {
-    return {
-      ...this.#meta(),
-      points: [...this.#series.values()].map(({ attributes, value }) => ({ attributes, value }))
-    };
-  }
-  #meta() {
-    const { name, description, unit } = this.definition;
-    return { name, description, unit: unit ?? "1", kind: this.kind };
-  }
-};
-var ObservableGauge = class extends Instrument {
-  static {
-    __name(this, "ObservableGauge");
-  }
-  #observe;
-  constructor(definition, observe) {
-    super(definition, "gauge");
-    this.#observe = observe;
-  }
-  collect() {
-    const { name, description, unit } = this.definition;
-    let points = [];
-    try {
-      const observed = this.#observe();
-      if (typeof observed === "number" && Number.isFinite(observed)) {
-        points = [{ attributes: {}, value: observed }];
-      } else if (Array.isArray(observed)) {
-        points = observed.filter((point) => Number.isFinite(point.value)).map((point) => ({ attributes: plain(point.attributes), value: point.value }));
-      }
-    } catch {
-    }
-    return { name, description, unit: unit ?? "1", kind: "gauge", points };
-  }
-};
-var Histogram = class extends Instrument {
-  static {
-    __name(this, "Histogram");
-  }
-  #bounds;
-  #series = /* @__PURE__ */ new Map();
-  constructor(definition, bounds) {
-    super(definition, "histogram");
-    this.#bounds = [...bounds].sort((a, b) => a - b);
-  }
-  get bounds() {
-    return this.#bounds;
-  }
-  record(value, attributes = {}) {
-    if (!Number.isFinite(value)) {
-      return;
-    }
-    const key = seriesKey(attributes);
-    let series = this.#series.get(key);
-    if (series === void 0) {
-      series = {
-        attributes: plain(attributes),
-        counts: new Array(this.#bounds.length + 1).fill(0),
-        count: 0,
-        sum: 0,
-        min: value,
-        max: value
-      };
-      this.#series.set(key, series);
-    }
-    let index = this.#bounds.findIndex((bound) => value <= bound);
-    if (index === -1) {
-      index = this.#bounds.length;
-    }
-    series.counts[index] = series.counts[index] + 1;
-    series.count += 1;
-    series.sum += value;
-    series.min = Math.min(series.min, value);
-    series.max = Math.max(series.max, value);
-  }
-  collect() {
-    const { name, description, unit } = this.definition;
-    return {
-      name,
-      description,
-      unit: unit ?? "1",
-      kind: "histogram",
-      bounds: this.#bounds,
-      points: [...this.#series.values()].map((series) => ({
-        attributes: series.attributes,
-        histogram: {
-          count: series.count,
-          sum: series.sum,
-          bucketCounts: [...series.counts],
-          min: series.min,
-          max: series.max
-        }
-      }))
-    };
-  }
-};
-var MetricsRegistry = class {
-  static {
-    __name(this, "MetricsRegistry");
-  }
-  #instruments = /* @__PURE__ */ new Map();
-  counter(definition) {
-    return this.#add(new Counter(definition, "counter"));
-  }
-  upDown(definition) {
-    return this.#add(new Counter(definition, "updown"));
-  }
-  gauge(definition, observe) {
-    return this.#add(new ObservableGauge(definition, observe));
-  }
-  histogram(definition, bounds) {
-    return this.#add(new Histogram(definition, bounds));
-  }
-  /** Every metric's current values (series with no data are left out). */
-  collect() {
-    return [...this.#instruments.values()].map((instrument) => instrument.collect()).filter((metric) => metric.points.length > 0);
-  }
-  #add(instrument) {
-    const name = instrument.definition.name;
-    if (this.#instruments.has(name)) {
-      throw new Error(`metric ${name} is defined twice`);
-    }
-    this.#instruments.set(name, instrument);
-    return instrument;
-  }
-};
-var CUMULATIVE = 2;
-function nanos2(ms) {
-  return `${BigInt(Math.round(ms)) * 1000000n}`;
-}
-__name(nanos2, "nanos");
-function encodeMetricsLine(metrics, resource, scope, startedAt, now) {
-  const start = nanos2(startedAt);
-  const time = nanos2(now);
-  const encoded = metrics.map((metric) => {
-    const base = { name: metric.name, description: metric.description, unit: metric.unit };
-    if (metric.kind === "histogram") {
-      return {
-        ...base,
-        histogram: {
-          aggregationTemporality: CUMULATIVE,
-          dataPoints: metric.points.map((point) => {
-            const h = point.histogram;
-            return {
-              attributes: keyValues(point.attributes),
-              startTimeUnixNano: start,
-              timeUnixNano: time,
-              count: String(h.count),
-              sum: h.sum,
-              bucketCounts: h.bucketCounts.map(String),
-              explicitBounds: [...metric.bounds ?? []],
-              ...h.min !== void 0 && { min: h.min },
-              ...h.max !== void 0 && { max: h.max }
-            };
-          })
-        }
-      };
-    }
-    const dataPoints = metric.points.map((point) => ({
-      attributes: keyValues(point.attributes),
-      ...metric.kind !== "gauge" && { startTimeUnixNano: start },
-      timeUnixNano: time,
-      ...numberValue(point.value ?? 0)
-    }));
-    if (metric.kind === "gauge") {
-      return { ...base, gauge: { dataPoints } };
-    }
-    return {
-      ...base,
-      sum: {
-        aggregationTemporality: CUMULATIVE,
-        isMonotonic: metric.kind === "counter",
-        dataPoints
-      }
-    };
-  });
-  return JSON.stringify({
-    resourceMetrics: [
-      {
-        resource: { attributes: keyValues(resource) },
-        scopeMetrics: [
-          {
-            scope: {
-              name: scope.name,
-              ...scope.version !== void 0 && { version: scope.version }
-            },
-            metrics: encoded
-          }
-        ]
-      }
-    ]
-  });
-}
-__name(encodeMetricsLine, "encodeMetricsLine");
-function numberValue(value) {
-  return Number.isSafeInteger(value) ? { asInt: String(value) } : { asDouble: value };
-}
-__name(numberValue, "numberValue");
-
-// src/sidecar/telemetry.ts
-function classifyApiError(code) {
-  switch (code) {
-    case 400:
-      return "bad_request";
-    case 401:
-    case 403:
-      return "forbidden";
-    case 404:
-      return "not_found";
-    case 409:
-      return "conflict";
-    case 429:
-      return "rate_limited";
-    default:
-      return code !== void 0 && code >= 500 ? "server" : "error";
-  }
-}
-__name(classifyApiError, "classifyApiError");
-var DURATION_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
-var LAG_BUCKETS = [0.5, 1, 2, 5, 15, 60, 300, 1800];
-var WIDGET_ANSWER_BUCKETS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 12, 15];
-var TRANSCRIPTION_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 300];
-var PERMISSION_BUCKETS = [1, 2, 5, 10, 30, 60, 120, 300, 600, 1800];
-var SidecarTelemetry = class {
-  static {
-    __name(this, "SidecarTelemetry");
-  }
-  registry = new MetricsRegistry();
-  tracer;
-  startedAt;
-  #now;
-  #observations = {};
-  #loopDelay = monitorEventLoopDelay({ resolution: 20 });
-  #timer;
-  #apiRequests;
-  #apiDuration;
-  #rateLimited;
-  #retryAfter;
-  #pollingStops;
-  #updates;
-  #updateLag;
-  #routed;
-  #backlogHeld;
-  #tagged;
-  #peers;
-  #sent;
-  #sessionEvents;
-  #unattachedEvents;
-  #ipcRequests;
-  #ipcDuration;
-  #transcriptions;
-  #transcriptionDuration;
-  #pruned;
-  #kept;
-  #pins;
-  #widgetQueries;
-  #widgetAnswers;
-  #widgetAnswerDuration;
-  #permissionRequests;
-  #permissionOutcomes;
-  #permissionDuration;
-  #alerts;
-  #tokens;
-  #metered;
-  constructor(options = {}) {
-    this.#now = options.now ?? Date.now;
-    this.startedAt = this.#now();
-    this.tracer = options.tracer ?? new Tracer({ enabled: false });
-    this.#loopDelay.enable();
-    const r = this.registry;
-    this.#apiRequests = r.counter({
-      name: "teleclaude.telegram.requests",
-      description: "Bot API calls, by method and outcome",
-      unit: "{request}"
-    });
-    this.#apiDuration = r.histogram(
-      {
-        name: "teleclaude.telegram.request.duration",
-        description: "Bot API call duration (getUpdates excluded: it long-polls)",
-        unit: "s"
-      },
-      DURATION_BUCKETS
-    );
-    this.#rateLimited = r.counter({
-      name: "teleclaude.telegram.rate_limited",
-      description: "Bot API calls refused with 429 Too Many Requests",
-      unit: "{request}"
-    });
-    this.#retryAfter = r.counter({
-      name: "teleclaude.telegram.retry_after",
-      description: "Total retry_after Telegram asked for on 429 refusals",
-      unit: "s"
-    });
-    this.#pollingStops = r.counter({
-      name: "teleclaude.polling.stops",
-      description: "Times polling stopped, by reason",
-      unit: "{stop}"
-    });
-    this.#updates = r.counter({
-      name: "teleclaude.updates",
-      description: "Telegram updates received, by type",
-      unit: "{update}"
-    });
-    this.#updateLag = r.histogram(
-      {
-        name: "teleclaude.update.lag",
-        description: "Time from a message being sent to the sidecar receiving it",
-        unit: "s"
-      },
-      LAG_BUCKETS
-    );
-    this.#routed = r.counter({
-      name: "teleclaude.messages.routed",
-      description: "Received messages, by what routing did with them",
-      unit: "{message}"
-    });
-    this.#backlogHeld = r.counter({
-      name: "teleclaude.backlog.held",
-      description: "Late messages kept but not delivered (offline backlog)",
-      unit: "{message}"
-    });
-    this.#peers = r.counter({
-      name: "teleclaude.peers.messages",
-      description: "Peer-bot messages that would reach the session, by outcome (deliver, peer-rate-limited, peer-loop)",
-      unit: "{message}"
-    });
-    this.#tagged = r.counter({
-      name: "teleclaude.tags.matched",
-      description: "Messages with a watched hashtag, by tag and target (session, triage, agent, or none when only kept or left out by from: allowed)",
-      unit: "{message}"
-    });
-    this.#sent = r.counter({
-      name: "teleclaude.messages.sent",
-      description: "Messages the bot sent, by who sent them (session or sidecar)",
-      unit: "{message}"
-    });
-    this.#sessionEvents = r.counter({
-      name: "teleclaude.session.events",
-      description: "Events pushed to sessions, by type",
-      unit: "{event}"
-    });
-    this.#unattachedEvents = r.counter({
-      name: "teleclaude.session.events.unattached",
-      description: "Events for the attached session while none was attached",
-      unit: "{event}"
-    });
-    this.#ipcRequests = r.counter({
-      name: "teleclaude.ipc.requests",
-      description: "IPC requests, by type and outcome (ok or the error code)",
-      unit: "{request}"
-    });
-    this.#ipcDuration = r.histogram(
-      { name: "teleclaude.ipc.request.duration", description: "IPC request duration", unit: "s" },
-      DURATION_BUCKETS
-    );
-    this.#transcriptions = r.counter({
-      name: "teleclaude.transcriptions",
-      description: "Transcriptions run, by outcome",
-      unit: "{transcription}"
-    });
-    this.#transcriptionDuration = r.histogram(
-      { name: "teleclaude.transcription.duration", description: "Transcription time", unit: "s" },
-      TRANSCRIPTION_BUCKETS
-    );
-    this.#pruned = r.counter({
-      name: "teleclaude.store.pruned",
-      description: "Messages deleted past the retention period",
-      unit: "{message}"
-    });
-    this.#kept = r.counter({
-      name: "teleclaude.store.kept",
-      description: "Messages given their own retention, by reason (keep, reaction)",
-      unit: "{message}"
-    });
-    this.#pins = r.counter({
-      name: "teleclaude.store.pins",
-      description: "Pins recorded, by how the bot learned of them",
-      unit: "{pin}"
-    });
-    this.#widgetQueries = r.counter({
-      name: "teleclaude.widget.queries",
-      description: "Widget requests, by route (session, or why they were answered empty at once)",
-      unit: "{request}"
-    });
-    this.#widgetAnswers = r.counter({
-      name: "teleclaude.widget.answers",
-      description: "Widget requests answered, by who answered (a handler, or auto-empty)",
-      unit: "{request}"
-    });
-    this.#widgetAnswerDuration = r.histogram(
-      {
-        name: "teleclaude.widget.answer.duration",
-        description: "Time from a widget request to its answer, by who answered",
-        unit: "s"
-      },
-      WIDGET_ANSWER_BUCKETS
-    );
-    this.#alerts = r.counter({
-      name: "teleclaude.alerts",
-      description: "Owner alerts by kind and phase (raised, sent, suppressed by the cooldown, recovered, failed to send)",
-      unit: "{alert}"
-    });
-    const token = /* @__PURE__ */ __name((name, description) => r.counter({ name: `gen_ai.client.inference.usage.${name}`, description, unit: "{token}" }), "token");
-    this.#tokens = {
-      input: token("input_tokens", "Input (prompt) tokens used, including cached tokens"),
-      output: token("output_tokens", "Output tokens used"),
-      cacheRead: token("cache_read.input_tokens", "Input tokens served from the prompt cache"),
-      cacheWrite: token("cache_write.input_tokens", "Input tokens written to the prompt cache")
-    };
-    this.#metered = r.counter({
-      name: "teleclaude.meters",
-      description: "Requests that carried a meter, by route and whether they made a message",
-      unit: "{request}"
-    });
-    this.#permissionRequests = r.counter({
-      name: "teleclaude.permission.requests",
-      description: "Permission prompts put to the owner in Telegram",
-      unit: "{request}"
-    });
-    this.#permissionOutcomes = r.counter({
-      name: "teleclaude.permission.outcomes",
-      description: "Relayed permission prompts decided, by outcome (allowed, denied, timed-out, closed-app, ...)",
-      unit: "{request}"
-    });
-    this.#permissionDuration = r.histogram(
-      {
-        name: "teleclaude.permission.duration",
-        description: "Time from a relayed permission prompt to its outcome, by outcome",
-        unit: "s"
-      },
-      PERMISSION_BUCKETS
-    );
-    const o = /* @__PURE__ */ __name(() => this.#observations, "o");
-    const seconds = /* @__PURE__ */ __name((ms) => ms === void 0 ? void 0 : ms / 1e3, "seconds");
-    r.gauge(
-      { name: "teleclaude.build.info", description: "Always 1; the resource carries the version" },
-      () => 1
-    );
-    r.gauge(
-      {
-        name: "teleclaude.start_time",
-        description: "When the sidecar started (Unix time)",
-        unit: "s"
-      },
-      () => this.startedAt / 1e3
-    );
-    r.gauge({ name: "teleclaude.polling.active", description: "1 while polling Telegram" }, () => {
-      const active = o().pollingActive;
-      return active === void 0 ? void 0 : active() ? 1 : 0;
-    });
-    r.gauge(
-      {
-        name: "teleclaude.polling.last_ok",
-        description: "When getUpdates last succeeded (Unix time)",
-        unit: "s"
-      },
-      () => seconds(o().lastPollOkAt?.())
-    );
-    r.gauge(
-      {
-        name: "teleclaude.update.last",
-        description: "When the last update arrived (Unix time)",
-        unit: "s"
-      },
-      () => seconds(o().lastUpdateAt?.())
-    );
-    r.gauge(
-      {
-        name: "teleclaude.ipc.connections",
-        description: "Open IPC connections",
-        unit: "{connection}"
-      },
-      () => o().ipcConnections?.()
-    );
-    r.gauge(
-      { name: "teleclaude.ipc.sessions", description: "Registered sessions", unit: "{session}" },
-      () => o().ipcSessions?.()
-    );
-    r.gauge(
-      { name: "teleclaude.ipc.attached", description: "1 while a session is attached" },
-      () => {
-        const attached = o().ipcAttached;
-        return attached === void 0 ? void 0 : attached() ? 1 : 0;
-      }
-    );
-    r.gauge(
-      {
-        name: "teleclaude.transcription.queue",
-        description: "Voice notes waiting to be transcribed",
-        unit: "{transcription}"
-      },
-      () => o().transcriptionQueue?.()
-    );
-    r.gauge(
-      { name: "teleclaude.polls.open", description: "Open polls", unit: "{poll}" },
-      () => o().pollsOpen?.()
-    );
-    r.gauge(
-      {
-        name: "teleclaude.admin.pending",
-        description: "Admin actions waiting for the owner's confirmation",
-        unit: "{action}"
-      },
-      () => o().adminPending?.()
-    );
-    r.gauge(
-      { name: "teleclaude.widgets", description: "Widgets in flight", unit: "{widget}" },
-      () => o().widgets?.()
-    );
-    r.gauge(
-      {
-        name: "teleclaude.permission.pending",
-        description: "Relayed permission prompts waiting for an answer",
-        unit: "{request}"
-      },
-      () => o().permissionsPending?.()
-    );
-    r.gauge(
-      {
-        name: "teleclaude.typing.active",
-        description: "Chats showing the bot typing",
-        unit: "{chat}"
-      },
-      () => o().typingActive?.()
-    );
-    r.gauge(
-      { name: "teleclaude.store.size", description: "The store's database file", unit: "By" },
-      () => o().storeBytes?.()
-    );
-    r.gauge(
-      { name: "teleclaude.process.memory.rss", description: "Resident memory", unit: "By" },
-      () => process.memoryUsage().rss
-    );
-    r.gauge(
-      {
-        name: "teleclaude.event_loop.delay",
-        description: "Event-loop delay, p99 since the previous snapshot",
-        unit: "s"
-      },
-      () => {
-        const p99 = this.#loopDelay.percentile(99) / 1e9;
-        this.#loopDelay.reset();
-        return Number.isFinite(p99) && p99 > 0 ? p99 : void 0;
-      }
-    );
-  }
-  /** Where the gauges read from (the app sets these once its parts exist). */
-  observe(observations) {
-    this.#observations = { ...this.#observations, ...observations };
-  }
-  apiCall(method, outcome, seconds, retryAfter) {
-    this.#apiRequests.add(1, { method, outcome });
-    if (seconds !== void 0 && method !== "getUpdates") {
-      this.#apiDuration.record(seconds, { method });
-    }
-    if (outcome === "rate_limited") {
-      this.#rateLimited.add(1, { method });
-      if (retryAfter !== void 0 && retryAfter > 0) {
-        this.#retryAfter.add(retryAfter);
-      }
-    }
-  }
-  pollingStopped(reason) {
-    this.#pollingStops.add(1, { reason });
-  }
-  update(type, lagSeconds) {
-    this.#updates.add(1, { type });
-    if (lagSeconds !== void 0 && lagSeconds >= 0) {
-      this.#updateLag.record(lagSeconds);
-    }
-  }
-  routed(action) {
-    this.#routed.add(1, { action });
-  }
-  backlogHeld(count) {
-    this.#backlogHeld.add(count);
-  }
-  /** A message with a watched tag; `tag` is one of the watched tags, so labels stay bounded. */
-  tagged(tag, target) {
-    this.#tagged.add(1, { tag, target });
-  }
-  /** A peer bot's message that would reach the session: delivered or held back by a guard. */
-  peer(outcome) {
-    this.#peers.add(1, { outcome });
-  }
-  /**
-   * A session's meter: its tokens per model on the GenAI usage counters
-   * (strictly positive measurements only, as the conventions ask), and the
-   * request itself. The modality is `unknown`: usage reports don't split it.
-   */
-  metered(meter, session, message) {
-    this.#metered.add(1, { "teleclaude.route": meter.route, "teleclaude.message": message });
-    for (const model of meter.models) {
-      const attributes = {
-        "gen_ai.operation.name": "chat",
-        "gen_ai.provider.name": "anthropic",
-        "gen_ai.token.modality": "unknown",
-        "gen_ai.response.model": model.model,
-        "teleclaude.session": session,
-        "teleclaude.route": meter.route
-      };
-      const counts = [
-        [this.#tokens.input, model.input + model.cacheRead + model.cacheWrite],
-        [this.#tokens.output, model.output],
-        [this.#tokens.cacheRead, model.cacheRead],
-        [this.#tokens.cacheWrite, model.cacheWrite]
-      ];
-      for (const [counter, count] of counts) {
-        if (count > 0) {
-          counter.add(count, attributes);
-        }
-      }
-    }
-  }
-  sent(by, count) {
-    if (count > 0) {
-      this.#sent.add(count, { by });
-    }
-  }
-  sessionEvent(type, delivered) {
-    if (delivered) {
-      this.#sessionEvents.add(1, { type });
-    } else {
-      this.#unattachedEvents.add(1, { type });
-    }
-  }
-  ipcRequest(type, outcome, seconds) {
-    this.#ipcRequests.add(1, { type, outcome });
-    this.#ipcDuration.record(seconds, { type });
-  }
-  transcription(outcome, seconds) {
-    this.#transcriptions.add(1, { outcome });
-    this.#transcriptionDuration.record(seconds);
-  }
-  kept(count, reason = "keep") {
-    if (count > 0) {
-      this.#kept.add(count, { reason });
-    }
-  }
-  widgetQuery(route2) {
-    this.#widgetQueries.add(1, { route: route2 });
-  }
-  widgetAnswer(by, seconds) {
-    this.#widgetAnswers.add(1, { by });
-    this.#widgetAnswerDuration.record(seconds, { by });
-  }
-  alert(kind, phase) {
-    this.#alerts.add(1, { kind, phase });
-  }
-  permissionAsked() {
-    this.#permissionRequests.add(1);
-  }
-  permissionResolved(outcome, seconds) {
-    this.#permissionOutcomes.add(1, { outcome });
-    this.#permissionDuration.record(seconds, { outcome });
-  }
-  pinRecorded(source) {
-    this.#pins.add(1, { source });
-  }
-  pruned(count) {
-    if (count > 0) {
-      this.#pruned.add(count);
-    }
-  }
-  snapshot() {
-    return this.registry.collect();
-  }
-  /** Appends a metrics snapshot to `write` every `intervalMs` (and once at stop). */
-  startWriting(write, resource, scope, intervalMs) {
-    this.stopWriting();
-    const flush = /* @__PURE__ */ __name(() => {
-      try {
-        write(encodeMetricsLine(this.snapshot(), resource, scope, this.startedAt, this.#now()));
-      } catch {
-      }
-    }, "flush");
-    this.#timer = setInterval(flush, intervalMs);
-    this.#timer.unref();
-    this.#flush = flush;
-  }
-  #flush;
-  /** Stops writing snapshots, writing a last one first. */
-  stopWriting() {
-    if (this.#timer !== void 0) {
-      clearInterval(this.#timer);
-      this.#timer = void 0;
-      this.#flush?.();
-    }
-    this.#flush = void 0;
-  }
-  close() {
-    this.stopWriting();
-    this.#loopDelay.disable();
-  }
-};
-
-// src/sidecar/unrecognised.ts
-function describeUpdate(raw) {
-  const type = Object.keys(raw).find((key) => key !== "update_id") ?? "unknown";
-  const chatId = chatIdOf(raw[type]);
-  return { type, ...chatId !== void 0 && { chatId } };
-}
-__name(describeUpdate, "describeUpdate");
-function chatIdOf(payload) {
-  if (typeof payload !== "object" || payload === null) {
-    return void 0;
-  }
-  const { chat, message } = payload;
-  const id = chat?.id;
-  if (typeof id === "number") {
-    return id;
-  }
-  return message === void 0 ? void 0 : chatIdOf(message);
-}
-__name(chatIdOf, "chatIdOf");
-var CONTENT = /* @__PURE__ */ new Set([
-  "text",
-  "caption",
-  "photo",
-  "document",
-  "video",
-  "audio",
-  "voice",
-  "animation",
-  "sticker",
-  "video_note"
-]);
-var SERVICE = /* @__PURE__ */ new Set([
-  "pinned_message",
-  "forum_topic_created",
-  "forum_topic_edited",
-  "forum_topic_closed",
-  "forum_topic_reopened",
-  "general_forum_topic_hidden",
-  "general_forum_topic_unhidden",
-  "boost_added",
-  // Joins and leaves come as chat_member updates too.
-  "new_chat_members",
-  "left_chat_member"
-]);
-var METADATA = /* @__PURE__ */ new Set([
-  "message_id",
-  "message_thread_id",
-  "direct_messages_topic",
-  "from",
-  "sender_chat",
-  "sender_boost_count",
-  "sender_business_bot",
-  "sender_tag",
-  "date",
-  "business_connection_id",
-  "chat",
-  "forward_origin",
-  "is_topic_message",
-  "is_automatic_forward",
-  "reply_to_message",
-  "external_reply",
-  "quote",
-  "reply_to_story",
-  "reply_to_checklist_task_id",
-  "reply_to_poll_option_id",
-  "via_bot",
-  "edit_date",
-  "has_protected_content",
-  "is_from_offline",
-  "is_paid_post",
-  "media_group_id",
-  "author_signature",
-  "paid_star_count",
-  "entities",
-  "caption_entities",
-  "link_preview_options",
-  "effect_id",
-  "show_caption_above_media",
-  "has_media_spoiler",
-  "reply_markup",
-  "ephemeral_message_id",
-  "receiver_user"
-]);
-function unrecognisedMessage(message) {
-  const fields = Object.keys(message).filter((key) => message[key] !== void 0).sort();
-  if (fields.some((field2) => CONTENT.has(field2) || SERVICE.has(field2))) {
-    return void 0;
-  }
-  const unknown = fields.filter((field2) => !METADATA.has(field2));
-  return { kind: unknown.length > 0 ? unknown.join(",") : "none", fields };
-}
-__name(unrecognisedMessage, "unrecognisedMessage");
-var OncePerKind = class {
-  static {
-    __name(this, "OncePerKind");
-  }
-  #window;
-  #seen = /* @__PURE__ */ new Map();
-  /** `windowMs`: how long a kind is held back after it is let through. */
-  constructor(windowMs) {
-    this.#window = windowMs;
-  }
-  /**
-   * Whether to log this kind now: the number held back since it was last let through
-   * (0 the first time), or undefined to hold it back.
-   */
-  admit(kind, now) {
-    const seen = this.#seen.get(kind);
-    if (seen !== void 0 && now < seen.until) {
-      seen.held++;
-      return void 0;
-    }
-    if (seen === void 0 && this.#seen.size >= MAX_KINDS) {
-      this.#forgetExpired(now);
-    }
-    this.#seen.set(kind, { until: now + this.#window, held: 0 });
-    return seen?.held ?? 0;
-  }
-  #forgetExpired(now) {
-    for (const [kind, seen] of this.#seen) {
-      if (now >= seen.until) {
-        this.#seen.delete(kind);
-      }
-    }
-  }
-};
-var MAX_KINDS = 256;
-var UNRECOGNISED_WINDOW_MS = 60 * 60 * 1e3;
-
-// src/sidecar/telegram.ts
-var MAX_MESSAGE_LENGTH = 4096;
-function displayName(user) {
-  const name = [user.first_name, user.last_name].filter((part) => typeof part === "string" && part !== "").join(" ");
-  return name === "" ? void 0 : name;
-}
-__name(displayName, "displayName");
-function parseInviteLink(raw) {
-  if (typeof raw !== "object" || raw === null) {
-    return void 0;
-  }
-  const r = raw;
-  const creatorRaw = r.creator;
-  let creator;
-  if (typeof creatorRaw === "object" && creatorRaw !== null && typeof creatorRaw.id === "number") {
-    const name = displayName(creatorRaw);
-    creator = {
-      id: creatorRaw.id,
-      ...typeof creatorRaw.username === "string" && { username: creatorRaw.username },
-      ...name !== void 0 && { name }
-    };
-  }
-  return {
-    ...typeof r.invite_link === "string" && { link: r.invite_link },
-    ...typeof r.name === "string" && r.name !== "" && { name: r.name },
-    ...creator !== void 0 && { creator },
-    ...typeof r.creates_join_request === "boolean" && { approval: r.creates_join_request }
-  };
-}
-__name(parseInviteLink, "parseInviteLink");
-var EPHEMERAL_REPLY_WINDOW_MS = 15e3;
-function parseBoostUpdate(kind, raw) {
-  if (raw === null || typeof raw !== "object") {
-    return void 0;
-  }
-  const u = raw;
-  const chat = u.chat;
-  if (chat === void 0 || typeof chat.id !== "number" || typeof chat.type !== "string") {
-    return void 0;
-  }
-  const boost = kind === "added" ? u.boost : u;
-  if (boost === void 0 || typeof boost.boost_id !== "string") {
-    return void 0;
-  }
-  const rawSource = boost.source;
-  const source = typeof rawSource?.source === "string" && BOOST_SOURCES.includes(rawSource.source) ? rawSource.source : "unknown";
-  const user = rawSource?.user;
-  const base = {
-    chat: {
-      id: chat.id,
-      type: chat.type,
-      ...typeof chat.title === "string" && { title: chat.title }
-    },
-    boostId: boost.boost_id,
-    source,
-    ...user !== void 0 && typeof user.id === "number" && { user }
-  };
-  if (kind === "added") {
-    if (typeof boost.add_date !== "number" || typeof boost.expiration_date !== "number") {
-      return void 0;
-    }
-    return { ...base, kind, addedAt: boost.add_date, expiresAt: boost.expiration_date };
-  }
-  if (typeof u.remove_date !== "number") {
-    return void 0;
-  }
-  return { ...base, kind, removedAt: u.remove_date };
-}
-__name(parseBoostUpdate, "parseBoostUpdate");
-var Telegram = class {
-  static {
-    __name(this, "Telegram");
-  }
-  #token;
-  #api;
-  #log;
-  #activity = new ApiActivity();
-  #fetch;
-  #telemetry;
-  #bot;
-  #environment;
-  constructor(token, log2, options = {}) {
-    this.#token = token;
-    this.#environment = options.environment ?? "production";
-    this.#fetch = options.fetch ?? fetch;
-    this.#api = new import_grammy.Api(token.reveal(), clientOptions(this.#environment, options.fetch).client);
-    this.#api.config.use(this.#observe);
-    this.#log = log2;
-    this.#telemetry = options.telemetry;
-  }
-  get activity() {
-    return this.#activity.snapshot();
-  }
-  /**
-   * Records every Bot API call's outcome: a successful getUpdates is the
-   * polling heartbeat, a failure is the last error (method and Telegram's
-   * description only; payloads are never looked at).
-   */
-  #observe = /* @__PURE__ */ __name(async (prev, method, payload, signal) => {
-    const telemetry = this.#telemetry;
-    const traced = telemetry?.tracer.enabled === true && method !== "getUpdates";
-    const span = traced ? telemetry.tracer.start(`telegram ${method}`, {
-      kind: "client",
-      attributes: { "telegram.method": method }
-    }) : void 0;
-    const started = performance.now();
-    const elapsed = /* @__PURE__ */ __name(() => (performance.now() - started) / 1e3, "elapsed");
-    try {
-      const result = await prev(method, payload, signal);
-      if (result.ok) {
-        if (method === "getUpdates") {
-          this.#activity.pollOk();
-        }
-        telemetry?.apiCall(method, "ok", elapsed());
-      } else {
-        this.#activity.error(method, `${result.error_code}: ${result.description}`);
-        const outcome = classifyApiError(result.error_code);
-        telemetry?.apiCall(method, outcome, elapsed(), result.parameters?.retry_after);
-        span?.setAttribute("telegram.error_code", result.error_code);
-        span?.fail(`${result.error_code}: ${result.description}`);
-      }
-      return result;
-    } catch (error) {
-      if (!signal?.aborted) {
-        this.#activity.error(method, describeError(error));
-        telemetry?.apiCall(method, "network", elapsed());
-        span?.fail(describeError(error));
-      }
-      throw error;
-    } finally {
-      span?.end();
-    }
-  }, "#observe");
-  async identify() {
-    const me = await this.#api.getMe();
-    if (!me.username) {
-      throw new Error("Telegram returned no username for the bot");
-    }
-    return { id: me.id, username: me.username };
-  }
-  async downloadFile(fileId, destination) {
-    const file = await this.#api.getFile(fileId);
-    if (file.file_path === void 0) {
-      throw new Error(
-        "Telegram gave no download path (files over 20 MB cannot be downloaded by bots)"
-      );
-    }
-    if (file.file_size !== void 0 && file.file_size > MAX_DOWNLOAD_BYTES) {
-      throw new Error("the file is larger than the 20 MB bots may download");
-    }
-    const response = await this.#fetch(
-      fileDownloadUrl(this.#token.reveal(), file.file_path, this.#environment)
-    ).catch(() => {
-      throw new Error("could not reach Telegram to download the file");
-    });
-    if (!response.ok || response.body === null) {
-      throw new Error(`Telegram refused the download (HTTP ${response.status})`);
-    }
-    const partial = `${destination}.partial`;
-    let size = 0;
-    const limit = new Transform({
-      transform(chunk, _encoding, done) {
-        size += chunk.length;
-        done(size > MAX_DOWNLOAD_BYTES ? new Error("the file is larger than 20 MB") : null, chunk);
-      }
-    });
-    try {
-      await pipeline(
-        Readable.fromWeb(response.body),
-        limit,
-        createWriteStream(partial, { flags: "wx", mode: 384 })
-      );
-      await rename2(partial, destination);
-    } catch (error) {
-      await rm2(partial, { force: true });
-      throw error;
-    }
-    return size;
-  }
-  async sendMedia(chatId, files, options) {
-    if (options.replyMarkup !== void 0 && files.length > 1) {
-      throw new Error(
-        "Telegram puts no buttons under an album: send one file, or a text with them"
-      );
-    }
-    if (options.ephemeral !== void 0 && files.length > 1) {
-      throw new Error(
-        "Telegram cannot send an album ephemerally: send the files one at a time, or publicly"
-      );
-    }
-    const send = /* @__PURE__ */ __name((threadId) => files.length === 1 ? this.#sendOne(chatId, files[0], options, threadId).then((id) => [id]) : this.#sendAlbum(chatId, files, options, threadId), "send");
-    try {
-      return await send(options.threadId);
-    } catch (error) {
-      if (options.threadId === void 0 || !isMissingThread(error)) {
-        throw error;
-      }
-      this.#log(
-        `thread ${options.threadId} in chat ${chatId} is gone; sending to the chat instead`
-      );
-      return send(void 0);
-    }
-  }
-  async sendPhotoFile(chatId, photo, options) {
-    const input = "path" in photo ? new import_grammy.InputFile(photo.path) : photo.fileId;
-    const sent = await this.#api.sendPhoto(chatId, input, {
-      ...options.caption !== void 0 && { caption: options.caption },
-      ...options.threadId !== void 0 && { message_thread_id: options.threadId },
-      ...ephemeralParams(options.ephemeral)
-    });
-    const fileId = sent.photo?.at(-1)?.file_id;
-    return { messageId: sentId(sent, options.ephemeral), ...fileId !== void 0 && { fileId } };
-  }
-  async #sendOne(chatId, file, options, threadId) {
-    const input = new import_grammy.InputFile(file.path);
-    const common = {
-      ...options.caption !== void 0 && { caption: options.caption },
-      ...options.captionEntities !== void 0 && options.captionEntities.length > 0 && {
-        // grammY's MessageEntity is a union of literal types; ours are checked by format.ts.
-        caption_entities: options.captionEntities
-      },
-      ...threadId !== void 0 && { message_thread_id: threadId },
-      ...options.silent === true && { disable_notification: true },
-      ...ephemeralParams(options.ephemeral),
-      ...options.replyMarkup !== void 0 && { reply_markup: options.replyMarkup }
-    };
-    const spoiler = options.spoiler === true ? { has_spoiler: true } : {};
-    const sent = await (async () => {
-      switch (file.kind) {
-        case "photo":
-          return this.#api.sendPhoto(chatId, input, { ...common, ...spoiler });
-        case "video":
-          return this.#api.sendVideo(chatId, input, { ...common, ...spoiler });
-        case "animation":
-          return this.#api.sendAnimation(chatId, input, { ...common, ...spoiler });
-        case "audio":
-          return this.#api.sendAudio(chatId, input, common);
-        case "voice":
-          return this.#api.sendVoice(chatId, input, common);
-        case "document":
-          return this.#api.sendDocument(chatId, input, common);
-      }
-    })();
-    return sentId(sent, options.ephemeral);
-  }
-  async #sendAlbum(chatId, files, options, threadId) {
-    const media = files.map((file, index) => {
-      const item = {
-        type: file.kind,
-        media: new import_grammy.InputFile(file.path),
-        ...index === 0 && options.caption !== void 0 && { caption: options.caption },
-        ...index === 0 && options.captionEntities !== void 0 && options.captionEntities.length > 0 && { caption_entities: options.captionEntities },
-        ...options.spoiler === true && (file.kind === "photo" || file.kind === "video") && { has_spoiler: true }
-      };
-      return item;
-    });
-    const sent = await this.#api.sendMediaGroup(chatId, media, {
-      ...threadId !== void 0 && { message_thread_id: threadId },
-      ...options.silent === true && { disable_notification: true }
-    });
-    return sent.map((message) => message.message_id);
-  }
-  async react(chatId, messageId, reaction) {
-    await this.#api.setMessageReaction(
-      chatId,
-      messageId,
-      // Emoji are checked against Telegram's list by callers; grammY types them
-      // as a union of those.
-      reactionTypes(reaction)
-    );
-  }
-  async describeCustomEmoji(ids) {
-    const result = [];
-    for (let start = 0; start < ids.length; start += 200) {
-      const stickers = await this.#api.getCustomEmojiStickers(ids.slice(start, start + 200));
-      for (const sticker of stickers) {
-        const info2 = customEmojiInfo(sticker);
-        if (info2 !== void 0) {
-          result.push(info2);
-        }
-      }
-    }
-    return result;
-  }
-  async sendTyping(chatId, threadId, action = "typing") {
-    try {
-      await this.#api.sendChatAction(
-        chatId,
-        action,
-        threadId === void 0 ? {} : { message_thread_id: threadId }
-      );
-    } catch (error) {
-      if (threadId === void 0 || !isMissingThread(error)) {
-        throw error;
-      }
-      await this.#api.sendChatAction(chatId, action);
-    }
-  }
-  async send(chatId, text2, options = {}) {
-    const { ephemeral, replyMarkup } = options;
-    let thread = options.threadId;
-    const ids = [];
-    let first = true;
-    const parts = splitFormatted({ text: text2, entities: options.entities ?? [] }, MAX_MESSAGE_LENGTH);
-    for (const [index, { text: part, entities }] of parts.entries()) {
-      const target = ephemeral === void 0 || first ? ephemeral : { receiverId: ephemeral.receiverId };
-      const reply = first && ephemeral === void 0 && options.replyTo !== void 0 ? {
-        reply_parameters: {
-          message_id: options.replyTo,
-          allow_sending_without_reply: true
-        }
-      } : {};
-      first = false;
-      const markup = replyMarkup !== void 0 && index === parts.length - 1 ? { reply_markup: replyMarkup } : {};
-      const extra = {
-        ...ephemeralParams(target),
-        ...reply,
-        ...markup,
-        ...entities.length > 0 && { entities },
-        ...options.linkPreview !== void 0 && {
-          link_preview_options: options.linkPreview
-        },
-        ...options.silent === true && { disable_notification: true }
-      };
-      try {
-        const sent = await this.#api.sendMessage(chatId, part, {
-          ...thread !== void 0 && { message_thread_id: thread },
-          ...extra
-        });
-        ids.push(sentId(sent, target));
-      } catch (error) {
-        if (thread === void 0 || !isMissingThread(error)) {
-          throw error;
-        }
-        this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
-        thread = void 0;
-        ids.push(sentId(await this.#api.sendMessage(chatId, part, extra), target));
-      }
-    }
-    return ids;
-  }
-  async answerCallback(callbackId, text2) {
-    await this.#api.answerCallbackQuery(callbackId, text2 === void 0 ? {} : { text: text2 });
-  }
-  async removeButtons(chatId, messageId) {
-    await this.#api.editMessageReplyMarkup(chatId, messageId, {
-      reply_markup: { inline_keyboard: [] }
-    });
-  }
-  async sendPoll(args) {
-    let message;
-    try {
-      message = await this.#api.raw.sendPoll(args);
-    } catch (error) {
-      if (args.message_thread_id === void 0 || !isMissingThread(error)) {
-        throw error;
-      }
-      const { message_thread_id: _gone, ...rest } = args;
-      this.#log(`thread ${_gone} in chat ${args.chat_id} is gone; sending the poll to the chat`);
-      message = await this.#api.raw.sendPoll(rest);
-    }
-    if (message.poll === void 0) {
-      throw new Error("Telegram returned no poll");
-    }
-    return { messageId: message.message_id, poll: message.poll };
-  }
-  async stopPoll(chatId, messageId) {
-    return await this.#api.stopPoll(chatId, messageId);
-  }
-  async describeBot() {
-    const me = await this.#api.getMe();
-    return {
-      id: Number(me.id),
-      username: String(me.username ?? ""),
-      canJoinGroups: me.can_join_groups === true,
-      canReadAllGroupMessages: me.can_read_all_group_messages === true,
-      topicsEnabled: me.has_topics_enabled === true,
-      usersCreateTopics: me.allows_users_to_create_topics === true,
-      topicSidebar: me.has_topic_sidebar === true,
-      canManageBots: me.can_manage_bots === true
-    };
-  }
-  async describeGroup(chatId, botId) {
-    const [chat, member] = await Promise.all([
-      this.#api.getChat(chatId),
-      this.#api.getChatMember(chatId, botId)
-    ]);
-    const switchedOn = /* @__PURE__ */ __name((value) => Object.entries(value ?? {}).filter(([key, on]) => key.startsWith("can_") && on === true).map(([key]) => key), "switchedOn");
-    return {
-      id: Number(chat.id),
-      ...typeof chat.title === "string" && { title: chat.title },
-      type: String(chat.type),
-      status: String(member.status),
-      rights: switchedOn(member),
-      isForum: chat.is_forum === true,
-      joinToSend: chat.join_to_send_messages === true,
-      memberPermissions: switchedOn(chat.permissions)
-    };
-  }
-  async memberStatus(chatId, userId) {
-    return (await this.#api.getChatMember(chatId, userId)).status;
-  }
-  async callApi(method, params) {
-    const raw = this.#api.raw;
-    const call = raw[method];
-    if (typeof call !== "function") {
-      throw new Error(`unknown Bot API method ${method}`);
-    }
-    return call.call(this.#api.raw, params);
-  }
-  async setChatPhoto(chatId, path13) {
-    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path13));
-  }
-  async setCommands(commands, scope) {
-    const list = commands.map(({ command, description, ephemeral }) => ({
-      command,
-      description,
-      ...ephemeral === true && { is_ephemeral: true }
-    }));
-    await this.#api.setMyCommands(list, scope === void 0 ? {} : { scope });
-  }
-  get polling() {
-    return this.#bot?.isRunning() ?? false;
-  }
-  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost, onUnrecognised) {
-    if (this.#bot !== void 0) {
-      throw new Error("already polling");
-    }
-    const bot = new import_grammy.Bot(
-      this.#token.reveal(),
-      clientOptions(this.#environment, this.#fetch === fetch ? void 0 : this.#fetch)
-    );
-    bot.api.config.use(this.#observe);
-    bot.use((ctx, next) => {
-      this.#activity.update();
-      const telemetry = this.#telemetry;
-      if (telemetry === void 0) {
-        return next();
-      }
-      const update = ctx.update;
-      const type = Object.keys(update).find((key) => key !== "update_id") ?? "unknown";
-      const date = update[type]?.date;
-      telemetry.update(type, typeof date === "number" ? Date.now() / 1e3 - date : void 0);
-      return telemetry.tracer.withSpan(
-        "telegram update",
-        { kind: "consumer", parent: null, attributes: { "telegram.update.type": type } },
-        () => next()
-      );
-    });
-    if (onWidgetQuery !== void 0) {
-      bot.use((ctx, next) => {
-        const query = ctx.update.widget_query;
-        return query === void 0 ? next() : onWidgetQuery(query);
-      });
-    }
-    if (onManagedBot !== void 0) {
-      bot.use((ctx, next) => {
-        const update = ctx.update.managed_bot;
-        return update === void 0 ? next() : onManagedBot(update);
-      });
-    }
-    if (onBoost !== void 0) {
-      bot.use((ctx, next) => {
-        const raw = ctx.update;
-        const update = raw.chat_boost !== void 0 ? parseBoostUpdate("added", raw.chat_boost) : raw.removed_chat_boost !== void 0 ? parseBoostUpdate("removed", raw.removed_chat_boost) : void 0;
-        if (update !== void 0) {
-          return onBoost(update);
-        }
-        if (raw.chat_boost !== void 0 || raw.removed_chat_boost !== void 0) {
-          this.#log("a boost update could not be read; ignored");
-          return;
-        }
-        return next();
-      });
-    }
-    bot.on("message", (ctx) => onMessage(ctx.message));
-    if (onPoll !== void 0) {
-      bot.on("poll_answer", (ctx) => onPoll({ kind: "answer", answer: ctx.pollAnswer }));
-      bot.on("poll", (ctx) => onPoll({ kind: "poll", poll: ctx.poll }));
-    }
-    if (onReaction !== void 0) {
-      bot.on("message_reaction", (ctx) => {
-        const update = ctx.messageReaction;
-        const user = update.user;
-        const name = user === void 0 ? void 0 : [user.first_name, user.last_name].filter(Boolean).join(" ");
-        return onReaction({
-          kind: "change",
-          chatId: update.chat.id,
-          messageId: update.message_id,
-          ...user !== void 0 && {
-            user: {
-              id: user.id,
-              ...name && { name },
-              ...user.username !== void 0 && { username: user.username }
-            }
-          },
-          ...update.actor_chat !== void 0 && {
-            actor: update.actor_chat.title ?? `chat ${update.actor_chat.id}`
-          },
-          old: update.old_reaction,
-          new: update.new_reaction,
-          date: update.date
-        });
-      });
-      bot.on("message_reaction_count", (ctx) => {
-        const update = ctx.messageReactionCount;
-        return onReaction({
-          kind: "count",
-          chatId: update.chat.id,
-          messageId: update.message_id,
-          counts: update.reactions.map((count) => ({
-            type: count.type,
-            total: count.total_count
-          })),
-          date: update.date
-        });
-      });
-    }
-    if (onCallback !== void 0) {
-      bot.on("callback_query", (ctx) => onCallback(ctx.callbackQuery));
-    }
-    if (onMembership !== void 0) {
-      const member = /* @__PURE__ */ __name((kind, update) => {
-        const u = update;
-        const link = parseInviteLink(u.invite_link);
-        return onMembership({
-          kind,
-          chat: { id: u.chat.id, type: u.chat.type, ...u.chat.title && { title: u.chat.title } },
-          from: u.from,
-          old: u.old_chat_member,
-          new: u.new_chat_member,
-          ...link !== void 0 && { link },
-          ...u.via_join_request === true && { viaJoinRequest: true },
-          ...u.via_chat_folder_invite_link === true && { viaFolderLink: true },
-          date: u.date
-        });
-      }, "member");
-      bot.on("my_chat_member", (ctx) => member("bot", ctx.myChatMember));
-      bot.on("chat_member", (ctx) => member("member", ctx.chatMember));
-      bot.on("chat_join_request", (ctx) => {
-        const r = ctx.chatJoinRequest;
-        const queryId = typeof r.query_id === "string" && r.query_id !== "" ? r.query_id : typeof r.query_id === "number" ? String(r.query_id) : void 0;
-        const link = parseInviteLink(r.invite_link);
-        return onMembership({
-          kind: "join-request",
-          chat: { id: r.chat.id, type: r.chat.type, ...r.chat.title && { title: r.chat.title } },
-          from: r.from,
-          ...r.bio !== void 0 && { bio: r.bio },
-          ...r.invite_link !== void 0 && { inviteLink: r.invite_link.invite_link },
-          ...link !== void 0 && { link },
-          ...queryId !== void 0 && { queryId },
-          date: r.date
-        });
-      });
-    }
-    if (onUnrecognised !== void 0) {
-      bot.use((ctx) => {
-        onUnrecognised(describeUpdate(ctx.update));
-      });
-    }
-    bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
-    this.#bot = bot;
-    bot.start({
-      allowed_updates: [
-        "message",
-        "poll",
-        "poll_answer",
-        "message_reaction",
-        "message_reaction_count",
-        "callback_query",
-        // Membership: the bot's own status, others' (admins only, by name), join requests.
-        "my_chat_member",
-        "chat_member",
-        "chat_join_request",
-        // Requests from widgets (Bot API 10.4); grammY's update list predates it.
-        "widget_query",
-        // Bots this bot manages: created, new token, new owner (Bot API 9.6).
-        "managed_bot",
-        // Group boosts (administrators only, by name).
-        "chat_boost",
-        "removed_chat_boost"
-      ]
-    }).then(
-      () => ({ kind: "stopped" }),
-      (error) => classifyPollingError(error)
-    ).then((end) => {
-      if (this.#bot === bot) {
-        this.#bot = void 0;
-      }
-      onEnd(end);
-    });
-  }
-  async stopPolling() {
-    const bot = this.#bot;
-    this.#bot = void 0;
-    await bot?.stop();
-  }
-};
-function isMissingThread(error) {
-  return error instanceof import_grammy.GrammyError && error.error_code === 400 && /thread not found|topic.*(closed|deleted|not found)/i.test(error.description);
-}
-__name(isMissingThread, "isMissingThread");
-function classifyPollingError(error) {
-  if (error instanceof import_grammy.GrammyError) {
-    if (error.error_code === 409) {
-      return { kind: "conflict" };
-    }
-    if (error.error_code === 401) {
-      return { kind: "unauthorized" };
-    }
-  }
-  return { kind: "error", message: describeError(error) };
-}
-__name(classifyPollingError, "classifyPollingError");
-function describeError(error) {
-  return error instanceof Error ? error.message : String(error);
-}
-__name(describeError, "describeError");
-function reactionTypes(reaction) {
-  if (reaction === void 0) {
-    return [];
-  }
-  const customId = customEmojiIdOf(reaction);
-  return customId !== void 0 ? [{ type: "custom_emoji", custom_emoji_id: customId }] : [{ type: "emoji", emoji: reaction }];
-}
-__name(reactionTypes, "reactionTypes");
-function customEmojiInfo(sticker) {
-  if (sticker.custom_emoji_id === void 0) {
-    return void 0;
-  }
-  return {
-    id: sticker.custom_emoji_id,
-    ...sticker.emoji !== void 0 && { emoji: sticker.emoji },
-    ...sticker.set_name !== void 0 && { setName: sticker.set_name },
-    format: sticker.is_video ? "video" : sticker.is_animated ? "animated" : "static"
-  };
-}
-__name(customEmojiInfo, "customEmojiInfo");
-function ephemeralParams(ephemeral) {
-  if (ephemeral === void 0) {
-    return {};
-  }
-  return {
-    ephemeral_message_parameters: { receiver_user_id: ephemeral.receiverId },
-    ...ephemeral.replyTo !== void 0 && {
-      reply_parameters: { ephemeral_message_id: ephemeral.replyTo }
-    }
-  };
-}
-__name(ephemeralParams, "ephemeralParams");
-function sentId(sent, ephemeral) {
-  if (ephemeral === void 0) {
-    return sent.message_id;
-  }
-  const id = sent.ephemeral_message_id;
-  if (typeof id !== "number") {
-    throw new Error("Telegram returned no ephemeral message id");
-  }
-  return id;
-}
-__name(sentId, "sentId");
-async function callApiAs(token, environment, method, params) {
-  const api = new import_grammy.Api(token.reveal(), clientOptions(environment).client);
-  const raw = api.raw;
-  return raw[method]?.call(api.raw, params);
-}
-__name(callApiAs, "callApiAs");
-function clientOptions(environment, customFetch) {
-  return {
-    client: {
-      environment: environment === "test" ? "test" : "prod",
-      // biome-ignore lint/suspicious/noExplicitAny: grammY types its fetch as node-fetch's; ours is the global one.
-      ...customFetch !== void 0 && { fetch: customFetch }
-    }
-  };
-}
-__name(clientOptions, "clientOptions");
-function fileDownloadUrl(token, filePath, environment) {
-  const prefix2 = environment === "test" ? "test/" : "";
-  return `https://api.telegram.org/file/bot${token}/${prefix2}${filePath}`;
-}
-__name(fileDownloadUrl, "fileDownloadUrl");
 
 // src/sidecar/transcriber.ts
 import { execFile as execFile2 } from "node:child_process";
@@ -42067,11 +42345,35 @@ __name(topicLink, "topicLink");
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
   const { bot, store, log: log2 } = deps;
+  const now = deps.now ?? Date.now;
   const ownerTopic = new OwnerTopic(
     bot.ownerId,
     () => store.lastThreadFrom(bot.ownerId, bot.ownerId)
   );
-  const telegram = ownerTopicPort(deps.telegram, ownerTopic);
+  const dmTopics = new DmTopics({
+    ownerId: bot.ownerId,
+    disabled: bot.dmTopics === false,
+    topicsEnabled: /* @__PURE__ */ __name(async () => (await deps.telegram.describeBot()).topicsEnabled, "topicsEnabled"),
+    hasDmAccess: /* @__PURE__ */ __name((userId) => {
+      const access = store.accessOf(userId, bot.ownerId);
+      return access === "owner" || access === "dm" || access === "both";
+    }, "hasDmAccess"),
+    create: /* @__PURE__ */ __name(async (chatId, name) => {
+      const topic = await deps.telegram.callApi("createForumTopic", {
+        chat_id: chatId,
+        name
+      });
+      if (typeof topic?.message_thread_id !== "number") {
+        throw new Error("Telegram returned no topic");
+      }
+      return topic.message_thread_id;
+    }, "create"),
+    store: store.dmTopics,
+    now,
+    log: log2
+  });
+  const dmThreads = new DmThreads(bot.ownerId, ownerTopic, dmTopics);
+  const telegram = dmTopicPort(deps.telegram, dmThreads);
   const telemetry = deps.telemetry ?? new SidecarTelemetry();
   const adminSpans = /* @__PURE__ */ new Map();
   const recordSent = /* @__PURE__ */ __name((sent) => {
@@ -42079,7 +42381,6 @@ async function startSidecar(deps) {
     telemetry.sent(sent.by === "sidecar" ? "sidecar" : "session", sent.messageIds.length);
   }, "recordSent");
   const events = deps.logger ?? new Logger({ level: "debug", sinks: [(record) => log2(record.body)] });
-  const now = deps.now ?? Date.now;
   const startedAt = now();
   const build = deps.build ?? readBuild();
   const loopDelay = monitorEventLoopDelay2({ resolution: 20 });
@@ -42231,7 +42532,7 @@ async function startSidecar(deps) {
     return messageIds;
   }, "withButtons");
   const sendText = /* @__PURE__ */ __name(async (chatId, text2, threadId, by, extras) => {
-    threadId = ownerTopic.resolve(chatId, threadId);
+    threadId = await dmThreads.resolve(chatId, threadId);
     const messageIds = await withButtons(
       chatId,
       extras,
@@ -43023,7 +43324,7 @@ async function startSidecar(deps) {
     store,
     ownerId: bot.ownerId,
     sendToOwner: /* @__PURE__ */ __name(async (text2, keyboard) => {
-      const threadId = ownerTopic.current();
+      const threadId = await dmThreads.resolve(bot.ownerId, void 0);
       const messageIds = await telegram.send(bot.ownerId, text2, {
         replyMarkup: keyboard,
         threadId
@@ -43309,6 +43610,7 @@ async function startSidecar(deps) {
     const row = store.record(message, recorded, void 0, tags);
     if (message.chat.type === "private") {
       ownerTopic.seen(message.chat.id, message.from?.id, threadOf(message));
+      void dmTopics.ensure(message.chat.id);
     }
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
@@ -43944,7 +44246,7 @@ async function startSidecar(deps) {
       });
     }, "notifySession"),
     tellOwner: /* @__PURE__ */ __name(async (text2, keyboard, queued, sound) => {
-      const threadId = ownerTopic.current();
+      const threadId = await dmThreads.resolve(bot.ownerId, void 0);
       const messageIds = await telegram.send(bot.ownerId, text2, {
         ...keyboard !== void 0 && { replyMarkup: keyboard },
         threadId,
@@ -44120,7 +44422,7 @@ async function startSidecar(deps) {
     bot: bot.name,
     now,
     send: /* @__PURE__ */ __name(async (text2, notice) => {
-      const threadId = ownerTopic.current();
+      const threadId = await dmThreads.resolve(bot.ownerId, void 0);
       const messageIds = await telegram.send(bot.ownerId, text2, {
         threadId,
         silent: noticeSilent(notice, bot.quietNotices)
@@ -44191,14 +44493,19 @@ async function startSidecar(deps) {
   }
   const statusConfig = bot.statusMessage;
   const statusBoard = statusConfig?.enabled === true && !bot.setupMode ? new StatusBoard({
-    send: /* @__PURE__ */ __name(async (text2) => {
-      const [messageId] = await deps.telegram.send(bot.ownerId, text2, { silent: true });
+    send: /* @__PURE__ */ __name(async (text2, threadId) => {
+      const [messageId] = await deps.telegram.send(bot.ownerId, text2, {
+        silent: true,
+        ...threadId !== void 0 && { threadId }
+      });
       if (messageId === void 0) {
         throw new Error("Telegram returned no message id");
       }
       telemetry.sent("sidecar", 1);
       return messageId;
     }, "send"),
+    // In a private chat with topics, the board lives in the owner's Status topic.
+    thread: /* @__PURE__ */ __name(() => dmTopics.thread(bot.ownerId, "status"), "thread"),
     edit: /* @__PURE__ */ __name(async (messageId, text2) => {
       await telegram.callApi("editMessageText", {
         chat_id: bot.ownerId,
@@ -44245,7 +44552,7 @@ async function startSidecar(deps) {
     }, "snapshot"),
     store: {
       current: /* @__PURE__ */ __name(() => store.statusMessage(bot.ownerId), "current"),
-      sent: /* @__PURE__ */ __name((messageId, text2) => store.recordStatusMessage(bot.ownerId, messageId, text2), "sent"),
+      sent: /* @__PURE__ */ __name((messageId, text2, threadId) => store.recordStatusMessage(bot.ownerId, messageId, text2, now(), threadId), "sent"),
       edited: /* @__PURE__ */ __name((row, text2) => store.updateStatusText(row, text2), "edited"),
       retired: /* @__PURE__ */ __name((row) => store.retireStatusMessage(row), "retired"),
       pinned: /* @__PURE__ */ __name((messageId) => {
@@ -44260,8 +44567,9 @@ async function startSidecar(deps) {
       }, "pinned")
     },
     sendLine: /* @__PURE__ */ __name(async (text2) => {
-      const messageIds = await telegram.send(bot.ownerId, text2, { silent: true });
-      recordSent({ chatId: bot.ownerId, messageIds, text: text2, by: "sidecar" });
+      const threadId = await dmThreads.resolve(bot.ownerId, void 0);
+      const messageIds = await telegram.send(bot.ownerId, text2, { silent: true, threadId });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text2, by: "sidecar" });
     }, "sendLine"),
     now,
     disconnectedAfterMs: statusConfig.disconnectedAfterMs,

@@ -419,10 +419,21 @@ The same `rate-per-hour` limits how often that helper answers each person.
 In groups with topics (forum supergroups) and in the bot's own private chats with topics (BotFather's
 "Threaded Mode"), every message carries its topic, and answers go back to the same topic.
 
-- In your private chat with topics, the sidecar's own messages (alerts, access and peer-bot
-  requests, join-request and other notices, confirmations) go to the topic you last wrote in, so
-  you see them there and can use their buttons. Before you have written in any topic they go to the
-  chat itself, as in a chat without topics. The pinned status message stays in the chat itself.
+- **Standing topics.** When the bot's private chats have topics, the sidecar keeps a **General**
+  topic in the private chat of everyone with DM access, and a **Status** topic in yours.
+  - They are created when a person first writes to the bot, or, for chats from before, on the
+    first message the bot sends there. If someone deletes one, it is created again on the next
+    send.
+  - A message to a private chat that names no topic goes to General, so it never lands outside
+    every topic, where buttons can't be used.
+  - The status message lives in your Status topic. A status message from before is replaced by a
+    new one there, and the old one is unpinned.
+  - Chats of people without DM access are left alone. `dm-topics: false` in the bot's settings
+    turns all of this off.
+- In your private chat with topics, the sidecar's own messages go to the topic you last wrote in, so
+  you see them there and can use their buttons. That covers alerts, access and peer-bot requests,
+  join-request and other notices, and confirmations. Before you have written in any topic, they go
+  to General.
 
 - The bot learns topic names from Telegram's topic messages: created, renamed, closed, reopened, and
   the General topic hidden or shown. Messages then say where they are, such as
