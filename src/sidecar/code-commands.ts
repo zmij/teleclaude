@@ -22,6 +22,8 @@ import {
   MAX_CODE_RUNS,
   MAX_PUSH_DATA,
   MAX_WIRE_LINE,
+  OWNER_NOTICE_LIMIT,
+  OWNER_NOTICE_WINDOW_MS,
   PUSH_ANSWER_TTL_MS,
   PUSH_TARGETS,
   type PushTarget,
@@ -95,6 +97,15 @@ export interface CodeCommandsHost {
    * for `ms`, or stops it (no action). The bot's next message there ends it too.
    */
   chatAction?: (target: RunTarget, action: ChatAction | undefined, ms: number) => void;
+  /** The owner's private chat, the one chat besides its own a run may write to. */
+  owner?: {
+    /** Whether the owner's private chat has topics. */
+    threaded(): Promise<boolean>;
+    /** A topic of the owner's chat by name, made on first use; undefined without topics. */
+    topic(name: string): Promise<number | undefined>;
+    /** Whether a thread is a topic the sidecar keeps in the owner's chat. */
+    isTopic(threadId: number): boolean;
+  };
 }
 
 export interface CodeCommandsDeps {
@@ -146,6 +157,8 @@ export class CodeCommands {
   readonly #pushes = new Map<string, PendingPush>();
   /** Runs showing a chat action, so it is stopped when they end. */
   readonly #showing = new WeakSet<RunTarget>();
+  /** Recent sends to the owner's chat per command, for OWNER_NOTICE_LIMIT. */
+  readonly #ownerSends = new Map<string, number[]>();
 
   constructor(deps: CodeCommandsDeps) {
     this.#deps = deps;
@@ -433,7 +446,9 @@ export class CodeCommands {
     // A message from the run ends its chat action, as a message ends Telegram's.
     if (
       this.#showing.has(target) &&
-      (call === "send" || call === "media" || (call === "stickers" && args.op === "send"))
+      ((call === "send" && args.to === undefined) ||
+        call === "media" ||
+        (call === "stickers" && args.op === "send"))
     ) {
       this.#showing.delete(target);
       this.#deps.host.chatAction?.(target, undefined, 0);
@@ -452,6 +467,12 @@ export class CodeCommands {
   ): Promise<unknown> {
     switch (call) {
       case "send": {
+        if (args.to !== undefined) {
+          return this.#sendToOwner(name, target, args);
+        }
+        if (args.thread !== undefined) {
+          throw new CallError("thread is only for to: owner; a run answers in its own thread");
+        }
         const text = requireText(args.text, "text", 4096 * 4);
         const sent = await this.#deps.host.send(target, text, {
           ...formatOf(args),
@@ -538,12 +559,91 @@ export class CodeCommands {
         return this.#stickers(invocation, target, args);
       case "chatAction":
         return this.#chatAction(target, args);
+      case "owner":
+        return this.#owner(args);
       case "log": {
         const text = requireText(args.text, "text", 2000);
         this.#deps.events.info("commands.log", text, { command: name });
         return {};
       }
     }
+  }
+
+  #ownerHost(): NonNullable<CodeCommandsHost["owner"]> {
+    const owner = this.#deps.host.owner;
+    if (owner === undefined) {
+      throw new CallError("this sidecar cannot write to the owner");
+    }
+    return owner;
+  }
+
+  /** `{op: "dm"}`: whether the owner's chat has topics; `{op: "topic", name}`: a topic's thread. */
+  async #owner(args: Record<string, unknown>): Promise<unknown> {
+    const owner = this.#ownerHost();
+    if (args.op === "dm") {
+      return { threaded: await owner.threaded() };
+    }
+    if (args.op === "topic") {
+      if (typeof args.name !== "string") {
+        throw new CallError("name must be the topic's name");
+      }
+      try {
+        const thread = await owner.topic(args.name);
+        return { thread: thread ?? null };
+      } catch (error) {
+        throw new CallError((error as Error).message);
+      }
+    }
+    throw new CallError("op must be dm or topic");
+  }
+
+  /**
+   * A message to the owner's private chat (`to: "owner"`), in one of its
+   * topics (`thread`, one the sidecar keeps) or where a message without a
+   * thread goes. Any command may, a limited number of times an hour; text
+   * only, so no buttons that would run the command from the owner's chat.
+   */
+  async #sendToOwner(name: string, target: RunTarget, args: Record<string, unknown>) {
+    if (args.to !== "owner") {
+      throw new CallError('to must be "owner" (or left out for the run\'s own chat)');
+    }
+    const owner = this.#ownerHost();
+    for (const key of ["buttons", "reply", "ephemeral", "once"] as const) {
+      if (args[key] !== undefined) {
+        throw new CallError(`${key} is not for messages to the owner`);
+      }
+    }
+    const text = requireText(args.text, "text", 4096);
+    let threadId: number | undefined;
+    if (args.thread !== undefined && args.thread !== null) {
+      threadId = requireId(args.thread, "thread");
+      if (!owner.isTopic(threadId)) {
+        throw new CallError("thread must be a topic of the owner's chat (from owner topic)");
+      }
+    }
+    const now = this.#now();
+    const recent = (this.#ownerSends.get(name) ?? []).filter(
+      (at) => now - at < OWNER_NOTICE_WINDOW_MS,
+    );
+    if (recent.length >= OWNER_NOTICE_LIMIT) {
+      this.#ownerSends.set(name, recent);
+      throw new CallError(
+        `/${name} sent the owner ${OWNER_NOTICE_LIMIT} messages this hour; try again later`,
+      );
+    }
+    recent.push(now);
+    this.#ownerSends.set(name, recent);
+    return this.#deps.host.send(
+      {
+        chatId: this.#deps.ownerId,
+        threadId,
+        userId: target.userId,
+        replyToEphemeral: undefined,
+        by: target.by,
+      },
+      text,
+      { ...formatOf(args), ...(args.silent === true && { silent: true }) },
+    );
   }
 
   /** A chat action in the run's own chat: `{action, durationMs?}`, or `{stop: true}`. */

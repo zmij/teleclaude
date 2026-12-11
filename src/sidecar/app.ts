@@ -3173,6 +3173,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         await sendText(target.chatId, text, target.threadId, target.by);
       },
       stickers: (action, actor) => stickers.run(parseStickersAction(action), actor),
+      owner: {
+        threaded: () => dmTopics.threaded(bot.ownerId),
+        topic: (name) => dmTopics.named(name),
+        isTopic: (threadId) => dmTopics.roleOf(bot.ownerId, threadId) !== undefined,
+      },
       chatAction: (target, action, ms) => {
         if (action === undefined) {
           typing.stop(target.chatId, target.threadId);

@@ -10,6 +10,7 @@ import {
   DmTopicStore,
   DmTopics,
   dmTopicPort,
+  MAX_NAMED_TOPICS,
   TOPICS_ENABLED_TTL_MS,
 } from "./dm-topics.js";
 import { OwnerTopic } from "./owner-topic.js";
@@ -128,6 +129,46 @@ describe("DmTopics", () => {
     const again = await t.dm.recreate(OWNER, "general");
     expect(again).not.toBe(general);
     expect(t.dm.known(OWNER, "general")).toBe(again);
+  });
+});
+
+describe("named topics (code commands)", () => {
+  it("finds or creates an owner's topic by name, once, and none without topics", async () => {
+    const t = topics();
+    expect(await t.dm.threaded(OWNER)).toBe(true);
+    const errors = await t.dm.named("Errors");
+    expect(await t.dm.named(" Errors ")).toBe(errors);
+    expect(t.creates).toEqual([{ chatId: OWNER, name: "Errors" }]);
+    expect(t.dm.roleOf(OWNER, errors as number)).toBe("topic:Errors");
+    await expect(t.dm.named("")).rejects.toThrow(/1 to 128/);
+    await expect(t.dm.named("two\nlines")).rejects.toThrow(/one line/);
+
+    const off = topics();
+    off.state.enabled = false;
+    expect(await off.dm.threaded(OWNER)).toBe(false);
+    expect(await off.dm.named("Errors")).toBeUndefined();
+    expect(off.creates).toEqual([]);
+    const disabled = topics({ disabled: true });
+    expect(await disabled.dm.named("Errors")).toBeUndefined();
+  });
+
+  it("keeps the number of named topics bounded", async () => {
+    const t = topics();
+    for (let i = 0; i < MAX_NAMED_TOPICS; i++) {
+      await t.dm.named(`t${i}`);
+    }
+    await expect(t.dm.named("one more")).rejects.toThrow(/named topics already/);
+    expect(await t.dm.named("t0")).toBe(100);
+  });
+
+  it("creates a deleted named topic again when a send finds it gone", async () => {
+    const p = port(undefined);
+    const errors = (await p.dm.named("Errors")) as number;
+    p.raw.gone.add(errors);
+    await p.telegram.send(OWNER, "boom", { threadId: errors });
+    expect(p.creates.map((c) => c.name)).toEqual(["Errors", "Errors"]);
+    expect(p.raw.sends.at(-1)?.options.threadId).toBe(errors + 1);
+    expect(p.dm.known(OWNER, "topic:Errors")).toBe(errors + 1);
   });
 });
 

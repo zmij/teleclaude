@@ -46,6 +46,9 @@ export const DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
 /** Runs of all code commands at once; more calls are told to try again. */
 export const MAX_CODE_RUNS = 8;
+/** How many messages one command may send to the owner's chat in OWNER_NOTICE_WINDOW_MS. */
+export const OWNER_NOTICE_LIMIT = 20;
+export const OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1000;
 /** The longest line either side may write on the pipes. */
 export const MAX_WIRE_LINE = 1024 * 1024;
 /** Version of the wire protocol, in the first line the handler reads. */
@@ -95,6 +98,7 @@ export const WIRE_CALLS = [
   "history",
   "stickers",
   "chatAction",
+  "owner",
   "log",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];

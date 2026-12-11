@@ -59,6 +59,7 @@ describe("CodeCommands", () => {
   let attached: boolean;
   let stickerCalls: { action: Record<string, unknown>; actor: unknown }[];
   let actions: { chatId: number; action: string | undefined; ms: number }[];
+  let threaded: boolean;
   let commands: CodeCommands;
   let now: number;
 
@@ -82,6 +83,16 @@ describe("CodeCommands", () => {
     stickers: async (action, actor) => {
       stickerCalls.push({ action, actor });
       return { summary: "ok" };
+    },
+    owner: {
+      threaded: async () => threaded,
+      topic: async (name) => {
+        if (name === "") {
+          throw new Error("a topic name is 1 to 128 characters on one line");
+        }
+        return threaded ? 77 : undefined;
+      },
+      isTopic: (threadId) => threadId === 77,
     },
     chatAction: (target, action, ms) => {
       actions.push({ chatId: target.chatId, action, ms });
@@ -127,6 +138,7 @@ describe("CodeCommands", () => {
     answers = [];
     stickerCalls = [];
     actions = [];
+    threaded = true;
     attached = true;
     now = 1_000_000;
     commands = new CodeCommands({
@@ -345,5 +357,46 @@ describe("CodeCommands", () => {
       undefined,
     ]);
     expect(actions[0]?.ms).toBe(60_000);
+  });
+
+  it("writes to the owner's chat, in a topic when it has them", async () => {
+    const command = await spec(`
+      const dm = await call("owner", { op: "dm" });
+      const topic = await call("owner", { op: "topic", name: "Errors" });
+      await call("send", { to: "owner", thread: topic.result.thread, text: "threaded " + dm.result.threaded });
+      await call("send", { to: "owner", text: "no thread" });
+      const strange = await call("send", { to: "owner", thread: 5, text: "x" });
+      const buttons = await call("send", { to: "owner", text: "x", buttons: [[{ text: "Go" }]] });
+      const other = await call("send", { to: "someone", text: "x" });
+      const bad = await call("owner", { op: "topic", name: "" });
+      await call("send", { text: [strange.error, buttons.error, other.error, bad.error].join(" | ") });
+    `);
+    await commands.run("cat", command, call(), target());
+    expect(sent.map((one) => [one.target.chatId, one.target.threadId, one.text])).toEqual([
+      [OWNER, 77, "threaded true"],
+      [OWNER, undefined, "no thread"],
+      [CHAT, undefined, expect.stringContaining("thread must be a topic")],
+    ]);
+    expect(sent[2]?.text).toContain("buttons is not for messages to the owner");
+    expect(sent[2]?.text).toContain('to must be "owner"');
+    expect(sent[2]?.text).toContain("1 to 128");
+    expect(sent[0]?.target.userId).toBe(FRIEND);
+  });
+
+  it("gives no topic without topics, and limits messages to the owner", async () => {
+    threaded = false;
+    const command = await spec(`
+      const dm = await call("owner", { op: "dm" });
+      const topic = await call("owner", { op: "topic", name: "Errors" });
+      let failed = "";
+      for (let i = 0; i < 21; i++) {
+        const got = await call("send", { to: "owner", text: "n" + i });
+        if (!got.ok) failed = got.error;
+      }
+      await call("send", { text: [dm.result.threaded, JSON.stringify(topic.result.thread), failed].join(" ") });
+    `);
+    await commands.run("cat", command, call(), target());
+    expect(sent.filter((one) => one.target.chatId === OWNER)).toHaveLength(20);
+    expect(sent.at(-1)?.text).toMatch(/^false null \/cat sent the owner 20 messages this hour/);
   });
 });

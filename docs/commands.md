@@ -119,6 +119,8 @@ Everything a run does stays in the chat (and thread) it was run in.
   Telegram's chat actions (`typing`, `choose_sticker`, `upload_photo`, … as the `chat_action` tool
   takes them): for `durationMs` (default 60 s, at most 5 minutes), until the run sends a message
   (`send`, `media` or a sticker), or until the run ends. `chatAction(null)` stops it.
+- `owner.dm()`, `owner.topic(name)` and `send(text, {to: "owner", thread})`: write to the bot
+  owner's private chat, e.g. to report an error (see below).
 - `log(text)`: a line in the sidecar's log.
 - `call(name, args)`: any call by name, for the wire protocol below.
 
@@ -148,6 +150,35 @@ source message. Actions naming another chat are refused; deleting a set needs th
 sidecar has sticker operations (#163), the call fails with "this sidecar has no sticker operations
 yet".
 
+### Writing to the owner
+
+A run answers in its own chat, with one exception: the bot owner's private chat, for notices
+such as errors the person who ran the command should not see.
+
+- `owner.dm()` says whether that chat has topics (`{threaded: true}`): the owner turned on topics
+  for the bot's private chats.
+- `owner.topic(name)` returns the thread of the owner's topic with that name, creating it on first
+  use and keeping it (made again if the owner deletes it); `null` when the chat has no topics. The
+  owner's chat holds at most 20 such topics.
+- `send(text, {to: "owner", thread, format, silent})` sends there: in that topic, or without
+  `thread` where the owner's messages without a topic go. Text only: no buttons, replies or
+  ephemeral messages.
+
+Any command may write to the owner, whatever its `access`: at most 20 messages an hour per command,
+after which the call fails. People's words in such a notice are still people's words.
+
+```js
+async function tellOwner(tc, text) {
+  const { threaded } = await tc.owner.dm();
+  if (threaded) {
+    const thread = await tc.owner.topic("Errors");
+    await tc.send(text, { to: "owner", ...(thread !== null && { thread }) });
+  } else {
+    await tc.send(text, { to: "owner" });
+  }
+}
+```
+
 ## The wire protocol
 
 The SDK is a thin layer over JSON lines on the program's standard input and output, so a handler
@@ -156,7 +187,8 @@ can be written in any language:
 1. The first line the program reads is the invocation (above, with `v: 1`).
 2. It writes calls, one JSON object a line: `{"id": 1, "call": "send", "args": {"text": "Hi"}}`.
    Calls are `send`, `edit`, `react`, `media`, `delete`, `push`, `storage`, `history`, `stickers`,
-   `chatAction` (`{action, durationMs}` or `{stop: true}`) and `log`; their arguments are the
+   `chatAction` (`{action, durationMs}` or `{stop: true}`), `owner` (`{op: "dm"}` or
+   `{op: "topic", name}`) and `log`; their arguments are the
    SDK's, with the message id as `message` (`messages` for several) and the storage operation as
    `op`.
 3. The sidecar answers each, possibly out of order: `{"id": 1, "ok": true, "result": {...}}` or

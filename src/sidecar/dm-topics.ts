@@ -23,19 +23,36 @@ import {
  * topics, and groups are left as they were.
  */
 
-export type DmTopicRole = "general" | "status";
+export type StandingRole = "general" | "status";
+/**
+ * A topic's role: a standing one, or a topic a code command asked for by
+ * name in the owner's chat (`topic:Errors`, #165).
+ */
+export type DmTopicRole = StandingRole | `topic:${string}`;
 
-/** The names the topics get. */
-export const DM_TOPIC_NAMES: Readonly<Record<DmTopicRole, string>> = {
+/** The names the standing topics get. */
+export const DM_TOPIC_NAMES: Readonly<Record<StandingRole, string>> = {
   general: "General",
   status: "Status",
 };
+
+/** The name a topic of this role has. */
+export function topicName(role: DmTopicRole): string {
+  return role.startsWith("topic:")
+    ? role.slice("topic:".length)
+    : DM_TOPIC_NAMES[role as StandingRole];
+}
+
+/** The longest name Telegram takes for a topic. */
+export const TOPIC_NAME_MAX = 128;
+/** How many named topics the owner's chat may get. */
+export const MAX_NAMED_TOPICS = 20;
 
 /** Schema 32: the standing topics of private chats. */
 export const DM_TOPICS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS dm_topics (
     chat_id     INTEGER NOT NULL,
-    role        TEXT    NOT NULL,   -- general | status
+    role        TEXT    NOT NULL,   -- general | status | topic:<name>
     thread_id   INTEGER NOT NULL,
     created_at  INTEGER NOT NULL,
     PRIMARY KEY (chat_id, role)
@@ -64,6 +81,14 @@ export class DmTopicStore {
            created_at = excluded.created_at`,
       )
       .run(chatId, role, threadId, at);
+  }
+
+  /** How many named topics (`topic:<name>`) a chat has. */
+  namedCount(chatId: number): number {
+    const row = this.#db
+      .prepare("SELECT COUNT(*) AS n FROM dm_topics WHERE chat_id = ? AND role LIKE 'topic:%'")
+      .get(chatId) as { n: number };
+    return row.n;
   }
 
   /** The role a thread of a chat has, if it is one of the standing topics. */
@@ -140,6 +165,37 @@ export class DmTopics {
     return value;
   }
 
+  /** Whether a private chat has topics: eligible, and the bot's private chats have them. */
+  async threaded(chatId: number): Promise<boolean> {
+    return this.#eligible(chatId) && (await this.#topicsEnabled());
+  }
+
+  /**
+   * A topic of the owner's chat with this name, made on first use and kept
+   * (made again when deleted), for code commands. Undefined when the chat has
+   * no topics, creating failed, or the owner's chat has MAX_NAMED_TOPICS
+   * already. Throws on a bad name.
+   */
+  async named(name: string): Promise<number | undefined> {
+    const trimmed = name.trim();
+    if (trimmed === "" || trimmed.length > TOPIC_NAME_MAX || /[\r\n]/.test(trimmed)) {
+      throw new Error(`a topic name is 1 to ${TOPIC_NAME_MAX} characters on one line`);
+    }
+    const chatId = this.#deps.ownerId;
+    if (!(await this.threaded(chatId))) {
+      return undefined;
+    }
+    const role: DmTopicRole = `topic:${trimmed}`;
+    const known = this.known(chatId, role);
+    if (known !== undefined) {
+      return known;
+    }
+    if (this.#deps.store.namedCount(chatId) >= MAX_NAMED_TOPICS) {
+      throw new Error(`the owner's chat has ${MAX_NAMED_TOPICS} named topics already`);
+    }
+    return this.#create(chatId, role);
+  }
+
   /** A known standing topic, without creating anything. */
   known(chatId: number, role: DmTopicRole): number | undefined {
     try {
@@ -189,9 +245,7 @@ export class DmTopics {
     if (!this.#eligible(chatId) || !(await this.#topicsEnabled())) {
       return undefined;
     }
-    this.#deps.log(
-      `the ${DM_TOPIC_NAMES[role]} topic in chat ${chatId} is gone; creating it again`,
-    );
+    this.#deps.log(`the ${topicName(role)} topic in chat ${chatId} is gone; creating it again`);
     this.#failedAt.delete(`${chatId}:${role}`);
     return this.#create(chatId, role);
   }
@@ -208,14 +262,14 @@ export class DmTopics {
     }
     const creating = (async () => {
       try {
-        const threadId = await this.#deps.create(chatId, DM_TOPIC_NAMES[role]);
+        const threadId = await this.#deps.create(chatId, topicName(role));
         this.#deps.store.set(chatId, role, threadId, this.#deps.now());
         this.#failedAt.delete(key);
         return threadId;
       } catch (error) {
         this.#failedAt.set(key, this.#deps.now());
         this.#deps.log(
-          `creating the ${DM_TOPIC_NAMES[role]} topic in chat ${chatId} failed: ${(error as Error).message}`,
+          `creating the ${topicName(role)} topic in chat ${chatId} failed: ${(error as Error).message}`,
         );
         return undefined;
       } finally {
