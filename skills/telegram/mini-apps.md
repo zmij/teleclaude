@@ -103,8 +103,9 @@ try {
 ```
 
 - **Who:** `app.user.id` and `app.user.access` come from the session and are the signed identity.
-  `app.user.firstName` isn't filled in today. For a display name, use
-  `tg.initDataUnsafe.user.first_name`, which is fine to show but must never be trusted.
+  `app.user.firstName` and `app.user.username` are the person's name as Telegram last showed it
+  (from the launch data or their messages to the bot), when the bot has seen it. They are for
+  display only: never decide anything on them.
 - **Storage:** `app.storage.get(ns, key)` (undefined when unset), `set`, `delete`,
   `list(ns, {prefix, limit})`, `incr(ns, key, by)` (returns the total) and `append(ns, key, value)`
   (returns the length). Errors are `AppError` with a `code`:
@@ -159,15 +160,14 @@ body {
 
 - The files are a **snapshot**: edit, then publish again. The same id replaces the app; an
   unchanged folder is a no-op.
-- **Republishing resets what you don't pass.** A publish takes `access`, `expires` and `title`
-  from its own arguments or the folder's `app.json`, never from the previous version. Only the
-  mount carries over. Publishing again without `access` makes the app owner-only, and group
-  members lose it silently. Pass the same `access` (and `expires`) on every republish, or put
-  them in `app.json`, and check the result's access line.
+- **Republishing keeps what you don't pass.** `access`, `expires`, `title` and `isolation` come
+  from the call, else the folder's `app.json`, else the previous version, the same as the mount.
+  The result says when access, expiry or sandbox isolation was kept. To change one, pass it (or
+  change `app.json`); a discarded app starts afresh.
 - Each publish is a new **version**. Open pages with `reload: "auto"` reload themselves, so
   don't send new links for new versions.
 - **The fast loop:** keep the app open on the phone, edit the files, and `app_publish` again with
-  the same id and `access`. The open page reloads into the new version within a second or two:
+  the same id. The open page reloads into the new version within a second or two:
   publish, look, adjust. No new link and no new button are needed.
 - `replace: true` takes a mount another scratch app holds, and discards that app.
 - **Scratch apps** (from `app_publish`) last until `expires`, or 7 days without a visit; the owner
@@ -242,8 +242,8 @@ Pitfalls:
 - **Mini App buttons are private-chat only** (Telegram's rule). Groups need the direct link.
 - **Group members only:** `{"chats": [...]}` admits members of those groups. Someone who isn't a
   member gets "you may not open this".
-- **Republishing without `access`** makes the app owner-only again (see step 3): pass it every
-  time, or keep it in `app.json`.
+- **Republishing keeps the previous access** unless you pass a new one (see step 3). Check the
+  result's access line when you mean to change it.
 - **Entry links** are single use and last 10 minutes. Send a new one only to someone who has no
   session; for new versions, just tell them to reload.
 - **Sandboxed apps** (`isolation: "sandbox"`):
@@ -320,7 +320,7 @@ Publish it with `app_publish` (`dir`, `id: "hello"`, `access: {"chats": [<group 
 ```js
 const app = await connect({ reload: "auto" });
 app.ui.ready();
-const name = tg?.initDataUnsafe?.user?.first_name ?? `#${app.user.id}`; // display only
+const name = app.user.firstName ?? `#${app.user.id}`; // display only
 
 let rolls = [];
 const load = async () => {

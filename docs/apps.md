@@ -99,7 +99,11 @@ version, default 20MiB), `storage-bytes` (what one app's [storage](#storage) may
 at the app's **mount**:
 
 - the same `id` again replaces the app (create or replace in one call); an unchanged folder is a
-  no-op that says so;
+  no-op that says so. A republish keeps the app's `access`, `expires`, `title` and `isolation`
+  unless the call or `app.json` gives new ones (the call wins over `app.json`, which wins over the
+  previous version), as it keeps the mount; the result says when access, expiry or sandbox
+  isolation was kept. A discarded
+  app starts afresh;
 - `mount` is any path you choose, such as `/proto/cats/` (lower case, starting and ending with `/`,
   up to 6 segments); without one the app gets `/apps/<id>/`. Mounts can't nest (`/proto/` and
   `/proto/cats/` can't both exist), and `/webhooks/`, `/health` and `/_tc/` are teleclaude's.
@@ -603,7 +607,9 @@ Pages can load `<base-path>/_tc/sdk/teleclaude.js` (types at `teleclaude.d.ts`):
 ```
 
 - `connect()` finds the app's mount, asks `<mount>_tc/whoami`, and returns the app, its version,
-  the person (`user.id`, `user.access`) and the link's `param`, if any.
+  the person (`user.id`, `user.access`, and `user.firstName` / `user.username` when the bot has
+  seen them, from Telegram's launch data or the person's messages: display only, never trust
+  them) and the link's `param`, if any.
 - `api.call(route, body?, options?)` calls a route; errors are `AppError` with a `code`
   (`unauthorized`, `forbidden`, `not_found`, `gone`, `rate_limited`, `unavailable`,
   `unprocessable`, `timeout`, …) and, for a model's refusal, its `body`. An async model route's

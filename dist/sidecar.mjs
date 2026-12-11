@@ -25379,7 +25379,7 @@ function parseAppSpec(manifest, overrides, options) {
     }
     id = rawId;
   }
-  const rawTitle = overrides.title ?? map.title ?? id;
+  const rawTitle = overrides.title ?? map.title ?? options.previous?.title ?? id;
   let title2 = id;
   if (typeof rawTitle !== "string" || rawTitle.trim() === "" || rawTitle.length > 64) {
     errors.push("title must be 1-64 characters");
@@ -25413,15 +25413,18 @@ function parseAppSpec(manifest, overrides, options) {
     } else {
       expiresAt = at;
     }
+  } else if (options.previous?.expiresAt !== void 0) {
+    expiresAt = options.previous.expiresAt;
   }
   const csp = parseCsp(map.csp, errors);
-  const access = parseAccess(overrides.access ?? map.access);
+  const rawAccess = overrides.access ?? map.access;
+  const access = rawAccess === void 0 && options.previous !== void 0 ? options.previous.access : parseAccess(rawAccess);
   if (typeof access === "object" && "error" in access) {
     errors.push(access.error);
   } else if (access === "public" && !options.allowPublic) {
     errors.push("access public is only for permanent apps declared in the config");
   }
-  const isolation = overrides.isolation ?? map.isolation ?? "path";
+  const isolation = overrides.isolation ?? map.isolation ?? options.previous?.isolation ?? "path";
   if (isolation !== "path" && isolation !== "sandbox") {
     errors.push(
       isolation === "origin" ? "isolation origin is not available yet; use path (the default) or sandbox" : "isolation must be path or sandbox"
@@ -36539,10 +36542,14 @@ function checkInitData(raw, key, nowMs) {
   }
   const startParam = fields.get("start_param");
   const chatType = fields.get("chat_type");
+  const firstName = displayText(user.first_name);
+  const username = displayText(user.username);
   return {
     ok: true,
     data: {
       userId: id,
+      ...firstName !== void 0 && { firstName },
+      ...username !== void 0 && { username },
       authDate,
       ...startParam !== void 0 && startParam !== "" && { startParam },
       ...chatType !== void 0 && { chatType }
@@ -36550,6 +36557,10 @@ function checkInitData(raw, key, nowMs) {
   };
 }
 __name(checkInitData, "checkInitData");
+function displayText(value) {
+  return typeof value === "string" && value !== "" && value.length <= 256 ? value : void 0;
+}
+__name(displayText, "displayText");
 function startParamOf(app, param) {
   return param === void 0 || param === "" ? app : `${app}__${param}`;
 }
@@ -36591,6 +36602,8 @@ var AppsService = class {
   #links = /* @__PURE__ */ new Map();
   #members = /* @__PURE__ */ new Map();
   #touched = /* @__PURE__ */ new Map();
+  /** People's first names and usernames, as Telegram last showed them (display only). */
+  #names = /* @__PURE__ */ new Map();
   #timers = /* @__PURE__ */ new Set();
   #sweepTimer;
   /** Publishes run one at a time. */
@@ -36935,6 +36948,30 @@ var AppsService = class {
   #unusedAfter() {
     return this.#deps.config.unusedAfterMs ?? DEFAULT_UNUSED_AFTER_MS;
   }
+  /**
+   * Notes a person's first name and username, from a message or a Mini App
+   * launch, for `whoami`. Display data only: never used to decide anything.
+   */
+  noteUser(user) {
+    if (user.firstName === void 0 && user.username === void 0) {
+      return;
+    }
+    this.#names.delete(user.id);
+    this.#names.set(user.id, {
+      ...user.firstName !== void 0 && { firstName: user.firstName },
+      ...user.username !== void 0 && { username: user.username }
+    });
+    if (this.#names.size > MAX_NAMES) {
+      const oldest = this.#names.keys().next().value;
+      if (oldest !== void 0) {
+        this.#names.delete(oldest);
+      }
+    }
+  }
+  /** What `noteUser` last saw for a person, if anything. */
+  nameOf(userId) {
+    return this.#names.get(userId);
+  }
   #listSummary() {
     const live = this.live();
     if (live.length === 0) {
@@ -36958,6 +36995,17 @@ var AppsService = class {
     if ("error" in read) {
       throw new AppsError(read.error);
     }
+    const manifest = read.manifest !== null && typeof read.manifest === "object" && !Array.isArray(read.manifest) ? read.manifest : {};
+    const guessedId = action.id ?? (typeof manifest.id === "string" ? manifest.id : idFromFolder(path8.basename(action.dir)));
+    const before = guessedId === void 0 ? void 0 : this.#apps.get(guessedId);
+    const previous = before !== void 0 && before.kind === "scratch" && before.discardedAt === void 0 ? before : void 0;
+    const kept = [
+      // Owner-only is the default anyway: nothing worth saying.
+      ...previous !== void 0 && previous.spec.access !== "owner" && action.access === void 0 && manifest.access === void 0 ? ["access"] : [],
+      // Path isolation is the default anyway.
+      ...previous?.spec.isolation === "sandbox" && action.isolation === void 0 && manifest.isolation === void 0 ? ["sandbox isolation"] : [],
+      ...previous?.spec.expiresAt !== void 0 && action.expires === void 0 && manifest.expires === void 0 ? ["expiry"] : []
+    ];
     const parsed = parseAppSpec(
       read.manifest,
       {
@@ -36967,7 +37015,19 @@ var AppsService = class {
         ...action.isolation !== void 0 && { isolation: action.isolation },
         ...action.expires !== void 0 && { expires: action.expires }
       },
-      { folder: path8.basename(action.dir), now, allowPublic: false }
+      {
+        folder: path8.basename(action.dir),
+        now,
+        allowPublic: false,
+        ...previous !== void 0 && {
+          previous: {
+            title: previous.spec.title,
+            access: previous.spec.access,
+            isolation: previous.spec.isolation,
+            ...previous.spec.expiresAt !== void 0 && { expiresAt: previous.spec.expiresAt }
+          }
+        }
+      }
     );
     const errors = "errors" in parsed ? [...parsed.errors] : [];
     const spec = "errors" in parsed ? void 0 : parsed;
@@ -37036,7 +37096,7 @@ var AppsService = class {
     const live = existing !== void 0 && existing.discardedAt === void 0;
     if (live && existing.digest === digest && existing.mount === mount && action.command === void 0) {
       await rm2(temp, { recursive: true, force: true });
-      const kept = {
+      const kept2 = {
         ...existing,
         spec: {
           ...existing.spec,
@@ -37044,11 +37104,11 @@ var AppsService = class {
         },
         updatedAt: now
       };
-      delete kept.warnedAt;
-      this.#save(kept);
+      delete kept2.warnedAt;
+      this.#save(kept2);
       return {
         summary: `${spec.id} is unchanged: still version ${existing.version} at ${this.url(existing)}`,
-        app: this.info(kept),
+        app: this.info(kept2),
         ...selection.skipped.length > 0 && { skipped: selection.skipped }
       };
     }
@@ -37106,6 +37166,11 @@ var AppsService = class {
     }
     if (moved) {
       notes.push(`moved from ${existing.mount}: earlier links and sessions ended`);
+    }
+    if (kept.length > 0 && spec.id === previous?.id) {
+      notes.push(
+        `kept the previous version's ${kept.join(", ")} (access: ${describeAccess(spec.access)}, isolation: ${spec.isolation}); pass access, expires or isolation to change them`
+      );
     }
     const first = !live || moved;
     return {
@@ -37619,6 +37684,7 @@ var AppsService = class {
       };
     }
     const { userId, startParam } = checked.data;
+    this.noteUser({ id: userId, ...nameFields(checked.data) });
     let param;
     if (startParam !== void 0 && startParamIs === "param") {
       param = /^[A-Za-z0-9_-]{1,64}$/.test(startParam) ? startParam : void 0;
@@ -37683,6 +37749,7 @@ var AppsService = class {
       };
     }
     const { startParam, userId } = checked.data;
+    this.noteUser({ id: userId, ...nameFields(checked.data) });
     const choose = /* @__PURE__ */ __name(async () => {
       const list = [];
       for (const app2 of this.live()) {
@@ -37994,6 +38061,14 @@ ${lines.join("\n")}`,
     }
   }
 };
+var MAX_NAMES = 1e4;
+function nameFields(data) {
+  return {
+    ...data.firstName !== void 0 && { firstName: data.firstName },
+    ...data.username !== void 0 && { username: data.username }
+  };
+}
+__name(nameFields, "nameFields");
 
 // src/sidecar/apps-http.ts
 var TELEGRAM_SCRIPT = "https://telegram.org/js/telegram-web-app.js";
@@ -38501,7 +38576,11 @@ var AppsHttp = class {
         app: app.id,
         mount: `${this.#apps.basePath}${app.mount}`,
         version: app.version,
-        user: { ...person2.userId !== void 0 && { id: person2.userId }, access: person2.access },
+        user: {
+          ...person2.userId !== void 0 && { id: person2.userId },
+          ...person2.userId !== void 0 && this.#apps.nameOf(person2.userId),
+          access: person2.access
+        },
         ...person2.param !== void 0 && { param: person2.param },
         telegram: person2.telegram === true,
         isolation: app.spec.isolation
@@ -55106,6 +55185,13 @@ async function startSidecar(deps) {
     }, "deliveryTag");
     const recorded = stale && decision.action === "forward" ? { action: "stale" } : forTag ? { action: "tagged" } : decision;
     const row = store.record(message, recorded, void 0, tags);
+    if (message.from !== void 0 && !message.from.is_bot) {
+      apps?.noteUser({
+        id: message.from.id,
+        ...message.from.first_name !== void 0 && { firstName: message.from.first_name },
+        ...message.from.username !== void 0 && { username: message.from.username }
+      });
+    }
     if (message.chat.type === "private") {
       ownerTopic.seen(message.chat.id, message.from?.id, threadId);
       void dmTopics.ensure(message.chat.id);
