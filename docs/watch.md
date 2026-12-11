@@ -141,7 +141,7 @@ telegram:
 
 The events are `message`, `topic-closed`, `topic-reopened` and `topic-renamed`. Messages go to
 the route; the topic's own changes (closed, reopened, renamed) go to the main session as a short
-notice. Helper routes take their definition as for hashtags: `instructions` (or
+notice, unless the bot made the change itself (a session asked it to). Helper routes take their definition as for hashtags: `instructions` (or
 `instructions-file`) and `model`, or a `triage:` / `delegate:` map. `deterministic` is refused:
 a topic's messages have no fixed answer.
 

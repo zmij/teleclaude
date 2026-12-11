@@ -4189,6 +4189,32 @@ lines.on("line", async (line) => {
       ]);
     });
 
+    it("does not tell the session about the bot's own close, reopen or rename", async () => {
+      await restartWithTopics();
+      const events = await attachedSession("a");
+      const BOT = { id: 900, is_bot: true, first_name: "Test", username: "test_bot" };
+      await telegram.receive(
+        inTopic(OWNER, "", false, TOPIC, {
+          text: undefined,
+          from: BOT,
+          forum_topic_edited: { name: "Renamed by the bot" },
+        }),
+      );
+      await telegram.receive(
+        inTopic(OWNER, "", false, TOPIC, {
+          text: undefined,
+          forum_topic_edited: { name: "Renamed by the owner" },
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(events.filter((e) => e.type === "topic-watch-event")).toHaveLength(1),
+      );
+      expect(events.find((e) => e.type === "topic-watch-event")).toMatchObject({
+        event: "topic-renamed",
+        by: { id: OWNER },
+      });
+    });
+
     it("queues messages and events while no session is attached, and hands them over", async () => {
       await restartWithTopics();
       await telegram.receive(inTopic(FRIEND, "while you were away"));
