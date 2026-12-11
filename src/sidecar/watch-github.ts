@@ -326,3 +326,81 @@ export function retryAt(response: HttpResponse, now: number): number | undefined
   }
   return undefined;
 }
+
+/** The GitHub webhook events a watch takes; everything else is ignored. */
+export const GITHUB_WEBHOOK_EVENTS: readonly string[] = ["issues", "pull_request"];
+
+const WEBHOOK_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/**
+ * A webhook delivery (`X-GitHub-Event` and its JSON body) as a watch event,
+ * or undefined when it isn't one a watch routes: issues and pull requests
+ * opened, closed (merged, for a pull request that was) and reopened. The
+ * body is external input, checked field by field like a poll's answer.
+ */
+export function webhookEvent(name: string, payload: unknown): WatchItemEvent | undefined {
+  if (payload === null || typeof payload !== "object") {
+    return undefined;
+  }
+  const body = payload as Record<string, unknown>;
+  const action = body.action;
+  if (action !== "opened" && action !== "closed" && action !== "reopened") {
+    return undefined;
+  }
+  const repository =
+    body.repository !== null && typeof body.repository === "object"
+      ? (body.repository as Record<string, unknown>)
+      : undefined;
+  const fullName = repository?.full_name;
+  if (typeof fullName !== "string" || !WEBHOOK_REPO.test(fullName)) {
+    return undefined;
+  }
+  let raw: unknown;
+  if (name === "issues") {
+    const issue = body.issue;
+    // Issue events never come for pull requests; one claiming to is not trusted.
+    if (issue === null || typeof issue !== "object" || "pull_request" in issue) {
+      return undefined;
+    }
+    raw = issue;
+  } else if (name === "pull_request") {
+    const pull = body.pull_request;
+    if (pull === null || typeof pull !== "object") {
+      return undefined;
+    }
+    const merged = (pull as Record<string, unknown>).merged_at;
+    // A pull request's own object has no pull_request field: give it the one the issues list has.
+    raw = { ...pull, pull_request: { merged_at: merged ?? null } };
+  } else {
+    return undefined;
+  }
+  const item = parseGithubItem(raw);
+  if (item === undefined) {
+    return undefined;
+  }
+  const happened: WatchItemEvent["action"] =
+    action === "closed" && item.state === "merged" ? "merged" : action;
+  const at =
+    happened === "opened"
+      ? item.createdAt
+      : happened === "merged"
+        ? (item.mergedAt ?? item.updatedAt)
+        : happened === "closed"
+          ? (item.closedAt ?? item.updatedAt)
+          : item.updatedAt;
+  return {
+    source: "github",
+    repo: fullName.toLowerCase(),
+    kind: item.kind,
+    action: happened,
+    number: item.number,
+    title: item.title,
+    ...(item.author !== undefined && { author: item.author }),
+    state: item.state,
+    ...(item.state === "closed" &&
+      item.stateReason !== undefined && { stateReason: item.stateReason }),
+    labels: item.labels,
+    url: item.url,
+    at,
+  };
+}
