@@ -25078,6 +25078,7 @@ var AUTH_RATE = { count: 20, windowMs: 6e4 };
 var TICKET_TTL_MS = 10 * 60 * 1e3;
 var SESSION_IDLE_MS = DAY_MS;
 var SESSION_MAX_MS = 7 * DAY_MS;
+var BEARER_TTL_MS = 15 * 60 * 1e3;
 var LINKS_PER_HOUR = 5;
 var OWNER_LINKS_PER_HOUR = 30;
 var TC_SEGMENT = "_tc";
@@ -25416,9 +25417,9 @@ function parseAppSpec(manifest, overrides, options) {
     errors.push("access public is only for permanent apps declared in the config");
   }
   const isolation = overrides.isolation ?? map.isolation ?? "path";
-  if (isolation !== "path") {
+  if (isolation !== "path" && isolation !== "sandbox") {
     errors.push(
-      isolation === "sandbox" || isolation === "origin" ? `isolation ${isolation} is not available yet; use path (the default)` : "isolation must be path"
+      isolation === "origin" ? "isolation origin is not available yet; use path (the default) or sandbox" : "isolation must be path or sandbox"
     );
   }
   const storage = parseStorage(map.storage, errors);
@@ -25452,7 +25453,7 @@ function parseAppSpec(manifest, overrides, options) {
     ...expiresAt !== void 0 && { expiresAt },
     csp,
     access,
-    isolation: "path",
+    isolation,
     routes,
     storage,
     ...storageBytes !== void 0 && { storageBytes }
@@ -25841,10 +25842,12 @@ function parseModelHandler(handler, mode, at, errors) {
   };
 }
 __name(parseModelHandler, "parseModelHandler");
-function appCsp(publicUrl, mount, csp) {
+function appCsp(publicUrl, mount, csp, isolation = "path") {
   const own = `${publicUrl}${mount}`;
   const list = /* @__PURE__ */ __name((...sources) => sources.filter((source) => source !== false).join(" "), "list");
   const directives = [
+    // No allow-same-origin: the app runs in an opaque origin, out of other apps' reach.
+    ...isolation === "sandbox" ? ["sandbox allow-scripts allow-forms allow-popups"] : [],
     "default-src 'none'",
     `script-src ${list(own, `${publicUrl}/_tc/sdk/`, "https://telegram.org/js/telegram-web-app.js", ...csp.script, csp.inlineScripts && "'unsafe-inline'")}`,
     `style-src ${list(own, ...csp.style, csp.inlineStyles && "'unsafe-inline'")}`,
@@ -35093,13 +35096,91 @@ function recoveryText(kind, bot) {
 }
 __name(recoveryText, "recoveryText");
 
+// src/sidecar/app-tokens.ts
+import { createHmac, randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
+var HASH = /^[0-9a-f]{64}$/;
+var MAC = /^[A-Za-z0-9_-]{43}$/;
+var BEARER_MAX = 512;
+function appTokenKey(token) {
+  return createHmac("sha256", "teleclaude app tokens").update(token.reveal()).digest();
+}
+__name(appTokenKey, "appTokenKey");
+function randomTokenKey() {
+  return randomBytes2(32);
+}
+__name(randomTokenKey, "randomTokenKey");
+function mac(key, purpose, text3) {
+  return createHmac("sha256", key).update(`${purpose}
+${text3}`).digest("base64url");
+}
+__name(mac, "mac");
+function same(a, b) {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+__name(same, "same");
+function signBearer(key, bearer) {
+  const payload = Buffer.from(
+    JSON.stringify({ a: bearer.app, v: bearer.version, s: bearer.session, e: bearer.expiresAt })
+  ).toString("base64url");
+  return `${payload}.${mac(key, "bearer", payload)}`;
+}
+__name(signBearer, "signBearer");
+function readBearer(key, token, nowMs) {
+  if (typeof token !== "string" || token.length > BEARER_MAX) {
+    return void 0;
+  }
+  const [payload, signature, ...more] = token.split(".");
+  if (payload === void 0 || signature === void 0 || more.length > 0 || !MAC.test(signature)) {
+    return void 0;
+  }
+  if (!same(signature, mac(key, "bearer", payload))) {
+    return void 0;
+  }
+  let fields;
+  try {
+    fields = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  } catch {
+    return void 0;
+  }
+  const { a, v, s, e } = fields ?? {};
+  if (typeof a !== "string" || typeof v !== "number" || !Number.isSafeInteger(v) || typeof s !== "string" || !HASH.test(s) || typeof e !== "number" || e <= nowMs) {
+    return void 0;
+  }
+  return { app: a, version: v, session: s, expiresAt: e };
+}
+__name(readBearer, "readBearer");
+function fileCapability(key, app, session) {
+  return `${session}.${mac(key, "files", `${app}
+${session}`)}`;
+}
+__name(fileCapability, "fileCapability");
+function readCapability(key, app, capability) {
+  const [session, signature, ...more] = capability.split(".");
+  if (session === void 0 || signature === void 0 || more.length > 0 || !HASH.test(session) || !MAC.test(signature)) {
+    return void 0;
+  }
+  return same(signature, mac(key, "files", `${app}
+${session}`)) ? session : void 0;
+}
+__name(readCapability, "readCapability");
+function bearerOf(header2) {
+  if (typeof header2 !== "string") {
+    return void 0;
+  }
+  const match = /^Bearer ([A-Za-z0-9_.-]{1,512})$/.exec(header2.trim());
+  return match?.[1];
+}
+__name(bearerOf, "bearerOf");
+
 // src/sidecar/apps-http.ts
-import { randomBytes as randomBytes3 } from "node:crypto";
-import { readFile as readFile3 } from "node:fs/promises";
-import path7 from "node:path";
+import { randomBytes as randomBytes7 } from "node:crypto";
+import { readFile as readFile4 } from "node:fs/promises";
+import path9 from "node:path";
 
 // src/sidecar/app-requests.ts
-import { randomBytes as randomBytes2 } from "node:crypto";
+import { randomBytes as randomBytes3 } from "node:crypto";
 var ANSWER_CODES = {
   400: "bad_request",
   403: "forbidden",
@@ -35170,7 +35251,7 @@ var AppRequests = class {
       };
     }
     const now = this.#deps.now();
-    const id = `r${randomBytes2(12).toString("base64url")}`;
+    const id = `r${randomBytes3(12).toString("base64url")}`;
     const deadline = now + (event.mode === "async" ? ASYNC_ANSWER_TTL_MS : timeoutMs);
     const entry = {
       id,
@@ -35341,6 +35422,36 @@ async function readFrames(body, onFrame) {
   }
 }
 
+// A sandboxed app (#160) runs in an opaque origin without cookies: its bearer
+// token arrives in the URL fragment (tc_token=...), is taken out of the
+// address at once and lives in memory only.
+let bearer;
+let bearerExpires = 0;
+function expiryOf(token) {
+  try {
+    const payload = token.split(".")[0].replace(/-/g, "+").replace(/_/g, "/");
+    return Number(JSON.parse(atob(payload)).e) || 0;
+  } catch (_error) {
+    return 0;
+  }
+}
+function fragmentWithout() {
+  return location.hash.slice(1).split("&").filter((part) => part && !part.startsWith("tc_token=")).join("&");
+}
+function takeToken() {
+  const match = /[#&]tc_token=([A-Za-z0-9_.-]+)/.exec(location.hash);
+  if (!match) return;
+  bearer = match[1];
+  bearerExpires = expiryOf(bearer);
+  const rest = fragmentWithout();
+  try {
+    history.replaceState(history.state, "", location.pathname + location.search + (rest ? "#" + rest : ""));
+  } catch (_error) {
+    // The token stays in the address; it still works.
+  }
+}
+const withBearer = (headers) => (bearer ? { ...headers, Authorization: "Bearer " + bearer } : headers);
+
 async function request(url, init, timeoutMs, signal, onAccepted) {
   const controller = new AbortController();
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
@@ -35351,7 +35462,7 @@ async function request(url, init, timeoutMs, signal, onAccepted) {
       credentials: "same-origin",
       cache: "no-store",
       ...init,
-      headers: { "X-Teleclaude": "1", ...(init && init.headers) },
+      headers: withBearer({ "X-Teleclaude": "1", ...(init && init.headers) }),
       signal: controller.signal,
     });
   } catch (error) {
@@ -35371,23 +35482,56 @@ async function request(url, init, timeoutMs, signal, onAccepted) {
 
 /** Connects the page to its app: who is asking, the app's version, its routes. */
 export async function connect(options = {}) {
+  takeToken();
   const probe = await fetch(location.pathname, { method: "HEAD", credentials: "same-origin", cache: "no-store" });
   const mount = probe.headers.get("x-teleclaude-mount");
   if (!mount) {
     throw new AppError(probe.status === 401 ? "unauthorized" : "not_found", probe.status, "not a teleclaude app page");
   }
-  if (probe.status === 401) {
-    // Opened as a Telegram Mini App without a session yet: sign in with the launch data.
+  const sandboxed = globalThis.origin === "null";
+  if (probe.status === 401 || (sandboxed && !bearer)) {
+    // Opened as a Telegram Mini App without a session (or, sandboxed, without
+    // a token, e.g. after a reload): sign in with the launch data.
     const tg = globalThis.Telegram && globalThis.Telegram.WebApp;
     if (tg && tg.initData) {
-      await request(mount + "_tc/auth", {
+      const signed = await request(mount + "_tc/auth", {
         method: "POST",
         body: JSON.stringify({ initData: tg.initData }),
         headers: { "Content-Type": "application/json" },
       });
+      if (signed && signed.token) {
+        bearer = signed.token;
+        bearerExpires = signed.expiresAt || expiryOf(bearer);
+      }
     }
   }
   const context = await request(mount + "_tc/whoami");
+  // A sandboxed app's token lasts 15 minutes: renewed 5 minutes before it ends.
+  const renew = async () => {
+    const fresh = await request(mount + "_tc/token", { method: "POST" });
+    bearer = fresh.token;
+    bearerExpires = fresh.expiresAt;
+    return fresh;
+  };
+  const scheduleRenewal = () => {
+    if (!bearer) return;
+    setTimeout(() => {
+      renew().then(scheduleRenewal, () => {
+        if (Date.now() < bearerExpires) setTimeout(scheduleRenewal, 30000);
+      });
+    }, Math.max(5000, bearerExpires - Date.now() - 5 * 60 * 1000));
+  };
+  if (context.isolation === "sandbox") scheduleRenewal();
+  // A reload loses a sandboxed page's token, so it goes back into the fragment
+  // (renewed for the new version) for the reloaded page to take.
+  const reloadPage = async () => {
+    if (bearer) {
+      try { await renew(); } catch (_error) { /* the old token may still do */ }
+      const rest = fragmentWithout();
+      history.replaceState(history.state, "", location.pathname + location.search + "#" + (rest ? rest + "&" : "") + "tc_token=" + bearer);
+    }
+    location.reload();
+  };
   const storageUrl = (ns, key) =>
     mount + "_tc/storage/" + encodeURIComponent(ns) + "/" + encodeURIComponent(key);
   const jsonBody = (method, body) => ({
@@ -35434,7 +35578,7 @@ export async function connect(options = {}) {
       const controller = new AbortController();
       streamAbort = controller;
       try {
-        const headers = { "X-Teleclaude": "1", Accept: "text/event-stream" };
+        const headers = withBearer({ "X-Teleclaude": "1", Accept: "text/event-stream" });
         if (lastEventId) headers["Last-Event-ID"] = lastEventId;
         const response = await fetch(mount + "_tc/events", { credentials: "same-origin", cache: "no-store", headers, signal: controller.signal });
         if ([401, 403, 404, 410].includes(response.status)) {
@@ -35594,7 +35738,7 @@ export async function connect(options = {}) {
       if (!(version > current)) return;
       current = version;
       if (options.onVersion) options.onVersion(version);
-      else location.reload();
+      else reloadPage();
     };
     listen(["_version"], (event) => {
       if (event.type === "version" && event.data) seen(event.data.version);
@@ -35633,6 +35777,8 @@ export interface AppContext {
   readonly user: AppUser;
   readonly param?: string;
   readonly telegram: boolean;
+  /** "sandbox": the page runs in an opaque origin and the SDK holds its bearer token. */
+  readonly isolation: "path" | "sandbox";
 }
 
 export interface CallOptions {
@@ -35714,997 +35860,11 @@ export declare function connect(options?: {
 }): Promise<TeleclaudeApp>;
 `;
 
-// src/sidecar/apps-http.ts
-var PUBLIC_REQUESTS_PER_MINUTE = 600;
-var REQUEST_PATH = /^(\/[A-Za-z0-9._~-]+)*\/?$/;
-var TICKET = /^[A-Za-z0-9_-]{43}$/;
-var AppsHttp = class {
-  static {
-    __name(this, "AppsHttp");
-  }
-  #apps;
-  #visits = /* @__PURE__ */ new Map();
-  /** Requests per person (or address) per route and to the storage API, in the current window. */
-  #rates = /* @__PURE__ */ new Map();
-  constructor(apps) {
-    this.#apps = apps;
-  }
-  get #publicUrl() {
-    return this.#apps.config.publicUrl;
-  }
-  get #origin() {
-    return new URL(this.#publicUrl).origin;
-  }
-  /**
-   * Handles a request whose path (after the base path) may be the apps';
-   * returns false when it isn't (the listener then answers 404).
-   */
-  async handle(req, res, sub) {
-    if (sub.startsWith(`/${TC_SEGMENT}/`)) {
-      await this.#global(req, res, sub.slice(TC_SEGMENT.length + 2));
-      return true;
-    }
-    if (!REQUEST_PATH.test(sub) || sub.split("/").some((part) => part === "." || part === "..")) {
-      plain(res, 400, "bad path");
-      return true;
-    }
-    const base = this.#apps.basePath;
-    for (const app of this.#apps.live()) {
-      if (sub.startsWith(app.mount)) {
-        await this.#app(req, res, app, sub.slice(app.mount.length));
-        return true;
-      }
-      if (`${sub}/` === app.mount) {
-        res.writeHead(308, { location: `${base}${app.mount}`, "cache-control": "no-store" });
-        res.end();
-        return true;
-      }
-    }
-    if (this.#apps.discarded().some((app) => sub.startsWith(app.mount))) {
-      plain(res, 410, "This app was discarded.");
-      return true;
-    }
-    return false;
-  }
-  async #global(req, res, rest) {
-    const method = req.method ?? "GET";
-    if (rest === "sdk/teleclaude.js" || rest === "sdk/teleclaude.d.ts") {
-      if (method !== "GET" && method !== "HEAD") {
-        plain(res, 405, "GET only");
-        return;
-      }
-      const js = rest.endsWith(".js");
-      const body = js ? SDK_JS : SDK_DTS;
-      res.writeHead(200, {
-        "content-type": js ? "text/javascript; charset=utf-8" : "text/plain; charset=utf-8",
-        "cache-control": "no-cache",
-        "x-content-type-options": "nosniff",
-        "cross-origin-resource-policy": "same-origin",
-        "content-length": Buffer.byteLength(body)
-      });
-      res.end(method === "HEAD" ? void 0 : body);
-      return;
-    }
-    if (rest.startsWith("enter/")) {
-      await this.#enter(req, res, rest.slice("enter/".length));
-      return;
-    }
-    if (rest === "launch") {
-      await this.#directLaunch(req, res);
-      return;
-    }
-    plain(res, 404, "not found");
-  }
-  /**
-   * `/_tc/launch`: the bot's Mini App (BotFather's Web App URL), which
-   * direct links `t.me/<bot>/<name>?startapp=<app>` open. GET is a small
-   * page that posts Telegram's launch data back here; POST checks it (the
-   * signed start_param names the app, the person is checked against the
-   * app's access), sets that app's session cookie and answers with the
-   * app's address, which the page then opens with the launch fragment kept.
-   */
-  async #directLaunch(req, res) {
-    const method = req.method ?? "GET";
-    const base = `${this.#apps.basePath}/${TC_SEGMENT}/launch`;
-    if (method === "GET" || method === "HEAD") {
-      if (this.#apps.config.directLink === void 0) {
-        page(res, 404, "Direct links are not set up for this bot.");
-        return;
-      }
-      const nonce = randomBytes3(16).toString("base64");
-      const script = `<script nonce="${nonce}">(function(){var p=document.getElementById("m");var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m){p.textContent="Open this from a link in Telegram.";return;}fetch(${JSON.stringify(base)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify({initData:decodeURIComponent(m[1])})}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&typeof b.url==="string"){location.replace(b.url+location.hash);}else{p.textContent=(b&&b.error&&b.error.message)||"Opening the app failed.";}});}).catch(function(){p.textContent="Opening the app failed; try again.";});})();</script>`;
-      const body2 = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>Opening\u2026</title><p id="m" style="font:16px system-ui;margin:2em">Opening\u2026</p>${script}`;
-      res.writeHead(200, {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store",
-        "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#origin}${base}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
-        "referrer-policy": "no-referrer",
-        "x-content-type-options": "nosniff"
-      });
-      res.end(method === "HEAD" ? void 0 : body2);
-      return;
-    }
-    const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
-    if (method !== "POST") {
-      json(res, 405, headers, error("bad_request", "GET or POST only"));
-      return;
-    }
-    if (req.headers["x-teleclaude"] !== "1" || req.headers.origin !== this.#origin) {
-      json(
-        res,
-        403,
-        headers,
-        error("forbidden", "missing X-Teleclaude header or a foreign Origin")
-      );
-      return;
-    }
-    const wait = this.#limit("launch", req, { access: "public" }, AUTH_RATE);
-    if (wait !== void 0) {
-      json(res, 429, headers, error("rate_limited", "too many sign-ins"), {
-        "retry-after": String(wait)
-      });
-      return;
-    }
-    const body = await readJson(req, 8192);
-    if (!body.ok) {
-      json(res, body.status, headers, error(body.code, body.message));
-      return;
-    }
-    const initData = body.value?.initData;
-    if (typeof initData !== "string") {
-      json(res, 400, headers, error("bad_request", 'expected {"initData": string}'));
-      return;
-    }
-    const outcome = await this.#apps.launchByLink(initData);
-    if ("status" in outcome) {
-      json(res, outcome.status, headers, error(outcome.code, outcome.message));
-      return;
-    }
-    const target = `${this.#apps.basePath}${outcome.app.mount}`;
-    json(
-      res,
-      200,
-      headers,
-      { url: target, user: { id: outcome.userId } },
-      {
-        "set-cookie": `tc_${outcome.app.id}=${outcome.token}; Path=${target}; Max-Age=${Math.floor(SESSION_MAX_MS / 1e3)}; HttpOnly; Secure; SameSite=None; Partitioned`
-      }
-    );
-  }
-  async #enter(req, res, ticket) {
-    if (req.method === "HEAD") {
-      res.writeHead(200, {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store"
-      });
-      res.end();
-      return;
-    }
-    if (req.method !== "GET") {
-      plain(res, 405, "GET only");
-      return;
-    }
-    if (!TICKET.test(ticket)) {
-      page(res, 410, "This link was already used or has expired. Ask the bot for a new one.");
-      return;
-    }
-    const outcome = await this.#apps.enter(ticket);
-    if ("status" in outcome) {
-      page(res, outcome.status, outcome.message);
-      return;
-    }
-    const { app, token } = outcome;
-    const target = `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes3(16).toString("base64");
-    const body = `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p>Opening ${escapeHtml(app.title)}\u2026 <a href="${escapeHtml(target)}">Continue</a></p><script nonce="${nonce}">location.replace(${JSON.stringify(target)});</script>`;
-    res.writeHead(200, {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
-      "set-cookie": `tc_${app.id}=${token}; Path=${target}; Max-Age=${Math.floor(SESSION_MAX_MS / 1e3)}; HttpOnly; Secure; SameSite=Strict`,
-      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
-      "referrer-policy": "no-referrer",
-      "x-content-type-options": "nosniff"
-    });
-    res.end(body);
-  }
-  /**
-   * `<mount>_tc/auth`: signs a person in from a Telegram Mini App launch.
-   * POST `{"initData": "..."}` (Telegram.WebApp.initData) with `X-Teleclaude: 1`
-   * from the app's own origin; answers with the session cookie. Sessions
-   * from a launch use `SameSite=None; Partitioned`, since Telegram Web opens
-   * Mini Apps in a frame; writes still need the header and the Origin.
-   */
-  async #auth(req, res, app, headers) {
-    if (req.method !== "POST") {
-      json(res, 405, headers, error("bad_request", "POST only"));
-      return;
-    }
-    if (req.headers["x-teleclaude"] !== "1" || req.headers.origin !== this.#origin) {
-      json(
-        res,
-        403,
-        headers,
-        error("forbidden", "missing X-Teleclaude header or a foreign Origin")
-      );
-      return;
-    }
-    const wait = this.#limit(`${app.id}:auth`, req, { access: "public" }, AUTH_RATE);
-    if (wait !== void 0) {
-      json(res, 429, headers, error("rate_limited", "too many sign-ins"), {
-        "retry-after": String(wait)
-      });
-      return;
-    }
-    const body = await readJson(req, 8192);
-    if (!body.ok) {
-      json(res, body.status, headers, error(body.code, body.message));
-      return;
-    }
-    const initData = body.value?.initData;
-    if (typeof initData !== "string") {
-      json(res, 400, headers, error("bad_request", 'expected {"initData": string}'));
-      return;
-    }
-    const outcome = await this.#apps.launch(app, initData);
-    if ("status" in outcome) {
-      json(res, outcome.status, headers, error(outcome.code, outcome.message));
-      return;
-    }
-    const target = `${this.#apps.basePath}${app.mount}`;
-    json(
-      res,
-      200,
-      headers,
-      { user: { id: outcome.userId } },
-      {
-        "set-cookie": `tc_${app.id}=${outcome.token}; Path=${target}; Max-Age=${Math.floor(SESSION_MAX_MS / 1e3)}; HttpOnly; Secure; SameSite=None; Partitioned`
-      }
-    );
-  }
-  /**
-   * The page a person without a session gets. Opened as a Telegram Mini App
-   * (the launch data is in the URL fragment as `tgWebAppData`), it signs in
-   * through `_tc/auth` and reloads, keeping the fragment for the app's own
-   * telegram-web-app.js; anywhere else it asks for an entry link.
-   */
-  #launchPage(res, app, headers) {
-    const target = `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes3(16).toString("base64");
-    const message = `${app.title} needs an entry link: ask the bot (or its session) to send you one.`;
-    const script = this.#apps.launches ? `<script nonce="${nonce}">(function(){var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m)return;var p=document.getElementById("m"),k="tc_auth_"+${JSON.stringify(app.id)};var tried=Number(sessionStorage.getItem(k)||0);if(Date.now()-tried<15000){p.textContent="This browser didn't keep the app's sign-in. Open it in the Telegram app, or ask the bot for an entry link.";return;}p.textContent="Opening "+${JSON.stringify(app.title)}+"\u2026";fetch(${JSON.stringify(`${target}_tc/auth`)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify({initData:decodeURIComponent(m[1])})}).then(function(r){return r.json().then(function(b){if(r.ok){sessionStorage.setItem(k,String(Date.now()));location.reload();}else{p.textContent=(b&&b.error&&b.error.message)||"Sign-in failed.";}});}).catch(function(){p.textContent="Sign-in failed; try again.";});})();</script>` : "";
-    const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>${script}`;
-    res.writeHead(401, {
-      ...headers,
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
-      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#publicUrl}${app.mount}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
-      "referrer-policy": "no-referrer",
-      "x-content-type-options": "nosniff"
-    });
-    res.end(body);
-  }
-  async #app(req, res, app, rest) {
-    const method = req.method ?? "GET";
-    const headers = this.#headers(app);
-    if (rest === `${TC_SEGMENT}/auth`) {
-      await this.#auth(req, res, app, headers);
-      return;
-    }
-    const token = cookie(req, `tc_${app.id}`);
-    const identified = token === void 0 ? void 0 : await this.#apps.identify(app, token);
-    let person2;
-    if (identified !== void 0) {
-      person2 = {
-        userId: identified.session.userId,
-        access: identified.access,
-        ...identified.session.param !== void 0 && { param: identified.session.param },
-        hash: identified.hash,
-        token,
-        ...identified.session.telegram === true && { telegram: true }
-      };
-    } else if (app.spec.access === "public") {
-      if (!this.#admitVisitor(req)) {
-        json(res, 429, headers, error("rate_limited", "too many requests"), {
-          "retry-after": "60"
-        });
-        return;
-      }
-      person2 = { access: "public" };
-    }
-    const api = rest.startsWith(`${TC_SEGMENT}/`);
-    if (person2 === void 0) {
-      if (api || method !== "GET") {
-        json(res, 401, headers, error("unauthorized", "no session: ask the bot for an entry link"));
-      } else {
-        this.#launchPage(res, app, headers);
-      }
-      return;
-    }
-    if (method !== "GET" && method !== "HEAD") {
-      if (req.headers["x-teleclaude"] !== "1" || req.headers.origin !== this.#origin) {
-        json(
-          res,
-          403,
-          headers,
-          error("forbidden", "missing X-Teleclaude header or a foreign Origin")
-        );
-        return;
-      }
-    }
-    this.#apps.touch(app);
-    if (api) {
-      await this.#tc(req, res, app, rest.slice(TC_SEGMENT.length + 1), person2, headers);
-      return;
-    }
-    if (method !== "GET" && method !== "HEAD") {
-      json(res, 405, headers, error("bad_request", "files answer GET only"));
-      return;
-    }
-    const rel = rest === "" ? app.spec.entry : rest;
-    const file = app.files[rel];
-    if (file === void 0) {
-      json(res, 404, headers, error("not_found", "no such file"));
-      return;
-    }
-    await this.#serveFile(req, res, app, rel, headers);
-  }
-  async #serveFile(req, res, app, rel, headers, contentType) {
-    const file = app.files[rel];
-    const type = contentType ?? contentTypeOf(rel);
-    const root = this.#apps.versionDir(app);
-    const absolute = path7.join(root, rel);
-    if (file === void 0 || type === void 0 || !absolute.startsWith(`${root}${path7.sep}`)) {
-      json(res, 404, headers, error("not_found", "no such file"));
-      return;
-    }
-    const etag = `"${file.sha256.slice(0, 32)}"`;
-    const extra = { "content-type": type };
-    if (app.kind === "config") {
-      extra.etag = etag;
-      if (req.headers["if-none-match"] === etag) {
-        res.writeHead(304, { ...headers, ...extra });
-        res.end();
-        return;
-      }
-    }
-    let data;
-    try {
-      data = await readFile3(absolute);
-    } catch {
-      json(res, 404, headers, error("gone", "this version was replaced; reload"));
-      return;
-    }
-    res.writeHead(200, { ...headers, ...extra, "content-length": String(data.length) });
-    res.end(req.method === "HEAD" ? void 0 : data);
-  }
-  async #tc(req, res, app, sub, person2, headers) {
-    const method = req.method ?? "GET";
-    if (sub === "version" || sub === "whoami") {
-      if (method !== "GET" && method !== "HEAD") {
-        json(res, 405, headers, error("bad_request", "GET only"));
-        return;
-      }
-      if (sub === "version") {
-        json(res, 200, headers, { version: app.version });
-        return;
-      }
-      json(res, 200, headers, {
-        app: app.id,
-        mount: `${this.#apps.basePath}${app.mount}`,
-        version: app.version,
-        user: { ...person2.userId !== void 0 && { id: person2.userId }, access: person2.access },
-        ...person2.param !== void 0 && { param: person2.param },
-        telegram: person2.telegram === true
-      });
-      return;
-    }
-    if (sub === "logout") {
-      if (method !== "POST") {
-        json(res, 405, headers, error("bad_request", "POST only"));
-        return;
-      }
-      if (person2.hash !== void 0) {
-        this.#apps.endSession(person2.hash);
-      }
-      json(
-        res,
-        200,
-        headers,
-        {},
-        {
-          "set-cookie": `tc_${app.id}=; Path=${this.#apps.basePath}${app.mount}; Max-Age=0; HttpOnly; Secure; SameSite=Strict`
-        }
-      );
-      return;
-    }
-    if (sub === "storage" || sub.startsWith("storage/")) {
-      await this.#storageApi(req, res, app, sub.slice("storage/".length), person2, headers);
-      return;
-    }
-    if (sub.startsWith("api/")) {
-      const [name = "", ...restPath] = sub.slice("api/".length).split("/");
-      const route2 = app.spec.routes[name];
-      if (route2 === void 0) {
-        json(res, 404, headers, error("not_found", `no route ${name}`));
-        return;
-      }
-      const asked = method === "HEAD" ? "GET" : method;
-      if (asked !== route2.method) {
-        json(res, 405, headers, error("bad_request", `${name} answers ${route2.method}`));
-        return;
-      }
-      const staticRead = route2.handler.type === "static-json" && route2.method === "GET";
-      if (person2.access === "public" && !staticRead) {
-        json(res, 403, headers, error("forbidden", "public visitors may only read"));
-        return;
-      }
-      if (!routeAllows(route2.access, person2)) {
-        json(res, 403, headers, error("forbidden", `${name} is not open to you`));
-        return;
-      }
-      const wait = this.#limit(`${app.id}:api:${name}`, req, person2, route2.limits.rate);
-      if (wait !== void 0) {
-        json(res, 429, headers, error("rate_limited", "too many requests"), {
-          "retry-after": String(wait)
-        });
-        return;
-      }
-      switch (route2.handler.type) {
-        case "static-json":
-          if (restPath.length > 0) {
-            json(res, 404, headers, error("not_found", `${name} takes no path`));
-            return;
-          }
-          await this.#serveFile(
-            req,
-            res,
-            app,
-            route2.handler.file,
-            headers,
-            "application/json; charset=utf-8"
-          );
-          return;
-        case "storage":
-          await this.#storageRoute(req, res, app, route2, restPath, person2, headers);
-          return;
-        default:
-          await this.#modelRoute(req, res, app, name, route2, restPath, person2, headers);
-          return;
-      }
-    }
-    if (sub === "events") {
-      this.#events(req, res, app, person2, headers);
-      return;
-    }
-    if (sub.startsWith("requests/")) {
-      this.#collect(req, res, app, sub.slice("requests/".length), person2, headers);
-      return;
-    }
-    json(res, 404, headers, error("not_found", "not found"));
-  }
-  /**
-   * `_tc/storage/<ns>[/<key>]`: GET a key, or list the namespace (`?prefix=`,
-   * `?limit=`); PUT a key's value (the body is the JSON value); DELETE a key;
-   * POST `{"op": "incr", "by"}` or `{"op": "append", "value"}` to a key.
-   * Within the namespace's read and write rights; per person in `user` scope.
-   */
-  async #storageApi(req, res, app, rest, person2, headers) {
-    const method = req.method === "HEAD" ? "GET" : req.method ?? "GET";
-    const [ns = "", key, ...more] = rest.split("/");
-    const spec = app.spec.storage[ns];
-    if (spec === void 0 || more.length > 0 || key === "") {
-      json(res, 404, headers, error("not_found", `no storage namespace ${ns}`));
-      return;
-    }
-    if (person2.userId === void 0) {
-      json(res, 403, headers, error("forbidden", "public visitors have no storage"));
-      return;
-    }
-    let request;
-    const query = queryOf(req);
-    if (key === void 0) {
-      if (method === "GET") {
-        request = {
-          op: "list",
-          ...query.has("prefix") && { prefix: query.get("prefix") },
-          ...query.has("limit") && { limit: Number(query.get("limit")) }
-        };
-      }
-    } else if (method === "GET") {
-      request = { op: "get", key };
-    } else if (method === "DELETE") {
-      request = { op: "delete", key };
-    } else if (method === "PUT" || method === "POST") {
-      const body = await readJson(req, spec.maxValue + 1024);
-      if (!body.ok) {
-        json(res, body.status, headers, error(body.code, body.message));
-        return;
-      }
-      if (method === "PUT") {
-        request = { op: "set", key, value: body.value };
-      } else {
-        const fields = body.value ?? {};
-        if (fields.op !== "incr" && fields.op !== "append") {
-          json(res, 400, headers, error("bad_request", 'POST takes {"op": "incr" or "append"}'));
-          return;
-        }
-        request = { op: fields.op, key, by: fields.by, value: fields.value };
-      }
-    }
-    if (request === void 0) {
-      json(res, 405, headers, error("bad_request", "GET, PUT, DELETE or POST"));
-      return;
-    }
-    const writing = STORAGE_WRITES.includes(request.op);
-    if (!rightAllows(writing ? spec.write : spec.read, person2)) {
-      json(
-        res,
-        403,
-        headers,
-        error("forbidden", `you may not ${writing ? "write" : "read"} ${ns}`)
-      );
-      return;
-    }
-    const wait = this.#limit(`${app.id}:storage`, req, person2, STORAGE_API_RATE);
-    if (wait !== void 0) {
-      json(res, 429, headers, error("rate_limited", "too many requests"), {
-        "retry-after": String(wait)
-      });
-      return;
-    }
-    this.#answerStorage(res, app, ns, spec.scope, person2, request, headers);
-  }
-  /** A route whose handler is a storage operation: the key from the path, the body or the query. */
-  async #storageRoute(req, res, app, route2, restPath, person2, headers) {
-    const handler = route2.handler;
-    const spec = app.spec.storage[handler.ns];
-    if (spec === void 0 || restPath.length > 1) {
-      json(res, 404, headers, error("not_found", "not found"));
-      return;
-    }
-    let fields = {};
-    if (route2.method === "POST") {
-      const body = await readJson(req, route2.limits.bodyBytes);
-      if (!body.ok) {
-        json(res, body.status, headers, error(body.code, body.message));
-        return;
-      }
-      if (body.value !== void 0 && body.value !== null) {
-        if (typeof body.value !== "object" || Array.isArray(body.value)) {
-          json(res, 400, headers, error("bad_request", "the body must be a JSON object"));
-          return;
-        }
-        fields = body.value;
-      }
-    } else {
-      const query = queryOf(req);
-      for (const name of ["key", "prefix"]) {
-        if (query.has(name)) {
-          fields[name] = query.get(name);
-        }
-      }
-      if (query.has("limit")) {
-        fields.limit = Number(query.get("limit"));
-      }
-    }
-    const key = restPath[0] ?? fields.key;
-    const writing = STORAGE_WRITES.includes(handler.op);
-    if (!rightAllows(writing ? spec.write : spec.read, person2)) {
-      json(
-        res,
-        403,
-        headers,
-        error("forbidden", `you may not ${writing ? "write" : "read"} ${handler.ns}`)
-      );
-      return;
-    }
-    this.#answerStorage(
-      res,
-      app,
-      handler.ns,
-      spec.scope,
-      person2,
-      {
-        op: handler.op,
-        ...key !== void 0 && { key },
-        ...fields.value !== void 0 && { value: fields.value },
-        ...fields.by !== void 0 && { by: fields.by },
-        ...fields.prefix !== void 0 && { prefix: fields.prefix },
-        ...fields.limit !== void 0 && { limit: fields.limit }
-      },
-      headers
-    );
-  }
-  /**
-   * A route a model answers (#156): the request goes to the attached session
-   * as an app-request event (the body and query as the person's data, the
-   * route's instructions from the manifest). Sync: waits for the answer up to
-   * the route's timeout (then 504). Async: 202 with the request id at once.
-   */
-  async #modelRoute(req, res, app, name, route2, restPath, person2, headers) {
-    const handler = route2.handler;
-    if (person2.userId === void 0) {
-      json(res, 403, headers, error("forbidden", "public visitors may only read"));
-      return;
-    }
-    let body;
-    if (route2.method === "POST") {
-      const read = await readJson(req, route2.limits.bodyBytes);
-      if (!read.ok) {
-        json(res, read.status, headers, error(read.code, read.message));
-        return;
-      }
-      body = read.value;
-    }
-    const query = Object.fromEntries(queryOf(req));
-    let instructions = handler.instructions;
-    if (handler.instructionsFile !== void 0) {
-      instructions = await this.#readInstructions(app, handler.instructionsFile);
-      if (instructions === void 0) {
-        json(res, 503, headers, error("unavailable", "the route's instructions can't be read"));
-        return;
-      }
-    }
-    const opened = this.#apps.requests.open(
-      {
-        app: {
-          id: app.id,
-          title: app.title,
-          mount: `${this.#apps.basePath}${app.mount}`,
-          url: this.#apps.url(app),
-          version: app.version
-        },
-        route: name,
-        handler: handler.type,
-        ...handler.model !== void 0 && { model: handler.model },
-        ...instructions !== void 0 && { instructions },
-        mode: handler.mode,
-        method: route2.method,
-        ...restPath.length > 0 && { path: restPath.join("/") },
-        ...Object.keys(query).length > 0 && { query },
-        user: { id: person2.userId, access: person2.access },
-        ...body !== void 0 && { body }
-      },
-      route2.limits.timeoutMs
-    );
-    if (!opened.ok) {
-      json(res, opened.status, headers, error(opened.code, opened.message));
-      return;
-    }
-    if (handler.mode === "async") {
-      json(
-        res,
-        202,
-        headers,
-        { request: opened.id, pending: true },
-        {
-          "x-teleclaude-request": opened.id
-        }
-      );
-      return;
-    }
-    const answer2 = await opened.answer;
-    if (answer2 === void 0) {
-      json(res, 504, headers, error("timeout", "no answer in time"));
-      return;
-    }
-    sendAnswer(res, headers, answer2);
-  }
-  /**
-   * `_tc/events`: the app's live event stream (server-sent events) for this
-   * person, the events they may see. `?channels=a,b` narrows it;
-   * `Last-Event-ID` (header, or `?last=`) replays what came after it. The
-   * person is checked again with every keep-alive; the stream ends when
-   * their session or access does, or the app goes.
-   */
-  #events(req, res, app, person2, headers) {
-    if ((req.method ?? "GET") !== "GET") {
-      json(res, 405, headers, error("bad_request", "GET only"));
-      return;
-    }
-    const wait = this.#limit(`${app.id}:events`, req, person2, EVENTS_CONNECT_RATE);
-    if (wait !== void 0) {
-      json(res, 429, headers, error("rate_limited", "too many connections"), {
-        "retry-after": String(wait)
-      });
-      return;
-    }
-    const query = queryOf(req);
-    const asked = query.get("channels");
-    const channels = asked === null || asked === "" ? void 0 : new Set(asked.split(",").filter((name) => /^_?[a-z][a-z0-9-]{0,39}$/.test(name)));
-    const header2 = req.headers["last-event-id"];
-    const lastEventId = typeof header2 === "string" ? header2 : query.get("last") ?? void 0;
-    const key = person2.userId !== void 0 ? `u${person2.userId}` : `a${clientAddress(req)}`;
-    let open4 = true;
-    let started = false;
-    const opened = this.#apps.channels.subscribe(
-      {
-        app: app.id,
-        person: {
-          ...person2.userId !== void 0 && { userId: person2.userId },
-          access: person2.access
-        },
-        key,
-        ...channels !== void 0 && { channels },
-        write: /* @__PURE__ */ __name((text3) => {
-          if (!open4 || res.writableEnded || res.destroyed) {
-            return false;
-          }
-          if (!started) {
-            started = true;
-            res.writeHead(200, {
-              ...headers,
-              "content-type": "text/event-stream; charset=utf-8",
-              "cache-control": "no-store",
-              "x-accel-buffering": "no"
-            });
-          }
-          res.write(text3);
-          return true;
-        }, "write"),
-        end: /* @__PURE__ */ __name(() => {
-          open4 = false;
-          if (!res.writableEnded) {
-            res.end();
-          }
-        }, "end"),
-        alive: /* @__PURE__ */ __name(async () => {
-          const current = this.#apps.get(app.id);
-          if (current === void 0 || current.discardedAt !== void 0 || current.mount !== app.mount) {
-            return false;
-          }
-          if (person2.token === void 0) {
-            return current.spec.access === "public";
-          }
-          return await this.#apps.identify(current, person2.token) !== void 0;
-        }, "alive")
-      },
-      lastEventId
-    );
-    if (!opened.ok) {
-      json(res, opened.status, headers, error(opened.code, opened.message), {
-        ...opened.status === 429 && { "retry-after": "30" }
-      });
-      return;
-    }
-    res.on("close", () => {
-      open4 = false;
-      opened.close();
-    });
-  }
-  /** `_tc/requests/<id>`: an async request's answer, for the person who made it. */
-  #collect(req, res, app, id, person2, headers) {
-    const method = req.method ?? "GET";
-    if (method !== "GET" && method !== "HEAD") {
-      json(res, 405, headers, error("bad_request", "GET only"));
-      return;
-    }
-    if (person2.userId === void 0 || !REQUEST_ID.test(id)) {
-      json(res, 404, headers, error("not_found", "no such request"));
-      return;
-    }
-    const wait = this.#limit(`${app.id}:requests`, req, person2, REQUESTS_POLL_RATE);
-    if (wait !== void 0) {
-      json(res, 429, headers, error("rate_limited", "too many requests"), {
-        "retry-after": String(wait)
-      });
-      return;
-    }
-    const state = this.#apps.requests.collect(id, app.id, person2.userId);
-    if (state === void 0) {
-      json(res, 404, headers, error("not_found", "no such request (or its answer expired)"));
-      return;
-    }
-    if (state === "pending") {
-      json(res, 202, headers, { request: id, pending: true }, { "x-teleclaude-request": id });
-      return;
-    }
-    sendAnswer(res, headers, state);
-  }
-  /** A route's instructions file, from the version served; undefined when it can't be read. */
-  async #readInstructions(app, rel) {
-    const root = this.#apps.versionDir(app);
-    const absolute = path7.join(root, rel);
-    if (app.files[rel] === void 0 || !absolute.startsWith(`${root}${path7.sep}`)) {
-      return void 0;
-    }
-    try {
-      const text3 = (await readFile3(absolute, "utf8")).trim();
-      return text3 === "" ? void 0 : text3.slice(0, MAX_ROUTE_INSTRUCTIONS);
-    } catch {
-      return void 0;
-    }
-  }
-  #answerStorage(res, app, ns, scope, person2, request, headers) {
-    const scopeKey = scope === "user" ? String(person2.userId) : "";
-    const answer2 = this.#apps.storage(app, ns, scopeKey, request);
-    if (!answer2.ok) {
-      json(res, answer2.status, headers, error(answer2.code, answer2.message));
-      return;
-    }
-    const { found: _found, ...result } = answer2.result;
-    json(res, 200, headers, result);
-  }
-  /** Counts a request against a rate; seconds to wait when over it. */
-  #limit(scope, req, person2, rate) {
-    const now = this.#apps.now();
-    const who2 = person2.userId !== void 0 ? `u${person2.userId}` : `a${clientAddress(req)}`;
-    const key = `${scope}:${who2}`;
-    const entry = this.#rates.get(key);
-    if (entry === void 0 || now - entry.start >= rate.windowMs) {
-      if (this.#rates.size > 2e4) {
-        this.#rates.clear();
-      }
-      this.#rates.set(key, { count: 1, start: now });
-      return void 0;
-    }
-    entry.count += 1;
-    if (entry.count <= rate.count) {
-      return void 0;
-    }
-    return Math.max(1, Math.ceil((entry.start + rate.windowMs - now) / 1e3));
-  }
-  #headers(app) {
-    return {
-      "cache-control": app.kind === "scratch" ? "no-store" : "no-cache",
-      "x-teleclaude-app-version": String(app.version),
-      "x-teleclaude-mount": `${this.#apps.basePath}${app.mount}`,
-      "content-security-policy": appCsp(this.#publicUrl, app.mount, app.spec.csp),
-      "x-content-type-options": "nosniff",
-      "referrer-policy": "no-referrer",
-      "cross-origin-resource-policy": "same-origin",
-      "cross-origin-opener-policy": "same-origin",
-      "permissions-policy": "camera=(), microphone=(), geolocation=()"
-    };
-  }
-  /** Counts an unidentified visitor's request; false once over the per-minute limit. */
-  #admitVisitor(req) {
-    const now = this.#apps.now();
-    const address = clientAddress(req);
-    const entry = this.#visits.get(address);
-    if (entry === void 0 || now - entry.start >= 6e4) {
-      if (this.#visits.size > 1e4) {
-        this.#visits.clear();
-      }
-      this.#visits.set(address, { count: 1, start: now });
-      return true;
-    }
-    entry.count += 1;
-    return entry.count <= PUBLIC_REQUESTS_PER_MINUTE;
-  }
-};
-function clientAddress(req) {
-  const remote = req.socket.remoteAddress ?? "";
-  const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
-  const forwarded = req.headers["x-forwarded-for"];
-  return loopback && typeof forwarded === "string" && forwarded !== "" ? forwarded.split(",")[0].trim() : remote;
-}
-__name(clientAddress, "clientAddress");
-function routeAllows(access, person2) {
-  if (access === "app") {
-    return true;
-  }
-  if (person2.access === "owner") {
-    return true;
-  }
-  return access !== "owner" && person2.userId !== void 0 && access.includes(person2.userId);
-}
-__name(routeAllows, "routeAllows");
-function rightAllows(right, person2) {
-  if (person2.userId === void 0 || right === "none") {
-    return false;
-  }
-  return right === "access" || person2.access === "owner";
-}
-__name(rightAllows, "rightAllows");
-function queryOf(req) {
-  const url = req.url ?? "";
-  const at = url.indexOf("?");
-  return new URLSearchParams(at < 0 ? "" : url.slice(at + 1));
-}
-__name(queryOf, "queryOf");
-async function readJson(req, cap) {
-  const tooLarge = {
-    ok: false,
-    status: 413,
-    code: "too_large",
-    message: `the body is over ${cap} bytes`
-  };
-  const declared = Number(req.headers["content-length"]);
-  if (Number.isFinite(declared) && declared > cap) {
-    req.resume();
-    return tooLarge;
-  }
-  const chunks = [];
-  let size = 0;
-  for await (const chunk2 of req) {
-    const data = chunk2;
-    size += data.length;
-    if (size <= cap) {
-      chunks.push(data);
-    }
-  }
-  if (size > cap) {
-    return tooLarge;
-  }
-  const text3 = Buffer.concat(chunks).toString("utf8").trim();
-  if (text3 === "") {
-    return { ok: true, value: void 0 };
-  }
-  try {
-    return { ok: true, value: JSON.parse(text3) };
-  } catch {
-    return { ok: false, status: 400, code: "bad_request", message: "the body must be JSON" };
-  }
-}
-__name(readJson, "readJson");
-function cookie(req, name) {
-  const header2 = req.headers.cookie;
-  if (header2 === void 0) {
-    return void 0;
-  }
-  for (const part of header2.split(";")) {
-    const [key, ...value] = part.trim().split("=");
-    if (key === name) {
-      return value.join("=");
-    }
-  }
-  return void 0;
-}
-__name(cookie, "cookie");
-function sendAnswer(res, headers, answer2) {
-  const { status, body } = answerResponse(answer2);
-  json(res, status, headers, body);
-}
-__name(sendAnswer, "sendAnswer");
-function error(code, message) {
-  return { error: { code, message } };
-}
-__name(error, "error");
-function json(res, status, headers, body, extra = {}) {
-  const text3 = JSON.stringify(body);
-  res.writeHead(status, {
-    ...headers,
-    ...extra,
-    "content-type": "application/json; charset=utf-8",
-    "content-length": String(Buffer.byteLength(text3))
-  });
-  res.end(text3);
-}
-__name(json, "json");
-function plain(res, status, text3) {
-  res.writeHead(status, {
-    "content-type": "text/plain; charset=utf-8",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff"
-  });
-  res.end(`${text3}
-`);
-}
-__name(plain, "plain");
-function page(res, status, message, headers = {}) {
-  const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>teleclaude</title><p style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>`;
-  res.writeHead(status, {
-    ...headers,
-    "content-type": "text/html; charset=utf-8",
-    "cache-control": "no-store",
-    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-    "referrer-policy": "no-referrer",
-    "x-content-type-options": "nosniff"
-  });
-  res.end(body);
-}
-__name(page, "page");
-function escapeHtml(text3) {
-  return text3.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
-}
-__name(escapeHtml, "escapeHtml");
-
 // src/sidecar/apps-service.ts
 import { createHash as createHash3, randomBytes as randomBytes6 } from "node:crypto";
 import { readdir as readdir2, rename, rm as rm2 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
-import path9 from "node:path";
+import path8 from "node:path";
 
 // src/sidecar/app-events.ts
 import { randomBytes as randomBytes4 } from "node:crypto";
@@ -37067,12 +36227,12 @@ __name(write, "write");
 // src/sidecar/apps-snapshot.ts
 import { createHash as createHash2, randomBytes as randomBytes5 } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat as lstat2, mkdir as mkdir2, open, readdir, readFile as readFile4, rm } from "node:fs/promises";
-import path8 from "node:path";
+import { lstat as lstat2, mkdir as mkdir2, open, readdir, readFile as readFile3, rm } from "node:fs/promises";
+import path7 from "node:path";
 var MAX_WALK_ENTRIES = 5e3;
 var MANIFEST_FILE = "app.json";
 async function readManifest(dir) {
-  const file = path8.join(dir, MANIFEST_FILE);
+  const file = path7.join(dir, MANIFEST_FILE);
   try {
     const info2 = await lstat2(file);
     if (info2.isSymbolicLink() || !info2.isFile()) {
@@ -37088,18 +36248,18 @@ async function readManifest(dir) {
     return { error: `app.json can't be read: ${error2.message}` };
   }
   try {
-    return { manifest: JSON.parse(await readFile4(file, "utf8")) };
+    return { manifest: JSON.parse(await readFile3(file, "utf8")) };
   } catch {
     return { error: "app.json is not valid JSON" };
   }
 }
 __name(readManifest, "readManifest");
 async function checkFolder(dir, home) {
-  if (!path8.isAbsolute(dir)) {
+  if (!path7.isAbsolute(dir)) {
     return "dir must be an absolute path";
   }
-  const resolved = path8.resolve(dir);
-  if (resolved === "/" || resolved === path8.resolve(home)) {
+  const resolved = path7.resolve(dir);
+  if (resolved === "/" || resolved === path7.resolve(home)) {
     return "dir must be a folder of its own, not / or the home directory";
   }
   try {
@@ -37119,7 +36279,7 @@ __name(checkFolder, "checkFolder");
 async function walk(dir) {
   const entries = [];
   const visit = /* @__PURE__ */ __name(async (rel, depth) => {
-    const items = await readdir(path8.join(dir, rel), { withFileTypes: true });
+    const items = await readdir(path7.join(dir, rel), { withFileTypes: true });
     for (const item of items) {
       const childRel = rel === "" ? item.name : `${rel}/${item.name}`;
       if (item.isDirectory()) {
@@ -37138,7 +36298,7 @@ async function walk(dir) {
       if (item.isSymbolicLink()) {
         entries.push({ rel: childRel, kind: "symlink", size: 0 });
       } else if (item.isFile()) {
-        const info2 = await lstat2(path8.join(dir, childRel));
+        const info2 = await lstat2(path7.join(dir, childRel));
         entries.push({ rel: childRel, kind: "file", size: info2.size });
       } else {
         entries.push({ rel: childRel, kind: "other", size: 0 });
@@ -37231,7 +36391,7 @@ async function copyFiles(dir, files, target, maxBytes) {
   try {
     await mkdir2(target, { recursive: true, mode: 448 });
     for (const { rel } of files) {
-      const handle2 = await open(path8.join(dir, rel), constants.O_RDONLY | constants.O_NOFOLLOW);
+      const handle2 = await open(path7.join(dir, rel), constants.O_RDONLY | constants.O_NOFOLLOW);
       let data;
       try {
         const info2 = await handle2.stat();
@@ -37249,8 +36409,8 @@ async function copyFiles(dir, files, target, maxBytes) {
       if (total > maxBytes) {
         throw new Error(`the files hold more than ${maxBytes} bytes`);
       }
-      const destination = path8.join(target, rel);
-      await mkdir2(path8.dirname(destination), { recursive: true, mode: 448 });
+      const destination = path7.join(target, rel);
+      await mkdir2(path7.dirname(destination), { recursive: true, mode: 448 });
       const output = await open(destination, "wx", 384);
       try {
         await output.writeFile(data);
@@ -37286,12 +36446,12 @@ function tempName() {
 __name(tempName, "tempName");
 
 // src/sidecar/init-data.ts
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac as createHmac2, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 var INIT_DATA_MAX = 4096;
 var INIT_DATA_MAX_AGE_S = 3600;
 var INIT_DATA_MAX_SKEW_S = 300;
 function webAppKey(token) {
-  return createHmac("sha256", "WebAppData").update(token.reveal()).digest();
+  return createHmac2("sha256", "WebAppData").update(token.reveal()).digest();
 }
 __name(webAppKey, "webAppKey");
 function checkInitData(raw, key, nowMs) {
@@ -37311,8 +36471,8 @@ function checkInitData(raw, key, nowMs) {
   }
   fields.delete("hash");
   const check = [...fields.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, value]) => `${name}=${value}`).join("\n");
-  const expected = createHmac("sha256", key).update(check).digest();
-  if (!timingSafeEqual(expected, Buffer.from(hash, "hex"))) {
+  const expected = createHmac2("sha256", key).update(check).digest();
+  if (!timingSafeEqual2(expected, Buffer.from(hash, "hex"))) {
     return { ok: false, reason: "bad signature" };
   }
   const authDate = Number(fields.get("auth_date"));
@@ -37406,9 +36566,11 @@ var AppsService = class {
   /** Open pages' event streams and the events they get (#157). */
   channels;
   /** Named channels' access, per app, as the session set it (kept until the sidecar restarts). */
+  #tokenKey;
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    this.#tokenKey = deps.tokenKey ?? randomTokenKey();
     this.channels = new AppEvents({
       now: /* @__PURE__ */ __name(() => this.#now(), "now"),
       ...deps.heartbeatMs !== void 0 && { heartbeatMs: deps.heartbeatMs }
@@ -37479,7 +36641,7 @@ var AppsService = class {
   }
   /** The folder an app's current version is served from. */
   versionDir(app) {
-    return path9.join(this.#deps.dir, app.id, String(app.version));
+    return path8.join(this.#deps.dir, app.id, String(app.version));
   }
   /** The plain URL of an app (no secret in it). */
   url(app) {
@@ -37751,7 +36913,7 @@ var AppsService = class {
         ...action.isolation !== void 0 && { isolation: action.isolation },
         ...action.expires !== void 0 && { expires: action.expires }
       },
-      { folder: path9.basename(action.dir), now, allowPublic: false }
+      { folder: path8.basename(action.dir), now, allowPublic: false }
     );
     const errors = "errors" in parsed ? [...parsed.errors] : [];
     const spec = "errors" in parsed ? void 0 : parsed;
@@ -37808,8 +36970,8 @@ var AppsService = class {
     if (selection.errors.length > 0) {
       throw new AppsError(selection.errors.join("\n"));
     }
-    const appDir = path9.join(this.#deps.dir, spec.id);
-    const temp = path9.join(appDir, tempName());
+    const appDir = path8.join(this.#deps.dir, spec.id);
+    const temp = path8.join(appDir, tempName());
     const copied = await copyFiles(action.dir, selection.files, temp, config.maxAppBytes);
     if ("error" in copied) {
       throw new AppsError(copied.error);
@@ -37837,7 +36999,7 @@ var AppsService = class {
       };
     }
     const version = (existing?.version ?? 0) + 1;
-    await rename(temp, path9.join(appDir, String(version)));
+    await rename(temp, path8.join(appDir, String(version)));
     for (const other of replaced) {
       await this.#discard(other, `replaced by ${spec.id}`);
     }
@@ -37854,7 +37016,7 @@ var AppsService = class {
       spec,
       files,
       digest,
-      sourceDir: path9.resolve(action.dir),
+      sourceDir: path8.resolve(action.dir),
       ...command !== void 0 && { command },
       createdBy: live ? existing.createdBy ?? by : by,
       createdAt: live ? existing.createdAt : now,
@@ -37863,7 +37025,7 @@ var AppsService = class {
     };
     this.#save(record);
     if (live) {
-      this.#dropLater(path9.join(appDir, String(existing.version)));
+      this.#dropLater(path8.join(appDir, String(existing.version)));
     }
     if (moved) {
       this.channels.closeApp(spec.id);
@@ -37930,7 +37092,7 @@ var AppsService = class {
     const { command: _command, ...rest } = app;
     this.#apps.set(app.id, { ...rest, discardedAt: now, discardReason: reason });
     this.channels.closeApp(app.id);
-    await rm2(path9.join(this.#deps.dir, app.id), { recursive: true, force: true });
+    await rm2(path8.join(this.#deps.dir, app.id), { recursive: true, force: true });
     if (app.command !== void 0) {
       this.#deps.onCommandsChange();
     }
@@ -37956,7 +37118,7 @@ var AppsService = class {
           this.#deps.store.remove(app.id);
           this.#apps.delete(app.id);
           this.channels.closeApp(app.id);
-          await rm2(path9.join(this.#deps.dir, app.id), { recursive: true, force: true });
+          await rm2(path8.join(this.#deps.dir, app.id), { recursive: true, force: true });
         }
       }
     }
@@ -37990,7 +37152,7 @@ var AppsService = class {
     const parsed = parseAppSpec(
       read.manifest,
       { id: config.id, title: config.title ?? config.id, access: config.access },
-      { folder: path9.basename(config.dir), now, allowPublic: true }
+      { folder: path8.basename(config.dir), now, allowPublic: true }
     );
     if ("errors" in parsed) {
       throw new Error(parsed.errors.join("; "));
@@ -38018,8 +37180,8 @@ var AppsService = class {
       this.#apps.delete(config.id);
     }
     const current = this.#apps.get(config.id);
-    const appDir = path9.join(this.#deps.dir, config.id);
-    const temp = path9.join(appDir, tempName());
+    const appDir = path8.join(this.#deps.dir, config.id);
+    const temp = path8.join(appDir, tempName());
     const copied = await copyFiles(
       config.dir,
       selection.files,
@@ -38036,7 +37198,7 @@ var AppsService = class {
       return `${config.id}: unchanged, version ${current.version} at ${this.url(current)}`;
     }
     const version = (current?.version ?? 0) + 1;
-    await rename(temp, path9.join(appDir, String(version)));
+    await rename(temp, path8.join(appDir, String(version)));
     if (current !== void 0 && current.mount !== config.mount) {
       this.#deps.store.revoke(config.id);
     }
@@ -38057,7 +37219,7 @@ var AppsService = class {
     };
     this.#save(record);
     if (current !== void 0) {
-      this.#dropLater(path9.join(appDir, String(current.version)));
+      this.#dropLater(path8.join(appDir, String(current.version)));
       if (current.mount !== config.mount) {
         this.channels.closeApp(config.id);
       } else {
@@ -38080,14 +37242,14 @@ var AppsService = class {
     }
     for (const id of ids) {
       const app = this.#apps.get(id);
-      const folder = path9.join(this.#deps.dir, id);
+      const folder = path8.join(this.#deps.dir, id);
       if (app === void 0 || app.discardedAt !== void 0) {
         await rm2(folder, { recursive: true, force: true });
         continue;
       }
       for (const name of await readdir2(folder).catch(() => [])) {
         if (name !== String(app.version)) {
-          await rm2(path9.join(folder, name), { recursive: true, force: true });
+          await rm2(path8.join(folder, name), { recursive: true, force: true });
         }
       }
     }
@@ -38527,7 +37689,10 @@ var AppsService = class {
   }
   /** The person a session cookie stands for, if it is current and they still have access. */
   async identify(app, token) {
-    const hash = hashToken(token);
+    return this.identifyHash(app, hashToken(token));
+  }
+  /** As identify, by the session's hash (what bearer tokens and file capabilities carry). */
+  async identifyHash(app, hash) {
     const session = this.#deps.store.session(hash);
     const now = this.#now();
     if (session === void 0 || session.app !== app.id) {
@@ -38549,6 +37714,32 @@ var AppsService = class {
     }
     return { session, access, hash };
   }
+  /** A sandboxed app's bearer token for a session, for the app's current version. */
+  bearer(app, hash) {
+    const expiresAt = this.#now() + BEARER_TTL_MS;
+    return {
+      token: signBearer(this.#tokenKey, {
+        app: app.id,
+        version: app.version,
+        session: hash,
+        expiresAt
+      }),
+      expiresAt
+    };
+  }
+  /** A bearer token's contents when it is signed, current and this app's. */
+  readBearer(app, token) {
+    const bearer = readBearer(this.#tokenKey, token, this.#now());
+    return bearer?.app === app.id ? bearer : void 0;
+  }
+  /** Where a session's view of a sandboxed app is served: `<base><mount>_tc/s/<capability>/`. */
+  sandboxPage(app, hash) {
+    return `${this.#deps.basePath}${app.mount}${TC_SEGMENT}/s/${fileCapability(this.#tokenKey, app.id, hash)}/`;
+  }
+  /** The session hash a file capability names, when it is this app's. */
+  readCapability(app, capability) {
+    return readCapability(this.#tokenKey, app.id, capability);
+  }
   endSession(hash) {
     this.#deps.store.endSession(hash);
     this.#touched.delete(`session:${hash}`);
@@ -38569,6 +37760,1128 @@ var AppsService = class {
     }
   }
 };
+
+// src/sidecar/apps-http.ts
+var PUBLIC_REQUESTS_PER_MINUTE = 600;
+var REQUEST_PATH = /^(\/[A-Za-z0-9._~-]+)*\/?$/;
+var TICKET = /^[A-Za-z0-9_-]{43}$/;
+var PREFLIGHT = {
+  "access-control-allow-methods": "GET, HEAD, POST, PUT, DELETE",
+  "access-control-allow-headers": "authorization, content-type, x-teleclaude, last-event-id, accept",
+  "access-control-max-age": "600"
+};
+var STALE_ALLOWED = /* @__PURE__ */ new Set(["version", "whoami", "token", "events", "logout"]);
+var AppsHttp = class {
+  static {
+    __name(this, "AppsHttp");
+  }
+  #apps;
+  #visits = /* @__PURE__ */ new Map();
+  /** Requests per person (or address) per route and to the storage API, in the current window. */
+  #rates = /* @__PURE__ */ new Map();
+  constructor(apps) {
+    this.#apps = apps;
+  }
+  get #publicUrl() {
+    return this.#apps.config.publicUrl;
+  }
+  get #origin() {
+    return new URL(this.#publicUrl).origin;
+  }
+  /**
+   * Handles a request whose path (after the base path) may be the apps';
+   * returns false when it isn't (the listener then answers 404).
+   */
+  async handle(req, res, sub) {
+    if (sub.startsWith(`/${TC_SEGMENT}/`)) {
+      await this.#global(req, res, sub.slice(TC_SEGMENT.length + 2));
+      return true;
+    }
+    if (!REQUEST_PATH.test(sub) || sub.split("/").some((part) => part === "." || part === "..")) {
+      plain(res, 400, "bad path");
+      return true;
+    }
+    const base = this.#apps.basePath;
+    for (const app of this.#apps.live()) {
+      if (sub.startsWith(app.mount)) {
+        await this.#app(req, res, app, sub.slice(app.mount.length));
+        return true;
+      }
+      if (`${sub}/` === app.mount) {
+        res.writeHead(308, { location: `${base}${app.mount}`, "cache-control": "no-store" });
+        res.end();
+        return true;
+      }
+    }
+    if (this.#apps.discarded().some((app) => sub.startsWith(app.mount))) {
+      plain(res, 410, "This app was discarded.");
+      return true;
+    }
+    return false;
+  }
+  async #global(req, res, rest) {
+    const method = req.method ?? "GET";
+    if (rest === "sdk/teleclaude.js" || rest === "sdk/teleclaude.d.ts") {
+      if (method !== "GET" && method !== "HEAD") {
+        plain(res, 405, "GET only");
+        return;
+      }
+      const js = rest.endsWith(".js");
+      const body = js ? SDK_JS : SDK_DTS;
+      res.writeHead(200, {
+        "content-type": js ? "text/javascript; charset=utf-8" : "text/plain; charset=utf-8",
+        "cache-control": "no-cache",
+        "x-content-type-options": "nosniff",
+        "cross-origin-resource-policy": "same-origin",
+        // Sandboxed apps (an opaque origin) load it as a module, a CORS request.
+        "access-control-allow-origin": "*",
+        "content-length": Buffer.byteLength(body)
+      });
+      res.end(method === "HEAD" ? void 0 : body);
+      return;
+    }
+    if (rest.startsWith("enter/")) {
+      await this.#enter(req, res, rest.slice("enter/".length));
+      return;
+    }
+    if (rest === "launch") {
+      await this.#directLaunch(req, res);
+      return;
+    }
+    plain(res, 404, "not found");
+  }
+  /**
+   * `/_tc/launch`: the bot's Mini App (BotFather's Web App URL), which
+   * direct links `t.me/<bot>/<name>?startapp=<app>` open. GET is a small
+   * page that posts Telegram's launch data back here; POST checks it (the
+   * signed start_param names the app, the person is checked against the
+   * app's access), sets that app's session cookie and answers with the
+   * app's address, which the page then opens with the launch fragment kept.
+   * A sandboxed app gets no cookie: the answer is the session's page and a
+   * bearer token, which the page passes on in the fragment.
+   */
+  async #directLaunch(req, res) {
+    const method = req.method ?? "GET";
+    const base = `${this.#apps.basePath}/${TC_SEGMENT}/launch`;
+    if (method === "GET" || method === "HEAD") {
+      if (this.#apps.config.directLink === void 0) {
+        page(res, 404, "Direct links are not set up for this bot.");
+        return;
+      }
+      const nonce = randomBytes7(16).toString("base64");
+      const script = `<script nonce="${nonce}">(function(){var p=document.getElementById("m");var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m){p.textContent="Open this from a link in Telegram.";return;}fetch(${JSON.stringify(base)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify({initData:decodeURIComponent(m[1])})}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&typeof b.url==="string"){location.replace(b.url+(b.token?(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token):location.hash));}else{p.textContent=(b&&b.error&&b.error.message)||"Opening the app failed.";}});}).catch(function(){p.textContent="Opening the app failed; try again.";});})();</script>`;
+      const body2 = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>Opening\u2026</title><p id="m" style="font:16px system-ui;margin:2em">Opening\u2026</p>${script}`;
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#origin}${base}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff"
+      });
+      res.end(method === "HEAD" ? void 0 : body2);
+      return;
+    }
+    const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+    if (method !== "POST") {
+      json(res, 405, headers, error("bad_request", "GET or POST only"));
+      return;
+    }
+    if (req.headers["x-teleclaude"] !== "1" || req.headers.origin !== this.#origin) {
+      json(
+        res,
+        403,
+        headers,
+        error("forbidden", "missing X-Teleclaude header or a foreign Origin")
+      );
+      return;
+    }
+    const wait = this.#limit("launch", req, { access: "public" }, AUTH_RATE);
+    if (wait !== void 0) {
+      json(res, 429, headers, error("rate_limited", "too many sign-ins"), {
+        "retry-after": String(wait)
+      });
+      return;
+    }
+    const body = await readJson(req, 8192);
+    if (!body.ok) {
+      json(res, body.status, headers, error(body.code, body.message));
+      return;
+    }
+    const initData = body.value?.initData;
+    if (typeof initData !== "string") {
+      json(res, 400, headers, error("bad_request", 'expected {"initData": string}'));
+      return;
+    }
+    const outcome = await this.#apps.launchByLink(initData);
+    if ("status" in outcome) {
+      json(res, outcome.status, headers, error(outcome.code, outcome.message));
+      return;
+    }
+    if (outcome.app.spec.isolation === "sandbox") {
+      const hash = hashToken(outcome.token);
+      const bearer = this.#apps.bearer(outcome.app, hash);
+      json(res, 200, headers, {
+        url: this.#apps.sandboxPage(outcome.app, hash),
+        token: bearer.token,
+        expiresAt: bearer.expiresAt,
+        user: { id: outcome.userId }
+      });
+      return;
+    }
+    const target = `${this.#apps.basePath}${outcome.app.mount}`;
+    json(
+      res,
+      200,
+      headers,
+      { url: target, user: { id: outcome.userId } },
+      {
+        "set-cookie": `tc_${outcome.app.id}=${outcome.token}; Path=${target}; Max-Age=${Math.floor(SESSION_MAX_MS / 1e3)}; HttpOnly; Secure; SameSite=None; Partitioned`
+      }
+    );
+  }
+  async #enter(req, res, ticket) {
+    if (req.method === "HEAD") {
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store"
+      });
+      res.end();
+      return;
+    }
+    if (req.method !== "GET") {
+      plain(res, 405, "GET only");
+      return;
+    }
+    if (!TICKET.test(ticket)) {
+      page(res, 410, "This link was already used or has expired. Ask the bot for a new one.");
+      return;
+    }
+    const outcome = await this.#apps.enter(ticket);
+    if ("status" in outcome) {
+      page(res, outcome.status, outcome.message);
+      return;
+    }
+    const { app, token } = outcome;
+    const sandbox = app.spec.isolation === "sandbox";
+    const target = sandbox ? `${this.#apps.sandboxPage(app, hashToken(token))}#tc_token=${this.#apps.bearer(app, hashToken(token)).token}` : `${this.#apps.basePath}${app.mount}`;
+    const nonce = randomBytes7(16).toString("base64");
+    const body = `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p>Opening ${escapeHtml(app.title)}\u2026 <a href="${escapeHtml(target)}">Continue</a></p><script nonce="${nonce}">location.replace(${JSON.stringify(target)});</script>`;
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      ...!sandbox && {
+        "set-cookie": `tc_${app.id}=${token}; Path=${target}; Max-Age=${Math.floor(SESSION_MAX_MS / 1e3)}; HttpOnly; Secure; SameSite=Strict`
+      },
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff"
+    });
+    res.end(body);
+  }
+  /**
+   * `<mount>_tc/auth`: signs a person in from a Telegram Mini App launch.
+   * POST `{"initData": "..."}` (Telegram.WebApp.initData) with `X-Teleclaude: 1`
+   * from the app's own origin; answers with the session cookie. Sessions
+   * from a launch use `SameSite=None; Partitioned`, since Telegram Web opens
+   * Mini Apps in a frame; writes still need the header and the Origin.
+   * A sandboxed app gets no cookie: the answer carries a bearer token and the
+   * session's page instead, and its own (opaque, "null") origin may ask.
+   */
+  async #auth(req, res, app, headers) {
+    if (req.method !== "POST") {
+      json(res, 405, headers, error("bad_request", "POST only"));
+      return;
+    }
+    const sandbox = app.spec.isolation === "sandbox";
+    const origin = req.headers.origin;
+    if (req.headers["x-teleclaude"] !== "1" || !(origin === this.#origin || sandbox && origin === "null")) {
+      json(
+        res,
+        403,
+        headers,
+        error("forbidden", "missing X-Teleclaude header or a foreign Origin")
+      );
+      return;
+    }
+    const wait = this.#limit(`${app.id}:auth`, req, { access: "public" }, AUTH_RATE);
+    if (wait !== void 0) {
+      json(res, 429, headers, error("rate_limited", "too many sign-ins"), {
+        "retry-after": String(wait)
+      });
+      return;
+    }
+    const body = await readJson(req, 8192);
+    if (!body.ok) {
+      json(res, body.status, headers, error(body.code, body.message));
+      return;
+    }
+    const initData = body.value?.initData;
+    if (typeof initData !== "string") {
+      json(res, 400, headers, error("bad_request", 'expected {"initData": string}'));
+      return;
+    }
+    const outcome = await this.#apps.launch(app, initData);
+    if ("status" in outcome) {
+      json(res, outcome.status, headers, error(outcome.code, outcome.message));
+      return;
+    }
+    const target = `${this.#apps.basePath}${app.mount}`;
+    if (sandbox) {
+      const hash = hashToken(outcome.token);
+      const bearer = this.#apps.bearer(app, hash);
+      json(res, 200, headers, {
+        user: { id: outcome.userId },
+        token: bearer.token,
+        expiresAt: bearer.expiresAt,
+        page: this.#apps.sandboxPage(app, hash)
+      });
+      return;
+    }
+    json(
+      res,
+      200,
+      headers,
+      { user: { id: outcome.userId } },
+      {
+        "set-cookie": `tc_${app.id}=${outcome.token}; Path=${target}; Max-Age=${Math.floor(SESSION_MAX_MS / 1e3)}; HttpOnly; Secure; SameSite=None; Partitioned`
+      }
+    );
+  }
+  /**
+   * The page a person without a session gets. Opened as a Telegram Mini App
+   * (the launch data is in the URL fragment as `tgWebAppData`), it signs in
+   * through `_tc/auth` and reloads, keeping the fragment for the app's own
+   * telegram-web-app.js; anywhere else it asks for an entry link.
+   */
+  #launchPage(res, app, headers) {
+    const target = `${this.#apps.basePath}${app.mount}`;
+    const nonce = randomBytes7(16).toString("base64");
+    const message = `${app.title} needs an entry link: ask the bot (or its session) to send you one.`;
+    const script = this.#apps.launches ? `<script nonce="${nonce}">(function(){var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m)return;var p=document.getElementById("m"),k="tc_auth_"+${JSON.stringify(app.id)};var tried=Number(sessionStorage.getItem(k)||0);if(Date.now()-tried<15000){p.textContent="This browser didn't keep the app's sign-in. Open it in the Telegram app, or ask the bot for an entry link.";return;}p.textContent="Opening "+${JSON.stringify(app.title)}+"\u2026";fetch(${JSON.stringify(`${target}_tc/auth`)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify({initData:decodeURIComponent(m[1])})}).then(function(r){return r.json().then(function(b){if(r.ok){sessionStorage.setItem(k,String(Date.now()));if(b.page){location.replace(b.page+(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token));}else{location.reload();}}else{p.textContent=(b&&b.error&&b.error.message)||"Sign-in failed.";}});}).catch(function(){p.textContent="Sign-in failed; try again.";});})();</script>` : "";
+    const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>${script}`;
+    res.writeHead(401, {
+      ...headers,
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#publicUrl}${app.mount}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff"
+    });
+    res.end(body);
+  }
+  async #app(req, res, app, rest) {
+    const method = req.method ?? "GET";
+    const headers = this.#headers(app);
+    const sandbox = app.spec.isolation === "sandbox";
+    if (sandbox && method === "OPTIONS") {
+      res.writeHead(204, { ...headers, ...PREFLIGHT });
+      res.end();
+      return;
+    }
+    if (rest === `${TC_SEGMENT}/auth`) {
+      await this.#auth(req, res, app, headers);
+      return;
+    }
+    if (sandbox && rest.startsWith(`${TC_SEGMENT}/s/`)) {
+      await this.#sandboxFile(req, res, app, rest.slice(TC_SEGMENT.length + 3), headers);
+      return;
+    }
+    let person2;
+    if (sandbox) {
+      const raw = bearerOf(req.headers.authorization);
+      const bearer = raw === void 0 ? void 0 : this.#apps.readBearer(app, raw);
+      const identified = bearer === void 0 ? void 0 : await this.#apps.identifyHash(app, bearer.session);
+      if (identified !== void 0 && bearer !== void 0) {
+        person2 = {
+          userId: identified.session.userId,
+          access: identified.access,
+          ...identified.session.param !== void 0 && { param: identified.session.param },
+          hash: identified.hash,
+          ...identified.session.telegram === true && { telegram: true },
+          version: bearer.version
+        };
+      }
+    } else {
+      const token = cookie(req, `tc_${app.id}`);
+      const identified = token === void 0 ? void 0 : await this.#apps.identify(app, token);
+      if (identified !== void 0) {
+        person2 = {
+          userId: identified.session.userId,
+          access: identified.access,
+          ...identified.session.param !== void 0 && { param: identified.session.param },
+          hash: identified.hash,
+          ...identified.session.telegram === true && { telegram: true }
+        };
+      }
+    }
+    if (person2 === void 0 && app.spec.access === "public") {
+      if (!this.#admitVisitor(req)) {
+        json(res, 429, headers, error("rate_limited", "too many requests"), {
+          "retry-after": "60"
+        });
+        return;
+      }
+      person2 = { access: "public" };
+    }
+    const api = rest.startsWith(`${TC_SEGMENT}/`);
+    if (person2 === void 0) {
+      if (api || method !== "GET") {
+        json(res, 401, headers, error("unauthorized", "no session: ask the bot for an entry link"));
+      } else {
+        this.#launchPage(res, app, headers);
+      }
+      return;
+    }
+    if (method !== "GET" && method !== "HEAD") {
+      const origin = req.headers.origin;
+      const fromApp = origin === this.#origin || sandbox && person2.hash !== void 0;
+      if (req.headers["x-teleclaude"] !== "1" || !fromApp) {
+        json(
+          res,
+          403,
+          headers,
+          error("forbidden", "missing X-Teleclaude header or a foreign Origin")
+        );
+        return;
+      }
+    }
+    if (api && person2.version !== void 0 && person2.version !== app.version) {
+      const sub = rest.slice(TC_SEGMENT.length + 1).split("/")[0] ?? "";
+      if (!STALE_ALLOWED.has(sub)) {
+        json(res, 410, headers, error("gone", "the app has a newer version: reload"));
+        return;
+      }
+    }
+    this.#apps.touch(app);
+    if (api) {
+      await this.#tc(req, res, app, rest.slice(TC_SEGMENT.length + 1), person2, headers);
+      return;
+    }
+    if (method !== "GET" && method !== "HEAD") {
+      json(res, 405, headers, error("bad_request", "files answer GET only"));
+      return;
+    }
+    const rel = rest === "" ? app.spec.entry : rest;
+    const file = app.files[rel];
+    if (file === void 0) {
+      json(res, 404, headers, error("not_found", "no such file"));
+      return;
+    }
+    await this.#serveFile(req, res, app, rel, headers);
+  }
+  /**
+   * `<mount>_tc/s/<capability>/<file>`: a sandboxed app's files for the
+   * session the capability names (the entry when no file). Read-only: the
+   * API needs the bearer token. The capability is in the address, so it is
+   * only ever shown to that person.
+   */
+  async #sandboxFile(req, res, app, rest, headers) {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      json(res, 405, headers, error("bad_request", "files answer GET only"));
+      return;
+    }
+    const slash = rest.indexOf("/");
+    const hash = slash < 0 ? void 0 : this.#apps.readCapability(app, rest.slice(0, slash));
+    const identified = hash === void 0 ? void 0 : await this.#apps.identifyHash(app, hash);
+    if (identified === void 0) {
+      page(
+        res,
+        401,
+        `This page of ${app.title} has ended (or the link was wrong). Ask the bot for a new link.`
+      );
+      return;
+    }
+    const file = rest.slice(slash + 1);
+    const rel = file === "" ? app.spec.entry : file;
+    if (app.files[rel] === void 0 || rel.startsWith(TC_SEGMENT)) {
+      json(res, 404, headers, error("not_found", "no such file"));
+      return;
+    }
+    this.#apps.touch(app);
+    await this.#serveFile(req, res, app, rel, headers);
+  }
+  async #serveFile(req, res, app, rel, headers, contentType) {
+    const file = app.files[rel];
+    const type = contentType ?? contentTypeOf(rel);
+    const root = this.#apps.versionDir(app);
+    const absolute = path9.join(root, rel);
+    if (file === void 0 || type === void 0 || !absolute.startsWith(`${root}${path9.sep}`)) {
+      json(res, 404, headers, error("not_found", "no such file"));
+      return;
+    }
+    const etag = `"${file.sha256.slice(0, 32)}"`;
+    const extra = { "content-type": type };
+    if (app.kind === "config") {
+      extra.etag = etag;
+      if (req.headers["if-none-match"] === etag) {
+        res.writeHead(304, { ...headers, ...extra });
+        res.end();
+        return;
+      }
+    }
+    let data;
+    try {
+      data = await readFile4(absolute);
+    } catch {
+      json(res, 404, headers, error("gone", "this version was replaced; reload"));
+      return;
+    }
+    res.writeHead(200, { ...headers, ...extra, "content-length": String(data.length) });
+    res.end(req.method === "HEAD" ? void 0 : data);
+  }
+  async #tc(req, res, app, sub, person2, headers) {
+    const method = req.method ?? "GET";
+    if (sub === "version" || sub === "whoami") {
+      if (method !== "GET" && method !== "HEAD") {
+        json(res, 405, headers, error("bad_request", "GET only"));
+        return;
+      }
+      if (sub === "version") {
+        json(res, 200, headers, { version: app.version });
+        return;
+      }
+      json(res, 200, headers, {
+        app: app.id,
+        mount: `${this.#apps.basePath}${app.mount}`,
+        version: app.version,
+        user: { ...person2.userId !== void 0 && { id: person2.userId }, access: person2.access },
+        ...person2.param !== void 0 && { param: person2.param },
+        telegram: person2.telegram === true,
+        isolation: app.spec.isolation
+      });
+      return;
+    }
+    if (sub === "token") {
+      if (method !== "POST") {
+        json(res, 405, headers, error("bad_request", "POST only"));
+        return;
+      }
+      if (app.spec.isolation !== "sandbox" || person2.hash === void 0) {
+        json(res, 404, headers, error("not_found", "only sandboxed apps' sessions have tokens"));
+        return;
+      }
+      const bearer = this.#apps.bearer(app, person2.hash);
+      json(res, 200, headers, {
+        token: bearer.token,
+        expiresAt: bearer.expiresAt,
+        version: app.version
+      });
+      return;
+    }
+    if (sub === "logout") {
+      if (method !== "POST") {
+        json(res, 405, headers, error("bad_request", "POST only"));
+        return;
+      }
+      if (person2.hash !== void 0) {
+        this.#apps.endSession(person2.hash);
+      }
+      json(
+        res,
+        200,
+        headers,
+        {},
+        app.spec.isolation === "sandbox" ? {} : {
+          "set-cookie": `tc_${app.id}=; Path=${this.#apps.basePath}${app.mount}; Max-Age=0; HttpOnly; Secure; SameSite=Strict`
+        }
+      );
+      return;
+    }
+    if (sub === "storage" || sub.startsWith("storage/")) {
+      await this.#storageApi(req, res, app, sub.slice("storage/".length), person2, headers);
+      return;
+    }
+    if (sub.startsWith("api/")) {
+      const [name = "", ...restPath] = sub.slice("api/".length).split("/");
+      const route2 = app.spec.routes[name];
+      if (route2 === void 0) {
+        json(res, 404, headers, error("not_found", `no route ${name}`));
+        return;
+      }
+      const asked = method === "HEAD" ? "GET" : method;
+      if (asked !== route2.method) {
+        json(res, 405, headers, error("bad_request", `${name} answers ${route2.method}`));
+        return;
+      }
+      const staticRead = route2.handler.type === "static-json" && route2.method === "GET";
+      if (person2.access === "public" && !staticRead) {
+        json(res, 403, headers, error("forbidden", "public visitors may only read"));
+        return;
+      }
+      if (!routeAllows(route2.access, person2)) {
+        json(res, 403, headers, error("forbidden", `${name} is not open to you`));
+        return;
+      }
+      const wait = this.#limit(`${app.id}:api:${name}`, req, person2, route2.limits.rate);
+      if (wait !== void 0) {
+        json(res, 429, headers, error("rate_limited", "too many requests"), {
+          "retry-after": String(wait)
+        });
+        return;
+      }
+      switch (route2.handler.type) {
+        case "static-json":
+          if (restPath.length > 0) {
+            json(res, 404, headers, error("not_found", `${name} takes no path`));
+            return;
+          }
+          await this.#serveFile(
+            req,
+            res,
+            app,
+            route2.handler.file,
+            headers,
+            "application/json; charset=utf-8"
+          );
+          return;
+        case "storage":
+          await this.#storageRoute(req, res, app, route2, restPath, person2, headers);
+          return;
+        default:
+          await this.#modelRoute(req, res, app, name, route2, restPath, person2, headers);
+          return;
+      }
+    }
+    if (sub === "events") {
+      this.#events(req, res, app, person2, headers);
+      return;
+    }
+    if (sub.startsWith("requests/")) {
+      this.#collect(req, res, app, sub.slice("requests/".length), person2, headers);
+      return;
+    }
+    json(res, 404, headers, error("not_found", "not found"));
+  }
+  /**
+   * `_tc/storage/<ns>[/<key>]`: GET a key, or list the namespace (`?prefix=`,
+   * `?limit=`); PUT a key's value (the body is the JSON value); DELETE a key;
+   * POST `{"op": "incr", "by"}` or `{"op": "append", "value"}` to a key.
+   * Within the namespace's read and write rights; per person in `user` scope.
+   */
+  async #storageApi(req, res, app, rest, person2, headers) {
+    const method = req.method === "HEAD" ? "GET" : req.method ?? "GET";
+    const [ns = "", key, ...more] = rest.split("/");
+    const spec = app.spec.storage[ns];
+    if (spec === void 0 || more.length > 0 || key === "") {
+      json(res, 404, headers, error("not_found", `no storage namespace ${ns}`));
+      return;
+    }
+    if (person2.userId === void 0) {
+      json(res, 403, headers, error("forbidden", "public visitors have no storage"));
+      return;
+    }
+    let request;
+    const query = queryOf(req);
+    if (key === void 0) {
+      if (method === "GET") {
+        request = {
+          op: "list",
+          ...query.has("prefix") && { prefix: query.get("prefix") },
+          ...query.has("limit") && { limit: Number(query.get("limit")) }
+        };
+      }
+    } else if (method === "GET") {
+      request = { op: "get", key };
+    } else if (method === "DELETE") {
+      request = { op: "delete", key };
+    } else if (method === "PUT" || method === "POST") {
+      const body = await readJson(req, spec.maxValue + 1024);
+      if (!body.ok) {
+        json(res, body.status, headers, error(body.code, body.message));
+        return;
+      }
+      if (method === "PUT") {
+        request = { op: "set", key, value: body.value };
+      } else {
+        const fields = body.value ?? {};
+        if (fields.op !== "incr" && fields.op !== "append") {
+          json(res, 400, headers, error("bad_request", 'POST takes {"op": "incr" or "append"}'));
+          return;
+        }
+        request = { op: fields.op, key, by: fields.by, value: fields.value };
+      }
+    }
+    if (request === void 0) {
+      json(res, 405, headers, error("bad_request", "GET, PUT, DELETE or POST"));
+      return;
+    }
+    const writing = STORAGE_WRITES.includes(request.op);
+    if (!rightAllows(writing ? spec.write : spec.read, person2)) {
+      json(
+        res,
+        403,
+        headers,
+        error("forbidden", `you may not ${writing ? "write" : "read"} ${ns}`)
+      );
+      return;
+    }
+    const wait = this.#limit(`${app.id}:storage`, req, person2, STORAGE_API_RATE);
+    if (wait !== void 0) {
+      json(res, 429, headers, error("rate_limited", "too many requests"), {
+        "retry-after": String(wait)
+      });
+      return;
+    }
+    this.#answerStorage(res, app, ns, spec.scope, person2, request, headers);
+  }
+  /** A route whose handler is a storage operation: the key from the path, the body or the query. */
+  async #storageRoute(req, res, app, route2, restPath, person2, headers) {
+    const handler = route2.handler;
+    const spec = app.spec.storage[handler.ns];
+    if (spec === void 0 || restPath.length > 1) {
+      json(res, 404, headers, error("not_found", "not found"));
+      return;
+    }
+    let fields = {};
+    if (route2.method === "POST") {
+      const body = await readJson(req, route2.limits.bodyBytes);
+      if (!body.ok) {
+        json(res, body.status, headers, error(body.code, body.message));
+        return;
+      }
+      if (body.value !== void 0 && body.value !== null) {
+        if (typeof body.value !== "object" || Array.isArray(body.value)) {
+          json(res, 400, headers, error("bad_request", "the body must be a JSON object"));
+          return;
+        }
+        fields = body.value;
+      }
+    } else {
+      const query = queryOf(req);
+      for (const name of ["key", "prefix"]) {
+        if (query.has(name)) {
+          fields[name] = query.get(name);
+        }
+      }
+      if (query.has("limit")) {
+        fields.limit = Number(query.get("limit"));
+      }
+    }
+    const key = restPath[0] ?? fields.key;
+    const writing = STORAGE_WRITES.includes(handler.op);
+    if (!rightAllows(writing ? spec.write : spec.read, person2)) {
+      json(
+        res,
+        403,
+        headers,
+        error("forbidden", `you may not ${writing ? "write" : "read"} ${handler.ns}`)
+      );
+      return;
+    }
+    this.#answerStorage(
+      res,
+      app,
+      handler.ns,
+      spec.scope,
+      person2,
+      {
+        op: handler.op,
+        ...key !== void 0 && { key },
+        ...fields.value !== void 0 && { value: fields.value },
+        ...fields.by !== void 0 && { by: fields.by },
+        ...fields.prefix !== void 0 && { prefix: fields.prefix },
+        ...fields.limit !== void 0 && { limit: fields.limit }
+      },
+      headers
+    );
+  }
+  /**
+   * A route a model answers (#156): the request goes to the attached session
+   * as an app-request event (the body and query as the person's data, the
+   * route's instructions from the manifest). Sync: waits for the answer up to
+   * the route's timeout (then 504). Async: 202 with the request id at once.
+   */
+  async #modelRoute(req, res, app, name, route2, restPath, person2, headers) {
+    const handler = route2.handler;
+    if (person2.userId === void 0) {
+      json(res, 403, headers, error("forbidden", "public visitors may only read"));
+      return;
+    }
+    let body;
+    if (route2.method === "POST") {
+      const read = await readJson(req, route2.limits.bodyBytes);
+      if (!read.ok) {
+        json(res, read.status, headers, error(read.code, read.message));
+        return;
+      }
+      body = read.value;
+    }
+    const query = Object.fromEntries(queryOf(req));
+    let instructions = handler.instructions;
+    if (handler.instructionsFile !== void 0) {
+      instructions = await this.#readInstructions(app, handler.instructionsFile);
+      if (instructions === void 0) {
+        json(res, 503, headers, error("unavailable", "the route's instructions can't be read"));
+        return;
+      }
+    }
+    const opened = this.#apps.requests.open(
+      {
+        app: {
+          id: app.id,
+          title: app.title,
+          mount: `${this.#apps.basePath}${app.mount}`,
+          url: this.#apps.url(app),
+          version: app.version
+        },
+        route: name,
+        handler: handler.type,
+        ...handler.model !== void 0 && { model: handler.model },
+        ...instructions !== void 0 && { instructions },
+        mode: handler.mode,
+        method: route2.method,
+        ...restPath.length > 0 && { path: restPath.join("/") },
+        ...Object.keys(query).length > 0 && { query },
+        user: { id: person2.userId, access: person2.access },
+        ...body !== void 0 && { body }
+      },
+      route2.limits.timeoutMs
+    );
+    if (!opened.ok) {
+      json(res, opened.status, headers, error(opened.code, opened.message));
+      return;
+    }
+    if (handler.mode === "async") {
+      json(
+        res,
+        202,
+        headers,
+        { request: opened.id, pending: true },
+        {
+          "x-teleclaude-request": opened.id
+        }
+      );
+      return;
+    }
+    const answer2 = await opened.answer;
+    if (answer2 === void 0) {
+      json(res, 504, headers, error("timeout", "no answer in time"));
+      return;
+    }
+    sendAnswer(res, headers, answer2);
+  }
+  /**
+   * `_tc/events`: the app's live event stream (server-sent events) for this
+   * person, the events they may see. `?channels=a,b` narrows it;
+   * `Last-Event-ID` (header, or `?last=`) replays what came after it. The
+   * person is checked again with every keep-alive; the stream ends when
+   * their session or access does, or the app goes.
+   */
+  #events(req, res, app, person2, headers) {
+    if ((req.method ?? "GET") !== "GET") {
+      json(res, 405, headers, error("bad_request", "GET only"));
+      return;
+    }
+    const wait = this.#limit(`${app.id}:events`, req, person2, EVENTS_CONNECT_RATE);
+    if (wait !== void 0) {
+      json(res, 429, headers, error("rate_limited", "too many connections"), {
+        "retry-after": String(wait)
+      });
+      return;
+    }
+    const query = queryOf(req);
+    const asked = query.get("channels");
+    const channels = asked === null || asked === "" ? void 0 : new Set(asked.split(",").filter((name) => /^_?[a-z][a-z0-9-]{0,39}$/.test(name)));
+    const header2 = req.headers["last-event-id"];
+    const lastEventId = typeof header2 === "string" ? header2 : query.get("last") ?? void 0;
+    const key = person2.userId !== void 0 ? `u${person2.userId}` : `a${clientAddress(req)}`;
+    let open4 = true;
+    let started = false;
+    const opened = this.#apps.channels.subscribe(
+      {
+        app: app.id,
+        person: {
+          ...person2.userId !== void 0 && { userId: person2.userId },
+          access: person2.access
+        },
+        key,
+        ...channels !== void 0 && { channels },
+        write: /* @__PURE__ */ __name((text3) => {
+          if (!open4 || res.writableEnded || res.destroyed) {
+            return false;
+          }
+          if (!started) {
+            started = true;
+            res.writeHead(200, {
+              ...headers,
+              "content-type": "text/event-stream; charset=utf-8",
+              "cache-control": "no-store",
+              "x-accel-buffering": "no"
+            });
+          }
+          res.write(text3);
+          return true;
+        }, "write"),
+        end: /* @__PURE__ */ __name(() => {
+          open4 = false;
+          if (!res.writableEnded) {
+            res.end();
+          }
+        }, "end"),
+        alive: /* @__PURE__ */ __name(async () => {
+          const current = this.#apps.get(app.id);
+          if (current === void 0 || current.discardedAt !== void 0 || current.mount !== app.mount) {
+            return false;
+          }
+          if (person2.hash === void 0) {
+            return current.spec.access === "public";
+          }
+          return await this.#apps.identifyHash(current, person2.hash) !== void 0;
+        }, "alive")
+      },
+      lastEventId
+    );
+    if (!opened.ok) {
+      json(res, opened.status, headers, error(opened.code, opened.message), {
+        ...opened.status === 429 && { "retry-after": "30" }
+      });
+      return;
+    }
+    res.on("close", () => {
+      open4 = false;
+      opened.close();
+    });
+  }
+  /** `_tc/requests/<id>`: an async request's answer, for the person who made it. */
+  #collect(req, res, app, id, person2, headers) {
+    const method = req.method ?? "GET";
+    if (method !== "GET" && method !== "HEAD") {
+      json(res, 405, headers, error("bad_request", "GET only"));
+      return;
+    }
+    if (person2.userId === void 0 || !REQUEST_ID.test(id)) {
+      json(res, 404, headers, error("not_found", "no such request"));
+      return;
+    }
+    const wait = this.#limit(`${app.id}:requests`, req, person2, REQUESTS_POLL_RATE);
+    if (wait !== void 0) {
+      json(res, 429, headers, error("rate_limited", "too many requests"), {
+        "retry-after": String(wait)
+      });
+      return;
+    }
+    const state = this.#apps.requests.collect(id, app.id, person2.userId);
+    if (state === void 0) {
+      json(res, 404, headers, error("not_found", "no such request (or its answer expired)"));
+      return;
+    }
+    if (state === "pending") {
+      json(res, 202, headers, { request: id, pending: true }, { "x-teleclaude-request": id });
+      return;
+    }
+    sendAnswer(res, headers, state);
+  }
+  /** A route's instructions file, from the version served; undefined when it can't be read. */
+  async #readInstructions(app, rel) {
+    const root = this.#apps.versionDir(app);
+    const absolute = path9.join(root, rel);
+    if (app.files[rel] === void 0 || !absolute.startsWith(`${root}${path9.sep}`)) {
+      return void 0;
+    }
+    try {
+      const text3 = (await readFile4(absolute, "utf8")).trim();
+      return text3 === "" ? void 0 : text3.slice(0, MAX_ROUTE_INSTRUCTIONS);
+    } catch {
+      return void 0;
+    }
+  }
+  #answerStorage(res, app, ns, scope, person2, request, headers) {
+    const scopeKey = scope === "user" ? String(person2.userId) : "";
+    const answer2 = this.#apps.storage(app, ns, scopeKey, request);
+    if (!answer2.ok) {
+      json(res, answer2.status, headers, error(answer2.code, answer2.message));
+      return;
+    }
+    const { found: _found, ...result } = answer2.result;
+    json(res, 200, headers, result);
+  }
+  /** Counts a request against a rate; seconds to wait when over it. */
+  #limit(scope, req, person2, rate) {
+    const now = this.#apps.now();
+    const who2 = person2.userId !== void 0 ? `u${person2.userId}` : `a${clientAddress(req)}`;
+    const key = `${scope}:${who2}`;
+    const entry = this.#rates.get(key);
+    if (entry === void 0 || now - entry.start >= rate.windowMs) {
+      if (this.#rates.size > 2e4) {
+        this.#rates.clear();
+      }
+      this.#rates.set(key, { count: 1, start: now });
+      return void 0;
+    }
+    entry.count += 1;
+    if (entry.count <= rate.count) {
+      return void 0;
+    }
+    return Math.max(1, Math.ceil((entry.start + rate.windowMs - now) / 1e3));
+  }
+  #headers(app) {
+    const sandbox = app.spec.isolation === "sandbox";
+    return {
+      "cache-control": app.kind === "scratch" ? "no-store" : "no-cache",
+      "x-teleclaude-app-version": String(app.version),
+      "x-teleclaude-mount": `${this.#apps.basePath}${app.mount}`,
+      "content-security-policy": appCsp(
+        this.#publicUrl,
+        app.mount,
+        app.spec.csp,
+        app.spec.isolation
+      ),
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      // A sandboxed page's origin is opaque, so its own files and API calls
+      // are cross-origin. Nothing of it is ever sent with a cookie: files
+      // need the session's capability, the API its bearer token.
+      ...sandbox ? {
+        "cross-origin-resource-policy": "cross-origin",
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "x-teleclaude-mount, x-teleclaude-app-version, x-teleclaude-request, retry-after"
+      } : { "cross-origin-resource-policy": "same-origin" },
+      "cross-origin-opener-policy": "same-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=()"
+    };
+  }
+  /** Counts an unidentified visitor's request; false once over the per-minute limit. */
+  #admitVisitor(req) {
+    const now = this.#apps.now();
+    const address = clientAddress(req);
+    const entry = this.#visits.get(address);
+    if (entry === void 0 || now - entry.start >= 6e4) {
+      if (this.#visits.size > 1e4) {
+        this.#visits.clear();
+      }
+      this.#visits.set(address, { count: 1, start: now });
+      return true;
+    }
+    entry.count += 1;
+    return entry.count <= PUBLIC_REQUESTS_PER_MINUTE;
+  }
+};
+function clientAddress(req) {
+  const remote = req.socket.remoteAddress ?? "";
+  const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+  const forwarded = req.headers["x-forwarded-for"];
+  return loopback && typeof forwarded === "string" && forwarded !== "" ? forwarded.split(",")[0].trim() : remote;
+}
+__name(clientAddress, "clientAddress");
+function routeAllows(access, person2) {
+  if (access === "app") {
+    return true;
+  }
+  if (person2.access === "owner") {
+    return true;
+  }
+  return access !== "owner" && person2.userId !== void 0 && access.includes(person2.userId);
+}
+__name(routeAllows, "routeAllows");
+function rightAllows(right, person2) {
+  if (person2.userId === void 0 || right === "none") {
+    return false;
+  }
+  return right === "access" || person2.access === "owner";
+}
+__name(rightAllows, "rightAllows");
+function queryOf(req) {
+  const url = req.url ?? "";
+  const at = url.indexOf("?");
+  return new URLSearchParams(at < 0 ? "" : url.slice(at + 1));
+}
+__name(queryOf, "queryOf");
+async function readJson(req, cap) {
+  const tooLarge = {
+    ok: false,
+    status: 413,
+    code: "too_large",
+    message: `the body is over ${cap} bytes`
+  };
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > cap) {
+    req.resume();
+    return tooLarge;
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk2 of req) {
+    const data = chunk2;
+    size += data.length;
+    if (size <= cap) {
+      chunks.push(data);
+    }
+  }
+  if (size > cap) {
+    return tooLarge;
+  }
+  const text3 = Buffer.concat(chunks).toString("utf8").trim();
+  if (text3 === "") {
+    return { ok: true, value: void 0 };
+  }
+  try {
+    return { ok: true, value: JSON.parse(text3) };
+  } catch {
+    return { ok: false, status: 400, code: "bad_request", message: "the body must be JSON" };
+  }
+}
+__name(readJson, "readJson");
+function cookie(req, name) {
+  const header2 = req.headers.cookie;
+  if (header2 === void 0) {
+    return void 0;
+  }
+  for (const part of header2.split(";")) {
+    const [key, ...value] = part.trim().split("=");
+    if (key === name) {
+      return value.join("=");
+    }
+  }
+  return void 0;
+}
+__name(cookie, "cookie");
+function sendAnswer(res, headers, answer2) {
+  const { status, body } = answerResponse(answer2);
+  json(res, status, headers, body);
+}
+__name(sendAnswer, "sendAnswer");
+function error(code, message) {
+  return { error: { code, message } };
+}
+__name(error, "error");
+function json(res, status, headers, body, extra = {}) {
+  const text3 = JSON.stringify(body);
+  res.writeHead(status, {
+    ...headers,
+    ...extra,
+    "content-type": "application/json; charset=utf-8",
+    "content-length": String(Buffer.byteLength(text3))
+  });
+  res.end(text3);
+}
+__name(json, "json");
+function plain(res, status, text3) {
+  res.writeHead(status, {
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff"
+  });
+  res.end(`${text3}
+`);
+}
+__name(plain, "plain");
+function page(res, status, message, headers = {}) {
+  const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>teleclaude</title><p style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>`;
+  res.writeHead(status, {
+    ...headers,
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff"
+  });
+  res.end(body);
+}
+__name(page, "page");
+function escapeHtml(text3) {
+  return text3.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+}
+__name(escapeHtml, "escapeHtml");
 
 // src/sidecar/boosts.ts
 var BoostService = class {
@@ -38715,7 +39028,7 @@ __name(boostValues, "boostValues");
 
 // src/sidecar/code-commands.ts
 import { spawn as spawn2 } from "node:child_process";
-import { randomBytes as randomBytes7 } from "node:crypto";
+import { randomBytes as randomBytes8 } from "node:crypto";
 import { mkdirSync as mkdirSync2 } from "node:fs";
 import path10 from "node:path";
 var CallError = class extends Error {
@@ -39229,7 +39542,7 @@ var CodeCommands = class {
       throw new CallError("too little of the run's time is left to wait for an answer");
     }
     this.#prunePushes();
-    const request = `c${randomBytes7(12).toString("base64url")}`;
+    const request = `c${randomBytes8(12).toString("base64url")}`;
     const deadline = this.#now() + (wait ? left - 1e3 : PUSH_ANSWER_TTL_MS);
     const pending3 = { command: name, target, wait, deadline };
     const answer2 = new Promise((resolve2) => {
@@ -42278,7 +42591,7 @@ __name(groupText, "groupText");
 
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes8 } from "node:crypto";
+import { randomBytes as randomBytes9 } from "node:crypto";
 import { chmod as chmod2, mkdir as mkdir3, open as open2, readFile as readFile5, rename as rename3, rm as rm4 } from "node:fs/promises";
 import path11 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
@@ -42318,7 +42631,7 @@ __name(readMaps, "readMaps");
 async function writePrivate(file, text3) {
   const dir = path11.dirname(file);
   await mkdir3(dir, { recursive: true, mode: 448 });
-  const temp = path11.join(dir, `.${path11.basename(file)}.${randomBytes8(6).toString("hex")}.tmp`);
+  const temp = path11.join(dir, `.${path11.basename(file)}.${randomBytes9(6).toString("hex")}.tmp`);
   const handle2 = await open2(temp, "wx", 384);
   try {
     await handle2.writeFile(text3, "utf8");
@@ -42941,7 +43254,7 @@ function peerGuardNotice(verdict, chat) {
 __name(peerGuardNotice, "peerGuardNotice");
 
 // src/sidecar/permission-relay.ts
-import { randomBytes as randomBytes9 } from "node:crypto";
+import { randomBytes as randomBytes10 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
 var VERDICTS = {
@@ -43048,7 +43361,7 @@ var PermissionRelay = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes9(6).toString("base64url");
+    const nonce = randomBytes10(6).toString("base64url");
     const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
     const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten(action.preview);
@@ -52180,7 +52493,7 @@ var WatchService = class {
 };
 
 // src/sidecar/webhook-server.ts
-import { createHmac as createHmac2, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { createHmac as createHmac3, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { readFile as readFile9, stat as stat10 } from "node:fs/promises";
 import { createServer as createServer2 } from "node:http";
 var REMEMBERED_DELIVERIES = 1e3;
@@ -52447,8 +52760,8 @@ function signatureMatches(secret, body, signature) {
     return false;
   }
   const given = Buffer.from(signature.slice("sha256=".length), "hex");
-  const expected = createHmac2("sha256", secret).update(body).digest();
-  return given.length === expected.length && timingSafeEqual2(given, expected);
+  const expected = createHmac3("sha256", secret).update(body).digest();
+  return given.length === expected.length && timingSafeEqual3(given, expected);
 }
 __name(signatureMatches, "signatureMatches");
 
@@ -55300,6 +55613,7 @@ async function startSidecar(deps) {
         });
       }, "setMenuButton"),
       checkInitData: /* @__PURE__ */ __name((raw, now2) => checkInitData(raw, appsKey, now2), "checkInitData"),
+      tokenKey: appTokenKey(bot.token),
       notifyOwner: /* @__PURE__ */ __name(async (text3) => {
         await sendText(bot.ownerId, text3, void 0, "sidecar", { silent: true });
       }, "notifyOwner"),

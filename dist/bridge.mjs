@@ -7633,6 +7633,7 @@ var EVENT_BUFFER_BYTES = 4 * 1024 * 1024;
 var MAX_PUSH_BYTES = 64 * 1024;
 var TICKET_TTL_MS = 10 * 60 * 1e3;
 var SESSION_MAX_MS = 7 * DAY_MS;
+var BEARER_TTL_MS = 15 * 60 * 1e3;
 var RESERVED_MOUNTS = ["/webhooks/", "/health/", "/_tc/"];
 var MOUNT_SEGMENT = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 var APP_ID = /^[a-z][a-z0-9-]{2,39}$/;
