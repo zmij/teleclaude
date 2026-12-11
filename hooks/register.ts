@@ -408,6 +408,8 @@ interface ButtonPress {
   label: string;
   user: Sender;
   allowed: boolean;
+  /** Why an allowed person's press was kept from the session (an owner-only button). */
+  refused?: "owner-only";
   at: number;
 }
 
