@@ -35,12 +35,25 @@ export interface PersistedTagOverride {
   };
 }
 
+/** A forum topic the session watches (topic_watch), as the sidecar takes it. */
+export interface PersistedTopicWatch {
+  chat: number;
+  topic: number;
+  route?: "agent" | "delegate" | "triage";
+  instructions?: string;
+  model?: string;
+  from?: "allowed" | "all";
+  events?: string[];
+}
+
 export interface PersistedBot {
   delegation?: PersistedDelegation;
   /** Widget handlers chosen in this session, by widget type ("*": the default). */
   widgetHandlers?: Record<string, PersistedWidgetHandler>;
   /** Changes to the bot's watched hashtags made in this session, in order. */
   tagOverrides?: PersistedTagOverride[];
+  /** Forum topics this session watches, in order. */
+  topicWatches?: PersistedTopicWatch[];
 }
 
 export interface PersistedAttachments {

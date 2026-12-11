@@ -1047,6 +1047,38 @@ describe("keep and pins requests", () => {
     expect(() => tags([{ tag: "a", watch: { instructions: "x" } }])).toThrow(/needs route/);
   });
 
+  it("checks the topic-watches request and the session's watches", () => {
+    const watches = (list?: unknown) =>
+      parseRequest({ id: 1, type: "topic-watches", sessionId: "s", watches: list });
+    expect(watches()).toEqual({ id: 1, type: "topic-watches", sessionId: "s" });
+    expect(watches([{ chat: -100, topic: 3, route: "delegate", events: ["message"] }])).toEqual({
+      id: 1,
+      type: "topic-watches",
+      sessionId: "s",
+      watches: [{ chatId: -100, threadId: 3, route: "delegate", from: "all", events: ["message"] }],
+    });
+    expect(watches([])).toMatchObject({ watches: [] });
+    expect(() => watches("x")).toThrow(/at most 20/);
+    expect(() => watches([{ chat: 100, topic: 3 }])).toThrow(/group's chat id/);
+    expect(() => watches([{ chat: -100, topic: 0 }])).toThrow(/thread id/);
+    expect(() =>
+      watches([
+        { chat: -100, topic: 3 },
+        { chat: -100, topic: 3 },
+      ]),
+    ).toThrow(/twice/);
+    expect(() => watches([{ chat: -100, topic: 3, route: "deterministic" }])).toThrow(
+      /no fixed answer/,
+    );
+    // Files and strangers' routes are the config's alone.
+    expect(() => watches([{ chat: -100, topic: 3, "instructions-file": "/etc/passwd" }])).toThrow(
+      /instructions-file/,
+    );
+    expect(() => watches([{ chat: -100, topic: 3, stranger: { route: "triage" } }])).toThrow(
+      /stranger/,
+    );
+  });
+
   it("checks the pins actions and what they need", () => {
     expect(pins({})).toEqual({ id: 1, type: "pins", sessionId: "s", action: "list" });
     expect(pins({ action: "release", chatId: -5, messageIds: [3] })).toMatchObject({

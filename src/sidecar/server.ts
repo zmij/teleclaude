@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { chmod } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
-import type { AdminAction, AdminOutcome } from "../shared/admin.js";
+import type { AdminAction, AdminOutcome, TopicWatchSpec } from "../shared/admin.js";
 import type { ButtonPress } from "../shared/buttons.js";
 import { CHAT_ACTION_DEFAULT_MS, type ChatAction } from "../shared/chat-actions.js";
 import type { CommandConfig } from "../shared/config.js";
@@ -62,6 +62,13 @@ import {
 } from "../shared/tags.js";
 import type { MetricData } from "../shared/telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "../shared/telemetry/query.js";
+import {
+  applySessionTopicWatches,
+  describeTopicWatch,
+  MAX_SESSION_TOPIC_WATCHES,
+  type TopicWatch,
+  topicKey,
+} from "../shared/topic-watch.js";
 import type { WelcomeOutcome } from "../shared/welcome.js";
 import type { WidgetAction, WidgetOutcome } from "../shared/widgets.js";
 import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
@@ -285,6 +292,10 @@ export interface SidecarServerOptions {
   ownerChatId: number;
   /** The watched hashtags of the bot's config (`tags:`). */
   tagWatches?: readonly TagWatch[];
+  /** The watched forum topics of the bot's config (`watch: topics:`). */
+  topicWatches?: readonly TopicWatch[];
+  /** Whether a forum topic is known to be closed: a session's watch on one ends. */
+  topicClosed?: (chatId: number, threadId: number) => boolean;
   /** Lifecycle notices go without a sound (the bot's `quiet-notices`; default true). */
   quietNotices?: boolean;
   /**
@@ -399,6 +410,8 @@ export class SidecarServer {
   readonly #delegations = new Map<string, Delegation>();
   /** Each registered session's changes to the watched hashtags. */
   readonly #tagOverrides = new Map<string, TagOverride[]>();
+  /** The forum topics each registered session watches (`topic_watch`). */
+  readonly #topicWatches = new Map<string, TopicWatch[]>();
   /** The Telegram commands each registered session's project adds. */
   readonly #commands = new Map<string, Record<string, CommandConfig>>();
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
@@ -519,6 +532,82 @@ export class SidecarServer {
     return applyTagOverrides(this.#options.tagWatches ?? [], this.attachedTagOverrides);
   }
 
+  /** The forum topics the attached session watches (none when no session is attached). */
+  get attachedTopicWatches(): readonly TopicWatch[] {
+    const attached = this.#attachments.attached;
+    return (attached === undefined ? undefined : this.#topicWatches.get(attached.sessionId)) ?? [];
+  }
+
+  /**
+   * The watched forum topics in force: the config's, then the attached
+   * session's. A session's watch ends when its topic is closed, so the
+   * session's stay with the last registered session, but only while attached.
+   */
+  get topicWatches(): TopicWatch[] {
+    return applySessionTopicWatches(this.#options.topicWatches ?? [], this.attachedTopicWatches);
+  }
+
+  /**
+   * Ends every session's watch on a topic (it was closed); returns whether
+   * the attached session had one, so it can be told.
+   */
+  endSessionTopicWatch(chatId: number, threadId: number): boolean {
+    const key = topicKey(chatId, threadId);
+    const attached = this.#attachments.attached?.sessionId;
+    let hadAttached = false;
+    for (const [sessionId, watches] of this.#topicWatches) {
+      const kept = watches.filter((watch) => topicKey(watch.chatId, watch.threadId) !== key);
+      if (kept.length === watches.length) {
+        continue;
+      }
+      if (sessionId === attached) {
+        hadAttached = true;
+      }
+      if (kept.length === 0) {
+        this.#topicWatches.delete(sessionId);
+      } else {
+        this.#topicWatches.set(sessionId, kept);
+      }
+    }
+    return hadAttached;
+  }
+
+  /**
+   * manage_topics create with a route: the session that created the topic
+   * watches it (in place of a watch it had on that topic). The outcome then
+   * carries the watch; one that waits for the owner's confirmation has no
+   * topic yet, so nothing is watched.
+   */
+  #watchCreatedTopic(sessionId: string, outcome: AdminOutcome, spec: TopicWatchSpec): AdminOutcome {
+    if (outcome.status !== "done") {
+      return outcome;
+    }
+    const result = outcome.result as { chatId?: unknown; threadId?: unknown } | undefined;
+    if (typeof result?.chatId !== "number" || typeof result.threadId !== "number") {
+      return outcome;
+    }
+    if (result.chatId > 0) {
+      return { ...outcome, summary: `${outcome.summary}; not watched: only group topics are` };
+    }
+    const watch: TopicWatch = { chatId: result.chatId, threadId: result.threadId, ...spec };
+    const key = topicKey(watch.chatId, watch.threadId);
+    const current = (this.#topicWatches.get(sessionId) ?? []).filter(
+      (other) => topicKey(other.chatId, other.threadId) !== key,
+    );
+    if (current.length >= MAX_SESSION_TOPIC_WATCHES) {
+      return {
+        ...outcome,
+        summary: `${outcome.summary}; not watched: this session already watches ${MAX_SESSION_TOPIC_WATCHES} topics`,
+      };
+    }
+    this.#topicWatches.set(sessionId, [...current, watch]);
+    return {
+      ...outcome,
+      summary: `${outcome.summary}, watched (${describeTopicWatch(watch)})`,
+      result: { ...(outcome.result as object), watch },
+    };
+  }
+
   /** The Telegram commands the attached session's project adds. */
   get attachedCommands(): Record<string, CommandConfig> {
     const attached = this.#attachments.attached;
@@ -577,6 +666,7 @@ export class SidecarServer {
       if (sessionId !== undefined && !this.#attachments.status(sessionId).registered) {
         this.#delegations.delete(sessionId);
         this.#tagOverrides.delete(sessionId);
+        this.#topicWatches.delete(sessionId);
         this.#commands.delete(sessionId);
       }
       this.#checkCommands();
@@ -754,6 +844,9 @@ export class SidecarServer {
                 changed: this.attachedTagOverrides.length > 0,
               },
             }),
+            ...(this.topicWatches.length > 0 && {
+              topicWatches: this.topicWatches.map((watch) => describeTopicWatch(watch)),
+            }),
             ...(transcription !== undefined && { transcription }),
             connections: this.#connections.size,
             sessions: this.#attachments.size,
@@ -814,6 +907,38 @@ export class SidecarServer {
           id,
           ok: true,
           tags: { config, overrides, effective: applyTagOverrides(config, overrides) },
+        });
+        return;
+      }
+      case "topic-watches": {
+        if (!this.#attachments.status(sessionId).registered) {
+          this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
+        }
+        if (request.watches !== undefined) {
+          // A closed topic has nothing to watch: such a watch (say, restored
+          // after a restart) is left out.
+          const closed = this.#options.topicClosed;
+          const watches = request.watches.filter(
+            (watch) => closed === undefined || !closed(watch.chatId, watch.threadId),
+          );
+          if (watches.length === 0) {
+            this.#topicWatches.delete(sessionId);
+          } else {
+            this.#topicWatches.set(sessionId, watches);
+          }
+        }
+        const session = this.#topicWatches.get(sessionId) ?? [];
+        const config = [...(this.#options.topicWatches ?? [])];
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          topicWatches: {
+            config,
+            session,
+            effective: applySessionTopicWatches(config, session),
+          },
         });
         return;
       }
@@ -1267,6 +1392,11 @@ export class SidecarServer {
         }
         try {
           const admin = await run(request.chatId, request.action);
+          if (request.action.kind === "topic-create" && request.action.watch !== undefined) {
+            const watched = this.#watchCreatedTopic(sessionId, admin, request.action.watch);
+            this.#write(connection, { type: "response", id, ok: true, admin: watched });
+            return;
+          }
           this.#write(connection, { type: "response", id, ok: true, admin });
         } catch (error) {
           this.#respond(connection, id, "admin-failed", error as Error);

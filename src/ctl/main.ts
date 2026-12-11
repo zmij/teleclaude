@@ -84,6 +84,8 @@
 //       changing access wait for the owner's confirmation)
 //   node ctl.mjs tags --session <id> [--bot <name>] [--set]   (watched hashtags; --set replaces
 //       the session's changes with the JSON list of {tag, watch?} on stdin)
+//   node ctl.mjs topic-watches --session <id> [--bot <name>] [--set]   (watched forum topics;
+//       --set replaces the session's with the JSON list of {chat, topic, route, ...} on stdin)
 
 import { homedir } from "node:os";
 import path from "node:path";
@@ -412,6 +414,19 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       }
       // The sidecar validates them.
       return { type: "tags", sessionId, overrides } as RequestBody;
+    }
+    case "topic-watches": {
+      if (values.set !== true) {
+        return { type: "topic-watches", sessionId };
+      }
+      let watches: unknown;
+      try {
+        watches = JSON.parse(await readStdin());
+      } catch {
+        throw new Error("topic-watches --set reads a JSON list of watches on stdin");
+      }
+      // The sidecar validates them.
+      return { type: "topic-watches", sessionId, watches } as RequestBody;
     }
     case "managed-bots": {
       // The whole ask comes as JSON on stdin (commands are a list); the sidecar validates it.

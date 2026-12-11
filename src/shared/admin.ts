@@ -11,7 +11,11 @@
  * bot is configured otherwise).
  */
 
-import type { ConfirmPolicy } from "./config.js";
+import { type ConfirmPolicy, parseTopicWatch } from "./config.js";
+import type { TopicWatch } from "./topic-watch.js";
+
+/** A topic watch to start on a topic as it is created: a watch without its topic. */
+export type TopicWatchSpec = Omit<TopicWatch, "chatId" | "threadId">;
 
 /** The colours Telegram allows for a new topic's icon. */
 export const TOPIC_COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047] as const;
@@ -55,7 +59,17 @@ export const ADMIN_RIGHTS = [
 
 export type AdminAction =
   // Topics (forum supergroups; create, edit and delete also in private chats with topics).
-  | { kind: "topic-create"; name: string; iconColor?: number; iconEmoji?: string }
+  | {
+      kind: "topic-create";
+      name: string;
+      iconColor?: number;
+      iconEmoji?: string;
+      /**
+       * Watch the new topic for the session that created it (as topic_watch
+       * add would): its messages are routed without an @mention.
+       */
+      watch?: TopicWatchSpec;
+    }
   | { kind: "topic-edit"; threadId: number; name?: string; iconEmoji?: string }
   | { kind: "topic-close" | "topic-reopen" | "topic-delete" | "topic-unpin-all"; threadId: number }
   | { kind: "general-edit"; name: string }
@@ -586,11 +600,22 @@ export function parseAdminAction(value: unknown): AdminAction {
       if (iconColor !== undefined && !(TOPIC_COLORS as readonly number[]).includes(iconColor)) {
         throw new AdminActionError(`iconColor must be one of ${TOPIC_COLORS.join(", ")}`);
       }
+      let watch: TopicWatchSpec | undefined;
+      if (r.watch !== undefined && r.watch !== null) {
+        try {
+          // The topic does not exist yet: placeholders, dropped below.
+          const { chatId: _c, threadId: _t, ...spec } = parseTopicWatch(-1, 1, r.watch, "watch");
+          watch = spec;
+        } catch (error) {
+          throw new AdminActionError((error as Error).message);
+        }
+      }
       return {
         kind: "topic-create",
         name: text("name", 1, 128),
         ...defined("iconColor", iconColor),
         ...defined("iconEmoji", emoji()),
+        ...defined("watch", watch),
       };
     }
     case "topic-edit":

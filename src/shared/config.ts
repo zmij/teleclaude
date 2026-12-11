@@ -51,6 +51,7 @@ import {
   type TagStrangerRoute,
   type TagWatch,
 } from "./tags.js";
+import { TOPIC_EVENTS, type TopicEventName, type TopicWatch } from "./topic-watch.js";
 import {
   DEFAULT_GITHUB_BUDGET_PER_HOUR,
   DEFAULT_WATCH_INTERVAL_MS,
@@ -2280,7 +2281,7 @@ function parseGuardAnswer(
   };
 }
 
-const WATCH_KEYS = ["github"];
+const WATCH_KEYS = ["github", "topics"];
 const GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 const REPO_WATCH_KEYS = ["source", "events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
 const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -2295,10 +2296,120 @@ const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseWatch(value: unknown, where: string, baseDir: string | undefined): WatchConfig {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, WATCH_KEYS, where);
-  if (map.github === undefined || map.github === null) {
-    return {};
+  const topics =
+    map.topics === undefined || map.topics === null
+      ? []
+      : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
+  return {
+    ...(map.github !== undefined &&
+      map.github !== null && { github: parseGithubWatch(map.github, `${where}.github`, baseDir) }),
+    ...(topics.length > 0 && { topics }),
+  };
+}
+
+/**
+ * `watch: topics:`: group chat id → topic (thread) id → a topic watch (see
+ * {@link parseTopicWatch}); an empty entry takes the defaults.
+ */
+function parseTopicWatches(
+  value: unknown,
+  where: string,
+  baseDir: string | undefined,
+): TopicWatch[] {
+  const watches: TopicWatch[] = [];
+  for (const [chatKey, topics] of Object.entries(expectMap(value, where))) {
+    const at = `${where}.${chatKey}`;
+    const chatId = Number(chatKey);
+    if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      throw new ConfigError(`${at}: topics are keyed by a group's chat id (negative)`);
+    }
+    for (const [threadKey, entry] of Object.entries(expectMap(topics, at))) {
+      const entryAt = `${at}.${threadKey}`;
+      const threadId = Number(threadKey);
+      if (!Number.isSafeInteger(threadId) || threadId <= 0) {
+        throw new ConfigError(`${entryAt}: a topic is keyed by its thread id`);
+      }
+      watches.push(
+        parseTopicWatch(chatId, threadId, entry ?? {}, entryAt, { files: true, baseDir }),
+      );
+    }
   }
-  return { github: parseGithubWatch(map.github, `${where}.github`, baseDir) };
+  return watches;
+}
+
+const TOPIC_WATCH_KEYS = ["route", "instructions", "model", "from", "events"];
+/** Keys only the owner's files may set: never a session's topic_watch request. */
+const TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
+
+/**
+ * One topic watch, from the config or from a session's topic_watch request:
+ * `route` (agent by default, delegate or triage; a topic's messages have no
+ * fixed answer, so never deterministic), the helper's `instructions` and
+ * `model`, `from` (all or allowed), the `events` it routes (TOPIC_EVENTS, all
+ * by default), and, from the owner's files only, `stranger:` (triage, or off:
+ * the default, strangers' messages are kept, never routed).
+ */
+export function parseTopicWatch(
+  chatId: number,
+  threadId: number,
+  value: unknown,
+  where: string,
+  options: TagWatchOptions = {},
+): TopicWatch {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(
+    map,
+    options.files === true ? [...TOPIC_WATCH_KEYS, ...TOPIC_WATCH_FILE_KEYS] : TOPIC_WATCH_KEYS,
+    where,
+  );
+  const readInstructions = (file: unknown, at: string): string =>
+    readInstructionsFile(file, at, options.baseDir);
+  const spec = looseRouteSpecOf(map, where, {
+    allowed: TAG_ROUTES,
+    default: "agent",
+    refused: {
+      deterministic:
+        "a topic's messages have no fixed answer; route them to agent, delegate or triage",
+    },
+    readInstructions,
+  });
+  const definition = looseRouteDefinition(spec);
+  const watch: TopicWatch = {
+    chatId,
+    threadId,
+    route: spec.route,
+    from: "all",
+    events: [...TOPIC_EVENTS],
+    ...(definition?.instructions !== undefined && { instructions: definition.instructions }),
+    ...(definition?.model !== undefined && { model: definition.model }),
+  };
+  if (map.from !== undefined) {
+    if (typeof map.from !== "string" || !(TAG_FROM as readonly string[]).includes(map.from)) {
+      throw new ConfigError(`${where}.from must be one of ${TAG_FROM.join(", ")}`);
+    }
+    watch.from = map.from as TagFrom;
+  }
+  if (map.events !== undefined) {
+    if (!Array.isArray(map.events) || map.events.length === 0) {
+      throw new ConfigError(`${where}.events must list events: ${TOPIC_EVENTS.join(", ")}`);
+    }
+    const events: TopicEventName[] = [];
+    for (const event of map.events) {
+      if (!(TOPIC_EVENTS as readonly unknown[]).includes(event)) {
+        throw new ConfigError(
+          `${where}.events: unknown event ${String(event)}; known: ${TOPIC_EVENTS.join(", ")}`,
+        );
+      }
+      if (!events.includes(event as TopicEventName)) {
+        events.push(event as TopicEventName);
+      }
+    }
+    watch.events = events;
+  }
+  if (map.stranger !== undefined) {
+    watch.stranger = parseTagStranger(map.stranger, `${where}.stranger`, readInstructions);
+  }
+  return watch;
 }
 
 function parseGithubWatch(

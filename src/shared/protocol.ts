@@ -12,7 +12,12 @@ import {
   parseButtonWho,
 } from "./buttons.js";
 import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, type ChatAction, isChatAction } from "./chat-actions.js";
-import { type CommandConfig, parseCommandEntries, parseTagWatch } from "./config.js";
+import {
+  type CommandConfig,
+  parseCommandEntries,
+  parseTagWatch,
+  parseTopicWatch,
+} from "./config.js";
 import { type LinkPreview, parseLinkPreview, TEXT_FORMATS, type TextFormat } from "./format.js";
 import {
   GUARD_DECISIONS,
@@ -45,6 +50,14 @@ import {
 } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
 import type { LogsQuery, LogsResult } from "./telemetry/query.js";
+import {
+  MAX_SESSION_TOPIC_WATCHES,
+  type TopicWatch,
+  type TopicWatchEndedEvent,
+  type TopicWatchesResult,
+  type TopicWatchSessionEvent,
+  topicKey,
+} from "./topic-watch.js";
 import type { WatchBacklogEvent, WatchSessionEvent } from "./watch.js";
 import type { WelcomeOutcome, WelcomeRequestEvent } from "./welcome.js";
 import {
@@ -151,6 +164,12 @@ export interface TagDelivery {
    * never hands it to the main session, not even when it cannot judge it.
    */
   noSession?: boolean;
+  /**
+   * Set when a topic watch (`watch: topics:`, topic_watch) decided it, not a
+   * hashtag: `name` is then the watch's name (see topicWatchName), and this
+   * the topic; its title is people's text.
+   */
+  topic?: { threadId: number; title?: string };
 }
 
 /** A sender's access to the bot: the owner, granted (private chats, groups or both), or none. */
@@ -359,6 +378,10 @@ export type SessionEvent =
   | WatchSessionEvent
   /** Watch events queued past the bot's stale-after, summarised for the main session. Data. */
   | WatchBacklogEvent
+  /** A watched topic was closed, reopened or renamed: for the main session. Data. */
+  | TopicWatchSessionEvent
+  /** A topic watch the session added ended on its own (its topic was closed). */
+  | TopicWatchEndedEvent
   /** Someone joined, left or changed status in a chat the session watches. Data. */
   | {
       type: "member-change";
@@ -573,6 +596,14 @@ type RequestKind =
    * override's `watch` is in config form (`retention: 3d`).
    */
   | { id: number; type: "tags"; sessionId: string; overrides?: TagOverride[] }
+  /**
+   * The bot's watched forum topics: with `watches`, replaces the topics the
+   * session watches (empty: none) while it is attached; the config's are not
+   * the session's to change. Always reports the config's, the session's and
+   * the ones in force. On the wire a watch is in config form plus `chat` and
+   * `topic`.
+   */
+  | { id: number; type: "topic-watches"; sessionId: string; watches?: TopicWatch[] }
   /**
    * The Telegram commands the session's project adds to the bot (its
    * teleclaude file), used in the menu and routing while it is attached.
@@ -1249,6 +1280,8 @@ export interface StatusResult {
   delegation?: Delegation;
   /** The watched hashtags in force, one line each, and whether a session changed them. */
   tags?: { watches: string[]; changed: boolean };
+  /** The watched forum topics in force, one line each (config and the attached session's). */
+  topicWatches?: string[];
   /** The bot's watches (`watch:`), one line each, with how each is doing. */
   watches?: string[];
   /** Voice transcription: not-configured, not-installed, installing, ready, or failed: why. */
@@ -1379,6 +1412,7 @@ export type Response =
       health?: HealthReport;
       metrics?: MetricData[];
       tags?: TagsResult;
+      topicWatches?: TopicWatchesResult;
       /** On a resumed attach: the runtime settings the session recorded, if any. */
       settings?: Record<string, unknown>;
       info?: InfoResult;
@@ -1806,6 +1840,40 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         }
       }
       return { id, type, sessionId, overrides };
+    }
+    case "topic-watches": {
+      if (record.watches === undefined) {
+        return { id, type, sessionId };
+      }
+      if (!Array.isArray(record.watches) || record.watches.length > MAX_SESSION_TOPIC_WATCHES) {
+        throw new ProtocolError(`watches must be a list of at most ${MAX_SESSION_TOPIC_WATCHES}`);
+      }
+      const watches: TopicWatch[] = [];
+      const seen = new Set<string>();
+      for (const entry of record.watches as unknown[]) {
+        const item = entry as Record<string, unknown> | null;
+        if (item === null || typeof item !== "object" || Array.isArray(item)) {
+          throw new ProtocolError("each watch must be an object with chat and topic");
+        }
+        const { chat, topic, ...rest } = item;
+        if (typeof chat !== "number" || !Number.isSafeInteger(chat) || chat >= 0) {
+          throw new ProtocolError("each watch needs chat: a group's chat id");
+        }
+        if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0) {
+          throw new ProtocolError("each watch needs topic: a forum topic's thread id");
+        }
+        const key = topicKey(chat, topic);
+        if (seen.has(key)) {
+          throw new ProtocolError(`topic ${topic} of ${chat} is listed twice`);
+        }
+        seen.add(key);
+        try {
+          watches.push(parseTopicWatch(chat, topic, rest, `topic ${topic} of ${chat}`));
+        } catch (error) {
+          throw new ProtocolError((error as Error).message);
+        }
+      }
+      return { id, type, sessionId, watches };
     }
     case "commands": {
       if (

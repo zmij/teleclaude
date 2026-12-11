@@ -1,5 +1,6 @@
 import type { TextFormat } from "./format.js";
 import type { HelperRoute, Route, RouteSpec } from "./routes.js";
+import type { TopicWatch } from "./topic-watch.js";
 
 /**
  * Watches (`watch:` in a bot's settings): the sidecar follows a source outside
@@ -111,6 +112,8 @@ export interface GithubWatchConfig {
 
 export interface WatchConfig {
   github?: GithubWatchConfig;
+  /** Watched forum topics (`topics:`): their messages routed without an @mention. */
+  topics?: TopicWatch[];
 }
 
 /** The default and shortest polling interval. */

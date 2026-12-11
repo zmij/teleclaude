@@ -7,6 +7,7 @@ import {
   withDelegation,
   withoutBot,
   withTagOverrides,
+  withTopicWatches,
   withWidgetHandler,
 } from "../hooks/attachments.js";
 
@@ -107,6 +108,25 @@ describe("persisted attachments", () => {
         bots: { a: { tagOverrides: [{ tag: "bad tag" }, { tag: "ok", watch: [1] }, 5] } },
       }),
     ).toEqual({ version: 1, bots: { a: { tagOverrides: [{ tag: "ok" }] } } });
+  });
+
+  it("remembers the forum topics a session watches", () => {
+    let state = withBot(NO_ATTACHMENTS, "a");
+    state = withTopicWatches(state, "a", [
+      { chat: -100, topic: 3, route: "triage", from: "allowed" },
+      { chat: -100, topic: 4 },
+    ]);
+    expect(readAttachments(JSON.parse(JSON.stringify(state)))).toEqual(state);
+    expect(withTopicWatches(state, "a", []).bots.a).toEqual({});
+    expect(withTopicWatches(state, "b", [{ chat: -1, topic: 1 }])).toBe(state);
+    expect(
+      readAttachments({
+        version: 1,
+        bots: {
+          a: { topicWatches: [{ chat: "x", topic: 1 }, { chat: -1 }, 5, { chat: -1, topic: 2 }] },
+        },
+      }),
+    ).toEqual({ version: 1, bots: { a: { topicWatches: [{ chat: -1, topic: 2 }] } } });
   });
 
   it("reads the names from before the shared route vocabulary as their new names", () => {

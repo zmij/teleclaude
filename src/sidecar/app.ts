@@ -51,6 +51,7 @@ import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/
 import { Logger } from "../shared/telemetry/logger.js";
 import { queryLogs } from "../shared/telemetry/query.js";
 import type { Span } from "../shared/telemetry/traces.js";
+import { findTopicWatch, type TopicWatchSessionEvent } from "../shared/topic-watch.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
 import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
 import { applyGrant, handleAccessRequest } from "./access-requests.js";
@@ -119,6 +120,7 @@ import {
   type TelegramPort,
 } from "./telegram.js";
 import { SidecarTelemetry } from "./telemetry.js";
+import { asTopicDelivery, matchTopic, TopicQueue } from "./topic-watch.js";
 import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
@@ -273,6 +275,16 @@ export const CUSTOM_REACTION_REFUSED =
  * Unaddressed group messages a watched tag may still deliver: not addressed
  * to the bot, addressed by someone without access, or forwarded (as data).
  */
+/** Telegram's service message about a forum topic: created, edited, closed or reopened. */
+function isTopicService(message: TgMessage): boolean {
+  return (
+    message.forum_topic_created !== undefined ||
+    message.forum_topic_edited !== undefined ||
+    message.forum_topic_closed !== undefined ||
+    message.forum_topic_reopened !== undefined
+  );
+}
+
 const TAG_DISPATCH_REASONS: ReadonlySet<IgnoreReason> = new Set<IgnoreReason>([
   "not-addressed",
   "not-allowed",
@@ -2057,19 +2069,72 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       )
         ? undispatched
         : matchedTags;
+    // A watched forum topic (watch: topics:, topic_watch): its messages are
+    // routed like a watched tag's, unless a watched tag already dispatches it.
+    const threadId = threadOf(message);
+    const topicWatch =
+      message.chat.type === "supergroup" && tagged.dispatch === undefined
+        ? findTopicWatch(server.topicWatches, message.chat.id, threadId)
+        : undefined;
+    let topicMatch: TagMatch | undefined;
+    if (
+      topicWatch !== undefined &&
+      !store.topicClosed(topicWatch.chatId, topicWatch.threadId) &&
+      !isTopicService(message)
+    ) {
+      const matched = matchTopic(
+        topicWatch,
+        message.from !== undefined && allowedIn(message.chat.type, message.from.id),
+        stranger,
+      );
+      const { dispatch: _gated, ...gated } = matched;
+      topicMatch =
+        stranger &&
+        matched.dispatch !== undefined &&
+        message.from !== undefined &&
+        !strangerGate.admit(
+          message.from.id,
+          bot.strangers !== undefined
+            ? strangerRules(bot.strangers, message.chat.id).ratePerHour
+            : DEFAULT_STRANGERS.ratePerHour,
+        )
+          ? gated
+          : matched;
+    }
+    const forTopic = topicMatch?.dispatch !== undefined;
+    // What dispatches the message when it did not address the bot.
+    const watched = forTopic && topicMatch !== undefined ? topicMatch : tagged;
     if (message.from !== undefined && message.from.is_bot !== true) {
       // A person wrote: peer bots may talk in this chat again.
       peerGuard.human(message.chat.id);
     }
-    const decision = stale ? routed : guardPeer(message, routed, tagged);
-    // Not addressed to the bot, but it carries a watched tag: delivered for the tag.
+    const decision = stale ? routed : guardPeer(message, routed, watched);
+    // Not addressed to the bot, but it carries a watched tag (or is in a
+    // watched topic): delivered for the watch.
     const forTag =
       decision.action === "ignore" &&
       TAG_DISPATCH_REASONS.has(decision.reason) &&
       message.chat.type !== "private" &&
       message.chat.type !== "channel" &&
       !stale &&
-      tagged.dispatch !== undefined;
+      watched.dispatch !== undefined;
+    /** The delivery's tag: the watched tag's, else the topic watch's. */
+    const deliveryTag = (addressed: boolean, forwardedFrom?: string): TagDelivery | undefined => {
+      if (tagged.matched.length > 0 && (addressed || !forTopic)) {
+        return tagDelivery(tagged, addressed, forwardedFrom);
+      }
+      if (topicMatch === undefined || topicWatch === undefined || !forTopic) {
+        return undefined;
+      }
+      const delivery = tagDelivery(topicMatch, addressed, forwardedFrom);
+      return delivery === undefined
+        ? undefined
+        : asTopicDelivery(
+            delivery,
+            topicWatch.threadId,
+            store.topicName(topicWatch.chatId, topicWatch.threadId),
+          );
+    };
     const recorded: Route =
       stale && decision.action === "forward"
         ? { action: "stale" }
@@ -2078,9 +2143,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           : decision;
     const row = store.record(message, recorded, undefined, tags);
     if (message.chat.type === "private") {
-      ownerTopic.seen(message.chat.id, message.from?.id, threadOf(message));
+      ownerTopic.seen(message.chat.id, message.from?.id, threadId);
       // A person's first message sets up their chat's standing topics (#149).
       void dmTopics.ensure(message.chat.id);
+    }
+    if (message.chat.type === "supergroup" && threadId !== undefined && isTopicService(message)) {
+      onTopicService(message, threadId);
     }
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
@@ -2131,11 +2199,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       // session is attached).
       const forwardedFrom =
         message.forward_origin !== undefined ? originName(message.forward_origin) : undefined;
-      await server.deliverMessage(
-        await incoming(message, messageText(message) ?? "", {
-          tag: tagDelivery(tagged, false, forwardedFrom),
-        }),
-      );
+      const delivery = await incoming(message, messageText(message) ?? "", {
+        tag: deliveryTag(false, forwardedFrom),
+      });
+      if (!(await server.deliverMessage(delivery)) && forTopic) {
+        // Only the attached session can run a topic watch's route: kept for the next one.
+        topicQueue.message(delivery, message.date * 1000);
+      }
       return;
     }
     if (decision.action === "command" || decision.action === "respond") {
@@ -2157,13 +2227,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     const delivery = await incoming(message, decision.text, {
       ...(decision.command !== undefined && { command: decision.command }),
-      ...(tagged.matched.length > 0 && { tag: tagDelivery(tagged, true) }),
+      ...(deliveryTag(true) !== undefined && { tag: deliveryTag(true) }),
     });
-    const threadId = delivery.chat.threadId;
     const ephemeral = delivery.ephemeral?.id;
     const delivered = await server.deliverMessage(delivery);
     if (delivered && ephemeral === undefined) {
-      typing.start(chat.id, threadId);
+      typing.start(chat.id, delivery.chat.threadId);
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
     }
   };
@@ -2728,6 +2797,78 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     now,
     ...(deps.watchStartDelayMs !== undefined && { startDelayMs: deps.watchStartDelayMs }),
   });
+  // Watched forum topics (watch: topics:, topic_watch): what came while no
+  // session was attached waits for the next one.
+  const topicQueue = new TopicQueue({
+    store: store.watch,
+    events: events.child("topic_watch"),
+    watches: () => server.topicWatches,
+    staleAfterMs: () => bot.staleAfterMs,
+    deliver: (message) => server.deliverMessage(message),
+    notify: (event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    now,
+  });
+  /**
+   * A watched topic was closed, reopened or renamed: a session's watch on a
+   * closed topic ends (the session is told); the event goes to the main
+   * session when the watch routes it, or waits for the next one.
+   */
+  const onTopicService = (message: TgMessage, threadId: number): void => {
+    const chatId = message.chat.id;
+    const watch = findTopicWatch(server.topicWatches, chatId, threadId);
+    const event: TopicWatchSessionEvent["event"] | undefined =
+      message.forum_topic_closed !== undefined
+        ? "topic-closed"
+        : message.forum_topic_reopened !== undefined
+          ? "topic-reopened"
+          : message.forum_topic_edited?.name !== undefined
+            ? "topic-renamed"
+            : undefined;
+    if (event === undefined) {
+      return;
+    }
+    const topic = store.topicName(chatId, threadId);
+    if (event === "topic-closed" && server.endSessionTopicWatch(chatId, threadId)) {
+      server.notifyAttached({
+        type: "topic-watch-ended",
+        chatId,
+        threadId,
+        ...(topic !== undefined && { topic }),
+        reason: "closed",
+      });
+    }
+    if (watch === undefined || !watch.events.includes(event)) {
+      return;
+    }
+    const by = message.from;
+    const name = senderName(by);
+    const sessionEvent: TopicWatchSessionEvent = {
+      type: "topic-watch-event",
+      chatId,
+      ...(message.chat.title !== undefined && { chatTitle: message.chat.title }),
+      threadId,
+      ...(topic !== undefined && { topic }),
+      event,
+      ...(by !== undefined && { by: { id: by.id, ...(name !== undefined && { name }) } }),
+      at: message.date * 1000,
+    };
+    events.info("topic_watch.event", "a watched topic changed", {
+      chat_id: chatId,
+      thread_id: threadId,
+      event,
+    });
+    if (server.isAttached) {
+      server.notifyAttached(sessionEvent);
+    } else {
+      topicQueue.event(sessionEvent);
+    }
+  };
   // Webhooks (webhooks:): GitHub's deliveries for the watches with source: webhook.
   const webhooks =
     bot.webhooks === undefined
@@ -3296,6 +3437,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     quietNotices: bot.quietNotices,
     ...(statusBoard !== undefined && { statusBoard }),
     tagWatches: bot.tags,
+    ...(bot.watch?.topics !== undefined && { topicWatches: bot.watch.topics }),
+    topicClosed: (chatId, threadId) => store.topicClosed(chatId, threadId),
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
     polling: {
       get active() {
@@ -3442,6 +3585,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         setTimeout(() => {
           watch.flushQueue().catch((error: unknown) => {
             events.warn("watch.flush_failed", "handing queued watch events over failed", {
+              error: (error as Error).message,
+            });
+          });
+          topicQueue.flush().catch((error: unknown) => {
+            events.warn("topic_watch.flush_failed", "handing queued topic messages over failed", {
               error: (error as Error).message,
             });
           });
