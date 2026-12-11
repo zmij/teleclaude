@@ -6,6 +6,7 @@ import {
   type AppRoute,
   AUTH_RATE,
   appCsp,
+  checkAppId,
   contentTypeOf,
   EVENTS_CONNECT_RATE,
   MAX_ROUTE_INSTRUCTIONS,
@@ -49,6 +50,9 @@ import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.j
  * before matching. Nothing under a mount redirects. Tickets, cookies and
  * bodies are never logged.
  */
+
+/** Telegram's Mini App script (the launcher loads it for the theme and safe areas). */
+const TELEGRAM_SCRIPT = "https://telegram.org/js/telegram-web-app.js";
 
 /** Requests per minute an unidentified visitor (a public app) may make, per address. */
 export const PUBLIC_REQUESTS_PER_MINUTE = 600;
@@ -182,28 +186,54 @@ export class AppsHttp {
         return;
       }
       const nonce = randomBytes(16).toString("base64");
+      // The launch data comes in the fragment. A launch naming no app (the
+      // main Mini App opened from the bot's profile or menu) gets the apps
+      // this person may open, listed with textContent (titles are data).
       const script =
         `<script nonce="${nonce}">(function(){` +
-        `var p=document.getElementById("m");` +
+        `var tg=window.Telegram&&window.Telegram.WebApp;if(tg){try{tg.ready();}catch(e){}}` +
+        `var p=document.getElementById("m"),l=document.getElementById("l");` +
         `var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);` +
         `if(!m){p.textContent="Open this from a link in Telegram.";return;}` +
+        `var data=decodeURIComponent(m[1]);` +
+        `function go(app){p.textContent="Opening…";l.textContent="";` +
         `fetch(${JSON.stringify(base)},{method:"POST",credentials:"same-origin",` +
         `headers:{"Content-Type":"application/json","X-Teleclaude":"1"},` +
-        `body:JSON.stringify({initData:decodeURIComponent(m[1])})})` +
+        `body:JSON.stringify(app?{initData:data,app:app}:{initData:data})})` +
         `.then(function(r){return r.json().then(function(b){` +
         `if(r.ok&&b&&typeof b.url==="string"){` +
         // A sandboxed app: its token goes along in the fragment (it gets no cookie).
         `location.replace(b.url+(b.token?(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token):location.hash));}` +
+        `else if(r.ok&&b&&Array.isArray(b.choose)){choose(b.choose);}` +
         `else{p.textContent=(b&&b.error&&b.error.message)||"Opening the app failed.";}});})` +
-        `.catch(function(){p.textContent="Opening the app failed; try again.";});})();</script>`;
+        `.catch(function(){p.textContent="Opening the app failed; try again.";});}` +
+        `function choose(apps){if(!apps.length){p.textContent="Nothing to open here yet.";return;}` +
+        `p.textContent="Open an app:";apps.forEach(function(a){` +
+        `var b=document.createElement("button");b.textContent=a.title;` +
+        `b.onclick=function(){go(a.id);};var i=document.createElement("li");i.appendChild(b);l.appendChild(i);});}` +
+        `go();})();</script>`;
+      // Fullscreen Mini Apps have Telegram's own buttons over the top of the
+      // page: keep clear of the safe areas telegram-web-app.js sets.
+      const inset = (side: string, fallback: string) =>
+        `calc(var(--tg-safe-area-inset-${side},${fallback}) + var(--tg-content-safe-area-inset-${side},0px) + 1em)`;
+      const style =
+        `body{margin:0;font:16px system-ui,sans-serif;` +
+        `padding:${inset("top", "env(safe-area-inset-top,0px)")} ${inset("right", "0px")} ` +
+        `${inset("bottom", "env(safe-area-inset-bottom,0px)")} ${inset("left", "0px")};` +
+        `background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#000)}` +
+        `ul{list-style:none;margin:0;padding:0}` +
+        `button{display:block;width:100%;margin:.4em 0;padding:.8em;font:inherit;border:0;border-radius:8px;` +
+        `background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff)}`;
       const body =
-        `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
-        `<meta name="referrer" content="no-referrer"><title>Opening…</title>` +
-        `<p id="m" style="font:16px system-ui;margin:2em">Opening…</p>${script}`;
+        `<!doctype html><meta charset="utf-8">` +
+        `<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">` +
+        `<meta name="referrer" content="no-referrer"><title>Apps</title><style>${style}</style>` +
+        `<script nonce="${nonce}" src="${TELEGRAM_SCRIPT}"></script>` +
+        `<p id="m">Opening…</p><ul id="l"></ul>${script}`;
       res.writeHead(200, {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
-        "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#origin}${base}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
+        "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}' ${TELEGRAM_SCRIPT}; connect-src ${this.#origin}${base}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
         "referrer-policy": "no-referrer",
         "x-content-type-options": "nosniff",
       });
@@ -236,14 +266,28 @@ export class AppsHttp {
       json(res, body.status, headers, error(body.code, body.message));
       return;
     }
-    const initData = (body.value as { initData?: unknown } | undefined)?.initData;
-    if (typeof initData !== "string") {
-      json(res, 400, headers, error("bad_request", 'expected {"initData": string}'));
+    const value = body.value as { initData?: unknown; app?: unknown } | undefined;
+    const initData = value?.initData;
+    const chosen = value?.app;
+    if (
+      typeof initData !== "string" ||
+      (chosen !== undefined && (typeof chosen !== "string" || checkAppId(chosen) !== undefined))
+    ) {
+      json(
+        res,
+        400,
+        headers,
+        error("bad_request", 'expected {"initData": string, "app"?: an app id}'),
+      );
       return;
     }
-    const outcome = await this.#apps.launchByLink(initData);
+    const outcome = await this.#apps.launchByLink(initData, chosen);
     if ("status" in outcome) {
       json(res, outcome.status, headers, error(outcome.code, outcome.message));
+      return;
+    }
+    if ("choose" in outcome) {
+      json(res, 200, headers, { choose: outcome.choose, user: { id: outcome.userId } });
       return;
     }
     if (outcome.app.spec.isolation === "sandbox") {
