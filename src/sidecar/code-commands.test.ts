@@ -61,17 +61,25 @@ describe("CodeCommands", () => {
   let actions: { chatId: number; action: string | undefined; ms: number }[];
   let threaded: boolean;
   let topicAsks: { chatId: number; name: string; mayCreate: boolean }[];
+  let mediaCalls: { target: RunTarget; options: Record<string, unknown> }[];
+  let refuseCrossReplies: boolean;
   let commands: CodeCommands;
   let now: number;
 
   const host = (): CodeCommandsHost => ({
     send: async (target, text, options) => {
+      if (refuseCrossReplies && options.replyTo !== undefined && target.threadId === 90) {
+        throw new Error("Bad Request: message to be replied not found");
+      }
       sent.push({ target, text, options: options as Record<string, unknown> });
       return { messages: [100 + sent.length] };
     },
     edit: async () => "edited",
     react: async () => {},
-    media: async () => ({ messages: [1] }),
+    media: async (target, _files, options) => {
+      mediaCalls.push({ target, options: options as Record<string, unknown> });
+      return { messages: [1] };
+    },
     delete: async () => "deleted",
     history: async (_target, last) => ({ last }),
     notifySession: (event) => {
@@ -138,6 +146,8 @@ describe("CodeCommands", () => {
     actions = [];
     threaded = true;
     topicAsks = [];
+    mediaCalls = [];
+    refuseCrossReplies = false;
     attached = true;
     now = 1_000_000;
     commands = new CodeCommands({
@@ -412,15 +422,70 @@ describe("CodeCommands", () => {
         const got = await call("send", { topic: "T" + i, text: "t" + i });
         results.push(got.result.thread ?? got.result.note);
       }
-      const reply = await call("send", { topic: "T0", text: "x", reply: true });
-      await call("send", { text: results.join(",") + " | " + reply.error });
+      const ephemeral = await call("send", { topic: "T0", text: "x", ephemeral: true });
+      await call("send", { text: results.join(",") + " | " + ephemeral.error });
     `);
     await commands.run("cat", command, call(), { ...target(), threadId: 3 });
     expect(topicAsks.map((ask) => ask.mayCreate)).toEqual([true, true, true, true, true, false]);
     expect(topicAsks.every((ask) => ask.chatId === CHAT)).toBe(true);
     expect(sent.slice(0, 6).map((one) => one.target.threadId)).toEqual([90, 90, 90, 90, 90, 3]);
     expect(sent.at(-1)?.text).toBe(
-      "90,90,90,90,90,enough topics | reply is not for messages to a topic",
+      "90,90,90,90,90,enough topics | ephemeral is not for messages to a topic",
     );
+  });
+  it("replies to the command's message from a named topic, across topics", async () => {
+    const command = await spec(`
+      const text = await call("send", { topic: "Playground", text: "meow", reply: true });
+      const media = await call("media", { files: ["/tmp/cat.png"], topic: "Playground", reply: true });
+      const sticker = await call("stickers", { kind: "pack", op: "send", name: "cats", position: 2, topic: "Playground", reply: true });
+      await call("send", { text: [text.result.thread, media.result.thread, sticker.result.thread].join(",") });
+    `);
+    await commands.run("cat", command, call(), { ...target(), threadId: 3 });
+    expect(sent[0]?.target.threadId).toBe(90);
+    expect(sent[0]?.options).toMatchObject({ replyTo: 55 });
+    expect(mediaCalls[0]?.target.threadId).toBe(90);
+    expect(mediaCalls[0]?.options).toMatchObject({ replyTo: 55 });
+    expect(stickerCalls[0]?.action).toMatchObject({
+      kind: "pack",
+      op: "send",
+      name: "cats",
+      position: 2,
+      chatId: CHAT,
+      threadId: 90,
+      replyTo: 55,
+    });
+    expect(stickerCalls[0]?.action).not.toHaveProperty("topic");
+    expect(stickerCalls[0]?.action).not.toHaveProperty("reply");
+    expect(sent.at(-1)?.text).toBe("90,90,90");
+  });
+
+  it("sends without the reply, with a note, when Telegram refuses it across topics", async () => {
+    refuseCrossReplies = true;
+    const command = await spec(`
+      const got = await call("send", { topic: "Playground", text: "meow", reply: true });
+      await call("send", { text: got.result.thread + " | " + got.result.note });
+    `);
+    await commands.run("cat", command, call(), { ...target(), threadId: 3 });
+    expect(sent[0]?.target.threadId).toBe(90);
+    expect(sent[0]?.options.replyTo).toBeUndefined();
+    expect(sent.at(-1)?.text).toBe(
+      "90 | sent without the reply: Telegram refused a reply across topics",
+    );
+  });
+
+  it("keeps a sticker send's topic and reply to sends, and in the run's chat", async () => {
+    const command = await spec(`
+      const both = await call("stickers", { kind: "pack", op: "send", name: "cats", position: 0, topic: "P", threadId: 4 });
+      const info = await call("stickers", { kind: "pack", op: "info", name: "cats", topic: "P" });
+      const raw = await call("stickers", { kind: "pack", op: "send", name: "cats", position: 0, replyTo: 9 });
+      const plain = await call("stickers", { kind: "pack", op: "send", name: "cats", position: 0 });
+      await call("send", { text: [both.error, info.error, raw.error, plain.ok].join(" | ") });
+    `);
+    await commands.run("cat", command, call(), { ...target(), threadId: 3 });
+    expect(sent.at(-1)?.text).toBe(
+      "give topic (a topic's name) or threadId, not both | topic is only for sending a sticker (kind pack, op send) | give reply (true for the command's message, or a message id) | true",
+    );
+    expect(stickerCalls).toHaveLength(1);
+    expect(stickerCalls[0]?.action).toMatchObject({ chatId: CHAT, threadId: 3 });
   });
 });

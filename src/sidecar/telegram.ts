@@ -241,6 +241,12 @@ export interface SendMediaOptions {
   captionEntities?: TgEntity[] | undefined;
   /** As SendOptions.strictThread. */
   strictThread?: boolean | undefined;
+  /**
+   * A message of the chat the message (or the album) replies to, which may be
+   * in another forum topic than threadId; sent anyway, as a plain message,
+   * when that message is gone. Not with `ephemeral`.
+   */
+  replyTo?: number | undefined;
 }
 
 /**
@@ -669,6 +675,7 @@ export class Telegram implements TelegramPort {
       ...(options.silent === true && { disable_notification: true }),
       ...ephemeralParams(options.ephemeral),
       ...(options.replyMarkup !== undefined && { reply_markup: options.replyMarkup }),
+      ...replyParams(options),
     };
     const spoiler = options.spoiler === true ? { has_spoiler: true } : {};
     const sent = await (async (): Promise<SentLike> => {
@@ -726,6 +733,7 @@ export class Telegram implements TelegramPort {
     const sent = await this.#api.sendMediaGroup(chatId, media as InputMediaPhoto[], {
       ...(threadId !== undefined && { message_thread_id: threadId }),
       ...(options.silent === true && { disable_notification: true }),
+      ...replyParams(options),
     });
     return sent.map((message) => message.message_id);
   }
@@ -1355,4 +1363,18 @@ export function withInputFiles(value: unknown): unknown {
     return Object.fromEntries(keys.map((key) => [key, withInputFiles(map[key])]));
   }
   return value;
+}
+
+/**
+ * reply_parameters for a media send: the message may be in another topic of
+ * the same forum (Bot API 7.0 lets replies cross topics); a reply to a message
+ * that is gone goes out as a plain message. Ephemeral sends reply their own way.
+ */
+function replyParams(options: SendMediaOptions): {
+  reply_parameters?: { message_id: number; allow_sending_without_reply: true };
+} {
+  if (options.replyTo === undefined || options.ephemeral !== undefined) {
+    return {};
+  }
+  return { reply_parameters: { message_id: options.replyTo, allow_sending_without_reply: true } };
 }

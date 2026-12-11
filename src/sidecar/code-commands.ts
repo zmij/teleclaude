@@ -81,7 +81,14 @@ export interface CodeCommandsHost {
   media(
     target: RunTarget,
     files: { path: string; kind?: string }[],
-    options: { caption?: string; format?: TextFormat; buttons?: ButtonRows; silent?: boolean },
+    options: {
+      caption?: string;
+      format?: TextFormat;
+      buttons?: ButtonRows;
+      silent?: boolean;
+      /** A message of the chat to reply to, which may be in another forum topic. */
+      replyTo?: number;
+    },
   ): Promise<{ messages: number[] }>;
   delete(target: RunTarget, messageIds: number[]): Promise<string>;
   history(target: RunTarget, last: number): Promise<unknown>;
@@ -502,14 +509,20 @@ export class CodeCommands {
           }
           return { path: entry.path, ...(typeof entry.kind === "string" && { kind: entry.kind }) };
         });
-        return this.#deps.host.media(target, parsed, {
-          ...(args.caption !== undefined && {
-            caption: requireText(args.caption, "caption", 1024),
+        const caption =
+          args.caption === undefined ? undefined : requireText(args.caption, "caption", 1024);
+        const { where, choice } = await this.#topicTarget(name, target, args);
+        const reply = replyOf(args, invocation);
+        const sent = await this.#replying(where, target, reply.replyTo, (replyTo) =>
+          this.#deps.host.media(where, parsed, {
+            ...(caption !== undefined && { caption }),
+            ...formatOf(args),
+            ...buttonsOf(name, args),
+            ...(args.silent === true && { silent: true }),
+            ...(replyTo !== undefined && { replyTo }),
           }),
-          ...formatOf(args),
-          ...buttonsOf(name, args),
-          ...(args.silent === true && { silent: true }),
-        });
+        );
+        return withWhere(sent.result, choice, sent.note);
       }
       case "delete": {
         const ids = Array.isArray(args.messages) ? args.messages : [args.message];
@@ -540,7 +553,7 @@ export class CodeCommands {
       case "push":
         return this.#push(name, invocation, target, args, timeLeft);
       case "stickers":
-        return this.#stickers(invocation, target, args);
+        return this.#stickers(name, invocation, target, args);
       case "chatAction":
         return this.#chatAction(target, args);
       case "log": {
@@ -574,7 +587,7 @@ export class CodeCommands {
     const notWith = toOwner
       ? (["buttons", "reply", "ephemeral", "once"] as const)
       : topic !== undefined
-        ? (["reply", "ephemeral"] as const)
+        ? (["ephemeral"] as const)
         : ([] as const);
     for (const key of notWith) {
       if (args[key] !== undefined && args[key] !== false) {
@@ -604,21 +617,76 @@ export class CodeCommands {
     const where: RunTarget = toOwner
       ? { chatId, threadId, userId: target.userId, replyToEphemeral: undefined, by: target.by }
       : { ...target, threadId };
-    const sent = await this.#deps.host.send(where, text, {
-      ...formatOf(args),
-      ...(!toOwner && buttonsOf(name, args)),
-      ...(!toOwner && args.once === true && { once: true }),
-      ...(args.silent === true && { silent: true }),
-      ...(!toOwner && args.ephemeral === true && { ephemeral: true }),
-      ...(!toOwner && replyOf(args, invocation)),
-    });
-    return {
-      ...sent,
-      ...(choice?.threadId !== undefined && { thread: choice.threadId }),
-      ...(choice?.note !== undefined && {
-        note: sent.note === undefined ? choice.note : `${choice.note}; ${sent.note}`,
+    const reply = toOwner ? {} : replyOf(args, invocation);
+    const sent = await this.#replying(where, target, reply.replyTo, (replyTo) =>
+      this.#deps.host.send(where, text, {
+        ...formatOf(args),
+        ...(!toOwner && buttonsOf(name, args)),
+        ...(!toOwner && args.once === true && { once: true }),
+        ...(args.silent === true && { silent: true }),
+        ...(!toOwner && args.ephemeral === true && { ephemeral: true }),
+        ...(replyTo !== undefined && { replyTo }),
       }),
-    };
+    );
+    return withWhere(sent.result, choice, sent.note);
+  }
+
+  /**
+   * Where a media or sticker send of the run's own chat goes: with `topic`,
+   * the topic of that name where the chat has topics (made when the command
+   * may), else the run's own thread with the choice's note.
+   */
+  async #topicTarget(
+    name: string,
+    target: RunTarget,
+    args: Record<string, unknown>,
+  ): Promise<{ where: RunTarget; choice?: TopicChoice }> {
+    if (args.topic === undefined) {
+      return { where: target };
+    }
+    const topic = topicNameOf(args.topic);
+    if (args.ephemeral !== undefined && args.ephemeral !== false) {
+      throw new CallError("ephemeral is not for messages to a topic");
+    }
+    const choose = this.#deps.host.topic;
+    if (choose === undefined) {
+      throw new CallError("this sidecar cannot send to topics");
+    }
+    const choice = await choose(target.chatId, topic, this.#mayCreateTopic(name));
+    if (choice.created === true) {
+      this.#topicsMade.get(name)?.push(this.#now());
+    }
+    return { where: { ...target, threadId: choice.threadId ?? target.threadId }, choice };
+  }
+
+  /**
+   * Sends with a reply. A reply into another topic than the command's own
+   * (Bot API 7.0 allows replies across a forum's topics) that Telegram
+   * refuses is sent again without it, with a note: the message matters more
+   * than the reply.
+   */
+  async #replying<T>(
+    where: RunTarget,
+    from: RunTarget,
+    replyTo: number | undefined,
+    send: (replyTo: number | undefined) => Promise<T>,
+  ): Promise<{ result: T; note?: string }> {
+    const crossing = replyTo !== undefined && where.threadId !== from.threadId;
+    if (!crossing) {
+      return { result: await send(replyTo) };
+    }
+    try {
+      return { result: await send(replyTo) };
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      this.#deps.events.warn("commands.reply_across_topics", `sent without the reply: ${why}`, {
+        chat_id: where.chatId,
+      });
+      return {
+        result: await send(undefined),
+        note: "sent without the reply: Telegram refused a reply across topics",
+      };
+    }
   }
 
   #countOwnerSend(name: string): void {
@@ -800,6 +868,7 @@ export class CodeCommands {
   }
 
   async #stickers(
+    name: string,
     invocation: Invocation,
     target: RunTarget,
     args: Record<string, unknown>,
@@ -826,22 +895,47 @@ export class CodeCommands {
       }
     }
     const sends = args.kind === "pack" && args.op === "send";
+    if (!sends) {
+      for (const key of ["topic", "reply"]) {
+        if (args[key] !== undefined) {
+          throw new CallError(`${key} is only for sending a sticker (kind pack, op send)`);
+        }
+      }
+    }
+    if (sends && args.topic !== undefined && args.threadId !== undefined) {
+      throw new CallError("give topic (a topic's name) or threadId, not both");
+    }
+    if (args.replyTo !== undefined) {
+      throw new CallError("give reply (true for the command's message, or a message id)");
+    }
+    const { where, choice } = sends
+      ? await this.#topicTarget(name, target, args)
+      : { where: target, choice: undefined };
+    const reply = sends ? replyOf(args, invocation) : {};
+    const thread = args.threadId === undefined ? where.threadId : args.threadId;
     const action: Record<string, unknown> = {
       ...args,
       ...(sends && { chatId: target.chatId }),
-      ...(sends &&
-        target.threadId !== undefined &&
-        args.threadId === undefined && { threadId: target.threadId }),
+      ...(sends && thread !== undefined && { threadId: thread }),
       ...(source !== undefined &&
         source !== null &&
         typeof source === "object" &&
         "messageId" in source && { source: { ...source, chatId: target.chatId } }),
     };
     delete action.chat;
-    return stickers(action, {
+    delete action.topic;
+    delete action.reply;
+    const actor = {
       userId: invocation.user.id,
       owner: invocation.user.id === this.#deps.ownerId,
-    });
+    };
+    const sent = await this.#replying(
+      { ...where, threadId: thread as number | undefined },
+      target,
+      reply.replyTo,
+      (replyTo) => stickers({ ...action, ...(replyTo !== undefined && { replyTo }) }, actor),
+    );
+    return sends ? withWhere(sent.result, choice, sent.note) : sent.result;
   }
 
   #prunePushes(): void {
@@ -912,6 +1006,29 @@ function topicNameOf(value: unknown): string {
     throw new CallError("topic must be a topic's name: 1 to 128 characters on one line");
   }
   return value.trim();
+}
+
+/**
+ * A send's result with where it went: `thread` when a named topic was found
+ * or made, `note` (joined with the send's own) when it went elsewhere or
+ * without its reply.
+ */
+function withWhere<T>(result: T, choice: TopicChoice | undefined, extra?: string): T {
+  const own =
+    result !== null && typeof result === "object" && "note" in result
+      ? (result as { note?: unknown }).note
+      : undefined;
+  const notes = [choice?.note, typeof own === "string" ? own : undefined, extra].filter(
+    (one): one is string => one !== undefined,
+  );
+  if (choice?.threadId === undefined && notes.length === 0) {
+    return result;
+  }
+  return {
+    ...(result as object),
+    ...(choice?.threadId !== undefined && { thread: choice.threadId }),
+    ...(notes.length > 0 && { note: notes.join("; ") }),
+  } as T;
 }
 
 function replyOf(args: Record<string, unknown>, invocation: Invocation): { replyTo?: number } {

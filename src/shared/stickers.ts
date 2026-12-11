@@ -78,6 +78,8 @@ export type StickersAction =
       position: number;
       chatId?: number;
       threadId?: number;
+      /** A message of that chat to reply to, which may be in another forum topic. */
+      replyTo?: number;
     };
 
 /** A sticker file made by a create action. */
@@ -222,6 +224,7 @@ export function parseStickersAction(value: unknown): StickersAction {
     case "send": {
       const chatId = optionalInteger(map, "chatId");
       const threadId = optionalInteger(map, "threadId");
+      const replyTo = optionalInteger(map, "replyTo");
       return {
         kind,
         op: "send",
@@ -229,6 +232,7 @@ export function parseStickersAction(value: unknown): StickersAction {
         position: position(),
         ...(chatId !== undefined && { chatId }),
         ...(threadId !== undefined && { threadId }),
+        ...(replyTo !== undefined && { replyTo }),
       };
     }
     default:

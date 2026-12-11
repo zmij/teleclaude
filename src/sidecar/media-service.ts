@@ -71,7 +71,7 @@ export async function downloadMedia(
 /** Checks the files and sends them; returns the sent message ids. */
 export async function sendMedia(
   telegram: Pick<TelegramPort, "sendMedia">,
-  request: SendMediaRequest & { chatId: number },
+  request: SendMediaRequest & { chatId: number; replyTo?: number },
   ephemeral?: EphemeralSend,
   replyMarkup?: InlineKeyboard,
   captionEntities?: TgEntity[],
@@ -118,5 +118,6 @@ export async function sendMedia(
     ...(ephemeral !== undefined && { ephemeral }),
     ...(replyMarkup !== undefined && { replyMarkup }),
     ...(captionEntities !== undefined && { captionEntities }),
+    ...(request.replyTo !== undefined && { replyTo: request.replyTo }),
   });
 }
