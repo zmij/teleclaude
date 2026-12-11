@@ -337,7 +337,20 @@ record of what it sent.
 - In groups a bare `/command` counts as the bot's when the bot declares it (Telegram adds `@bot`
   only when several bots declare the same command); `/command@your_bot` always does.
 - teleclaude answers `/help` and `/status` itself for anyone with access; `/allow`, `/revoke`,
-  `/users` and `/info` only for you, in your private chat.
+  `/users`, `/info`, `/usage` and `/inline` only for you, in your private chat.
+
+### Inline mode
+
+`/inline` switches the bot's inline mode from Telegram, without BotFather (Bot API 10.5
+`setMySettings`):
+
+- `/inline` (or `/inline status`): whether it is on, and the placeholder shown in the input field.
+- `/inline on [placeholder]`: turn it on, and set the placeholder if one is given (otherwise it
+  stays as it was).
+- `/inline off`: turn it off.
+
+With inline mode on, people can type `@your_bot` in any chat. teleclaude does not take inline
+queries yet (it does not ask Telegram for them), so the bot shows no results.
 
 ## Granting access
 

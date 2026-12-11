@@ -33986,6 +33986,10 @@ var BOT_COMMANDS = {
   usage: {
     description: "Tokens sessions spent through the bot: /usage [today|7d|30d] [model|session|route|day]",
     ownerOnly: true
+  },
+  inline: {
+    description: "Inline mode: /inline [on [placeholder] | off]",
+    ownerOnly: true
   }
 };
 var REFUSAL = "Sorry, this is a private bot; you are not on its list of allowed users.";
@@ -40521,9 +40525,56 @@ Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : c
       return info(context);
     case "usage":
       return usageCommand(args, context.store);
+    case "inline":
+      return inlineCommand(args, context);
   }
 }
 __name(answerCommand, "answerCommand");
+var INLINE_USAGE = "Usage: /inline [status | on [placeholder] | off]";
+async function inlineCommand(args, context) {
+  const settings = context.settings;
+  if (settings === void 0) {
+    return "Inline mode can't be changed from here.";
+  }
+  const trimmed = args.trim();
+  const [word, ...rest] = trimmed === "" ? ["status"] : trimmed.split(/\s+/);
+  const verb = (word ?? "status").toLowerCase();
+  const placeholder = trimmed.slice(verb.length).trim();
+  try {
+    if (verb === "on") {
+      await settings.set({
+        supportsInlineQueries: true,
+        ...placeholder !== "" && { inlineQueryPlaceholder: placeholder }
+      });
+    } else if (verb === "off") {
+      if (rest.length > 0) {
+        return INLINE_USAGE;
+      }
+      await settings.set({ supportsInlineQueries: false });
+    } else if (verb !== "status" || rest.length > 0) {
+      return INLINE_USAGE;
+    }
+    const bot = await settings.describe();
+    return describeInline(bot, verb === "status" ? void 0 : verb);
+  } catch (error2) {
+    return `Telegram refused: ${error2.message}`;
+  }
+}
+__name(inlineCommand, "inlineCommand");
+function describeInline(bot, changed) {
+  const on = bot.supportsInlineQueries === true;
+  const state = `Inline mode is ${on ? "on" : "off"}`;
+  const hint = `placeholder: ${bot.inlineQueryPlaceholder === void 0 ? "Telegram's default" : `"${bot.inlineQueryPlaceholder}"`}`;
+  const lines = [on ? `${state} (${hint}).` : `${state}.`];
+  if (changed === "on" && !on) {
+    lines.push("Telegram still reports it off; it may take a moment to apply.");
+  }
+  if (on) {
+    lines.push(`Inline queries (@${bot.username} \u2026) are not answered yet.`);
+  }
+  return lines.join("\n");
+}
+__name(describeInline, "describeInline");
 function usageCommand(args, store) {
   let range = "today";
   let by = "model";
@@ -40561,7 +40612,8 @@ function helpText(owner) {
       "/revoke [dm|group|bot]: take access away the same way",
       "/users: who has access, and the peer bots",
       "/info: the bot's settings and its rights in groups",
-      "/usage [today|7d|30d] [model|session|route|day]: tokens sessions spent through the bot"
+      "/usage [today|7d|30d] [model|session|route|day]: tokens sessions spent through the bot",
+      "/inline [on [placeholder] | off]: whether people can type @bot in any chat"
     );
   }
   return lines.join("\n");
@@ -42043,8 +42095,22 @@ var Telegram = class {
       topicsEnabled: me.has_topics_enabled === true,
       usersCreateTopics: me.allows_users_to_create_topics === true,
       topicSidebar: me.has_topic_sidebar === true,
-      canManageBots: me.can_manage_bots === true
+      canManageBots: me.can_manage_bots === true,
+      supportsInlineQueries: me.supports_inline_queries === true,
+      ...typeof me.inline_query_placeholder === "string" && me.inline_query_placeholder !== "" && {
+        inlineQueryPlaceholder: me.inline_query_placeholder
+      }
     };
+  }
+  async setMySettings(settings) {
+    await this.callApi("setMySettings", {
+      ...settings.supportsInlineQueries !== void 0 && {
+        supports_inline_queries: settings.supportsInlineQueries
+      },
+      ...settings.inlineQueryPlaceholder !== void 0 && {
+        inline_query_placeholder: settings.inlineQueryPlaceholder
+      }
+    });
   }
   async describeGroup(chatId, botId) {
     const [chat, member] = await Promise.all([
@@ -55213,7 +55279,11 @@ async function startSidecar(deps) {
       describe: describe3,
       transcription: await transcription.state(),
       build: { label: buildLabel(build), uptimeMs: now() - startedAt },
-      botId: identity.id
+      botId: identity.id,
+      settings: {
+        describe: /* @__PURE__ */ __name(() => deps.telegram.describeBot(), "describe"),
+        set: /* @__PURE__ */ __name((settings) => deps.telegram.setMySettings(settings), "set")
+      }
     });
     await answerIn(message, reply);
     if (decision.command === "status" && message.from?.id === bot.ownerId) {
