@@ -190,6 +190,31 @@ describe("parseAppSpec", () => {
     });
   });
 
+  it("reads GitHub routes with GET only, for a well-formed repository", () => {
+    const spec = parseAppSpec(
+      { routes: { gh: { handler: { type: "github", repo: "Zmij/TeleClaude" } } } },
+      {},
+      options,
+    ) as AppSpec;
+    expect(spec.routes.gh?.method).toBe("GET");
+    expect(spec.routes.gh?.handler).toEqual({ type: "github", repo: "zmij/teleclaude" });
+    const refused = parseAppSpec(
+      {
+        routes: {
+          post: { method: "POST", handler: { type: "github", repo: "zmij/teleclaude" } },
+          bad: { handler: { type: "github", repo: "../evil" } },
+          extra: { handler: { type: "github", repo: "zmij/teleclaude", token: "x" } },
+        },
+      },
+      {},
+      options,
+    ) as { errors: string[] };
+    const errors = refused.errors.join("\n");
+    expect(errors).toMatch(/method must be GET/);
+    expect(errors).toMatch(/routes.bad.handler.repo/);
+    expect(errors).toMatch(/token/);
+  });
+
   it("parses storage namespaces with their defaults and limits", () => {
     const spec = parseAppSpec(
       {

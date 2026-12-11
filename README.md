@@ -257,6 +257,10 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       unused-after: 7d # optional: scratch apps nobody opened for this long are discarded (you're told a day before); default 7d
       permanent: # optional: apps served from folders, snapshotted at start and on apps reload
         board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), public or {users, dm, group, chats}
+    github: # optional, config.yaml only (never a settings file): a token for apps' read-only github routes; see docs/apps.md#github-routes
+      token-file: ~/.config/teleclaude/github-token # one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/helper, args]
+      token-ttl-minutes: 50 # optional, with token-command: how long its token is kept; default 50
+      repos: [owner/repo] # required: the only repositories apps may read
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
       max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6
@@ -367,7 +371,7 @@ telemetry: # optional: the sidecar's OpenTelemetry files (never sent anywhere), 
   [skill](skills/telegram/SKILL.md#structured-envelope)).
 - Each bot gets its own sidecar, so several bots can run side by side.
 - **Settings files:** `settings:` points a bot to a YAML file with any of the bot's keys except
-  `api-key` (and `settings`), so they can live in a git repository while the token stays in
+  `api-key`, `webhooks` and `github` (and `settings`), so they can live in a git repository while the token stays in
   `config.yaml`. A relative `settings:` path resolves against `config.yaml`'s folder, and relative
   paths inside the file (`delegate.instructions`, a tag's `instructions-file`, a command's
   `photo`, `transcribe.venv`) against the settings file's own folder. A key may be set in

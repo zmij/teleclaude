@@ -877,6 +877,61 @@ describe("commands", () => {
   });
 });
 
+describe("github", () => {
+  const bot = (body: string) =>
+    `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    github:\n${body}`;
+
+  it("takes one token source and an allowlist of repositories", () => {
+    const config = parseConfig(
+      bot(
+        "      token-file: ~/.config/teleclaude/gh-token\n      repos: [Zmij/TeleClaude, zmij/teleclaude]\n",
+      ),
+    );
+    expect(config.bots.get("a")?.github).toEqual({
+      token: { kind: "file", path: path.join(homedir(), ".config/teleclaude/gh-token") },
+      repos: ["zmij/teleclaude"],
+    });
+    const command = parseConfig(
+      bot(
+        "      token-command: [/usr/local/bin/gh-token, --app]\n      token-ttl-minutes: 30\n      repos: [zmij/teleclaude]\n",
+      ),
+    );
+    expect(command.bots.get("a")?.github?.token).toEqual({
+      kind: "command",
+      argv: ["/usr/local/bin/gh-token", "--app"],
+      ttlMs: 30 * 60_000,
+    });
+  });
+
+  it.each([
+    ["no token source", "      repos: [zmij/teleclaude]\n", /needs one o|only one/],
+    [
+      "two token sources",
+      "      token-env: GH\n      token-file: /x\n      repos: [zmij/teleclaude]\n",
+      /needs one o|only one/,
+    ],
+    ["no repositories", "      token-env: GH\n", /repos/],
+    ["a bad repository", '      token-env: GH\n      repos: ["../x"]\n', /repos/],
+    [
+      "a command found on PATH",
+      "      token-command: gh-token\n      repos: [zmij/teleclaude]\n",
+      /token-command/,
+    ],
+    [
+      "a lifetime without a command",
+      "      token-env: GH\n      token-ttl-minutes: 5\n      repos: [zmij/teleclaude]\n",
+      /token-ttl-minutes/,
+    ],
+    [
+      "an unknown key",
+      "      token: abc\n      token-env: GH\n      repos: [zmij/teleclaude]\n",
+      /token/,
+    ],
+  ])("refuses %s", (_name, body, message) => {
+    expect(() => parseConfig(bot(body))).toThrow(message);
+  });
+});
+
 describe("resolveBot", () => {
   let config: Config;
 
@@ -1098,6 +1153,15 @@ describe("a bot's settings file", () => {
     expect((error as Error).message).toMatch(/api-key may not be in a settings file/);
     expect((error as Error).message).toContain(path.join(repo, "tcldbot.yaml"));
     expect((error as Error).message).not.toContain(TOKEN_B);
+  });
+
+  it("refuses GitHub access in the settings file", async () => {
+    await writeConfig("repo/tcldbot.yaml");
+    await writeFile(
+      path.join(repo, "tcldbot.yaml"),
+      "github:\n  token-env: GH\n  repos: [zmij/teleclaude]\n",
+    );
+    await expect(loadConfig(file)).rejects.toThrow(/github may not be in a settings file/);
   });
 
   it("refuses a key set both in the config and in the settings file", async () => {

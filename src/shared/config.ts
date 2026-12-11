@@ -38,6 +38,7 @@ import {
   MAX_CODE_STORAGE_BYTES,
   parseTimeout,
 } from "./code-commands.js";
+import { type GithubAccessConfig, parseGithubAccess } from "./github-access.js";
 import {
   DEFAULT_GUARD_MAX_PER_MINUTE,
   GUARD_DECISIONS,
@@ -379,6 +380,11 @@ export interface BotConfig {
    * needs; scratch apps sessions publish and permanent apps from the config.
    */
   apps?: AppsConfig;
+  /**
+   * GitHub access for apps (`github:`, private config file only): the token's
+   * source and the repositories apps may read through `github` routes (#186).
+   */
+  github?: GithubAccessConfig;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -1030,6 +1036,7 @@ export function parseConfig(
           "watch",
           "webhooks",
           "apps",
+          "github",
         ],
         where,
       );
@@ -1054,6 +1061,17 @@ export function parseConfig(
         bot.apps === undefined || bot.apps === null
           ? undefined
           : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
+      let github: GithubAccessConfig | undefined;
+      if (bot.github !== undefined && bot.github !== null) {
+        try {
+          github = parseGithubAccess(bot.github, `${where}.github`, normaliseDir);
+        } catch (cause) {
+          if (cause instanceof ConfigError) {
+            throw cause;
+          }
+          throw new ConfigError((cause as Error).message);
+        }
+      }
       if (apps !== undefined && webhooks === undefined) {
         throw new ConfigError(
           `${where}.apps: apps are served on the webhook listener; configure webhooks: for this bot too`,
@@ -1198,6 +1216,7 @@ export function parseConfig(
         ...(watch !== undefined && { watch }),
         ...(webhooks !== undefined && { webhooks }),
         ...(apps !== undefined && { apps }),
+        ...(github !== undefined && { github }),
         ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
       });
     }
@@ -3180,7 +3199,7 @@ function resolvePath(value: unknown, where: string, baseDir: string | undefined)
 }
 
 /** Keys a bot's settings file may not hold: secrets stay in the private config file. */
-const SECRET_BOT_KEYS = ["api-key", "webhooks"];
+const SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
 
 function readSettingsFile(file: string): string {
   return readFileSync(file, "utf8");

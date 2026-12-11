@@ -32,18 +32,18 @@ result.
 }
 ```
 
-| Field                  | When to use it                                                                                                           |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `id`                   | 3-40 of `a-z 0-9 -`, starting with a letter. The same id again replaces the app.                                         |
-| `title`                | What buttons and the launcher's list show.                                                                               |
-| `files`                | List them when the folder holds anything else (a README, sources). Without it every allowed file goes.                   |
-| `entry`                | Only if the page isn't `index.html`. There is no single-page fallback: other paths answer 404.                           |
-| `expires`              | For throwaway prototypes (`2d`). Otherwise unused apps go after 7 days.                                                  |
-| `csp`                  | Extra HTTPS origins per directive (`img`, `connect`, ...). `inline-scripts` is off by default: use module files instead. |
-| `access`               | See step 6. The `app_publish` argument wins over the manifest.                                                           |
-| `storage`              | Data the app keeps without you (step 2).                                                                                 |
-| `routes`               | `static-json` (serve a file), `storage` (one fixed operation), or model routes: `triage`, `delegate`, `agent`.           |
-| `isolation: "sandbox"` | The app shows other people's content, or is shared widely. See the costs in step 7.                                      |
+| Field                  | When to use it                                                                                                                         |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                   | 3-40 of `a-z 0-9 -`, starting with a letter. The same id again replaces the app.                                                       |
+| `title`                | What buttons and the launcher's list show.                                                                                             |
+| `files`                | List them when the folder holds anything else (a README, sources). Without it every allowed file goes.                                 |
+| `entry`                | Only if the page isn't `index.html`. There is no single-page fallback: other paths answer 404.                                         |
+| `expires`              | For throwaway prototypes (`2d`). Otherwise unused apps go after 7 days.                                                                |
+| `csp`                  | Extra HTTPS origins per directive (`img`, `connect`, ...). `inline-scripts` is off by default: use module files instead.               |
+| `access`               | See step 6. The `app_publish` argument wins over the manifest.                                                                         |
+| `storage`              | Data the app keeps without you (step 2).                                                                                               |
+| `routes`               | `static-json` (serve a file), `github` (read a repo), `storage` (one fixed operation), or model routes: `triage`, `delegate`, `agent`. |
+| `isolation: "sandbox"` | The app shows other people's content, or is shared widely. See the costs in step 7.                                                    |
 
 **Storage namespaces.** Use `"scope": "user"` for each person's own data (they may write it by
 default) and `"scope": "app"` for data everyone shares. App scope is **owner-write by default**:
@@ -54,6 +54,12 @@ most 64KiB); an `append` key holds one list (at most 1000 entries) and counts as
 **Routes.** Reach for them only when the page alone can't do it:
 
 - `static-json`: serve a JSON file under a stable route name;
+- `github`: read one repository's issues, pulls, labels and commits through the bot's GitHub
+  token (`{"type": "github", "repo": "owner/name"}`, GET only;
+  `app.api.call("gh", undefined, { path: "pulls?state=all&per_page=100" })`). It answers 503
+  `unavailable` when the owner hasn't given the bot a token: fall back to calling
+  `api.github.com` from the page. Only the owner adds the token, in `config.yaml`
+  (`docs/apps.md#github-routes`); never ask for one in chat;
 - `storage`: one operation with its own rate limit or `access`, such as a vote counter;
 - `triage`: a small model answers from the route's `instructions`;
 - `delegate`: a helper agent answers;

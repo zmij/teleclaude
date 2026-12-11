@@ -801,6 +801,9 @@ export class AppsHttp {
         case "storage":
           await this.#storageRoute(req, res, app, route, restPath, person, headers);
           return;
+        case "github":
+          await this.#githubRoute(req, res, route.handler.repo, restPath, headers);
+          return;
         default:
           await this.#modelRoute(req, res, app, name, route, restPath, person, headers);
           return;
@@ -815,6 +818,49 @@ export class AppsHttp {
       return;
     }
     json(res, 404, headers, error("not_found", "not found"));
+  }
+
+  /**
+   * A `github` route (#186): `_tc/api/<route>/<path>?<query>`, one read-only
+   * GitHub REST read of the route's repository, asked with the bot's token
+   * (which never reaches the page). Without a token: 503, so the page can
+   * fall back to asking GitHub itself.
+   */
+  async #githubRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    repo: string,
+    restPath: string[],
+    headers: Record<string, string>,
+  ): Promise<void> {
+    const proxy = this.#apps.github;
+    if (proxy === undefined) {
+      json(res, 503, headers, error("unavailable", "the bot has no GitHub token configured"));
+      return;
+    }
+    const raw = req.headers["if-none-match"];
+    const answer = await proxy.get(
+      repo,
+      restPath.filter((part, at) => !(part === "" && at === restPath.length - 1)),
+      queryOf(req),
+      typeof raw === "string" ? raw : undefined,
+    );
+    if (answer.status === 304) {
+      res.writeHead(304, { ...headers, ...answer.headers });
+      res.end();
+      return;
+    }
+    if (answer.status === 200) {
+      res.writeHead(200, {
+        ...headers,
+        ...answer.headers,
+        "content-type": "application/json; charset=utf-8",
+        "content-length": String(answer.body.length),
+      });
+      res.end(req.method === "HEAD" ? undefined : answer.body);
+      return;
+    }
+    json(res, answer.status, headers, error(answer.code, answer.message), answer.headers);
   }
 
   /**

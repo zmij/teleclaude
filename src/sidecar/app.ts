@@ -76,6 +76,7 @@ import { CodeCommands } from "./code-commands.js";
 import { CommandTopics } from "./command-topics.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { DmThreads, DmTopics, dmTopicPort } from "./dm-topics.js";
+import { GithubProxy } from "./github-proxy.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { checkInitData, webAppKey } from "./init-data.js";
@@ -410,6 +411,8 @@ export interface SidecarDeps {
   watchStartDelayMs?: number;
   /** Where app snapshots are kept (tests use a temp dir; default the data dir's apps/<bot>). */
   appsDir?: string;
+  /** GitHub requests of apps' github routes (tests replace it; never the real network there). */
+  githubFetch?: typeof fetch;
   /** Where code commands keep their files (tests use a temp dir; default the data dir's commands/<bot>). */
   commandsDir?: string;
   /** The command SDK module handlers import (TELECLAUDE_SDK); main.ts finds it next to the bundle. */
@@ -3134,6 +3137,20 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
       checkInitData: (raw, now) => checkInitData(raw, appsKey, now),
       tokenKey: appTokenKey(bot.token),
+      ...(bot.github !== undefined && {
+        github: new GithubProxy({
+          config: bot.github,
+          ...(deps.githubFetch !== undefined && { fetch: deps.githubFetch }),
+          log: (event, text, attributes) => {
+            const log = events.child("apps");
+            if (event.endsWith(".failed")) {
+              log.warn(event, text, attributes);
+            } else {
+              log.debug(event, text, attributes);
+            }
+          },
+        }),
+      }),
       notifyOwner: async (text) => {
         await sendText(bot.ownerId, text, undefined, "sidecar", { silent: true });
       },
