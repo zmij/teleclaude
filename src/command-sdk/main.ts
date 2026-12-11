@@ -34,23 +34,21 @@ export interface SendOptions {
   ephemeral?: boolean;
   /** Reply to a message: true for the command's own message, or a message id. */
   reply?: boolean | number;
+  /**
+   * A topic's name. Where the chat has topics (a forum group, the owner's
+   * private chat with topics), the message goes to that topic, made when it
+   * is missing and the bot may; otherwise to the usual place, with a `note`.
+   * Not with `reply` or `ephemeral`.
+   */
+  topic?: string;
 }
 
-/**
- * A message to the bot owner's private chat instead of the run's: text only
- * (`format`, `silent`), in a topic from `owner.topic` or where the owner's
- * messages without a topic go. Any command may, up to 20 messages an hour.
- */
-export interface OwnerSendOptions {
-  to: "owner";
-  /** A thread from `owner.topic(name)`; leave it out for a chat without topics. */
-  thread?: number;
-  format?: SendOptions["format"];
-  silent?: boolean;
-}
-
+/** Options for `owner.send`: text only. */
+export type OwnerSendOptions = Pick<SendOptions, "format" | "silent" | "topic">;
 export interface Sent {
   messages: number[];
+  /** The topic's thread, when `topic` found or made one. */
+  thread?: number;
   ephemeral?: number[];
   /** Why it went out differently than asked (e.g. publicly instead of ephemerally). */
   note?: string;
@@ -65,7 +63,7 @@ export class CallFailed extends Error {
 export interface Client {
   /** What ran this handler: the command or a button press, who, where. People's data. */
   readonly invocation: Invocation;
-  send(text: string, options?: SendOptions | OwnerSendOptions): Promise<Sent>;
+  send(text: string, options?: SendOptions): Promise<Sent>;
   /** send, replying to the command's message. */
   reply(text: string, options?: Omit<SendOptions, "reply">): Promise<Sent>;
   edit(
@@ -113,15 +111,14 @@ export interface Client {
    * until the run ends. `null` stops it.
    */
   chatAction(action: ChatAction | null, options?: { durationMs?: number }): Promise<void>;
-  /** The bot owner's private chat: whether it has topics, and topics in it by name. */
+  /**
+   * The bot owner's private chat, e.g. for errors the person who ran the
+   * command should not see. `send` as above, text only; with `topic`, in that
+   * topic when the owner's chat has topics, else in the chat. Any command may,
+   * up to 20 messages an hour.
+   */
   owner: {
-    /** `threaded` is true when the owner's chat with the bot has topics. */
-    dm(): Promise<{ threaded: boolean }>;
-    /**
-     * The thread of the owner's topic with this name, made on first use and
-     * kept; null when the chat has no topics (or it could not be made).
-     */
-    topic(name: string): Promise<number | null>;
+    send(text: string, options?: OwnerSendOptions): Promise<Sent>;
   };
   log(text: string): Promise<void>;
   /** Any call by name, for what the helpers above do not cover. */
@@ -228,9 +225,8 @@ export function connect(
       },
       stickers: (action) => call("stickers", action),
       owner: {
-        dm: () => call("owner", { op: "dm" }) as Promise<{ threaded: boolean }>,
-        topic: async (name) =>
-          ((await call("owner", { op: "topic", name })) as { thread: number | null }).thread,
+        send: (text, options = {}) =>
+          call("send", { text, ...options, to: "owner" }) as Promise<Sent>,
       },
       chatAction: async (action, options = {}) => {
         await call("chatAction", action === null ? { stop: true } : { action, ...options });

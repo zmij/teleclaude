@@ -49,6 +49,8 @@ export const MAX_CODE_RUNS = 8;
 /** How many messages one command may send to the owner's chat in OWNER_NOTICE_WINDOW_MS. */
 export const OWNER_NOTICE_LIMIT = 20;
 export const OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1000;
+/** How many topics one command may create (in groups and the owner's chat) in that window. */
+export const TOPIC_CREATE_LIMIT = 5;
 /** The longest line either side may write on the pipes. */
 export const MAX_WIRE_LINE = 1024 * 1024;
 /** Version of the wire protocol, in the first line the handler reads. */
@@ -98,7 +100,6 @@ export const WIRE_CALLS = [
   "history",
   "stickers",
   "chatAction",
-  "owner",
   "log",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];

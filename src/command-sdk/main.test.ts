@@ -72,25 +72,21 @@ describe("the command SDK", () => {
     client.close();
   });
 
-  it("asks about the owner's chat and sends there", async () => {
+  it("sends to a topic, and to the owner's chat through owner.send", async () => {
     const { toHandler, fromHandler, written, answer } = pipes();
     answer(invocation);
     const client = await connect(toHandler, fromHandler);
-    const dm = client.owner.dm();
-    const topic = client.owner.topic("Errors");
-    const sent = client.send("boom", { to: "owner", thread: 77 });
-    await expect.poll(() => written.length).toBe(3);
+    const here = client.send("hi", { topic: "Cats" });
+    const owner = client.owner.send("boom", { topic: "Errors", silent: true });
+    await expect.poll(() => written.length).toBe(2);
     expect(written).toEqual([
-      { id: 1, call: "owner", args: { op: "dm" } },
-      { id: 2, call: "owner", args: { op: "topic", name: "Errors" } },
-      { id: 3, call: "send", args: { text: "boom", to: "owner", thread: 77 } },
+      { id: 1, call: "send", args: { text: "hi", topic: "Cats" } },
+      { id: 2, call: "send", args: { text: "boom", topic: "Errors", silent: true, to: "owner" } },
     ]);
-    answer({ id: 1, ok: true, result: { threaded: true } });
-    answer({ id: 2, ok: true, result: { thread: 77 } });
-    answer({ id: 3, ok: true, result: { messages: [5] } });
-    await expect(dm).resolves.toEqual({ threaded: true });
-    await expect(topic).resolves.toBe(77);
-    await expect(sent).resolves.toEqual({ messages: [5] });
+    answer({ id: 1, ok: true, result: { messages: [4], note: "the chat has no topics" } });
+    answer({ id: 2, ok: true, result: { messages: [5], thread: 77 } });
+    await expect(here).resolves.toEqual({ messages: [4], note: "the chat has no topics" });
+    await expect(owner).resolves.toEqual({ messages: [5], thread: 77 });
     client.close();
   });
 

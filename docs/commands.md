@@ -104,7 +104,8 @@ Everything a run does stays in the chat (and thread) it was run in.
 - `send(text, options)` and `reply(text, options)`: `format` (`plain`, `markdown`, `html`),
   `buttons` (rows of `{text, label}` callback buttons, `{text, url}` or `{text, copy}`), `once`,
   `silent`, `ephemeral` (only the caller sees it, in groups), and for `send`, `reply` (`true` for
-  the command's message, or a message id). Returns `{messages}`.
+  the command's message, or a message id). Returns `{messages}`. With `topic` (a topic's name),
+  see [Topics by name](#topics-by-name).
 - `edit(message, {text, format, buttons, removeButtons})`, `react(message, emoji?)`,
   `delete(message or [messages])`: only the bot's own messages, in this chat.
 - `media(files, {caption, format, buttons, silent})`: 1 to 10 files by absolute path, as
@@ -119,8 +120,8 @@ Everything a run does stays in the chat (and thread) it was run in.
   Telegram's chat actions (`typing`, `choose_sticker`, `upload_photo`, … as the `chat_action` tool
   takes them): for `durationMs` (default 60 s, at most 5 minutes), until the run sends a message
   (`send`, `media` or a sticker), or until the run ends. `chatAction(null)` stops it.
-- `owner.dm()`, `owner.topic(name)` and `send(text, {to: "owner", thread})`: write to the bot
-  owner's private chat, e.g. to report an error (see below).
+- `owner.send(text, {format, silent, topic})`: the same, to the bot owner's private chat, e.g. to
+  report an error (see below).
 - `log(text)`: a line in the sidecar's log.
 - `call(name, args)`: any call by name, for the wire protocol below.
 
@@ -150,33 +151,34 @@ source message. Actions naming another chat are refused; deleting a set needs th
 sidecar has sticker operations (#163), the call fails with "this sidecar has no sticker operations
 yet".
 
+### Topics by name
+
+`send(text, {topic: "Errors"})` is one call for every kind of chat: the sidecar works out whether
+the chat has topics, and the result says where the message went.
+
+- **The owner's private chat, with topics** (the owner turned them on for the bot's private
+  chats): the topic of that name, created on first use and kept (made again if the owner deletes
+  it). At most 20 such topics.
+- **A forum group:** an open topic of that name the bot has seen; else a new one, when the bot is
+  an administrator allowed to manage topics (each command creates at most 5 topics an hour).
+  Otherwise the message goes to the run's own thread.
+- **A chat without topics** (a plain group, a plain private chat, anyone else's private chat): the
+  chat itself.
+
+The result is `{messages, thread?, note?}`: `thread` when it went to the topic, `note` saying why
+it did not. `topic` does not go with `reply` or `ephemeral`.
+
 ### Writing to the owner
 
-A run answers in its own chat, with one exception: the bot owner's private chat, for notices
-such as errors the person who ran the command should not see.
-
-- `owner.dm()` says whether that chat has topics (`{threaded: true}`): the owner turned on topics
-  for the bot's private chats.
-- `owner.topic(name)` returns the thread of the owner's topic with that name, creating it on first
-  use and keeping it (made again if the owner deletes it); `null` when the chat has no topics. The
-  owner's chat holds at most 20 such topics.
-- `send(text, {to: "owner", thread, format, silent})` sends there: in that topic, or without
-  `thread` where the owner's messages without a topic go. Text only: no buttons, replies or
-  ephemeral messages.
-
-Any command may write to the owner, whatever its `access`: at most 20 messages an hour per command,
-after which the call fails. People's words in such a notice are still people's words.
+A run answers in its own chat, with one exception: `owner.send(text, options)` writes to the bot
+owner's private chat, for notices such as errors the person who ran the command should not see.
+It takes `format`, `silent` and `topic`; text only, so no buttons, replies or ephemeral messages.
+Any command may, whatever its `access`, up to 20 messages an hour per command; after that the call
+fails. People's words in such a notice are still people's words.
 
 ```js
-async function tellOwner(tc, text) {
-  const { threaded } = await tc.owner.dm();
-  if (threaded) {
-    const thread = await tc.owner.topic("Errors");
-    await tc.send(text, { to: "owner", ...(thread !== null && { thread }) });
-  } else {
-    await tc.send(text, { to: "owner" });
-  }
-}
+// One call: in an "Errors" topic when the owner's chat has topics, else in the chat.
+await tc.owner.send(`/mycommand failed: ${error.message}`, { topic: "Errors" });
 ```
 
 ## The wire protocol
@@ -187,10 +189,9 @@ can be written in any language:
 1. The first line the program reads is the invocation (above, with `v: 1`).
 2. It writes calls, one JSON object a line: `{"id": 1, "call": "send", "args": {"text": "Hi"}}`.
    Calls are `send`, `edit`, `react`, `media`, `delete`, `push`, `storage`, `history`, `stickers`,
-   `chatAction` (`{action, durationMs}` or `{stop: true}`), `owner` (`{op: "dm"}` or
-   `{op: "topic", name}`) and `log`; their arguments are the
-   SDK's, with the message id as `message` (`messages` for several) and the storage operation as
-   `op`.
+   `chatAction` (`{action, durationMs}` or `{stop: true}`) and `log`; `owner.send` is `send` with
+   `to: "owner"`. Their arguments are the SDK's, with the message id as `message` (`messages` for
+   several) and the storage operation as `op`.
 3. The sidecar answers each, possibly out of order: `{"id": 1, "ok": true, "result": {...}}` or
    `{"id": 1, "ok": false, "error": "..."}`.
 4. The run ends when the program exits. A line over 1 MiB stops it.
