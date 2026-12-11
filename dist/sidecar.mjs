@@ -32503,6 +32503,68 @@ function noticeSilent(kind, quietNotices) {
 }
 __name(noticeSilent, "noticeSilent");
 
+// src/sidecar/owner-topic.ts
+var OwnerTopic = class {
+  static {
+    __name(this, "OwnerTopic");
+  }
+  #ownerId;
+  #load;
+  /** null: not loaded from the store yet. */
+  #thread = null;
+  /** `load` reads the thread of the owner's latest stored message in their chat. */
+  constructor(ownerId, load) {
+    this.#ownerId = ownerId;
+    this.#load = load;
+  }
+  /** Notes a message the owner sent in their private chat with the bot. */
+  seen(chatId, fromId, threadId) {
+    if (chatId === this.#ownerId && fromId === this.#ownerId) {
+      this.#thread = threadId;
+    }
+  }
+  /** The thread the owner was last active in, if any. */
+  current() {
+    if (this.#thread === null) {
+      try {
+        this.#thread = this.#load();
+      } catch {
+        return void 0;
+      }
+    }
+    return this.#thread;
+  }
+  /** The thread a message to `chatId` goes to: the one given, else the owner's. */
+  resolve(chatId, threadId) {
+    return threadId !== void 0 || chatId !== this.#ownerId ? threadId : this.current();
+  }
+};
+function ownerTopicPort(port, topic) {
+  const send = /* @__PURE__ */ __name((chatId, text2, options = {}) => port.send(chatId, text2, withThread(topic, chatId, options)), "send");
+  const sendMedia2 = /* @__PURE__ */ __name((chatId, files, options) => port.sendMedia(chatId, files, withThread(topic, chatId, options)), "sendMedia");
+  return new Proxy(port, {
+    get(target, property) {
+      if (property === "send") {
+        return send;
+      }
+      if (property === "sendMedia") {
+        return sendMedia2;
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    }
+  });
+}
+__name(ownerTopicPort, "ownerTopicPort");
+function withThread(topic, chatId, options) {
+  if (options.threadId !== void 0 || options.ephemeral !== void 0) {
+    return options;
+  }
+  const threadId = topic.resolve(chatId, void 0);
+  return threadId === void 0 ? options : { ...options, threadId };
+}
+__name(withThread, "withThread");
+
 // src/sidecar/peers.ts
 var MINUTE_MS = 6e4;
 var PeerGuard = class {
@@ -36995,6 +37057,16 @@ var MessageStore = class _MessageStore {
          AND action != 'sent' ORDER BY id DESC LIMIT 1`
     ).get(chatId, ephemeralId);
     return row?.received_at;
+  }
+  /**
+   * The thread of a sender's latest stored message in a chat: undefined when it
+   * was in none, or nothing from them is stored.
+   */
+  lastThreadFrom(chatId, senderId) {
+    const row = this.#db.prepare(
+      "SELECT thread_id FROM messages WHERE chat_id = ? AND sender_id = ? ORDER BY id DESC LIMIT 1"
+    ).get(chatId, senderId);
+    return row?.thread_id ?? void 0;
   }
   /** The thread a stored message was in, if any. */
   threadOf(chatId, messageId) {
@@ -41994,7 +42066,12 @@ function topicLink(chatId, threadId, botUsername) {
 __name(topicLink, "topicLink");
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
 async function startSidecar(deps) {
-  const { bot, telegram, store, log: log2 } = deps;
+  const { bot, store, log: log2 } = deps;
+  const ownerTopic = new OwnerTopic(
+    bot.ownerId,
+    () => store.lastThreadFrom(bot.ownerId, bot.ownerId)
+  );
+  const telegram = ownerTopicPort(deps.telegram, ownerTopic);
   const telemetry = deps.telemetry ?? new SidecarTelemetry();
   const adminSpans = /* @__PURE__ */ new Map();
   const recordSent = /* @__PURE__ */ __name((sent) => {
@@ -42154,6 +42231,7 @@ async function startSidecar(deps) {
     return messageIds;
   }, "withButtons");
   const sendText = /* @__PURE__ */ __name(async (chatId, text2, threadId, by, extras) => {
+    threadId = ownerTopic.resolve(chatId, threadId);
     const messageIds = await withButtons(
       chatId,
       extras,
@@ -42945,8 +43023,12 @@ async function startSidecar(deps) {
     store,
     ownerId: bot.ownerId,
     sendToOwner: /* @__PURE__ */ __name(async (text2, keyboard) => {
-      const messageIds = await telegram.send(bot.ownerId, text2, { replyMarkup: keyboard });
-      recordSent({ chatId: bot.ownerId, messageIds, text: text2, by: "sidecar" });
+      const threadId = ownerTopic.current();
+      const messageIds = await telegram.send(bot.ownerId, text2, {
+        replyMarkup: keyboard,
+        threadId
+      });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text2, by: "sidecar" });
       const [id] = messageIds;
       if (id === void 0) {
         throw new Error("Telegram returned no message for the request");
@@ -43225,6 +43307,9 @@ async function startSidecar(deps) {
     const forTag = decision.action === "ignore" && TAG_DISPATCH_REASONS.has(decision.reason) && message.chat.type !== "private" && message.chat.type !== "channel" && !stale && tagged.dispatch !== void 0;
     const recorded = stale && decision.action === "forward" ? { action: "stale" } : forTag ? { action: "tagged" } : decision;
     const row = store.record(message, recorded, void 0, tags);
+    if (message.chat.type === "private") {
+      ownerTopic.seen(message.chat.id, message.from?.id, threadOf(message));
+    }
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
     if (message.pinned_message !== void 0) {
@@ -43859,11 +43944,13 @@ async function startSidecar(deps) {
       });
     }, "notifySession"),
     tellOwner: /* @__PURE__ */ __name(async (text2, keyboard, queued, sound) => {
+      const threadId = ownerTopic.current();
       const messageIds = await telegram.send(bot.ownerId, text2, {
         ...keyboard !== void 0 && { replyMarkup: keyboard },
+        threadId,
         silent: !sound && noticeSilent(queued ? "join-queued" : "join-decided", bot.quietNotices)
       });
-      recordSent({ chatId: bot.ownerId, messageIds, text: text2, by: "sidecar" });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text2, by: "sidecar" });
       const [id] = messageIds;
       if (id === void 0) {
         throw new Error("Telegram returned no message for the notice");
@@ -44033,11 +44120,13 @@ async function startSidecar(deps) {
     bot: bot.name,
     now,
     send: /* @__PURE__ */ __name(async (text2, notice) => {
+      const threadId = ownerTopic.current();
       const messageIds = await telegram.send(bot.ownerId, text2, {
+        threadId,
         silent: noticeSilent(notice, bot.quietNotices)
       });
       try {
-        recordSent({ chatId: bot.ownerId, messageIds, text: text2, by: "sidecar" });
+        recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text2, by: "sidecar" });
       } catch (error) {
         log2(`recording an alert failed: ${error.message}`);
       }
@@ -44103,7 +44192,7 @@ async function startSidecar(deps) {
   const statusConfig = bot.statusMessage;
   const statusBoard = statusConfig?.enabled === true && !bot.setupMode ? new StatusBoard({
     send: /* @__PURE__ */ __name(async (text2) => {
-      const [messageId] = await telegram.send(bot.ownerId, text2, { silent: true });
+      const [messageId] = await deps.telegram.send(bot.ownerId, text2, { silent: true });
       if (messageId === void 0) {
         throw new Error("Telegram returned no message id");
       }
