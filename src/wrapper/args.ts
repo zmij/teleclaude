@@ -1,4 +1,5 @@
 /** The `teleclaude` command line, parsed without side effects. */
+import { WRAPPER_PROGRESS, type WrapperProgress } from "../shared/config.js";
 
 export const USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
@@ -14,7 +15,15 @@ Options of run:
   --shell <path>            SHELL for the session (default: bash when it is installed)
   --keep-shell              keep this process's SHELL instead
   --stop-timeout <seconds>  on SIGTERM/SIGINT, how long the current turn may finish (default 60)
+  --progress <none|line|each>  how much tool activity the owner sees
+                            (default: the bot's wrapper: progress:, else line)
+  --name <name>             the session's topic in the owner's chat, when it has topics
+                            (default: the project folder's name)
   --debug                   log each event type claude emits (never message text)
+
+The owner's private chat with the bot (or the session's topic in it) becomes the
+session's terminal: messages there go to the session, its answers and progress
+come back, and /stop interrupts the current turn.
 
 Arguments after -- go to claude as they are.`;
 
@@ -32,11 +41,21 @@ export interface RunArgs {
   shell?: string;
   keepShell: boolean;
   stopTimeoutMs?: number;
+  progress?: WrapperProgress;
+  name?: string;
   debug: boolean;
   extraArgs: string[];
 }
 
-const VALUED = new Set(["--bot", "--permission-mode", "--claude", "--shell", "--stop-timeout"]);
+const VALUED = new Set([
+  "--bot",
+  "--permission-mode",
+  "--claude",
+  "--shell",
+  "--stop-timeout",
+  "--progress",
+  "--name",
+]);
 
 export function parseArgs(argv: readonly string[]): Parsed {
   const [command, ...rest] = argv;
@@ -94,6 +113,15 @@ export function parseArgs(argv: readonly string[]): Parsed {
         break;
       case "--shell":
         run.shell = value;
+        break;
+      case "--progress":
+        if (!(WRAPPER_PROGRESS as readonly string[]).includes(value)) {
+          return { kind: "error", message: `--progress takes ${WRAPPER_PROGRESS.join(", ")}` };
+        }
+        run.progress = value as WrapperProgress;
+        break;
+      case "--name":
+        run.name = value;
         break;
       case "--stop-timeout": {
         const seconds = Number(value);

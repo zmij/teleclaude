@@ -306,6 +306,11 @@ export interface SidecarServerOptions {
   draft?: (request: DraftRequest) => Promise<void>;
   /** The owner's private chat: attachment notices go here, and sends default to it. */
   ownerChatId: number;
+  /**
+   * The owner's-chat topic a wrapped session (`wrap`) talks in, named after
+   * it: created on first use; undefined when the owner's chat has no topics.
+   */
+  wrapperTopic?: (name: string) => Promise<number | undefined>;
   /** The watched hashtags of the bot's config (`tags:`). */
   tagWatches?: readonly TagWatch[];
   /** The watched forum topics of the bot's config (`watch: topics:`). */
@@ -430,6 +435,8 @@ export class SidecarServer {
   readonly #topicWatches = new Map<string, TopicWatch[]>();
   /** The Telegram commands each registered session's project adds. */
   readonly #commands = new Map<string, Record<string, CommandConfig>>();
+  /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
+  readonly #wrappers = new Map<string, { connection: ConnectionId; threadId?: number }>();
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
   #reportedCommands = "{}";
   /** The attached session {@link SidecarServerOptions.onAttachedChange} last reported. */
@@ -502,8 +509,28 @@ export class SidecarServer {
       await this.#notice("no-session", message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
       return false;
     }
-    this.#write(attached.connection, { type: "event", event: { type: "message", ...message } });
+    const wrapper = this.#wrappers.get(attached.sessionId);
+    const target =
+      wrapper !== undefined && this.#forWrapper(message, wrapper.threadId)
+        ? wrapper.connection
+        : attached.connection;
+    this.#write(target, { type: "event", event: { type: "message", ...message } });
     return true;
+  }
+
+  /**
+   * Whether a message goes to the attached session's wrapper: the owner's own,
+   * in the owner's private chat, in the wrapper's topic when it has one.
+   */
+  #forWrapper(message: IncomingMessage, threadId: number | undefined): boolean {
+    const owner = this.#options.ownerChatId;
+    return (
+      message.chat.type === "private" &&
+      message.chat.id === owner &&
+      message.from.id === owner &&
+      message.ephemeral === undefined &&
+      (threadId === undefined || message.chat.threadId === threadId)
+    );
   }
 
   /** Tells the attached session (only) about a polling change. */
@@ -679,6 +706,12 @@ export class SidecarServer {
         this.#recordEnd(sessionId, "dropped");
       }
       void this.#apply(this.#attachments.unregister(connection));
+      for (const [wrapped, wrapper] of this.#wrappers) {
+        if (wrapper.connection === connection) {
+          this.#wrappers.delete(wrapped);
+          this.#log(`session ${wrapped}: its wrapper disconnected`);
+        }
+      }
       if (sessionId !== undefined && !this.#attachments.status(sessionId).registered) {
         this.#delegations.delete(sessionId);
         this.#tagOverrides.delete(sessionId);
@@ -829,6 +862,31 @@ export class SidecarServer {
           ...(settings !== undefined && { settings }),
         });
         await this.#apply(result.effects);
+        return;
+      }
+      case "wrap": {
+        let threadId: number | undefined;
+        try {
+          threadId = await this.#options.wrapperTopic?.(request.name);
+        } catch (error) {
+          this.#log(`the topic for wrapped session ${sessionId}: ${(error as Error).message}`);
+        }
+        this.#wrappers.set(sessionId, {
+          connection,
+          ...(threadId !== undefined && { threadId }),
+        });
+        this.#log(
+          `session ${sessionId} is wrapped${threadId === undefined ? "" : ` (topic ${threadId})`}`,
+        );
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          wrap: {
+            chatId: this.#options.ownerChatId,
+            ...(threadId !== undefined && { threadId }),
+          },
+        });
         return;
       }
       case "detach": {

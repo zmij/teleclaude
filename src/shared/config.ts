@@ -310,6 +310,8 @@ export interface BotConfig {
    * reply replaces it. Private chats only: Telegram has no drafts elsewhere.
    */
   streamDrafts?: boolean;
+  /** The headless wrapper (`teleclaude run`) of sessions on this bot (`wrapper:`). */
+  wrapper?: WrapperConfig;
   /**
    * Claude Code's permission prompts in the attached session are also put to
    * the owner in Telegram (`permission-relay`, default false); the first
@@ -1047,6 +1049,7 @@ export function parseConfig(
           "apps",
           "github",
           "inline",
+          "wrapper",
         ],
         where,
       );
@@ -1151,6 +1154,10 @@ export function parseConfig(
       if (typeof streamDrafts !== "boolean") {
         throw new ConfigError(`${where}: stream-drafts must be true or false`);
       }
+      const wrapper =
+        bot.wrapper === undefined || bot.wrapper === null
+          ? undefined
+          : parseWrapper(bot.wrapper, `${where}.wrapper`);
       const permissionRelay = bot["permission-relay"] ?? false;
       if (typeof permissionRelay !== "boolean") {
         throw new ConfigError(`${where}: permission-relay must be true or false`);
@@ -1279,6 +1286,7 @@ export function parseConfig(
         quietNotices,
         ...(!dmTopics && { dmTopics: false as const }),
         ...(streamDrafts && { streamDrafts: true }),
+        ...(wrapper !== undefined && { wrapper }),
         permissionRelay,
         permissionRelayTimeoutMs,
         // A bot's own sidecar section overrides the top-level one.
@@ -3323,6 +3331,25 @@ function resolvePath(value: unknown, where: string, baseDir: string | undefined)
 }
 
 /** Keys a bot's settings file may not hold: secrets stay in the private config file. */
+/** How much of a wrapped session's tool activity the owner sees (`wrapper: progress:`). */
+export const WRAPPER_PROGRESS = ["none", "line", "each"] as const;
+export type WrapperProgress = (typeof WRAPPER_PROGRESS)[number];
+
+export interface WrapperConfig {
+  /** none: only the answers; line (default): one progress line per turn; each: a line per tool. */
+  progress: WrapperProgress;
+}
+
+function parseWrapper(value: unknown, where: string): WrapperConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["progress"], where);
+  const progress = map.progress ?? "line";
+  if (typeof progress !== "string" || !(WRAPPER_PROGRESS as readonly string[]).includes(progress)) {
+    throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
+  }
+  return { progress: progress as WrapperProgress };
+}
+
 const SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
 
 function readSettingsFile(file: string): string {

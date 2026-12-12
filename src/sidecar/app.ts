@@ -4244,6 +4244,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       unsubscribe: (chatId, messageId) => store.unsubscribeReactions(chatId, messageId),
     },
     ownerChatId: bot.ownerId,
+    wrapperTopic: (name) => dmTopics.named(name),
     quietNotices: bot.quietNotices,
     ...(statusBoard !== undefined && { statusBoard }),
     tagWatches: bot.tags,

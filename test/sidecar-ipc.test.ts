@@ -432,6 +432,96 @@ describe("sidecar IPC with several sessions", () => {
     await startServer(50);
     await vi.waitFor(() => expect(idle).toBe(1), { timeout: 1000 });
   });
+
+  describe("a wrapped session (teleclaude run)", () => {
+    /** The wrapper's own connection, collecting the events it gets. */
+    async function wrapper(sessionId: string) {
+      const connection = await SidecarConnection.connect(socketPath);
+      open.push(connection);
+      const events: SessionEvent[] = [];
+      connection.onEvent((event) => events.push(event));
+      const reply = await connection.request({ type: "wrap", sessionId, name: "project" });
+      return { connection, events, reply };
+    }
+
+    it("gets the owner's private messages instead of the bridge, and the rest still goes to the bridge", async () => {
+      const a = await session("a");
+      await ctl({ type: "attach", sessionId: "a" });
+      const wrapped = await wrapper("a");
+      expect(wrapped.reply.wrap).toEqual({ chatId: OWNER_CHAT });
+
+      await server.deliverMessage(incoming("from the owner"));
+      allowedChats.add(GROUP_CHAT);
+      await server.deliverMessage(incoming("in a group", GROUP_CHAT));
+      await server.deliverMessage({
+        text: "someone else",
+        chat: { id: OWNER_CHAT + 1, type: "private" },
+        from: { id: OWNER_CHAT + 1 },
+      });
+
+      await vi.waitFor(() => expect(wrapped.events).toEqual([messageEvent("from the owner")]));
+      await vi.waitFor(() => expect(a.events).toHaveLength(3));
+      expect(a.events[0]).toEqual({ type: "attached" });
+      expect(a.events[1]).toEqual(messageEvent("in a group", GROUP_CHAT));
+      expect(a.events[2]).toMatchObject({ type: "message", text: "someone else" });
+    });
+
+    it("takes only its topic when the owner's chat has topics", async () => {
+      await server.close();
+      server = new SidecarServer({
+        messenger: owner,
+        ownerChatId: OWNER_CHAT,
+        canSendTo: (chatId) => chatId === OWNER_CHAT,
+        wrapperTopic: async (name) => (name === "project" ? 77 : undefined),
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+      });
+      await server.listen(socketPath);
+      const a = await session("a");
+      await ctl({ type: "attach", sessionId: "a" });
+      const wrapped = await wrapper("a");
+      expect(wrapped.reply.wrap).toEqual({ chatId: OWNER_CHAT, threadId: 77 });
+
+      const inTopic = (threadId: number): IncomingMessage => ({
+        ...incoming(`thread ${threadId}`),
+        chat: { id: OWNER_CHAT, type: "private", threadId },
+      });
+      await server.deliverMessage(inTopic(77));
+      await server.deliverMessage(inTopic(5));
+
+      await vi.waitFor(() => expect(wrapped.events).toHaveLength(1));
+      expect(wrapped.events[0]).toMatchObject({ text: "thread 77" });
+      await vi.waitFor(() => expect(a.events).toHaveLength(2));
+      expect(a.events[1]).toMatchObject({ text: "thread 5" });
+    });
+
+    it("hands the owner's messages back to the bridge once the wrapper is gone", async () => {
+      const a = await session("a");
+      await ctl({ type: "attach", sessionId: "a" });
+      const wrapped = await wrapper("a");
+      wrapped.connection.close();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      await server.deliverMessage(incoming("back to the bridge"));
+      await vi.waitFor(() =>
+        expect(a.events).toEqual([{ type: "attached" }, messageEvent("back to the bridge")]),
+      );
+      expect(wrapped.events).toEqual([]);
+    });
+
+    it("only counts for the attached session", async () => {
+      const a = await session("a");
+      await session("b");
+      await ctl({ type: "attach", sessionId: "a" });
+      const wrapped = await wrapper("b");
+
+      await server.deliverMessage(incoming("for a"));
+      await vi.waitFor(() =>
+        expect(a.events).toEqual([{ type: "attached" }, messageEvent("for a")]),
+      );
+      expect(wrapped.events).toEqual([]);
+    });
+  });
 });
 
 describe("sidecar IPC: resuming after a session restarts", () => {
