@@ -30562,7 +30562,8 @@ var options = {
   placeholder: { type: "string" },
   // attach: the session's name (its identity file is per bot, project and name; #225).
   name: { type: "string" },
-  takeover: { type: "boolean" }
+  takeover: { type: "boolean" },
+  "front-desk": { type: "string" }
 };
 function parseCommandLine() {
   const flags = new Set(
@@ -30662,6 +30663,13 @@ function ephemeralOptions() {
   };
 }
 __name(ephemeralOptions, "ephemeralOptions");
+function frontDeskFlag(value) {
+  if (value !== "on" && value !== "off") {
+    throw new Error("--front-desk must be on or off");
+  }
+  return value === "on";
+}
+__name(frontDeskFlag, "frontDeskFlag");
 function integer(name, value) {
   if (value === void 0 || value === "") {
     return void 0;
@@ -30714,7 +30722,10 @@ async function request(verb, sessionId) {
         sessionId,
         ...values["if-unattached"] === true && { ifUnattached: true },
         ...values.resume === true && { resume: true },
-        ...values.takeover === true && { takeover: true }
+        ...values.takeover === true && { takeover: true },
+        ...values["front-desk"] !== void 0 && {
+          frontDesk: frontDeskFlag(values["front-desk"])
+        }
       };
     case "forget":
       return { type: "forget", sessionId };

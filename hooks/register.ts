@@ -11,6 +11,7 @@ import {
   type SessionIdentityNote,
   withBot,
   withDelegation,
+  withFrontDesk,
   withOffline,
   withoutBot,
   withTagOverrides,
@@ -174,6 +175,10 @@ interface WatchBacklogEvent {
 type SessionEvent =
   | { type: "attached" }
   | { type: "detached"; reason: string; by?: string }
+  /** This session became the front desk, or stopped being it (#225, step 5). */
+  | { type: "front-desk"; front: boolean; note: string }
+  /** The owner carried watches over between sessions: this session's watches now. */
+  | { type: "watches"; tagOverrides: PersistedTagOverride[]; topicWatches: TopicWatchInfo[] }
   | {
       type: "message";
       text: string;
@@ -1012,6 +1017,7 @@ const HELP = [
   "  /teleclaude delegate [bot] [off|triage|delegate|delegate+triage]   let helpers answer routine messages",
   "  /teleclaude undelegate [bot]    take the messages back",
   "  /teleclaude offline [bot] [hold|front-desk|default]   while this session is away: hold its messages, or give them to the front desk",
+  "  /teleclaude frontdesk [bot] [on|off]   whether this session may be the bot's front desk (picked when the role is free)",
   "  /teleclaude info [bot]          the bot's settings, retention and the groups it knows",
   "  /teleclaude logs [bot]          the sidecar log of the last hour, and its latest warnings",
   "  /teleclaude doctor [bot]        check the setup (config, Node, build, folders, sidecars, Telegram) with fixes",
@@ -1103,6 +1109,12 @@ let projectDir = "";
  * project and name (#225).
  */
 let sessionName = "";
+/**
+ * Whether the headless wrapper started this session front-desk capable
+ * (`--front-desk`, TELECLAUDE_FRONT_DESK): its default on every bot, until
+ * `/teleclaude frontdesk` says otherwise (#225, step 5).
+ */
+let wrapperFrontDesk = false;
 /** This session's identity with each bot it attached to, as the sidecar gave it (#225). */
 const botIdentities = new Map<string, SessionIdentityNote>();
 /** The name of the context block that tells the model what the session holds. */
@@ -1487,6 +1499,11 @@ export const register: Register = (on, options) => {
       sessionName = (await $.env.get("TELECLAUDE_NAME")) ?? "";
     } catch {
       sessionName = "";
+    }
+    try {
+      wrapperFrontDesk = (await $.env.get("TELECLAUDE_FRONT_DESK")) === "1";
+    } catch {
+      wrapperFrontDesk = false;
     }
     root = env.CLAUDE_PLUGIN_ROOT ?? "";
     report.rootFrom = root !== "" ? "CLAUDE_PLUGIN_ROOT" : undefined;
@@ -3688,6 +3705,18 @@ export const register: Register = (on, options) => {
         };
       }
       return { text: await setOffline($, bot, rule) };
+    }
+    if (verb === "frontdesk") {
+      const rest = e.args.trim().split(/\s+/).slice(1);
+      const choice = rest.find((word) => word === "on" || word === "off");
+      const named = rest.find((word) => word !== choice);
+      const bot = named ?? lastChat?.bot ?? (await defaultBot($));
+      if (bot === undefined) {
+        return {
+          text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
+        };
+      }
+      return { text: await setFrontDesk($, bot, choice) };
     }
     if (verb === "group") {
       return { text: await describeGroupCommand($, e.args.trim().split(/\s+/).slice(1)) };
@@ -5912,6 +5941,16 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
           : `teleclaude: disconnected from ${bot}`,
       );
       return;
+    case "front-desk":
+      $.ui.toast(
+        event.front
+          ? `teleclaude: this session is ${bot}'s front desk now. ${event.note}`
+          : `teleclaude: this session is no longer ${bot}'s front desk. ${event.note}`,
+      );
+      return;
+    case "watches":
+      void applyMovedWatches($, bot, event.tagOverrides, event.topicWatches);
+      return;
     case "polling-stopped":
       state.polling = false;
       updateStatus($);
@@ -6989,8 +7028,21 @@ async function rememberAttachments(
  * gets them back. The sidecar keeps them only while the session may resume:
  * a deliberate disconnect or another session attaching clears them.
  */
+/**
+ * The attach request's `--front-desk` (#225, step 5): what this session says
+ * of itself on a bot, else the wrapper's default; none when neither says (the
+ * sidecar then goes by the identity's recorded settings).
+ */
+async function frontDeskArgs($: EngineInterface, bot: string): Promise<string[]> {
+  const saved = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot]?.frontDesk;
+  const capable = saved ?? (wrapperFrontDesk ? true : undefined);
+  return capable === undefined ? [] : [`--front-desk=${capable ? "on" : "off"}`];
+}
+
 async function recordSettings($: EngineInterface, bot: string, entry: PersistedBot): Promise<void> {
-  const result = await ctl($, ["settings"], bot, JSON.stringify(entry));
+  // The sidecar reads front-desk capability from these too (#225, step 5).
+  const frontDesk = entry.frontDesk ?? wrapperFrontDesk;
+  const result = await ctl($, ["settings"], bot, JSON.stringify({ ...entry, frontDesk }));
   // Not attached (any more), or no sidecar: nothing to resume, nothing to keep.
   if (
     !result.ok &&
@@ -7032,6 +7084,34 @@ async function setOffline(
     : value === "hold"
       ? `teleclaude: while this session is away, ${bot} holds its messages for it (presses and votes are always held).`
       : `teleclaude: while this session is away, ${bot} gives its messages to the front desk, marked as meant for it (presses and votes are still held).`;
+}
+
+/**
+ * `/teleclaude frontdesk [on|off]`: whether this session declares itself
+ * front-desk capable on a bot (#225, step 5); without a choice, says which.
+ * The sidecar picks the front desk among capable sessions when the role is
+ * free, and the owner moves it with /frontdesk in a session's topic.
+ */
+async function setFrontDesk(
+  $: EngineInterface,
+  bot: string,
+  choice: string | undefined,
+): Promise<string> {
+  const saved = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot];
+  if (saved === undefined) {
+    return `teleclaude: this session is not attached to ${bot}; connect first`;
+  }
+  const capable = saved.frontDesk ?? wrapperFrontDesk;
+  if (choice === undefined) {
+    return capable
+      ? `teleclaude: this session may be ${bot}'s front desk. Turn it off: /teleclaude frontdesk off`
+      : `teleclaude: this session is not front-desk capable on ${bot}. Turn it on: /teleclaude frontdesk on`;
+  }
+  const value = choice === "on";
+  await rememberAttachments($, (state) => withFrontDesk(state, bot, value));
+  return value
+    ? `teleclaude: this session may be ${bot}'s front desk now. It takes the role when the role is free, or held by a session that cannot have it; the owner moves it with /frontdesk in a session's topic.`
+    : `teleclaude: this session is no longer front-desk capable on ${bot}; if it had the role, a capable session takes it.`;
 }
 
 /** After a plugin reload: attaches again to every bot this session was attached to. */
@@ -7171,7 +7251,7 @@ async function resumeBot($: EngineInterface, bot: string): Promise<void> {
     return;
   }
   await sendProjectCommands($, bot);
-  const result = await ctl($, ["attach", "--resume"], bot);
+  const result = await ctl($, ["attach", "--resume", ...(await frontDeskArgs($, bot))], bot);
   if (!result.ok) {
     if (result.error === "taken" || result.error === "not-resumable") {
       $.ui.toast(`teleclaude: ${bot} moved on while this session restarted; not reconnecting`);
@@ -7210,7 +7290,7 @@ async function restoreBot($: EngineInterface, bot: string, entry: PersistedBot):
     return;
   }
   await sendProjectCommands($, bot);
-  const result = await ctl($, ["attach", "--if-unattached"], bot);
+  const result = await ctl($, ["attach", "--if-unattached", ...(await frontDeskArgs($, bot))], bot);
   if (!result.ok) {
     if (result.error === "taken") {
       await rememberAttachments($, (saved) => withoutBot(saved, bot));
@@ -7264,7 +7344,7 @@ async function applySettings(
 
 async function reattach($: EngineInterface, bot: string): Promise<void> {
   await sendProjectCommands($, bot);
-  const result = await ctl($, ["attach", "--if-unattached"], bot);
+  const result = await ctl($, ["attach", "--if-unattached", ...(await frontDeskArgs($, bot))], bot);
   if (!result.ok) {
     if (result.error === "taken") {
       await rememberAttachments($, (saved) => withoutBot(saved, bot));
@@ -7381,7 +7461,11 @@ async function connectBot($: EngineInterface, bot: string, takeover = false): Pr
   const commands = await sendProjectCommands($, bot);
   // Whether this session already held the bot before (then its settings are in force).
   const held = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot] !== undefined;
-  const result = await ctl($, takeover ? ["attach", "--takeover"] : ["attach"], bot);
+  const result = await ctl(
+    $,
+    [...(takeover ? ["attach", "--takeover"] : ["attach"]), ...(await frontDeskArgs($, bot))],
+    bot,
+  );
   if (!result.ok) {
     if (result.error === "claimed") {
       return `${failure(result)}. Run /teleclaude connect ${bot} takeover to replace it, or start this session under another name (teleclaude run --name).`;
@@ -7584,7 +7668,11 @@ async function restartBot($: EngineInterface, bot: string): Promise<string> {
       return `teleclaude: ${bot}'s sidecar stopped, but no new one came up; check the sidecar log, then /teleclaude connect ${bot}`;
     }
     const commands = await sendProjectCommands($, bot);
-    const attached = await ctl($, ["attach", "--if-unattached"], bot);
+    const attached = await ctl(
+      $,
+      ["attach", "--if-unattached", ...(await frontDeskArgs($, bot))],
+      bot,
+    );
     if (attached.ok) {
       await rememberAttachments($, (saved) => withBot(saved, bot));
       noteIdentity($, bot, attached);
@@ -8750,6 +8838,39 @@ async function rememberTopicWatch(
   ];
   topicWatches.set(bot, next);
   await rememberAttachments($, (saved) => withTopicWatches(saved, bot, next));
+}
+
+/**
+ * The owner carried watches over between sessions (`/frontdesk`, #225): this
+ * session's tag changes and topic watches on the bot are now these, as the
+ * sidecar holds them; remembered for a restart.
+ */
+async function applyMovedWatches(
+  $: EngineInterface,
+  bot: string,
+  tags: PersistedTagOverride[],
+  topics: TopicWatchInfo[],
+): Promise<void> {
+  const watches = topics.map(persistedTopicWatch);
+  if (tags.length === 0) {
+    tagOverrides.delete(bot);
+  } else {
+    tagOverrides.set(bot, tags);
+  }
+  if (watches.length === 0) {
+    topicWatches.delete(bot);
+  } else {
+    topicWatches.set(bot, watches);
+  }
+  await rememberAttachments($, (saved) =>
+    withTopicWatches(withTagOverrides(saved, bot, tags), bot, watches),
+  );
+  updateStatus($);
+  $.ui.toast(
+    tags.length + watches.length === 0
+      ? `teleclaude: the owner moved this session's watches on ${bot} to the front desk`
+      : `teleclaude: the owner carried watches over to this session on ${bot}: ${tags.length} tag(s), ${watches.length} topic(s)`,
+  );
 }
 
 /** Forgets a watched topic of this session (its topic was closed). */

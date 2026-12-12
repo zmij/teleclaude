@@ -32674,7 +32674,7 @@ function parseRequestKind(record) {
       return { id, type, sessionId, range, by };
     }
     case "attach": {
-      const { ifUnattached, resume, takeover } = record;
+      const { ifUnattached, resume, takeover, frontDesk } = record;
       if (ifUnattached !== void 0 && typeof ifUnattached !== "boolean") {
         throw new ProtocolError("ifUnattached must be a boolean");
       }
@@ -32684,6 +32684,9 @@ function parseRequestKind(record) {
       if (takeover !== void 0 && typeof takeover !== "boolean") {
         throw new ProtocolError("takeover must be a boolean");
       }
+      if (frontDesk !== void 0 && typeof frontDesk !== "boolean") {
+        throw new ProtocolError("frontDesk must be a boolean");
+      }
       const identity = record.identity === void 0 ? void 0 : parseIdentityClaim(record.identity);
       return {
         id,
@@ -32692,6 +32695,7 @@ function parseRequestKind(record) {
         ...ifUnattached === true && { ifUnattached },
         ...resume === true && { resume },
         ...takeover === true && { takeover },
+        ...frontDesk !== void 0 && { frontDesk },
         ...identity !== void 0 && { identity }
       };
     }
@@ -34718,6 +34722,10 @@ var BOT_COMMANDS = {
   },
   inline: {
     description: "Inline mode: /inline [on [placeholder] | off]",
+    ownerOnly: true
+  },
+  frontdesk: {
+    description: "Make this session the front desk (in a session's own topic)",
     ownerOnly: true
   }
 };
@@ -42155,6 +42163,8 @@ Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : c
       return usageCommand(args, context.store);
     case "inline":
       return inlineCommand(args, context);
+    case "frontdesk":
+      return "Send /frontdesk in a session's own topic to make that session the front desk.";
   }
 }
 __name(answerCommand, "answerCommand");
@@ -47134,6 +47144,7 @@ var NOTICE_POLICY = {
   reattached: { quiet: true },
   detached: { quiet: true },
   disconnected: { quiet: true },
+  "front-desk": { quiet: true },
   restarting: { quiet: true },
   "offline-backlog": { quiet: true },
   "no-session": { quiet: false },
@@ -47911,8 +47922,14 @@ var Attachments = class {
   }
   #byConnection = /* @__PURE__ */ new Map();
   #bySession = /* @__PURE__ */ new Map();
-  /** Attached connections, oldest first: the first is the front desk. */
+  /** Attached connections, oldest first, except the first, which is the front desk. */
   #attached = [];
+  /** Connections that declared themselves front-desk capable. */
+  #capable = /* @__PURE__ */ new Set();
+  #pick;
+  constructor(options = {}) {
+    this.#pick = options.pick ?? ((candidates) => candidates[0]?.sessionId);
+  }
   /**
    * Registers a bridge connection for a session. A newer registration for the
    * same session replaces the older one; if the older one was attached, the
@@ -47945,35 +47962,37 @@ var Attachments = class {
     if (connection === void 0) {
       return { ok: false, error: "not-registered", effects: [] };
     }
+    if (options.capable !== void 0) {
+      this.#setCapableFlag(connection, options.capable);
+    }
     const label = this.#label(connection);
     const index = this.#index(connection);
     if (index >= 0) {
       if (options.front !== true || index === 0) {
         return { ok: true, effects: [] };
       }
-      const [entry2] = this.#attached.splice(index, 1);
-      if (entry2 !== void 0) {
-        this.#attached.unshift(entry2);
-      }
-      return {
-        ok: true,
-        effects: [{ kind: "owner", notice: "attached", text: `${label} is now the front desk.` }]
-      };
+      this.#toHead(index);
+      return { ok: true, effects: [this.#switched(connection, "taken over")] };
     }
     const effects = [];
     const entry = { connection, at: options.at ?? Date.now() };
     const replaced = options.replacing === void 0 ? void 0 : this.#bySession.get(options.replacing);
     const replacedIndex = replaced === void 0 ? -1 : this.#index(replaced);
+    const front = this.#attached[0]?.connection;
+    let standIn;
     if (replaced !== void 0 && replacedIndex >= 0) {
       this.#attached.splice(replacedIndex, 1, entry);
       effects.push(this.#detachedEvent(replaced, "taken-over", label));
     } else if (options.front === true) {
       this.#attached.unshift(entry);
+    } else if (front !== void 0 && !this.#capable.has(front) && this.#capable.has(connection)) {
+      this.#attached.unshift(entry);
+      standIn = front;
     } else {
       this.#attached.push(entry);
     }
     effects.push({ kind: "session", connection, event: { type: "attached" } });
-    const note = this.#frontDeskNote(connection);
+    const note = standIn === void 0 ? this.#frontDeskNote(connection) : "";
     effects.push(
       options.ifUnattached === true ? {
         kind: "owner",
@@ -47981,7 +48000,68 @@ var Attachments = class {
         text: `Attached to ${label} (reconnected).${note}`
       } : { kind: "owner", notice: "attached", text: `Attached to ${label}.${note}` }
     );
+    if (standIn !== void 0) {
+      effects.push(this.#switched(connection, `${this.#label(standIn)} was standing in`));
+    }
     return { ok: true, effects };
+  }
+  /**
+   * The owner's choice (`/frontdesk`): makes an attached session the front
+   * desk. Watches stay where they are; the caller offers to carry them over.
+   */
+  makeFront(sessionId) {
+    const connection = this.#bySession.get(sessionId);
+    const index = connection === void 0 ? -1 : this.#index(connection);
+    if (connection === void 0 || index < 0) {
+      return { ok: false, error: "not-attached", effects: [] };
+    }
+    if (index === 0) {
+      return { ok: true, changed: false, effects: [] };
+    }
+    const first = this.#attached[0]?.connection;
+    const previous = first === void 0 ? void 0 : this.#byConnection.get(first);
+    this.#toHead(index);
+    return {
+      ok: true,
+      changed: true,
+      ...previous !== void 0 && { previous },
+      effects: [this.#switched(connection, "chosen by the owner")]
+    };
+  }
+  /**
+   * A session declares (or stops declaring) itself front-desk capable. A
+   * capable session takes the role from a stand-in that is not; a front desk
+   * that stops being capable hands it to a capable one, if one is attached.
+   */
+  setCapable(sessionId, capable) {
+    const connection = this.#bySession.get(sessionId);
+    if (connection === void 0 || this.#capable.has(connection) === capable) {
+      return [];
+    }
+    this.#setCapableFlag(connection, capable);
+    const index = this.#index(connection);
+    const front = this.#attached[0]?.connection;
+    if (index < 0 || front === void 0) {
+      return [];
+    }
+    if (capable && index > 0 && !this.#capable.has(front)) {
+      this.#toHead(index);
+      return [this.#switched(connection, `${this.#label(front)} was standing in`)];
+    }
+    if (!capable && index === 0) {
+      const rest = this.#attached.slice(1).filter((entry) => this.#capable.has(entry.connection));
+      const next = this.#pickFrom(rest);
+      if (next !== void 0) {
+        this.#toHead(this.#index(next));
+        return [this.#switched(next, `${this.#label(connection)} is no longer capable`)];
+      }
+    }
+    return [];
+  }
+  /** Whether a session declared itself front-desk capable. */
+  isCapable(sessionId) {
+    const connection = this.#bySession.get(sessionId);
+    return connection !== void 0 && this.#capable.has(connection);
   }
   /** Detaches a session if it is attached; otherwise does nothing. */
   detach(sessionId) {
@@ -47993,11 +48073,7 @@ var Attachments = class {
     this.#attached.splice(index, 1);
     return [
       this.#detachedEvent(connection, "requested"),
-      {
-        kind: "owner",
-        notice: "detached",
-        text: `${this.#label(connection)} detached.${this.#nextFrontDesk(index)}`
-      }
+      this.#leftNotice(connection, index, "detached")
     ];
   }
   /** Whether a session may act for the bot: any attached session may. */
@@ -48062,10 +48138,73 @@ var Attachments = class {
     }
     return first.connection === connection ? ` It is the front desk; ${others} other session(s) attached.` : ` ${this.#label(first.connection)} stays the front desk.`;
   }
-  /** Who has the front desk now, when the session that was at `index` (now gone) had it. */
-  #nextFrontDesk(index) {
-    const next = this.#attached[0];
-    return index === 0 && next !== void 0 ? ` ${this.#label(next.connection)} is now the front desk.` : "";
+  /**
+   * The owner's notice about a session that left from `index` (already
+   * removed); when it was the front desk, it picks the next one and says so.
+   */
+  #leftNotice(connection, index, notice) {
+    const label = this.#label(connection);
+    if (index !== 0) {
+      return { kind: "owner", notice, text: `${label} ${notice}.` };
+    }
+    const next = this.#pickFrom(this.#attached);
+    if (next === void 0) {
+      const none = this.#capable.has(connection) ? " No front desk: no session is attached." : "";
+      return { kind: "owner", notice, text: `${label} ${notice}.${none}` };
+    }
+    this.#toHead(this.#index(next));
+    return {
+      kind: "owner",
+      notice,
+      text: `Front desk is now ${this.#label(next)} (${label} ${notice}).`
+    };
+  }
+  /** The next front desk among `entries`: a capable one the picker chooses, else the oldest. */
+  #pickFrom(entries) {
+    const candidates = [];
+    for (const { connection, at } of entries) {
+      const registration = this.#byConnection.get(connection);
+      if (registration !== void 0 && this.#capable.has(connection)) {
+        candidates.push({ ...registration, attachedAt: at });
+      }
+    }
+    if (candidates.length > 0) {
+      const picked = this.#pick(candidates);
+      const chosen = candidates.find((candidate) => candidate.sessionId === picked) ?? candidates[0];
+      return chosen?.connection;
+    }
+    let oldest;
+    for (const entry of entries) {
+      if (oldest === void 0 || entry.at < oldest.at) {
+        oldest = entry;
+      }
+    }
+    return oldest?.connection;
+  }
+  /** Moves the entry at `index` to the head: it becomes the front desk. */
+  #toHead(index) {
+    if (index <= 0) {
+      return;
+    }
+    const [entry] = this.#attached.splice(index, 1);
+    if (entry !== void 0) {
+      this.#attached.unshift(entry);
+    }
+  }
+  #setCapableFlag(connection, capable) {
+    if (capable) {
+      this.#capable.add(connection);
+    } else {
+      this.#capable.delete(connection);
+    }
+  }
+  /** The owner's notice that the front desk moved to `connection`, and why. */
+  #switched(connection, why) {
+    return {
+      kind: "owner",
+      notice: "front-desk",
+      text: `Front desk is now ${this.#label(connection)} (${why}).`
+    };
   }
   #remove(connection, reason) {
     const registration = this.#byConnection.get(connection);
@@ -48079,12 +48218,9 @@ var Attachments = class {
       if (reason !== void 0) {
         effects.push(this.#detachedEvent(connection, reason));
       }
-      effects.push({
-        kind: "owner",
-        notice: "disconnected",
-        text: `${registration.label} disconnected.${this.#nextFrontDesk(index)}`
-      });
+      effects.push(this.#leftNotice(connection, index, "disconnected"));
     }
+    this.#capable.delete(connection);
     this.#byConnection.delete(connection);
     if (this.#bySession.get(registration.sessionId) === connection) {
       this.#bySession.delete(registration.sessionId);
@@ -48150,6 +48286,18 @@ function offlineSetting(settings) {
   }
 }
 __name(offlineSetting, "offlineSetting");
+function frontDeskSetting(settings) {
+  if (settings === void 0) {
+    return void 0;
+  }
+  try {
+    const value = JSON.parse(settings).frontDesk;
+    return typeof value === "boolean" ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+__name(frontDeskSetting, "frontDeskSetting");
 
 // src/sidecar/server.ts
 var SETUP_MODE_REQUESTS = /* @__PURE__ */ new Set([
@@ -48168,11 +48316,14 @@ function offlineReply(name) {
 }
 __name(offlineReply, "offlineReply");
 var MAX_HELD_IN_MEMORY = 100;
+var ROLE_QUEUE_MAX = 50;
+var ROLE_QUEUE_MAX_AGE_MS = 30 * 6e4;
 var LIFECYCLE_NOTICES = /* @__PURE__ */ new Set([
   "attached",
   "reattached",
   "detached",
-  "disconnected"
+  "disconnected",
+  "front-desk"
 ]);
 var NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 var MAX_WRAPPER_DRAFTS = 64;
@@ -48209,7 +48360,7 @@ var SidecarServer = class {
   static {
     __name(this, "SidecarServer");
   }
-  #attachments = new Attachments();
+  #attachments;
   #connections = /* @__PURE__ */ new Map();
   /** The outcome of the request being handled, for metrics (ok, or the error code). */
   #requestContext = new AsyncLocalStorage2();
@@ -48246,6 +48397,13 @@ var SidecarServer = class {
   #offlineTold = /* @__PURE__ */ new Set();
   /** Messages held for detached sessions, by identity, when there is no store. */
   #heldInMemory = /* @__PURE__ */ new Map();
+  /**
+   * Messages each session got as the front desk and has not answered in
+   * their chat yet, by harness session id, with its name (#225, step 5).
+   */
+  #roleQueue = /* @__PURE__ */ new Map();
+  /** The owner's notice of the front desk's latest move, for the sessions' front-desk events. */
+  #frontDeskNote;
   /** A topic sync runs; another is wanted after it. */
   #syncing = false;
   #syncAgain = false;
@@ -48262,6 +48420,9 @@ var SidecarServer = class {
   #idleTimer;
   constructor(options) {
     this.#options = options;
+    this.#attachments = new Attachments(
+      options.pickFrontDesk === void 0 ? {} : { pick: options.pickFrontDesk }
+    );
     this.#server = createServer((socket) => this.#accept(socket));
   }
   /** Starts listening on a Unix socket path, accessible by the owning user only. */
@@ -48358,7 +48519,88 @@ var SidecarServer = class {
       type: "event",
       event: { type: "message", ...routed }
     });
+    this.#queueForRole(attached.sessionId, routed);
     return true;
+  }
+  /**
+   * Notes a message the front desk got as the role (#225, step 5): until it
+   * answers in that chat, the message moves to the next front desk if this
+   * session goes away.
+   */
+  #queueForRole(sessionId, message) {
+    const now = Date.now();
+    const queue = (this.#roleQueue.get(sessionId) ?? []).filter(
+      (queued) => now - queued.at < ROLE_QUEUE_MAX_AGE_MS
+    );
+    const name = this.#identities.get(sessionId)?.name ?? this.#attachments.bySession(sessionId)?.label;
+    queue.push({ message, at: now, ...name !== void 0 && { name } });
+    queue.splice(0, Math.max(0, queue.length - ROLE_QUEUE_MAX));
+    this.#roleQueue.set(sessionId, queue);
+  }
+  /** A session answered in a chat: what it got there as the front desk is answered. */
+  #answeredIn(sessionId, chatId) {
+    const queue = this.#roleQueue.get(sessionId);
+    if (queue === void 0) {
+      return;
+    }
+    const left = queue.filter((queued) => queued.message.chat.id !== chatId);
+    if (left.length === 0) {
+      this.#roleQueue.delete(sessionId);
+    } else {
+      this.#roleQueue.set(sessionId, left);
+    }
+  }
+  /** After the front desk moved (#225, step 5): the sessions are told who holds the role. */
+  #frontDeskMoved(previous, current) {
+    const note = this.#frontDeskNote ?? (current === void 0 ? "No front desk." : `Front desk is now ${current.label}.`);
+    this.#frontDeskNote = void 0;
+    const before = previous === void 0 ? void 0 : this.#attachments.attachedSession(previous);
+    if (before !== void 0 && before.sessionId !== current?.sessionId) {
+      this.#write(before.connection, {
+        type: "event",
+        event: { type: "front-desk", front: false, note }
+      });
+    }
+    if (current !== void 0 && previous !== void 0) {
+      this.#write(current.connection, {
+        type: "event",
+        event: { type: "front-desk", front: true, note }
+      });
+    }
+  }
+  /**
+   * The messages a session that went away got as the front desk and did not
+   * answer go to the front desk now, marked as meant for it (#225, step 5). A
+   * session still attached keeps its own: it answers them itself.
+   */
+  #moveRoleQueues() {
+    const now = Date.now();
+    for (const [sessionId, queue] of this.#roleQueue) {
+      if (this.#attachments.canSend(sessionId)) {
+        continue;
+      }
+      this.#roleQueue.delete(sessionId);
+      const front = this.#attachments.attached;
+      const fresh = queue.filter((queued) => now - queued.at < ROLE_QUEUE_MAX_AGE_MS);
+      if (front === void 0 || fresh.length === 0) {
+        continue;
+      }
+      for (const { message, name } of fresh) {
+        const moved = {
+          ...message,
+          meantFor: message.meantFor ?? {
+            session: name ?? "the previous front desk",
+            reason: "offline"
+          }
+        };
+        this.#write(this.#connectionFor(front, moved), {
+          type: "event",
+          event: { type: "message", ...moved }
+        });
+        this.#queueForRole(front.sessionId, moved);
+      }
+      this.#log(`${fresh.length} unanswered message(s) moved to the front desk`);
+    }
   }
   /**
    * Whether a message or press comes from someone other than the owner in a
@@ -48423,6 +48665,15 @@ var SidecarServer = class {
       own = void 0;
     }
     return own ?? this.#options.offlineRule ?? "hold";
+  }
+  /** Whether an identity's recorded settings declare it front-desk capable, if they say. */
+  #recordedFrontDesk(identity) {
+    try {
+      return frontDeskSetting(this.#options.sessions?.settings(identity));
+    } catch (error2) {
+      this.#log(`reading a session's settings failed: ${error2.message}`);
+      return void 0;
+    }
   }
   /**
    * The first message held for an away session gets one short reply, in the
@@ -48827,6 +49078,96 @@ var SidecarServer = class {
   get attachedLabel() {
     return this.#attachments.attached?.label;
   }
+  /**
+   * The owner's `/frontdesk` in a session's own topic (#225, step 5): makes
+   * the session attached under that identity the front desk. Nothing changes
+   * when it is not attached. `previous` is the session that had the role, with
+   * how many watches it holds (the owner may carry them over).
+   */
+  async makeFrontDesk(identity) {
+    const target = this.#identityTarget(identity);
+    if (target.session === void 0) {
+      return { status: "not-attached", name: target.name };
+    }
+    const result = this.#attachments.makeFront(target.session.sessionId);
+    if (!result.ok) {
+      return { status: "not-attached", name: target.name };
+    }
+    if (!result.changed) {
+      return { status: "already", name: target.name };
+    }
+    const previous = result.previous;
+    await this.#apply(result.effects);
+    this.#checkCommands();
+    return {
+      status: "moved",
+      name: target.name,
+      sessionId: target.session.sessionId,
+      ...previous !== void 0 && {
+        previous: {
+          sessionId: previous.sessionId,
+          name: this.#identities.get(previous.sessionId)?.name ?? previous.label,
+          watches: this.#watchCount(previous.sessionId)
+        }
+      }
+    };
+  }
+  /** How many tag changes and topic watches a session holds. */
+  #watchCount(sessionId) {
+    return (this.#tagOverrides.get(sessionId)?.length ?? 0) + (this.#topicWatches.get(sessionId)?.length ?? 0);
+  }
+  /**
+   * Carries one session's watches (tag changes and topic watches) over to
+   * another (`/frontdesk`'s button): the receiver's own win where both watch
+   * the same tag or topic. Both are told what they hold now. Returns how many
+   * moved; none when the giver holds none any more or the receiver is gone.
+   */
+  carryWatches(from, to) {
+    const receiver = this.#attachments.attachedSession(to);
+    if (receiver === void 0 || from === to) {
+      return 0;
+    }
+    const tags = this.#tagOverrides.get(from) ?? [];
+    const topics = this.#topicWatches.get(from) ?? [];
+    if (tags.length === 0 && topics.length === 0) {
+      return 0;
+    }
+    const ownTags = this.#tagOverrides.get(to) ?? [];
+    const mergedTags = [
+      ...tags.filter((override) => !ownTags.some((own) => own.tag === override.tag)),
+      ...ownTags
+    ].slice(-MAX_TAG_OVERRIDES);
+    const ownTopics = this.#topicWatches.get(to) ?? [];
+    const ownKeys = new Set(ownTopics.map((watch) => topicKey(watch.chatId, watch.threadId)));
+    const mergedTopics = [
+      ...topics.filter((watch) => !ownKeys.has(topicKey(watch.chatId, watch.threadId))),
+      ...ownTopics
+    ].slice(-MAX_SESSION_TOPIC_WATCHES);
+    this.#tagOverrides.delete(from);
+    this.#topicWatches.delete(from);
+    this.#setOrDelete(this.#tagOverrides, to, mergedTags);
+    this.#setOrDelete(this.#topicWatches, to, mergedTopics);
+    const giver = this.#attachments.attachedSession(from);
+    if (giver !== void 0) {
+      this.#write(giver.connection, {
+        type: "event",
+        event: { type: "watches", tagOverrides: [], topicWatches: [] }
+      });
+    }
+    this.#write(receiver.connection, {
+      type: "event",
+      event: { type: "watches", tagOverrides: mergedTags, topicWatches: mergedTopics }
+    });
+    this.#log(`watches carried over between sessions: ${tags.length + topics.length}`);
+    return tags.length + topics.length;
+  }
+  #setOrDelete(map, key, value) {
+    if (value.length === 0) {
+      map.delete(key);
+    } else {
+      map.set(key, value);
+    }
+  }
   /** How the attached session handles messages, when it delegates them. */
   get attachedDelegation() {
     const attached = this.#attachments.attached;
@@ -48988,11 +49329,15 @@ var SidecarServer = class {
       this.#options.onSessionsChange?.(all);
     }
     this.#syncTopics();
-    const attached = this.#attachments.attached?.sessionId;
+    const front = this.#attachments.attached;
+    const attached = front?.sessionId;
     if (attached !== this.#reportedAttached) {
+      const previous = this.#reportedAttached;
       this.#reportedAttached = attached;
+      this.#frontDeskMoved(previous, front);
       this.#options.onAttachedChange?.(this.attachedLabel, attached);
     }
+    this.#moveRoleQueues();
     const commands = this.attachedCommands;
     const key = JSON.stringify(commands);
     if (key !== this.#reportedCommands) {
@@ -49174,10 +49519,12 @@ var SidecarServer = class {
           return;
         }
         const takeover = deliberate && request.takeover === true;
+        const capable = request.frontDesk ?? (known === void 0 ? void 0 : this.#recordedFrontDesk(known.id)) ?? false;
         const result = this.#attachments.attach(sessionId, {
           ...!deliberate && { ifUnattached: true },
           ...takeover && holder !== void 0 && { replacing: holder.sessionId },
-          ...takeover && holder === void 0 && { front: true }
+          ...takeover && holder === void 0 && { front: true },
+          capable
         });
         if (!result.ok) {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
@@ -49447,6 +49794,8 @@ var SidecarServer = class {
           return;
         }
         this.#write(connection, { type: "response", id, ok: true });
+        const frontDesk = request.settings.frontDesk;
+        await this.#apply(this.#attachments.setCapable(sessionId, frontDesk === true));
         return;
       }
       case "commands": {
@@ -49852,6 +50201,7 @@ var SidecarServer = class {
           return;
         }
         try {
+          this.#answeredIn(sessionId, chatId);
           const threadId = this.#ownThread(sessionId, chatId, request);
           const sent = await media.send({
             ...request,
@@ -50156,6 +50506,7 @@ var SidecarServer = class {
           );
           return;
         }
+        this.#answeredIn(sessionId, chatId);
         const threadId = this.#ownThread(sessionId, chatId, request);
         let sent;
         try {
@@ -50566,6 +50917,9 @@ var SidecarServer = class {
       if (effect.kind === "session") {
         this.#write(effect.connection, { type: "event", event: effect.event });
       } else {
+        if (effect.text.startsWith("Front desk is now ")) {
+          this.#frontDeskNote = effect.text;
+        }
         await this.#notice(effect.notice, this.#options.ownerChatId, effect.text);
       }
     }
@@ -50738,6 +51092,7 @@ var STATUS_KINDS = /* @__PURE__ */ new Set([
   "reattached",
   "detached",
   "disconnected",
+  "front-desk",
   "restarting"
 ]);
 var RECENT = 5;
@@ -55219,6 +55574,26 @@ var MessageStore = class _MessageStore {
     ).run(row);
   }
   /**
+   * Records the pinned intro of the owner's General topic (#225), kept past
+   * the bot's retention so it can be edited when the front desk moves.
+   */
+  recordIntroMessage(chatId, messageId, text4, threadId, at = Date.now()) {
+    this.recordSent({ chatId, threadId, messageIds: [messageId], text: text4, by: "intro" }, at);
+    this.#db.prepare(
+      `UPDATE messages SET keep_until = ?, keep_reason = 'intro'
+         WHERE chat_id = ? AND message_id = ? AND sent_by = 'intro'`
+    ).run(KEEP_FOREVER, chatId, messageId);
+  }
+  /** The latest General intro recorded in a chat that isn't known to be deleted. */
+  introMessage(chatId) {
+    const row = this.#db.prepare(
+      `SELECT id, message_id, text FROM messages
+         WHERE chat_id = ? AND sent_by = 'intro' AND deleted_at IS NULL
+         ORDER BY id DESC LIMIT 1`
+    ).get(chatId);
+    return row === void 0 ? void 0 : { row: row.id, messageId: row.message_id, text: row.text ?? "" };
+  }
+  /**
    * Stores the buttons for a message about to be sent and returns Telegram's
    * keyboard for them: callback buttons carry `b:<id>`, never the label.
    * The ids are attached to the message once it is sent ({@link attachButtons}).
@@ -59164,6 +59539,7 @@ async function startSidecar(deps) {
       const text4 = dmTopicIntro(role, name, chatId === bot.ownerId, server.attachedLabel);
       const [messageId] = await deps.telegram.send(chatId, text4, { threadId, silent: true });
       if (role === "general" && chatId === bot.ownerId && messageId !== void 0) {
+        store.recordIntroMessage(chatId, messageId, text4, threadId, now());
         await deps.telegram.callApi("pinChatMessage", {
           chat_id: chatId,
           message_id: messageId,
@@ -59898,6 +60274,122 @@ async function startSidecar(deps) {
       await setReaction(chatId, messageId, ANSWERED_REACTION, true);
     }
   }, "answered");
+  const frontDeskOffers = /* @__PURE__ */ new Map();
+  let nextFrontDeskOffer = 1;
+  const frontDeskCommand = /* @__PURE__ */ __name(async (message) => {
+    const threadId = threadOf(message);
+    const identity2 = threadId === void 0 ? void 0 : sessionTopics.identityOf(threadId);
+    if (identity2 === void 0) {
+      const front = server.attachedLabel;
+      await answerIn(
+        message,
+        `Send /frontdesk in a session's own topic to make that session the front desk.${front === void 0 ? "" : ` The front desk is ${front}.`}`
+      );
+      return;
+    }
+    const choice = await server.makeFrontDesk(identity2);
+    if (choice.status === "not-attached") {
+      await answerIn(message, `${choice.name} is not attached; the front desk stays where it is.`);
+      return;
+    }
+    if (choice.status === "already") {
+      await answerIn(message, `${choice.name} is the front desk already.`);
+      return;
+    }
+    const previous = choice.previous;
+    const text4 = `${choice.name} is the front desk now.${previous === void 0 ? "" : ` ${previous.name} keeps its topic, its conversations and its watches.`}`;
+    if (previous === void 0 || previous.watches === 0) {
+      await answerIn(message, text4);
+      return;
+    }
+    const offer = nextFrontDeskOffer++;
+    frontDeskOffers.set(offer, {
+      from: previous.sessionId,
+      to: choice.sessionId,
+      name: previous.name
+    });
+    while (frontDeskOffers.size > 16) {
+      const oldest = frontDeskOffers.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      frontDeskOffers.delete(oldest);
+    }
+    const messageIds = await telegram.send(message.chat.id, text4, {
+      threadId,
+      replyMarkup: {
+        inline_keyboard: [
+          [
+            {
+              text: `Carry over ${previous.name}'s watches (${previous.watches})`,
+              callback_data: `fd:${offer}`
+            }
+          ]
+        ]
+      }
+    });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text4, by: "sidecar" });
+  }, "frontDeskCommand");
+  const onFrontDeskPress = /* @__PURE__ */ __name(async (press) => {
+    const match = /^fd:(\d+)$/.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    const answer2 = /* @__PURE__ */ __name(async (text4) => {
+      try {
+        await telegram.answerCallback(press.id, text4);
+      } catch (error2) {
+        log2(`answering a front desk press failed: ${error2.message}`);
+      }
+    }, "answer");
+    if (press.from.id !== bot.ownerId) {
+      await answer2("Only the bot's owner can do this.");
+      return true;
+    }
+    const offer = frontDeskOffers.get(Number(match[1]));
+    frontDeskOffers.delete(Number(match[1]));
+    const moved = offer === void 0 ? 0 : server.carryWatches(offer.from, offer.to);
+    await answer2(
+      moved > 0 ? `Carried over ${moved} watch(es).` : "Nothing to carry over: the watches are gone or this offer expired."
+    );
+    const pressed = press.message?.message_id;
+    if (pressed !== void 0 && pressed !== 0 && press.message !== void 0) {
+      try {
+        await telegram.callApi("editMessageReplyMarkup", {
+          chat_id: press.message.chat.id,
+          message_id: pressed,
+          reply_markup: { inline_keyboard: [] }
+        });
+      } catch (error2) {
+        log2(`removing the front desk button failed: ${error2.message}`);
+      }
+    }
+    return true;
+  }, "onFrontDeskPress");
+  const updateGeneralIntro = /* @__PURE__ */ __name(async () => {
+    try {
+      const intro = store.introMessage(bot.ownerId);
+      const front = server.attachedLabel;
+      if (intro === void 0 || front === void 0) {
+        return;
+      }
+      const text4 = dmTopicIntro("general", "General", true, front);
+      if (text4 === intro.text) {
+        return;
+      }
+      await deps.telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: intro.messageId,
+        text: text4
+      });
+      store.updateStatusText(intro.row, text4, now());
+    } catch (error2) {
+      const message = error2.message;
+      if (!/message is not modified/i.test(message)) {
+        log2(`updating General's intro failed: ${message}`);
+      }
+    }
+  }, "updateGeneralIntro");
   const answerBySidecar = /* @__PURE__ */ __name(async (message, decision) => {
     if (decision.action === "refuse") {
       events.info("message.refused", "refused a private message", {
@@ -59936,6 +60428,10 @@ async function startSidecar(deps) {
     }
     if (decision.action === "respond") {
       await answerResponse2(message, decision);
+      return;
+    }
+    if (decision.command === "frontdesk" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
+      await frontDeskCommand(message);
       return;
     }
     const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
@@ -61017,7 +61513,7 @@ async function startSidecar(deps) {
     },
     async (press) => {
       try {
-        if (!await admin.onPress(press) && !await permissions.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press)) {
+        if (!await admin.onPress(press) && !await onFrontDeskPress(press) && !await permissions.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press)) {
           await onCallback(press);
         }
       } catch (error2) {
@@ -62481,6 +62977,7 @@ async function startSidecar(deps) {
     }, "onSessionsChange"),
     onAttachedChange: /* @__PURE__ */ __name((label, sessionId) => {
       widgets.setDriver(label === void 0 ? void 0 : `session ${label}`);
+      void updateGeneralIntro();
       if (sessionId !== void 0) {
         setTimeout(() => {
           watch.flushQueue().catch((error2) => {

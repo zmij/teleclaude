@@ -68,6 +68,11 @@ export interface PersistedBot {
    * hold them, or give them to the front desk; absent: the bot's rule.
    */
   offline?: "hold" | "front-desk";
+  /**
+   * Whether this session may be the bot's front desk (#225, step 5): `/teleclaude frontdesk`, or
+   * the wrapper's `--front-desk`. Absent: not capable.
+   */
+  frontDesk?: boolean;
 }
 
 export interface PersistedAttachments {
@@ -120,12 +125,14 @@ export function readAttachments(value: unknown): PersistedAttachments {
     const tags = readTagOverrides((entry as { tagOverrides?: unknown }).tagOverrides);
     const topics = readTopicWatches((entry as { topicWatches?: unknown }).topicWatches);
     const offline = (entry as { offline?: unknown }).offline;
+    const frontDesk = (entry as { frontDesk?: unknown }).frontDesk;
     bots[bot] = {
       ...(delegation !== undefined && { delegation }),
       ...(handlers !== undefined && { widgetHandlers: handlers }),
       ...(tags !== undefined && { tagOverrides: tags }),
       ...(topics !== undefined && { topicWatches: topics }),
       ...((offline === "hold" || offline === "front-desk") && { offline }),
+      ...(typeof frontDesk === "boolean" && { frontDesk }),
     };
   }
   return { version: 1, bots };
@@ -292,6 +299,27 @@ export function withOffline(
   return {
     version: 1,
     bots: { ...state.bots, [bot]: offline === undefined ? rest : { ...rest, offline } },
+  };
+}
+
+/**
+ * Records whether this session declares itself front-desk capable on a bot
+ * (#225, step 5); `undefined` clears it (not capable). Only for a bot the
+ * session is attached to.
+ */
+export function withFrontDesk(
+  state: PersistedAttachments,
+  bot: string,
+  frontDesk: boolean | undefined,
+): PersistedAttachments {
+  const entry = state.bots[bot];
+  if (entry === undefined) {
+    return state;
+  }
+  const { frontDesk: _old, ...rest } = entry;
+  return {
+    version: 1,
+    bots: { ...state.bots, [bot]: frontDesk === undefined ? rest : { ...rest, frontDesk } },
   };
 }
 

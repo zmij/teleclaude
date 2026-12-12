@@ -12006,6 +12006,8 @@ Options of run:
                             offered to kill it (default 10m)
   --name <name>             the session's topic in the owner's chat, when it has topics
                             (default: the project folder's name)
+  --front-desk              the session may be the bot's front desk: it gets General and
+                            other people's messages when the role is free (see the docs)
   --debug                   log each event type claude emits (never message text)
 
 The owner's private chat with the bot (or the session's topic in it) becomes the
@@ -12035,7 +12037,7 @@ function parseArgs(argv) {
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
   }
-  const run2 = { keepShell: false, debug: false, extraArgs: [] };
+  const run2 = { keepShell: false, frontDesk: false, debug: false, extraArgs: [] };
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index];
     if (arg === "--") {
@@ -12051,6 +12053,10 @@ function parseArgs(argv) {
     }
     if (arg === "--debug") {
       run2.debug = true;
+      continue;
+    }
+    if (arg === "--front-desk") {
+      run2.frontDesk = true;
       continue;
     }
     if (arg === "--no-drafts") {
@@ -14847,6 +14853,9 @@ async function runOnce(options, deps, resume) {
   if (options.name !== void 0) {
     env.TELECLAUDE_NAME = options.name;
   }
+  if (options.frontDesk === true) {
+    env.TELECLAUDE_FRONT_DESK = "1";
+  }
   if (options.shell !== void 0) {
     env.SHELL = options.shell;
   }
@@ -15327,6 +15336,7 @@ async function runWrapper(run2) {
       cwd,
       ...run2.bot !== void 0 && { bot: run2.bot },
       name,
+      ...run2.frontDesk && { frontDesk: true },
       ...run2.permissionMode !== void 0 && { permissionMode: run2.permissionMode },
       ...shell !== void 0 && { shell },
       extraArgs: run2.extraArgs,

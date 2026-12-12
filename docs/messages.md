@@ -340,7 +340,7 @@ record of what it sent.
 - In groups a bare `/command` counts as the bot's when the bot declares it (Telegram adds `@bot`
   only when several bots declare the same command); `/command@your_bot` always does.
 - teleclaude answers `/help` and `/status` itself for anyone with access; `/allow`, `/revoke`,
-  `/users`, `/info`, `/usage` and `/inline` only for you, in your private chat.
+  `/users`, `/info`, `/usage`, `/inline` and `/frontdesk` only for you, in your private chat.
 
 ### Inline mode
 
