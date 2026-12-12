@@ -336,6 +336,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
       drafts,
       ...(stall !== undefined && { stall }),
       onWaiting: (waiting) => link.setWaiting(waiting),
+      onLimits: (reading) => link.reportLimits(reading),
     },
   );
   // What the previous run left: messages for claude, a turn it was cut off in.

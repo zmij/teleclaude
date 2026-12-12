@@ -238,6 +238,80 @@ describe("sidecar IPC with several sessions", () => {
     );
   });
 
+  it("fails the front desk over when it is out of usage limits (#225, step 6)", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await ctl({ type: "attach", sessionId: "a", frontDesk: true });
+    await ctl({ type: "attach", sessionId: "b", frontDesk: true });
+    const resetsAt = Date.now() + 2 * 60 * 60 * 1000;
+    // b is busier, but has headroom.
+    await ctl({
+      type: "limits",
+      sessionId: "b",
+      windows: [{ kind: "five_hour", percentUsed: 80 }],
+      limited: false,
+    });
+    await server.deliverMessage(incoming("unanswered by a"));
+    await vi.waitFor(() => expect(a.events).toContainEqual(messageEvent("unanswered by a")));
+
+    await ctl({
+      type: "limits",
+      sessionId: "a",
+      windows: [{ kind: "five_hour", percentUsed: 100, resetsAt }],
+      limited: true,
+      resetsAt,
+    });
+    await vi.waitFor(() =>
+      expect(owner.sent.at(-1)).toMatch(
+        /^Front desk is now project-b \(project-a is out of limits until (\w{3} )?\d\d:\d\d\)\.$/,
+      ),
+    );
+    await server.deliverMessage(incoming("for b now"));
+    // What a got as the front desk and did not answer moves to b, marked.
+    await vi.waitFor(() =>
+      expect(b.events).toContainEqual({
+        ...messageEvent("unanswered by a"),
+        meantFor: { session: "project-a", reason: "offline" },
+      }),
+    );
+    await vi.waitFor(() => expect(b.events).toContainEqual(messageEvent("for b now")));
+    expect(a.events).not.toContainEqual(messageEvent("for b now"));
+
+    // No switching back when a's limit lifts.
+    await ctl({ type: "limits", sessionId: "a", windows: [], limited: false });
+    await server.deliverMessage(incoming("still b"));
+    await vi.waitFor(() => expect(b.events).toContainEqual(messageEvent("still b")));
+  });
+
+  it("holds the front desk's messages while no session has headroom", async () => {
+    const a = await session("a");
+    await ctl({ type: "attach", sessionId: "a", frontDesk: true });
+    const resetsAt = Date.now() + 60 * 60 * 1000;
+    await ctl({ type: "limits", sessionId: "a", windows: [], limited: true, resetsAt });
+    await vi.waitFor(() =>
+      expect(owner.sent.at(-1)).toMatch(
+        /^No front desk: messages are held \(project-a is out of limits until (\w{3} )?\d\d:\d\d\)\.$/,
+      ),
+    );
+    expect(await server.deliverMessage(incoming("held"))).toBe(false);
+    expect(a.events).not.toContainEqual(messageEvent("held"));
+
+    await ctl({
+      type: "limits",
+      sessionId: "a",
+      windows: [{ kind: "five_hour", percentUsed: 0 }],
+      limited: false,
+    });
+    await vi.waitFor(() => expect(a.events).toContainEqual(messageEvent("held")));
+  });
+
+  it("refuses a usage reading from a session that is not attached", async () => {
+    await session("a");
+    await expect(
+      ctl({ type: "limits", sessionId: "a", windows: [], limited: false }),
+    ).rejects.toMatchObject({ code: "not-attached" });
+  });
+
   it("routes a press or a vote to the session that made the message or poll", async () => {
     const a = await session("a");
     const b = await session("b");

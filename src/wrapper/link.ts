@@ -8,7 +8,7 @@
 import type { Reply } from "../shared/client.js";
 import type { RequestBody, SessionEvent, WrapResult } from "../shared/protocol.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
-import type { OwnerMessage, TelegramOut } from "./conversion.js";
+import type { LimitsReading, OwnerMessage, TelegramOut } from "./conversion.js";
 
 function formatOf(options: {
   markdown?: boolean;
@@ -54,6 +54,8 @@ export class SidecarLink implements TelegramOut {
   readonly #onDraftStopped: ((draftId: number) => void) | undefined;
   readonly #onPress: ((event: ButtonPressEvent) => void) | undefined;
   #waiting = false;
+  /** The latest usage reading, sent again after a reconnect. */
+  #limits: LimitsReading | undefined;
   #sessionId: string | undefined;
   #wrapped: Wrapped | undefined;
   #waiters: (() => void)[] = [];
@@ -128,6 +130,9 @@ export class SidecarLink implements TelegramOut {
         );
         if (this.#waiting) {
           void this.#sendStatus(this.#wrapped);
+        }
+        if (this.#limits !== undefined) {
+          void this.#sendLimits(this.#wrapped, this.#limits);
         }
         failures = 0;
         for (const wake of this.#waiters.splice(0)) {
@@ -228,6 +233,33 @@ export class SidecarLink implements TelegramOut {
     const wrapped = this.#wrapped;
     if (wrapped !== undefined) {
       void this.#sendStatus(wrapped);
+    }
+  }
+
+  /**
+   * The session's usage reading (#225, step 6), for the sidecar to pick the
+   * front desk by. Sent again after a reconnect.
+   */
+  reportLimits(reading: LimitsReading): void {
+    this.#limits = reading;
+    const wrapped = this.#wrapped;
+    if (wrapped !== undefined) {
+      void this.#sendLimits(wrapped, reading);
+    }
+  }
+
+  async #sendLimits(wrapped: Wrapped, reading: LimitsReading): Promise<void> {
+    try {
+      await wrapped.connection.request({
+        type: "limits",
+        sessionId: wrapped.sessionId,
+        windows: reading.windows,
+        limited: reading.limited,
+        ...(reading.resetsAt !== undefined && { resetsAt: reading.resetsAt }),
+      });
+    } catch (error) {
+      // Not attached (yet): the next reading goes again.
+      this.#deps.debug(`reporting the usage reading failed: ${(error as Error).message}`);
     }
   }
 

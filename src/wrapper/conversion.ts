@@ -7,8 +7,10 @@
  * Telegram and claude's stdin sit behind {@link ConversionDeps}, so the logic
  * is tested with fakes. Nothing here logs what people or Claude wrote.
  */
+
+import { clockText } from "../shared/clock.js";
 import type { WrapperProgress } from "../shared/config.js";
-import type { SessionEvent } from "../shared/protocol.js";
+import type { LimitWindow, SessionEvent } from "../shared/protocol.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
 import type { KillOutcome, ToolMatch } from "./processes.js";
 import { STALL_CHECK_MS, type Stall, type StallSettings, StallTracker } from "./stall.js";
@@ -202,7 +204,124 @@ export function killText(line: string, outcome: KillOutcome): string {
  * going on after (claude has already retried what it retries itself), and
  * what to tell the owner about the others, which retrying won't fix.
  */
-const TRANSIENT_API_ERRORS = new Set(["overloaded", "server_error", "unknown"]);
+const TRANSIENT_API_ERRORS = new Set(["overloaded", "server_error", "unknown", "rate_limit"]);
+
+/**
+ * The session's usage reading from claude's `rate_limit_event` (#225, step 6):
+ * its windows, and whether a usage limit was hit, lifting at `resetsAt`.
+ */
+export interface LimitsReading {
+  windows: LimitWindow[];
+  limited: boolean;
+  /** ms since epoch. */
+  resetsAt?: number;
+}
+
+/**
+ * Reads a `rate_limit_event` record:
+ * `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"|"allowed_warning"|"rejected",
+ * "resetsAt":<s>,"rateLimitType":"five_hour","isUsingOverage":false,"utilization":0.4,
+ * "unifiedWindows":{"seven_day":{"utilization":0.4,"resetsAt":<s>,"status":"allowed"}}}}`.
+ * A rejected status (not covered by overage) is a usage limit hit. Undefined when it is none.
+ */
+export function rateLimitOf(record: Record<string, unknown>): LimitsReading | undefined {
+  const info = record.rate_limit_info;
+  if (record.type !== "rate_limit_event" || typeof info !== "object" || info === null) {
+    return undefined;
+  }
+  const { status, resetsAt, rateLimitType, isUsingOverage, utilization, unifiedWindows } =
+    info as Record<string, unknown>;
+  const ms = (seconds: unknown): number | undefined =>
+    typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
+      ? Math.round(seconds * 1000)
+      : undefined;
+  // Utilization is a fraction of the window.
+  const percent = (fraction: number) => Math.round(Math.max(0, fraction) * 1000) / 10;
+  const windows: LimitWindow[] = [];
+  if (typeof unifiedWindows === "object" && unifiedWindows !== null) {
+    for (const [kind, value] of Object.entries(unifiedWindows as Record<string, unknown>)) {
+      if (typeof value !== "object" || value === null) {
+        continue;
+      }
+      const window = value as Record<string, unknown>;
+      if (typeof window.utilization !== "number" || !Number.isFinite(window.utilization)) {
+        continue;
+      }
+      const at = ms(window.resetsAt);
+      windows.push({
+        kind: kind.slice(0, 40),
+        percentUsed: percent(window.utilization),
+        ...(at !== undefined && { resetsAt: at }),
+      });
+    }
+  }
+  if (
+    windows.length === 0 &&
+    typeof rateLimitType === "string" &&
+    rateLimitType !== "" &&
+    typeof utilization === "number" &&
+    Number.isFinite(utilization)
+  ) {
+    const at = ms(resetsAt);
+    windows.push({
+      kind: rateLimitType.slice(0, 40),
+      percentUsed: percent(utilization),
+      ...(at !== undefined && { resetsAt: at }),
+    });
+  }
+  const limited = status === "rejected" && isUsingOverage !== true;
+  const at = ms(resetsAt);
+  return {
+    windows: windows.slice(0, 8),
+    limited,
+    ...(limited && at !== undefined && { resetsAt: at }),
+  };
+}
+
+/**
+ * Whether an assistant record is claude's usage-limit message ("Claude AI
+ * usage limit reached|<reset, s>", "You've hit your limit · resets 3pm"):
+ * then a usage limit, with its reset time when the text carries one.
+ */
+export function usageLimitOf(record: Record<string, unknown>): { resetsAt?: number } | undefined {
+  for (const block of contentBlocks(record)) {
+    if (block.type !== "text" || typeof block.text !== "string") {
+      continue;
+    }
+    const text = block.text.trim();
+    if (!/usage limit reached|hit your (usage )?limit/i.test(text)) {
+      continue;
+    }
+    const epoch = /\|(\d{9,11})\b/.exec(text);
+    return epoch === null ? {} : { resetsAt: Number(epoch[1]) * 1000 };
+  }
+  return undefined;
+}
+
+/** Waiting past a usage limit's reset before going on, for clocks that differ a little. */
+export const LIMIT_RESUME_SLACK_MS = 30_000;
+
+/** A pause for a usage limit: its number (for the buttons), the reset, the notice and the timer. */
+interface Pause {
+  n: number;
+  until: number | undefined;
+  statusId?: number | undefined;
+  timer?: Timer;
+}
+
+/** The buttons under the "paused until" notice of a usage limit. */
+export function pauseButtons(pause: number): AskButton[][] {
+  return [
+    [
+      { text: "▶️ Resume now", label: `limit:${pause}:resume` },
+      { text: "✖ Cancel", label: `limit:${pause}:cancel` },
+    ],
+  ];
+}
+
+/** What claude is told when a usage limit lifts (or the owner resumes): go on. */
+export const LIMIT_CONTINUE_PROMPT =
+  "The usage limit that stopped your last turn has lifted. Continue where you left off.";
 const API_ERROR_HINTS: Record<string, string> = {
   authentication_failed: "Claude's login failed: log in again on this machine (claude /login).",
   oauth_org_not_allowed: "this organisation isn't allowed for the login on this machine.",
@@ -600,6 +719,12 @@ export class Conversation {
   #pid: number | undefined;
   /** The owner stopped a stalled turn to go on: the note to go on follows its end. */
   #continueAfterStop = false;
+  /** claude's latest rate-limit event said a usage limit was hit (#225, step 6). */
+  #usageLimit: { resetsAt?: number } | undefined;
+  /** Paused by a usage limit: nothing goes to claude until it lifts or the owner decides. */
+  #pause: Pause | undefined;
+  #nextPause = 1;
+  readonly #onLimits: ((reading: LimitsReading) => void) | undefined;
 
   constructor(
     deps: ConversionDeps,
@@ -610,9 +735,12 @@ export class Conversation {
       stall?: StallSettings;
       /** Something now waits for the owner (a question, a permission), or nothing does. */
       onWaiting?: (waiting: boolean) => void;
+      /** claude reported a usage reading (a `rate_limit_event`). */
+      onLimits?: (reading: LimitsReading) => void;
     },
   ) {
     this.#deps = deps;
+    this.#onLimits = options.onLimits;
     this.#progress = options.progress;
     this.#drafts = options.drafts ?? true;
     this.#asks = new Asks({
@@ -676,7 +804,17 @@ export class Conversation {
 
   /** Whether a turn is running (or a message is waiting for claude to start one). */
   get busy(): boolean {
-    return this.#turn !== undefined || this.#submitted || this.#retryTimer !== undefined;
+    return (
+      this.#turn !== undefined ||
+      this.#submitted ||
+      this.#retryTimer !== undefined ||
+      this.#pause !== undefined
+    );
+  }
+
+  /** Paused by a usage limit (#225, step 6). */
+  get paused(): boolean {
+    return this.#pause !== undefined;
   }
 
   /** Owner messages waiting for a turn. */
@@ -765,6 +903,18 @@ export class Conversation {
       }
       return;
     }
+    if (type === "rate_limit_event") {
+      const reading = rateLimitOf(record);
+      if (reading !== undefined) {
+        this.#usageLimit = reading.limited
+          ? reading.resetsAt === undefined
+            ? {}
+            : { resetsAt: reading.resetsAt }
+          : undefined;
+        this.#onLimits?.(reading);
+      }
+      return;
+    }
     const topLevel = record.parent_tool_use_id === null || record.parent_tool_use_id === undefined;
     // Anything from claude shows it (or one of its subagents) is alive.
     this.#stall?.activity(
@@ -785,7 +935,13 @@ export class Conversation {
       if (topLevel) {
         // The message is complete: what the draft showed of it is sent below.
         turn.streamText = "";
-        const apiError = apiErrorOf(record);
+        let apiError = apiErrorOf(record);
+        const usageLimit = usageLimitOf(record);
+        if (usageLimit !== undefined && (apiError === "rate_limit" || apiError === "unknown")) {
+          // The usage-limit message: a limit even when no rate-limit event said so.
+          apiError = "rate_limit";
+          this.#usageLimit = { ...this.#usageLimit, ...usageLimit };
+        }
         if (apiError !== undefined) {
           // claude's own "API Error: …" text is no answer: the end of the turn
           // goes on after it, or tells the owner what went wrong.
@@ -842,6 +998,16 @@ export class Conversation {
    * a progress line, or one under a question or permission request.
    */
   onButtonPress(event: ButtonPressEvent): void {
+    const limit = /^limit:(\d+):(resume|cancel)$/.exec(event.label);
+    if (limit !== null) {
+      const pause = this.#pause;
+      if (pause === undefined || pause.n !== Number(limit[1])) {
+        this.#deps.debug("a press under an earlier pause; ignored");
+        return;
+      }
+      this.#endPause(pause, limit[2] === "resume" ? "resume" : "cancel");
+      return;
+    }
     const stall = /^stall:(\d+):(kill|stop|cont|wait)$/.exec(event.label);
     if (stall !== null) {
       this.#onStallPress(Number(stall[1]), stall[2] as StallChoice);
@@ -914,6 +1080,18 @@ export class Conversation {
     }
     this.#queue.push(prompt);
     this.#save();
+    const pause = this.#pause;
+    if (pause !== undefined) {
+      // Out of usage limits: it waits for the reset (or the owner's Resume).
+      const waiting = this.#queue.length;
+      const when = this.#untilText(pause.until);
+      this.#enqueue(async () => {
+        await this.#deps.out.send(`⏸ Queued (${waiting} waiting): paused${when}.`, {
+          silent: true,
+        });
+      });
+      return;
+    }
     if (this.#cut !== undefined) {
       // A message instead of a button: go on with the cut turn, then this.
       this.#resolveCut("continue");
@@ -1105,6 +1283,10 @@ export class Conversation {
       this.#resolveCut("drop");
       return;
     }
+    if (this.#pause !== undefined) {
+      this.#endPause(this.#pause, "cancel");
+      return;
+    }
     if (this.#retryWaiting) {
       this.#dropRetry("⏹ Not going on after the API error.", "/stop");
       this.#pump();
@@ -1216,6 +1398,11 @@ export class Conversation {
    * retrying wouldn't help.
    */
   #onApiError(kind: string): void {
+    if (kind === "rate_limit" && this.#usageLimit !== undefined) {
+      // A usage limit, not a plain 429: wait for its reset (#225, step 6).
+      this.#startPause(this.#usageLimit.resetsAt);
+      return;
+    }
     if (!TRANSIENT_API_ERRORS.has(kind)) {
       this.#retries = 0;
       this.#retryStatusId = undefined;
@@ -1244,7 +1431,11 @@ export class Conversation {
     }
     this.#retries += 1;
     const wait = Math.min(FIRST_RETRY_MS * 2 ** (this.#retries - 1), MAX_RETRY_MS);
-    const text = `⚠️ The connection to Claude's API failed; going on in ${formatSpan(wait)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
+    const what =
+      kind === "rate_limit"
+        ? "Claude's API is rate limiting (a short limit, not the usage limit)"
+        : "The connection to Claude's API failed";
+    const text = `⚠️ ${what}; going on in ${formatSpan(wait)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
     this.#deps.log(`going on after the API error in ${Math.round(wait / 1000)} s`);
     this.#enqueue(async () => {
       if (this.#retryStatusId !== undefined) {
@@ -1265,6 +1456,71 @@ export class Conversation {
       this.#stall?.submitted(this.#deps.now());
       this.#armStall();
     });
+  }
+
+  /**
+   * A usage limit stopped the turn (#225, step 6): a silent "paused until"
+   * notice with Resume now and Cancel; the owner's messages wait. At the
+   * reset (or on Resume), claude is told to go on, then the messages follow.
+   */
+  #startPause(until: number | undefined): void {
+    this.#retries = 0;
+    this.#retryStatusId = undefined;
+    this.#pause?.timer?.cancel();
+    const pause: Pause = { n: this.#nextPause++, until };
+    this.#pause = pause;
+    const when = this.#untilText(until);
+    this.#deps.log(
+      `paused by a usage limit${until === undefined ? "" : ` for ${formatSpan(Math.max(0, until - this.#deps.now()))}`}`,
+    );
+    this.#enqueue(async () => {
+      const ids = await this.#deps.out.send(
+        `⏸ Paused${when} (usage limit). Your messages wait; Claude goes on by itself${until === undefined ? " when you resume" : " at the reset"}.`,
+        { silent: true, buttons: pauseButtons(pause.n) },
+      );
+      pause.statusId = ids?.[ids.length - 1];
+    });
+    if (until !== undefined) {
+      const wait = Math.max(0, until - this.#deps.now()) + LIMIT_RESUME_SLACK_MS;
+      pause.timer = this.#deps.setTimer(wait, () => this.#endPause(pause, "reset"));
+    }
+  }
+
+  /** The pause ends: at the reset, on Resume now (both go on), or on Cancel (or /stop). */
+  #endPause(pause: Pause, how: "reset" | "resume" | "cancel"): void {
+    if (this.#pause !== pause) {
+      return;
+    }
+    this.#pause = undefined;
+    pause.timer?.cancel();
+    if (how !== "cancel") {
+      this.#usageLimit = undefined;
+      this.#queue.unshift(LIMIT_CONTINUE_PROMPT);
+      this.#save();
+    }
+    this.#deps.log(`the usage-limit pause ended (${how})`);
+    const waiting = this.#queue.length - (how === "cancel" ? 0 : 1);
+    const text =
+      how === "reset"
+        ? "▶️ The usage limit lifted: going on."
+        : how === "resume"
+          ? "▶️ Resumed before the usage limit's reset."
+          : `✖ Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
+    this.#enqueue(async () => {
+      // Read here: the notice may still have been on its way.
+      const statusId = pause.statusId;
+      if (statusId !== undefined) {
+        await this.#deps.out.edit(statusId, text, { removeButtons: true });
+      } else {
+        await this.#deps.out.send(text, { silent: true });
+      }
+    });
+    this.#pump();
+  }
+
+  /** " until 14:05", or nothing when the time is unknown. */
+  #untilText(until: number | undefined): string {
+    return until === undefined ? "" : ` until ${clockText(until, this.#deps.now())}`;
   }
 
   /** A turn ended well after going on from API errors: the status says so. */

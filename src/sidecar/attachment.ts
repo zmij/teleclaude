@@ -1,4 +1,5 @@
 import type { DetachReason, SessionEvent } from "../shared/protocol.js";
+import { hasHeadroom, type UsageReading, untilText } from "./limits.js";
 import type { NoticeKind } from "./notices.js";
 
 /**
@@ -50,7 +51,8 @@ export interface AttachedRegistration extends Registration {
 /**
  * Picks the front desk among the capable candidates (attached sessions, in
  * attach order); returns the session id of one of them. The default takes the
- * oldest. Picking by the sessions' usage limits (#225, step 6) plugs in here.
+ * oldest. The candidates come in order of preference: those with headroom
+ * (not out of usage limits), least used first, then the rest (#225, step 6).
  */
 export type FrontDeskPicker = (candidates: readonly AttachedRegistration[]) => string | undefined;
 
@@ -102,9 +104,15 @@ export class Attachments {
   /** Connections that declared themselves front-desk capable. */
   readonly #capable = new Set<ConnectionId>();
   readonly #pick: FrontDeskPicker;
+  /** The latest usage reading of each connection that reported one (#225, step 6). */
+  readonly #readings = new Map<ConnectionId, UsageReading>();
+  readonly #now: () => number;
+  readonly #timeZone: string | undefined;
 
-  constructor(options: { pick?: FrontDeskPicker } = {}) {
+  constructor(options: { pick?: FrontDeskPicker; now?: () => number; timeZone?: string } = {}) {
     this.#pick = options.pick ?? ((candidates) => candidates[0]?.sessionId);
+    this.#now = options.now ?? Date.now;
+    this.#timeZone = options.timeZone;
   }
 
   /**
@@ -160,6 +168,7 @@ export class Attachments {
     const replacedIndex = replaced === undefined ? -1 : this.#index(replaced);
     const front = this.#attached[0]?.connection;
     let standIn: ConnectionId | undefined;
+    let limitedFront: ConnectionId | undefined;
     if (replaced !== undefined && replacedIndex >= 0) {
       // It takes the replaced session's place, front desk included.
       this.#attached.splice(replacedIndex, 1, entry);
@@ -170,11 +179,21 @@ export class Attachments {
       // A capable session takes the role from one standing in for want of any.
       this.#attached.unshift(entry);
       standIn = front;
+    } else if (
+      front !== undefined &&
+      this.#capable.has(connection) &&
+      !this.#headroom(front) &&
+      this.#headroom(connection)
+    ) {
+      // A capable session with headroom takes the role from one out of limits.
+      this.#attached.unshift(entry);
+      limitedFront = front;
     } else {
       this.#attached.push(entry);
     }
     effects.push({ kind: "session", connection, event: { type: "attached" } });
-    const note = standIn === undefined ? this.#frontDeskNote(connection) : "";
+    const note =
+      standIn === undefined && limitedFront === undefined ? this.#frontDeskNote(connection) : "";
     effects.push(
       options.ifUnattached === true
         ? {
@@ -186,6 +205,9 @@ export class Attachments {
     );
     if (standIn !== undefined) {
       effects.push(this.#switched(connection, `${this.#label(standIn)} was standing in`));
+    }
+    if (limitedFront !== undefined) {
+      effects.push(this.#switched(connection, this.#outOfLimits(limitedFront)));
     }
     return { ok: true, effects };
   }
@@ -243,6 +265,94 @@ export class Attachments {
       }
     }
     return [];
+  }
+
+  /**
+   * A session's usage reading (#225, step 6). When the front desk is out of
+   * limits, the role fails over to a capable session with headroom; when none
+   * has any, the owner is told messages are held. Nothing switches back when
+   * a limit lifts.
+   */
+  setUsage(sessionId: string, reading: UsageReading): Effect[] {
+    const connection = this.#bySession.get(sessionId);
+    if (connection === undefined) {
+      return [];
+    }
+    const before = this.#readings.get(connection);
+    this.#readings.set(connection, reading);
+    const front = this.#attached[0]?.connection;
+    if (front === undefined || this.#index(connection) < 0 || this.#headroom(front)) {
+      return [];
+    }
+    // The same limit again from the front desk: the owner was told already.
+    const wasLimited = !hasHeadroom(before, this.#now());
+    if (connection === front && wasLimited && before?.resetsAt === reading.resetsAt) {
+      return [];
+    }
+    // Another session still out of limits changes nothing.
+    if (connection !== front && !this.#headroom(connection)) {
+      return [];
+    }
+    return this.failOver();
+  }
+
+  /**
+   * When the front desk is out of limits: hands the role to a capable session
+   * with headroom, or says messages are held when none has any. Also run when
+   * a limit lifts, so a session whose limit lifted first takes over.
+   */
+  failOver(): Effect[] {
+    const front = this.#attached[0]?.connection;
+    if (front === undefined || this.#headroom(front)) {
+      return [];
+    }
+    const rest = this.#attached
+      .slice(1)
+      .filter((entry) => this.#capable.has(entry.connection) && this.#headroom(entry.connection));
+    const next = this.#pickFrom(rest);
+    if (next !== undefined) {
+      this.#toHead(this.#index(next));
+      return [this.#switched(next, this.#outOfLimits(front))];
+    }
+    return [
+      {
+        kind: "owner",
+        notice: "front-desk",
+        text: `No front desk: messages are held (${this.#outOfLimits(front)}).`,
+      },
+    ];
+  }
+
+  /** The latest usage reading of a session, if it reported one. */
+  usage(sessionId: string): UsageReading | undefined {
+    const connection = this.#bySession.get(sessionId);
+    return connection === undefined ? undefined : this.#readings.get(connection);
+  }
+
+  /** Whether a session can take messages: it is not out of usage limits. */
+  hasHeadroom(sessionId: string): boolean {
+    const connection = this.#bySession.get(sessionId);
+    return connection === undefined || this.#headroom(connection);
+  }
+
+  /** Whether the front desk is out of limits now (messages to it are held). */
+  frontLimited(): boolean {
+    const front = this.#attached[0]?.connection;
+    return front !== undefined && !this.#headroom(front);
+  }
+
+  /** The earliest time an attached session's limit lifts, for a timer. */
+  nextReset(): number | undefined {
+    const now = this.#now();
+    let next: number | undefined;
+    for (const { connection } of this.#attached) {
+      const reading = this.#readings.get(connection);
+      const at = reading?.limited === true ? reading.resetsAt : undefined;
+      if (at !== undefined && at > now && (next === undefined || at < next)) {
+        next = at;
+      }
+    }
+    return next;
   }
 
   /** Whether a session declared itself front-desk capable. */
@@ -377,6 +487,12 @@ export class Attachments {
       }
     }
     if (candidates.length > 0) {
+      // With headroom first, least used first; the sort is stable, so attach order breaks ties.
+      const rank = (candidate: AttachedRegistration) =>
+        this.#headroom(candidate.connection)
+          ? (this.#readings.get(candidate.connection)?.percentUsed ?? 0)
+          : Number.POSITIVE_INFINITY;
+      candidates.sort((a, b) => rank(a) - rank(b));
       const picked = this.#pick(candidates);
       const chosen =
         candidates.find((candidate) => candidate.sessionId === picked) ?? candidates[0];
@@ -400,6 +516,17 @@ export class Attachments {
     if (entry !== undefined) {
       this.#attached.unshift(entry);
     }
+  }
+
+  /** Whether a connection can take messages: not out of usage limits. */
+  #headroom(connection: ConnectionId): boolean {
+    return hasHeadroom(this.#readings.get(connection), this.#now());
+  }
+
+  /** "X is out of limits until 14:05". */
+  #outOfLimits(connection: ConnectionId): string {
+    const until = untilText(this.#readings.get(connection)?.resetsAt, this.#now(), this.#timeZone);
+    return `${this.#label(connection)} is out of limits${until}`;
   }
 
   #setCapableFlag(connection: ConnectionId, capable: boolean): void {
@@ -435,6 +562,7 @@ export class Attachments {
       effects.push(this.#leftNotice(connection, index, "disconnected"));
     }
     this.#capable.delete(connection);
+    this.#readings.delete(connection);
     this.#byConnection.delete(connection);
     if (this.#bySession.get(registration.sessionId) === connection) {
       this.#bySession.delete(registration.sessionId);

@@ -473,6 +473,51 @@ export type Request = RequestKind & { meter?: Meter };
 export const WRAP_STATUSES = ["online", "waiting"] as const;
 export type WrapStatus = (typeof WRAP_STATUSES)[number];
 
+/** One rate-limit window of a `limits` report (#225, step 6). */
+export interface LimitWindow {
+  /** Which window: `five_hour`, `seven_day`, ... */
+  kind: string;
+  /** How much of it is used, 0 to 100 (past 100 on an exceeded spend limit). */
+  percentUsed: number;
+  /** When it resets, ms since epoch. */
+  resetsAt?: number;
+}
+
+/** At most this many windows in a `limits` report. */
+const MAX_LIMIT_WINDOWS = 8;
+
+function parseLimitWindows(value: unknown): LimitWindow[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value) || value.length > MAX_LIMIT_WINDOWS) {
+    throw new ProtocolError(`windows must be an array of at most ${MAX_LIMIT_WINDOWS}`);
+  }
+  return value.map((item: unknown) => {
+    if (typeof item !== "object" || item === null) {
+      throw new ProtocolError("a window must be an object");
+    }
+    const record = item as Record<string, unknown>;
+    const kind = field(record, "kind", 40);
+    const { percentUsed, resetsAt } = record;
+    if (typeof percentUsed !== "number" || !Number.isFinite(percentUsed) || percentUsed < 0) {
+      throw new ProtocolError("percentUsed must be a number from 0");
+    }
+    return {
+      kind,
+      percentUsed,
+      ...(resetsAt !== undefined && { resetsAt: parseResetsAt(resetsAt) }),
+    };
+  });
+}
+
+function parseResetsAt(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new ProtocolError("resetsAt must be a time in ms since epoch");
+  }
+  return value;
+}
+
 type RequestKind =
   | { id: number; type: "register"; sessionId: string; label: string }
   /**
@@ -492,6 +537,19 @@ type RequestKind =
   | { id: number; type: "wrap-status"; sessionId: string; status: WrapStatus }
   /** What a turn spent since its last metered request, with no message (the turn's end). */
   | { id: number; type: "meter"; sessionId: string }
+  /**
+   * The session's usage reading (#225, step 6): its rate-limit windows, and
+   * whether it is out of limits until `resetsAt` (ms since epoch). The sidecar
+   * keeps the latest per session and picks and fails over the front desk by it.
+   */
+  | {
+      id: number;
+      type: "limits";
+      sessionId: string;
+      windows: LimitWindow[];
+      limited: boolean;
+      resetsAt?: number;
+    }
   /** The bot's token roll-up (the owner's and control session's view). */
   | { id: number; type: "usage"; sessionId: string; range: UsageRange; by: UsageBy }
   /**
@@ -2007,6 +2065,20 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError(`status must be one of ${WRAP_STATUSES.join(", ")}`);
       }
       return { id, type, sessionId, status: status as WrapStatus };
+    }
+    case "limits": {
+      const { limited, resetsAt } = record;
+      if (typeof limited !== "boolean") {
+        throw new ProtocolError("limited must be a boolean");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        windows: parseLimitWindows(record.windows),
+        limited,
+        ...(resetsAt !== undefined && { resetsAt: parseResetsAt(resetsAt) }),
+      };
     }
     case "usage": {
       const range = record.range ?? "today";

@@ -15,6 +15,9 @@ import {
   FIRST_RETRY_MS,
   formatSpan,
   interruptLine,
+  LIMIT_CONTINUE_PROMPT,
+  LIMIT_RESUME_SLACK_MS,
+  type LimitsReading,
   MAX_ARG,
   MAX_PROGRESS_LINES,
   MAX_QUEUED,
@@ -23,6 +26,8 @@ import {
   type OwnerMessage,
   ownerPrompt,
   PROGRESS_INTERVAL_MS,
+  pauseButtons,
+  rateLimitOf,
   recoverButtons,
   restartPrompt,
   STALL_CONTINUE_PROMPT,
@@ -30,6 +35,7 @@ import {
   type TelegramOut,
   type TurnRecord,
   TYPING_REFRESH_MS,
+  usageLimitOf,
   userLine,
 } from "./conversion.js";
 import type { KillOutcome } from "./processes.js";
@@ -141,6 +147,7 @@ function setup(progress: WrapperProgress = "line", drafts = false) {
   const stdin: string[] = [];
   const logs: string[] = [];
   const waiting: boolean[] = [];
+  const limits: LimitsReading[] = [];
   const conversation = new Conversation(
     {
       out,
@@ -149,10 +156,15 @@ function setup(progress: WrapperProgress = "line", drafts = false) {
       log: (line) => logs.push(line),
       debug: () => {},
     },
-    { progress, drafts, onWaiting: (value) => waiting.push(value) },
+    {
+      progress,
+      drafts,
+      onWaiting: (value) => waiting.push(value),
+      onLimits: (reading) => limits.push(reading),
+    },
   );
   conversation.attach((line) => stdin.push(line), { connecting: false });
-  return { out, clock, stdin, logs, waiting, conversation };
+  return { out, clock, stdin, logs, waiting, limits, conversation };
 }
 
 function owner(text: string, extra: Partial<OwnerMessage> = {}): OwnerMessage {
@@ -1127,12 +1139,12 @@ describe("Conversation after API errors", () => {
   it("tells the owner about one retrying won't fix, and doesn't go on", async () => {
     const { out, clock, stdin, conversation } = setup("line");
     await conversation.onOwnerMessage(owner("work"));
-    fail(conversation, "rate_limit");
+    fail(conversation, "billing_error");
     clock.advance(MAX_RETRY_MS);
     await conversation.settled();
     expect(stdin).toHaveLength(1);
     expect(out.sent.map((m) => m.text)).toEqual([
-      expect.stringMatching(/^⚠️ Claude's API refused the turn \(rate_limit\): /),
+      expect.stringMatching(/^⚠️ Claude's API refused the turn \(billing_error\): /),
     ]);
     expect(conversation.busy).toBe(false);
   });
@@ -1160,6 +1172,162 @@ describe("Conversation after API errors", () => {
     await conversation.settled();
     expect(stdin).toHaveLength(2);
     expect(out.edits.at(-1)?.text).toMatch(/your message comes first/);
+  });
+});
+
+/** claude's rate-limit event, as stream-json prints it (resetsAt in seconds). */
+const rateLimitEvent = (status: string, resetsAt: number, utilization = 0.4) => ({
+  type: "rate_limit_event",
+  rate_limit_info: {
+    status,
+    resetsAt,
+    rateLimitType: "five_hour",
+    isUsingOverage: false,
+    unifiedWindows: {
+      five_hour: { utilization, resetsAt, status },
+      seven_day: { utilization: 0.25, resetsAt: resetsAt + 86_400, status: "allowed" },
+    },
+  },
+  uuid: "u",
+  session_id: "s",
+});
+
+describe("rateLimitOf and usageLimitOf (#225, step 6)", () => {
+  it("reads the windows as percentages, and a rejected status as a limit", () => {
+    expect(rateLimitOf(rateLimitEvent("allowed", 1_800_000_000))).toEqual({
+      windows: [
+        { kind: "five_hour", percentUsed: 40, resetsAt: 1_800_000_000_000 },
+        { kind: "seven_day", percentUsed: 25, resetsAt: 1_800_086_400_000 },
+      ],
+      limited: false,
+    });
+    expect(rateLimitOf(rateLimitEvent("rejected", 1_800_000_000, 1))).toMatchObject({
+      limited: true,
+      resetsAt: 1_800_000_000_000,
+    });
+    expect(rateLimitOf({ type: "assistant" })).toBeUndefined();
+  });
+
+  it("does not count a rejection overage covers", () => {
+    const event = rateLimitEvent("rejected", 1_800_000_000, 1);
+    event.rate_limit_info.isUsingOverage = true;
+    expect(rateLimitOf(event)?.limited).toBe(false);
+  });
+
+  it("finds claude's usage-limit message and its reset", () => {
+    expect(usageLimitOf(assistant(text("Claude AI usage limit reached|1800000000")))).toEqual({
+      resetsAt: 1_800_000_000_000,
+    });
+    expect(usageLimitOf(assistant(text("You've hit your limit · resets 3pm")))).toEqual({});
+    expect(usageLimitOf(assistant(text("Done.")))).toBeUndefined();
+  });
+});
+
+describe("Conversation at a usage limit (#225, step 6)", () => {
+  const limitHit = (conversation: Conversation, resetsAtMs: number) => {
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(rateLimitEvent("rejected", Math.round(resetsAtMs / 1000), 1));
+    conversation.onOutput(apiFailure("rate_limit"));
+    conversation.onOutput(result());
+  };
+
+  it("reports each reading", () => {
+    const { limits, conversation } = setup("line");
+    conversation.onOutput(rateLimitEvent("allowed", 1_800_000_000));
+    expect(limits).toHaveLength(1);
+    expect(limits[0]?.limited).toBe(false);
+  });
+
+  it("retries a plain 429 with a back-off, with no pause", async () => {
+    const { out, clock, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("work"));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(apiFailure("rate_limit"));
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(conversation.paused).toBe(false);
+    expect(out.sent[0]?.text).toMatch(/rate limiting .*going on in 5 s \(attempt 1 of 5\)/);
+    clock.advance(FIRST_RETRY_MS);
+    expect(stdin[1]).toBe(userLine(CONTINUE_PROMPT));
+  });
+
+  it("pauses until the reset, queues the owner's messages, then goes on", async () => {
+    const { out, clock, stdin, conversation } = setup("line");
+    const resetsAt = Math.ceil((clock.now + 2 * 3_600_000) / 1000) * 1000;
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, resetsAt);
+    await conversation.settled();
+    expect(conversation.paused).toBe(true);
+    const notice = out.sent[0];
+    expect(notice).toMatchObject({ silent: true, buttons: pauseButtons(1) });
+    expect(notice?.text).toMatch(/^⏸ Paused until (\w{3} )?\d\d:\d\d \(usage limit\)/);
+
+    await conversation.onOwnerMessage(owner("later"));
+    await conversation.settled();
+    expect(stdin).toHaveLength(1);
+    expect(out.sent.at(-1)?.text).toMatch(/^⏸ Queued \(1 waiting\): paused until /);
+
+    clock.advance(resetsAt - clock.now + LIMIT_RESUME_SLACK_MS - 1);
+    expect(stdin).toHaveLength(1);
+    clock.advance(1);
+    await conversation.settled();
+    expect(stdin[1]).toBe(userLine(LIMIT_CONTINUE_PROMPT));
+    expect(out.edits.at(-1)).toEqual({
+      id: notice?.id,
+      text: "▶️ The usage limit lifted: going on.",
+      removeButtons: true,
+    });
+    conversation.onOutput(result());
+    expect(stdin[2]).toBe(userLine("later"));
+  });
+
+  it("goes on at once on Resume now", async () => {
+    const { out, clock, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, clock.now + 3_600_000);
+    await conversation.settled();
+    conversation.onButtonPress(press(out.sent[0]?.id ?? 0, "limit:1:resume"));
+    await conversation.settled();
+    expect(conversation.paused).toBe(false);
+    expect(stdin[1]).toBe(userLine(LIMIT_CONTINUE_PROMPT));
+    expect(out.edits.at(-1)?.text).toBe("▶️ Resumed before the usage limit's reset.");
+    // The reset timer does nothing more.
+    clock.advance(2 * 3_600_000);
+    expect(stdin).toHaveLength(2);
+  });
+
+  it("does not go on after Cancel (or /stop); waiting messages go", async () => {
+    const { out, clock, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, clock.now + 3_600_000);
+    await conversation.onOwnerMessage(owner("later"));
+    await conversation.settled();
+    conversation.onButtonPress(press(out.sent[0]?.id ?? 0, "limit:1:cancel"));
+    await conversation.settled();
+    expect(stdin[1]).toBe(userLine("later"));
+    expect(out.edits.at(-1)?.text).toBe(
+      "✖ Not going on after the usage limit. 1 waiting message(s) go now.",
+    );
+
+    conversation.onOutput(result());
+    limitHit(conversation, clock.now + 3_600_000);
+    await conversation.onOwnerMessage(owner("/stop", { command: { name: "stop", args: "" } }));
+    await conversation.settled();
+    expect(conversation.paused).toBe(false);
+    clock.advance(2 * 3_600_000);
+    expect(stdin).toHaveLength(2);
+  });
+
+  it("pauses on claude's usage-limit message even without a rejected event", async () => {
+    const { clock, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("work"));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput({
+      ...assistant(text(`Claude AI usage limit reached|${Math.round(clock.now / 1000) + 3600}`)),
+      error: "rate_limit",
+    });
+    conversation.onOutput(result());
+    expect(conversation.paused).toBe(true);
   });
 });
 

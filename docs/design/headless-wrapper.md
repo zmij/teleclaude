@@ -150,8 +150,18 @@ after 5 s, doubling up to 5 min, for at most 5 attempts in a row, it writes a us
 claude to continue where it left off (re-sending the owner's message could repeat work already
 done). One silent status message says so and is edited in place: the wait and attempt, "went on"
 once a turn ends well, or that it gave up. `/stop` or an owner message during the wait ends it.
-Other kinds (authentication, billing, rate limits, an invalid request) are reported with a hint
-and not retried.
+Other kinds (authentication, billing, an invalid request) are reported with a hint and not
+retried.
+
+**Rate and usage limits.** `rate_limit` is either kind. claude prints a `rate_limit_event` with
+each reading (`rate_limit_info`: `status`, `resetsAt` in seconds, `unifiedWindows` with each
+window's `utilization` as a fraction); the wrapper reports each to the sidecar as the session's
+usage reading. When the latest one is `rejected` (and overage doesn't cover it), or the error's
+text is claude's "usage limit reached", it is a usage limit: the wrapper pauses with a silent
+"⏸ Paused until 14:05 (usage limit)" and ▶️ Resume now / ✖ Cancel, queues the owner's messages,
+and at the reset (plus 30 s) tells claude the limit lifted and to continue. Otherwise it is a
+plain 429 and is retried like a transient kind. See
+[limits and failover](multi-session.md#as-built-step-6).
 
 **Where the transcript goes.** In a bot without private-chat topics, the owner's main DM: busy
 sessions make that chat noisy, which is the user's choice. In a bot with private-chat topics
