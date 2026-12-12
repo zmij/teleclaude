@@ -1,7 +1,7 @@
 # Several sessions on one bot: design
 
-Status: proposal; steps 1–2 built (session identity, several attached sessions;
-[#225](https://github.com/zmij/teleclaude/issues/225)). Follows the design decisions on
+Status: proposal; steps 1–2 built (session identity, several attached sessions), and reply
+routing from step 4 ([#225](https://github.com/zmij/teleclaude/issues/225)). Follows the design decisions on
 [#2](https://github.com/zmij/teleclaude/issues/2) and the [headless wrapper](headless-wrapper.md).
 
 Before step 2 a bot had one attached session at a time, and attaching another took over. With headless
@@ -95,8 +95,11 @@ drops, the next oldest takes over, and the owner is told. Attaching with
 `/teleclaude connect <bot> takeover` makes the newcomer the front desk (or, under an identity a
 live session holds, replaces that session in its place). A button press, vote or reaction on a
 message or poll a session made goes to that session while it is attached, else to the front
-desk; the sidecar remembers the makers in memory only, so a sidecar restart sends them to the
-front desk. The owner's DM messages in a wrapper's own topic go to that wrapper. Polling and
+desk. A reply to a message a session sent goes to that session too (rule 2, built ahead of step
+4), in groups and in the owner's DM; another person's DM goes to the front desk whatever it
+replies to. The store records who made each message and poll by identity (`made_by`, schema 43,
+pruned with the message retention and with the identity), so both survive a sidecar restart and
+a session coming back under a new harness session id. The owner's DM messages in a wrapper's own topic go to that wrapper. Polling and
 health notices go to every attached session. Every request is checked against the session that
 sent it. `status` and the read-only `sessions` tool and `ctl sessions` verb list the attached
 sessions (identity, name, project, host, user, attached since, the front-desk mark). Not yet:

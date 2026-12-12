@@ -159,6 +159,23 @@ export const IDENTITY_SETTINGS_SCHEMA = `
   );
 `;
 
+/**
+ * What each session made (schema 43, #225): messages it sent and polls it
+ * created, by `chat:message` or `poll:<id>`, with the identity it was attached
+ * under. Replies, button presses, votes and reactions on them go back to that
+ * session while it is attached (creator and reply routing), across sidecar
+ * restarts. Pruned with the bot's message retention, and with the identity.
+ */
+export const MADE_BY_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS made_by (
+    key      TEXT    PRIMARY KEY,  -- 'chat:message' or 'poll:<id>'
+    identity TEXT    NOT NULL,     -- session_identities.id
+    made_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS made_by_made_at ON made_by (made_at);
+  CREATE INDEX IF NOT EXISTS made_by_identity ON made_by (identity);
+`;
+
 /** "proj (1a2b3c4d)", the label a session attached with, as a name: "proj". */
 function nameOfLabel(label: string): string {
   return label.replace(/\s*\([0-9a-f]{6,}\)\s*$/i, "").trim() || label;
@@ -332,6 +349,10 @@ export class SessionStore {
   readonly #touchIdentity;
   readonly #deleteIdentity;
   readonly #unlinkIdentity;
+  readonly #noteMade;
+  readonly #madeBy;
+  readonly #forgetMade;
+  readonly #pruneMade;
   readonly #makeId: (at: number) => string;
 
   constructor(db: DatabaseSync, makeId: (at: number) => string) {
@@ -374,6 +395,31 @@ export class SessionStore {
     `);
     this.#deleteIdentity = db.prepare("DELETE FROM session_identities WHERE id = ?");
     this.#unlinkIdentity = db.prepare("UPDATE sessions SET identity = NULL WHERE identity = ?");
+    this.#noteMade = db.prepare(`
+      INSERT INTO made_by (key, identity, made_at) VALUES (?, ?, ?)
+      ON CONFLICT (key) DO UPDATE SET identity = excluded.identity, made_at = excluded.made_at
+    `);
+    this.#madeBy = db.prepare("SELECT identity FROM made_by WHERE key = ?");
+    this.#forgetMade = db.prepare("DELETE FROM made_by WHERE identity = ?");
+    this.#pruneMade = db.prepare("DELETE FROM made_by WHERE made_at < ?");
+  }
+
+  /** Records that the session under `identity` made these (`chat:message`, `poll:<id>`). */
+  noteMade(identity: string, keys: readonly string[], at = Date.now()): void {
+    for (const key of keys) {
+      this.#noteMade.run(key, identity, at);
+    }
+  }
+
+  /** The identity that made a message or poll, if recorded. */
+  madeBy(key: string): string | undefined {
+    const row = this.#madeBy.get(key) as { identity: string } | undefined;
+    return row?.identity;
+  }
+
+  /** Forgets what was made before `before` (ms since epoch), with the bot's message retention. */
+  pruneMadeBefore(before: number): number {
+    return Number(this.#pruneMade.run(before).changes);
   }
 
   /**
@@ -437,6 +483,7 @@ export class SessionStore {
   /** Drops an identity and everything kept under it (`forget`); false when it was unknown. */
   forgetIdentity(id: string): boolean {
     this.#clearSettings.run(id);
+    this.#forgetMade.run(id);
     this.#unlinkIdentity.run(id);
     return Number(this.#deleteIdentity.run(id).changes) > 0;
   }

@@ -53,6 +53,7 @@ import {
 } from "./routing.js";
 import {
   IDENTITY_SETTINGS_SCHEMA,
+  MADE_BY_SCHEMA,
   SESSION_IDENTITIES_SCHEMA,
   SESSION_SETTINGS_SCHEMA,
   SESSIONS_SCHEMA,
@@ -98,7 +99,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 42;
+const SCHEMA_VERSION = 43;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -915,6 +916,7 @@ export class MessageStore {
     if (version < 42) {
       upgradeToIdentities(db, (at) => uuidv7(at));
     }
+    db.exec(MADE_BY_SCHEMA); // 42 → 43: what each session made, for creator and reply routing
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
@@ -2362,6 +2364,7 @@ export class MessageStore {
     this.#dropOrphans(before);
     this.polls.pruneClosedBefore(before);
     this.admin.pruneBefore(before);
+    this.sessions.pruneMadeBefore(before);
     return Number(result.changes);
   }
 

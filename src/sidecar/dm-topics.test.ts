@@ -284,7 +284,7 @@ describe("the dm_topics table", () => {
     expect(store.dmTopics.get(OWNER, "status")).toBe(9);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
     check.close();
   });
 });
