@@ -353,7 +353,7 @@ answer for that project.
 **The session's topic while it is detached.** Telegram can't close a topic in a private chat:
 `closeForumTopic` and `reopenForumTopic` work in forum supergroups only, while private chats with
 topics allow only creating, editing and deleting topics. So the sidecar marks the topic instead.
-Its name gets the 🔴 prefix, as the [headless wrapper](headless-wrapper.md) already does, and goes
+Its name gets a 🔴 suffix, as the [headless wrapper](headless-wrapper.md) already does, and goes
 back to 🟢 on reattach. The first message the owner writes there while the session is detached
 gets one short reply in that topic: the session is offline, and what happens to the message (held,
 or passed to the front desk). The detach and the reattach themselves are noted in Status. A group

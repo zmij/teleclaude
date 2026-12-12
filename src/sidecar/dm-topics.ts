@@ -159,11 +159,42 @@ export interface DmTopicsDeps {
   hasDmAccess: (userId: number) => boolean;
   /** Creates a topic in a private chat; returns its thread id. */
   create: (chatId: number, name: string) => Promise<number>;
+  /**
+   * Posts a topic's first message right after the sidecar creates it: Telegram
+   * clients do not show a topic that holds no message (#225).
+   */
+  intro?: (chatId: number, threadId: number, role: DmTopicRole, name: string) => Promise<void>;
   /** A session identity's name, for making its topic again when it is gone. */
   sessionName?: (identity: string) => string | undefined;
   store: DmTopicStore;
   now: () => number;
   log: (text: string) => void;
+}
+
+/**
+ * The first message of a topic the sidecar creates in a private chat: what
+ * the topic is for. `frontDesk` is the front-desk session's name, if any.
+ */
+export function dmTopicIntro(
+  role: DmTopicRole,
+  name: string,
+  owner: boolean,
+  frontDesk?: string | undefined,
+): string {
+  if (role === "general") {
+    if (!owner) {
+      return "Messages here go to the bot.";
+    }
+    const desk = frontDesk === undefined ? "the front desk session" : `the front desk (${frontDesk})`;
+    return `Front desk: messages here, and those outside any topic, go to ${desk}.`;
+  }
+  if (role === "status") {
+    return "Status: the bot's status and notices about sessions.";
+  }
+  if (role.startsWith("session:")) {
+    return `${name}: messages here go to this session.`;
+  }
+  return `${name}: messages here go to this session.`;
 }
 
 export class DmTopics {
@@ -360,6 +391,17 @@ export class DmTopics {
     return this.#create(chatId, role, label ?? topicName(role));
   }
 
+  /** Posts a new topic's first message; a failure is logged, the topic kept. */
+  async #intro(chatId: number, threadId: number, role: DmTopicRole, name: string): Promise<void> {
+    try {
+      await this.#deps.intro?.(chatId, threadId, role, name);
+    } catch (error) {
+      this.#deps.log(
+        `the first message of the ${name} topic in chat ${chatId} failed: ${(error as Error).message}`,
+      );
+    }
+  }
+
   #create(chatId: number, role: DmTopicRole, name = topicName(role)): Promise<number | undefined> {
     const key = `${chatId}:${role}`;
     const failed = this.#failedAt.get(key);
@@ -375,6 +417,7 @@ export class DmTopics {
         const threadId = await this.#deps.create(chatId, name);
         this.#deps.store.set(chatId, role, threadId, this.#deps.now());
         this.#failedAt.delete(key);
+        await this.#intro(chatId, threadId, role, name);
         return threadId;
       } catch (error) {
         this.#failedAt.set(key, this.#deps.now());

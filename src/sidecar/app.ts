@@ -76,7 +76,7 @@ import { BoostService } from "./boosts.js";
 import { CodeCommands } from "./code-commands.js";
 import { CommandTopics } from "./command-topics.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
-import { DmThreads, DmTopics, dmTopicPort, sessionRole } from "./dm-topics.js";
+import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { GithubProxy } from "./github-proxy.js";
 import { GithubUsers } from "./github-users.js";
 import { GuardService } from "./guard.js";
@@ -471,6 +471,19 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         throw new Error("Telegram returned no topic");
       }
       return topic.message_thread_id;
+    },
+    // Telegram clients hide a topic with no message in it, so every topic the
+    // sidecar creates gets a first message (#225).
+    intro: async (chatId, threadId, role, name) => {
+      const text = dmTopicIntro(role, name, chatId === bot.ownerId, server.attachedLabel);
+      const [messageId] = await deps.telegram.send(chatId, text, { threadId, silent: true });
+      if (role === "general" && chatId === bot.ownerId && messageId !== undefined) {
+        await deps.telegram.callApi("pinChatMessage", {
+          chat_id: chatId,
+          message_id: messageId,
+          disable_notification: true,
+        });
+      }
     },
     sessionName: (identity) => store.sessions.identity(identity)?.name,
     store: store.dmTopics,

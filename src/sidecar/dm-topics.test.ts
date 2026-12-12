@@ -9,6 +9,7 @@ import {
   DmThreads,
   DmTopicStore,
   DmTopics,
+  dmTopicIntro,
   dmTopicPort,
   MAX_NAMED_TOPICS,
   sessionRole,
@@ -92,6 +93,51 @@ describe("DmTopics", () => {
     t.advance(TOPICS_ENABLED_TTL_MS);
     expect(await t.dm.thread(OWNER, "general")).toBe(100);
     expect(t.enabledCalls()).toBe(2);
+  });
+
+  it("posts a first message in every topic it creates, so clients show it (#225)", async () => {
+    const intros: { chatId: number; threadId: number; role: string; name: string }[] = [];
+    const t = topics({
+      intro: async (chatId, threadId, role, name) => {
+        intros.push({ chatId, threadId, role, name });
+      },
+    });
+    await t.dm.ensure(OWNER);
+    const session = await t.dm.sessionTopic("id-a", "alpha");
+    const named = await t.dm.named("poc");
+    expect(intros).toEqual([
+      { chatId: OWNER, threadId: 100, role: "general", name: "General" },
+      { chatId: OWNER, threadId: 101, role: "status", name: "Status" },
+      { chatId: OWNER, threadId: session, role: sessionRole("id-a"), name: "alpha" },
+      { chatId: OWNER, threadId: named, role: "topic:poc", name: "poc" },
+    ]);
+    // Known topics are not introduced again.
+    await t.dm.ensure(OWNER);
+    await t.dm.sessionTopic("id-a", "alpha");
+    expect(intros).toHaveLength(4);
+  });
+
+  it("keeps a topic whose first message fails, and logs it", async () => {
+    const logs: string[] = [];
+    const t = topics({
+      intro: async () => {
+        throw new Error("Bad Request: thread not found");
+      },
+      log: (text) => logs.push(text),
+    });
+    expect(await t.dm.thread(OWNER, "general")).toBe(100);
+    expect(logs.some((l) => l.includes("first message of the General topic"))).toBe(true);
+  });
+
+  it("says in each first message what the topic is for", () => {
+    expect(dmTopicIntro("general", "General", true, "alpha")).toBe(
+      "Front desk: messages here, and those outside any topic, go to the front desk (alpha).",
+    );
+    expect(dmTopicIntro("general", "General", false)).toBe("Messages here go to the bot.");
+    expect(dmTopicIntro("status", "Status", true)).toContain("Status:");
+    expect(dmTopicIntro(sessionRole("x"), "alpha", true)).toBe(
+      "alpha: messages here go to this session.",
+    );
   });
 
   it("creates nothing when turned off", async () => {

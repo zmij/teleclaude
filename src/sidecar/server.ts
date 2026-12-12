@@ -534,10 +534,16 @@ export const TOPIC_STATUS_DELAY_MS = 5_000;
 /** The longest topic name Telegram takes. */
 const TOPIC_NAME_LIMIT = 128;
 
-/** A topic's name with its status mark, within Telegram's limit. */
+/**
+ * A topic's name with its status mark after it, within Telegram's limit. The
+ * mark goes last: a private chat's client draws a topic's icon from the first
+ * emoji of its name, so a leading mark would show twice (#225).
+ */
 export function statusTopicName(status: TopicStatus, name: string): string {
-  const full = Array.from(`${TOPIC_STATUS_MARKS[status]} ${name}`);
-  return full.length <= TOPIC_NAME_LIMIT ? full.join("") : full.slice(0, TOPIC_NAME_LIMIT).join("");
+  const mark = ` ${TOPIC_STATUS_MARKS[status]}`;
+  const room = TOPIC_NAME_LIMIT - Array.from(mark).length;
+  const chars = Array.from(name);
+  return `${chars.length <= room ? name : chars.slice(0, room).join("")}${mark}`;
 }
 
 interface TopicStatusState {

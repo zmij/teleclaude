@@ -19,11 +19,11 @@ import {
 } from "../src/sidecar/server.js";
 
 describe("statusTopicName", () => {
-  it("puts the status mark before the name, within Telegram's 128 characters", () => {
-    expect(statusTopicName("waiting", "project")).toBe("⏳ project");
+  it("puts the status mark after the name, within Telegram's 128 characters", () => {
+    expect(statusTopicName("waiting", "project")).toBe("project ⏳");
     const long = statusTopicName("offline", "x".repeat(200));
     expect(Array.from(long)).toHaveLength(128);
-    expect(long.startsWith("🔴 x")).toBe(true);
+    expect(long.endsWith("x 🔴")).toBe(true);
   });
 });
 
@@ -866,9 +866,9 @@ describe("sidecar IPC with several sessions", () => {
       const a = await session("a");
       await ctl({ type: "attach", sessionId: "a" });
       const wrapped = await wrapper("a");
-      await vi.waitFor(() => expect(renames).toEqual([[77, "🟢 project"]]));
+      await vi.waitFor(() => expect(renames).toEqual([[77, "project 🟢"]]));
       await wrapped.connection.request({ type: "wrap-status", sessionId: "a", status: "waiting" });
-      await vi.waitFor(() => expect(renames.at(-1)).toEqual([77, "⏳ project"]));
+      await vi.waitFor(() => expect(renames.at(-1)).toEqual([77, "project ⏳"]));
       // Waiting and answered within the delay: no rename at all.
       await wrapped.connection.request({ type: "wrap-status", sessionId: "a", status: "online" });
       await wrapped.connection.request({ type: "wrap-status", sessionId: "a", status: "waiting" });
@@ -879,7 +879,7 @@ describe("sidecar IPC with several sessions", () => {
         a.bridge.request({ type: "wrap-status", sessionId: "a", status: "online" }),
       ).rejects.toMatchObject({ code: "not-attached" });
       wrapped.connection.close();
-      await vi.waitFor(() => expect(renames.at(-1)).toEqual([77, "🔴 project"]));
+      await vi.waitFor(() => expect(renames.at(-1)).toEqual([77, "project 🔴"]));
       expect(renames).toHaveLength(3);
     });
 
@@ -1483,8 +1483,8 @@ describe("sidecar IPC: threaded DMs per session (#225)", () => {
     await vi.waitFor(() =>
       expect(renames).toEqual(
         expect.arrayContaining([
-          [topics.known(alpha), "🟢 alpha"],
-          [topics.known(beta), "🟢 beta"],
+          [topics.known(alpha), "alpha 🟢"],
+          [topics.known(beta), "beta 🟢"],
         ]),
       ),
     );
@@ -1530,7 +1530,7 @@ describe("sidecar IPC: threaded DMs per session (#225)", () => {
     await vi.waitFor(() => expect(topics.topics.size).toBe(2));
     const thread = topics.known(beta);
     await ctl({ type: "detach", sessionId: "b" });
-    await vi.waitFor(() => expect(renames).toContainEqual([thread, "🔴 beta"]));
+    await vi.waitFor(() => expect(renames).toContainEqual([thread, "beta 🔴"]));
     const detached = owner.all.find((sent) => sent.text.startsWith("project-b detached"));
     expect(detached?.threadId).toBe(topics.statusThread);
 
@@ -1543,12 +1543,12 @@ describe("sidecar IPC: threaded DMs per session (#225)", () => {
 
     await attach("b", "beta", beta);
     await vi.waitFor(() => expect(texts(b.events)).toEqual(["first", "second"]));
-    await vi.waitFor(() => expect(renames.at(-1)).toEqual([thread, "🟢 beta"]));
+    await vi.waitFor(() => expect(renames.at(-1)).toEqual([thread, "beta 🟢"]));
     expect(texts(a.events)).toEqual([]);
 
     // Away again: the reply comes once more.
     await ctl({ type: "detach", sessionId: "b" });
-    await vi.waitFor(() => expect(renames.at(-1)).toEqual([thread, "🔴 beta"]));
+    await vi.waitFor(() => expect(renames.at(-1)).toEqual([thread, "beta 🔴"]));
     await server.deliverMessage(inThread("third", thread));
     expect(owner.all.filter((sent) => sent.text === offlineReply("beta"))).toHaveLength(2);
   });
