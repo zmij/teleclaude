@@ -125,11 +125,23 @@ describe("doctor", () => {
 
   it("reports an invalid config with its error, never a token", async () => {
     const file = await writeConfig(
-      `telegram:\n  mybot:\n    api-key: "${FAKE_TOKEN}"\n    bogus: 1\n`,
+      `telegram:\n  mybot:\n    api-key: "${FAKE_TOKEN}"\n    retention: soon\n`,
     );
     const report = await runDoctor(await deps({ configFile: file }));
     expect(check(report, "config").status).toBe("fail");
     expect(JSON.stringify(report)).not.toContain(FAKE_TOKEN);
+  });
+
+  it("warns about unknown keys the config had, by path, never a value", async () => {
+    const file = await writeConfig(
+      `telegram:\n  mybot:\n    api-key: "${FAKE_TOKEN}"\n    owner-id: 1\n    bogus: secret-ish\n`,
+    );
+    const report = await runDoctor(await deps({ configFile: file }));
+    const warned = report.checks.find(
+      (entry) => entry.name === "config" && entry.status === "warn",
+    );
+    expect(warned?.detail).toMatch(/telegram\.mybot: ignored unknown key "bogus"/);
+    expect(JSON.stringify(report)).not.toContain("secret-ish");
   });
 
   it("fails an old Node", async () => {

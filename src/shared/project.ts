@@ -1,5 +1,6 @@
 import { parse } from "yaml";
 import { type CommandConfig, ConfigError, parseCommandEntries } from "./config.js";
+import { checkUnknownKeys, collectUnknownKeys } from "./unknown-keys.js";
 
 /**
  * A project's teleclaude file (by default `.claude/teleclaude.md`), owned by
@@ -14,6 +15,8 @@ import { type CommandConfig, ConfigError, parseCommandEntries } from "./config.j
 export interface ProjectSettings {
   commands: Record<string, CommandConfig>;
   instructions?: string;
+  /** Unknown frontmatter keys, ignored (a file written for a newer teleclaude). */
+  warnings?: string[];
 }
 
 /** The default location, relative to the project directory. */
@@ -38,6 +41,7 @@ export function parseProjectFile(
   }
   let body = text.replace(/^﻿/, "");
   let commands = new Map<string, CommandConfig>();
+  let warnings: string[] = [];
   const match = FRONTMATTER.exec(body);
   if (match !== null) {
     let front: unknown;
@@ -52,15 +56,11 @@ export function parseProjectFile(
       if (typeof front !== "object" || Array.isArray(front)) {
         throw new ConfigError(`${where}: the frontmatter must be a map`);
       }
-      const unknown = Object.keys(front).filter((key) => key !== "commands");
-      if (unknown.length > 0) {
-        throw new ConfigError(`${where}: unknown frontmatter key(s): ${unknown.join(", ")}`);
-      }
-      commands = parseCommandEntries(
-        (front as { commands?: unknown }).commands,
-        `${where} commands`,
-        { baseDir },
-      );
+      const map = front as Record<string, unknown>;
+      ({ value: commands, warnings } = collectUnknownKeys(() => {
+        checkUnknownKeys(map, ["commands"], `${where} frontmatter`, (m) => new ConfigError(m));
+        return parseCommandEntries(map.commands, `${where} commands`, { baseDir });
+      }));
     }
     body = body.slice(match[0].length);
   }
@@ -68,5 +68,6 @@ export function parseProjectFile(
   return {
     commands: Object.fromEntries(commands),
     ...(instructions !== "" && { instructions }),
+    ...(warnings.length > 0 && { warnings }),
   };
 }

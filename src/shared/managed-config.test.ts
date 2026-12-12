@@ -39,13 +39,15 @@ describe("managed-bots.yaml in the config", () => {
     expect(config.bots.get("manager_bot")?.ownerId).toBe(7);
   });
 
-  it("refuses unknown keys, and invalid YAML without quoting the file", () => {
-    expect(() =>
+  it("ignores unknown keys, and refuses invalid YAML without quoting the file", () => {
+    expect(
       parseConfig(CONFIG, "config.yaml", {
         source: "managed-bots.yaml",
         text: `telegram:\n  helper_bot:\n    api-key: "${TOKEN_M}"\n    retention: 1d\n`,
-      }),
-    ).toThrow(/unknown key "retention"/);
+      }).warnings,
+    ).toEqual([
+      'managed-bots.yaml: telegram.helper_bot: ignored unknown key "retention" (written for a newer teleclaude?)',
+    ]);
     let message = "";
     try {
       parseConfig(CONFIG, "config.yaml", {

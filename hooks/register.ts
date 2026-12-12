@@ -613,6 +613,8 @@ interface AppView {
 
 interface CtlResult {
   ok: boolean;
+  /** `ctl status`: unknown keys the config files had, ignored (paths only). */
+  configWarnings?: string[];
   /** `ctl install-cli`: the launcher's path, whether it changed, and whether its folder is on PATH. */
   path?: string;
   changed?: boolean;
@@ -7893,8 +7895,12 @@ function describeStatus(
   health: CtlResult["health"],
   pluginBuild: string | undefined,
 ): string {
+  const ignored =
+    result.configWarnings !== undefined && result.configWarnings.length > 0
+      ? `\nConfig: ${result.configWarnings.join("; ")}.`
+      : "";
   if (!result.running) {
-    return `Telegram bot ${result.bot}: sidecar not running.`;
+    return `Telegram bot ${result.bot}: sidecar not running.${ignored}`;
   }
   const status = result.status;
   const now = Date.now();
@@ -7993,7 +7999,7 @@ function describeStatus(
       "Permission relay: on in the plugin, off for this bot (permission-relay in its config).",
     );
   }
-  return lines.join("\n");
+  return lines.join("\n") + ignored;
 }
 
 // --- Hashtag watch -----------------------------------------------------

@@ -122,12 +122,6 @@ projects:
     ["no telegram section", "default-bot: x", /at least one bot/],
     ["a non-mapping telegram section", "telegram: [a]", /telegram must be a mapping/],
     ["no bots", "telegram: {}", /at least one bot/],
-    ["an unknown top-level key", `${twoBots}\nbots: {}`, /unknown key "bots"/],
-    [
-      "an unknown bot key",
-      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    owner-name: me`,
-      /unknown key "owner-name"/,
-    ],
     [
       "an invalid bot name",
       `telegram:\n  "bad name":\n    api-key: "${TOKEN_A}"\n    owner-id: 1`,
@@ -163,6 +157,20 @@ projects:
   ])("rejects %s", (_name, text, message) => {
     expect(() => parseConfig(text)).toThrow(ConfigError);
     expect(() => parseConfig(text)).toThrow(message);
+  });
+
+  it("ignores unknown keys with a warning naming each, so a newer file still loads", () => {
+    const config = parseConfig(
+      `${twoBots}\nbots: {}\ntelegram-test:\n  t:\n    api-key: "${TOKEN_B}"\n    owner-id: 1\n    ower-id: 2\n    quantum: { on: true }\n    retention: 7d\n    retnetion: 1d`,
+    );
+    expect(config.bots.size).toBe(3);
+    expect(config.warnings).toEqual([
+      'config: ignored unknown key "bots" (written for a newer teleclaude?)',
+      'config: telegram-test.t: ignored unknown key "ower-id" (did you mean "owner-id"?)',
+      'config: telegram-test.t: ignored unknown key "quantum" (written for a newer teleclaude?)',
+      'config: telegram-test.t: ignored unknown key "retnetion" (did you mean "retention"?)',
+    ]);
+    expect(parseConfig(twoBots).warnings).toBeUndefined();
   });
 
   it("never puts a token in an error message", () => {
@@ -229,12 +237,17 @@ telegram:
 
 describe("pins and the keep reaction", () => {
   const DAY = 24 * 60 * 60 * 1000;
-  const bot = (extra: string) =>
+  const config = (extra: string) =>
     parseConfig(`telegram:
   a:
     api-key: "${TOKEN_A}"
     owner-id: 1
-${extra}`).bots.get("a");
+${extra}`);
+  const bot = (extra: string) => config(extra).bots.get("a");
+  /** Unknown keys are ignored with a warning naming them: `pattern` matches the only one. */
+  const ignores = (extra: string, pattern: RegExp) => {
+    expect(config(extra).warnings).toEqual([expect.stringMatching(pattern)]);
+  };
 
   it("defaults to pins kept for ever, from allowed users, and no keep reaction", () => {
     const config = bot("");
@@ -281,7 +294,10 @@ ${extra}`).bots.get("a");
     expect(() => bot("    wrapper:\n      progress: loud")).toThrow(
       /wrapper.progress must be one of none, line, each/,
     );
-    expect(() => bot("    wrapper:\n      colour: red")).toThrow(/colour/);
+    ignores(
+      "    wrapper:\n      colour: red",
+      /telegram\.a\.wrapper: ignored unknown key "colour"/,
+    );
   });
 
   it("starts the sidecar in a systemd scope unless sidecar.scope is off, top level or per bot", () => {
@@ -299,7 +315,7 @@ ${text}`).bots.get("a");
     expect(top("    sidecar:\n      scope: true")?.sidecarScope).toBe(true);
     expect(top("    sidecar: {}")?.sidecarScope).toBe(false);
     expect(() => bot("    sidecar:\n      scope: maybe")).toThrow(/scope must be true or false/);
-    expect(() => bot("    sidecar:\n      detach: true")).toThrow(/unknown key "detach"/);
+    ignores("    sidecar:\n      detach: true", /ignored unknown key "detach"/);
   });
 
   it("alerts the owner about every kind, 30 minutes apart, unless alerts says otherwise", () => {
@@ -320,7 +336,7 @@ ${text}`).bots.get("a");
     expect(() => bot("    alerts:\n      polling: maybe")).toThrow(
       /alerts\.polling must be true or false/,
     );
-    expect(() => bot("    alerts:\n      disk: false")).toThrow(/disk/);
+    ignores("    alerts:\n      disk: false", /ignored unknown key "disk"/);
     expect(() => bot("    alerts:\n      cooldown: soon")).toThrow(/alerts\.cooldown/);
   });
 
@@ -370,7 +386,7 @@ ${text}`).bots.get("a");
     expect(() =>
       bot("    strangers:\n      groups:\n        42:\n          route: ignore"),
     ).toThrow(/negative/);
-    expect(() => bot("    strangers:\n      colour: red")).toThrow(/colour/);
+    ignores("    strangers:\n      colour: red", /ignored unknown key "colour"/);
   });
 
   it("has no welcome settings unless configured", () => {
@@ -467,11 +483,10 @@ ${text}`).bots.get("a");
       photoMode: "alternate",
     });
     expect(stranger?.sources?.has("link")).toBe(false);
-    expect(() =>
-      bot(
-        "    welcome:\n      stranger:\n        text: Hi\n        sources:\n          walk-in: off",
-      ),
-    ).toThrow(/walk-in/);
+    ignores(
+      "    welcome:\n      stranger:\n        text: Hi\n        sources:\n          walk-in: off",
+      /ignored unknown key "walk-in"/,
+    );
     expect(() =>
       bot(
         "    welcome:\n      stranger:\n        text: Hi\n        sources:\n          added:\n            sources: {}",
@@ -498,7 +513,7 @@ ${text}`).bots.get("a");
     ).toThrow(/apply only to route delegate or triage/);
     expect(() => bot("    welcome:\n      retention: 3d")).toThrow(/48 hours/);
     expect(() => bot("    welcome:\n      visibility: loud")).toThrow(/public or ephemeral/);
-    expect(() => bot("    welcome:\n      bot:\n        text: Hi")).toThrow(/bot/);
+    ignores("    welcome:\n      bot:\n        text: Hi", /ignored unknown key "bot"/);
     expect(() => bot("    welcome:\n      groups:\n        42:\n          owner: off")).toThrow(
       /negative/,
     );
@@ -574,11 +589,10 @@ ${text}`).bots.get("a");
     expect(() => bot("    guard:\n      stranger:\n        route: triage")).toThrow(
       /needs instructions/,
     );
-    expect(() =>
-      bot(
-        "    guard:\n      stranger:\n        decision: queue\n        sources:\n          added: approve",
-      ),
-    ).toThrow(/added/);
+    ignores(
+      "    guard:\n      stranger:\n        decision: queue\n        sources:\n          added: approve",
+      /ignored unknown key "added"/,
+    );
     expect(() =>
       bot(
         "    guard:\n      stranger:\n        decision: queue\n        sources:\n          direct:\n            decision: queue\n            sources: {}",
@@ -603,7 +617,7 @@ ${text}`).bots.get("a");
     expect(() => bot("    peers:\n      max-chain: 0")).toThrow(
       /peers\.max-chain must be a positive whole number/,
     );
-    expect(() => bot("    peers:\n      allow: [x]")).toThrow(/unknown key "allow"/);
+    ignores("    peers:\n      allow: [x]", /ignored unknown key "allow"/);
   });
 
   it("keeps one status message per bot by default; status-message turns it off or tunes it", () => {
@@ -625,7 +639,7 @@ ${text}`).bots.get("a");
     expect(bot("    status-message:\n      pin: false")?.statusMessage?.pin).toBe(false);
     expect(() => bot("    status-message: sometimes")).toThrow(/status-message must be/);
     expect(() => bot("    status-message:\n      pin: maybe")).toThrow(/status-message\.pin/);
-    expect(() => bot("    status-message:\n      loud: true")).toThrow(/unknown key "loud"/);
+    ignores("    status-message:\n      loud: true", /ignored unknown key "loud"/);
   });
 
   it("watches the hashtags under tags, in config order, case-insensitively", () => {
@@ -667,7 +681,7 @@ ${text}`).bots.get("a");
     expect(() => bot("    tags:\n      bug:\n        chats: []")).toThrow(/chats must be/);
     expect(() => bot("    tags:\n      bug:\n        retention: soon")).toThrow(/retention/);
     expect(() => bot("    tags:\n      bug:\n        priority: 1.5")).toThrow(/whole number/);
-    expect(() => bot("    tags:\n      bug:\n        where: here")).toThrow(/unknown key "where"/);
+    ignores("    tags:\n      bug:\n        where: here", /ignored unknown key "where"/);
     expect(() => bot("    tags:\n      bad-tag: {}")).toThrow(/letters, digits and _/);
     expect(() => bot("    tags:\n      bug: {}\n      BUG: {}")).toThrow(/configured twice/);
   });
@@ -711,8 +725,9 @@ ${text}`).bots.get("a");
     );
     expect(() => watch(`        "100123":\n          7: {}`)).toThrow(/chat id/);
     expect(() => watch(`        "-100123":\n          zero: {}`)).toThrow(/thread id|topic/);
-    expect(() => watch(`        "-100123":\n          7:\n            where: here`)).toThrow(
-      /unknown key "where"/,
+    ignores(
+      `    watch:\n      topics:\n        "-100123":\n          7:\n            where: here`,
+      /ignored unknown key "where"/,
     );
   });
 
@@ -833,10 +848,17 @@ describe("delegation", () => {
       "      delegate: { instructions-file: a.md }\n",
       /must be absolute/,
     ],
-    ["an unknown key", "      prompt: hi\n", /unknown key "prompt"/],
-    ["an unknown helper key", "      triage: { route: agent }\n", /unknown key "route"/],
   ])("rejects %s", (_name, body, message) => {
     expect(() => parseConfig(withDelegation(body))).toThrow(message);
+  });
+
+  it("ignores unknown keys with a warning", () => {
+    expect(parseConfig(withDelegation("      prompt: hi\n")).warnings).toEqual([
+      expect.stringMatching(/delegation: ignored unknown key "prompt"/),
+    ]);
+    expect(parseConfig(withDelegation("      triage: { route: agent }\n")).warnings).toEqual([
+      expect.stringMatching(/delegation\.triage: ignored unknown key "route"/),
+    ]);
   });
 
   it("names the new key for the old delegate:", () => {
@@ -951,9 +973,14 @@ describe("commands", () => {
       '      hello: { description: x, response: "" }\n',
       /response must be a non-empty text/,
     ],
-    ["an unknown key", "      hello: { description: x, action: y }\n", /unknown key "action"/],
   ])("rejects %s", (_name, body, message) => {
     expect(() => parseConfig(withCommands(body))).toThrow(message);
+  });
+
+  it("ignores an unknown key with a warning", () => {
+    const config = parseConfig(withCommands("      hello: { description: x, action: y }\n"));
+    expect(config.bots.get("a")?.commands.get("hello")?.description).toBe("x");
+    expect(config.warnings).toEqual([expect.stringMatching(/ignored unknown key "action"/)]);
   });
 });
 
@@ -1508,8 +1535,10 @@ describe("transcribe", () => {
     ).toBeUndefined();
   });
 
-  it("refuses unknown keys and bad values", () => {
-    expect(() => config("transcribe:\n  engine: whisper")).toThrow(/engine/);
+  it("ignores unknown keys and refuses bad values", () => {
+    expect(config("transcribe:\n  engine: whisper").warnings).toEqual([
+      expect.stringMatching(/transcribe: ignored unknown key "engine"/),
+    ]);
     expect(() => config("transcribe:\n  device: tpu")).toThrow(/auto, cuda or cpu/);
     expect(() => config("transcribe:\n  auto: soon")).toThrow(/90s, 2m \(minutes\) or 1h/);
     expect(() => config("transcribe:\n  venv: relative/dir")).toThrow(/absolute or start with ~/);
@@ -1597,7 +1626,7 @@ describe("telemetry", () => {
     ).toMatchObject({ metrics: false, metricsIntervalMs: 45_000 });
   });
 
-  it("refuses bad values and unknown keys", () => {
+  it("refuses bad values and ignores unknown keys", () => {
     expect(() => parseConfig(bot("", "telemetry:\n  log-level: verbose\n"))).toThrow(/log-level/);
     expect(() => parseConfig(bot("", "telemetry:\n  log-max-size: 10\n"))).toThrow(
       /at least 64KiB/,
@@ -1607,7 +1636,9 @@ describe("telemetry", () => {
     expect(() => parseConfig(bot("", "telemetry:\n  metrics-interval: 1s\n"))).toThrow(
       /5s to 60min/,
     );
-    expect(() => parseConfig(bot("", "telemetry:\n  exporter: otlp\n"))).toThrow(ConfigError);
+    expect(parseConfig(bot("", "telemetry:\n  exporter: otlp\n")).warnings).toEqual([
+      expect.stringMatching(/telemetry: ignored unknown key "exporter"/),
+    ]);
   });
 });
 

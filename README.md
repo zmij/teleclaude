@@ -164,7 +164,11 @@ Your own Telegram commands come from `commands` in the config and from the proje
 
 teleclaude reads `~/.config/teleclaude/config.yaml` (or `$XDG_CONFIG_HOME/teleclaude/config.yaml`,
 or the path in `$TELECLAUDE_CONFIG`). It must be readable by you alone; teleclaude refuses to start
-otherwise. Unknown keys are refused, so typos do not go unnoticed.
+otherwise. Unknown keys (in the config, a bot's settings file, `managed-bots.yaml` and the project
+file's frontmatter) are ignored with a warning, so a config written for a newer teleclaude still
+works on an older one. The warning names the key, and a likely one for a typo; it shows in
+`/teleclaude status`, `/teleclaude doctor` and the sidecar's log. A bad value for a known key is
+still an error.
 
 ```yaml
 telegram: # one entry per bot; the name: letters, digits, _ and -

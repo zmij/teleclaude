@@ -80,6 +80,7 @@ import {
   type TagWatch,
 } from "./tags.js";
 import { TOPIC_EVENTS, type TopicEventName, type TopicWatch } from "./topic-watch.js";
+import { checkUnknownKeys, collectUnknownKeys } from "./unknown-keys.js";
 import {
   DEFAULT_GITHUB_BUDGET_PER_HOUR,
   DEFAULT_WATCH_INTERVAL_MS,
@@ -810,6 +811,11 @@ export interface Config {
   defaultBot?: string;
   /** Absolute project directory → bot name. */
   projects: ReadonlyMap<string, string>;
+  /**
+   * Unknown keys the files had, ignored (their paths, never values): a file
+   * written for a newer teleclaude still loads.
+   */
+  warnings?: readonly string[];
 }
 
 /** `$TELECLAUDE_CONFIG`, else `$XDG_CONFIG_HOME/teleclaude/config.yaml`, else `~/.config/…`. */
@@ -939,6 +945,18 @@ export function parseConfig(
   source = "config",
   managed?: { text: string; source: string },
   options: ParseOptions = {},
+): Config {
+  const { value, warnings } = collectUnknownKeys(() =>
+    parseConfigBody(text, source, managed, options),
+  );
+  return warnings.length === 0 ? value : { ...value, warnings };
+}
+
+function parseConfigBody(
+  text: string,
+  source: string,
+  managed: { text: string; source: string } | undefined,
+  options: ParseOptions,
 ): Config {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw: unknown;
@@ -1773,11 +1791,7 @@ function parseSidecar(value: unknown, base: boolean, where: string): boolean {
 }
 
 function rejectUnknownKeys(map: Record<string, unknown>, known: string[], where: string): void {
-  for (const key of Object.keys(map)) {
-    if (!known.includes(key)) {
-      throw new ConfigError(`${where}: unknown key "${key}" (expected: ${known.join(", ")})`);
-    }
-  }
+  checkUnknownKeys(map, known, where, (message) => new ConfigError(message));
 }
 
 const SHORT_UNITS: Record<string, number> = { s: 1000, m: 60 * 1000, h: 60 * 60 * 1000 };
