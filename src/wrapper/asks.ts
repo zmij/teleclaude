@@ -9,9 +9,9 @@
  * A permission is answered only by a press of that request's Allow or Deny
  * button (the sidecar passes on only the owner's presses under the wrapper's
  * own messages), never by text. A question takes a press of one of its
- * options, or "Other…" and then the owner's next message as the answer. An
- * unanswered request waits; /stop (claude cancels it) or claude exiting ends
- * it. Nothing here logs what was asked or answered.
+ * options, or the owner's next message (typed, or a voice note's transcript)
+ * as a free answer. An unanswered request waits; /stop (claude cancels it) or
+ * claude exiting ends it. Nothing here logs what was asked or answered.
  */
 import type { SessionEvent } from "../shared/protocol.js";
 
@@ -125,6 +125,9 @@ export function parseQuestions(input: Record<string, unknown>): Question[] | und
   return questions;
 }
 
+/** The footer under a question: a typed message answers it too. */
+export const TYPE_HINT = "Or type your own answer.";
+
 /** Text as HTML: exactly what it says, no formatting. */
 function plain(text: string): string {
   return text.replace(/[&<>]/g, (c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;"));
@@ -184,6 +187,11 @@ export function permissionText(request: Record<string, unknown>): string {
   return lines.join("\n");
 }
 
+/** An answered question, as its message keeps it. */
+function answered(question: Question, answers: Record<string, string>): string {
+  return `${plain(question.question)}\n✅ Answered: ${plain(answers[question.question] ?? "")}`;
+}
+
 interface Pending {
   key: number;
   requestId: string;
@@ -197,8 +205,6 @@ interface Pending {
   answers: Record<string, string>;
   /** Options picked so far (a question with several answers). */
   picked: Set<number>;
-  /** "Other…" was pressed: the owner's next message is the answer. */
-  awaitingText: boolean;
 }
 
 export class Asks {
@@ -241,7 +247,6 @@ export class Asks {
       index: 0,
       answers: {},
       picked: new Set(),
-      awaitingText: false,
     };
     if (body.tool_name === "AskUserQuestion") {
       const questions = parseQuestions(input);
@@ -327,11 +332,6 @@ export class Asks {
     if (question === undefined || Number(index) !== pending.index || choice === undefined) {
       return;
     }
-    if (choice === "other") {
-      pending.awaitingText = true;
-      this.#show(pending);
-      return;
-    }
     if (choice === "done") {
       if (pending.picked.size === 0) {
         return;
@@ -360,11 +360,14 @@ export class Asks {
   }
 
   /**
-   * One of the owner's messages: the answer to a question waiting for one
-   * ("Other…"). Returns whether it was taken as that.
+   * One of the owner's messages: while a question waits, it is the answer to
+   * the question shown (the oldest one asked). Permission requests never take
+   * text. Returns whether it was taken as an answer.
    */
   takeText(text: string): boolean {
-    const pending = [...this.#pending.values()].find((p) => p.awaitingText);
+    const pending = [...this.#pending.values()].find(
+      (p) => p.questions !== undefined && p.messageId !== undefined,
+    );
     if (pending === undefined || text.trim() === "") {
       return false;
     }
@@ -381,7 +384,6 @@ export class Asks {
     pending.answers[question.question] = answer;
     pending.index += 1;
     pending.picked.clear();
-    pending.awaitingText = false;
     if (pending.index < questions.length) {
       this.#show(pending);
       return;
@@ -445,7 +447,7 @@ export class Asks {
     const question = questions[index] as Question;
     const lines: string[] = [];
     for (const [i, q] of questions.slice(0, index).entries()) {
-      lines.push(`${plain(q.question)}\n→ ${plain(pending.answers[q.question] ?? "")}`);
+      lines.push(answered(q, pending.answers));
       if (i === index - 1) {
         lines.push("");
       }
@@ -461,9 +463,7 @@ export class Asks {
     if (question.multiSelect) {
       lines.push("Pick any, then Done.");
     }
-    if (pending.awaitingText) {
-      lines.push("✍️ Send your answer as a message.");
-    }
+    lines.push(`<i>${TYPE_HINT}</i>`);
     const buttons: AskButton[][] = question.options.map((option, i) => [
       {
         text: buttonText(
@@ -472,11 +472,9 @@ export class Asks {
         label: `ask:${key}:${index}:${i}`,
       },
     ]);
-    const last: AskButton[] = [{ text: "Other…", label: `ask:${key}:${index}:other` }];
     if (question.multiSelect) {
-      last.push({ text: "Done", label: `ask:${key}:${index}:done` });
+      buttons.push([{ text: "Done", label: `ask:${key}:${index}:done` }]);
     }
-    buttons.push(last);
     return { text: lines.join("\n"), buttons };
   }
 
@@ -490,7 +488,7 @@ export class Asks {
     if (pending.questions !== undefined) {
       const lines = pending.questions
         .slice(0, pending.index)
-        .map((q) => `${plain(q.question)}\n→ ${plain(pending.answers[q.question] ?? "")}`);
+        .map((q) => answered(q, pending.answers));
       const open = pending.questions[pending.index];
       if (open !== undefined) {
         lines.push(`❓ ${plain(open.question)}`);

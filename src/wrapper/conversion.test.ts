@@ -630,7 +630,7 @@ describe("Conversation with questions and permissions", () => {
     ]);
   });
 
-  it("asks AskUserQuestion's questions one by one, with Other… taking the next message", async () => {
+  it("asks AskUserQuestion's questions one by one, and takes a typed message as an answer", async () => {
     const { out, stdin, conversation } = setup("none");
     await conversation.onOwnerMessage(owner("plan"));
     const input = {
@@ -655,23 +655,24 @@ describe("Conversation with questions and permissions", () => {
     conversation.onOutput(canUse("q1", "AskUserQuestion", input));
     await conversation.settled();
     const asked = out.sent.at(-1);
-    expect(asked?.text).toBe("❓ <b>Colour: Which colour?</b> (1/2)\n• Red: Warm\n• Blue: Cold");
+    expect(asked?.text).toBe(
+      "❓ <b>Colour: Which colour?</b> (1/2)\n• Red: Warm\n• Blue: Cold\n<i>Or type your own answer.</i>",
+    );
     expect(asked?.buttons).toEqual([
       [{ text: "Red", label: "ask:1:0:0" }],
       [{ text: "Blue", label: "ask:1:0:1" }],
-      [{ text: "Other…", label: "ask:1:0:other" }],
     ]);
     const id = asked?.id ?? 0;
     conversation.onButtonPress(press(id, "ask:1:0:1"));
     await conversation.settled();
     expect(out.edits.at(-1)?.text).toBe(
-      "Which colour?\n→ Blue\n\n❓ <b>Size: Which size?</b> (2/2)",
+      "Which colour?\n✅ Answered: Blue\n\n❓ <b>Size: Which size?</b> (2/2)\n<i>Or type your own answer.</i>",
     );
     // A press on the first question's buttons, now gone, is ignored.
     conversation.onButtonPress(press(id, "ask:1:0:0"));
-    conversation.onButtonPress(press(id, "ask:1:1:other"));
     await conversation.settled();
-    expect(out.edits.at(-1)?.text.endsWith("✍️ Send your answer as a message.")).toBe(true);
+    expect(responses(stdin)).toEqual([]);
+    // A typed message answers the question shown; it is not queued for claude.
     await conversation.onOwnerMessage(owner("XL, <please>"));
     await conversation.settled();
     expect(conversation.queued).toBe(0);
@@ -689,7 +690,7 @@ describe("Conversation with questions and permissions", () => {
       },
     ]);
     expect(out.edits.at(-1)).toMatchObject({
-      text: "Which colour?\n→ Blue\nWhich size?\n→ XL, &lt;please&gt;",
+      text: "Which colour?\n✅ Answered: Blue\nWhich size?\n✅ Answered: XL, &lt;please&gt;",
       removeButtons: true,
     });
   });
@@ -709,10 +710,7 @@ describe("Conversation with questions and permissions", () => {
     conversation.onOutput(canUse("q2", "AskUserQuestion", input));
     await conversation.settled();
     const id = out.sent.at(-1)?.id ?? 0;
-    expect(out.sent.at(-1)?.buttons?.at(-1)).toEqual([
-      { text: "Other…", label: "ask:1:0:other" },
-      { text: "Done", label: "ask:1:0:done" },
-    ]);
+    expect(out.sent.at(-1)?.buttons?.at(-1)).toEqual([{ text: "Done", label: "ask:1:0:done" }]);
     conversation.onButtonPress(press(id, "ask:1:0:done"));
     conversation.onButtonPress(press(id, "ask:1:0:2"));
     conversation.onButtonPress(press(id, "ask:1:0:0"));
@@ -730,6 +728,65 @@ describe("Conversation with questions and permissions", () => {
       behavior: "allow",
       updatedInput: { ...input, answers: { "Which?": "A, B" } },
     });
+  });
+
+  it("takes typed text as the answer to a multiple-choice question, but never for a permission", async () => {
+    const { out, stdin, conversation } = setup("none");
+    await conversation.onOwnerMessage(owner("pick"));
+    conversation.onOutput(canUse("p1", "Bash", { command: "make" }));
+    await conversation.settled();
+    // Only a permission waits: text is never its answer, it waits for claude instead.
+    await conversation.onOwnerMessage(owner("yes"));
+    await conversation.settled();
+    expect(responses(stdin)).toEqual([]);
+    expect(conversation.queued).toBe(1);
+    const input = {
+      questions: [
+        { question: "Which?", multiSelect: true, options: [{ label: "A" }, { label: "B" }] },
+      ],
+    };
+    conversation.onOutput(canUse("q3", "AskUserQuestion", input));
+    await conversation.settled();
+    const id = out.sent.at(-1)?.id ?? 0;
+    conversation.onButtonPress(press(id, "ask:2:0:0"));
+    await conversation.onOwnerMessage(owner("neither, both are wrong"));
+    await conversation.settled();
+    expect(responses(stdin)).toEqual([
+      {
+        subtype: "success",
+        request_id: "q3",
+        response: {
+          behavior: "allow",
+          updatedInput: { ...input, answers: { "Which?": "neither, both are wrong" } },
+        },
+      },
+    ]);
+    expect(out.edits.at(-1)).toMatchObject({
+      id,
+      text: "Which?\n✅ Answered: neither, both are wrong",
+      removeButtons: true,
+    });
+  });
+
+  it("cancels a waiting question on /stop instead of taking it as the answer", async () => {
+    const { out, stdin, conversation } = setup("none");
+    await conversation.onOwnerMessage(owner("ask"));
+    const input = {
+      questions: [{ question: "Go?", options: [{ label: "Yes" }, { label: "No" }] }],
+    };
+    conversation.onOutput(canUse("q4", "AskUserQuestion", input));
+    await conversation.settled();
+    const id = out.sent.at(-1)?.id ?? 0;
+    await conversation.onOwnerMessage(owner("/stop", { command: { name: "stop", args: "" } }));
+    await conversation.settled();
+    expect(responses(stdin)).toEqual([
+      {
+        subtype: "success",
+        request_id: "q4",
+        response: { behavior: "deny", message: "The owner stopped the turn." },
+      },
+    ]);
+    expect(out.edits.find((e) => e.id === id)?.text.endsWith("⏹ Stopped.")).toBe(true);
   });
 
   it("ends what waits on /stop and on claude's cancel, and when claude exits", async () => {
