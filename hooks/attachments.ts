@@ -63,6 +63,11 @@ export interface PersistedBot {
   tagOverrides?: PersistedTagOverride[];
   /** Forum topics this session watches, in order. */
   topicWatches?: PersistedTopicWatch[];
+  /**
+   * What the bot does with this session's messages while it is away (#225):
+   * hold them, or give them to the front desk; absent: the bot's rule.
+   */
+  offline?: "hold" | "front-desk";
 }
 
 export interface PersistedAttachments {
@@ -114,11 +119,13 @@ export function readAttachments(value: unknown): PersistedAttachments {
     const handlers = readWidgetHandlers((entry as { widgetHandlers?: unknown }).widgetHandlers);
     const tags = readTagOverrides((entry as { tagOverrides?: unknown }).tagOverrides);
     const topics = readTopicWatches((entry as { topicWatches?: unknown }).topicWatches);
+    const offline = (entry as { offline?: unknown }).offline;
     bots[bot] = {
       ...(delegation !== undefined && { delegation }),
       ...(handlers !== undefined && { widgetHandlers: handlers }),
       ...(tags !== undefined && { tagOverrides: tags }),
       ...(topics !== undefined && { topicWatches: topics }),
+      ...((offline === "hold" || offline === "front-desk") && { offline }),
     };
   }
   return { version: 1, bots };
@@ -265,6 +272,26 @@ export function withDelegation(
   return {
     version: 1,
     bots: { ...state.bots, [bot]: delegation === undefined ? rest : { ...rest, delegation } },
+  };
+}
+
+/**
+ * Records (or, with `undefined`, clears) what the bot does with this
+ * session's messages while it is away. Only for a bot the session is attached to.
+ */
+export function withOffline(
+  state: PersistedAttachments,
+  bot: string,
+  offline: "hold" | "front-desk" | undefined,
+): PersistedAttachments {
+  const entry = state.bots[bot];
+  if (entry === undefined) {
+    return state;
+  }
+  const { offline: _old, ...rest } = entry;
+  return {
+    version: 1,
+    bots: { ...state.bots, [bot]: offline === undefined ? rest : { ...rest, offline } },
   };
 }
 

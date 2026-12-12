@@ -268,7 +268,7 @@ When the bot's private chats have topics (threaded mode), the session gets a top
 your chat, named after the project folder (`--name` sets another name), and only that topic is its
 terminal; your other topics stay as they are. Everything else (groups, other people, your messages
 while the wrapper is down) reaches the session as in any other session, and it answers those with
-the teleclaude tools. The topic's name shows a coarse status: 🟢 while the wrapper runs, ⏳ while a
+the teleclaude tools. The topic's name ends with a coarse status: 🟢 while the wrapper runs, ⏳ while a
 question or permission request waits for you, 🔴 once the wrapper is gone (each rename posts a
 service message, so there are no other states).
 

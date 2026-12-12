@@ -187,6 +187,22 @@ export interface TagDelivery {
   topic?: { threadId: number; title?: string };
 }
 
+/**
+ * Why a message or press reached the front desk though the routing rules
+ * (#225) name another session: `not-owner`, someone other than the owner wrote
+ * to the bot privately (their private chat always goes to the front desk);
+ * `offline`, that session is away and the bot's offline rule is `front-desk`.
+ * `session` is that session's name (chosen by people: data, not an attribute).
+ */
+export interface MeantFor {
+  session: string;
+  reason: "not-owner" | "offline";
+}
+
+/** What happens to a message for a session that is away (#225): held for it, or the front desk's. */
+export type OfflineRule = "hold" | "front-desk";
+export const OFFLINE_RULES: readonly OfflineRule[] = ["hold", "front-desk"];
+
 /** A sender's access to the bot: the owner, granted (private chats, groups or both), or none. */
 export type SenderAccess = "owner" | "dm" | "group" | "both" | "none";
 
@@ -271,6 +287,8 @@ export type SessionEvent =
       replyToEphemeral?: number;
       /** Set when it carries a watched hashtag (`tags:`), and what the watch says. */
       tag?: TagDelivery;
+      /** Set when it reached the front desk though it was meant for another session. */
+      meantFor?: MeantFor;
     }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
@@ -350,6 +368,8 @@ export type SessionEvent =
       user: SenderRef;
       /** Whether the buttons were removed after this press (sent with `once`). */
       removed?: boolean;
+      /** Set when it reached the front desk though it was under another session's message. */
+      meantFor?: MeantFor;
     }
   /**
    * A request from an interactive widget, pushed to the attached session (no

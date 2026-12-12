@@ -76,7 +76,7 @@ import { BoostService } from "./boosts.js";
 import { CodeCommands } from "./code-commands.js";
 import { CommandTopics } from "./command-topics.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
-import { DmThreads, DmTopics, dmTopicPort, sessionRole } from "./dm-topics.js";
+import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { GithubProxy } from "./github-proxy.js";
 import { GithubUsers } from "./github-users.js";
 import { GuardService } from "./guard.js";
@@ -471,6 +471,19 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         throw new Error("Telegram returned no topic");
       }
       return topic.message_thread_id;
+    },
+    // Telegram clients hide a topic with no message in it, so every topic the
+    // sidecar creates gets a first message (#225).
+    intro: async (chatId, threadId, role, name) => {
+      const text = dmTopicIntro(role, name, chatId === bot.ownerId, server.attachedLabel);
+      const [messageId] = await deps.telegram.send(chatId, text, { threadId, silent: true });
+      if (role === "general" && chatId === bot.ownerId && messageId !== undefined) {
+        await deps.telegram.callApi("pinChatMessage", {
+          chat_id: chatId,
+          message_id: messageId,
+          disable_notification: true,
+        });
+      }
     },
     sessionName: (identity) => store.sessions.identity(identity)?.name,
     store: store.dmTopics,
@@ -2361,7 +2374,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       const delivery = await incoming(message, messageText(message) ?? "", {
         tag: deliveryTag(false, forwardedFrom),
       });
-      if (!(await server.deliverMessage(delivery)) && forTopic) {
+      // (A message held for an away session is not queued again.)
+      if (!(await server.deliverMessage(delivery)) && forTopic && !server.isAttached) {
         // Only the attached session can run a topic watch's route: kept for the next one.
         topicQueue.message(delivery, message.date * 1000);
       }
@@ -3176,8 +3190,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return;
     }
     const topic = store.topicName(chatId, threadId);
-    if (event === "topic-closed" && server.endSessionTopicWatch(chatId, threadId)) {
-      server.notifyAttached({
+    if (event === "topic-closed") {
+      // Each session that watched it is told its watch ended (#225).
+      server.endSessionTopicWatch(chatId, threadId, {
         type: "topic-watch-ended",
         chatId,
         threadId,
@@ -4166,6 +4181,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   // so its session may resume once it comes back.
   store.sessions.dropOpen();
   const server = new SidecarServer({
+    ...(bot.offline !== undefined && { offlineRule: bot.offline }),
     ...(bot.setupMode && { setupMode: setupModeReason(bot.name) }),
     sessions: store.sessions,
     statusExtras,

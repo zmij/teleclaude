@@ -1,0 +1,111 @@
+/**
+ * Which session a Telegram message or event goes to, when several are
+ * attached to one bot (#225, step 4). One function, applied in order:
+ *
+ * 1. topic: the owner's message in a session's own topic of the owner's chat
+ *    goes to that session (General and Status are the front desk's);
+ * 2. reply: a reply to a message a session sent goes to that session;
+ * 3. creator: a press, vote or app event on something a session made goes to
+ *    that session (in private chats only the owner's presses);
+ * 4. watch: a message delivered for a watched tag or topic goes to the
+ *    session that set the watch (one session per watch for now);
+ * 5. the front desk, the oldest attached session.
+ *
+ * A private chat with anyone but the owner always goes to the front desk,
+ * whatever it replies to or presses; the front desk is then told which
+ * session the reply or press was meant for.
+ *
+ * The facts (who made what, whose topic a thread is, who watches what) are
+ * looked up by the server; this only decides, so the order is tested apart.
+ */
+
+import type { MeantFor, OfflineRule } from "../shared/protocol.js";
+
+export type RoutingRule = "topic" | "reply" | "creator" | "watch" | "front-desk";
+
+/** A session a rule names: its identity and name, and whether it is attached now. */
+export interface RouteTarget<S> {
+  identity?: string;
+  name: string;
+  /** The attached session; undefined while it is away. */
+  session?: S;
+}
+
+export interface RoutingFacts<S> {
+  /** The session whose own topic the message is in (the owner's messages only). */
+  topic?: RouteTarget<S> | undefined;
+  /** The session that sent the message it replies to. */
+  reply?: RouteTarget<S> | undefined;
+  /** The session that made what an event is about (a message, poll, widget, app). */
+  creator?: RouteTarget<S> | undefined;
+  /** The session that set the watch a message was delivered for. */
+  watch?: RouteTarget<S> | undefined;
+  /** A private chat with someone other than the owner, or the owner's press in someone else's. */
+  notOwner?: boolean;
+  /**
+   * What happens to a message for a session that is away: held for it
+   * (`hold`, the default) or given to the front desk, marked (`front-desk`).
+   * Events (presses, votes, app events) for an absent creator are always held.
+   */
+  offline?: OfflineRule | ((identity: string) => OfflineRule);
+  /** Whether this is an event (a press, vote, app event), not a message. */
+  event?: boolean;
+}
+
+export type RouteDecision<S> =
+  /** To this session (the front desk when `rule` is `front-desk`), noted when meant for another. */
+  | { action: "deliver"; rule: RoutingRule; session?: S; meantFor?: MeantFor }
+  /** Kept for the absent session under this identity until it attaches again. */
+  | { action: "hold"; rule: RoutingRule; identity: string; name: string };
+
+const ORDER: readonly Exclude<RoutingRule, "front-desk">[] = ["topic", "reply", "creator", "watch"];
+
+/** Decides where a message or event goes. `session` absent on a front-desk delivery: the front desk. */
+export function decideRoute<S>(facts: RoutingFacts<S>): RouteDecision<S> {
+  if (facts.notOwner === true) {
+    // Someone else's private chat: only the front desk answers it.
+    const meant = facts.reply ?? facts.creator;
+    return {
+      action: "deliver",
+      rule: "front-desk",
+      ...(meant !== undefined && { meantFor: { session: meant.name, reason: "not-owner" } }),
+    };
+  }
+  for (const rule of ORDER) {
+    const target = facts[rule];
+    if (target === undefined) {
+      continue;
+    }
+    if (target.session !== undefined) {
+      return { action: "deliver", rule, session: target.session };
+    }
+    if (target.identity === undefined) {
+      // Away and unknown to the store: nobody to hold it for.
+      continue;
+    }
+    const offline =
+      typeof facts.offline === "function" ? facts.offline(target.identity) : facts.offline;
+    if (facts.event === true || (offline ?? "hold") === "hold") {
+      return { action: "hold", rule, identity: target.identity, name: target.name };
+    }
+    return {
+      action: "deliver",
+      rule: "front-desk",
+      meantFor: { session: target.name, reason: "offline" },
+    };
+  }
+  return { action: "deliver", rule: "front-desk" };
+}
+
+/** Reads a session's offline rule from its recorded settings (`offline`), if it set one. */
+export function offlineSetting(settings: string | undefined): OfflineRule | undefined {
+  if (settings === undefined) {
+    return undefined;
+  }
+  try {
+    const value = (JSON.parse(settings) as { offline?: unknown }).offline;
+    return value === "hold" || value === "front-desk" ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}

@@ -289,6 +289,13 @@ ${extra}`);
     );
   });
 
+  it("holds messages for an away session unless offline is front-desk (#225)", () => {
+    expect(bot("")?.offline).toBeUndefined();
+    expect(bot("    offline: hold")?.offline).toBeUndefined();
+    expect(bot("    offline: front-desk")?.offline).toBe("front-desk");
+    expect(() => bot("    offline: drop")).toThrow(/offline must be hold or front-desk/);
+  });
+
   it("streams drafts only when stream-drafts is on", () => {
     expect(bot("")?.streamDrafts).toBeUndefined();
     expect(bot("    stream-drafts: false")?.streamDrafts).toBeUndefined();

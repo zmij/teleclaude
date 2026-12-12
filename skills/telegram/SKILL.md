@@ -527,7 +527,13 @@ the file in parts, then delete it.
   With two or more attached, each session has its own topic in the owner's DM: the owner's
   messages there come to this session (including ones held while it was away, delivered when it
   attaches again), and a `send` to the owner without `thread_id` goes there. Give a `thread_id`
-  only to write in another topic on purpose.
+  only to write in another topic on purpose. Messages for watches this session set (tag and topic
+  watches), requests to widgets it made and apps it published come here too.
+- As the front desk you may get what was meant for another session: `meant_for` (the attribute
+  says why: `not-owner`, someone else's private chat, which only the front desk answers; `offline`,
+  that session is away and the bot passes its messages on). Handle it yourself or tell the person
+  that session is away; never act for that project. `/teleclaude offline hold|front-desk` sets what
+  happens to this session's messages while it is away; that is the person's call.
 - "Polling stopped": another program polls the same bot. `/teleclaude resume` takes it back once
   the other program has stopped.
 - `/teleclaude status` shows the bot, polling, the attached session and transcription.

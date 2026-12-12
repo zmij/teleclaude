@@ -11,6 +11,7 @@ import {
   type SessionIdentityNote,
   withBot,
   withDelegation,
+  withOffline,
   withoutBot,
   withTagOverrides,
   withTopicWatches,
@@ -1010,6 +1011,7 @@ const HELP = [
   "  /teleclaude restart [bot]       restart the bot's sidecar (after updating teleclaude, or when it misbehaves) and attach again",
   "  /teleclaude delegate [bot] [off|triage|delegate|delegate+triage]   let helpers answer routine messages",
   "  /teleclaude undelegate [bot]    take the messages back",
+  "  /teleclaude offline [bot] [hold|front-desk|default]   while this session is away: hold its messages, or give them to the front desk",
   "  /teleclaude info [bot]          the bot's settings, retention and the groups it knows",
   "  /teleclaude logs [bot]          the sidecar log of the last hour, and its latest warnings",
   "  /teleclaude doctor [bot]        check the setup (config, Node, build, folders, sidecars, Telegram) with fixes",
@@ -3675,6 +3677,18 @@ export const register: Register = (on, options) => {
       updateStatus($);
       return { text };
     }
+    if (verb === "offline") {
+      const rest = e.args.trim().split(/\s+/).slice(1);
+      const rule = rest.find((word) => OFFLINE_CHOICES.includes(word));
+      const named = rest.find((word) => word !== rule);
+      const bot = named ?? lastChat?.bot ?? (await defaultBot($));
+      if (bot === undefined) {
+        return {
+          text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
+        };
+      }
+      return { text: await setOffline($, bot, rule) };
+    }
     if (verb === "group") {
       return { text: await describeGroupCommand($, e.args.trim().split(/\s+/).slice(1)) };
     }
@@ -6049,6 +6063,7 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
         ...(event.replyToEphemeral !== undefined && { replyToEphemeral: event.replyToEphemeral }),
         ...(event.age !== undefined && { age: event.age }),
         ...(event.tag !== undefined && { tag: event.tag }),
+        ...(event.meantFor !== undefined && { meantFor: event.meantFor }),
       });
       return;
     }
@@ -6130,6 +6145,7 @@ function messageEventOf(message: IncomingMessage) {
     ...(message.replyToEphemeral !== undefined && { replyToEphemeral: message.replyToEphemeral }),
     ...(message.age !== undefined && { age: message.age }),
     ...(message.tag !== undefined && { tag: message.tag }),
+    ...(message.meantFor !== undefined && { meantFor: message.meantFor }),
   };
 }
 
@@ -6986,6 +7002,36 @@ async function recordSettings($: EngineInterface, bot: string, entry: PersistedB
       `teleclaude: could not record this session's settings for ${bot}, so a restart of the session will lose them (${result.message ?? result.error ?? "unknown error"})`,
     );
   }
+}
+
+/** The words `/teleclaude offline` takes: a rule, or `default` for the bot's. */
+const OFFLINE_CHOICES: readonly string[] = ["hold", "front-desk", "default"];
+
+/**
+ * `/teleclaude offline [hold|front-desk|default]`: what the bot does with this
+ * session's messages while it is away (#225); without a rule, says which is set.
+ */
+async function setOffline(
+  $: EngineInterface,
+  bot: string,
+  rule: string | undefined,
+): Promise<string> {
+  const saved = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot];
+  if (saved === undefined) {
+    return `teleclaude: this session is not attached to ${bot}; connect first`;
+  }
+  if (rule === undefined) {
+    return saved.offline === undefined
+      ? `teleclaude: while this session is away, ${bot} follows its own offline rule (the config's offline:, hold by default). Set one: /teleclaude offline hold|front-desk|default`
+      : `teleclaude: while this session is away, ${bot} ${saved.offline === "hold" ? "holds its messages for it" : "gives its messages to the front desk"}.`;
+  }
+  const value = rule === "hold" || rule === "front-desk" ? rule : undefined;
+  await rememberAttachments($, (state) => withOffline(state, bot, value));
+  return value === undefined
+    ? `teleclaude: while this session is away, ${bot} follows its own offline rule again.`
+    : value === "hold"
+      ? `teleclaude: while this session is away, ${bot} holds its messages for it (presses and votes are always held).`
+      : `teleclaude: while this session is away, ${bot} gives its messages to the front desk, marked as meant for it (presses and votes are still held).`;
 }
 
 /** After a plugin reload: attaches again to every bot this session was attached to. */
@@ -8938,6 +8984,8 @@ interface IncomingMessage {
   age?: number;
   /** Set when it carries a hashtag the bot watches. */
   tag?: TagDelivery;
+  /** Set when it reached this session, the front desk, though meant for another (#225). */
+  meantFor?: { session: string; reason: "not-owner" | "offline" };
 }
 
 /**

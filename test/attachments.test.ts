@@ -6,6 +6,7 @@ import {
   readAttachments,
   withBot,
   withDelegation,
+  withOffline,
   withoutBot,
   withTagOverrides,
   withTopicWatches,
@@ -58,6 +59,15 @@ describe("persisted attachments", () => {
     expect(withBot(state, "a").bots.a?.delegation?.mode).toBe("triage");
     expect(withDelegation(state, "a", undefined).bots.a).toEqual({});
     expect(withoutBot(state, "a")).toEqual(NO_ATTACHMENTS);
+  });
+
+  it("remembers the session's offline rule (#225) and reads it back", () => {
+    let state = withBot(NO_ATTACHMENTS, "a");
+    state = withOffline(state, "a", "front-desk");
+    expect(readAttachments(state).bots.a).toEqual({ offline: "front-desk" });
+    expect(withOffline(state, "a", undefined).bots.a).toEqual({});
+    expect(withOffline(NO_ATTACHMENTS, "a", "hold")).toEqual(NO_ATTACHMENTS);
+    expect(readAttachments({ version: 1, bots: { a: { offline: "drop" } } }).bots.a).toEqual({});
   });
 
   it("records no delegation for a bot the session is not attached to", () => {
