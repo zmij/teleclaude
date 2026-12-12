@@ -747,7 +747,7 @@ describe("github-user routes", () => {
     });
   let github: FakeGithub;
 
-  async function withSignIn(): Promise<void> {
+  async function withSignIn(actions: "approve"[] = []): Promise<void> {
     github = new FakeGithub(() => h.clock.now);
     const proxy = new GithubProxy({
       config: { token: { kind: "env", name: "GH" }, repos: ["zmij/teleclaude"] },
@@ -762,7 +762,7 @@ describe("github-user routes", () => {
           clientId: "Iv23liFAKEFAKE00",
           clientSecretFile: secret,
           keyFile: path.join(root, "gh-key"),
-          actions: [],
+          actions,
         },
         store: store.githubUsers,
         fetch: github.fetch,
@@ -917,6 +917,90 @@ describe("github-user routes", () => {
     });
     expect(await refused.json()).toEqual({ reason: "denied", return: "/tlc/apps/board/" });
     expect(await (await call("api/me/me", cookie)).json()).toEqual({ signedIn: false });
+  });
+
+  it("approves a pull request as the signed-in person, and tells the route's notify", async () => {
+    await withSignIn(["approve"]);
+    const sha = "d4".repeat(32);
+    github.pulls.set(5, { state: "open", sha, author: 9000, title: "fix: things" });
+    await publish(
+      await folder("board", {
+        "index.html": "x",
+        "app.json": JSON.stringify({
+          title: "Board",
+          routes: {
+            me: { handler: { type: "github-user", repo: "zmij/teleclaude", notify: "owner" } },
+          },
+        }),
+      }),
+    );
+    const cookie = await enter("board");
+    const approve = (body: unknown, headers: Record<string, string> = {}) =>
+      call("api/me/pulls/5/approve", cookie, {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers,
+      });
+    const unsigned = await approve({ sha });
+    expect(unsigned.status).toBe(401);
+    expect(((await unsigned.json()) as { error: { code: string } }).error.code).toBe(
+      "not_signed_in",
+    );
+    const started = (await (
+      await call("api/me/start", cookie, { method: "POST", body: "{}" })
+    ).json()) as { url: string };
+    const back = github.authorize(started.url);
+    await call("github/finish", cookie, {
+      method: "POST",
+      body: JSON.stringify({ state: back.state, code: back.code }),
+    });
+    // Like every write: the header and the app's origin.
+    expect((await approve({ sha }, { "x-teleclaude": "0" })).status).toBe(403);
+    expect((await approve({ sha: "not-a-sha" })).status).toBe(400);
+    expect((await call("api/me/pulls/5/approve", cookie, { method: "GET" })).status).toBe(405);
+    const moved = await approve({ sha: "e5".repeat(32) });
+    expect(moved.status).toBe(409);
+    expect(((await moved.json()) as { error: { code: string } }).error.code).toBe("stale_head");
+    expect(h.notices).toEqual([]);
+    const done = await approve({ sha: sha.toUpperCase() });
+    expect(done.status).toBe(200);
+    expect(await done.json()).toEqual({
+      approved: true,
+      login: "octo7001",
+      url: "https://github.com/zmij/teleclaude/pull/5",
+    });
+    expect(github.reviews).toEqual([{ user: 7001, pull: 5, commit: sha, event: "APPROVE" }]);
+    expect(h.notices).toEqual([
+      '✅ octo7001 approved zmij/teleclaude#5 "fix: things" in Board\nhttps://github.com/zmij/teleclaude/pull/5',
+    ]);
+    expect(h.logs.join("\n")).not.toMatch(/ghu_|ghr_|fake-client-secret/);
+  });
+
+  it("refuses approving when the bot's actions don't list it", async () => {
+    await withSignIn();
+    await publish(await folder("board", { "index.html": "x", "app.json": manifest() }));
+    const cookie = await enter("board");
+    const refused = await call("api/me/pulls/5/approve", cookie, {
+      method: "POST",
+      body: JSON.stringify({ sha: "d4".repeat(32) }),
+    });
+    expect(refused.status).toBe(403);
+    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("not_allowed");
+  });
+
+  it("refuses a notify that is neither owner nor a chat id", async () => {
+    await expect(
+      publish(
+        await folder("board", {
+          "index.html": "x",
+          "app.json": JSON.stringify({
+            routes: {
+              me: { handler: { type: "github-user", repo: "zmij/teleclaude", notify: "session" } },
+            },
+          }),
+        }),
+      ),
+    ).rejects.toThrow(/notify must be "owner" or a chat id/);
   });
 
   it("refuses a repository the bot doesn't allow", async () => {

@@ -231,7 +231,7 @@ A person's link is deleted when they lose access to the bot, and when they sign 
 1. checks the person's link is active (refreshing it if due) and `approve` in `actions`;
 2. limits it to 10 writes a minute per person;
 3. reads the pull request **with the person's token**: it must be open, its head must be `sha`
-   (else 409 `changed`: the page reloads it), and its author must not be the person (GitHub
+   (else 409 `stale_head`: the page reloads it), and its author must not be the person (GitHub
    refuses approving one's own pull request; checking first gives a clear message);
 4. checks `canWrite` (section 4);
 5. submits `POST /repos/{owner}/{repo}/pulls/{n}/reviews` with `event: APPROVE` and `commit_id`;
@@ -281,8 +281,9 @@ schema; and a wrong key dropping links.
 From the owner's review (December 2026):
 
 1. **Who may sign in:** everyone who may open the app; no extra list (`who` is dropped).
-2. **Telling someone of an action:** an app setting, off by default (phase 2): in `app.json`,
-   `"github": { "notify": "owner" | "session" | <chat id> }`; the audit table is kept either way.
+2. **Telling someone of an action:** an app setting, off by default: the `github-user` route's
+   `notify`, `"owner"` or a chat id (built in phase 2). `"session"` is left for later: the session
+   has no event for it yet. The audit table is kept either way.
 3. **Actions:** Approve alone first; Request changes and Comment later, on request.
 4. **The GitHub App:** one per bot, shared by its apps. For tcldbot it is "teleclaude github app",
    with the callback `https://wip.bandf.team/tlc/board/_tc/github/callback`.
@@ -292,4 +293,12 @@ From the owner's review (December 2026):
 Built in phase 1: the `user-auth` config, the key file, the tables (schema 39), `start`, the
 callback and `finish`, `me` (with `canWrite`), `signout` with revocation, refresh under a lock,
 signing out people who lose access, `app.github(route)` in the client library and the
-`github.signed-in` / `github.signed-out` events. Not yet: sandboxed apps, the fallback, approve.
+`github.signed-in` / `github.signed-out` events.
+
+Built in phase 2: `POST pulls/<n>/approve` with the checks of section 7 (an error code per
+refusal: `not_allowed`, `not_signed_in`, `expired`, `rate_limited`, `not_found`, `closed`,
+`stale_head`, `own_pr`, `no_permission`, `github`), the audit rows, `.approve(n, sha)` in the
+client library, and the route's `notify` (`"owner"` or a chat id). No schema change: phase 1's
+`github_actions` table holds the audit.
+
+Not yet: sandboxed apps, the fallback, other actions, `notify: "session"`.

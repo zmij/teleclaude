@@ -9,6 +9,7 @@ import {
   checkAppId,
   contentTypeOf,
   EVENTS_CONNECT_RATE,
+  type GithubActionNotify,
   MAX_ROUTE_INSTRUCTIONS,
   type ModelHandler,
   REQUEST_ID,
@@ -27,6 +28,7 @@ import type { StorageRequest } from "./app-storage.js";
 import type { AppRecord } from "./app-store.js";
 import { bearerOf } from "./app-tokens.js";
 import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.js";
+import type { ApproveFailure } from "./github-users.js";
 
 /**
  * Serves the apps on the webhook listener, under its base path:
@@ -813,7 +815,7 @@ export class AppsHttp {
           await this.#githubRoute(req, res, route.handler.repo, restPath, headers);
           return;
         case "github-user":
-          await this.#githubUserRoute(req, res, app, route.handler.repo, restPath, person, headers);
+          await this.#githubUserRoute(req, res, app, route.handler, restPath, person, headers);
           return;
         default:
           await this.#modelRoute(req, res, app, name, route, restPath, person, headers);
@@ -878,18 +880,20 @@ export class AppsHttp {
    * A `github-user` route (docs/design/github-user-sign-in.md):
    * `GET me` (the person's sign-in and write permission on the route's
    * repository), `POST start` (`{ "return"?: a path inside the mount }`:
-   * GitHub's authorize URL, to navigate to) and `POST signout`. The person's
-   * tokens stay in the sidecar. Write actions (approve) come in a later phase.
+   * GitHub's authorize URL, to navigate to), `POST signout` and
+   * `POST pulls/<n>/approve` (`{ "sha": the head the page showed }`). The
+   * person's tokens stay in the sidecar.
    */
   async #githubUserRoute(
     req: IncomingMessage,
     res: ServerResponse,
     app: AppRecord,
-    repo: string,
+    handler: { repo: string; notify?: GithubActionNotify },
     restPath: string[],
     person: Person,
     headers: Record<string, string>,
   ): Promise<void> {
+    const repo = handler.repo;
     const users = this.#apps.githubUsers;
     if (users === undefined) {
       json(res, 503, headers, error("unavailable", "the bot has no GitHub sign-in configured"));
@@ -967,7 +971,65 @@ export class AppsHttp {
       json(res, 200, headers, { signedIn: false });
       return;
     }
-    json(res, 404, headers, error("not_found", "github-user routes answer me, start and signout"));
+    const approve = /^pulls\/([1-9][0-9]{0,9})\/approve$/.exec(action);
+    if (approve !== null) {
+      if (method !== "POST") {
+        json(res, 405, headers, error("bad_request", "approve answers POST"));
+        return;
+      }
+      const body = await readJson(req, 1024);
+      if (!body.ok) {
+        json(res, body.status, headers, error(body.code, body.message));
+        return;
+      }
+      const sha = (body.value as { sha?: unknown } | null | undefined)?.sha;
+      if (typeof sha !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
+        json(
+          res,
+          400,
+          headers,
+          error("bad_request", "sha must be the pull request's head commit the page showed"),
+        );
+        return;
+      }
+      const number = Number(approve[1]);
+      const result = await users.approve({
+        userId: person.userId,
+        app: app.id,
+        repo,
+        number,
+        sha: sha.toLowerCase(),
+      });
+      if (!result.ok) {
+        const [status, text] = APPROVE_REFUSALS[result.reason];
+        json(
+          res,
+          status,
+          headers,
+          error(result.reason, text),
+          result.retryAfter !== undefined ? { "retry-after": String(result.retryAfter) } : {},
+        );
+        return;
+      }
+      if (handler.notify !== undefined) {
+        await this.#apps.notifyGithubAction(
+          handler.notify,
+          `✅ ${result.login} approved ${repo}#${number}${result.title === "" ? "" : ` "${result.title}"`} in ${app.spec.title}${result.url === undefined ? "" : `\n${result.url}`}`,
+        );
+      }
+      json(res, 200, headers, {
+        approved: true,
+        login: result.login,
+        ...(result.url !== undefined && { url: result.url }),
+      });
+      return;
+    }
+    json(
+      res,
+      404,
+      headers,
+      error("not_found", "github-user routes answer me, start, signout and pulls/<n>/approve"),
+    );
   }
 
   /**
@@ -1674,6 +1736,20 @@ function sendAnswer(res: ServerResponse, headers: Record<string, string>, answer
   const { status, body } = answerResponse(answer);
   json(res, status, headers, body);
 }
+
+/** The status and text for each reason an approval is refused; the reason is the error code. */
+const APPROVE_REFUSALS: Record<ApproveFailure, [number, string]> = {
+  not_allowed: [403, "the bot doesn't allow apps to approve (github.user-auth.actions)"],
+  not_signed_in: [401, "sign in to GitHub first"],
+  expired: [401, "the GitHub sign-in ran out: sign in again"],
+  rate_limited: [429, "too many approvals: wait a minute"],
+  not_found: [404, "no such pull request"],
+  closed: [409, "the pull request isn't open"],
+  stale_head: [409, "the pull request changed since it was shown: reload it"],
+  own_pr: [409, "GitHub doesn't let you approve your own pull request"],
+  no_permission: [403, "you can't push to this repository"],
+  github: [502, "GitHub refused the approval or didn't answer"],
+};
 
 function error(code: string, message: string): { error: { code: string; message: string } } {
   return { error: { code, message } };

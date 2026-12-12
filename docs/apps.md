@@ -533,10 +533,9 @@ const pulls = await app.api.call("gh", undefined, {
 ## GitHub sign-in
 
 Reads go through the bot's token ([GitHub routes](#github-routes)). A `github-user` route lets a
-person **sign in to GitHub as themselves** inside the Mini App, so apps can later act in their
-name (approving a pull request is next; see
-[the design](design/github-user-sign-in.md)). The person's tokens stay in the sidecar,
-encrypted; the page only learns their login and avatar.
+person **sign in to GitHub as themselves** inside the Mini App, so apps can act in their name:
+approve a pull request (see [the design](design/github-user-sign-in.md)). The person's tokens
+stay in the sidecar, encrypted; the page only learns their login and avatar.
 
 **One-time setup** (the owner):
 
@@ -561,23 +560,31 @@ telegram:
         client-id: Iv23li0123456789abcd # the GitHub App's client id
         client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
         key-file: ~/.config/teleclaude/github-user-key # created (chmod 600) on first sign-in
-        actions: [approve] # optional: write actions apps may offer (none yet in this version)
+        actions: [approve] # write actions apps may offer; default none (sign-in only)
 ```
 
 The key file holds the key the people's tokens are encrypted with (AES-256-GCM). Keep it out of
 backups of the database; if it is lost or changed, everyone signs in again.
 
-**The route** names one repository, which must be in the bot's `repos`; it has no `method`:
+**The route** names one repository, which must be in the bot's `repos`; it has no `method`.
+`notify` (optional) tells someone of each approval made through it: `"owner"` (the owner's
+private chat) or a chat id the bot may post in. Without it nobody is told; the audit is kept
+either way.
 
 ```json
-{ "routes": { "github": { "handler": { "type": "github-user", "repo": "zmij/teleclaude" } } } }
+{
+  "routes": {
+    "github": { "handler": { "type": "github-user", "repo": "zmij/teleclaude", "notify": "owner" } }
+  }
+}
 ```
 
-| Request        | Answers                                                                     |
-| -------------- | --------------------------------------------------------------------------- |
-| `GET me`       | `{ signedIn, login?, avatar?, canWrite?, expired? }`                        |
-| `POST start`   | `{ url }`: GitHub's sign-in page; body `{ "return"?: a path in the mount }` |
-| `POST signout` | `{ signedIn: false }`; also revokes the app's access on GitHub              |
+| Request                  | Answers                                                                     |
+| ------------------------ | --------------------------------------------------------------------------- |
+| `GET me`                 | `{ signedIn, login?, avatar?, canWrite?, expired? }`                        |
+| `POST start`             | `{ url }`: GitHub's sign-in page; body `{ "return"?: a path in the mount }` |
+| `POST signout`           | `{ signedIn: false }`; also revokes the app's access on GitHub              |
+| `POST pulls/<n>/approve` | `{ approved: true, login, url? }`; body `{ "sha": the head the page saw }`  |
 
 `canWrite` is the person's own push permission on the repository, checked with their token and
 remembered for 5 minutes. Everyone who may open the app may sign in.
@@ -594,7 +601,41 @@ if (gh.lastError) showError(gh.lastError); // denied, expired, mismatch, github 
 app.events.subscribe(["user"], (event) => {
   if (event.type === "github.signed-in" || event.type === "github.signed-out") refresh();
 });
+
+// One-tap approve, for people with me.canWrite, after asking them:
+Telegram.WebApp.showConfirm(`Approve #${pr.number} as @${me.login}?`, async (yes) => {
+  if (!yes) return;
+  try {
+    await gh.approve(pr.number, pr.head.sha);
+  } catch (error) {
+    if (error.code === "stale_head") reloadPullRequest(pr.number);
+    else showError(error.code); // see the table below
+  }
+});
 ```
+
+**Approve** (`actions: [approve]` in the bot's config) acts with the person's own token, so GitHub
+records the review as theirs and branch protection counts it as theirs. Before submitting, the
+sidecar reads the pull request with that token and checks it. A refusal is an error whose code
+says why:
+
+| Code            | Status | Why                                                              |
+| --------------- | ------ | ---------------------------------------------------------------- |
+| `not_allowed`   | 403    | the bot's `user-auth.actions` doesn't list `approve`             |
+| `not_signed_in` | 401    | the person hasn't signed in to GitHub                            |
+| `expired`       | 401    | their sign-in ran out: sign in again                             |
+| `rate_limited`  | 429    | more than 10 writes a minute by that person (`Retry-After`)      |
+| `not_found`     | 404    | no such pull request, or they can't see it                       |
+| `closed`        | 409    | the pull request isn't open                                      |
+| `stale_head`    | 409    | its head moved since the page showed it: reload it and ask again |
+| `own_pr`        | 409    | GitHub doesn't let people approve their own pull requests        |
+| `no_permission` | 403    | they can't push to the repository                                |
+| `github`        | 502    | GitHub refused the review or didn't answer                       |
+
+Each attempt by a signed-in person leaves an audit row in the bot's store (who, which app, which
+pull request and commit, the outcome; no token, no text) and an `info` log line. The sidecar can't
+see the page's confirmation dialog; what protects the write is the app session, the
+`X-Teleclaude` header every write needs (a cross-site page can't send it), and the checks above.
 
 How it works: `start` creates a single-use state (10 minutes, in memory) bound to the person, the
 app and their app session, and a PKCE verifier; the page navigates its own webview to GitHub.
@@ -606,7 +647,8 @@ per person; a refused refresh shows `expired: true` until the person signs in ag
 lose access to the bot are signed out within ten minutes.
 
 Not yet: sandboxed apps (404), signing in through the system browser where the webview can't
-reach GitHub (Telegram Web; see the design's live tests), and write actions.
+reach GitHub (Telegram Web; see the design's live tests), and other write actions (request
+changes, comment).
 
 ## Model routes
 

@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
  * A fake GitHub for sign-in tests (never the real network): the authorize
  * step (`authorize(url)` plays the person tapping Authorize), the token
  * endpoint with PKCE S256 and rotating refresh tokens that refuse reuse,
- * `/user`, a repository's permissions and grant deletion.
+ * `/user`, a repository's permissions, pull requests and their reviews, and
+ * grant deletion.
  */
 export class FakeGithub {
   readonly calls: { method: string; url: string }[] = [];
@@ -12,6 +13,12 @@ export class FakeGithub {
   /** Answer the token endpoint with this instead (e.g. to fail). */
   tokenFailure: Response | undefined;
   push = true;
+  /** Pull requests of zmij/teleclaude, by number. */
+  readonly pulls = new Map<number, { state: string; sha: string; author: number; title: string }>();
+  /** Reviews submitted: who (GitHub user id), which pull request, at which commit, what event. */
+  readonly reviews: { user: number; pull: number; commit: string; event: string }[] = [];
+  /** Answer review submissions with this status instead (e.g. 422). */
+  reviewStatus: number | undefined;
   now: () => number;
   #codes = new Map<string, { challenge: string; redirect: string; user: number }>();
   #access = new Map<string, number>();
@@ -110,6 +117,40 @@ export class FakeGithub {
       }
       if (url.pathname === "/repos/zmij/teleclaude") {
         return json({ full_name: "zmij/teleclaude", permissions: { push: this.push } });
+      }
+      const pull = /^\/repos\/zmij\/teleclaude\/pulls\/(\d+)(\/reviews)?$/.exec(url.pathname);
+      if (pull !== null) {
+        const number = Number(pull[1]);
+        const found = this.pulls.get(number);
+        if (found === undefined) {
+          return json({ message: "Not Found" }, 404);
+        }
+        if (pull[2] === undefined && method === "GET") {
+          return json({
+            number,
+            state: found.state,
+            title: found.title,
+            html_url: `https://github.com/zmij/teleclaude/pull/${number}`,
+            head: { sha: found.sha },
+            user: { id: found.author, login: `octo${found.author}` },
+          });
+        }
+        if (pull[2] !== undefined && method === "POST") {
+          if (this.reviewStatus !== undefined) {
+            return json({ message: "Unprocessable Entity" }, this.reviewStatus);
+          }
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            event?: string;
+            commit_id?: string;
+          };
+          this.reviews.push({
+            user,
+            pull: number,
+            commit: body.commit_id ?? "",
+            event: body.event ?? "",
+          });
+          return json({ id: this.reviews.length, state: "APPROVED" });
+        }
       }
     }
     return json({ message: "Not Found" }, 404);

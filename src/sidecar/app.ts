@@ -3182,6 +3182,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       notifyOwner: async (text) => {
         await sendText(bot.ownerId, text, undefined, "sidecar", { silent: true });
       },
+      notifyChat: async (chatId, text) => {
+        if (!store.canReplyTo(chatId, bot.ownerId)) {
+          throw new Error("the bot may not post in that chat");
+        }
+        await sendText(chatId, text, undefined, "sidecar", { silent: true });
+      },
       commandTaken: (name) =>
         Object.hasOwn(BOT_COMMANDS, name) || RESERVED_COMMANDS.includes(name)
           ? "one of teleclaude's own commands"

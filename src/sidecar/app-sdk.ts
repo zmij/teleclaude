@@ -388,6 +388,9 @@ export async function connect(options = {}) {
         async signOut() {
           await request(base + "signout", { method: "POST" });
         },
+        approve(number, sha) {
+          return request(base + "pulls/" + encodeURIComponent(String(number)) + "/approve", jsonBody("POST", { sha }));
+        },
       };
     },
     ui: {
@@ -551,6 +554,14 @@ export interface GithubSignIn {
   /** Navigates the page to GitHub's sign-in; it comes back to returnTo (default: the app's start page). */
   signIn(options?: { returnTo?: string }): Promise<void>;
   signOut(): Promise<void>;
+  /**
+   * Approves pull request \`number\` as the person, at \`sha\` (its head commit as
+   * the page showed it), when the bot allows it. Ask the person first
+   * (Telegram.WebApp.showConfirm). Refusals reject with an AppError whose code
+   * says why: not_allowed, not_signed_in, expired, rate_limited, not_found,
+   * closed, stale_head (reload the pull request), own_pr, no_permission, github.
+   */
+  approve(number: number, sha: string): Promise<{ approved: true; login: string; url?: string }>;
 }
 
 export declare function connect(options?: {
