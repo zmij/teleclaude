@@ -47170,6 +47170,11 @@ var PermissionRelay = class {
 };
 
 // src/sidecar/polls.ts
+var UNREACHABLE = /bot was kicked|bot is not a member|chat not found|upgraded to a supergroup|migrate_to_chat_id|bot was blocked by the user|user is deactivated|message to stop not found|poll can't be stopped/i;
+function isUnreachablePollError(error2) {
+  return error2 instanceof Error && UNREACHABLE.test(error2.message);
+}
+__name(isUnreachablePollError, "isUnreachablePollError");
 var MAX_TIMER_MS = 2147483647;
 var PollManager = class {
   static {
@@ -47322,15 +47327,26 @@ var PollManager = class {
     }
     this.#closing.add(id);
     try {
+      let unreachable;
       try {
         const final = await this.#deps.telegram.stopPoll(poll.chatId, poll.messageId);
         this.#deps.store.updateOptions(id, toOptions(final.options), final.total_voter_count);
       } catch (error2) {
-        if (!/already (been )?closed/i.test(error2.message)) {
+        if (isUnreachablePollError(error2)) {
+          unreachable = error2.message;
+          const stored = this.#deps.store.get(id);
+          if (stored !== void 0 && !stored.anonymous) {
+            const tallied = this.#tallied(stored);
+            this.#deps.store.updateOptions(id, tallied.options, tallied.totalVoters);
+          }
+          this.#deps.log(
+            `poll ${id} closed here: its chat ${poll.chatId} is unreachable (${unreachable})`
+          );
+        } else if (!/already (been )?closed/i.test(error2.message)) {
           throw error2;
         }
       }
-      this.#finish(id, reason);
+      this.#finish(id, reason, unreachable);
     } finally {
       this.#closing.delete(id);
     }
@@ -47413,14 +47429,19 @@ var PollManager = class {
     }
   }
   /** Marks a poll closed and tells the session, once. */
-  #finish(id, reason) {
+  #finish(id, reason, unreachable) {
     const timer = this.#timers.get(id);
     if (timer !== void 0) {
       clearTimeout(timer);
       this.#timers.delete(id);
     }
     if (this.#deps.store.close(id, this.#now(), reason)) {
-      this.#deps.notify({ type: "poll-closed", poll: this.results(id), reason });
+      this.#deps.notify({
+        type: "poll-closed",
+        poll: this.results(id),
+        reason,
+        ...unreachable !== void 0 && { unreachable }
+      });
     }
   }
   async #closeQuietly(id, reason) {

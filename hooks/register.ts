@@ -217,7 +217,7 @@ type SessionEvent =
       options: string[];
       totalVoters: number;
     }
-  | { type: "poll-closed"; poll: PollState; reason: string }
+  | { type: "poll-closed"; poll: PollState; reason: string; unreachable?: string }
   | {
       type: "reaction";
       chatId: number;
@@ -9181,6 +9181,9 @@ async function routePollEvent(
         ` in "${poll.question}"${event.type === "poll-vote" ? topicLabel(event.poll) : ""} (poll_id ${poll.id}, chat_id ${poll.chatId}); ` +
         `${event.totalVoters} voter(s) so far. Details: ${POLL_RESULTS_TOOL_NAME}.`
       : `Telegram poll closed (${CLOSE_REASONS[event.reason] ?? event.reason}).\n` +
+        (event.unreachable === undefined
+          ? ""
+          : `Its chat is unreachable (${event.unreachable}), so it was closed here with the votes recorded so far; it may still be open in Telegram.\n`) +
         formatPoll(bot, event.poll);
   const context: IncomingMessage = {
     bot,

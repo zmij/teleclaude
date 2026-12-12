@@ -32,6 +32,9 @@ channel-only settings are not supported yet.
 - The sidecar stores every vote and every change of vote, retractions included.
 - It closes the poll after `close_after`, once `min_answers` people have voted, or when Claude calls
   `poll_close`. Open polls survive a sidecar restart.
+- If the poll's chat can no longer be reached (the bot was removed, or the group became a
+  supergroup under a new id), the sidecar closes the poll on its side with the votes it recorded,
+  instead of retrying forever; the result says so, and the poll may stay open in Telegram.
 - The final result goes to the session, or to the delegate agent while delegation is on; each vote
   goes there too only with `notify_votes`.
 - `poll_results` shows the tally, who voted for what, and each voter's history; `polls` lists the
