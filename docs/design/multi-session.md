@@ -44,14 +44,56 @@ Non-goals:
   the owner's DM: General, which belongs to the role, and a dedicated topic named after the
   session, which belongs to the session like any other session topic.
 
-**Moving the role.** The owner switches the front desk with the `/frontdesk <session>` command.
-General, dispatch and the front desk's queue follow the role to the new session. The old front
-desk keeps its dedicated topic and stays an ordinary session. Its watches stay with it unless the
-owner asks to carry them over (`/frontdesk <session> --with-watches`); the default is that they
-stay. If the front desk detaches, the role stays with it and its messages follow the
-[offline rule](#offline-sessions). Apart from the [standby failover](#standby-desk), the role
-never moves by itself. A setting `front-desk: owner | election` may later let sessions agree on it
-among themselves; for now only `owner` exists.
+### Choosing the front desk
+
+**Declaring.** A session declares itself front-desk capable, per bot: the wrapper's
+`--front-desk`, or a key in the session's own settings. A session can be front-desk capable on
+one bot and a regular session on another. Sessions that don't declare it are never picked.
+
+**Picking.** The sidecar picks the front desk among the attached, capable sessions, using the
+usage readings each session reports (see [limits](#detecting-limits)), so it picks one with
+headroom left. It picks:
+
+- when there is none, for example after the sidecar starts or the first capable session attaches;
+- when the current front desk detaches;
+- when the current front desk runs out of its usage limits.
+
+Sessions on one sidecar may run under different Claude accounts, each with its own limits and
+reset times; the readings, not the accounts, decide. If no capable session has headroom, there is
+no front desk: its messages are held, as for an [offline session](#offline-sessions), and
+delivered once one can work.
+
+**What moves with the role:** General, dispatch, and the front desk's queue of messages not yet
+answered (the ones queued for it and the ones in a turn that failed on the limit). The old front
+desk keeps its dedicated topic, its watches and its own conversations, and stays an ordinary
+session. Watches move only when the owner asks (below).
+
+**Notice.** On every switch, and when no front desk is available, the sidecar posts a short note
+in the owner's General (or the status topic, if the owner chose that): "Front desk is now
+questodo (main is out of limits until 18:00)", "No front desk: messages are held".
+
+**Owner override.** The owner makes a session the front desk by sending `/frontdesk` in that
+session's own topic in their DM. If the session isn't attached, the command does nothing, with a
+short reply saying so. The reply offers a button to carry the old front desk's watches over; the
+default is that they stay.
+
+**No switching back.** When the old front desk's limits reset, the role stays where it is: the
+sidecar changes the front desk only for the reasons above, so the role doesn't flap between
+sessions. An owner's choice is the exception: if the front desk the owner set with `/frontdesk`
+lost the role to a limit, the sidecar returns it once that session reports headroom again, and
+posts the usual note. Choosing another session with `/frontdesk` replaces the owner's choice.
+
+#### Detecting limits
+
+- **Wrapper:** a `rate_limit_event` in the stream that says the limit is reached, or a turn that
+  ends in an API error of kind `rate_limit`.
+- **Mod:** Claude Code gives the same through a `StopFailure` hook (or the turn's API error) with
+  `rate_limit`, and `session.measure` events whose `rateLimits` carry each window's `percentUsed`
+  and `resetsAt`.
+- **The session itself** can report its limit with a tool.
+
+Each session sends its readings and limit state to the sidecar, which keeps the latest per
+session and makes every decision about the role.
 
 ### Passing a message on
 
@@ -60,37 +102,14 @@ conversation (a chat or a group forum topic, with what comes next in it), to ano
 receiver gets it marked as passed on by that session, and the original sender's input stays
 untrusted data. The sidecar records it with the routing decisions, so follow-ups in that
 conversation go to the receiver. Passing a group forum topic binds it (see [rule 1](#the-rules)).
-The owner does the same by replying to a message with `/pass <session>`. `pass_to` never moves the
-front-desk role; `/frontdesk` and the standby failover do that. (Earlier drafts called it
-`handoff`, which read as moving the role.)
+The owner does the same by replying to a message with `/pass`, which shows the
+[session keyboard](#keyboards). `pass_to` never moves the front-desk role; only the sidecar's
+pick and `/frontdesk` do that. (Earlier drafts called it `handoff`, which read as moving the
+role.)
 
-### Standby desk
-
-Sessions on one sidecar may run under different Claude accounts, each with its own usage limits
-and reset times. The owner may designate one or more sessions as **standby desks**, in order
-(`/frontdesk standby <session>...`, or `standby-desk:` in the bot's config). When the front desk
-runs out of its subscription limits, the role moves to the first standby that isn't limited
-itself. A standby on the same account as the front desk is refused, since it would be limited
-too. The owner's `/frontdesk` stays the manual path and overrides the failover at any time.
-
-- **Detecting the limit:** a wrapped session reports it from the stream: a `rate_limit_event`
-  that says the limit is reached, or a turn that ends in an API error of kind `rate_limit`. In the
-  mod, Claude Code gives the same through a `StopFailure` hook (or the turn's API error) with
-  `rate_limit`, and `session.measure` events whose `rateLimits` carry each window's `percentUsed`
-  and `resetsAt`. A session can also report its own limit with a tool. The session reports the
-  limit and its reset time to the sidecar, which decides the switch.
-- **What moves:** General, dispatch, and the front desk's queue of messages not yet answered: the
-  ones queued for it and the ones in the turn that failed on the limit. The front desk's dedicated
-  topic, its watches and its own conversations stay with it.
-- **Switching back:** automatic. Once the reset time has passed, the original front desk is
-  attached and a usage reading shows it below the limit, the role returns at the standby's next
-  turn boundary, with the queue the standby has not answered. A manual `/frontdesk` by the owner
-  during the failover ends it: the owner's choice stands, and nothing switches back by itself.
-- **Telling the owner:** a short note in General on each switch, for example "Front desk is
-  questodo until 18:00 (limit on main)", and another when it returns.
-- **No standby, or all limited:** nothing moves. Messages for the front desk are held, as for an
-  [offline session](#offline-sessions), and delivered when a front desk can work again. General
-  shows one note saying so.
+**Refusing.** A session may refuse a message passed or dispatched to it. The message goes back to
+the front desk with the session's reason, and the refusal is recorded, so dispatch doesn't send
+that conversation there again.
 
 ### Identity
 
@@ -117,10 +136,16 @@ one command list or app, a standing reply keyboard gets in the way of typing, an
 on every message are noise. Routing is implicit instead, and the owner steers by the topic they
 write in, or by replying.
 
-**Settings** for a session (routing, offline rule, dispatch, the front-desk role and
-standby) start as a
-reply keyboard shown on request in that session's topic. A reply keyboard is bound to the thread
-it was sent in, so it configures that topic's session and goes away when done. The settings app
+### Keyboards
+
+Nobody types session ids. Where the owner picks a session, group or topic, the sidecar shows a
+reply keyboard, which Telegram binds to the thread it was sent in. Sessions are listed by their
+semantic name (name and project from their metadata), never by id. Long lists page with ⬅️ and ➡️
+buttons. In groups, the prompt and keyboard are ephemeral: only the owner sees them. A keyboard
+goes away once the pick is made.
+
+**Settings** for a session (routing, offline rule, dispatch, front-desk capability) start as such
+a keyboard, shown on request in that session's topic. The settings app
 ([#211](https://github.com/zmij/teleclaude/issues/211)) gets a per-session view later.
 
 ## Routing
@@ -154,9 +179,18 @@ first rule that applies:
 
 1. **Topic binding.** In the owner's DM, each session's own topic goes to that session, and
    General to the front desk; nothing there is bound by hand. In groups, a forum topic bound to a
-   session goes to that session. Group forum topics are bound explicitly: by the owner with
-   `/bind <session>` in the topic, or by the front desk or the owner passing the topic on with
-   [`pass_to`](#passing-a-message-on). A group topic nobody bound goes to the front desk.
+   session goes to that session. Group forum topics are bound explicitly, by the owner's `/bind`
+   or by passing the topic on with [`pass_to`](#passing-a-message-on). A group topic nobody bound
+   goes to the front desk.
+
+   **`/bind`** is owner-only and picks from [keyboards](#keyboards):
+
+   - In a session's own topic in the owner's DM, it shows the groups, then the chosen group's
+     forum topics, and binds the picked topic to this session.
+   - In a group forum topic, it shows the sessions, and binds this topic to the one picked. The
+     prompt and keyboard there are ephemeral.
+   - In a DM topic that isn't a session's (General, Status), it shows the sessions, then the
+     groups and topics, as above.
 2. **Reply.** A reply to a message a session sent goes to that session.
 3. **Creator.** Button presses, poll votes and Mini App events go to the session that made the
    buttons, poll or app (in DMs, the owner's only). Inline queries are typed by whoever uses the
@@ -263,6 +297,15 @@ The front desk may have no idea what to do with another project's messages. `fro
 setups where it can at least acknowledge or queue them. It is not a way to make the front desk
 answer for that project.
 
+**The session's topic while it is detached.** Telegram can't close a topic in a private chat:
+`closeForumTopic` and `reopenForumTopic` work in forum supergroups only, while private chats with
+topics allow only creating, editing and deleting topics. So the sidecar marks the topic instead.
+Its name gets the 🔴 prefix, as the [headless wrapper](headless-wrapper.md) already does, and goes
+back to 🟢 on reattach. The first message the owner writes there while the session is detached
+gets one short reply: the session is offline, and what happens to the message (held, or passed to
+the front desk). A group forum topic bound to a detached session is closed for real when the bot
+may manage topics, and reopened on reattach; otherwise it gets the same reply.
+
 Button presses, votes and app events for an offline creator are always held. The front desk
 cannot answer for state it does not own.
 
@@ -340,8 +383,3 @@ No new security layer. The assumptions, stated explicitly:
 
 If these assumptions stop holding, for example other people's sessions, the transport needs real
 authentication of each session first, not only of the host.
-
-## Open questions
-
-1. **Declining a dispatched message:** may a session refuse a dispatched message on its own,
-   sending it back to the front desk without `pass_to`?
