@@ -174,6 +174,48 @@ line becomes the summary ("✓ 3 tools · 13 s", or the stop or error status) an
 the turn's record. Descriptions are HTML-escaped. Whether Telegram clients keep an opened quote
 open across the 3-second edits is to be seen on real clients.
 
+**Restarts.** Resuming keeps the conversation, but a restart in the middle of a turn used to lose
+the turn: the messages that waited for it were gone, and its progress line kept a Stop button that
+did nothing. The wrapper now keeps, in its state file next to the session id (under
+`conversation`, mode 0600): the running turn (when it started, its progress line's id, its tool
+count and list) and the owner's messages that wait for claude. It also keeps the progress lines of
+background commands and agents (`run_in_background`), which stop with claude. They are written as
+they change, so a crash or a kill leaves them too.
+
+- **Stopping** (SIGTERM, Ctrl-C, an update): nothing more goes to claude once its stdin closes.
+  Messages that come meanwhile wait in the state file for the next run. If the stop timeout ends
+  claude mid-turn, the turn is recorded as cut by a restart, and its line ends "✗ interrupted by
+  restart". The link to the sidecar now outlives claude, for up to 15 s, so what the last turn
+  wrote still reaches the owner.
+- **After a cut** (the next run, or claude exiting on its own in this run), once claude is up the
+  wrapper closes the cut turn's progress line if it is still open (no Stop), and asks the owner
+  with ▶️ Continue and 🗑 Drop (their presses only). Nothing goes to claude until they decide:
+  - **Continue** tells claude that a restart cut off its turn and to continue where it left off,
+    naming the background work that stopped. If claude had shown nothing of the turn yet, it may
+    never have taken the message, so the owner's message goes in again instead. The waiting
+    messages follow.
+  - **Drop** drops the turn and the waiting messages.
+  - **A message of the owner's** instead of a press continues, then the message; `/stop` drops.
+  - There is no timeout: the question waits. Another restart asks again and takes the earlier
+    question's buttons off.
+
+  The topic's status comes back with the link: wrapping sets 🟢. Question and permission messages
+  of the cut turn keep their buttons; a press under them is ignored.
+
+**Updates.** The wrapper runs from a plugin version's folder
+(`~/.claude/plugins/cache/teleclaude/teleclaude/<version>/`), so an update used to take effect
+only when the service was restarted, cutting off whatever ran. Now every minute the wrapper reads
+Claude Code's `plugins/installed_plugins.json` (under `CLAUDE_CONFIG_DIR` or `~/.claude`). It picks
+teleclaude's install path the way the `install-cli` launcher does: an entry with the wrapper's
+entry point, a user install over a project one. When that isn't the folder it runs from, it waits
+until nothing runs, waits or is undecided. Then it stops claude as on SIGTERM and runs the new
+version's `dist/teleclaude.mjs` in its own place, with the same arguments (`process.execve`, so the
+PID, which systemd and launchd watch, stays; a child process where Node lacks it). The new run
+resumes the session, links again, and posts a silent "↻ The wrapper updated itself: 0.1.143 →
+0.1.144". Only a wrapper running from Claude Code's plugin cache follows updates; one started from
+a checkout or a copy says so in its log and stays. `--no-updates` or `wrapper: updates: false`
+turns it off.
+
 **One bot per wrapped session**, as today's advice for several projects. Several sessions sharing
 one bot (a topic each) is out of scope for now.
 

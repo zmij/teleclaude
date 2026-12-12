@@ -224,6 +224,7 @@ Under the wrapper, your private chat with the bot is the session's terminal:
       wrapper:
         progress: line # none | line | each
         drafts: true # stream answers as drafts with a Stop button
+        updates: true # restart on a newly installed plugin version between turns
   ```
 
 - **`/stop`**, or the ⏹ Stop button, interrupts the current turn; what it wrote so far stays as a
@@ -235,6 +236,13 @@ Under the wrapper, your private chat with the bot is the session's terminal:
   10 s, 20 s and so on (5 attempts), with one silent status message edited in place. `/stop`, or a
   message of yours, ends the wait. Errors retrying can't fix (sign-in, billing, usage limits) are
   reported and left to you.
+- **Restarts and updates** don't lose your messages. Messages that wait for the session are kept
+  on disk across a restart, and a turn a restart cuts off (or one claude stops in) ends
+  "✗ interrupted by restart". Once the session is back you're asked whether to go on with it
+  (▶️ Continue) or drop it with what waited (🗑 Drop); a message of yours goes on too, `/stop`
+  drops. When Claude Code installs a newer teleclaude, the wrapper restarts itself on it as soon
+  as nothing runs, and says so with one silent message; `--no-updates` or `updates: false` keeps
+  it on the version it started with.
 - **Questions** the session asks (AskUserQuestion) come as a message with a button per option:
   press one, or just type your own answer (a voice note works too); your next message while a
   question waits is its answer. The message then shows what you answered. `/stop` cancels it.

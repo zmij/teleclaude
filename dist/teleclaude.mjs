@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path6) {
-      const ctrl = callVisitor(key, node, visitor, path6);
+    function visit_(key, node, visitor, path7) {
+      const ctrl = callVisitor(key, node, visitor, path7);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path6, ctrl);
-        return visit_(key, ctrl, visitor, path6);
+        replaceNode(key, path7, ctrl);
+        return visit_(key, ctrl, visitor, path7);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path6 = Object.freeze(path6.concat(node));
+          path7 = Object.freeze(path7.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path6);
+            const ci = visit_(i, node.items[i], visitor, path7);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path6 = Object.freeze(path6.concat(node));
-          const ck = visit_("key", node.key, visitor, path6);
+          path7 = Object.freeze(path7.concat(node));
+          const ck = visit_("key", node.key, visitor, path7);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path6);
+          const cv = visit_("value", node.value, visitor, path7);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path6) {
-      const ctrl = await callVisitor(key, node, visitor, path6);
+    async function visitAsync_(key, node, visitor, path7) {
+      const ctrl = await callVisitor(key, node, visitor, path7);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path6, ctrl);
-        return visitAsync_(key, ctrl, visitor, path6);
+        replaceNode(key, path7, ctrl);
+        return visitAsync_(key, ctrl, visitor, path7);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path6 = Object.freeze(path6.concat(node));
+          path7 = Object.freeze(path7.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path6);
+            const ci = await visitAsync_(i, node.items[i], visitor, path7);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path6 = Object.freeze(path6.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path6);
+          path7 = Object.freeze(path7.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path7);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path6);
+          const cv = await visitAsync_("value", node.value, visitor, path7);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path6) {
+    function callVisitor(key, node, visitor, path7) {
       if (typeof visitor === "function")
-        return visitor(key, node, path6);
+        return visitor(key, node, path7);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path6);
+        return visitor.Map?.(key, node, path7);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path6);
+        return visitor.Seq?.(key, node, path7);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path6);
+        return visitor.Pair?.(key, node, path7);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path6);
+        return visitor.Scalar?.(key, node, path7);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path6);
+        return visitor.Alias?.(key, node, path7);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path6, node) {
-      const parent = path6[path6.length - 1];
+    function replaceNode(key, path7, node) {
+      const parent = path7[path7.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path6, value) {
+    function collectionFromPath(schema, path7, value) {
       let v = value;
-      for (let i = path6.length - 1; i >= 0; --i) {
-        const k = path6[i];
+      for (let i = path7.length - 1; i >= 0; --i) {
+        const k = path7[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path6) => path6 == null || typeof path6 === "object" && !!path6[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path7) => path7 == null || typeof path7 === "object" && !!path7[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path6, value) {
-        if (isEmptyPath(path6))
+      addIn(path7, value) {
+        if (isEmptyPath(path7))
           this.add(value);
         else {
-          const [key, ...rest] = path6;
+          const [key, ...rest] = path7;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path6) {
-        const [key, ...rest] = path6;
+      deleteIn(path7) {
+        const [key, ...rest] = path7;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path6, keepScalar) {
-        const [key, ...rest] = path6;
+      getIn(path7, keepScalar) {
+        const [key, ...rest] = path7;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path6) {
-        const [key, ...rest] = path6;
+      hasIn(path7) {
+        const [key, ...rest] = path7;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path6, value) {
-        const [key, ...rest] = path6;
+      setIn(path7, value) {
+        const [key, ...rest] = path7;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path6, value) {
+      addIn(path7, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path6, value);
+          this.contents.addIn(path7, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path6) {
-        if (Collection.isEmptyPath(path6)) {
+      deleteIn(path7) {
+        if (Collection.isEmptyPath(path7)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path6) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path7) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path6, keepScalar) {
-        if (Collection.isEmptyPath(path6))
+      getIn(path7, keepScalar) {
+        if (Collection.isEmptyPath(path7))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path6, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path7, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path6) {
-        if (Collection.isEmptyPath(path6))
+      hasIn(path7) {
+        if (Collection.isEmptyPath(path7))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path6) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path7) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path6, value) {
-        if (Collection.isEmptyPath(path6)) {
+      setIn(path7, value) {
+        if (Collection.isEmptyPath(path7)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path6), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path7), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path6, value);
+          this.contents.setIn(path7, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path6) => {
+    visit.itemAtPath = (cst, path7) => {
       let item = cst;
-      for (const [field, index] of path6) {
+      for (const [field, index] of path7) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path6) => {
-      const parent = visit.itemAtPath(cst, path6.slice(0, -1));
-      const field = path6[path6.length - 1][0];
+    visit.parentCollection = (cst, path7) => {
+      const parent = visit.itemAtPath(cst, path7.slice(0, -1));
+      const field = path7[path7.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path6, item, visitor) {
-      let ctrl = visitor(item, path6);
+    function _visit(path7, item, visitor) {
+      let ctrl = visitor(item, path7);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path6.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path7.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path6);
+            ctrl = ctrl(item, path7);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path6) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path7) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -7542,12 +7542,13 @@ var require_dist = __commonJS({
 // src/wrapper/main.ts
 import { spawn } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
 import { mkdir as mkdir2, readFile as readFile2, rename, writeFile } from "node:fs/promises";
 import { homedir as homedir2 } from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath as fileURLToPath3 } from "node:url";
 
 // src/shared/sidecar.ts
 import { fileURLToPath } from "node:url";
@@ -11319,7 +11320,7 @@ __name(resolvePath, "resolvePath");
 var WRAPPER_PROGRESS = ["none", "line", "each"];
 function parseWrapper(value, where) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["progress", "drafts"], where);
+  rejectUnknownKeys(map, ["progress", "drafts", "updates"], where);
   const progress = map.progress ?? "line";
   if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
@@ -11328,7 +11329,11 @@ function parseWrapper(value, where) {
   if (typeof drafts !== "boolean") {
     throw new ConfigError(`${where}.drafts must be true or false`);
   }
-  return { progress, drafts };
+  const updates = map.updates ?? true;
+  if (typeof updates !== "boolean") {
+    throw new ConfigError(`${where}.updates must be true or false`);
+  }
+  return { progress, drafts, updates };
 }
 __name(parseWrapper, "parseWrapper");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
@@ -11958,6 +11963,8 @@ Options of run:
                             (default: the bot's wrapper: progress:, else line)
   --no-drafts               no live draft (with a Stop button) while an answer is written:
                             "typing\u2026" only (default: the bot's wrapper: drafts:, else drafts)
+  --no-updates              keep running this plugin version: no restart on a newly
+                            installed one between turns (default: the bot's wrapper: updates:)
   --name <name>             the session's topic in the owner's chat, when it has topics
                             (default: the project folder's name)
   --debug                   log each event type claude emits (never message text)
@@ -12007,6 +12014,10 @@ function parseArgs(argv) {
     }
     if (arg === "--no-drafts") {
       run.drafts = false;
+      continue;
+    }
+    if (arg === "--no-updates") {
+      run.updates = false;
       continue;
     }
     const eq = arg.indexOf("=");
@@ -12491,6 +12502,7 @@ var TYPING_REFRESH_MS = 4500;
 var FIRST_RETRY_MS = 5e3;
 var MAX_RETRY_MS = 5 * 6e4;
 var MAX_RETRIES = 5;
+var MAX_BACKGROUND = 10;
 var CONTINUE_PROMPT = "Your previous response was cut off by an API error (the connection to the API failed). Continue where you left off; don't repeat what is already done.";
 var TRANSIENT_API_ERRORS = /* @__PURE__ */ new Set(["overloaded", "server_error", "unknown"]);
 var API_ERROR_HINTS = {
@@ -12505,6 +12517,57 @@ var API_ERROR_HINTS = {
   max_output_tokens: "the answer hit the output limit; ask it to go on.",
   cloud_credential_error: "the cloud credentials were refused."
 };
+function restartPrompt(cut, background) {
+  const why = cut === void 0 ? "The wrapper running this session restarted" : `The session's process ended (${cut})`;
+  let text2 = `${why} and cut off your previous turn. Continue where you left off; don't repeat what is already done.`;
+  if (background.length > 0) {
+    text2 += ` Background commands and agents you started before were stopped with it (${background.join("; ")}): start again those you still need.`;
+  }
+  return text2;
+}
+__name(restartPrompt, "restartPrompt");
+function conversationStateOf(value) {
+  if (value === null || typeof value !== "object") {
+    return {};
+  }
+  const raw = value;
+  const strings = /* @__PURE__ */ __name((list) => Array.isArray(list) ? list.filter((item) => typeof item === "string") : [], "strings");
+  const out = {
+    queue: strings(raw.queue),
+    background: strings(raw.background)
+  };
+  const turn = raw.turn;
+  if (turn !== null && typeof turn === "object" && typeof turn.startedAt === "number") {
+    const count = /* @__PURE__ */ __name((key) => {
+      const n = turn[key];
+      return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : void 0;
+    }, "count");
+    const lines = strings(turn.lines).slice(-MAX_PROGRESS_LINES);
+    const progressId = count("progressId");
+    const offerId = count("offerId");
+    out.turn = {
+      startedAt: turn.startedAt,
+      tools: count("tools") ?? 0,
+      lines,
+      total: Math.max(count("total") ?? 0, lines.length),
+      ...progressId !== void 0 && { progressId },
+      ...offerId !== void 0 && { offerId },
+      ...typeof turn.prompt === "string" && { prompt: turn.prompt },
+      ...typeof turn.cut === "string" && { cut: turn.cut }
+    };
+  }
+  return out;
+}
+__name(conversationStateOf, "conversationStateOf");
+function recoverButtons(offer) {
+  return [
+    [
+      { text: "\u25B6\uFE0F Continue", label: `recover:${offer}:continue` },
+      { text: "\u{1F5D1} Drop", label: `recover:${offer}:drop` }
+    ]
+  ];
+}
+__name(recoverButtons, "recoverButtons");
 function stopButtons(turnId) {
   return [[{ text: "\u23F9 Stop", label: `stop:${turnId}` }]];
 }
@@ -12605,19 +12668,27 @@ function entryLine(entry) {
 }
 __name(entryLine, "entryLine");
 function progressHtml(head, entries, tools) {
+  return listHtml(head, shownLines(entries), entries.length, tools);
+}
+__name(progressHtml, "progressHtml");
+function shownLines(entries) {
+  return entries.slice(-MAX_PROGRESS_LINES).map(entryLine);
+}
+__name(shownLines, "shownLines");
+function listHtml(head, lines, total, tools) {
   const first = escapeHtml(head);
-  if (tools < 2 || entries.length === 0) {
+  if (tools < 2 || lines.length === 0) {
     return first;
   }
-  const shown = entries.slice(-MAX_PROGRESS_LINES).map((entry) => escapeHtml(entryLine(entry)));
-  const earlier = entries.length - shown.length;
+  const shown = lines.map(escapeHtml);
+  const earlier = total - lines.length;
   if (earlier > 0) {
     shown.unshift(`\u2026 ${earlier} earlier`);
   }
   return `${first}
 <blockquote expandable>${shown.join("\n")}</blockquote>`;
 }
-__name(progressHtml, "progressHtml");
+__name(listHtml, "listHtml");
 function formatSpan(ms) {
   const seconds = Math.max(0, Math.round(ms / 1e3));
   if (seconds < 60) {
@@ -12694,6 +12765,17 @@ var Conversation = class {
   #retryTimer;
   /** The silent status message about going on after API errors, edited in place. */
   #retryStatusId;
+  /** A message went to claude for a turn of the owner's: when, and the owner's text. */
+  #inflight;
+  /** A turn a restart (or claude's exit) cut off, until the owner decides about it. */
+  #cut;
+  /** The offer to go on with #cut that is out, by its id. */
+  #offer;
+  #nextOffer;
+  /** Background commands and agents the session started. */
+  #background = [];
+  /** The wrapper is stopping: nothing more goes to claude. */
+  #holding = false;
   constructor(deps, options) {
     this.#deps = deps;
     this.#progress = options.progress;
@@ -12713,6 +12795,31 @@ var Conversation = class {
       debug: deps.debug
     });
     this.#nextDraft = Math.floor(deps.now() / 1e3) % 1e9 + 1;
+    this.#nextOffer = this.#nextDraft;
+  }
+  /**
+   * What the previous run left (from the state file), before the first
+   * {@link attach}: its waiting messages, and a turn it was cut off in, which
+   * the owner is asked about once claude is up.
+   */
+  restore(state) {
+    this.#queue.push(...(state.queue ?? []).slice(0, MAX_QUEUED));
+    this.#background = [...state.background ?? []].slice(-MAX_BACKGROUND);
+    if (state.turn !== void 0) {
+      this.#cut = { ...state.turn, lines: [...state.turn.lines] };
+      this.#deps.log("the previous run was cut off in a turn: asking the owner whether to go on");
+    }
+  }
+  /** The wrapper is stopping: nothing more goes to claude; what waits stays for the next run. */
+  hold() {
+    this.#holding = true;
+  }
+  /**
+   * Nothing runs, waits or is undecided: the wrapper may restart now without
+   * cutting anything off.
+   */
+  get idle() {
+    return !this.busy && this.#queue.length === 0 && !this.#asks.waiting && this.#cut === void 0 && !this.#holding;
   }
   /** Whether a turn is running (or a message is waiting for claude to start one). */
   get busy() {
@@ -12736,6 +12843,8 @@ var Conversation = class {
     if (options.connecting) {
       this.#submitted = true;
       this.#muteNext = true;
+    } else {
+      this.#offerRecovery();
     }
     this.#pump();
   }
@@ -12743,9 +12852,19 @@ var Conversation = class {
   detach() {
     this.#write = void 0;
     const turn = this.#turn;
+    const cut = this.#cut === void 0 ? this.#record() : void 0;
     if (turn !== void 0) {
-      this.#finish(turn, "\u2717 claude stopped");
+      this.#finish(turn, this.#holding ? "\u2717 interrupted by restart" : "\u2717 claude stopped");
     }
+    if (cut !== void 0) {
+      delete cut.progressId;
+      if (!this.#holding) {
+        cut.cut = "claude stopped";
+      }
+      this.#cut = cut;
+    }
+    this.#offer = void 0;
+    this.#inflight = void 0;
     this.#asks.dropAll();
     this.#turn = void 0;
     this.#submitted = false;
@@ -12754,6 +12873,7 @@ var Conversation = class {
     this.#retryTimer = void 0;
     this.#retries = 0;
     this.#retryStatusId = void 0;
+    this.#save();
   }
   /** One record of claude's stdout. */
   onOutput(record) {
@@ -12834,6 +12954,15 @@ var Conversation = class {
    * a progress line, or one under a question or permission request.
    */
   onButtonPress(event) {
+    const recover = /^recover:(\d+):(continue|drop)$/.exec(event.label);
+    if (recover !== null) {
+      if (this.#cut === void 0 || this.#offer !== Number(recover[1])) {
+        this.#deps.debug("a press under an earlier offer to go on; ignored");
+        return;
+      }
+      this.#resolveCut(recover[2] === "continue" ? "continue" : "drop");
+      return;
+    }
     const stop = /^stop:(\d+)$/.exec(event.label);
     if (stop !== null) {
       const turn = this.#turn;
@@ -12878,6 +13007,11 @@ var Conversation = class {
       return;
     }
     this.#queue.push(prompt);
+    this.#save();
+    if (this.#cut !== void 0) {
+      this.#resolveCut("continue");
+      return;
+    }
     if (this.#retryWaiting) {
       this.#dropRetry(
         "\u21AA\uFE0F Not going on after the API error: your message comes first.",
@@ -12888,7 +13022,7 @@ var Conversation = class {
   }
   /** Writes the next queued message when claude is free. */
   #pump() {
-    if (this.busy || this.#write === void 0) {
+    if (this.busy || this.#write === void 0 || this.#holding || this.#cut !== void 0) {
       return;
     }
     const next = this.#queue.shift();
@@ -12896,8 +13030,128 @@ var Conversation = class {
       return;
     }
     this.#submitted = true;
+    this.#inflight = { at: this.#deps.now(), prompt: next };
+    this.#save();
     this.#deps.debug(`owner message to claude (${this.#queue.length} still queued)`);
     this.#write(userLine(next));
+  }
+  /** The running turn as the state file keeps it; undefined when none of the owner's runs. */
+  #record() {
+    const turn = this.#turn;
+    if (turn !== void 0) {
+      if (turn.muted) {
+        return void 0;
+      }
+      return {
+        startedAt: turn.startedAt,
+        tools: turn.tools,
+        lines: shownLines(turn.entries),
+        total: turn.entries.length,
+        ...turn.progressId !== void 0 && { progressId: turn.progressId }
+      };
+    }
+    const inflight = this.#inflight;
+    if (inflight === void 0 || this.#muteNext) {
+      return void 0;
+    }
+    return {
+      startedAt: inflight.at,
+      tools: 0,
+      lines: [],
+      total: 0,
+      ...inflight.prompt !== void 0 && { prompt: inflight.prompt }
+    };
+  }
+  /** Hands what must survive a restart to the state file. */
+  #save() {
+    const turn = this.#cut ?? this.#record();
+    this.#deps.persist?.({
+      ...turn !== void 0 && { turn },
+      queue: [...this.#queue],
+      background: [...this.#background]
+    });
+  }
+  /**
+   * Asks the owner whether to go on with the turn a restart cut off, once
+   * claude is up and free: the cut turn's progress line is closed, and an
+   * earlier offer's buttons go. Nothing goes to claude until they decide (or
+   * write).
+   */
+  #offerRecovery() {
+    const cut = this.#cut;
+    if (cut === void 0 || this.#offer !== void 0 || this.#write === void 0 || this.busy) {
+      return;
+    }
+    const offer = this.#nextOffer++;
+    this.#offer = offer;
+    const restart = cut.cut === void 0;
+    const waiting = this.#queue.length;
+    const what = cut.prompt !== void 0 ? `\u26A0\uFE0F Your last message hadn't reached Claude when ${restart ? "the wrapper restarted" : "claude stopped"}.` : `\u26A0\uFE0F ${restart ? "A restart of the wrapper" : "Claude stopping"} cut off the last turn.`;
+    const text2 = `${what}${waiting > 0 ? ` ${waiting} more message(s) wait.` : ""} Go on, or drop it${waiting > 0 ? " and them" : ""}? Writing a message goes on too.`;
+    this.#deps.log(
+      `offering to go on with the cut turn${waiting > 0 ? ` (${waiting} waiting)` : ""}`
+    );
+    this.#enqueue(async () => {
+      const earlier = cut.offerId;
+      if (earlier !== void 0) {
+        await this.#deps.out.edit(earlier, "\u26A0\uFE0F A turn was cut off; asked again below.", {
+          removeButtons: true
+        });
+      }
+      const progressId = cut.progressId;
+      if (progressId !== void 0) {
+        const head = `\u2717 interrupted by restart${cut.tools > 0 ? ` \xB7 ${cut.tools} tool${cut.tools === 1 ? "" : "s"}` : ""}`;
+        await this.#deps.out.edit(progressId, listHtml(head, cut.lines, cut.total, cut.tools), {
+          html: true,
+          removeButtons: true
+        });
+      }
+      const ids = await this.#deps.out.send(text2, { buttons: recoverButtons(offer) });
+      delete cut.progressId;
+      const id = ids?.[ids.length - 1];
+      if (id !== void 0) {
+        cut.offerId = id;
+      } else {
+        delete cut.offerId;
+      }
+      if (this.#cut === cut) {
+        this.#save();
+      }
+    });
+  }
+  /**
+   * The owner decided about the cut turn: go on with it (its message again
+   * when claude never took it, else a note telling claude to continue), or
+   * drop it with the messages that waited.
+   */
+  #resolveCut(choice) {
+    const cut = this.#cut;
+    if (cut === void 0) {
+      return;
+    }
+    this.#cut = void 0;
+    this.#offer = void 0;
+    const dropped = choice === "drop" ? this.#queue.length : 0;
+    if (choice === "continue") {
+      this.#queue.unshift(cut.prompt ?? restartPrompt(cut.cut, this.#background));
+    } else {
+      this.#queue.length = 0;
+    }
+    this.#background = [];
+    this.#deps.log(`the cut turn: ${choice}`);
+    this.#save();
+    this.#enqueue(async () => {
+      const offerId = cut.offerId;
+      if (offerId === void 0) {
+        return;
+      }
+      await this.#deps.out.edit(
+        offerId,
+        choice === "continue" ? "\u25B6\uFE0F Going on with the cut turn." : `\u{1F5D1} Dropped the cut turn${dropped > 0 ? ` and ${dropped} waiting message(s)` : ""}.`,
+        { removeButtons: true }
+      );
+    });
+    this.#pump();
   }
   /** Whether the wrapper waits to go on after an API error (no turn runs). */
   get #retryWaiting() {
@@ -12920,6 +13174,10 @@ var Conversation = class {
     });
   }
   #stop() {
+    if (this.#cut !== void 0) {
+      this.#resolveCut("drop");
+      return;
+    }
     if (this.#retryWaiting) {
       this.#dropRetry("\u23F9 Not going on after the API error.", "/stop");
       this.#pump();
@@ -12967,6 +13225,7 @@ var Conversation = class {
     this.#turn = turn;
     if (!muted) {
       void this.#alive(turn);
+      this.#save();
     }
     return turn;
   }
@@ -12975,6 +13234,8 @@ var Conversation = class {
     this.#turn = void 0;
     this.#submitted = false;
     this.#muteNext = false;
+    this.#inflight = void 0;
+    this.#save();
     if (turn !== void 0 && !turn.muted && turn.streamText.trim() !== "") {
       const left = turn.streamText;
       turn.streamText = "";
@@ -13003,6 +13264,7 @@ var Conversation = class {
         }
       }
     }
+    this.#offerRecovery();
     this.#pump();
   }
   /**
@@ -13057,6 +13319,7 @@ var Conversation = class {
         return;
       }
       this.#submitted = true;
+      this.#inflight = { at: this.#deps.now() };
       this.#write(userLine(CONTINUE_PROMPT));
     });
   }
@@ -13187,6 +13450,10 @@ var Conversation = class {
    */
   #onTool(turn, name, block, parent) {
     const line = describeTool(name, block.input);
+    const input = block.input;
+    if (input !== null && typeof input === "object" && input.run_in_background === true) {
+      this.#background = [...this.#background, line].slice(-MAX_BACKGROUND);
+    }
     turn.tools += 1;
     turn.latest = line;
     turn.latestAgent = void 0;
@@ -13223,6 +13490,9 @@ var Conversation = class {
         turn.progressSending = false;
         turn.progressId = ids?.[ids.length - 1];
         turn.stopId = turn.progressId;
+        if (this.#turn === turn) {
+          this.#save();
+        }
         if (this.#turn === turn) {
           await this.#alive(turn, true);
         }
@@ -13274,6 +13544,7 @@ var Conversation = class {
       return;
     }
     const text2 = this.#progressText(turn);
+    this.#save();
     this.#enqueue(async () => {
       if (turn.progressId !== void 0) {
         await this.#deps.out.edit(turn.progressId, text2, {
@@ -13749,6 +14020,7 @@ async function runOnce(options, deps, resume) {
       return;
     }
     stopping = true;
+    deps.hooks?.stopping?.();
     deps.log("stopping: letting claude finish its turn");
     child.endInput();
     void stopAfterTimeout(child, options, deps);
@@ -13823,6 +14095,60 @@ async function stopAfterTimeout(child, options, deps) {
 }
 __name(stopAfterTimeout, "stopAfterTimeout");
 
+// src/wrapper/upgrade.ts
+import path5 from "node:path";
+var UPGRADE_CHECK_MS = 6e4;
+var UPDATED_FROM_ENV = "TELECLAUDE_WRAPPER_UPDATED_FROM";
+function entryOf(root) {
+  return path5.join(root, "dist", "teleclaude.mjs");
+}
+__name(entryOf, "entryOf");
+function installedRoot(configDir, files) {
+  let list;
+  try {
+    list = JSON.parse(files.read(path5.join(configDir, "plugins", "installed_plugins.json")));
+  } catch {
+    return void 0;
+  }
+  const plugins = list?.plugins;
+  if (plugins === null || typeof plugins !== "object") {
+    return void 0;
+  }
+  let found;
+  for (const [key, value] of Object.entries(plugins)) {
+    if (!key.startsWith("teleclaude@")) {
+      continue;
+    }
+    for (const entry of [].concat(value)) {
+      const root = entry?.installPath;
+      if (typeof root !== "string" || !files.exists(entryOf(root))) {
+        continue;
+      }
+      if (found === void 0 || entry.scope === "user") {
+        found = root;
+      }
+    }
+  }
+  return found;
+}
+__name(installedRoot, "installedRoot");
+function followsUpdates(ownRoot, configDir) {
+  const cache = path5.join(configDir, "plugins", "cache") + path5.sep;
+  return path5.resolve(ownRoot).startsWith(cache);
+}
+__name(followsUpdates, "followsUpdates");
+function upgradeTarget(ownRoot, configDir, files) {
+  if (!followsUpdates(ownRoot, configDir)) {
+    return void 0;
+  }
+  const installed = installedRoot(configDir, files);
+  if (installed === void 0 || path5.resolve(installed) === path5.resolve(ownRoot)) {
+    return void 0;
+  }
+  return installed;
+}
+__name(upgradeTarget, "upgradeTarget");
+
 // src/wrapper/main.ts
 var isExecutable = /* @__PURE__ */ __name((file) => {
   try {
@@ -13876,35 +14202,105 @@ function spawnClaude(request) {
 __name(spawnClaude, "spawnClaude");
 function stateFile(cwd) {
   const key = projectKey(cwd, (text2) => createHash2("sha256").update(text2).digest("hex"));
-  return path5.join(homedir2(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
+  return path6.join(homedir2(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
 }
 __name(stateFile, "stateFile");
-async function readState(file) {
-  try {
-    const value = JSON.parse(await readFile2(file, "utf8"));
-    return typeof value.sessionId === "string" ? { sessionId: value.sessionId } : {};
-  } catch {
-    return {};
+var StateFile = class {
+  static {
+    __name(this, "StateFile");
   }
+  #file;
+  #cwd;
+  #data = {};
+  #writing = Promise.resolve();
+  constructor(file, cwd) {
+    this.#file = file;
+    this.#cwd = cwd;
+  }
+  /** Reads the file once, at start; missing or unreadable: empty. */
+  async load() {
+    try {
+      const value = JSON.parse(await readFile2(this.#file, "utf8"));
+      if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+        this.#data = value;
+      }
+    } catch {
+      this.#data = {};
+    }
+    return this.#data;
+  }
+  get data() {
+    return this.#data;
+  }
+  /** Sets (or, with undefined, removes) fields and writes the file. */
+  update(patch) {
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === void 0) {
+        delete this.#data[key];
+      } else {
+        this.#data[key] = value;
+      }
+    }
+    const text2 = `${JSON.stringify(
+      { ...this.#data, project: this.#cwd, updatedAt: (/* @__PURE__ */ new Date()).toISOString() },
+      null,
+      2
+    )}
+`;
+    this.#writing = this.#writing.then(() => this.#write(text2)).catch((error) => {
+      log(`writing ${this.#file} failed: ${error.message}`);
+    });
+    return this.#writing;
+  }
+  /** Resolves once every write so far is done. */
+  flushed() {
+    return this.#writing;
+  }
+  async #write(text2) {
+    await mkdir2(path6.dirname(this.#file), { recursive: true, mode: 448 });
+    const temp = `${this.#file}.${process.pid}.tmp`;
+    await writeFile(temp, text2, { mode: 384 });
+    await rename(temp, this.#file);
+  }
+};
+function conversationField(state) {
+  return state.turn === void 0 && state.queue.length === 0 && state.background.length === 0 ? void 0 : state;
 }
-__name(readState, "readState");
-async function writeState(file, cwd, state) {
-  await mkdir2(path5.dirname(file), { recursive: true, mode: 448 });
-  const temp = `${file}.${process.pid}.tmp`;
-  await writeFile(
-    temp,
-    `${JSON.stringify({ project: cwd, ...state, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }, null, 2)}
-`,
-    { mode: 384 }
-  );
-  await rename(temp, file);
+__name(conversationField, "conversationField");
+function claudeConfigDir() {
+  const given = process.env.CLAUDE_CONFIG_DIR;
+  return given !== void 0 && given !== "" ? given : path6.join(homedir2(), ".claude");
 }
-__name(writeState, "writeState");
+__name(claudeConfigDir, "claudeConfigDir");
+async function restartOn(root) {
+  const entry = entryOf(root);
+  const args = [entry, ...process.argv.slice(2)];
+  const env = { ...process.env, [UPDATED_FROM_ENV]: readBuild().version };
+  if (typeof process.execve === "function") {
+    try {
+      process.execve(process.execPath, [process.execPath, ...args], env);
+    } catch (error) {
+      log(`could not run ${entry} in place: ${error.message}; running it as a child`);
+    }
+  }
+  const child = spawn(process.execPath, args, { env, stdio: "inherit" });
+  const pass = /* @__PURE__ */ __name((signal) => () => child.kill(signal), "pass");
+  process.on("SIGTERM", pass("SIGTERM"));
+  process.on("SIGINT", pass("SIGINT"));
+  return new Promise((resolve) => {
+    child.once("error", (error) => {
+      log(`could not start ${entry}: ${error.message}`);
+      resolve(1);
+    });
+    child.once("close", (code) => resolve(code ?? 1));
+  });
+}
+__name(restartOn, "restartOn");
 function resolveClaude(given) {
   if (given !== void 0) {
     return given;
   }
-  const local = path5.join(homedir2(), ".local", "bin", "claude");
+  const local = path6.join(homedir2(), ".local", "bin", "claude");
   return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude");
 }
 __name(resolveClaude, "resolveClaude");
@@ -13917,8 +14313,12 @@ function resolveShell(run) {
 __name(resolveShell, "resolveShell");
 async function runWrapper(run) {
   const cwd = process.cwd();
-  const file = stateFile(cwd);
+  const state = new StateFile(stateFile(cwd), cwd);
+  const saved = await state.load();
+  const updatedFrom = process.env[UPDATED_FROM_ENV];
+  delete process.env[UPDATED_FROM_ENV];
   const controller = new AbortController();
+  const linkController = new AbortController();
   const onSignal = /* @__PURE__ */ __name((name2) => () => {
     if (controller.signal.aborted) {
       return;
@@ -13933,7 +14333,8 @@ async function runWrapper(run) {
   const target = await resolveTarget(cwd, run.bot);
   const progress = run.progress ?? target.bot.wrapper?.progress ?? "line";
   const drafts = run.drafts ?? target.bot.wrapper?.drafts ?? true;
-  const name = run.name ?? (path5.basename(cwd) || "session");
+  const updates = run.updates ?? target.bot.wrapper?.updates ?? true;
+  const name = run.name ?? (path6.basename(cwd) || "session");
   const sleep = /* @__PURE__ */ __name((ms, signal) => delay(ms, void 0, { signal }).catch(() => void 0), "sleep");
   const debug = run.debug ? log : () => {
   };
@@ -13956,18 +14357,64 @@ async function runWrapper(run) {
         return { cancel: /* @__PURE__ */ __name(() => clearTimeout(timer), "cancel") };
       }, "setTimer"),
       log,
-      debug
+      debug,
+      persist: /* @__PURE__ */ __name((value) => void state.update({ conversation: conversationField(value) }), "persist")
     },
     { progress, drafts, onWaiting: /* @__PURE__ */ __name((waiting) => link.setWaiting(waiting), "onWaiting") }
   );
-  const linking = link.run(controller.signal);
+  conversation.restore(conversationStateOf(saved.conversation));
+  const linking = link.run(linkController.signal);
+  const version = readBuild().version;
   log(
-    `${readBuild().version}: running ${claude} in ${cwd}${run.bot === void 0 ? "" : ` for ${run.bot}`}${shell === void 0 ? "" : ` with SHELL=${shell}`}`
+    `${version}: running ${claude} in ${cwd}${run.bot === void 0 ? "" : ` for ${run.bot}`}${shell === void 0 ? "" : ` with SHELL=${shell}`}`
   );
+  if (updatedFrom !== void 0 && updatedFrom !== version) {
+    log(`updated from ${updatedFrom}`);
+    void link.send(`\u21BB The wrapper updated itself: ${updatedFrom} \u2192 ${version}.`, { silent: true });
+  }
+  const ownRoot = path6.resolve(path6.dirname(fileURLToPath3(import.meta.url)), "..");
+  const configDir = claudeConfigDir();
+  let upgradeTo;
+  let checking;
+  if (!updates) {
+    debug("plugin updates: off");
+  } else if (!followsUpdates(ownRoot, configDir)) {
+    log(`running from ${ownRoot}, not Claude Code's plugin cache: no automatic updates`);
+  } else {
+    const files = {
+      read: /* @__PURE__ */ __name((name2) => readFileSync3(name2, "utf8"), "read"),
+      exists: /* @__PURE__ */ __name((name2) => existsSync3(name2), "exists")
+    };
+    let announced;
+    checking = setInterval(() => {
+      if (upgradeTo !== void 0 || controller.signal.aborted) {
+        return;
+      }
+      const target2 = upgradeTarget(ownRoot, configDir, files);
+      if (target2 === void 0) {
+        return;
+      }
+      if (!conversation.idle) {
+        if (announced !== target2) {
+          announced = target2;
+          log(`another plugin version is installed (${target2}); restarting on it once idle`);
+        }
+        return;
+      }
+      upgradeTo = target2;
+      log(`restarting on the installed plugin version (${target2})`);
+      controller.abort();
+    }, UPGRADE_CHECK_MS);
+    checking.unref();
+  }
   const deps = {
     spawn: spawnClaude,
-    readState: /* @__PURE__ */ __name(() => readState(file), "readState"),
-    writeState: /* @__PURE__ */ __name((state) => writeState(file, cwd, state), "writeState"),
+    readState: /* @__PURE__ */ __name(async () => {
+      await state.flushed();
+      const sessionId = state.data.sessionId;
+      return typeof sessionId === "string" ? { sessionId } : {};
+    }, "readState"),
+    writeState: /* @__PURE__ */ __name((value) => state.update({ sessionId: value.sessionId }), "writeState"),
     now: Date.now,
     sleep,
     log,
@@ -13976,7 +14423,8 @@ async function runWrapper(run) {
       started: /* @__PURE__ */ __name((write, info) => conversation?.attach(write, info), "started"),
       output: /* @__PURE__ */ __name((record) => conversation?.onOutput(record), "output"),
       session: /* @__PURE__ */ __name((sessionId) => link.setSession(sessionId), "session"),
-      exited: /* @__PURE__ */ __name(() => conversation?.detach(), "exited")
+      exited: /* @__PURE__ */ __name(() => conversation?.detach(), "exited"),
+      stopping: /* @__PURE__ */ __name(() => conversation?.hold(), "stopping")
     }
   };
   await supervise(
@@ -13999,12 +14447,22 @@ async function runWrapper(run) {
     deps
   );
   controller.abort();
-  await conversation.settled();
+  if (checking !== void 0) {
+    clearInterval(checking);
+  }
+  await Promise.race([conversation.settled(), delay(SETTLE_MS)]);
+  linkController.abort();
   await linking;
+  await state.flushed();
+  if (upgradeTo !== void 0) {
+    log(`stopped; starting ${entryOf(upgradeTo)}`);
+    return restartOn(upgradeTo);
+  }
   log("stopped");
   return 0;
 }
 __name(runWrapper, "runWrapper");
+var SETTLE_MS = 15e3;
 async function main() {
   const parsed = parseArgs(process.argv.slice(2));
   switch (parsed.kind) {

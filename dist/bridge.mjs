@@ -11310,7 +11310,7 @@ __name(resolvePath, "resolvePath");
 var WRAPPER_PROGRESS = ["none", "line", "each"];
 function parseWrapper(value, where) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["progress", "drafts"], where);
+  rejectUnknownKeys(map, ["progress", "drafts", "updates"], where);
   const progress = map.progress ?? "line";
   if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
@@ -11319,7 +11319,11 @@ function parseWrapper(value, where) {
   if (typeof drafts !== "boolean") {
     throw new ConfigError(`${where}.drafts must be true or false`);
   }
-  return { progress, drafts };
+  const updates = map.updates ?? true;
+  if (typeof updates !== "boolean") {
+    throw new ConfigError(`${where}.updates must be true or false`);
+  }
+  return { progress, drafts, updates };
 }
 __name(parseWrapper, "parseWrapper");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
