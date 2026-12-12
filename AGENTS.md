@@ -80,6 +80,11 @@ The design decisions are recorded on issue #2.
   (options always as `--key=value`, so negative chat ids are not taken for options), and the tool
   or command in `hooks/register.ts`. Requests from sessions are checked there: only the attached
   session, only chats it may send to.
+- **Sessions of other OS users** (the shared socket, `share:`; see
+  `docs/design/multi-session.md#sessions-of-other-os-users`) pass `#gate` in `server.ts` first. A
+  new request that acts for the owner goes in `OWNER_ONLY_REQUESTS`; one that names a file must
+  take its contents instead (`upload`, `download` with `contents`) or be refused there. Their
+  clients (`connectToBot` in `src/shared/sidecar.ts`) never start, restart or upgrade the sidecar.
 - **The store:** one SQLite database per bot (`node:sqlite`, no native dependency). A change to its
   tables bumps `SCHEMA_VERSION` in `src/sidecar/store.ts` and adds a migration step, so a database
   from any older version upgrades in order; add a test that upgrades from the previous version. A
