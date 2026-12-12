@@ -43,6 +43,11 @@ Non-goals:
   [Private chats](#private-chats-only-the-owner-reaches-sessions)). It is bound to two topics in
   the owner's DM: General, which belongs to the role, and a dedicated topic named after the
   session, which belongs to the session like any other session topic.
+- **Status topic:** a standing topic in the owner's DM that the sidecar creates and that belongs
+  to no session. It already holds the pinned status board. Every notice the sidecar posts about
+  sessions and the role goes there, so General stays free of noise: front-desk switches, "no
+  front desk available", sessions attaching, detaching or going offline, failed passes. Messages
+  the owner writes in Status go to the front desk, like General.
 
 ### Choosing the front desk
 
@@ -69,19 +74,18 @@ desk keeps its dedicated topic, its watches and its own conversations, and stays
 session. Watches move only when the owner asks (below).
 
 **Notice.** On every switch, and when no front desk is available, the sidecar posts a short note
-in the owner's General (or the status topic, if the owner chose that): "Front desk is now
-questodo (main is out of limits until 18:00)", "No front desk: messages are held".
+in the [Status topic](#roles), never in General: "Front desk is now questodo (main is out of
+limits until 18:00)", "No front desk: messages are held".
 
 **Owner override.** The owner makes a session the front desk by sending `/frontdesk` in that
 session's own topic in their DM. If the session isn't attached, the command does nothing, with a
 short reply saying so. The reply offers a button to carry the old front desk's watches over; the
 default is that they stay.
 
-**No switching back.** When the old front desk's limits reset, the role stays where it is: the
-sidecar changes the front desk only for the reasons above, so the role doesn't flap between
-sessions. An owner's choice is the exception: if the front desk the owner set with `/frontdesk`
-lost the role to a limit, the sidecar returns it once that session reports headroom again, and
-posts the usual note. Choosing another session with `/frontdesk` replaces the owner's choice.
+**No switching back.** When the old front desk's limits reset, the role stays where it is, even
+if the owner had chosen that session with `/frontdesk`. The sidecar changes the front desk only
+for the reasons above, so the role doesn't flap between sessions. The owner switches it back by
+hand with `/frontdesk`.
 
 #### Detecting limits
 
@@ -178,7 +182,7 @@ The sidecar routes each update in a group, and each of the owner's DMs, to one s
 first rule that applies:
 
 1. **Topic binding.** In the owner's DM, each session's own topic goes to that session, and
-   General to the front desk; nothing there is bound by hand. In groups, a forum topic bound to a
+   General and Status to the front desk; nothing there is bound by hand. In groups, a forum topic bound to a
    session goes to that session. Group forum topics are bound explicitly, by the owner's `/bind`
    or by passing the topic on with [`pass_to`](#passing-a-message-on). A group topic nobody bound
    goes to the front desk.
@@ -265,9 +269,10 @@ take this path: rule 3 routes them.
 ### Threaded DMs are required
 
 A bot with more than one session needs threaded private chats: each session gets a topic in the
-owner's DM, and General belongs to the front desk (which also has its dedicated topic). Without
-topics, every DM would compete for the one chat. The sidecar turns on threaded mode when a second
-session attaches. A single-session bot keeps threaded DMs opt-in, as today.
+owner's DM, General belongs to the front desk (which also has its dedicated topic), and Status to
+the sidecar. Without topics, every DM would compete for the one chat. The sidecar turns on
+threaded mode when a second session attaches. A single-session bot keeps threaded DMs opt-in, as
+today.
 
 ## Watches
 
@@ -301,9 +306,10 @@ answer for that project.
 topics allow only creating, editing and deleting topics. So the sidecar marks the topic instead.
 Its name gets the 🔴 prefix, as the [headless wrapper](headless-wrapper.md) already does, and goes
 back to 🟢 on reattach. The first message the owner writes there while the session is detached
-gets one short reply: the session is offline, and what happens to the message (held, or passed to
-the front desk). A group forum topic bound to a detached session is closed for real when the bot
-may manage topics, and reopened on reattach; otherwise it gets the same reply.
+gets one short reply in that topic: the session is offline, and what happens to the message (held,
+or passed to the front desk). The detach and the reattach themselves are noted in Status. A group
+forum topic bound to a detached session is closed for real when the bot may manage topics, and
+reopened on reattach; otherwise it gets the same reply.
 
 Button presses, votes and app events for an offline creator are always held. The front desk
 cannot answer for state it does not own.
