@@ -185,7 +185,8 @@ export function dmTopicIntro(
     if (!owner) {
       return "Messages here go to the bot.";
     }
-    const desk = frontDesk === undefined ? "the front desk session" : `the front desk (${frontDesk})`;
+    const desk =
+      frontDesk === undefined ? "the front desk session" : `the front desk (${frontDesk})`;
     return `Front desk: messages here, and those outside any topic, go to ${desk}.`;
   }
   if (role === "status") {

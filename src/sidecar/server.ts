@@ -35,8 +35,10 @@ import {
   type InlineState,
   type KeepResult,
   type KeepUntil,
+  type MeantFor,
   type MediaSummary,
   type Meter,
+  type OfflineRule,
   type OwnMessageOutcome,
   type PinInfo,
   type PinsAction,
@@ -80,6 +82,7 @@ import type { WelcomeOutcome } from "../shared/welcome.js";
 import type { WidgetAction, WidgetOutcome } from "../shared/widgets.js";
 import { Attachments, type ConnectionId, type Effect, type Registration } from "./attachment.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
+import { decideRoute, offlineSetting, type RouteTarget } from "./session-routing.js";
 import type { IdentityClaim, IdentityDetails, SessionEnd } from "./session-store.js";
 import type { SidecarTelemetry } from "./telemetry.js";
 
@@ -221,6 +224,8 @@ export interface IncomingMessage {
   age?: number;
   /** Set when it carries a watched hashtag. */
   tag?: TagDelivery;
+  /** Set when it reached the front desk though it was meant for another session (#225). */
+  meantFor?: MeantFor;
 }
 
 /** Requests a bot in setup mode still answers: bookkeeping and read-only views. */
@@ -331,6 +336,11 @@ export interface SidecarServerOptions {
   renameWrapperTopic?: (threadId: number, name: string) => Promise<void>;
   /** How long a topic status change waits before the rename (default TOPIC_STATUS_DELAY_MS). */
   topicStatusDelayMs?: number;
+  /**
+   * What happens to a message for a session that is away (#225): `hold` (the
+   * default) or `front-desk`; a session's own setting (`offline`) wins.
+   */
+  offlineRule?: OfflineRule;
   /** The watched hashtags of the bot's config (`tags:`). */
   tagWatches?: readonly TagWatch[];
   /** The watched forum topics of the bot's config (`watch: topics:`). */
@@ -514,6 +524,11 @@ const BROADCAST_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
   "degraded",
 ]);
 
+/** The creator-routing key of an app a session published. */
+function appKey(appId: string): string {
+  return `app:${appId}`;
+}
+
 /** The creator-routing key of a message the bot sent. */
 function createdKey(chatId: number, messageId: number): string {
   return `${chatId}:${messageId}`;
@@ -657,16 +672,41 @@ export class SidecarServer {
 
   /**
    * Routes a forwarded Telegram message to a session, or says nobody is
-   * there. Routing (#225): the owner's message in a session's own topic goes
-   * to that session, or is held while it is away (step 3); in a wrapped
-   * session's own topic, to that session's wrapper; a reply to a
-   * message a session sent goes to that session (rule 2); everything else
-   * goes to the front desk, the oldest attached session.
+   * there. The routing rules (#225, see session-routing.ts): the owner's
+   * message in a session's own topic goes to that session (or its wrapper);
+   * a reply to a message a session sent goes to that session; a message
+   * delivered for a watch goes to the session that set it; everything else to
+   * the front desk, the oldest attached session. A message for a session that
+   * is away is held for it, or given to the front desk marked, as the offline
+   * rule says. Someone else's private chat always goes to the front desk.
    */
   async deliverMessage(message: IncomingMessage): Promise<boolean> {
-    const own = await this.#ownTopicDelivery(message);
-    if (own !== undefined) {
-      return own;
+    const notOwner = this.#notOwner(message.chat, message.from.id);
+    const wrapper = notOwner ? undefined : this.#topicWrapper(message);
+    if (wrapper !== undefined) {
+      this.#write(wrapper, { type: "event", event: { type: "message", ...message } });
+      return true;
+    }
+    const decision = decideRoute({
+      topic: notOwner ? undefined : this.#topicTarget(message),
+      reply: this.#replyTarget(message),
+      watch: this.#watchTarget(message),
+      notOwner,
+      offline: (identity) => this.#offlineRule(identity),
+    });
+    if (decision.action === "hold") {
+      this.#hold(decision.identity, message);
+      await this.#tellOffline(decision.identity, decision.name, message.chat);
+      return false;
+    }
+    const routed: IncomingMessage =
+      decision.meantFor === undefined ? message : { ...message, meantFor: decision.meantFor };
+    if (decision.session !== undefined) {
+      this.#write(this.#connectionFor(decision.session, routed), {
+        type: "event",
+        event: { type: "message", ...routed },
+      });
+      return true;
     }
     const attached = this.#attachments.attached;
     if (attached === undefined) {
@@ -695,57 +735,104 @@ export class SidecarServer {
       await this.#notice("no-session", message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
       return false;
     }
-    const target =
-      this.#topicWrapper(message) ??
-      this.#connectionFor(this.#replyTarget(message) ?? attached, message);
-    this.#write(target, { type: "event", event: { type: "message", ...message } });
+    this.#write(this.#connectionFor(attached, routed), {
+      type: "event",
+      event: { type: "message", ...routed },
+    });
     return true;
   }
 
   /**
-   * The owner's own message in a session's own topic (#225, step 3): it goes
-   * to that session, whichever is the front desk and whatever it replies to.
-   * While the session is away it is held for it, and the first such message
-   * gets a short reply saying so. Undefined for any other message. A held
-   * message counts as not delivered (no "typing…", no reaction).
+   * Whether a message or press comes from someone other than the owner in a
+   * private chat: it always goes to the front desk (#225).
    */
-  async #ownTopicDelivery(message: IncomingMessage): Promise<boolean | undefined> {
+  #notOwner(chat: { id: number; type?: string }, fromId: number): boolean {
+    const owner = this.#options.ownerChatId;
+    const isPrivate = chat.type === undefined ? chat.id > 0 : chat.type === "private";
+    return isPrivate && (chat.id !== owner || fromId !== owner);
+  }
+
+  /** The session whose own topic the owner's message is in (rule 1). */
+  #topicTarget(message: IncomingMessage): RouteTarget<Registration> | undefined {
     const topics = this.#options.sessionTopics;
     const threadId = message.chat.threadId;
     if (topics === undefined || threadId === undefined || !this.#forWrapper(message, threadId)) {
       return undefined;
     }
     const identity = topics.identityOf(threadId);
-    if (identity === undefined) {
-      return undefined;
-    }
+    return identity === undefined ? undefined : this.#identityTarget(identity);
+  }
+
+  /** A session by identity, attached or away. */
+  #identityTarget(identity: string): RouteTarget<Registration> {
     const session = this.#attachedUnder(identity, "");
-    if (session !== undefined) {
-      this.#write(this.#connectionFor(session, message), {
-        type: "event",
-        event: { type: "message", ...message },
-      });
-      return true;
+    const name =
+      (session === undefined ? undefined : this.#identities.get(session.sessionId)?.name) ??
+      this.#ownTopics.get(identity)?.name ??
+      this.#identityName(identity) ??
+      "This session";
+    return { identity, name, ...(session !== undefined && { session }) };
+  }
+
+  /** An attached session as a routing target. */
+  #sessionTarget(session: Registration): RouteTarget<Registration> {
+    const identity = this.#identities.get(session.sessionId);
+    return {
+      ...(identity !== undefined && { identity: identity.id }),
+      name: identity?.name ?? session.label,
+      session,
+    };
+  }
+
+  /**
+   * The session that made something (a message, poll, widget, app), attached
+   * or away: by the identity the store recorded (which outlives a sidecar
+   * restart and a harness's new session id), else by the harness session
+   * this sidecar remembers, while it is attached.
+   */
+  #madeByTarget(key: string): RouteTarget<Registration> | undefined {
+    let identity: string | undefined;
+    try {
+      identity = this.#options.sessions?.madeBy?.(key);
+    } catch (error) {
+      this.#log(`reading who made ${key} failed: ${(error as Error).message}`);
     }
-    this.#hold(identity, message);
-    if (!this.#offlineTold.has(identity)) {
-      this.#offlineTold.add(identity);
-      const name =
-        this.#ownTopics.get(identity)?.name ?? this.#identityName(identity) ?? "This session";
-      try {
-        await this.#options.messenger.send(
-          this.#options.ownerChatId,
-          offlineReply(name),
-          threadId,
-          "sidecar",
-        );
-      } catch (error) {
-        this.#log(
-          `answering in the topic of session ${identity} failed: ${(error as Error).message}`,
-        );
-      }
+    if (identity !== undefined) {
+      return this.#identityTarget(identity);
     }
-    return false;
+    const sessionId = this.#created.get(key);
+    const session =
+      sessionId === undefined ? undefined : this.#attachments.attachedSession(sessionId);
+    return session === undefined ? undefined : this.#sessionTarget(session);
+  }
+
+  /** The offline rule for a session: its own setting, else the bot's, else hold. */
+  #offlineRule(identity: string): OfflineRule {
+    let own: OfflineRule | undefined;
+    try {
+      own = offlineSetting(this.#options.sessions?.settings(identity));
+    } catch {
+      own = undefined;
+    }
+    return own ?? this.#options.offlineRule ?? "hold";
+  }
+
+  /**
+   * The first message held for an away session gets one short reply, in the
+   * owner's chat only (the topic or thread it was written in).
+   */
+  async #tellOffline(identity: string, name: string, chat: ChatRef): Promise<void> {
+    if (chat.id !== this.#options.ownerChatId || this.#offlineTold.has(identity)) {
+      return;
+    }
+    this.#offlineTold.add(identity);
+    try {
+      await this.#options.messenger.send(chat.id, offlineReply(name), chat.threadId, "sidecar");
+    } catch (error) {
+      this.#log(
+        `telling the owner session ${identity} is away failed: ${(error as Error).message}`,
+      );
+    }
   }
 
   /** An identity's stored name, if the store knows it. */
@@ -757,9 +844,12 @@ export class SidecarServer {
     }
   }
 
-  /** Holds a message for the detached session under an identity, in the store when there is one. */
-  #hold(identity: string, message: IncomingMessage): void {
-    const text = JSON.stringify(message);
+  /**
+   * Holds a message (or, wrapped as `{ heldEvent }`, an event) for the away
+   * session under an identity, in the store when there is one.
+   */
+  #hold(identity: string, item: IncomingMessage | { heldEvent: SessionEvent }): void {
+    const text = JSON.stringify(item);
     const hold = this.#options.sessions?.hold;
     if (hold !== undefined) {
       try {
@@ -788,13 +878,18 @@ export class SidecarServer {
     held.push(...(this.#heldInMemory.get(identity) ?? []));
     this.#heldInMemory.delete(identity);
     for (const text of held) {
-      let message: IncomingMessage;
+      let parsed: IncomingMessage | { heldEvent: SessionEvent };
       try {
-        message = JSON.parse(text) as IncomingMessage;
+        parsed = JSON.parse(text) as IncomingMessage | { heldEvent: SessionEvent };
       } catch {
         this.#log(`a message held for session ${identity} is unreadable; dropped`);
         continue;
       }
+      if ("heldEvent" in parsed) {
+        this.#write(session.connection, { type: "event", event: parsed.heldEvent });
+        continue;
+      }
+      const message = parsed;
       this.#write(this.#connectionFor(session, message), {
         type: "event",
         event: { type: "message", ...message },
@@ -909,22 +1004,31 @@ export class SidecarServer {
 
   /**
    * The session a reply goes to (rule 2 of the routing design, #225): the one
-   * that sent the message it replies to, while it is attached. In private
-   * chats only the owner's replies are routed so; anyone else's DM goes to the
-   * front desk, whatever it replies to.
+   * that sent the message it replies to. In someone else's private chat it
+   * only names the session the front desk is told of.
    */
-  #replyTarget(message: IncomingMessage): Registration | undefined {
+  #replyTarget(message: IncomingMessage): RouteTarget<Registration> | undefined {
     if (message.replyTo === undefined || message.ephemeral !== undefined) {
       return undefined;
     }
-    const owner = this.#options.ownerChatId;
-    if (
-      message.chat.type === "private" &&
-      (message.chat.id !== owner || message.from.id !== owner)
-    ) {
+    return this.#madeByTarget(createdKey(message.chat.id, message.replyTo));
+  }
+
+  /**
+   * The session that set the watch a message was delivered for (rule 4): a
+   * watched topic's, else a watched tag's; the config's watches are the
+   * front desk's. Only attached sessions hold watches.
+   */
+  #watchTarget(message: IncomingMessage): RouteTarget<Registration> | undefined {
+    const tag = message.tag;
+    if (tag === undefined) {
       return undefined;
     }
-    return this.#madeBySession(createdKey(message.chat.id, message.replyTo));
+    const owner =
+      tag.topic !== undefined
+        ? this.#topicWatchOwner(message.chat.id, tag.topic.threadId)
+        : this.#tagWatchOwner(tag.name);
+    return owner === undefined ? undefined : this.#sessionTarget(owner);
   }
 
   /**
@@ -1083,15 +1187,33 @@ export class SidecarServer {
       }
       return;
     }
-    const creator = this.#creatorOf(event);
-    const attached =
-      (creator === undefined ? undefined : this.#madeBySession(creator)) ??
-      this.#attachments.attached;
-    if (attached !== undefined) {
-      this.#write(attached.connection, { type: "event", event });
-    } else {
-      this.#options.telemetry?.sessionEvent(event.type, false);
+    const key = this.#creatorOf(event);
+    let creator = key === undefined ? undefined : this.#madeByTarget(key);
+    if (event.type === "widget-query" && creator?.session === undefined) {
+      // A widget's request waits only moments: with its creator away, the
+      // front desk answers it rather than nobody.
+      creator = undefined;
     }
+    const decision = decideRoute({
+      creator,
+      notOwner:
+        event.type === "button-press" && this.#notOwner({ id: event.chatId }, event.user.id),
+      event: true,
+    });
+    if (decision.action === "hold") {
+      this.#hold(decision.identity, { heldEvent: event });
+      return;
+    }
+    const attached = decision.session ?? this.#attachments.attached;
+    if (attached === undefined) {
+      this.#options.telemetry?.sessionEvent(event.type, false);
+      return;
+    }
+    const noted =
+      decision.meantFor !== undefined && event.type === "button-press"
+        ? { ...event, meantFor: decision.meantFor }
+        : event;
+    this.#write(attached.connection, { type: "event", event: noted });
   }
 
   /** The creator-routing key of what an event is about, if it has one. */
@@ -1104,27 +1226,13 @@ export class SidecarServer {
       case "poll-vote":
       case "poll-closed":
         return `poll:${event.poll.id}`;
+      case "widget-query":
+        return createdKey(event.chatId, event.messageId);
+      case "app-request":
+        return appKey(event.app.id);
       default:
         return undefined;
     }
-  }
-
-  /**
-   * The attached session that made a message or poll: by the identity the
-   * store recorded (which outlives a sidecar restart and a harness's new
-   * session id), else by the harness session this sidecar remembers.
-   */
-  #madeBySession(key: string): Registration | undefined {
-    const identity = this.#options.sessions?.madeBy?.(key);
-    if (identity !== undefined) {
-      for (const attached of this.#attachments.attachedAll()) {
-        if (this.#identities.get(attached.sessionId)?.id === identity) {
-          return attached;
-        }
-      }
-    }
-    const sessionId = this.#created.get(key);
-    return sessionId === undefined ? undefined : this.#attachments.attachedSession(sessionId);
   }
 
   /** Remembers which session made a message or poll, for creator and reply routing. */
@@ -1171,47 +1279,103 @@ export class SidecarServer {
     return attached === undefined ? undefined : this.#delegations.get(attached.sessionId);
   }
 
-  /** The attached session's changes to the watched hashtags (none: the config's). */
+  /** The front desk's changes to the watched hashtags (none: the config's). */
   get attachedTagOverrides(): readonly TagOverride[] {
     const attached = this.#attachments.attached;
     return (attached === undefined ? undefined : this.#tagOverrides.get(attached.sessionId)) ?? [];
   }
 
-  /** The watched hashtags in force: the config's, with the attached session's changes. */
-  get tagWatches(): TagWatch[] {
-    return applyTagOverrides(this.#options.tagWatches ?? [], this.attachedTagOverrides);
+  /** Every attached session's tag changes, front desk first, each with its session. */
+  #allTagOverrides(): { session: Registration; override: TagOverride }[] {
+    return this.#attachments.attachedAll().flatMap((session) =>
+      (this.#tagOverrides.get(session.sessionId) ?? []).map((override) => ({
+        session,
+        override,
+      })),
+    );
   }
 
-  /** The forum topics the attached session watches (none when no session is attached). */
+  /**
+   * The watched hashtags in force: the config's, with every attached
+   * session's changes (front desk first; a later session's change of the
+   * same tag wins).
+   */
+  get tagWatches(): TagWatch[] {
+    return applyTagOverrides(
+      this.#options.tagWatches ?? [],
+      this.#allTagOverrides().map(({ override }) => override),
+    );
+  }
+
+  /**
+   * The session a watched tag's messages go to (#225, rule 4): the one whose
+   * change of that tag is in force, else (the config's) the front desk.
+   */
+  #tagWatchOwner(tag: string): Registration | undefined {
+    const last = this.#allTagOverrides()
+      .filter(({ override }) => override.tag === tag)
+      .at(-1);
+    return last?.override.watch !== undefined ? last.session : undefined;
+  }
+
+  /** The forum topics the front desk watches (none when no session is attached). */
   get attachedTopicWatches(): readonly TopicWatch[] {
     const attached = this.#attachments.attached;
     return (attached === undefined ? undefined : this.#topicWatches.get(attached.sessionId)) ?? [];
   }
 
-  /**
-   * The watched forum topics in force: the config's, then the attached
-   * session's. A session's watch ends when its topic is closed, so the
-   * session's stay with the last registered session, but only while attached.
-   */
-  get topicWatches(): TopicWatch[] {
-    return applySessionTopicWatches(this.#options.topicWatches ?? [], this.attachedTopicWatches);
+  /** Every attached session's topic watches, each with its session; a later one wins a topic. */
+  #sessionTopicWatches(): Map<string, { session: Registration; watch: TopicWatch }> {
+    const watches = new Map<string, { session: Registration; watch: TopicWatch }>();
+    for (const session of this.#attachments.attachedAll()) {
+      for (const watch of this.#topicWatches.get(session.sessionId) ?? []) {
+        const key = topicKey(watch.chatId, watch.threadId);
+        watches.delete(key);
+        watches.set(key, { session, watch });
+      }
+    }
+    return watches;
   }
 
   /**
-   * Ends every session's watch on a topic (it was closed); returns whether
-   * the attached session had one, so it can be told.
+   * The watched forum topics in force: the config's, then every attached
+   * session's. A session's watch ends when its topic is closed or the
+   * session detaches.
    */
-  endSessionTopicWatch(chatId: number, threadId: number): boolean {
+  get topicWatches(): TopicWatch[] {
+    return applySessionTopicWatches(
+      this.#options.topicWatches ?? [],
+      [...this.#sessionTopicWatches().values()].map(({ watch }) => watch),
+    );
+  }
+
+  /**
+   * The session a watched topic's messages go to (#225, rule 4): the one that
+   * watches it, unless the config does (then the front desk).
+   */
+  #topicWatchOwner(chatId: number, threadId: number): Registration | undefined {
     const key = topicKey(chatId, threadId);
-    const attached = this.#attachments.attached?.sessionId;
-    let hadAttached = false;
+    if ((this.#options.topicWatches ?? []).some((w) => topicKey(w.chatId, w.threadId) === key)) {
+      return undefined;
+    }
+    return this.#sessionTopicWatches().get(key)?.session;
+  }
+
+  /**
+   * Ends every session's watch on a topic (it was closed) and tells each
+   * attached session that had one; returns whether any was told.
+   */
+  endSessionTopicWatch(chatId: number, threadId: number, event?: SessionEvent): boolean {
+    const key = topicKey(chatId, threadId);
+    const told: Registration[] = [];
     for (const [sessionId, watches] of this.#topicWatches) {
       const kept = watches.filter((watch) => topicKey(watch.chatId, watch.threadId) !== key);
       if (kept.length === watches.length) {
         continue;
       }
-      if (sessionId === attached) {
-        hadAttached = true;
+      const attached = this.#attachments.attachedSession(sessionId);
+      if (attached !== undefined) {
+        told.push(attached);
       }
       if (kept.length === 0) {
         this.#topicWatches.delete(sessionId);
@@ -1219,7 +1383,12 @@ export class SidecarServer {
         this.#topicWatches.set(sessionId, kept);
       }
     }
-    return hadAttached;
+    if (event !== undefined) {
+      for (const session of told) {
+        this.#write(session.connection, { type: "event", event });
+      }
+    }
+    return told.length > 0;
   }
 
   /**
@@ -1258,10 +1427,16 @@ export class SidecarServer {
     };
   }
 
-  /** The Telegram commands the attached session's project adds. */
+  /**
+   * The Telegram commands the attached sessions' projects add, for the menu:
+   * every session's, the front desk's winning a name two of them add.
+   */
   get attachedCommands(): Record<string, CommandConfig> {
-    const attached = this.#attachments.attached;
-    return (attached === undefined ? undefined : this.#commands.get(attached.sessionId)) ?? {};
+    const merged: Record<string, CommandConfig> = {};
+    for (const session of [...this.#attachments.attachedAll()].reverse()) {
+      Object.assign(merged, this.#commands.get(session.sessionId) ?? {});
+    }
+    return merged;
   }
 
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
@@ -2292,6 +2467,10 @@ export class SidecarServer {
         }
         try {
           const apps = await run(request.action);
+          if (request.action.kind === "publish" && apps.app !== undefined) {
+            // Its requests go to the session that published it (creator routing, #225).
+            this.#noteCreated(sessionId, [appKey(apps.app.id)]);
+          }
           this.#write(connection, { type: "response", id, ok: true, apps });
         } catch (error) {
           this.#respond(connection, id, "apps-failed", error as Error);
@@ -2416,6 +2595,12 @@ export class SidecarServer {
         }
         try {
           const widget = await run(request.chatId ?? this.#options.ownerChatId, request.action);
+          if (request.action.kind === "create" && widget.widget !== undefined) {
+            // Its requests go to the session that made it (creator routing, #225).
+            this.#noteCreated(sessionId, [
+              createdKey(widget.widget.chatId, widget.widget.messageId),
+            ]);
+          }
           this.#write(connection, { type: "response", id, ok: true, widget });
         } catch (error) {
           this.#respond(connection, id, "widget-failed", error as Error);

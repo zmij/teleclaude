@@ -31,6 +31,47 @@ function parts(envelope: string) {
   return { attributes, comment, payload: JSON.parse(json) as Record<string, unknown>, json };
 }
 
+describe("the front desk's note on what was meant for another session (#225)", () => {
+  it("marks the reason in an attribute and keeps the session's name in the payload", () => {
+    const { attributes, comment, payload } = parts(
+      messageEnvelope(
+        "tcldbot",
+        {
+          text: "hi back",
+          chat: { id: 4242, type: "private" },
+          from: { id: 4242, access: "dm" },
+          meantFor: { session: 'beta" onload="x', reason: "not-owner" },
+        },
+        TOOLS,
+      ),
+    );
+    expect(attributes).toContain(' meant_for="not-owner"');
+    expect(attributes).not.toContain("beta");
+    expect(comment).toMatch(/only the front desk answers/);
+    expect(payload.meant_for).toBe('beta" onload="x');
+  });
+
+  it("says so on a press, and for an away session", () => {
+    const { attributes, comment, payload } = parts(
+      buttonPressEnvelope(
+        "tcldbot",
+        {
+          chatId: 1001,
+          messageId: 5,
+          text: "Yes",
+          label: "yes",
+          user: { id: 1001, access: "owner" },
+          meantFor: { session: "beta", reason: "offline" },
+        },
+        TOOLS,
+      ),
+    );
+    expect(attributes).toContain(' meant_for="offline"');
+    expect(comment).toMatch(/which is away/);
+    expect(payload.meant_for).toBe("beta");
+  });
+});
+
 describe("the event envelope", () => {
   it("puts ids in attributes, guidance in the comment and people's words in the payload", () => {
     const envelope = messageEnvelope(

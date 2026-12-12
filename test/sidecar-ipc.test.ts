@@ -31,6 +31,7 @@ import { MessageStore } from "../src/sidecar/store.js";
 
 const OWNER_CHAT = 1001;
 const GROUP_CHAT = -100500;
+const STRANGER = 4242;
 
 /** Records what the sidecar sends over Telegram. */
 class FakeOwner implements Messenger {
@@ -1434,7 +1435,7 @@ describe("sidecar IPC: threaded DMs per session (#225)", () => {
     server = new SidecarServer({
       messenger: owner,
       ownerChatId: OWNER_CHAT,
-      canSendTo: (chatId) => chatId === OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT || chatId === STRANGER || chatId === GROUP_CHAT,
       sessionTopics: topics,
       renameWrapperTopic: async (threadId, name) => {
         renames.push([threadId, name]);
@@ -1551,5 +1552,314 @@ describe("sidecar IPC: threaded DMs per session (#225)", () => {
     await vi.waitFor(() => expect(renames.at(-1)).toEqual([thread, "beta 🔴"]));
     await server.deliverMessage(inThread("third", thread));
     expect(owner.all.filter((sent) => sent.text === offlineReply("beta"))).toHaveLength(2);
+  });
+});
+
+describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
+  let dir: string;
+  let socketPath: string;
+  let store: MessageStore;
+  let owner: FakeOwner;
+  let topics: FakeTopics;
+  let server: SidecarServer;
+  const open: SidecarConnection[] = [];
+
+  async function session(id: string): Promise<Session> {
+    const bridge = await SidecarConnection.connect(socketPath);
+    open.push(bridge);
+    const events: SessionEvent[] = [];
+    bridge.onEvent((event) => events.push(event));
+    await bridge.request({ type: "register", sessionId: id, label: `project-${id}` });
+    return { id, bridge, events };
+  }
+
+  async function ctl(body: Parameters<SidecarConnection["request"]>[0]): Promise<Reply> {
+    const connection = await SidecarConnection.connect(socketPath);
+    try {
+      return await connection.request(body);
+    } finally {
+      connection.close();
+    }
+  }
+
+  async function attach(sessionId: string, name: string, id?: string): Promise<string> {
+    const reply = await ctl({
+      type: "attach",
+      sessionId,
+      identity: { ...(id !== undefined && { id }), name },
+    });
+    return reply.identity?.id ?? "";
+  }
+
+  /** A message a session sends; its Telegram id. */
+  async function sent(sessionId: string, chatId: number, text: string): Promise<number> {
+    const reply = await ctl({ type: "send", sessionId, chatId, text });
+    return reply.sent?.messageIds[0] as number;
+  }
+
+  const messages = (events: SessionEvent[]) =>
+    events.flatMap((event) => (event.type === "message" ? [event] : []));
+  const texts = (events: SessionEvent[]) => messages(events).map((event) => event.text);
+
+  const reply = (text: string, replyTo: number, threadId?: number): IncomingMessage => ({
+    ...inThread(text, threadId),
+    replyTo,
+  });
+
+  async function start(offlineRule?: "hold" | "front-desk"): Promise<void> {
+    server = new SidecarServer({
+      messenger: owner,
+      ownerChatId: OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT || chatId === STRANGER || chatId === GROUP_CHAT,
+      sessionTopics: topics,
+      tagWatches: [{ tag: "config", route: "agent", from: "all" }],
+      ...(offlineRule !== undefined && { offlineRule }),
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      sessions: store.sessions,
+    });
+    await server.listen(socketPath);
+  }
+
+  /** Two sessions: alpha (the front desk) and beta, each with its own topic. */
+  async function two(): Promise<{ a: Session; b: Session; alpha: string; beta: string }> {
+    const a = await session("a");
+    const b = await session("b");
+    const alpha = await attach("a", "alpha");
+    const beta = await attach("b", "beta");
+    await vi.waitFor(() => expect(topics.topics.size).toBe(2));
+    return { a, b, alpha, beta };
+  }
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-routing-"));
+    socketPath = path.join(dir, "bot.sock");
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    owner = new FakeOwner();
+    topics = new FakeTopics();
+  });
+
+  afterEach(async () => {
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("rule 2: the owner's reply goes to the session that sent the message", async () => {
+    await start();
+    const { a, b } = await two();
+    const id = await sent("b", OWNER_CHAT, "a question");
+    await server.deliverMessage(reply("the answer", id));
+    await server.deliverMessage(inThread("no reply"));
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["the answer"]));
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["no reply"]));
+  });
+
+  it("puts the topic rule before the reply rule", async () => {
+    await start();
+    const { a, b, alpha } = await two();
+    const id = await sent("b", OWNER_CHAT, "beta's");
+    await server.deliverMessage(reply("in alpha's topic", id, topics.known(alpha)));
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["in alpha's topic"]));
+    expect(texts(b.events)).toEqual([]);
+  });
+
+  it("rule 3: the owner's press goes to the message's creator, a vote to the poll's", async () => {
+    await start();
+    const { a, b } = await two();
+    const id = await sent("b", OWNER_CHAT, "pick one");
+    const press: SessionEvent = {
+      type: "button-press",
+      chatId: OWNER_CHAT,
+      messageId: id,
+      text: "Yes",
+      label: "yes",
+      user: { id: OWNER_CHAT },
+    };
+    server.notifyAttached(press);
+    server.notifyAttached({ ...press, messageId: id + 100 });
+    await vi.waitFor(() => expect(b.events).toContainEqual(press));
+    await vi.waitFor(() => expect(a.events).toContainEqual({ ...press, messageId: id + 100 }));
+  });
+
+  it("sends anyone else's private chat to the front desk, naming the session", async () => {
+    await start();
+    const { a, b } = await two();
+    const id = await sent("b", STRANGER, "hello stranger");
+    const fromStranger: IncomingMessage = {
+      text: "hi back",
+      chat: { id: STRANGER, type: "private" },
+      from: { id: STRANGER, name: "Someone" },
+      replyTo: id,
+    };
+    await server.deliverMessage(fromStranger);
+    await vi.waitFor(() =>
+      expect(messages(a.events)).toEqual([
+        expect.objectContaining({
+          text: "hi back",
+          meantFor: { session: "beta", reason: "not-owner" },
+        }),
+      ]),
+    );
+    server.notifyAttached({
+      type: "button-press",
+      chatId: STRANGER,
+      messageId: id,
+      text: "Yes",
+      label: "yes",
+      user: { id: STRANGER },
+    });
+    await vi.waitFor(() =>
+      expect(a.events).toContainEqual(
+        expect.objectContaining({
+          type: "button-press",
+          meantFor: { session: "beta", reason: "not-owner" },
+        }),
+      ),
+    );
+    expect(
+      b.events.some((event) => event.type === "message" || event.type === "button-press"),
+    ).toBe(false);
+  });
+
+  it("rule 4: a watched tag or topic goes to the session that set the watch", async () => {
+    await start();
+    const { a, b } = await two();
+    await ctl({
+      type: "tags",
+      sessionId: "b",
+      overrides: [{ tag: "bug", watch: { route: "agent", from: "all" } }] as never,
+    });
+    await ctl({
+      type: "topic-watches",
+      sessionId: "b",
+      watches: [{ chat: GROUP_CHAT, topic: 7, route: "agent", from: "all" }],
+    } as never);
+    expect(server.tagWatches.map((watch) => watch.tag)).toEqual(["config", "bug"]);
+    expect(server.topicWatches.map((watch) => watch.threadId)).toEqual([7]);
+    const inGroup = (text: string, tag: IncomingMessage["tag"]): IncomingMessage => ({
+      text,
+      chat: { id: GROUP_CHAT, type: "supergroup" },
+      from: { id: 555, name: "Member" },
+      ...(tag !== undefined && { tag }),
+    });
+    await server.deliverMessage(inGroup("a #bug", { name: "bug", addressed: false }));
+    await server.deliverMessage(
+      inGroup("in the topic", { name: "topic", addressed: false, topic: { threadId: 7 } }),
+    );
+    await server.deliverMessage(inGroup("a #config", { name: "config", addressed: false }));
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["a #bug", "in the topic"]));
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["a #config"]));
+
+    // The topic closes: the session that watched it is told.
+    const ended: SessionEvent = {
+      type: "topic-watch-ended",
+      chatId: GROUP_CHAT,
+      threadId: 7,
+      reason: "closed",
+    };
+    expect(server.endSessionTopicWatch(GROUP_CHAT, 7, ended)).toBe(true);
+    await vi.waitFor(() => expect(b.events).toContainEqual(ended));
+    expect(a.events).not.toContainEqual(ended);
+    expect(server.topicWatches).toEqual([]);
+  });
+
+  it("holds a reply and a press for an away session, and delivers them on its return", async () => {
+    await start();
+    const { a, b, beta } = await two();
+    const id = await sent("b", OWNER_CHAT, "a question");
+    await ctl({ type: "detach", sessionId: "b" });
+    expect(await server.deliverMessage(reply("held reply", id))).toBe(false);
+    const press: SessionEvent = {
+      type: "button-press",
+      chatId: OWNER_CHAT,
+      messageId: id,
+      text: "Yes",
+      label: "yes",
+      user: { id: OWNER_CHAT },
+    };
+    server.notifyAttached(press);
+    expect(owner.all.filter((m) => m.text === offlineReply("beta"))).toHaveLength(1);
+    expect(texts(a.events)).toEqual([]);
+    await attach("b", "beta", beta);
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["held reply"]));
+    await vi.waitFor(() => expect(b.events).toContainEqual(press));
+    expect(a.events.some((event) => event.type === "button-press")).toBe(false);
+  });
+
+  it("gives an away session's messages to the front desk when the bot's offline rule says so", async () => {
+    await start("front-desk");
+    const { a, b, beta } = await two();
+    const id = await sent("b", OWNER_CHAT, "beta's");
+    b.bridge.close();
+    await vi.waitFor(() => expect(server.attachedSessions().length).toBe(1));
+    await server.deliverMessage(inThread("in beta's topic", topics.known(beta)));
+    await server.deliverMessage(reply("to beta's", id));
+    await vi.waitFor(() =>
+      expect(messages(a.events).map((m) => [m.text, m.meantFor])).toEqual([
+        ["in beta's topic", { session: "beta", reason: "offline" }],
+        ["to beta's", { session: "beta", reason: "offline" }],
+      ]),
+    );
+    // Presses for an away creator are held all the same.
+    server.notifyAttached({
+      type: "button-press",
+      chatId: OWNER_CHAT,
+      messageId: id,
+      text: "Yes",
+      label: "yes",
+      user: { id: OWNER_CHAT },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(a.events.some((event) => event.type === "button-press")).toBe(false);
+  });
+
+  it("follows a session's own offline setting over the bot's", async () => {
+    await start();
+    const { a, b, beta } = await two();
+    await ctl({ type: "settings", sessionId: "b", settings: { offline: "front-desk" } });
+    // Dropped, not detached on purpose: its settings are kept.
+    b.bridge.close();
+    await vi.waitFor(() => expect(server.attachedSessions().length).toBe(1));
+    expect(await server.deliverMessage(inThread("for beta", topics.known(beta)))).toBe(true);
+    await vi.waitFor(() =>
+      expect(messages(a.events)).toEqual([
+        expect.objectContaining({
+          text: "for beta",
+          meantFor: { session: "beta", reason: "offline" },
+        }),
+      ]),
+    );
+  });
+
+  it("keeps each session's delegation to itself; the sidecar reports the front desk's", async () => {
+    await start();
+    await two();
+    await ctl({ type: "delegation", sessionId: "b", mode: "triage" });
+    expect(server.attachedDelegation).toBeUndefined();
+    await ctl({ type: "delegation", sessionId: "a", mode: "delegate" });
+    expect(server.attachedDelegation).toEqual({ mode: "delegate" });
+  });
+
+  it("merges every session's bot commands for the menu, the front desk's first", async () => {
+    await start();
+    await two();
+    await ctl({
+      type: "commands",
+      sessionId: "b",
+      commands: { deploy: { description: "beta's" }, both: { description: "beta's" } },
+    } as never);
+    await ctl({
+      type: "commands",
+      sessionId: "a",
+      commands: { both: { description: "alpha's" } },
+    } as never);
+    expect(server.attachedCommands).toMatchObject({
+      deploy: { description: "beta's" },
+      both: { description: "alpha's" },
+    });
   });
 });

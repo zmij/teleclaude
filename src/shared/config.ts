@@ -306,6 +306,14 @@ export interface BotConfig {
    */
   dmTopics?: false;
   /**
+   * What happens to a message for a session that is away, with several
+   * sessions attached (#225; `offline`): `hold` (the default) keeps it until
+   * the session attaches again; `front-desk` gives it to the front desk,
+   * marked as meant for that session. A session's own setting wins. Presses,
+   * votes and app events for an away session are always held.
+   */
+  offline?: "front-desk";
+  /**
    * Stream the attached session's working text into a Telegram draft in the
    * private chat it is answering (`stream-drafts`, default false), until its
    * reply replaces it. Private chats only: Telegram has no drafts elsewhere.
@@ -1050,6 +1058,7 @@ function parseConfigBody(
           "keep-reaction",
           "quiet-notices",
           "dm-topics",
+          "offline",
           "stream-drafts",
           "permission-relay",
           "permission-relay-timeout",
@@ -1167,6 +1176,10 @@ function parseConfigBody(
       const dmTopics = bot["dm-topics"] ?? true;
       if (typeof dmTopics !== "boolean") {
         throw new ConfigError(`${where}: dm-topics must be true or false`);
+      }
+      const offline = bot.offline ?? "hold";
+      if (offline !== "hold" && offline !== "front-desk") {
+        throw new ConfigError(`${where}: offline must be hold or front-desk`);
       }
       const streamDrafts = bot["stream-drafts"] ?? false;
       if (typeof streamDrafts !== "boolean") {
@@ -1303,6 +1316,7 @@ function parseConfigBody(
         ...(keepReaction !== undefined && { keepReaction }),
         quietNotices,
         ...(!dmTopics && { dmTopics: false as const }),
+        ...(offline === "front-desk" && { offline }),
         ...(streamDrafts && { streamDrafts: true }),
         ...(wrapper !== undefined && { wrapper }),
         permissionRelay,

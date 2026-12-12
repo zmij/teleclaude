@@ -2374,7 +2374,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       const delivery = await incoming(message, messageText(message) ?? "", {
         tag: deliveryTag(false, forwardedFrom),
       });
-      if (!(await server.deliverMessage(delivery)) && forTopic) {
+      // (A message held for an away session is not queued again.)
+      if (!(await server.deliverMessage(delivery)) && forTopic && !server.isAttached) {
         // Only the attached session can run a topic watch's route: kept for the next one.
         topicQueue.message(delivery, message.date * 1000);
       }
@@ -3189,8 +3190,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return;
     }
     const topic = store.topicName(chatId, threadId);
-    if (event === "topic-closed" && server.endSessionTopicWatch(chatId, threadId)) {
-      server.notifyAttached({
+    if (event === "topic-closed") {
+      // Each session that watched it is told its watch ended (#225).
+      server.endSessionTopicWatch(chatId, threadId, {
         type: "topic-watch-ended",
         chatId,
         threadId,
@@ -4179,6 +4181,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   // so its session may resume once it comes back.
   store.sessions.dropOpen();
   const server = new SidecarServer({
+    ...(bot.offline !== undefined && { offlineRule: bot.offline }),
     ...(bot.setupMode && { setupMode: setupModeReason(bot.name) }),
     sessions: store.sessions,
     statusExtras,

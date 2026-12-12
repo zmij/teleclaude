@@ -485,6 +485,13 @@ class FakeTelegram implements TelegramPort {
 const QUIET_MS = 250;
 
 let nextId = 1;
+/** The first message the sidecar posts in a topic it creates (dmTopicIntro). */
+function isTopicIntro(text: string): boolean {
+  return /^(Front desk: |Status: |Messages here go to the bot\.$)|: messages here go to this session\.$/.test(
+    text,
+  );
+}
+
 function dm(from: number, text: string): TgMessage {
   return {
     message_id: nextId++,
@@ -648,7 +655,7 @@ describe("sidecar with Telegram, store and sessions", () => {
     const ownerNotices = () =>
       telegram.sent
         .map((sent, index) => ({ ...sent, silent: telegram.silent[index] }))
-        .filter((sent) => sent.chatId === OWNER)
+        .filter((sent) => sent.chatId === OWNER && !isTopicIntro(sent.text))
         .map(({ text, silent }) => ({ text, silent }));
 
     /** A session's whole life: attach, take-over, detach, disconnect, restart. */
@@ -5211,6 +5218,43 @@ lines.on("line", async (line) => {
       ]);
     });
 
+    it("gives each attached session a topic that holds a first message, and General and Status too (#225)", async () => {
+      await restartWith();
+      const a = await attachedSession("a");
+      await attachedSession("b");
+      await telegram.receive(dm(OWNER, "hello"));
+      const topicsOf = () => {
+        const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
+        try {
+          return db
+            .prepare("SELECT role, thread_id FROM dm_topics WHERE chat_id = ?")
+            .all(OWNER) as { role: string; thread_id: number }[];
+        } finally {
+          db.close();
+        }
+      };
+      await vi.waitFor(() => {
+        const roles = topicsOf().map((topic) => topic.role);
+        expect(roles.filter((role) => role.startsWith("session:"))).toHaveLength(2);
+        expect(roles).toEqual(expect.arrayContaining(["general", "status"]));
+      });
+      // Telegram clients hide a topic with no message: each has its first one.
+      await vi.waitFor(() => {
+        for (const topic of topicsOf()) {
+          expect(
+            telegram.sent.some((s) => s.chatId === OWNER && s.threadId === topic.thread_id),
+          ).toBe(true);
+        }
+      });
+      const general = topicsOf().find((topic) => topic.role === "general")?.thread_id;
+      const intro = telegram.sent.find((s) => s.threadId === general && isTopicIntro(s.text));
+      expect(intro?.text).toBe(
+        "Front desk: messages here, and those outside any topic, go to the front desk (a).",
+      );
+      // The owner's message with no thread at all is the front desk's (General).
+      await vi.waitFor(() => expect(a.some((e) => e.type === "message")).toBe(true));
+    });
+
     it("moves an older status message into the Status topic", async () => {
       telegram.topicsEnabled = false;
       const status = { enabled: true, pin: true, disconnectedAfterMs: 0 };
@@ -6208,16 +6252,23 @@ lines.on("line", async (line) => {
       });
     });
 
-    it("routes requests to the front desk (take-over follows it)", async () => {
+    it("routes requests to the widget's creator, else the front desk (#225)", async () => {
       const a = await attachedSession("a");
       await widget({ kind: "create", layoutPath: await layout("w.html") });
-      // A second session beside a leaves the widget with a, the front desk.
+      // A second session beside a leaves the widget with a, its creator.
       const b = await attachedSession("b");
       await telegram.widgetQuery(query(7000, OWNER, "to-a"));
       await vi.waitFor(() =>
         expect(a.at(-1)).toMatchObject({ type: "widget-query", queryId: "to-a" }),
       );
+      // c takes the front desk; the widget stays a's while a is attached.
       const c = await attachedSession("c", true);
+      await telegram.widgetQuery(query(7000, OWNER, "still-a"));
+      await vi.waitFor(() =>
+        expect(a.at(-1)).toMatchObject({ type: "widget-query", queryId: "still-a" }),
+      );
+      // a gone: a request waits only moments, so the front desk answers it.
+      await request({ type: "detach", sessionId: "a" });
       await telegram.widgetQuery(query(7000, OWNER, "to-c"));
       await vi.waitFor(() =>
         expect(c.at(-1)).toMatchObject({ type: "widget-query", queryId: "to-c" }),
