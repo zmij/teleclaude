@@ -81,18 +81,21 @@ export const STICKER_STASH_SCHEMA = `
   CREATE TABLE IF NOT EXISTS sticker_stash (
     id          TEXT PRIMARY KEY,   -- opaque, random
     command     TEXT NOT NULL,      -- the code command that stashed it
-    file_id     TEXT NOT NULL,      -- Telegram's file id of the sticker
-    format      TEXT NOT NULL,      -- static or video
+    file_id     TEXT NOT NULL,      -- Telegram's file id of the sticker (or photo)
+    format      TEXT NOT NULL,      -- static or video (stickers), or photo
     created_at  INTEGER NOT NULL    -- ms since epoch
   );
   CREATE INDEX IF NOT EXISTS sticker_stash_command ON sticker_stash (command, created_at);
 `;
 
+/** A stashed sticker's format (static or video), or `photo` for a stashed photo. */
+export type StashFormat = "static" | "video" | "photo";
+
 export interface StashedSticker {
   id: string;
   command: string;
   fileId: string;
-  format: "static" | "video";
+  format: StashFormat;
   createdAt: number;
 }
 
@@ -118,7 +121,7 @@ export class StickerStashStore {
     this.#get = db.prepare("SELECT * FROM sticker_stash WHERE command = ? AND id = ?");
     this.#drop = db.prepare("DELETE FROM sticker_stash WHERE command = ? AND id = ?");
     this.#list = db.prepare(
-      "SELECT * FROM sticker_stash WHERE command = ? ORDER BY created_at, id",
+      "SELECT * FROM sticker_stash WHERE command = ? ORDER BY created_at, rowid",
     );
     this.#count = db.prepare("SELECT count(*) AS n FROM sticker_stash WHERE command = ?");
   }
@@ -151,7 +154,7 @@ function stashFromRow(row: StashRow): StashedSticker {
     id: row.id,
     command: row.command,
     fileId: row.file_id,
-    format: row.format === "video" ? "video" : "static",
+    format: row.format === "video" || row.format === "photo" ? row.format : "static",
     createdAt: row.created_at,
   };
 }

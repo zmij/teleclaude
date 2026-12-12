@@ -293,7 +293,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
         cat: { type: stickers, pack: cats, limit: 20 } # a sticker set the bot made, by its short name
         roll: { type: command, command: dice } # a command handled by code answers (or inline: on the command)
       default: none # optional: the handler for queries matching no keyword; default none (empty answer)
-      sticker-stash: upload # optional: how code commands' stashed stickers get file ids: upload (default) or a chat id
+      sticker-stash: owner # optional: where code commands' stashed stickers and photos are posted (and deleted at once) for file ids: owner (the owner's chat, default) or a chat id
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
       max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6

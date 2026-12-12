@@ -21,6 +21,14 @@ export function collectUnknownKeys<T>(parse: () => T): { value: T; warnings: str
 }
 
 /**
+ * Notes a warning about the owner's file (a value no longer supported, say)
+ * while {@link collectUnknownKeys} runs; dropped outside it.
+ */
+export function noteWarning(message: string): void {
+  sink?.push(message);
+}
+
+/**
  * Checks `map`'s keys against `known`. Inside {@link collectUnknownKeys} each
  * unknown key is removed from `map` and noted (its path, never its value);
  * outside, the first one is thrown through `fail`.

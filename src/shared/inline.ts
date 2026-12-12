@@ -8,7 +8,7 @@
  */
 
 import { type Formatted, formatText, TEXT_FORMATS, type TextFormat } from "./format.js";
-import { checkUnknownKeys } from "./unknown-keys.js";
+import { checkUnknownKeys, noteWarning } from "./unknown-keys.js";
 
 /** Who may use a handler: the owner, everyone with access (default), or listed people with access. */
 export type InlineHandlerAccess = "owner" | "access" | { users: number[] };
@@ -43,11 +43,12 @@ export type InlineHandler = {
 );
 
 /**
- * How a code command's stashed stickers get their Telegram file ids:
- * `upload` (uploadStickerFile, the owner's) or by posting each to a chat the
- * bot controls and deleting it at once (`{ chatId }`).
+ * Where a code command's stashed stickers are posted (and deleted at once) to
+ * get their Telegram file ids: the owner's private chat (default) or a chat the
+ * bot controls. An uploadStickerFile id is no use here: Telegram takes it for
+ * sticker sets only and refuses it in inline answers (STICKER_DOCUMENT_INVALID).
  */
-export type StickerStash = "upload" | { chatId: number };
+export type StickerStash = "owner" | { chatId: number };
 
 export type InlineHandlerType = InlineHandler["type"];
 
@@ -66,7 +67,7 @@ export interface InlineConfig {
   handlers: Map<string, InlineHandler>;
   /** The handler for queries whose first word is no keyword; undefined: an empty answer. */
   default?: string;
-  /** How stashed stickers get file ids (default upload). */
+  /** Where stashed stickers are posted for their file ids (default the owner's chat). */
   stickerStash: StickerStash;
 }
 
@@ -158,10 +159,15 @@ export function parseInlineConfig(
     }
   }
   const stash = map["sticker-stash"];
-  let stickerStash: StickerStash = "upload";
-  if (stash !== undefined && stash !== "upload") {
+  let stickerStash: StickerStash = "owner";
+  if (stash === "upload") {
+    // The old default, whose file ids Telegram refuses in inline answers.
+    noteWarning(
+      `${where}.sticker-stash: upload is no longer supported; stickers are posted to the owner's chat instead`,
+    );
+  } else if (stash !== undefined && stash !== "owner") {
     if (typeof stash !== "number" || !Number.isSafeInteger(stash) || stash === 0) {
-      throw new Error(`${where}.sticker-stash must be upload or the id of a chat the bot posts to`);
+      throw new Error(`${where}.sticker-stash must be owner or the id of a chat the bot posts to`);
     }
     stickerStash = { chatId: stash };
   }

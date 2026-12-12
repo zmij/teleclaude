@@ -144,14 +144,19 @@ export interface CodeCommandsHost {
    */
   topic?: (chatId: number, name: string, mayCreate: boolean) => Promise<TopicChoice>;
   /**
-   * Stickers code commands stash for inline answers, when the sidecar keeps
-   * them: kept by an opaque id per command; the file id stays in the sidecar.
+   * Stickers and photos code commands stash for inline answers, when the
+   * sidecar keeps them: kept by an opaque id per command; the file id stays in
+   * the sidecar. A photo's format is `photo`, a sticker's static or video.
    */
   stash?: {
-    add(command: string, path: string): Promise<{ id: string; format: string; notes: string[] }>;
+    add(
+      command: string,
+      path: string,
+      as: "sticker" | "photo",
+    ): Promise<{ id: string; format: string; notes: string[] }>;
     drop(command: string, id: string): boolean;
     list(command: string): { id: string; format: string }[];
-    fileId(command: string, id: string): string | undefined;
+    file(command: string, id: string): { fileId: string; format: string } | undefined;
   };
 }
 
@@ -1118,9 +1123,10 @@ export class CodeCommands {
   }
 
   /**
-   * `stickers` with `kind: "stash"`: stickers kept for inline answers. `add`
-   * makes a picture file a sticker and hands it to Telegram, returning an
-   * opaque id; `drop` forgets one; `list` gives the command's ids.
+   * `stickers` with `kind: "stash"`: stickers and photos kept for inline
+   * answers. `add` makes a picture file a sticker (or, with `as: "photo"`,
+   * takes it as a photo) and hands it to Telegram, returning an opaque id;
+   * `drop` forgets one; `list` gives the command's ids.
    */
   async #stash(name: string, args: Record<string, unknown>): Promise<unknown> {
     const stash = this.#deps.host.stash;
@@ -1134,8 +1140,12 @@ export class CodeCommands {
         if (typeof file !== "string" || !path.isAbsolute(file)) {
           throw new CallError("source must be a picture file: {path} (absolute)");
         }
+        const as = args.as ?? "sticker";
+        if (as !== "sticker" && as !== "photo") {
+          throw new CallError("as must be sticker or photo");
+        }
         try {
-          return await stash.add(name, file);
+          return await stash.add(name, file, as);
         } catch (error) {
           throw new CallError((error as Error).message);
         }
@@ -1174,7 +1184,7 @@ export class CodeCommands {
     if (target.inline.settled) {
       throw new CallError("the query was already answered, or the answer came too late");
     }
-    const answer = inlineAnswerOf(args, (id) => this.#deps.host.stash?.fileId(name, id));
+    const answer = inlineAnswerOf(args, (id) => this.#deps.host.stash?.file(name, id));
     target.inline.deliver(answer);
     return { results: answer.results.length };
   }
@@ -1285,7 +1295,7 @@ function replyOf(args: Record<string, unknown>, invocation: Invocation): { reply
 /** Validates an inline run's answer into answerInlineQuery's shape. */
 export function inlineAnswerOf(
   args: Record<string, unknown>,
-  stashed: (id: string) => string | undefined,
+  stashed: (id: string) => { fileId: string; format: string } | undefined,
 ): InlineRunAnswer {
   const results = args.results;
   if (!Array.isArray(results) || results.length > MAX_INLINE_ANSWER_RESULTS) {
@@ -1315,14 +1325,53 @@ export function inlineAnswerOf(
       if (typeof result.stash !== "string") {
         throw new CallError(`${at}.stash must be a stashed sticker's id`);
       }
-      const fileId = stashed(result.stash);
-      if (fileId === undefined) {
+      const file = stashed(result.stash);
+      if (file === undefined || file.format === "photo") {
         throw new CallError(`${at}.stash: no stashed sticker ${result.stash}`);
       }
-      return { type: "sticker", id, sticker_file_id: fileId, ...markup };
+      return { type: "sticker", id, sticker_file_id: file.fileId, ...markup };
+    }
+    if (result.type === "photo") {
+      if (typeof result.stash !== "string") {
+        throw new CallError(`${at}.stash must be a stashed photo's id`);
+      }
+      const file = stashed(result.stash);
+      if (file === undefined || file.format !== "photo") {
+        throw new CallError(`${at}.stash: no stashed photo ${result.stash}`);
+      }
+      const title =
+        result.title === undefined ? undefined : requireText(result.title, `${at}.title`, 256);
+      const description =
+        result.description === undefined
+          ? undefined
+          : requireText(result.description, `${at}.description`, 256);
+      let caption: { text: string; entities: unknown[] } | undefined;
+      if (result.caption !== undefined) {
+        const text = requireText(result.caption, `${at}.caption`, 1024);
+        const format = result.format ?? "plain";
+        if (!(TEXT_FORMATS as readonly unknown[]).includes(format)) {
+          throw new CallError(`${at}.format must be one of ${TEXT_FORMATS.join(", ")}`);
+        }
+        try {
+          caption = formatText(text, format as TextFormat);
+        } catch (error) {
+          throw new CallError(`${at}.caption: ${(error as Error).message}`);
+        }
+      }
+      return {
+        type: "photo",
+        id,
+        photo_file_id: file.fileId,
+        ...(title !== undefined && { title }),
+        ...(description !== undefined && { description }),
+        ...(caption !== undefined && { caption: caption.text }),
+        ...(caption !== undefined &&
+          caption.entities.length > 0 && { caption_entities: caption.entities }),
+        ...markup,
+      };
     }
     if (result.type !== "article") {
-      throw new CallError(`${at}.type must be article or sticker`);
+      throw new CallError(`${at}.type must be article, sticker or photo`);
     }
     const title = requireText(result.title, `${at}.title`, 256);
     const description =

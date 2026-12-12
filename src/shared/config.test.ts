@@ -50,7 +50,7 @@ describe("parseConfig", () => {
     it("makes a command's inline keyword a handler, with or without inline:", () => {
       const alone = parseConfig(bot(cat("        inline: true\n"))).bots.get("a")?.inline;
       expect(alone?.handlers.get("cat")).toMatchObject({ type: "command", command: "cat" });
-      expect(alone?.stickerStash).toBe("upload");
+      expect(alone?.stickerStash).toBe("owner");
       const merged = parseConfig(
         bot(
           `${cat("        inline: kitty\n")}    inline:\n      feedback: 1\n      sticker-stash: -1001\n`,
@@ -59,6 +59,16 @@ describe("parseConfig", () => {
       expect(merged?.feedback).toBe(1);
       expect(merged?.stickerStash).toEqual({ chatId: -1001 });
       expect(merged?.handlers.get("kitty")).toMatchObject({ type: "command", command: "cat" });
+    });
+
+    it("ignores the old sticker-stash: upload with a warning", () => {
+      const config = parseConfig(
+        bot(`${cat("        inline: true\n")}    inline:\n      sticker-stash: upload\n`),
+      );
+      expect(config.bots.get("a")?.inline?.stickerStash).toBe("owner");
+      expect(config.warnings).toEqual([
+        expect.stringMatching(/sticker-stash: upload is no longer supported/),
+      ]);
     });
 
     it("refuses a keyword taken by another handler, and command handlers of no code command", () => {

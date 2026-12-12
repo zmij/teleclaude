@@ -89,7 +89,7 @@ describe("parseInlineConfig", () => {
       command: "cat",
     });
     expect(config.stickerStash).toEqual({ chatId: -100123 });
-    expect(parseInlineConfig({ handlers: { a: { type: "apps" } } }, W).stickerStash).toBe("upload");
+    expect(parseInlineConfig({ handlers: { a: { type: "apps" } } }, W).stickerStash).toBe("owner");
     expect(parseInlineConfig({}, W, { allowEmpty: true }).handlers.size).toBe(0);
   });
 
@@ -99,10 +99,7 @@ describe("parseInlineConfig", () => {
     [{ handlers: { a: { type: "apps" } }, discovery: "model" }, /discovery must be keywords/],
     [{ handlers: { a: { type: "command" } } }, /command must name a command handled by code/],
     [{ handlers: { a: { type: "command", command: "cat", pack: "p" } } }, /unknown key "pack"/],
-    [
-      { handlers: { a: { type: "apps" } }, "sticker-stash": "chat" },
-      /sticker-stash must be upload/,
-    ],
+    [{ handlers: { a: { type: "apps" } }, "sticker-stash": "chat" }, /sticker-stash must be owner/],
     [{ handlers: { a: { type: "model" } } }, /type model is not supported yet/],
     [{ handlers: { a: { type: "weather" } } }, /type must be one of static, apps, stickers/],
     [{ handlers: { Cat: { type: "apps" } } }, /keywords are 1-32 lower-case/],
