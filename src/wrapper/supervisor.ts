@@ -228,11 +228,17 @@ async function runOnce(
   env.TELECLAUDE_WRAPPED = "1";
   const child = deps.spawn({ argv: claudeArgs(options, resume), cwd: options.cwd, env });
   deps.log(resume === undefined ? "started a new claude session" : `resuming session ${resume}`);
-  if (resume === undefined) {
-    // A fresh session attaches itself to the bot; a resumed one is reattached by the plugin.
-    child.write(userMessage(connectCommand(options.bot)));
+  // The session attaches itself to the bot, fresh or resumed: a resumed `-p`
+  // session prints nothing (not even its init) until its first input, so the
+  // connect also brings the init that confirms the session (#216). It is a
+  // local command: no model turn.
+  child.write(userMessage(connectCommand(options.bot)));
+  deps.hooks?.started?.((line) => child.write(line), { connecting: true });
+  if (resume !== undefined) {
+    // Link to the owner's chat at once with the stored id; an init with another
+    // id (the resume failed and claude started afresh) links again.
+    deps.hooks?.session?.(resume);
   }
-  deps.hooks?.started?.((line) => child.write(line), { connecting: resume === undefined });
 
   let stopping = false;
   const stop = (): void => {
