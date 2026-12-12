@@ -29,6 +29,7 @@ const COPIES = [
   "skills",
   "examples",
   "scripts/transcribe.py",
+  "scripts/github-app-token.mjs",
 ];
 
 await rm(outDir, { recursive: true, force: true });

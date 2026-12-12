@@ -62,7 +62,8 @@ and report the real results.
   To try a checkout, `pnpm build` and run Claude Code with `--plugin-dir .` (or
   `CLAUDE_CODE_PLUGIN_DIRS`).
 - `skills/telegram/` — the skill shipped with the plugin: how a session uses the tools.
-- `scripts/` — the build, the release assembly, and `transcribe.py` (shipped with releases).
+- `scripts/` — the build, the release assembly, and `transcribe.py` and `github-app-token.mjs`
+  (shipped with releases).
 - `docs/` — human-facing guides, one per topic; the README is a short overview with the
   configuration reference.
 

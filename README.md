@@ -261,7 +261,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       permanent: # optional: apps served from folders, snapshotted at start and on apps reload
         board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), public or {users, dm, group, chats}
     github: # optional, config.yaml only (never a settings file): a token for apps' read-only github routes; see docs/apps.md#github-routes
-      token-file: ~/.config/teleclaude/github-token # one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/helper, args]
+      token-file: ~/.config/teleclaude/github-token # one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/node, /path/to/github-app-token.mjs, app-id, key.pem, owner/name] (a GitHub App: docs/apps.md#a-github-app-instead-of-a-personal-token)
       token-ttl-minutes: 50 # optional, with token-command: how long its token is kept; default 50
       repos: [owner/repo] # required: the only repositories apps may read
       user-auth: # optional: people sign in to GitHub as themselves in Mini Apps (github-user routes); see docs/apps.md#github-sign-in
