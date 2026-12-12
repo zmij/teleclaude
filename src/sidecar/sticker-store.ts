@@ -121,7 +121,7 @@ export class StickerStashStore {
     this.#get = db.prepare("SELECT * FROM sticker_stash WHERE command = ? AND id = ?");
     this.#drop = db.prepare("DELETE FROM sticker_stash WHERE command = ? AND id = ?");
     this.#list = db.prepare(
-      "SELECT * FROM sticker_stash WHERE command = ? ORDER BY created_at, id",
+      "SELECT * FROM sticker_stash WHERE command = ? ORDER BY created_at, rowid",
     );
     this.#count = db.prepare("SELECT count(*) AS n FROM sticker_stash WHERE command = ?");
   }
