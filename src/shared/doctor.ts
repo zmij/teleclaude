@@ -1,9 +1,16 @@
 import { constants } from "node:fs";
 import { access, lstat, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { type BotConfig, type Config, loadConfig } from "./config.js";
+import { type BotConfig, type Config, loadClientConfig, withRemoteFromEnv } from "./config.js";
 import type { BotSettings, HealthReport, StatusResult } from "./protocol.js";
 import { canUseScope, sidecarScopeUnit } from "./scope.js";
+import {
+  groupId,
+  ownGroups,
+  type ShareDirFacts,
+  shareDirFacts,
+  shareDirProblems,
+} from "./share.js";
 import type { EnvStatus } from "./transcription-env.js";
 import { shouldUpgrade } from "./upgrade.js";
 import { type BuildInfo, buildLabel } from "./version.js";
@@ -82,6 +89,16 @@ export interface DoctorDeps {
   only?: string;
   /** Whether a systemd user scope can be created here (default: {@link canUseScope}). */
   canUseScope?: () => boolean;
+  /** The environment (`TELECLAUDE_SOCKET`); default process.env. */
+  env?: NodeJS.ProcessEnv;
+  /** Shared sockets (#225, step 12): group lookups and folder facts (tests replace them). */
+  share?: {
+    groupId?: (name: string) => Promise<number | undefined>;
+    ownGroups?: () => Promise<number[]>;
+    dirFacts?: (dir: string) => Promise<ShareDirFacts | undefined>;
+    /** Whether this user may connect to a socket (write access). */
+    canConnect?: (socket: string) => Promise<boolean>;
+  };
 }
 
 const RANK: Record<DoctorStatus, number> = { pass: 0, warn: 1, fail: 2 };
@@ -115,6 +132,13 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
         telemetryDirs.add(dir);
         checks.push({ ...(await checkTelemetryDir(dir, deps.uid)), bot: bot.name });
       }
+      if (bot.share !== undefined) {
+        checks.push(...(await checkShare(bot, deps)));
+      }
+      if (bot.remote !== undefined) {
+        checks.push(...(await checkRemote(bot, deps)));
+        continue;
+      }
       checks.push(...(await checkSidecar(bot, deps)));
       const venv = bot.transcribe?.kind === "managed" ? bot.transcribe.venv : undefined;
       if (bot.transcribe !== undefined && (venv === undefined || !venvs.has(venv))) {
@@ -140,6 +164,26 @@ export function doctorExitCode(status: DoctorStatus): number {
 async function checkConfig(deps: DoctorDeps, checks: DoctorCheck[]): Promise<Config | undefined> {
   const file = deps.configFile;
   const info = await stat(file).catch(() => undefined);
+  const env = deps.env ?? process.env;
+  if (info === undefined && env.TELECLAUDE_SOCKET) {
+    try {
+      const config = withRemoteFromEnv(undefined, env);
+      checks.push({
+        name: "config",
+        status: "pass",
+        detail: `no ${file}; the bot is ${env.TELECLAUDE_BOT} at TELECLAUDE_SOCKET`,
+      });
+      return config;
+    } catch (error) {
+      checks.push({
+        name: "config",
+        status: "fail",
+        detail: (error as Error).message,
+        hint: "set TELECLAUDE_BOT with TELECLAUDE_SOCKET",
+      });
+      return undefined;
+    }
+  }
   if (info === undefined) {
     checks.push({
       name: "config",
@@ -160,7 +204,7 @@ async function checkConfig(deps: DoctorDeps, checks: DoctorCheck[]): Promise<Con
   }
   let config: Config;
   try {
-    config = await (deps.load ?? loadConfig)(file);
+    config = await (deps.load ?? ((at: string) => loadClientConfig(at, env)))(file);
   } catch (error) {
     // Config errors never include secret values.
     checks.push({
@@ -508,6 +552,155 @@ async function checkSidecar(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChe
     });
   }
   return checks;
+}
+
+/**
+ * The owner's side of a shared sidecar (#225, step 12): the group, the
+ * folder, and whether the running sidecar listens on the shared socket.
+ */
+async function checkShare(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck[]> {
+  const share = bot.share;
+  if (share === undefined) {
+    return [];
+  }
+  const name = "share";
+  const dir = path.dirname(share.socket);
+  const fix = `teleclaude share ${bot.name}`;
+  const gid = await (deps.share?.groupId ?? groupId)(share.group);
+  if (gid === undefined) {
+    return [
+      {
+        name,
+        status: "fail",
+        bot: bot.name,
+        detail: `there is no group ${share.group}`,
+        hint: `create it (sudo groupadd ${share.group}), add the users, then ${fix}`,
+      },
+    ];
+  }
+  const checks: DoctorCheck[] = [];
+  const groups = await (deps.share?.ownGroups ?? ownGroups)();
+  if (!groups.includes(gid)) {
+    checks.push({
+      name,
+      status: "fail",
+      bot: bot.name,
+      detail: `this user is not in ${share.group}, so the socket can't be given to it`,
+      hint: `sudo usermod -aG ${share.group} $USER, then log in again`,
+    });
+  }
+  const facts = await (deps.share?.dirFacts ?? shareDirFacts)(dir);
+  const problems =
+    facts === undefined ? ["does not exist"] : shareDirProblems(facts, deps.uid ?? -1, gid);
+  if (problems.length > 0) {
+    checks.push({
+      name,
+      status: "fail",
+      bot: bot.name,
+      detail: `${dir} ${problems.join("; ")}`,
+      hint: fix,
+    });
+    return checks;
+  }
+  let answers: SidecarAnswers | undefined;
+  try {
+    answers = await deps.ask(bot);
+  } catch {
+    answers = undefined;
+  }
+  if (answers?.status === undefined) {
+    checks.push({
+      name,
+      status: "warn",
+      bot: bot.name,
+      detail: `${dir} is ready, but the sidecar is not running: other users can't start it`,
+      hint: "start a session on the bot, or run it as a service (docs/running-as-a-service.md)",
+    });
+  } else if (answers.status.sharedSocket !== share.socket) {
+    checks.push({
+      name,
+      status: "fail",
+      bot: bot.name,
+      detail: "the running sidecar does not listen on the shared socket",
+      hint: `/teleclaude restart ${bot.name}, then /teleclaude logs ${bot.name} for share.failed`,
+    });
+  } else {
+    checks.push({
+      name,
+      status: "pass",
+      bot: bot.name,
+      detail: `shared with ${share.group}${share.users === undefined ? "" : ` (only ${share.users.join(", ")})`} on ${share.socket}`,
+    });
+  }
+  return checks;
+}
+
+/** A session user's side of a shared sidecar: the socket is there, reachable, and answers. */
+async function checkRemote(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck[]> {
+  const socket = bot.remote?.socket;
+  if (socket === undefined) {
+    return [];
+  }
+  const name = "remote sidecar";
+  const canConnect =
+    deps.share?.canConnect ??
+    ((at: string) =>
+      access(at, constants.W_OK).then(
+        () => true,
+        () => false,
+      ));
+  if (!(await canConnect(socket))) {
+    const exists = (await lstat(socket).catch(() => undefined)) !== undefined;
+    return [
+      {
+        name,
+        status: "fail",
+        bot: bot.name,
+        detail: exists
+          ? `${socket} is there, but this user may not connect to it`
+          : `there is no ${socket}: the sidecar is not running, or its folder is closed to this user`,
+        hint: exists
+          ? "the sidecar's owner adds this user to the bot's share group (then log in again)"
+          : "ask the sidecar's owner to start it; check this user is in the share group (id -Gn)",
+      },
+    ];
+  }
+  let answers: SidecarAnswers | undefined;
+  try {
+    answers = await deps.ask(bot);
+  } catch (error) {
+    return [
+      {
+        name,
+        status: "fail",
+        bot: bot.name,
+        detail: `the sidecar refused this user: ${redact((error as Error).message)}`,
+        hint: "the sidecar's owner checks share.users in the bot's config",
+      },
+    ];
+  }
+  if (answers?.status === undefined) {
+    return [
+      {
+        name,
+        status: "fail",
+        bot: bot.name,
+        detail: `nothing answers on ${socket}`,
+        hint: "ask the sidecar's owner to start it",
+      },
+    ];
+  }
+  const as = answers.status.sharedAs;
+  const running =
+    answers.status.version === undefined ? "" : `, teleclaude ${answers.status.version}`;
+  return [
+    {
+      name,
+      status: "pass",
+      bot: bot.name,
+      detail: `connected on ${socket}${as === undefined ? "" : ` as ${as}`}${running}`,
+    },
+  ];
 }
 
 async function checkTranscription(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck> {

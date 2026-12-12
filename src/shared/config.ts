@@ -1072,10 +1072,10 @@ function parseConfigBody(
       }
       if (bot.remote !== undefined) {
         // Another OS user's sidecar: only where it is, and this user's wrapper settings.
-        rejectUnknownKeys(bot, ["remote", "wrapper"], where);
         if (bot["api-key"] !== undefined) {
           throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
         }
+        rejectUnknownKeys(bot, ["remote", "wrapper"], where);
         const canonical = canonicalBotName(environment, name);
         bots.set(
           canonical,
