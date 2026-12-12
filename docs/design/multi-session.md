@@ -1,10 +1,10 @@
 # Several sessions on one bot: design
 
-Status: proposal; step 1 built (session identity,
+Status: proposal; steps 1–2 built (session identity, several attached sessions;
 [#225](https://github.com/zmij/teleclaude/issues/225)). Follows the design decisions on
 [#2](https://github.com/zmij/teleclaude/issues/2) and the [headless wrapper](headless-wrapper.md).
 
-Today a bot has one attached session at a time, and attaching another takes over. With headless
+Before step 2 a bot had one attached session at a time, and attaching another took over. With headless
 wrappers ([`teleclaude run`](headless-wrapper.md)) it is easy to run several sessions, each in its
 own project, and they all want to talk through the same bot. Wrappers and the sidecar are separate
 processes, so several wrappers can attach to one sidecar. This document describes how a
@@ -87,6 +87,21 @@ default is that they stay.
 if the owner had chosen that session with `/frontdesk`. The sidecar changes the front desk only
 for the reasons above, so the role doesn't flap between sessions. The owner switches it back by
 hand with `/frontdesk`.
+
+**As built (step 2):** a provisional front desk, before declaring and picking exist. Several
+sessions attach to one bot at once, each with its own event stream. The first-attached live
+session is the front desk and gets every inbound update; when it detaches or its connection
+drops, the next oldest takes over, and the owner is told. Attaching with
+`/teleclaude connect <bot> takeover` makes the newcomer the front desk (or, under an identity a
+live session holds, replaces that session in its place). A button press, vote or reaction on a
+message or poll a session made goes to that session while it is attached, else to the front
+desk; the sidecar remembers the makers in memory only, so a sidecar restart sends them to the
+front desk. The owner's DM messages in a wrapper's own topic go to that wrapper. Polling and
+health notices go to every attached session. Every request is checked against the session that
+sent it. `status` and the read-only `sessions` tool and `ctl sessions` verb list the attached
+sessions (identity, name, project, host, user, attached since, the front-desk mark). Not yet:
+watches, tags, delegation, bot commands, widget handlers and app events stay with the front desk
+only; no per-session DM threads, no limit-driven picking, no inter-session messages (steps 3–4).
 
 #### Detecting limits
 

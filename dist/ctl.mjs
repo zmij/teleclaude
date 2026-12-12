@@ -28681,6 +28681,7 @@ var SidecarConnection = class _SidecarConnection {
     if (message.ok) {
       pending.resolve({
         ...message.status !== void 0 && { status: message.status },
+        ...message.sessions !== void 0 && { sessions: message.sessions },
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
@@ -30364,8 +30365,9 @@ function toRecord(row) {
 }
 __name(toRecord, "toRecord");
 var LATEST_COLUMNS = "session_id, label, attached_at, ended, ended_at";
-var latestQuery = /* @__PURE__ */ __name((withIdentity) => `SELECT ${LATEST_COLUMNS}${withIdentity ? ", identity" : ""} FROM sessions
-   ORDER BY attached_at DESC, rowid DESC LIMIT 1`, "latestQuery");
+var ownLatestQuery = /* @__PURE__ */ __name((withIdentity) => `SELECT ${LATEST_COLUMNS}${withIdentity ? ", identity" : ""} FROM sessions
+   WHERE session_id = ?${withIdentity ? " OR identity = ?" : ""}
+   ORDER BY attached_at DESC, rowid DESC LIMIT 1`, "ownLatestQuery");
 function isResumable(latest, sessionId, identity) {
   if (latest === void 0 || latest.ended !== "dropped") {
     return false;
@@ -30388,7 +30390,8 @@ function readResumable(file, sessionId, identity) {
     }
     const columns = db.prepare("PRAGMA table_info(sessions)").all();
     const withIdentity = columns.some((column) => column.name === "identity");
-    const row = db.prepare(latestQuery(withIdentity)).get();
+    const query = db.prepare(ownLatestQuery(withIdentity));
+    const row = withIdentity ? query.get(sessionId, identity ?? null) : query.get(sessionId);
     const latest = row === void 0 ? void 0 : toRecord(row);
     return isResumable(latest, sessionId, identity) ? latest : void 0;
   } finally {
@@ -30685,6 +30688,7 @@ async function request(verb, sessionId) {
       return { type: "forget", sessionId };
     case "detach":
     case "status":
+    case "sessions":
     case "health":
       return { type: verb, sessionId };
     case "metrics":
@@ -31249,7 +31253,7 @@ async function request(verb, sessionId) {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, forget, status, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`
+        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`
       );
   }
 }
@@ -31499,6 +31503,10 @@ async function main() {
     }
     if (verb === "status") {
       print({ ok: true, bot: target.bot.name, running: false, ...configWarnings(target) });
+      return 0;
+    }
+    if (verb === "sessions") {
+      print({ ok: true, bot: target.bot.name, running: false, sessions: [] });
       return 0;
     }
     if (verb === "health") {

@@ -337,8 +337,10 @@ Then message the bot. The message reaches Claude once its current turn ends; Cla
 the bot, in the same chat and thread.
 
 `/teleclaude status` shows the bot, whether its sidecar is polling and which session is attached;
-`/teleclaude disconnect` detaches. Connecting another session takes the bot over from the previous
-one, so give each project its own bot. If another program starts polling the same bot, teleclaude
+`/teleclaude disconnect` detaches. Several sessions can attach to one bot at once: the first
+attached is the front desk and gets new messages (the next oldest takes over when it leaves), and
+presses, votes and reactions go to the session that made the message or poll. Watches, delegation
+and widget handlers still work for the front desk only, so a bot per project is still simplest. If another program starts polling the same bot, teleclaude
 pauses and tells the attached session; `/teleclaude resume` takes the bot back.
 
 Each session has an identity with the bot, kept per project and name (the wrapper's `--name`, or

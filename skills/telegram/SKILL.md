@@ -504,8 +504,8 @@ the file in parts, then delete it.
 
 - "No sidecar is running" or a send fails: the session may be detached (after a disconnect or a
   take-over; a sidecar restart, a plugin reload or a restart of this session re-attaches by
-  itself, with your tag, delegation and widget-handler changes, unless another session took the
-  bot over meanwhile). Reconnect with the
+  itself, with your tag, delegation and widget-handler changes, unless another session took its
+  place meanwhile). Reconnect with the
   `connect` tool when the person asked for this bot (or the project is set up for it), or ask
   them to run `/teleclaude connect`. `restart` (the tool or `/teleclaude restart`) is for a
   sidecar that misbehaves or after teleclaude was updated; only when the person asks.
@@ -519,6 +519,10 @@ the file in parts, then delete it.
   or a compaction; don't set those again. If `connect` says another live session holds this
   identity, tell the person: `/teleclaude connect <bot> takeover` replaces it, on purpose only.
   `/teleclaude forget` drops the identity and all it held; it is the person's call, never yours.
+- Several sessions may be attached to one bot. The oldest is the front desk: new Telegram messages
+  go to it, and to the next oldest when it leaves. Presses, votes and reactions on what this
+  session sent come back to this session. The read-only `sessions` tool lists who is attached
+  (this session marked); `status` lists them too. There is no messaging between sessions yet.
 - "Polling stopped": another program polls the same bot. `/teleclaude resume` takes it back once
   the other program has stopped.
 - `/teleclaude status` shows the bot, polling, the attached session and transcription.
