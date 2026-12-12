@@ -304,9 +304,9 @@ These are independent of the [guided setup](service-setup.md)
 3. **Tool activity:** configurable `none | line | each`, default `line`.
 4. **Several projects:** one bot per wrapped session; several sessions on one bot is out of scope.
 5. **Status in Telegram:** no menu-button label. Where private-chat topics exist, the session
-   topic's name carries a coarse status as a prefix: online (🟢, the wrapper and the session are
-   up), offline (🔴) and waiting for input (⏳, while a question or a permission request waits for
-   the owner). No working or idle states: each rename posts a service message in the chat, so the
+   topic's name ends with a coarse status (a leading emoji would also become the topic's icon):
+   online (🟢, the wrapper and the session are up), offline (🔴) and waiting for input (⏳, while a
+   question or a permission request waits for the owner). No working or idle states: each rename posts a service message in the chat, so the
    name changes only on these transitions, debounced.
 6. **Streaming:** answers stream as Telegram drafts in the owner's private chat, with the draft's
    Stop button mapped to the same interrupt as `/stop`, and finish as real messages; elsewhere, on

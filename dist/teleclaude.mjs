@@ -9401,6 +9401,7 @@ function parseConfigBody(text2, source, managed, options) {
           "keep-reaction",
           "quiet-notices",
           "dm-topics",
+          "offline",
           "stream-drafts",
           "permission-relay",
           "permission-relay-timeout",
@@ -9496,6 +9497,10 @@ function parseConfigBody(text2, source, managed, options) {
       const dmTopics = bot["dm-topics"] ?? true;
       if (typeof dmTopics !== "boolean") {
         throw new ConfigError(`${where}: dm-topics must be true or false`);
+      }
+      const offline = bot.offline ?? "hold";
+      if (offline !== "hold" && offline !== "front-desk") {
+        throw new ConfigError(`${where}: offline must be hold or front-desk`);
       }
       const streamDrafts = bot["stream-drafts"] ?? false;
       if (typeof streamDrafts !== "boolean") {
@@ -9594,6 +9599,7 @@ function parseConfigBody(text2, source, managed, options) {
         ...keepReaction !== void 0 && { keepReaction },
         quietNotices,
         ...!dmTopics && { dmTopics: false },
+        ...offline === "front-desk" && { offline },
         ...streamDrafts && { streamDrafts: true },
         ...wrapper !== void 0 && { wrapper },
         permissionRelay,

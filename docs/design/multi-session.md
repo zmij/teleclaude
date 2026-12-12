@@ -1,8 +1,7 @@
 # Several sessions on one bot: design
 
-Status: proposal; steps 1–3 built (session identity, several attached sessions, threaded DMs per
-session), and reply routing (rule 2) from step 4: a reply to a message a session sent goes to that
-session, below a session's own topic
+Status: proposal; steps 1–4 built (session identity, several attached sessions, threaded DMs per
+session, routing rules and the front desk)
 ([#225](https://github.com/zmij/teleclaude/issues/225)). Follows the design decisions on
 [#2](https://github.com/zmij/teleclaude/issues/2) and the [headless wrapper](headless-wrapper.md).
 
@@ -104,10 +103,10 @@ pruned with the message retention and with the identity), so both survive a side
 a session coming back under a new harness session id. The owner's DM messages in a wrapper's own topic go to that wrapper. Polling and
 health notices go to every attached session. Every request is checked against the session that
 sent it. `status` and the read-only `sessions` tool and `ctl sessions` verb list the attached
-sessions (identity, name, project, host, user, attached since, the front-desk mark). Not yet:
-watches, tags, delegation, bot commands, widget handlers and app events stay with the front desk
-only; no limit-driven picking, no inter-session messages (step 4). Per-session DM threads came in
-step 3: see [Threaded DMs are required](#threaded-dms-are-required).
+sessions (identity, name, project, host, user, attached since, the front-desk mark). Not yet: no
+limit-driven picking, no inter-session messages. Per-session DM threads came in step 3: see
+[Threaded DMs are required](#threaded-dms-are-required); the routing rules and per-session state
+in step 4: see [Built in step 4](#built-in-step-4).
 
 #### Detecting limits
 
@@ -320,8 +319,35 @@ notices go there, never to General. A session's messages to the owner that name 
 its own topic. A detached session's topic gets 🔴, and 🟢 again on reattach; the owner's messages
 there are held (`held_messages`, schema 44, at most 100 per identity, pruned with the message
 retention and with the identity), the first of them gets one short reply saying so, and they are
-delivered when the session attaches again under that identity. Only `hold` is built; the
-`front-desk` option is step 4. A single session makes no topics of its own.
+delivered when the session attaches again under that identity. A single session makes no topics
+of its own.
+
+**Every topic the sidecar makes gets a first message.** Telegram clients do not show a topic with
+no message in it, so General (pinned: "Front desk: messages here, and those outside any topic, go
+to the front desk"), Status and each session's topic get a short first message when the sidecar
+creates them. A topic's status mark goes after its name: the clients draw a private-chat topic's
+icon from the first emoji of its name, so a leading mark showed twice.
+
+### Built in step 4
+
+One routing function (`src/sidecar/session-routing.ts`) applies the rules in order: the session's
+own topic, reply, creator, watch owner, front desk. In private chats only the owner reaches a
+session: anyone else's message, reply or press goes to the front desk, with a note naming the
+session it concerned (`meant_for`, the session's name in the payload as data). Per session:
+
+- tag and topic watches: every attached session's are in force, and a watch's messages go to the
+  session that set it (a later session's change of a tag wins; the config's watches are the front
+  desk's); a closed topic ends the watch of each session that had it, and each is told;
+- delegation: decided in each session's plugin, so each session's helpers see what was routed to
+  it;
+- widget requests go to the widget's creator while it is attached (else the front desk: they wait
+  only moments); app requests to the session that published the app;
+- bot commands: the menu merges every session's (the front desk's winning a name); a `/` command
+  still goes to the front desk unless the owner types it in a session's own topic.
+
+The offline rule is built: `offline: hold | front-desk` per bot, and `/teleclaude offline` per
+session (kept in its settings). Presses, votes and app events for an away creator are always held
+(`held_messages` keeps them beside messages).
 
 ## Watches
 
@@ -353,7 +379,7 @@ answer for that project.
 **The session's topic while it is detached.** Telegram can't close a topic in a private chat:
 `closeForumTopic` and `reopenForumTopic` work in forum supergroups only, while private chats with
 topics allow only creating, editing and deleting topics. So the sidecar marks the topic instead.
-Its name gets the 🔴 prefix, as the [headless wrapper](headless-wrapper.md) already does, and goes
+Its name gets a 🔴 suffix, as the [headless wrapper](headless-wrapper.md) already does, and goes
 back to 🟢 on reattach. The first message the owner writes there while the session is detached
 gets one short reply in that topic: the session is offline, and what happens to the message (held,
 or passed to the front desk). The detach and the reattach themselves are noted in Status. A group
