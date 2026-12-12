@@ -25,8 +25,36 @@ describe("parseRequest", () => {
     { id: 8, type: "send", sessionId: "s", text: "in a thread", chatId: 5, threadId: 42 },
     { id: 11, type: "wrap", sessionId: "s", name: "project" },
     { id: 12, type: "wrap-status", sessionId: "s", status: "waiting" },
+    {
+      id: 13,
+      type: "limits",
+      sessionId: "s",
+      windows: [
+        { kind: "five_hour", percentUsed: 100, resetsAt: 1_800_000_000_000 },
+        { kind: "seven_day", percentUsed: 23.5 },
+      ],
+      limited: true,
+      resetsAt: 1_800_000_000_000,
+    },
   ])("accepts $type", (request) => {
     expect(parseRequest(request)).toEqual(request);
+  });
+
+  it("checks a usage reading (#225, step 6)", () => {
+    const limits = (fields: Record<string, unknown>) => () =>
+      parseRequest({ id: 1, type: "limits", sessionId: "s", limited: false, ...fields });
+    expect(limits({ limited: undefined })).toThrow(/limited must be a boolean/);
+    expect(limits({ windows: "five_hour" })).toThrow(/windows must be an array/);
+    expect(limits({ windows: [{ kind: "x", percentUsed: -1 }] })).toThrow(/percentUsed/);
+    expect(limits({ windows: [{ percentUsed: 1 }] })).toThrow(/kind/);
+    expect(limits({ resetsAt: "soon" })).toThrow(/resetsAt/);
+    expect(limits({})()).toEqual({
+      id: 1,
+      type: "limits",
+      sessionId: "s",
+      windows: [],
+      limited: false,
+    });
   });
 
   it("wants a name on wrap", () => {

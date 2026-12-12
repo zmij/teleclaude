@@ -13,6 +13,10 @@
 //       to the bot, front desk first; read-only)
 //   node ctl.mjs forget --session <id> [--project <dir>] [--name <name>] [--bot <name>]
 //       (drops this session's identity on the bot and what it holds, detaching it)
+//   node ctl.mjs limits --session <id> [--bot <name>]
+//       < {"windows":[{"kind":"five_hour","percentUsed":42,"resetsAt":<ms>}],"limited":false}
+//       (the session's usage reading; limited with "resetsAt": out of usage limits until then;
+//        #225, step 6)
 //   node ctl.mjs settings --session <id> [--bot <name>] < {JSON object}   (the attached session's
 //       runtime settings, recorded for a resume after its restart)
 //   node ctl.mjs health [--session <id>] [--bot <name>]   (exit 0 ok, 1 degraded, 2 down)
@@ -521,6 +525,19 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       }
       // The sidecar validates it.
       return { type: "settings", sessionId, settings } as RequestBody;
+    }
+    case "limits": {
+      let reading: unknown;
+      try {
+        reading = JSON.parse(await readStdin());
+      } catch {
+        throw new Error("limits reads a JSON object on stdin");
+      }
+      if (typeof reading !== "object" || reading === null || Array.isArray(reading)) {
+        throw new Error("limits reads a JSON object on stdin");
+      }
+      // The sidecar validates it.
+      return { ...reading, type: "limits", sessionId } as RequestBody;
     }
     case "commands": {
       const project = parseProjectFile(await readStdin(), projectFileName(), values.project);

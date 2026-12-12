@@ -88,6 +88,7 @@ import {
   type FrontDeskPicker,
   type Registration,
 } from "./attachment.js";
+import { readingOf } from "./limits.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import {
   decideRoute,
@@ -355,9 +356,12 @@ export interface SidecarServerOptions {
   offlineRule?: OfflineRule;
   /**
    * Picks the front desk among the attached, capable sessions (#225, step 5);
-   * the default takes the oldest. Step 6 picks by the sessions' usage limits.
+   * the default takes the oldest. The candidates come least used first, those
+   * out of usage limits last (step 6).
    */
   pickFrontDesk?: FrontDeskPicker;
+  /** The time zone reset times are told in (tests); the machine's by default. */
+  timeZone?: string;
   /** The watched hashtags of the bot's config (`tags:`). */
   tagWatches?: readonly TagWatch[];
   /** The watched forum topics of the bot's config (`watch: topics:`). */
@@ -673,12 +677,21 @@ export class SidecarServer {
   readonly #server: Server;
   #nextConnection = 1;
   #idleTimer: NodeJS.Timeout | undefined;
+  /**
+   * Messages for the front desk held while it is out of usage limits and no
+   * capable session has headroom (#225, step 6); they go to the front desk
+   * once one can take them.
+   */
+  #limitHeld: IncomingMessage[] = [];
+  /** Wakes the sidecar when an attached session's usage limit lifts. */
+  #resetTimer: { at: number; timer: NodeJS.Timeout } | undefined;
 
   constructor(options: SidecarServerOptions) {
     this.#options = options;
-    this.#attachments = new Attachments(
-      options.pickFrontDesk === undefined ? {} : { pick: options.pickFrontDesk },
-    );
+    this.#attachments = new Attachments({
+      ...(options.pickFrontDesk !== undefined && { pick: options.pickFrontDesk }),
+      ...(options.timeZone !== undefined && { timeZone: options.timeZone }),
+    });
     this.#server = createServer((socket) => this.#accept(socket));
   }
 
@@ -699,6 +712,8 @@ export class SidecarServer {
   async close(): Promise<void> {
     clearTimeout(this.#idleTimer);
     this.#idleTimer = undefined;
+    clearTimeout(this.#resetTimer?.timer);
+    this.#resetTimer = undefined;
     // No renames while shutting down: the wrappers' connections drop with the sidecar.
     this.#closing = true;
     for (const state of this.#topicStatus.values()) {
@@ -781,6 +796,13 @@ export class SidecarServer {
       await this.#notice("no-session", message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
       return false;
     }
+    if (this.#attachments.frontLimited()) {
+      // Out of usage limits, and no capable session has headroom: held until one has.
+      this.#limitHeld.push(routed);
+      this.#limitHeld.splice(0, Math.max(0, this.#limitHeld.length - MAX_HELD_IN_MEMORY));
+      this.#log("a message for the front desk is held: it is out of usage limits");
+      return false;
+    }
     this.#write(this.#connectionFor(attached, routed), {
       type: "event",
       event: { type: "message", ...routed },
@@ -844,16 +866,20 @@ export class SidecarServer {
   /**
    * The messages a session that went away got as the front desk and did not
    * answer go to the front desk now, marked as meant for it (#225, step 5). A
-   * session still attached keeps its own: it answers them itself.
+   * session still attached keeps its own: it answers them itself, unless it
+   * lost the role for being out of usage limits (step 6).
    */
   #moveRoleQueues(): void {
     const now = Date.now();
+    const front = this.#attachments.attached;
     for (const [sessionId, queue] of this.#roleQueue) {
-      if (this.#attachments.canSend(sessionId)) {
+      if (
+        this.#attachments.canSend(sessionId) &&
+        (sessionId === front?.sessionId || this.#attachments.hasHeadroom(sessionId))
+      ) {
         continue;
       }
       this.#roleQueue.delete(sessionId);
-      const front = this.#attachments.attached;
       const fresh = queue.filter((queued) => now - queued.at < ROLE_QUEUE_MAX_AGE_MS);
       if (front === undefined || fresh.length === 0) {
         continue;
@@ -866,6 +892,10 @@ export class SidecarServer {
             reason: "offline",
           },
         };
+        if (this.#attachments.frontLimited()) {
+          this.#limitHeld.push(moved);
+          continue;
+        }
         this.#write(this.#connectionFor(front, moved), {
           type: "event",
           event: { type: "message", ...moved },
@@ -874,6 +904,48 @@ export class SidecarServer {
       }
       this.#log(`${fresh.length} unanswered message(s) moved to the front desk`);
     }
+  }
+
+  /** Delivers the messages held while the front desk was out of limits, once it can take them. */
+  #releaseLimitHeld(): void {
+    const front = this.#attachments.attached;
+    if (this.#limitHeld.length === 0 || front === undefined || this.#attachments.frontLimited()) {
+      return;
+    }
+    const held = this.#limitHeld;
+    this.#limitHeld = [];
+    for (const message of held) {
+      this.#write(this.#connectionFor(front, message), {
+        type: "event",
+        event: { type: "message", ...message },
+      });
+      this.#queueForRole(front.sessionId, message);
+    }
+    this.#log(`${held.length} message(s) held for want of usage limits delivered`);
+  }
+
+  /**
+   * Keeps a timer for the earliest time an attached session's usage limit
+   * lifts: then the front desk fails over (or takes its messages again).
+   */
+  #armResetTimer(): void {
+    const at = this.#attachments.nextReset();
+    if (at === this.#resetTimer?.at || this.#closing) {
+      return;
+    }
+    clearTimeout(this.#resetTimer?.timer);
+    this.#resetTimer = undefined;
+    if (at === undefined) {
+      return;
+    }
+    // A second late: the reading counts as lifted only once its time has passed.
+    const delay = Math.min(Math.max(0, at - Date.now()) + 1000, 2 ** 31 - 1);
+    const timer = setTimeout(() => {
+      this.#resetTimer = undefined;
+      void this.#apply(this.#attachments.failOver()).finally(() => this.#checkCommands());
+    }, delay);
+    timer.unref();
+    this.#resetTimer = { at, timer };
   }
 
   /**
@@ -1698,6 +1770,8 @@ export class SidecarServer {
       this.#options.onAttachedChange?.(this.attachedLabel, attached);
     }
     this.#moveRoleQueues();
+    this.#releaseLimitHeld();
+    this.#armResetTimer();
     const commands = this.attachedCommands;
     const key = JSON.stringify(commands);
     if (key !== this.#reportedCommands) {
@@ -2001,6 +2075,19 @@ export class SidecarServer {
           this.#setTopicStatus(wrapper.threadId, wrapper.name, request.status);
         }
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "limits": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          return;
+        }
+        const effects = this.#attachments.setUsage(
+          sessionId,
+          readingOf(request.windows, request.limited, request.resetsAt),
+        );
+        this.#write(connection, { type: "response", id, ok: true });
+        await this.#apply(effects);
         return;
       }
       case "forget": {
