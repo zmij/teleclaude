@@ -174,6 +174,10 @@ export interface DraftRequest {
   threadId?: number | undefined;
   draftId: number;
   text: string;
+  /** The text is markdown, sent as entities. */
+  markdown?: boolean;
+  /** A Stop button under the draft (the wrapper's). */
+  canStop?: boolean;
 }
 
 /** Edits and deletes of the bot's own messages (never anyone else's). */
@@ -301,9 +305,12 @@ export interface SidecarServerOptions {
   forward?: (request: ForwardRequest) => Promise<number[]>;
   /**
    * Shows a draft of the session's working text in a private chat
-   * (`sendMessageDraft`); present only when the bot's `stream-drafts` is on.
+   * (`sendMessageDraft`). Sessions may stream only with `streamDrafts` (the
+   * bot's `stream-drafts`); a session's wrapper may always, in the owner's chat.
    */
   draft?: (request: DraftRequest) => Promise<void>;
+  /** The bot's `stream-drafts`: sessions may stream drafts. */
+  streamDrafts?: boolean;
   /** The owner's private chat: attachment notices go here, and sends default to it. */
   ownerChatId: number;
   /**
@@ -416,6 +423,9 @@ export interface SessionRecorder {
 /** Reply when nobody can receive a forwarded message. */
 export const NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 
+/** Wrapper drafts with a Stop button remembered for routing a press. */
+const MAX_WRAPPER_DRAFTS = 64;
+
 /**
  * The sidecar's IPC endpoint: accepts bridge and ctl connections on a Unix
  * socket, applies their requests to the attachment registry and delivers the
@@ -437,6 +447,8 @@ export class SidecarServer {
   readonly #commands = new Map<string, Record<string, CommandConfig>>();
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   readonly #wrappers = new Map<string, { connection: ConnectionId; threadId?: number }>();
+  /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
+  readonly #wrapperDrafts = new Map<number, ConnectionId>();
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
   #reportedCommands = "{}";
   /** The attached session {@link SidecarServerOptions.onAttachedChange} last reported. */
@@ -531,6 +543,36 @@ export class SidecarServer {
       message.ephemeral === undefined &&
       (threadId === undefined || message.chat.threadId === threadId)
     );
+  }
+
+  /**
+   * The owner pressed Stop under a draft (Bot API stopped_message_generation):
+   * the wrapper that sent it hears of it. Anyone else's chat, or a draft no
+   * wrapper sent, is ignored. Returns whether a wrapper was told.
+   */
+  draftStopped(chatId: number, draftId: number): boolean {
+    if (chatId !== this.#options.ownerChatId) {
+      return false;
+    }
+    const connection = this.#wrapperDrafts.get(draftId);
+    if (connection === undefined || !this.#connections.has(connection)) {
+      return false;
+    }
+    this.#wrapperDrafts.delete(draftId);
+    this.#write(connection, { type: "event", event: { type: "draft-stopped", draftId } });
+    return true;
+  }
+
+  #noteWrapperDraft(draftId: number, connection: ConnectionId): void {
+    this.#wrapperDrafts.delete(draftId);
+    this.#wrapperDrafts.set(draftId, connection);
+    while (this.#wrapperDrafts.size > MAX_WRAPPER_DRAFTS) {
+      const oldest = this.#wrapperDrafts.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.#wrapperDrafts.delete(oldest);
+    }
   }
 
   /** Tells the attached session (only) about a polling change. */
@@ -1838,8 +1880,10 @@ export class SidecarServer {
           this.#respond(connection, id, "not-attached", "only the attached session can stream");
           return;
         }
+        const wrapper = this.#wrappers.get(sessionId);
+        const byWrapper = wrapper !== undefined && wrapper.connection === connection;
         const draft = this.#options.draft;
-        if (draft === undefined) {
+        if (draft === undefined || (!byWrapper && this.#options.streamDrafts !== true)) {
           this.#respond(
             connection,
             id,
@@ -1847,6 +1891,31 @@ export class SidecarServer {
             "draft streaming is off for this bot (stream-drafts in its config)",
           );
           return;
+        }
+        if (request.canStop === true && !byWrapper) {
+          this.#respond(
+            connection,
+            id,
+            "bad-request",
+            "only the session's wrapper shows a Stop button under a draft",
+          );
+          return;
+        }
+        if (
+          byWrapper &&
+          ((request.chatId !== undefined && request.chatId !== this.#options.ownerChatId) ||
+            (request.threadId !== undefined && request.threadId !== wrapper.threadId))
+        ) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "a wrapper's drafts go to the owner's chat (its topic) only",
+          );
+          return;
+        }
+        if (byWrapper && request.canStop === true) {
+          this.#noteWrapperDraft(request.draftId, connection);
         }
         const chatId = request.chatId ?? this.#options.ownerChatId;
         // Telegram has drafts in private chats only (positive ids).
@@ -1866,9 +1935,11 @@ export class SidecarServer {
         try {
           await draft({
             chatId,
-            threadId: request.threadId,
+            threadId: request.threadId ?? (byWrapper ? wrapper.threadId : undefined),
             draftId: request.draftId,
             text: request.text,
+            ...(request.markdown === true && { markdown: true }),
+            ...(request.canStop === true && { canStop: true }),
           });
         } catch (error) {
           this.#respond(connection, id, "send-failed", error as Error);

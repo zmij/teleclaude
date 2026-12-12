@@ -43,6 +43,7 @@ export class SidecarLink implements TelegramOut {
   readonly #deps: LinkDeps;
   readonly #name: string;
   readonly #onMessage: (message: OwnerMessage) => void;
+  readonly #onDraftStopped: ((draftId: number) => void) | undefined;
   #sessionId: string | undefined;
   #wrapped: Wrapped | undefined;
   #waiters: (() => void)[] = [];
@@ -51,11 +52,17 @@ export class SidecarLink implements TelegramOut {
 
   constructor(
     deps: LinkDeps,
-    options: { name: string; onMessage: (message: OwnerMessage) => void },
+    options: {
+      name: string;
+      onMessage: (message: OwnerMessage) => void;
+      /** The owner pressed Stop under one of the wrapper's drafts. */
+      onDraftStopped?: (draftId: number) => void;
+    },
   ) {
     this.#deps = deps;
     this.#name = options.name;
     this.#onMessage = options.onMessage;
+    this.#onDraftStopped = options.onDraftStopped;
   }
 
   /** The session claude runs (from its init event): wrap it, again if it changed. */
@@ -94,6 +101,8 @@ export class SidecarLink implements TelegramOut {
         connection.onEvent((event) => {
           if (event.type === "message") {
             this.#onMessage(event);
+          } else if (event.type === "draft-stopped") {
+            this.#onDraftStopped?.(event.draftId);
           }
         });
         const reply = await connection.request({ type: "wrap", sessionId, name: this.#name });
@@ -175,6 +184,28 @@ export class SidecarLink implements TelegramOut {
       });
     } catch (error) {
       this.#deps.debug(`editing the progress line failed: ${(error as Error).message}`);
+    }
+  }
+
+  async draft(draftId: number, text: string): Promise<boolean> {
+    // No waiting for the link: a draft is only worth showing now.
+    const wrapped = this.#wrapped;
+    if (wrapped === undefined) {
+      return true;
+    }
+    try {
+      await wrapped.connection.request({
+        type: "draft",
+        sessionId: wrapped.sessionId,
+        draftId,
+        text,
+        markdown: true,
+        canStop: true,
+      });
+      return true;
+    } catch (error) {
+      this.#deps.log(`a draft was refused: ${(error as Error).message}`);
+      return false;
     }
   }
 

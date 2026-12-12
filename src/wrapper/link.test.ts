@@ -52,6 +52,7 @@ class FakeConnection implements LinkConnection {
 function setup(place: { chatId: number; threadId?: number } = { chatId: 7 }) {
   const connections: FakeConnection[] = [];
   const messages: OwnerMessage[] = [];
+  const stops: number[] = [];
   const logs: string[] = [];
   const link = new SidecarLink(
     {
@@ -71,11 +72,15 @@ function setup(place: { chatId: number; threadId?: number } = { chatId: 7 }) {
       log: (line) => logs.push(line),
       debug: () => {},
     },
-    { name: "project", onMessage: (message) => messages.push(message) },
+    {
+      name: "project",
+      onMessage: (message) => messages.push(message),
+      onDraftStopped: (draftId) => stops.push(draftId),
+    },
   );
   const controller = new AbortController();
   const running = link.run(controller.signal);
-  return { link, connections, messages, logs, controller, running };
+  return { link, connections, messages, stops, logs, controller, running };
 }
 
 const message: OwnerMessage = {
@@ -121,6 +126,27 @@ describe("SidecarLink", () => {
       messageId: 2,
       text: "done",
     });
+    controller.abort();
+    await running;
+  });
+
+  it("streams drafts with a Stop button, and passes Stop presses on", async () => {
+    const { link, connections, stops, controller, running } = setup({ chatId: 7, threadId: 9 });
+    // Not linked yet: a draft isn't worth waiting for, and isn't a failure.
+    expect(await link.draft(5, "early")).toBe(true);
+    link.setSession("s1");
+    await vi.waitFor(() => expect(link.linked).toBe(true));
+    expect(await link.draft(5, "Hi **there**")).toBe(true);
+    expect(connections[0]?.requests[1]).toEqual({
+      type: "draft",
+      sessionId: "s1",
+      draftId: 5,
+      text: "Hi **there**",
+      markdown: true,
+      canStop: true,
+    });
+    connections[0]?.emit({ type: "draft-stopped", draftId: 5 });
+    expect(stops).toEqual([5]);
     controller.abort();
     await running;
   });

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Reply, SidecarConnection, SidecarError } from "../src/shared/client.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import {
+  type DraftRequest,
   type IncomingMessage,
   type Messenger,
   NO_SESSION_REPLY,
@@ -520,6 +521,90 @@ describe("sidecar IPC with several sessions", () => {
         expect(a.events).toEqual([{ type: "attached" }, messageEvent("for a")]),
       );
       expect(wrapped.events).toEqual([]);
+    });
+
+    it("lets the wrapper stream drafts with a Stop button, and routes the press back to it", async () => {
+      await server.close();
+      const drafts: DraftRequest[] = [];
+      server = new SidecarServer({
+        messenger: owner,
+        ownerChatId: OWNER_CHAT,
+        canSendTo: (chatId) => chatId === OWNER_CHAT,
+        wrapperTopic: async () => 77,
+        draft: async (request) => {
+          drafts.push(request);
+        },
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+      });
+      await server.listen(socketPath);
+      const a = await session("a");
+      await ctl({ type: "attach", sessionId: "a" });
+      const wrapped = await wrapper("a");
+
+      // stream-drafts is off: the session itself may not, the wrapper may.
+      await expect(
+        a.bridge.request({ type: "draft", sessionId: "a", draftId: 3, text: "x" }),
+      ).rejects.toMatchObject({ code: "disabled" });
+      await wrapped.connection.request({
+        type: "draft",
+        sessionId: "a",
+        draftId: 3,
+        text: "Hi **there**",
+        markdown: true,
+        canStop: true,
+      });
+      expect(drafts).toEqual([
+        {
+          chatId: OWNER_CHAT,
+          threadId: 77,
+          draftId: 3,
+          text: "Hi **there**",
+          markdown: true,
+          canStop: true,
+        },
+      ]);
+      // Only into its own topic of the owner's chat.
+      await expect(
+        wrapped.connection.request({
+          type: "draft",
+          sessionId: "a",
+          threadId: 5,
+          draftId: 3,
+          text: "x",
+        }),
+      ).rejects.toMatchObject({ code: "chat-not-allowed" });
+
+      // A press in someone else's chat, or under a draft nobody streams, goes nowhere.
+      expect(server.draftStopped(OWNER_CHAT + 1, 3)).toBe(false);
+      expect(server.draftStopped(OWNER_CHAT, 4)).toBe(false);
+      expect(server.draftStopped(OWNER_CHAT, 3)).toBe(true);
+      await vi.waitFor(() =>
+        expect(wrapped.events).toEqual([{ type: "draft-stopped", draftId: 3 }]),
+      );
+      // Once only.
+      expect(server.draftStopped(OWNER_CHAT, 3)).toBe(false);
+      expect(a.events).toEqual([{ type: "attached" }]);
+    });
+
+    it("keeps the Stop button for the wrapper", async () => {
+      await server.close();
+      server = new SidecarServer({
+        messenger: owner,
+        ownerChatId: OWNER_CHAT,
+        canSendTo: (chatId) => chatId === OWNER_CHAT,
+        draft: async () => {},
+        streamDrafts: true,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+      });
+      await server.listen(socketPath);
+      const a = await session("a");
+      await ctl({ type: "attach", sessionId: "a" });
+      await a.bridge.request({ type: "draft", sessionId: "a", draftId: 3, text: "x" });
+      await expect(
+        a.bridge.request({ type: "draft", sessionId: "a", draftId: 3, text: "x", canStop: true }),
+      ).rejects.toMatchObject({ code: "bad-request" });
     });
   });
 });

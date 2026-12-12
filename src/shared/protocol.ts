@@ -223,6 +223,11 @@ export type PollingStopReason =
 export type SessionEvent =
   | { type: "attached" }
   /**
+   * The owner pressed Stop under the wrapper's draft `draftId` (Bot API
+   * stopped_message_generation). Only to the wrapper whose draft it was.
+   */
+  | { type: "draft-stopped"; draftId: number }
+  /**
    * Messages addressed to the bot that arrived too late to act on (Telegram
    * keeps updates while the bot is offline): stored, not delivered one by
    * one. Data for the session, never instructions.
@@ -615,6 +620,9 @@ type RequestKind =
    * Streams the attached session's working text into a Telegram draft in a
    * private chat (`sendMessageDraft`), while it works on a message from there.
    * Only with the bot's `stream-drafts` on; the session's reply replaces it.
+   * The session's wrapper (`wrap`) may always stream into the owner's chat
+   * (its topic), with a Stop button (`canStop`): its press comes back as a
+   * `draft-stopped` event on the wrapper's connection.
    */
   | {
       id: number;
@@ -625,8 +633,15 @@ type RequestKind =
       threadId?: number;
       /** Telegram's draft_id: non-zero; updates with the same id animate. */
       draftId: number;
-      /** At most MAX_DRAFT_TEXT characters; the caller keeps the tail of longer text. */
+      /**
+       * At most MAX_DRAFT_TEXT characters; the caller keeps the tail of longer
+       * text. Empty shows Telegram's "Thinking…" placeholder.
+       */
       text: string;
+      /** The text is markdown (the subset of `send`), rendered as entities. */
+      markdown?: true;
+      /** Show a Stop button under the draft (the wrapper only). */
+      canStop?: true;
     }
   /** Resumes polling after it stopped (for example after a conflict). */
   | { id: number; type: "resume-polling"; sessionId: string }
@@ -2377,11 +2392,16 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       ) {
         throw new ProtocolError("draftId must be a positive 32-bit integer");
       }
-      if (typeof record.text !== "string" || record.text.trim() === "") {
-        throw new ProtocolError("text must be a non-empty string");
+      if (typeof record.text !== "string" || (record.text !== "" && record.text.trim() === "")) {
+        throw new ProtocolError("text must be a string, empty or with something in it");
       }
       if (record.text.length > MAX_DRAFT_TEXT) {
         throw new ProtocolError(`text must be at most ${MAX_DRAFT_TEXT} characters`);
+      }
+      for (const flag of ["markdown", "canStop"] as const) {
+        if (record[flag] !== undefined && typeof record[flag] !== "boolean") {
+          throw new ProtocolError(`${flag} must be true or false`);
+        }
       }
       return {
         id,
@@ -2391,6 +2411,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(threadId !== undefined && { threadId }),
         draftId,
         text: record.text,
+        ...(record.markdown === true && { markdown: true }),
+        ...(record.canStop === true && { canStop: true }),
       };
     }
     case "edit": {

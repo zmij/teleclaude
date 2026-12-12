@@ -7,9 +7,10 @@
  * Two inputs are accepted:
  * - `markdown`: a small, common subset: **bold**, *italic* or _italic_,
  *   ~~strikethrough~~, ||spoiler||, `code`, ```fenced code``` (with an
- *   optional language), [links](https://…), and `> ` quoted lines. A
- *   backslash makes the next character literal; markers without a partner
- *   stay as they are.
+ *   optional language), [links](https://…), and `> ` quoted lines. List
+ *   items (`- `, `* `, `+ ` at a line's start, indented or not) become `• `,
+ *   as Telegram has no lists. A backslash makes the next character literal;
+ *   markers without a partner stay as they are.
  * - `html`: Telegram's own tag set (b, strong, i, em, u, ins, s, strike, del,
  *   tg-spoiler, span class="tg-spoiler", a href, code, pre, blockquote), with
  *   the usual character references. Anything else is refused.
@@ -123,7 +124,7 @@ export function parseMarkdown(source: string): Formatted {
     if (/^> ?/.test(line)) {
       const quoted: string[] = [];
       while (i < lines.length && /^> ?/.test(lines[i] as string)) {
-        quoted.push((lines[i] as string).replace(/^> ?/, ""));
+        quoted.push(bullet((lines[i] as string).replace(/^> ?/, "")));
         i++;
       }
       flushText();
@@ -136,11 +137,16 @@ export function parseMarkdown(source: string): Formatted {
     if (pending.length === 0 && out.text !== "") {
       out.text += "\n";
     }
-    pending.push(line);
+    pending.push(bullet(line));
     i++;
   }
   flushText();
   return out.result();
+}
+
+/** A markdown list item's marker as a bullet: `- x`, `* x` and `+ x` become `• x`, indent kept. */
+function bullet(line: string): string {
+  return line.replace(/^(\s*)[-*+] (?=\S)/, "$1• ");
 }
 
 /** Parses inline markdown in `source`, appending to `out`. */

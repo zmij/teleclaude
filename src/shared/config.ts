@@ -3352,16 +3352,25 @@ export type WrapperProgress = (typeof WRAPPER_PROGRESS)[number];
 export interface WrapperConfig {
   /** none: only the answers; line (default): one progress line per turn; each: a line per tool. */
   progress: WrapperProgress;
+  /**
+   * Answers stream as a live draft with a Stop button while they are written
+   * (default true); false: "typing…" only.
+   */
+  drafts: boolean;
 }
 
 function parseWrapper(value: unknown, where: string): WrapperConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["progress"], where);
+  rejectUnknownKeys(map, ["progress", "drafts"], where);
   const progress = map.progress ?? "line";
   if (typeof progress !== "string" || !(WRAPPER_PROGRESS as readonly string[]).includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
   }
-  return { progress: progress as WrapperProgress };
+  const drafts = map.drafts ?? true;
+  if (typeof drafts !== "boolean") {
+    throw new ConfigError(`${where}.drafts must be true or false`);
+  }
+  return { progress: progress as WrapperProgress, drafts };
 }
 
 const SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];

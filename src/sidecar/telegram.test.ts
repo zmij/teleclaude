@@ -13,6 +13,7 @@ import {
   isMissingThread,
   MAX_MESSAGE_LENGTH,
   PAYLOADLESS_METHODS,
+  parseGenerationStopped,
   parseInviteLink,
   reactionTypes,
   splitMessage,
@@ -231,6 +232,25 @@ describe("Telegram environments", () => {
     );
     expect(clientOptions("test").client.environment).toBe("test");
     expect(clientOptions("production").client.environment).toBe("prod");
+  });
+});
+
+describe("parseGenerationStopped", () => {
+  it("reads a Stop press under a draft, and nothing else", () => {
+    expect(
+      parseGenerationStopped({
+        chat: { id: 7, type: "private" },
+        message_thread_id: 9,
+        draft_id: 3,
+      }),
+    ).toEqual({ chatId: 7, threadId: 9, draftId: 3 });
+    expect(parseGenerationStopped({ chat: { id: 7 }, draft_id: 3 })).toEqual({
+      chatId: 7,
+      draftId: 3,
+    });
+    expect(parseGenerationStopped({ chat: { id: 7 } })).toBeUndefined();
+    expect(parseGenerationStopped({ draft_id: 3 })).toBeUndefined();
+    expect(parseGenerationStopped("x")).toBeUndefined();
   });
 });
 

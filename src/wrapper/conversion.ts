@@ -21,6 +21,12 @@ export interface TelegramOut {
   edit(messageId: number, text: string): Promise<void>;
   /** Shows "typing…" until the next message or for a while. */
   typing(): Promise<void>;
+  /**
+   * Shows the answer being written as a live draft with a Stop button (empty
+   * text: Telegram's "Thinking…"); resolves false when Telegram or the
+   * sidecar refused it.
+   */
+  draft(draftId: number, text: string): Promise<boolean>;
   /** The transcript of a voice message, when transcription is set up. */
   transcribe(messageId: number): Promise<string | undefined>;
 }
@@ -45,6 +51,12 @@ export const PROGRESS_INTERVAL_MS = 3_000;
 export const MAX_QUEUED = 20;
 /** The longest argument a progress line shows. */
 export const MAX_ARG = 60;
+/** At most one draft update this often. */
+export const DRAFT_INTERVAL_MS = 1_000;
+/** An unchanged draft is shown again this often: Telegram drops one after about 30 s. */
+export const DRAFT_REFRESH_MS = 20_000;
+/** The most of the answer a draft shows: its tail (Telegram takes 4096 characters). */
+export const DRAFT_MAX = 4_000;
 
 /** The stdin line of a user message. */
 export function userLine(text: string): string {
@@ -200,6 +212,21 @@ interface Turn {
   /** The wrapper's own command (the connect): nothing of it goes to Telegram. */
   muted: boolean;
   interrupted: boolean;
+  /** The turn's draft: its id, the text being written (not sent yet), its timers. */
+  draftId: number;
+  streamText: string;
+  /** No more drafts this turn: refused, or the owner pressed Stop. */
+  draftsOff: boolean;
+  draftAt: number;
+  draftQueued: boolean;
+  draftTimer?: Timer | undefined;
+  refreshTimer?: Timer | undefined;
+}
+
+/** What a draft shows of `text`: its tail, at most DRAFT_MAX characters. */
+export function draftTail(text: string): string {
+  const trimmed = text.replace(/\s+$/, "");
+  return trimmed.length <= DRAFT_MAX ? trimmed : `…${trimmed.slice(-(DRAFT_MAX - 1))}`;
 }
 
 /**
@@ -211,6 +238,8 @@ interface Turn {
 export class Conversation {
   readonly #deps: ConversionDeps;
   readonly #progress: WrapperProgress;
+  readonly #drafts: boolean;
+  #nextDraft: number;
   #write: ((line: string) => void) | undefined;
   #turn: Turn | undefined;
   /** A user message went to stdin and its turn has not ended yet. */
@@ -221,9 +250,12 @@ export class Conversation {
   #chain: Promise<void> = Promise.resolve();
   #nextRequest = 1;
 
-  constructor(deps: ConversionDeps, options: { progress: WrapperProgress }) {
+  constructor(deps: ConversionDeps, options: { progress: WrapperProgress; drafts?: boolean }) {
     this.#deps = deps;
     this.#progress = options.progress;
+    this.#drafts = options.drafts ?? true;
+    // Draft ids differ from a previous run's, so a late Stop press can't hit this one.
+    this.#nextDraft = (Math.floor(deps.now() / 1000) % 1_000_000_000) + 1;
   }
 
   /** Whether a turn is running (or a message is waiting for claude to start one). */
@@ -274,10 +306,22 @@ export class Conversation {
       this.#onResult(record);
       return;
     }
+    const topLevel = record.parent_tool_use_id === null || record.parent_tool_use_id === undefined;
+    if (type === "stream_event") {
+      const turn = this.#startTurn();
+      const piece = textDelta(record);
+      if (topLevel && piece !== undefined && !turn.muted) {
+        turn.streamText += piece;
+        this.#scheduleDraft(turn);
+      }
+      return;
+    }
     if (type === "assistant") {
       const turn = this.#startTurn();
-      const topLevel =
-        record.parent_tool_use_id === null || record.parent_tool_use_id === undefined;
+      if (topLevel) {
+        // The message is complete: what the draft showed of it is sent below.
+        turn.streamText = "";
+      }
       for (const block of contentBlocks(record)) {
         if (block.type === "text" && topLevel && typeof block.text === "string") {
           if (!turn.muted && block.text.trim() !== "") {
@@ -292,6 +336,17 @@ export class Conversation {
     if (type === "user" || (type === "system" && record.subtype === "init")) {
       this.#startTurn();
     }
+  }
+
+  /** The owner pressed Stop under a draft: the turn it belongs to stops, as with /stop. */
+  onDraftStopped(draftId: number): void {
+    const turn = this.#turn;
+    if (turn === undefined || turn.draftId !== draftId) {
+      this.#deps.debug("a Stop press under an old draft; ignored");
+      return;
+    }
+    this.#endDrafts(turn);
+    this.#stop();
   }
 
   /** One of the owner's messages in their private chat (or the session's topic). */
@@ -375,10 +430,15 @@ export class Conversation {
       pending: [],
       muted,
       interrupted: false,
+      draftId: this.#nextDraft++,
+      streamText: "",
+      draftsOff: !this.#drafts,
+      draftAt: 0,
+      draftQueued: false,
     };
     this.#turn = turn;
     if (!muted) {
-      this.#enqueue(() => this.#deps.out.typing());
+      void this.#alive(turn);
     }
     return turn;
   }
@@ -388,6 +448,14 @@ export class Conversation {
     this.#turn = undefined;
     this.#submitted = false;
     this.#muteNext = false;
+    if (turn !== undefined && !turn.muted && turn.streamText.trim() !== "") {
+      // Text that was being written when the turn ended (stopped): keep it.
+      const left = turn.streamText;
+      turn.streamText = "";
+      this.#enqueue(async () => {
+        await this.#deps.out.send(left, { markdown: true });
+      });
+    }
     if (turn !== undefined && !turn.muted) {
       const failed = record.is_error === true || record.subtype !== "success";
       const status = turn.interrupted ? "⏹ stopped" : failed ? "⚠️ ended with an error" : "✓";
@@ -407,11 +475,85 @@ export class Conversation {
   #sendText(text: string): void {
     this.#enqueue(async () => {
       await this.#deps.out.send(text, { markdown: true });
-      if (this.#turn !== undefined && !this.#turn.muted) {
-        // Sending ends "typing…"; the turn goes on.
-        await this.#deps.out.typing();
+      const turn = this.#turn;
+      if (turn !== undefined && !turn.muted) {
+        // Sending ends "typing…" and the draft; the turn goes on.
+        await this.#alive(turn, true);
       }
     });
+  }
+
+  /**
+   * Shows that the turn goes on: its draft (with the Stop button), or
+   * "typing…" where drafts are off. `inChain`: called from a step of the
+   * Telegram chain (after a message went out, which ended both).
+   */
+  async #alive(turn: Turn, inChain = false): Promise<void> {
+    if (!turn.draftsOff) {
+      this.#scheduleDraft(turn);
+      return;
+    }
+    if (inChain) {
+      await this.#deps.out.typing();
+    } else {
+      this.#enqueue(() => this.#deps.out.typing());
+    }
+  }
+
+  /** A draft update at most every DRAFT_INTERVAL_MS, coalescing what came meanwhile. */
+  #scheduleDraft(turn: Turn): void {
+    if (turn.draftsOff || turn.muted || this.#turn !== turn) {
+      return;
+    }
+    if (turn.draftQueued || turn.draftTimer !== undefined) {
+      return;
+    }
+    const wait = Math.max(0, turn.draftAt + DRAFT_INTERVAL_MS - this.#deps.now());
+    if (wait === 0) {
+      this.#queueDraft(turn);
+      return;
+    }
+    turn.draftTimer = this.#deps.setTimer(wait, () => {
+      turn.draftTimer = undefined;
+      this.#queueDraft(turn);
+    });
+  }
+
+  #queueDraft(turn: Turn): void {
+    if (turn.draftsOff || this.#turn !== turn) {
+      return;
+    }
+    turn.draftQueued = true;
+    this.#enqueue(async () => {
+      turn.draftQueued = false;
+      if (turn.draftsOff || this.#turn !== turn) {
+        return;
+      }
+      turn.draftAt = this.#deps.now();
+      const ok = await this.#deps.out.draft(turn.draftId, draftTail(turn.streamText));
+      if (!ok) {
+        this.#endDrafts(turn);
+        this.#deps.debug("drafts refused: typing… for the rest of the turn");
+        if (this.#turn === turn) {
+          await this.#deps.out.typing();
+        }
+        return;
+      }
+      // Shown again before Telegram drops it, while the turn goes on.
+      turn.refreshTimer?.cancel();
+      turn.refreshTimer = this.#deps.setTimer(DRAFT_REFRESH_MS, () => {
+        turn.refreshTimer = undefined;
+        this.#scheduleDraft(turn);
+      });
+    });
+  }
+
+  #endDrafts(turn: Turn): void {
+    turn.draftsOff = true;
+    turn.draftTimer?.cancel();
+    turn.draftTimer = undefined;
+    turn.refreshTimer?.cancel();
+    turn.refreshTimer = undefined;
   }
 
   #onTool(turn: Turn, line: string): void {
@@ -429,6 +571,9 @@ export class Conversation {
         const ids = await this.#deps.out.send(this.#progressText(turn), { silent: true });
         turn.progressSending = false;
         turn.progressId = ids?.[ids.length - 1];
+        if (this.#turn === turn) {
+          await this.#alive(turn, true);
+        }
       });
       return;
     }
@@ -455,6 +600,9 @@ export class Conversation {
       if (lines.length > 0) {
         this.#enqueue(async () => {
           await this.#deps.out.send(lines.join("\n"), { silent: true });
+          if (this.#turn === turn) {
+            await this.#alive(turn, true);
+          }
         });
       }
       return;
@@ -475,6 +623,7 @@ export class Conversation {
   #finish(turn: Turn, status: string): void {
     turn.timer?.cancel();
     turn.timer = undefined;
+    this.#endDrafts(turn);
     if (turn.muted || this.#progress === "none" || turn.tools === 0) {
       return;
     }
@@ -503,6 +652,19 @@ interface ContentBlock {
   text?: unknown;
   name?: unknown;
   input?: unknown;
+}
+
+/** The text a stream event adds to the message being written (`--include-partial-messages`). */
+function textDelta(record: Record<string, unknown>): string | undefined {
+  const event = record.event;
+  if (event === null || typeof event !== "object") {
+    return undefined;
+  }
+  const e = event as { type?: unknown; delta?: { type?: unknown; text?: unknown } };
+  if (e.type !== "content_block_delta" || e.delta?.type !== "text_delta") {
+    return undefined;
+  }
+  return typeof e.delta.text === "string" ? e.delta.text : undefined;
 }
 
 function contentBlocks(record: Record<string, unknown>): ContentBlock[] {
