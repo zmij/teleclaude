@@ -70,6 +70,11 @@ export interface SupervisorOptions {
   appendSystemPrompt?: string;
   /** Stream the text as it is written (`--include-partial-messages`): stream_event records. */
   partialMessages?: boolean;
+  /**
+   * Questions and permission requests as control requests on stdout
+   * (`--permission-prompt-tool stdio`), answered on stdin.
+   */
+  promptOnStdio?: boolean;
   /** More arguments for claude, after the wrapper's own. */
   extraArgs?: string[];
   /** How long a stop waits for the current turn before ending claude. */
@@ -104,6 +109,7 @@ export function claudeArgs(options: SupervisorOptions, resume: string | undefine
     TELECLAUDE_TOOLS,
     "--verbose",
     ...(options.partialMessages === true ? ["--include-partial-messages"] : []),
+    ...(options.promptOnStdio === true ? ["--permission-prompt-tool", "stdio"] : []),
     ...(options.permissionMode !== undefined ? ["--permission-mode", options.permissionMode] : []),
     ...(resume !== undefined ? ["--resume", resume] : []),
     ...(options.appendSystemPrompt !== undefined

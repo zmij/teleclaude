@@ -41,7 +41,9 @@ const WRAPPED_PROMPT =
   "with the bot arrive as plain user messages, and your reply text (with a short line of tool " +
   "progress) is sent back to that chat for you: answer them in your reply, never with the " +
   "teleclaude send tool. Other Telegram messages (groups, other people, topics) still arrive as " +
-  "teleclaude events and are answered with the teleclaude tools, as usual. Telegram shows " +
+  "teleclaude events and are answered with the teleclaude tools, as usual. AskUserQuestion and " +
+  "permission prompts reach the owner in that chat as buttons; an answer may take a while. " +
+  "Telegram shows " +
   "Markdown bold, italics, code, code blocks, links and quotes, not headings or tables.";
 
 const log = (line: string): void => {
@@ -159,6 +161,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
       name,
       onMessage: (message) => void conversation?.onOwnerMessage(message),
       onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
+      onPress: (event) => conversation?.onButtonPress(event),
     },
   );
   conversation = new Conversation(
@@ -172,7 +175,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
       log,
       debug,
     },
-    { progress, drafts },
+    { progress, drafts, onWaiting: (waiting) => link.setWaiting(waiting) },
   );
   const linking = link.run(controller.signal);
   log(
@@ -205,6 +208,8 @@ async function runWrapper(run: RunArgs): Promise<number> {
       appendSystemPrompt: WRAPPED_PROMPT,
       // The answer's text as it is written, for the draft.
       partialMessages: drafts,
+      // Questions and permission requests come to the wrapper, which asks the owner.
+      promptOnStdio: true,
       signal: controller.signal,
     },
     deps,

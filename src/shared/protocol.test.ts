@@ -24,12 +24,21 @@ describe("parseRequest", () => {
     { id: 10, type: "delegation", sessionId: "s", mode: "off" },
     { id: 8, type: "send", sessionId: "s", text: "in a thread", chatId: 5, threadId: 42 },
     { id: 11, type: "wrap", sessionId: "s", name: "project" },
+    { id: 12, type: "wrap-status", sessionId: "s", status: "waiting" },
   ])("accepts $type", (request) => {
     expect(parseRequest(request)).toEqual(request);
   });
 
   it("wants a name on wrap", () => {
     expect(() => parseRequest({ id: 1, type: "wrap", sessionId: "s" })).toThrow(/name/);
+  });
+
+  it("takes only online or waiting as a wrapper's status", () => {
+    for (const status of ["offline", "working", undefined, 1]) {
+      expect(() => parseRequest({ id: 1, type: "wrap-status", sessionId: "s", status })).toThrow(
+        /status must be one of online, waiting/,
+      );
+    }
   });
 
   it("accepts a re-attach flag on attach and checks its type", () => {

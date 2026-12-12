@@ -9,16 +9,24 @@
  */
 import type { WrapperProgress } from "../shared/config.js";
 import type { SessionEvent } from "../shared/protocol.js";
+import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
 
 /** Where the wrapper's output goes: the owner's chat (or the session's topic in it). */
-export interface TelegramOut {
-  /** Sends a message; resolves with its ids (several when it was split), or undefined on failure. */
+export interface TelegramOut extends AskOut {
+  /**
+   * Sends a message; resolves with its ids (several when it was split), or
+   * undefined on failure. Buttons are pressable by the owner only.
+   */
   send(
     text: string,
-    options: { markdown?: boolean; silent?: boolean },
+    options: { markdown?: boolean; html?: boolean; silent?: boolean; buttons?: AskButton[][] },
   ): Promise<number[] | undefined>;
   /** Edits one of the wrapper's own messages; failures are logged, not thrown. */
-  edit(messageId: number, text: string): Promise<void>;
+  edit(
+    messageId: number,
+    text: string,
+    options?: { html?: boolean; buttons?: AskButton[][]; removeButtons?: boolean },
+  ): Promise<void>;
   /** Shows "typing…" until the next message or for a while. */
   typing(): Promise<void>;
   /**
@@ -249,11 +257,36 @@ export class Conversation {
   /** Telegram calls, one at a time, in order. */
   #chain: Promise<void> = Promise.resolve();
   #nextRequest = 1;
+  /** Questions and permission requests waiting for the owner. */
+  readonly #asks: Asks;
 
-  constructor(deps: ConversionDeps, options: { progress: WrapperProgress; drafts?: boolean }) {
+  constructor(
+    deps: ConversionDeps,
+    options: {
+      progress: WrapperProgress;
+      drafts?: boolean;
+      /** Something now waits for the owner (a question, a permission), or nothing does. */
+      onWaiting?: (waiting: boolean) => void;
+    },
+  ) {
     this.#deps = deps;
     this.#progress = options.progress;
     this.#drafts = options.drafts ?? true;
+    this.#asks = new Asks({
+      out: deps.out,
+      respond: (line) => this.#write?.(line),
+      enqueue: (step) => this.#enqueue(step),
+      onWaiting: (waiting) => {
+        options.onWaiting?.(waiting);
+        const turn = this.#turn;
+        if (!waiting && turn !== undefined && !turn.muted) {
+          // The draft (or "typing…") comes back under the answered question.
+          void this.#alive(turn);
+        }
+      },
+      log: deps.log,
+      debug: deps.debug,
+    });
     // Draft ids differ from a previous run's, so a late Stop press can't hit this one.
     this.#nextDraft = (Math.floor(deps.now() / 1000) % 1_000_000_000) + 1;
   }
@@ -294,6 +327,7 @@ export class Conversation {
     if (turn !== undefined) {
       this.#finish(turn, "✗ claude stopped");
     }
+    this.#asks.dropAll();
     this.#turn = undefined;
     this.#submitted = false;
     this.#muteNext = false;
@@ -304,6 +338,17 @@ export class Conversation {
     const type = record.type;
     if (type === "result") {
       this.#onResult(record);
+      return;
+    }
+    if (type === "control_request") {
+      // A question or permission request (--permission-prompt-tool stdio).
+      this.#asks.onControlRequest(record);
+      return;
+    }
+    if (type === "control_cancel_request") {
+      if (typeof record.request_id === "string") {
+        this.#asks.onCancel(record.request_id);
+      }
       return;
     }
     const topLevel = record.parent_tool_use_id === null || record.parent_tool_use_id === undefined;
@@ -349,6 +394,16 @@ export class Conversation {
     this.#stop();
   }
 
+  /** The owner pressed a button under one of the wrapper's questions or permission requests. */
+  onButtonPress(event: ButtonPressEvent): void {
+    this.#asks.onPress(event);
+  }
+
+  /** Whether a question or permission request waits for the owner. */
+  get waiting(): boolean {
+    return this.#asks.waiting;
+  }
+
   /** One of the owner's messages in their private chat (or the session's topic). */
   async onOwnerMessage(message: OwnerMessage): Promise<void> {
     if (message.command?.name === "stop") {
@@ -368,6 +423,10 @@ export class Conversation {
     }
     const prompt = ownerPrompt(message, transcript);
     if (prompt.trim() === "") {
+      return;
+    }
+    if (this.#asks.takeText(prompt)) {
+      // The answer to a question the owner chose "Other…" for.
       return;
     }
     if (this.#queue.length >= MAX_QUEUED) {
@@ -409,6 +468,8 @@ export class Conversation {
     }
     this.#deps.log("interrupting the current turn (/stop)");
     this.#write(interruptLine(`teleclaude-stop-${this.#nextRequest++}`));
+    // What waits for the owner is over too (claude cancels it after the interrupt).
+    this.#asks.stopAll();
     const waiting = this.#queue.length;
     this.#enqueue(async () => {
       await this.#deps.out.send(
@@ -502,7 +563,8 @@ export class Conversation {
 
   /** A draft update at most every DRAFT_INTERVAL_MS, coalescing what came meanwhile. */
   #scheduleDraft(turn: Turn): void {
-    if (turn.draftsOff || turn.muted || this.#turn !== turn) {
+    if (turn.draftsOff || turn.muted || this.#turn !== turn || this.#asks.waiting) {
+      // While a question waits, no draft under it: it comes back once answered.
       return;
     }
     if (turn.draftQueued || turn.draftTimer !== undefined) {
@@ -526,7 +588,7 @@ export class Conversation {
     turn.draftQueued = true;
     this.#enqueue(async () => {
       turn.draftQueued = false;
-      if (turn.draftsOff || this.#turn !== turn) {
+      if (turn.draftsOff || this.#turn !== turn || this.#asks.waiting) {
         return;
       }
       turn.draftAt = this.#deps.now();

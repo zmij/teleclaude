@@ -53,6 +53,7 @@ function setup(place: { chatId: number; threadId?: number } = { chatId: 7 }) {
   const connections: FakeConnection[] = [];
   const messages: OwnerMessage[] = [];
   const stops: number[] = [];
+  const presses: SessionEvent[] = [];
   const logs: string[] = [];
   const link = new SidecarLink(
     {
@@ -76,11 +77,12 @@ function setup(place: { chatId: number; threadId?: number } = { chatId: 7 }) {
       name: "project",
       onMessage: (message) => messages.push(message),
       onDraftStopped: (draftId) => stops.push(draftId),
+      onPress: (event) => presses.push(event),
     },
   );
   const controller = new AbortController();
   const running = link.run(controller.signal);
-  return { link, connections, messages, stops, logs, controller, running };
+  return { link, connections, messages, stops, presses, logs, controller, running };
 }
 
 const message: OwnerMessage = {
@@ -147,6 +149,65 @@ describe("SidecarLink", () => {
     });
     connections[0]?.emit({ type: "draft-stopped", draftId: 5 });
     expect(stops).toEqual([5]);
+    controller.abort();
+    await running;
+  });
+
+  it("asks with owner-only buttons, passes presses on and keeps the topic's status", async () => {
+    const { link, connections, presses, controller, running } = setup({ chatId: 7, threadId: 9 });
+    link.setWaiting(true);
+    link.setSession("s1");
+    await vi.waitFor(() => expect(link.linked).toBe(true));
+    // Waiting before the link was up: said once linked.
+    await vi.waitFor(() =>
+      expect(connections[0]?.requests[1]).toEqual({
+        type: "wrap-status",
+        sessionId: "s1",
+        status: "waiting",
+      }),
+    );
+    const buttons = [[{ text: "✅ Allow", label: "ask:1:allow" }]];
+    await link.send("<b>Allow?</b>", { html: true, buttons });
+    expect(connections[0]?.requests[2]).toEqual({
+      type: "send",
+      sessionId: "s1",
+      text: "<b>Allow?</b>",
+      chatId: 7,
+      threadId: 9,
+      format: "html",
+      buttons,
+      who: "owner",
+    });
+    await link.edit(3, "done", { html: true, removeButtons: true });
+    expect(connections[0]?.requests[3]).toEqual({
+      type: "edit",
+      sessionId: "s1",
+      chatId: 7,
+      messageId: 3,
+      text: "done",
+      format: "html",
+      removeButtons: true,
+    });
+    const press: SessionEvent = {
+      type: "button-press",
+      chatId: 7,
+      messageId: 3,
+      text: "✅ Allow",
+      label: "ask:1:allow",
+      user: { id: 7 },
+    };
+    connections[0]?.emit(press);
+    expect(presses).toEqual([press]);
+    link.setWaiting(false);
+    link.setWaiting(false);
+    await vi.waitFor(() =>
+      expect(connections[0]?.requests.filter((r) => r.type === "wrap-status")).toHaveLength(2),
+    );
+    expect(connections[0]?.requests.at(-1)).toEqual({
+      type: "wrap-status",
+      sessionId: "s1",
+      status: "online",
+    });
     controller.abort();
     await running;
   });
