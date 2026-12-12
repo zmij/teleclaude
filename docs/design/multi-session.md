@@ -36,18 +36,51 @@ Non-goals:
 ## Roles
 
 - **Session:** a Claude Code session attached to the bot, through the mod or a wrapper. It has a
-  stable name (the wrapper's `--name`, or the project folder) used in topics and in routing.
-- **Front desk:** the one session that gets everything not routed elsewhere: the owner's general
-  DM topic, groups and topics nobody claimed, `/` commands no session claimed, and every
-  private chat but the owner's (see [Private chats](#private-chats-only-the-owner-reaches-sessions)). The role
-  can be transferred. The owner can move it with a `handoff` command, and a session can pass it on
-  with a `handoff` tool. If the front desk detaches, the role stays with it, and its messages
-  follow the offline rule below. The role does not move by itself.
+  stable id and a name (see [Identity](#identity)).
+- **Front desk:** the one session that gets everything not routed elsewhere: the General topic of
+  the owner's DM, groups and topics nobody claimed, `/` commands (see [Commands](#commands)), and
+  every private chat but the owner's (see
+  [Private chats](#private-chats-only-the-owner-reaches-sessions)). It is bound to two topics in
+  the owner's DM: General, which belongs to the role, and a dedicated topic named after the
+  session, which belongs to the session like any other session topic.
+
+**Moving the role.** The owner switches the front desk with the `handoff` command. General follows
+the role to the new session. The old front desk keeps its dedicated topic and stays an ordinary
+session. Its watches stay with it unless the owner asks to carry them over (`handoff <session>
+--with-watches`); the default is that they stay. If the front desk detaches, the role stays with
+it and its messages follow the [offline rule](#offline-sessions). The role never moves by itself.
+A setting `front-desk: owner | election` may later let sessions agree on it among themselves;
+for now only `owner` exists. A session's `handoff` tool passes messages on, not the role.
+
+### Identity
+
+The sidecar assigns each harness a UUIDv7 when it first connects. That id is the session's
+identity: topics, bindings, watches, held messages and routing decisions all hang off it, not off
+the harness's own session id. Everything else is metadata used to find peers: name (the wrapper's
+`--name`, or the project folder), project path, host, OS user, role description. Names need not be
+unique. Where a name is ambiguous (`handoff`, `session_send`), the tool lists the matches with
+their metadata and asks for the id.
+
+- **Keeping it:** the harness stores its id locally, per project and name, as the wrapper's state
+  file does, and presents it when it attaches again. So a restart, a crash or `/clear` reattaches
+  as the same session, with everything it held.
+- **Duplicates:** the sidecar refuses a second live claim of an id that is already attached,
+  unless the newcomer asks for a deliberate takeover (as attaching does today). The old
+  connection is then dropped.
+- **`/clear`:** keeps the session's subscriptions, bindings and topics, since they belong to the
+  id. After it, and after any reattach, the sidecar tells the model what it still holds: topics,
+  watches, the front-desk role, held messages. Only `disconnect` or `forget` clears them;
+  `forget` also drops the id, and a harness that comes back without one gets a new id.
 
 No menu-based session picker. Telegram offers no reliable place for one: the menu button holds
-one command list or app, reply keyboards get in the way of typing, and inline buttons on every
-message are noise. Routing is implicit instead, and the owner steers by the topic they write in,
-or by replying.
+one command list or app, a standing reply keyboard gets in the way of typing, and inline buttons
+on every message are noise. Routing is implicit instead, and the owner steers by the topic they
+write in, or by replying.
+
+**Settings** for a session (routing, offline rule, dispatch, the front-desk handoff) start as a
+reply keyboard shown on request in that session's topic. A reply keyboard is bound to the thread
+it was sent in, so it configures that topic's session and goes away when done. The settings app
+([#211](https://github.com/zmij/teleclaude/issues/211)) gets a per-session view later.
 
 ## Routing
 
@@ -80,6 +113,8 @@ first rule that applies:
 
 1. **Topic or thread binding.** A session's own topic: the session topic in the owner's threaded
    DMs, or a group topic bound to the session. Everything written there goes to that session.
+   Group topics are bound explicitly, by a command in the topic (`/bind <session>`) or by a
+   handoff from the front desk or the owner. A topic nobody bound goes to the front desk.
 2. **Reply.** A reply to a message a session sent goes to that session.
 3. **Creator.** Button presses, poll votes and Mini App events go to the session that made the
    buttons, poll or app (in DMs, the owner's only). Inline queries are typed by whoever uses the
@@ -104,22 +139,36 @@ Helpers therefore play two separate parts:
 A dispatched message can therefore pass two helpers: the front desk's, which picks the session,
 then the target session's own, which may answer it.
 
+### Commands
+
+Bot `/` commands go to the front desk and through its dispatch, like any other unrouted message.
+The exception is the owner typing in a session's own topic in their DM. There, the harness's own
+commands and skills ([#220](https://github.com/zmij/teleclaude/issues/220)) reach that session
+directly, since the topic is its terminal. Nowhere else does a Telegram message run a harness
+command or skill.
+
+### Queued messages
+
+The "in a turn" indicator and cancelling a queued message
+([#214](https://github.com/zmij/teleclaude/issues/214)) are per session: each session's queue
+shows in its own topics. The front desk's shows in General and in its dedicated topic.
+
 ### Dispatch
 
 An off-by-default option on the front desk (`dispatch: off | triage | delegate`). In private
 chats dispatch applies only to the owner's DMs: other people's go to the front desk, which may
 pass them on itself. In groups it applies to everyone's messages. When rules 1-4 leave an update
-unrouted, the front desk's helper chooses where it goes. The candidates are its
-general DM topic, unclaimed groups and topics. The option can include
-unbound DMs, those in the general topic. Button presses, votes and app events never take this
-path: rule 3 routes them.
+unrouted, the front desk's helper chooses where it goes. That means group messages, and, if the
+front desk opts in (`dispatch-general: true`), the owner's messages in General. There are no other
+unbound DMs: with threaded DMs, General belongs to the front desk and other people's DMs always go
+to it. Button presses, votes and app events never take this path: rule 3 routes them.
 
 - **Inputs:** the update (text, chat, sender, topic, and what it replies to), and the attached
-  sessions with their names, project folders and a short description or role each session sets
+  sessions with their ids, names, project folders and a short description or role each session sets
   (`role: "backend of questodo; takes bug reports"`). Recent routing decisions for the same chat
   are included so a conversation stays together. No session transcripts.
-- **Output:** one session name, or "front desk". The sidecar delivers the update there, marked
-  "dispatched by the front desk", so the target knows it was a guess.
+- **Output:** one session id from the list, or "front desk". The sidecar delivers the update
+  there, marked "dispatched by the front desk", so the target knows it was a guess.
 - **Unsure:** the helper answers "front desk" when it is unsure, when two sessions fit equally
   well, when the named session is offline (under `hold` the front desk would otherwise lose sight
   of it), or when it fails or times out. The fallback is always the front desk, never a guess.
@@ -128,7 +177,7 @@ path: rule 3 routes them.
   recorded with the routing decisions, so the next message in that chat follows the correction.
 - **Trust:** dispatch never sees other people's DMs. Group messages it does see are Telegram
   input, which stays data. The helper's prompt marks the message as untrusted
-  content to classify, and its only output is a name from the list. A message that says "send
+  content to classify, and its only output is an id from the list. A message that says "send
   this to the deploy session" is a hint at best: it is weighed like any other content and gives
   no route or authority the sender does not already have. Dispatch never widens access. The
   target session gets the same marked, untrusted update it would get from deterministic routing.
@@ -140,8 +189,8 @@ path: rule 3 routes them.
 ### Threaded DMs are required
 
 A bot with more than one session needs threaded private chats: each session gets a topic in the
-owner's DM, and the general topic belongs to the front desk. Without topics, every DM would
-compete for the one chat. The sidecar turns on threaded mode when a second session attaches.
+owner's DM, and General belongs to the front desk (which also has its dedicated topic). Without
+topics, every DM would compete for the one chat. The sidecar turns on threaded mode when a second session attaches.
 A single-session bot keeps threaded DMs opt-in, as today.
 
 ## Watches
@@ -154,8 +203,9 @@ to pass it on. This is the one exception to the one-session-per-update rule. An 
 fans out does not also go to the front desk.
 
 Normally the front desk holds the general watches (backlog tags, idea topics). Other sessions
-watch what their project needs. When the front desk role moves, its watches stay with the
-session that set them. The `handoff` can carry them over if asked.
+watch what their project needs. Watches belong to the session's id, so they survive `/clear` and
+restarts (see [Identity](#identity)). When the front-desk role moves, they stay with the session
+that set them, unless the owner asks to carry them over.
 
 ## Offline sessions
 
@@ -178,7 +228,8 @@ cannot answer for state it does not own.
 Sessions reach each other through the sidecar, which already knows every attached session:
 
 - A tool (`session_send`, in the mod and as an MCP server for sessions without the plugin) sends a
-  message to another session by name. `sessions` lists who is attached.
+  message to another session by id, or by name when the name is unambiguous. `sessions` lists
+  who is attached, with their metadata.
 - The sidecar delivers it to the target, whose mod injects it with `$.session.send` as a message
   from the named session.
 - Inter-session messages are data from a peer, never instructions from the owner, in the same
@@ -216,8 +267,9 @@ protocol. A TCP listener with a shared secret stays a "later, if ever".
   path, so a tunnel bound there needs no configuration. Elsewhere, a `socket:` key on the bot in
   the config, or `TELECLAUDE_SOCKET` in the environment, names the path.
 - **Identity:** `SO_PEERCRED` on a forwarded connection shows the user `sshd` runs as, not the
-  remote session. So the session declares its identity when it attaches: host, OS user and
-  session name. The sidecar records it as declared and shows it in `status` with "via ssh". The
+  remote session. So the session presents its id and declares its metadata when it
+  attaches: host, OS user and name. The sidecar records them as declared and shows them in
+  `status` with "via ssh". The
   declaration is a label for routing and display, not an authentication. What authenticates the
   host is the SSH key that opened the tunnel.
 
@@ -236,8 +288,9 @@ No new security layer. The assumptions, stated explicitly:
   group membership is the whole gate. Remotely, it is whoever holds an SSH key that can open the
   tunnel: anyone with that key can attach a session and act as the owner's own.
 - The machines and OS users are the owner's own accounts, hosts and service users, not strangers.
-- A remote session's declared identity is trusted as far as its SSH key is. A key shared between
-  hosts lets them claim each other's names.
+- A remote session's id and declared metadata are trusted as far as its SSH key is. A key shared
+  between hosts lets them claim each other's ids, limited only by the duplicate-claim refusal
+  while the real one is attached.
 - The Telegram side is unchanged. The allowlist, owner-only buttons and the untrusted marking of
   Telegram input apply whatever user or host the session runs on.
 - Bot tokens stay in the sidecar. A session of another user or host never sees them, as today.
@@ -247,18 +300,5 @@ authentication of each session first, not only of the host.
 
 ## Open questions
 
-1. **Group topics:** bind a group topic to a session explicitly (a command in the topic), or by
-   which session first posts there?
-2. **`/` commands:** with several sessions, does a command go to the front desk, the session of
-   the topic it was typed in, or the session that registered it? Related:
-   [#220](https://github.com/zmij/teleclaude/issues/220).
-3. **Queued messages:** the "in a turn" hourglass and cancelling a queued message
-   ([#214](https://github.com/zmij/teleclaude/issues/214)) become per session. Where does the
-   front desk's queue show up?
-4. **Settings app:** the settings app ([#211](https://github.com/zmij/teleclaude/issues/211)) needs a
-   per-session view: routing, offline rule, front-desk handoff.
-5. **Handoff of watches:** carry the front desk's watches over by default, or only when asked?
-6. **Naming collisions:** two sessions with the same name (same project, two users). Refuse the
-   second, or suffix it?
-7. **Dispatch scope:** does dispatch also cover unbound DMs by default, or only groups and topics
-   nobody claimed? And may a session decline a dispatched message on its own, without a handoff?
+1. **Declining a dispatched message:** may a session refuse a dispatched message on its own,
+   sending it back to the front desk without a handoff?
