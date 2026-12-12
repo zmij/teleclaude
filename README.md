@@ -18,8 +18,10 @@ helpers while it works.
 2. The plugin keeps each Claude Code session registered with the sidecar; `/teleclaude connect`
    attaches a session. Several sessions can attach to one bot: one is the front desk and gets new
    messages. Sessions may declare themselves front-desk capable (`/teleclaude frontdesk on`, or the
-   wrapper's `--front-desk`); the sidecar gives the role to a capable one, else to the oldest, and
-   picks again when it leaves. `/frontdesk` in a session's topic moves it by hand. With two or
+   wrapper's `--front-desk`); the sidecar gives the role to a capable one with usage left (the
+   least used), else to the oldest, and picks again when it leaves or runs out of its usage limits
+   (with none left, its messages are held until one has). `/frontdesk` in a session's topic moves
+   it by hand. With two or
    more, your DM with the bot gets a topic per session (and a Status topic for the sidecar's
    notices). A session that restarts attaches again by itself, unless it disconnected or another
    session took its place.

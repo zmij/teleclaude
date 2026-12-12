@@ -1,7 +1,7 @@
 # Several sessions on one bot: design
 
-Status: proposal; steps 1–5 built (session identity, several attached sessions, threaded DMs per
-session, routing rules, and choosing the front desk)
+Status: proposal; steps 1–6 built (session identity, several attached sessions, threaded DMs per
+session, routing rules, choosing the front desk, and limits and failover)
 ([#225](https://github.com/zmij/teleclaude/issues/225)). Follows the design decisions on
 [#2](https://github.com/zmij/teleclaude/issues/2) and the [headless wrapper](headless-wrapper.md).
 
@@ -156,6 +156,54 @@ General's pinned intro, recorded when the sidecar posts it, is edited to name th
 
 Each session sends its readings and limit state to the sidecar, which keeps the latest per
 session and makes every decision about the role.
+
+**Two kinds of rate limit.** A _usage limit_ (a subscription window, five hours or seven days) has
+a reset time: the session pauses until then and the front desk fails over. A plain _429_ is
+transient: it is retried with a back-off, like an overloaded server, with no pause and no
+failover.
+
+#### As built (step 6)
+
+**Readings.** A session reports with a `limits` request (`ctl limits`, JSON on stdin): its windows
+(`kind`, `percentUsed` 0–100, `resetsAt` in ms) and whether it is `limited`, with the reset time.
+The sidecar keeps the latest per session (in memory: a restarted sidecar starts with none, and the
+next reading fills it in). Only an attached session may report.
+
+- **Wrapper:** each `rate_limit_event` in claude's stream is a reading: `rate_limit_info`'s
+  `unifiedWindows` (utilization as a fraction), and a `rejected` status (not covered by overage)
+  is a usage limit until `resetsAt`. When a turn then ends in a `rate_limit` API error (or claude's
+  "usage limit reached" message), the wrapper pauses: a silent "⏸ Paused until 14:05 (usage
+  limit)" with ▶️ Resume now and ✖ Cancel. The owner's messages queue meanwhile (each gets a short
+  "Queued" note); at the reset (30 s after, for clock skew) claude is told to continue, then the
+  queue goes on. Resume now does that at once; Cancel (or `/stop`) drops the "continue" and lets
+  the queue go. A `rate_limit` error with no usage limit is a plain 429: it is retried like an
+  overloaded error (5 s doubling, 5 tries).
+- **Mod:** `session.measure` gives the windows when they move; a window at 100% is a usage limit
+  until its reset. A `StopFailure` with `rate_limit` while a window is full keeps the session
+  limited until that reset; with no full window it is a 429, which Claude Code retries itself.
+  The plugin reports to every bot the session is attached to, only when the reading changed, and
+  again when it attaches. Under the wrapper (`TELECLAUDE_WRAPPED`) the plugin leaves it to the
+  wrapper, which sees the stream. No `usage_report` tool was needed.
+
+**Picking.** The capable candidates go to the picker in order of preference: those with headroom
+(not limited, or past their reset) first, least used first (the fullest window's `percentUsed`;
+none reported counts as 0), ties in attach order; then the limited ones. The default picker takes
+the first.
+
+**Failover.** When the front desk reports a limit, the role goes to the capable session with the
+most headroom, and Status says "Front desk is now b (a is out of limits until 14:05)". Its
+unanswered messages move to the new front desk, marked, as on a detach: a session out of limits
+is treated as gone for them. A capable session attaching, or one reporting that its limit lifted,
+takes the role from a limited front desk the same way; so does the first session whose limit
+lifts while all were limited (a timer at the earliest reset).
+
+**Held.** If no capable session has headroom, the front desk keeps the role and Status says "No
+front desk: messages are held (a is out of limits until 14:05)". Messages for the front desk wait
+in the sidecar (in memory, at most 100) and go to the front desk once it, or another capable
+session, has headroom again. Messages for a session's own topic, replies and watches still go to
+that session: its wrapper queues them while paused.
+
+**No switching back** when a limit resets: the role stays with the session that took it.
 
 ### Passing a message on
 
