@@ -23,8 +23,25 @@ export function parseButtonWho(value: unknown, what = "who"): ButtonWho {
 }
 
 /**
- * One button: a callback (the default), a link, a copy-to-clipboard button, or
- * an app button (`app`: an app's id), which opens that Mini App.
+ * What an Approve button approves: pull request `pr` of `repo`, as whoever
+ * presses it, through the GitHub sign-in they made in `app` (sign-ins are the
+ * bot's, one per person; `app` names whose access decides who may press, where
+ * approvals are recorded and announced, and where a person who isn't signed in
+ * is sent). `sha` is the head the sidecar read when the message went out:
+ * never taken from a request.
+ */
+export interface ApproveTarget {
+  /** owner/name, lower-case. */
+  repo: string;
+  pr: number;
+  app: string;
+  sha?: string;
+}
+
+/**
+ * One button: a callback (the default), a link, a copy-to-clipboard button, an
+ * app button (`app`: an app's id), which opens that Mini App, or an Approve
+ * button (`approve`), which approves a pull request as the person who presses it.
  */
 export type ButtonSpec =
   | {
@@ -43,7 +60,8 @@ export type ButtonSpec =
     }
   | { text: string; url: string }
   | { text: string; copy: string }
-  | { text: string; app: string };
+  | { text: string; app: string }
+  | { text: string; approve: ApproveTarget };
 
 /** Rows of buttons, top to bottom. */
 export type ButtonRows = ButtonSpec[][];
@@ -108,17 +126,25 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value as Record<string, unknown>;
-  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app", "approve"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
   const text = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
-  const kinds = ["url", "copy", "app"].filter((key) => button[key] !== undefined);
+  const kinds = ["url", "copy", "app", "approve"].filter((key) => button[key] !== undefined);
   if (kinds.length > 1) {
     throw new Error(
-      `${where}: a button is one of a link (url), a copy button (copy) or an app button (app)`,
+      `${where}: a button is one of a link (url), a copy button (copy), an app button (app) or an Approve button (approve)`,
     );
+  }
+  if (button.approve !== undefined) {
+    if (callbackOnly(button)) {
+      throw new Error(
+        `${where}: label, toast, reply and who are for callback buttons, not Approve buttons`,
+      );
+    }
+    return { text, approve: parseApproveTarget(button.approve, `${where} approve`) };
   }
   if (button.app !== undefined) {
     if (callbackOnly(button)) {
@@ -171,6 +197,57 @@ function parseButton(value: unknown, where: string): ButtonSpec {
   };
 }
 
+/** owner/name as GitHub allows them. */
+const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+
+/** Validates an Approve button's target (`sha` is the sidecar's, never a request's). */
+export function parseApproveTarget(value: unknown, where = "approve"): ApproveTarget {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be {repo, pr, app}`);
+  }
+  const target = value as Record<string, unknown>;
+  const unknown = Object.keys(target).filter((key) => !["repo", "pr", "app"].includes(key));
+  if (unknown.length > 0) {
+    throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
+  }
+  if (typeof target.repo !== "string" || !REPO.test(target.repo) || target.repo.includes("..")) {
+    throw new Error(`${where}.repo must be owner/name`);
+  }
+  if (
+    typeof target.pr !== "number" ||
+    !Number.isInteger(target.pr) ||
+    target.pr < 1 ||
+    target.pr > 9_999_999_999
+  ) {
+    throw new Error(`${where}.pr must be a pull request number`);
+  }
+  if (typeof target.app !== "string" || !APP_ID.test(target.app)) {
+    throw new Error(`${where}.app must be an app's id (3-40 of a-z, 0-9 and -)`);
+  }
+  return { repo: target.repo.toLowerCase(), pr: target.pr, app: target.app };
+}
+
+/**
+ * An Approve button's target as the store keeps it (the button's label):
+ * `approve:<app>:<owner/name>#<pr>@<sha>`.
+ */
+export function approveLabel(target: Required<ApproveTarget>): string {
+  return `approve:${target.app}:${target.repo}#${target.pr}@${target.sha}`;
+}
+
+/** Reads back {@link approveLabel}; undefined for anything else. */
+export function parseApproveLabel(label: string): Required<ApproveTarget> | undefined {
+  const match =
+    /^approve:([a-z][a-z0-9-]{2,39}):([a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100})#([1-9][0-9]{0,9})@([0-9a-f]{40}|[0-9a-f]{64})$/.exec(
+      label,
+    );
+  if (match === null) {
+    return undefined;
+  }
+  const [, app = "", repo = "", pr = "", sha = ""] = match;
+  return { app, repo, pr: Number(pr), sha };
+}
+
 /** An app's id, as `checkAppId` (shared/apps.ts) takes it. */
 const APP_ID = /^[a-z][a-z0-9-]{2,39}$/;
 
@@ -190,7 +267,14 @@ function textField(value: unknown, what: string, max: number): string {
 export function isCallbackButton(
   button: ButtonSpec,
 ): button is Extract<ButtonSpec, { label?: string }> {
-  return !("url" in button) && !("copy" in button) && !("app" in button);
+  return !("url" in button) && !("copy" in button) && !("app" in button) && !("approve" in button);
+}
+
+/** Whether a button is an Approve button. */
+export function isApproveButton(
+  button: ButtonSpec,
+): button is Extract<ButtonSpec, { approve: ApproveTarget }> {
+  return "approve" in button;
 }
 
 /** Whether a button is an app button (it opens a Mini App). */

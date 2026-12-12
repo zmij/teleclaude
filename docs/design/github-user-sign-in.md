@@ -1,6 +1,6 @@
 # GitHub user sign-in for Mini Apps: design
 
-Status: phase 1 (sign-in) built; approve next. Issue [#158](https://github.com/zmij/teleclaude/issues/158).
+Status: phase 1 (sign-in) and phase 2 (approve, from apps and from [Approve buttons](../apps.md#approve-buttons) on Telegram messages) built. Issue [#158](https://github.com/zmij/teleclaude/issues/158).
 How to use what is built: [GitHub sign-in](../apps.md#github-sign-in).
 
 Apps can already read a repository through the bot's token (the `github` route,

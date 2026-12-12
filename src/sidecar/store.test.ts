@@ -689,6 +689,34 @@ describe("MessageStore", () => {
   });
 
   describe("buttons", () => {
+    it("keeps an Approve button's target, head included, and reads it back on press", () => {
+      const sha = "a".repeat(40);
+      expect(() =>
+        store.createButtons(
+          OWNER,
+          [[{ text: "Approve", approve: { repo: "o/r", pr: 3, app: "board" } }]],
+          false,
+        ),
+      ).toThrow(/head/);
+      const { keyboard, ids } = store.createButtons(
+        OWNER,
+        [[{ text: "Approve", approve: { repo: "o/r", pr: 3, app: "board", sha } }]],
+        false,
+        1000,
+      );
+      expect(keyboard.inline_keyboard[0]?.[0]).toEqual({
+        text: "Approve",
+        callback_data: `b:${ids[0]}`,
+      });
+      store.attachButtons(ids, 60, false);
+      expect(store.pressedButton(`b:${ids[0]}`, OWNER, 60, false)?.approve).toEqual({
+        repo: "o/r",
+        pr: 3,
+        app: "board",
+        sha,
+      });
+    });
+
     it("keeps labels off Telegram's data and ties buttons to their message", () => {
       const { keyboard, ids } = store.createButtons(
         OWNER,
