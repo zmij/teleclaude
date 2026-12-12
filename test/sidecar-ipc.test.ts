@@ -603,6 +603,41 @@ describe("sidecar IPC with several sessions", () => {
       expect(a.events[1]).toMatchObject({ text: "thread 5" });
     });
 
+    it("gets the owner's messages in its topic even when another session is the front desk", async () => {
+      await server.close();
+      server = new SidecarServer({
+        messenger: owner,
+        ownerChatId: OWNER_CHAT,
+        canSendTo: (chatId) => chatId === OWNER_CHAT,
+        wrapperTopic: async () => 77,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+      });
+      await server.listen(socketPath);
+      const a = await session("a");
+      await session("b");
+      await ctl({ type: "attach", sessionId: "a" });
+      await ctl({ type: "attach", sessionId: "b" });
+      const wrapped = await wrapper("b");
+
+      await server.deliverMessage({
+        ...incoming("for b's topic"),
+        chat: { id: OWNER_CHAT, type: "private", threadId: 77 },
+      });
+      await server.deliverMessage(incoming("for the front desk"));
+
+      await vi.waitFor(() => expect(wrapped.events).toHaveLength(1));
+      expect(wrapped.events[0]).toMatchObject({ text: "for b's topic" });
+      await vi.waitFor(() =>
+        expect(a.events).toEqual([{ type: "attached" }, messageEvent("for the front desk")]),
+      );
+      const listed = await ctl({ type: "sessions", sessionId: "a" });
+      expect(listed.sessions?.map((s) => [s.label, s.frontDesk, s.wrapped ?? false])).toEqual([
+        ["project-a", true, false],
+        ["project-b", false, true],
+      ]);
+    });
+
     it("hands the owner's messages back to the bridge once the wrapper is gone", async () => {
       const a = await session("a");
       await ctl({ type: "attach", sessionId: "a" });
