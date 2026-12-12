@@ -10,6 +10,9 @@ able to talk to you through your Telegram bot. It covers Linux (systemd user ser
 - **Headless:** an interactive `claude` runs in a terminal nobody looks at (a detached `screen` or
   `tmux`), attached to the bot from its first prompt. Telegram is the only way in.
 
+A guided setup and a headless wrapper that make this easier are planned; see
+[the design](design/service-and-headless.md).
+
 In both, the teleclaude plugin is loaded into the session and starts the bot's sidecar on demand,
 and each service sets which bot its sessions use, so two projects can use two different bots on the
 same machine.
