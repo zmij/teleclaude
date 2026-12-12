@@ -10,6 +10,7 @@ import type { PollState, PollSummary } from "./polls.js";
 import {
   type AccessOutcome,
   type AttachedSessionInfo,
+  type BotDefaults,
   type BotsOutcome,
   type ContactsResult,
   type DownloadResult,
@@ -26,6 +27,7 @@ import {
   type RequestBody,
   type SendOutcome,
   type SessionEvent,
+  type SharedPrincipal,
   type StatusResult,
   type TopicsResult,
   type TranscribeResult,
@@ -91,6 +93,11 @@ export interface Reply {
   stickers?: StickersOutcome;
   commandAnswer?: { summary: string };
   wrap?: WrapResult;
+  challenge?: { nonce: string };
+  principal?: SharedPrincipal;
+  transfer?: { id: string; size: number };
+  chunk?: { data: string; eof: boolean };
+  botSettings?: BotDefaults;
 }
 
 /** A connection to a sidecar's IPC socket. */
@@ -215,6 +222,11 @@ export class SidecarConnection {
         ...(message.stickers !== undefined && { stickers: message.stickers }),
         ...(message.commandAnswer !== undefined && { commandAnswer: message.commandAnswer }),
         ...(message.wrap !== undefined && { wrap: message.wrap }),
+        ...(message.challenge !== undefined && { challenge: message.challenge }),
+        ...(message.principal !== undefined && { principal: message.principal }),
+        ...(message.transfer !== undefined && { transfer: message.transfer }),
+        ...(message.chunk !== undefined && { chunk: message.chunk }),
+        ...(message.botSettings !== undefined && { botSettings: message.botSettings }),
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

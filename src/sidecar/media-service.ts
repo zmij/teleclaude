@@ -44,17 +44,15 @@ export async function downloadMedia(
       `the file is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`,
     );
   }
-  if (!path.isAbsolute(request.dir)) {
+  const dir = request.dir;
+  if (dir === undefined || !path.isAbsolute(dir)) {
     throw new Error("dir must be an absolute path");
   }
-  const info = await stat(request.dir).catch(() => undefined);
+  const info = await stat(dir).catch(() => undefined);
   if (info === undefined || !info.isDirectory()) {
-    throw new Error(`${request.dir} is not a directory`);
+    throw new Error(`${dir} is not a directory`);
   }
-  const destination = path.join(
-    request.dir,
-    downloadName(request.chatId, request.messageId, media),
-  );
+  const destination = path.join(dir, downloadName(request.chatId, request.messageId, media));
   // A link at the destination would redirect the write elsewhere.
   if ((await lstat(destination).catch(() => undefined))?.isSymbolicLink()) {
     throw new Error(`${destination} is a symbolic link`);
@@ -78,22 +76,27 @@ export async function sendMedia(
 ): Promise<number[]> {
   const files: OutgoingMedia[] = [];
   for (const file of request.files) {
-    if (!path.isAbsolute(file.path)) {
-      throw new Error(`${file.path}: paths must be absolute`);
+    // Uploads (sessions of other OS users) are resolved to the sidecar's own files before this.
+    const filePath = file.path;
+    if (filePath === undefined) {
+      throw new Error("an upload was not resolved to a file");
     }
-    const info = await stat(file.path).catch(() => undefined);
+    if (!path.isAbsolute(filePath)) {
+      throw new Error(`${filePath}: paths must be absolute`);
+    }
+    const info = await stat(filePath).catch(() => undefined);
     if (info === undefined || !info.isFile()) {
-      throw new Error(`${file.path} is not a readable file`);
+      throw new Error(`${filePath} is not a readable file`);
     }
     if (info.size === 0) {
-      throw new Error(`${file.path} is empty`);
+      throw new Error(`${filePath} is empty`);
     }
     if (info.size > MAX_UPLOAD_BYTES) {
       throw new Error(
-        `${file.path} is ${formatBytes(info.size)}; Telegram accepts at most 50 MB from bots`,
+        `${filePath} is ${formatBytes(info.size)}; Telegram accepts at most 50 MB from bots`,
       );
     }
-    files.push({ path: file.path, kind: (file.kind ?? kindForPath(file.path)) as SendKind });
+    files.push({ path: filePath, kind: (file.kind ?? kindForPath(filePath)) as SendKind });
   }
   if (request.caption !== undefined && request.caption.length > MAX_CAPTION_LENGTH) {
     throw new Error(`captions are limited to ${MAX_CAPTION_LENGTH} characters`);

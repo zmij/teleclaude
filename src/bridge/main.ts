@@ -82,6 +82,10 @@ async function main(): Promise<number> {
     label: values.label || sessionId,
     connect: async () => {
       const connection = await connectOrStartSidecar(target);
+      if (target.bot.remote !== undefined) {
+        // Another user's sidecar: its owner upgrades it, never a session of this user.
+        return connection;
+      }
       const outcome = await upgrader.check().catch((error: unknown) => {
         connection.close();
         throw error;

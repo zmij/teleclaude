@@ -1,0 +1,198 @@
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { lstat, open, rm } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+
+/**
+ * Sharing a bot's sidecar with sessions of other OS users on the same host
+ * (#225, step 12; docs/multi-user-and-hosts.md).
+ *
+ * The sidecar listens on a second socket, in a folder owned by the sidecar's
+ * user and a group (`share: { socket, group, users }`). The folder is
+ * `rwxrws--T`-ish: the group may enter it and create files, others may not
+ * enter it at all, and the sticky bit keeps one user from removing another's
+ * files (the socket among them). The socket is `0660`, so the filesystem
+ * lets only the sidecar's user and the group's members connect.
+ *
+ * Node has no `SO_PEERCRED` (nor `getpeereid`), and every way around it
+ * without a native module is worse: `ss -xp` shows other users' processes
+ * only to root, and `/proc/net/unix` has no uids. So a connection proves its
+ * user with the filesystem instead, the same on Linux and macOS: the sidecar
+ * hands it a random nonce, the client creates `.proof-<nonce>` in the shared
+ * folder, and the sidecar reads the file's owner. Only the process holding
+ * the connection knows the nonce, and a file is owned by whoever created it
+ * (a hard link to someone else's file is refused by its link count). Over an
+ * SSH tunnel (step 13) the proof names the tunnel's user, as `SO_PEERCRED`
+ * would.
+ */
+
+const run = promisify(execFile);
+
+/** A bot's shared socket, in the sidecar's config (`share:`). */
+export interface ShareConfig {
+  /** The shared socket's absolute path; its folder is the shared folder. */
+  socket: string;
+  /** The group whose members may connect (and own the folder). */
+  group: string;
+  /** When set, only these OS users (by name) may connect, besides the sidecar's own. */
+  users?: readonly string[];
+}
+
+/** A bot whose sidecar another OS user runs (`remote:` in the session user's config). */
+export interface RemoteConfig {
+  /** The sidecar's shared socket (or, on another host, the tunnel's end). */
+  socket: string;
+}
+
+/** How long a challenge stays good: a proof is made right away. */
+export const PROOF_TTL_MS = 30_000;
+
+/** The proof file for a nonce, in the shared socket's folder. */
+export function proofPath(socket: string, nonce: string): string {
+  return path.join(path.dirname(socket), `.proof-${nonce}`);
+}
+
+/** A new challenge nonce. */
+export function newNonce(): string {
+  return randomBytes(16).toString("hex");
+}
+
+/**
+ * The client's half: creates the proof file (never following or replacing
+ * anything already there). The caller removes it once the proof is checked.
+ */
+export async function writeProof(socket: string, nonce: string): Promise<string> {
+  if (!/^[0-9a-f]{32}$/.test(nonce)) {
+    throw new Error("the sidecar sent an invalid challenge");
+  }
+  const file = proofPath(socket, nonce);
+  const handle = await open(file, "wx", 0o600);
+  await handle.close();
+  return file;
+}
+
+/**
+ * The sidecar's half: the uid that owns the proof file for a nonce, which
+ * it then removes. Throws when there is no proof, or the file is not one.
+ */
+export async function readProof(socket: string, nonce: string): Promise<number> {
+  const file = proofPath(socket, nonce);
+  let info: Awaited<ReturnType<typeof lstat>>;
+  try {
+    info = await lstat(file);
+  } catch {
+    throw new Error("no proof file: create it in the shared folder first");
+  }
+  try {
+    if (!info.isFile() || info.isSymbolicLink()) {
+      throw new Error("the proof is not a plain file");
+    }
+    if (info.nlink !== 1) {
+      throw new Error("the proof file has other links");
+    }
+    return info.uid;
+  } finally {
+    await rm(file, { force: true }).catch(() => undefined);
+  }
+}
+
+/** An OS user's name by uid (`id -nu`, on Linux and macOS); undefined when unknown. */
+export async function userName(uid: number): Promise<string | undefined> {
+  try {
+    const { stdout } = await run("id", ["-nu", String(uid)], { timeout: 5000 });
+    const name = stdout.trim();
+    return name === "" ? undefined : name;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A group's id by name (`getent` on Linux, `dscl` on macOS); undefined when unknown. */
+export async function groupId(name: string): Promise<number | undefined> {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) {
+    return undefined;
+  }
+  try {
+    const { stdout } = await run("getent", ["group", name], { timeout: 5000 });
+    const gid = Number(stdout.split(":")[2]);
+    return Number.isSafeInteger(gid) ? gid : undefined;
+  } catch {
+    // Not Linux, or no such group: try macOS's directory service.
+  }
+  try {
+    const { stdout } = await run("dscl", [".", "-read", `/Groups/${name}`, "PrimaryGroupID"], {
+      timeout: 5000,
+    });
+    const gid = Number(stdout.split(":")[1]?.trim());
+    return Number.isSafeInteger(gid) ? gid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The groups the current user is in, by id (`id -G`). */
+export async function ownGroups(): Promise<number[]> {
+  try {
+    const { stdout } = await run("id", ["-G"], { timeout: 5000 });
+    return stdout
+      .trim()
+      .split(/\s+/)
+      .map(Number)
+      .filter((gid) => Number.isSafeInteger(gid));
+  } catch {
+    return [];
+  }
+}
+
+/** What a shared folder must be: the sidecar user's, the group's, closed to others, sticky. */
+export interface ShareDirFacts {
+  isDirectory: boolean;
+  isSymbolicLink: boolean;
+  uid: number;
+  gid: number;
+  mode: number;
+}
+
+/** The problems of a shared folder for a sidecar run by `uid` sharing with group `gid`. */
+export function shareDirProblems(facts: ShareDirFacts, uid: number, gid: number): string[] {
+  if (facts.isSymbolicLink || !facts.isDirectory) {
+    return ["is not a folder"];
+  }
+  const problems: string[] = [];
+  if (facts.uid !== uid) {
+    problems.push("belongs to another user (the sidecar's user must own it)");
+  }
+  if (facts.gid !== gid) {
+    problems.push("belongs to another group");
+  }
+  if ((facts.mode & 0o070) !== 0o070) {
+    problems.push("does not let the group enter it and create files (g+rwx)");
+  }
+  if ((facts.mode & 0o007) !== 0) {
+    problems.push("is open to users outside the group (o-rwx)");
+  }
+  if ((facts.mode & 0o1000) === 0) {
+    problems.push("is not sticky, so members could remove each other's files (+t)");
+  }
+  return problems;
+}
+
+/** The mode a shared folder gets: owner and group rwx, setgid (new files get the group), sticky. */
+export const SHARE_DIR_MODE = 0o3770;
+
+/** A shared folder's facts, or undefined when it doesn't exist. */
+export async function shareDirFacts(dir: string): Promise<ShareDirFacts | undefined> {
+  try {
+    const info = await lstat(dir);
+    return {
+      isDirectory: info.isDirectory(),
+      isSymbolicLink: info.isSymbolicLink(),
+      uid: info.uid,
+      gid: info.gid,
+      mode: info.mode & 0o7777,
+    };
+  } catch {
+    return undefined;
+  }
+}

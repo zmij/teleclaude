@@ -118,6 +118,7 @@ import {
   type IncomingMessage,
   NO_SESSION_REPLY,
   type SessionTopics,
+  type ShareDeps,
   SidecarServer,
 } from "./server.js";
 import { StatusBoard } from "./status-message.js";
@@ -431,6 +432,8 @@ export interface SidecarDeps {
   commandsDir?: string;
   /** The command SDK module handlers import (TELECLAUDE_SDK); main.ts finds it next to the bundle. */
   commandSdkPath?: string;
+  /** How the shared socket checks its folder and peers (tests replace them). */
+  shareDeps?: ShareDeps;
 }
 
 export interface Sidecar {
@@ -4331,6 +4334,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   store.sessions.dropOpen();
   const server = new SidecarServer({
     ...(bot.offline !== undefined && { offlineRule: bot.offline }),
+    // Sessions of other OS users have no config of the owner's: they ask for these (#225, step 12).
+    botSettings: () => ({
+      ...(bot.delegate !== undefined && { delegate: bot.delegate }),
+      ...(bot.widgets !== undefined && { widgets: bot.widgets }),
+    }),
     ...(bot.setupMode && { setupMode: setupModeReason(bot.name) }),
     sessions: store.sessions,
     statusExtras,
@@ -4664,6 +4672,20 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     typingActive: () => typing.activeChats,
   });
   await server.listen(deps.socketPath);
+  if (bot.share !== undefined) {
+    try {
+      await server.listenShared(bot.share, deps.shareDeps);
+      events.info("share.listening", "sessions of other OS users may connect", {
+        socket: bot.share.socket,
+        group: bot.share.group,
+      });
+    } catch (error) {
+      // The owner's own sessions are unaffected; teleclaude doctor says what to fix.
+      events.warn("share.failed", "the shared socket is not open", {
+        error: (error as Error).message,
+      });
+    }
+  }
   updateMenus();
   await menus;
   polls.restore();

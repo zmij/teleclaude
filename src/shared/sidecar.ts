@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { SidecarConnection } from "./client.js";
 import {
@@ -5,14 +6,16 @@ import {
   type Config,
   ConfigError,
   DEFAULT_DELEGATE_MODEL,
+  type DelegateConfig,
   type DelegateMode,
-  loadConfig,
+  loadClientConfig,
   resolveBot,
 } from "./config.js";
 import { connectOrStart } from "./launcher.js";
 import { type BotPaths, botPaths, ensureRuntimeDir } from "./paths.js";
 import { parseProjectFile } from "./project.js";
 import { canUseScope, sidecarScopeUnit } from "./scope.js";
+import { writeProof } from "./share.js";
 import { sidecarEnv } from "./sidecar-env.js";
 import { DEFAULT_WIDGETS_CONFIG, type WidgetsConfig } from "./widgets.js";
 
@@ -33,10 +36,72 @@ export async function resolveTarget(
   projectDir: string | undefined,
   botName?: string | undefined,
 ): Promise<SidecarTarget> {
-  const config = await loadConfig();
+  const config = await loadClientConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
   await ensureRuntimeDir();
-  return { bot, paths: botPaths(bot.fileKey), configWarnings: config.warnings ?? [] };
+  return { bot, paths: targetPaths(bot), configWarnings: config.warnings ?? [] };
+}
+
+/** A bot's runtime files; a remote bot's socket is the other user's shared one. */
+export function targetPaths(bot: BotConfig): BotPaths {
+  const paths = botPaths(bot.fileKey);
+  return bot.remote === undefined ? paths : { ...paths, socket: bot.remote.socket };
+}
+
+/**
+ * Connects to a bot's sidecar, never starting one. On a remote bot's shared
+ * socket it first proves this OS user (#225, step 12; see share.ts).
+ */
+export async function connectToBot(bot: BotConfig): Promise<SidecarConnection> {
+  const socket = targetPaths(bot).socket;
+  const connection = await SidecarConnection.connect(socket);
+  if (bot.remote !== undefined) {
+    try {
+      await proveUser(connection, socket);
+    } catch (error) {
+      connection.close();
+      throw error;
+    }
+  }
+  return connection;
+}
+
+/** Proves this OS user on a shared socket: the challenge, the proof file, the check. */
+export async function proveUser(connection: SidecarConnection, socket: string): Promise<string> {
+  const sessionId = "auth";
+  const { challenge } = await connection.request({ type: "auth-challenge", sessionId });
+  if (challenge === undefined) {
+    throw new Error("the sidecar sent no challenge");
+  }
+  const file = await writeProof(socket, challenge.nonce);
+  try {
+    const { principal } = await connection.request({ type: "auth-prove", sessionId });
+    if (principal === undefined) {
+      throw new Error("the sidecar did not say who this is");
+    }
+    return principal.user;
+  } finally {
+    await rm(file, { force: true }).catch(() => undefined);
+  }
+}
+
+/** A remote bot's defaults, asked of its sidecar (the owner's config is not readable here). */
+async function remoteDefaults(bot: BotConfig): Promise<{
+  delegate?: DelegateConfig;
+  widgets?: WidgetsConfig;
+}> {
+  const connection = await connectToBot(bot);
+  try {
+    const { botSettings } = await connection.request({ type: "bot-settings", sessionId: "ctl" });
+    return {
+      ...(botSettings?.delegate !== undefined && {
+        delegate: botSettings.delegate as DelegateConfig,
+      }),
+      ...(botSettings?.widgets !== undefined && { widgets: botSettings.widgets as WidgetsConfig }),
+    };
+  } finally {
+    connection.close();
+  }
 }
 
 /** The configured bot names and the project's default, without anything secret. */
@@ -48,7 +113,7 @@ export async function listBots(projectDir: string | undefined): Promise<{
   /** Bots with no owner-id yet, which only tell people their id. */
   setup: string[];
 }> {
-  const config = await loadConfig();
+  const config = await loadClientConfig();
   let defaultBot: string | null = null;
   try {
     defaultBot = resolveBot(config, { projectDir }).name;
@@ -96,9 +161,10 @@ export async function widgetSettings(
   projectDir: string | undefined,
   botName?: string | undefined,
 ): Promise<{ bot: string; widgets: WidgetsConfig }> {
-  const config = await loadConfig();
+  const config = await loadClientConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
-  return { bot: bot.name, widgets: bot.widgets ?? DEFAULT_WIDGETS_CONFIG };
+  const widgets = bot.remote === undefined ? bot.widgets : (await remoteDefaults(bot)).widgets;
+  return { bot: bot.name, widgets: widgets ?? DEFAULT_WIDGETS_CONFIG };
 }
 
 export async function delegateSettings(
@@ -106,9 +172,9 @@ export async function delegateSettings(
   botName?: string | undefined,
   projectFile?: { text: string; where: string },
 ): Promise<DelegateSettings> {
-  const config = await loadConfig();
+  const config = await loadClientConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
-  const delegation = bot.delegate;
+  const delegation = bot.remote === undefined ? bot.delegate : (await remoteDefaults(bot)).delegate;
   const sources: string[] = [];
   let project: string | undefined;
   if (projectFile !== undefined) {
@@ -173,6 +239,10 @@ export function sidecarScript(): string {
  * off), with only the environment it needs.
  */
 export function connectOrStartSidecar(target: SidecarTarget): Promise<SidecarConnection> {
+  if (target.bot.remote !== undefined) {
+    // Another user's sidecar: never started (nor restarted, nor stopped) from here.
+    return connectToBot(target.bot);
+  }
   const useScope = target.bot.sidecarScope && canUseScope();
   return connectOrStart({
     connect: () => SidecarConnection.connect(target.paths.socket),
