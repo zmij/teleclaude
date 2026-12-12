@@ -9402,7 +9402,8 @@ function parseConfig(text2, source = "config", managed, options = {}) {
           "webhooks",
           "apps",
           "github",
-          "inline"
+          "inline",
+          "wrapper"
         ],
         where
       );
@@ -9485,6 +9486,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
       if (typeof streamDrafts !== "boolean") {
         throw new ConfigError(`${where}: stream-drafts must be true or false`);
       }
+      const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
       const permissionRelay = bot["permission-relay"] ?? false;
       if (typeof permissionRelay !== "boolean") {
         throw new ConfigError(`${where}: permission-relay must be true or false`);
@@ -9578,6 +9580,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
         quietNotices,
         ...!dmTopics && { dmTopics: false },
         ...streamDrafts && { streamDrafts: true },
+        ...wrapper !== void 0 && { wrapper },
         permissionRelay,
         permissionRelayTimeoutMs,
         // A bot's own sidecar section overrides the top-level one.
@@ -11236,6 +11239,17 @@ function resolvePath(value, where, baseDir) {
   return path.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
+var WRAPPER_PROGRESS = ["none", "line", "each"];
+function parseWrapper(value, where) {
+  const map = expectMap2(value, where);
+  rejectUnknownKeys(map, ["progress"], where);
+  const progress = map.progress ?? "line";
+  if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
+    throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
+  }
+  return { progress };
+}
+__name(parseWrapper, "parseWrapper");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
 function readSettingsFile(file) {
   return readFileSync(file, "utf8");
@@ -11463,7 +11477,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.guard !== void 0 && { guard: message.guard },
         ...message.apps !== void 0 && { apps: message.apps },
         ...message.stickers !== void 0 && { stickers: message.stickers },
-        ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer }
+        ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
+        ...message.wrap !== void 0 && { wrap: message.wrap }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));

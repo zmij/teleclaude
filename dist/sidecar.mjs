@@ -28576,7 +28576,8 @@ function parseConfig(text4, source = "config", managed, options = {}) {
           "webhooks",
           "apps",
           "github",
-          "inline"
+          "inline",
+          "wrapper"
         ],
         where
       );
@@ -28659,6 +28660,7 @@ function parseConfig(text4, source = "config", managed, options = {}) {
       if (typeof streamDrafts !== "boolean") {
         throw new ConfigError(`${where}: stream-drafts must be true or false`);
       }
+      const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
       const permissionRelay = bot["permission-relay"] ?? false;
       if (typeof permissionRelay !== "boolean") {
         throw new ConfigError(`${where}: permission-relay must be true or false`);
@@ -28752,6 +28754,7 @@ function parseConfig(text4, source = "config", managed, options = {}) {
         quietNotices,
         ...!dmTopics && { dmTopics: false },
         ...streamDrafts && { streamDrafts: true },
+        ...wrapper !== void 0 && { wrapper },
         permissionRelay,
         permissionRelayTimeoutMs,
         // A bot's own sidecar section overrides the top-level one.
@@ -30374,6 +30377,17 @@ function resolvePath(value, where, baseDir) {
   return path.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
+var WRAPPER_PROGRESS = ["none", "line", "each"];
+function parseWrapper(value, where) {
+  const map = expectMap2(value, where);
+  rejectUnknownKeys(map, ["progress"], where);
+  const progress = map.progress ?? "line";
+  if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
+    throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
+  }
+  return { progress };
+}
+__name(parseWrapper, "parseWrapper");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
 function readSettingsFile(file) {
   return readFileSync(file, "utf8");
@@ -32511,6 +32525,8 @@ function parseRequestKind(record) {
       return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
     case "meter":
       return { id, type, sessionId };
+    case "wrap":
+      return { id, type, sessionId, name: field(record, "name", LIMITS.label) };
     case "usage": {
       const range = record.range ?? "today";
       if (typeof range !== "string" || !USAGE_RANGES.includes(range)) {
@@ -33730,7 +33746,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.guard !== void 0 && { guard: message.guard },
         ...message.apps !== void 0 && { apps: message.apps },
         ...message.stickers !== void 0 && { stickers: message.stickers },
-        ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer }
+        ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
+        ...message.wrap !== void 0 && { wrap: message.wrap }
       });
     } else {
       pending3.reject(new SidecarError(message.error, message.message));
@@ -47672,6 +47689,8 @@ var SidecarServer = class {
   #topicWatches = /* @__PURE__ */ new Map();
   /** The Telegram commands each registered session's project adds. */
   #commands = /* @__PURE__ */ new Map();
+  /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
+  #wrappers = /* @__PURE__ */ new Map();
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
   #reportedCommands = "{}";
   /** The attached session {@link SidecarServerOptions.onAttachedChange} last reported. */
@@ -47735,8 +47754,18 @@ var SidecarServer = class {
       await this.#notice("no-session", message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
       return false;
     }
-    this.#write(attached.connection, { type: "event", event: { type: "message", ...message } });
+    const wrapper = this.#wrappers.get(attached.sessionId);
+    const target = wrapper !== void 0 && this.#forWrapper(message, wrapper.threadId) ? wrapper.connection : attached.connection;
+    this.#write(target, { type: "event", event: { type: "message", ...message } });
     return true;
+  }
+  /**
+   * Whether a message goes to the attached session's wrapper: the owner's own,
+   * in the owner's private chat, in the wrapper's topic when it has one.
+   */
+  #forWrapper(message, threadId) {
+    const owner = this.#options.ownerChatId;
+    return message.chat.type === "private" && message.chat.id === owner && message.from.id === owner && message.ephemeral === void 0 && (threadId === void 0 || message.chat.threadId === threadId);
   }
   /** Tells the attached session (only) about a polling change. */
   notifyAttached(event) {
@@ -47895,6 +47924,12 @@ var SidecarServer = class {
         this.#recordEnd(sessionId, "dropped");
       }
       void this.#apply(this.#attachments.unregister(connection));
+      for (const [wrapped, wrapper] of this.#wrappers) {
+        if (wrapper.connection === connection) {
+          this.#wrappers.delete(wrapped);
+          this.#log(`session ${wrapped}: its wrapper disconnected`);
+        }
+      }
       if (sessionId !== void 0 && !this.#attachments.status(sessionId).registered) {
         this.#delegations.delete(sessionId);
         this.#tagOverrides.delete(sessionId);
@@ -48037,6 +48072,31 @@ var SidecarServer = class {
           ...settings !== void 0 && { settings }
         });
         await this.#apply(result.effects);
+        return;
+      }
+      case "wrap": {
+        let threadId;
+        try {
+          threadId = await this.#options.wrapperTopic?.(request.name);
+        } catch (error2) {
+          this.#log(`the topic for wrapped session ${sessionId}: ${error2.message}`);
+        }
+        this.#wrappers.set(sessionId, {
+          connection,
+          ...threadId !== void 0 && { threadId }
+        });
+        this.#log(
+          `session ${sessionId} is wrapped${threadId === void 0 ? "" : ` (topic ${threadId})`}`
+        );
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          wrap: {
+            chatId: this.#options.ownerChatId,
+            ...threadId !== void 0 && { threadId }
+          }
+        });
         return;
       }
       case "detach": {
@@ -60564,6 +60624,7 @@ async function startSidecar(deps) {
       unsubscribe: /* @__PURE__ */ __name((chatId, messageId) => store.unsubscribeReactions(chatId, messageId), "unsubscribe")
     },
     ownerChatId: bot.ownerId,
+    wrapperTopic: /* @__PURE__ */ __name((name) => dmTopics.named(name), "wrapperTopic"),
     quietNotices: bot.quietNotices,
     ...statusBoard !== void 0 && { statusBoard },
     tagWatches: bot.tags,

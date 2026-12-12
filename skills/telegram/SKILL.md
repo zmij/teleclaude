@@ -178,6 +178,17 @@ who has no access status.
   publicly and the tool result says so: keep that in mind before answering with anything private.
   Their media can be described but not downloaded or transcribed; albums cannot be ephemeral.
 
+## Under the headless wrapper (`teleclaude run`)
+
+When the session runs under `teleclaude run` (its system prompt says so), the bot owner's private
+chat with the bot (or the session's topic in it) is the session's terminal: the owner's messages
+there arrive as plain user messages, not as teleclaude events, and your reply text goes back to
+that chat by itself, with a short line of tool progress. Answer them in your reply, as in a
+terminal; don't `send` the same answer again. Write for Telegram: Markdown bold, italics, code,
+code blocks, links and quotes show; headings and tables don't. Everything else (groups, other
+people, the owner's other topics) still arrives as teleclaude events and is answered with the
+tools, as described above. The owner's `/stop` interrupts your current turn.
+
 ## Forwarded messages and history
 
 Forwards are kept as an **unread inbox**: stored, marked 👀, not passed on. The person forwards
