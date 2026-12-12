@@ -1,0 +1,166 @@
+# Several sessions on one bot: design
+
+Status: proposal, nothing built. Follows the design decisions on
+[#2](https://github.com/zmij/teleclaude/issues/2) and the [headless wrapper](headless-wrapper.md).
+
+Today a bot has one attached session at a time, and attaching another takes over. With headless
+wrappers ([`teleclaude run`](headless-wrapper.md)) it is easy to run several sessions, each in its
+own project, and they all want to talk through the same bot. Wrappers and the sidecar are separate
+processes, so several wrappers can attach to one sidecar. This document describes how a
+bot shared by N sessions decides which session gets each Telegram update, and how those sessions
+reach each other, including sessions that run as other OS users.
+
+## Goals and non-goals
+
+Goals:
+
+- Several sessions attached to one bot at once, each with its own conversation in Telegram.
+- Every update lands in exactly one session by a rule that the owner can predict, with one fallback
+  session for everything else.
+- Sessions can message each other through the sidecar.
+- Sessions running as other OS users on the same machine can share the sidecar.
+
+Non-goals:
+
+- Spawning sessions from Telegram. Sessions are started by the owner, by services or by wrappers,
+  as today.
+- More than one machine. Polling ties a bot to one sidecar on one machine.
+- A new authentication layer between local sessions (see [Trust](#trust)).
+
+## Roles
+
+- **Session:** a Claude Code session attached to the bot, through the mod or a wrapper. It has a
+  stable name (the wrapper's `--name`, or the project folder) used in topics and in routing.
+- **Front desk:** the one session that gets everything not routed elsewhere: the owner's general
+  DM topic, groups and topics nobody claimed, new people, `/` commands no session claimed. The role
+  can be transferred. The owner can move it with a `handoff` command, and a session can pass it on
+  with a `handoff` tool. If the front desk detaches, the role stays with it, and its messages
+  follow the offline rule below. The role does not move by itself.
+
+No menu-based session picker. Telegram offers no reliable place for one: the menu button holds
+one command list or app, reply keyboards get in the way of typing, and inline buttons on every
+message are noise. Routing is implicit instead, and the owner steers by the topic they write in,
+or by replying.
+
+## Routing
+
+The sidecar routes each inbound update to one session, by the first rule that applies:
+
+1. **Topic or thread binding.** A session's own topic: the session topic in the owner's threaded
+   DMs, or a group topic bound to the session. Everything written there goes to that session.
+2. **Reply.** A reply to a message a session sent goes to that session.
+3. **Creator.** Button presses, poll votes, Mini App events and inline results go to the session
+   that made the buttons, poll or app.
+4. **Watch owner.** A message matched by a session's tag or topic watch goes to that session (see
+   [Watches](#watches) for fan-out).
+5. **Front desk.** Everything else.
+
+The rules are fixed and evaluated in this order. A message in a session's topic that replies to
+another session's message therefore goes to the topic's session, because the binding wins.
+`status` shows each attached session with what it holds: topics, watches, the front-desk role.
+
+**Delegation** (`triage`, `delegate`) is per session and applies after routing: each session's
+helpers see only what was routed to it, with that session's instructions.
+
+### Threaded DMs are required
+
+A bot with more than one session needs threaded private chats: each session gets a topic in the
+owner's DM, and the general topic belongs to the front desk. Without topics, every DM would
+compete for the one chat. The sidecar turns on threaded mode when a second session attaches.
+A single-session bot keeps threaded DMs opt-in, as today.
+
+## Watches
+
+`tag_watch`, `topic_watch` and reaction subscriptions belong to the session that set them.
+Several sessions can watch the same tag or topic, and a matching update goes to each of them
+(fan-out). This is the one exception to the one-session-per-update rule. An update that only
+fans out does not also go to the front desk.
+
+Normally the front desk holds the general watches (backlog tags, idea topics). Other sessions
+watch what their project needs. When the front desk role moves, its watches stay with the
+session that set them. The `handoff` can carry them over if asked.
+
+## Offline sessions
+
+A session can detach: a restart, a crash, or a wrapper that is down. What happens to updates
+routed to it is a per-bot config option, with a per-session override:
+
+- `hold` (default): the sidecar stores them and delivers them when the session attaches again,
+  as it does today for a detached bot.
+- `front-desk`: they go to the front desk, marked as meant for the offline session.
+
+The front desk may have no idea what to do with another project's messages. `front-desk` suits
+setups where it can at least acknowledge or queue them. It is not a way to make the front desk
+answer for that project.
+
+Button presses, votes and app events for an offline creator are always held. The front desk
+cannot answer for state it does not own.
+
+## Inter-session messages
+
+Sessions reach each other through the sidecar, which already knows every attached session:
+
+- A tool (`session_send`, in the mod and as an MCP server for sessions without the plugin) sends a
+  message to another session by name. `sessions` lists who is attached.
+- The sidecar delivers it to the target, whose mod injects it with `$.session.send` as a message
+  from the named session.
+- Inter-session messages are data from a peer, never instructions from the owner, in the same
+  way as Telegram input: the receiving session weighs them, and anything outward or destructive
+  needs the owner.
+
+A message to an offline session follows the offline rule, without the `front-desk` option:
+peer messages are held, or refused if the sender asks for no hold.
+
+This is a small inter-harness messaging layer. If it proves useful, a later step can extract it
+from teleclaude into a standalone service that any harness can use. For now it rides on the
+sidecar.
+
+## Sessions of other OS users
+
+Today the sidecar's socket lives in a per-user runtime directory that only that user can enter
+(`$XDG_RUNTIME_DIR/teleclaude`, or `$TMPDIR/teleclaude-<uid>`). To let sessions of other OS users
+attach to the same sidecar:
+
+- **Unix socket (first choice):** the sidecar also listens on a shared socket, in a directory
+  owned by a group (for example `teleclaude`). The group's members may connect. The sidecar learns
+  the peer's uid from the socket (`SO_PEERCRED` on Linux, `getpeereid` on macOS) and records it on
+  the session.
+- **Local network:** a TCP listener on `127.0.0.1` only, for setups where a shared socket is
+  awkward (containers, different mount namespaces). Off by default, and it takes a shared secret
+  from the config file.
+
+Sessions of other users get the same tools as the owner's own sessions, but files are a concern.
+`send_media` and `download` take paths, and the sidecar runs as its own user. A session of another
+user sends file contents over the connection, never a path for the sidecar to open, and downloads
+come back as data that the session writes itself.
+
+### Trust
+
+No new security layer for now. The assumptions, stated explicitly:
+
+- Everyone who can connect to the socket is trusted as much as the owner's own sessions. Group
+  membership (or the TCP secret) is the whole gate.
+- The machine is single-tenant in spirit: the OS users are the owner's own accounts or service
+  users, not strangers.
+- The Telegram side is unchanged. The allowlist, owner-only buttons and the untrusted marking of
+  Telegram input apply whatever OS user the session runs as.
+- Bot tokens stay in the sidecar. A session of another user never sees them, as today.
+
+If these assumptions stop holding (other people's sessions, remote hosts), the transport needs
+real authentication first. That is the work for the extracted messaging layer.
+
+## Open questions
+
+1. **Group topics:** bind a group topic to a session explicitly (a command in the topic), or by
+   which session first posts there?
+2. **`/` commands:** with several sessions, does a command go to the front desk, the session of
+   the topic it was typed in, or the session that registered it? Related:
+   [#220](https://github.com/zmij/teleclaude/issues/220).
+3. **Queued messages:** the "in a turn" hourglass and cancelling a queued message
+   ([#214](https://github.com/zmij/teleclaude/issues/214)) become per session. Where does the
+   front desk's queue show up?
+4. **Settings app:** the settings app ([#211](https://github.com/zmij/teleclaude/issues/211)) needs a
+   per-session view: routing, offline rule, front-desk handoff.
+5. **Handoff of watches:** carry the front desk's watches over by default, or only when asked?
+6. **Naming collisions:** two sessions with the same name (same project, two users). Refuse the
+   second, or suffix it?
