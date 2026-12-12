@@ -333,6 +333,14 @@ the bot, in the same chat and thread.
 one, so give each project its own bot. If another program starts polling the same bot, teleclaude
 pauses and tells the attached session; `/teleclaude resume` takes the bot back.
 
+Each session has an identity with the bot, kept per project and name (the wrapper's `--name`, or
+the project folder) in `~/.local/state/teleclaude/identities/`. The watches, delegation and widget
+handlers a session sets belong to that identity: a session that comes back (a restart, a crash, a
+new session in the same project) gets them back, and after `/clear` the model is told what it
+still holds. A second live session under the same identity is refused unless you run
+`/teleclaude connect <bot> takeover`; `/teleclaude disconnect` clears what the session held, and
+`/teleclaude forget` also drops the identity, so the next connect starts afresh.
+
 ## 7. Restarts and upgrades
 
 Restarting the service ends its running sessions; the conversations are kept. A session that

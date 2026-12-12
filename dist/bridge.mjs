@@ -11523,6 +11523,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.tags !== void 0 && { tags: message.tags },
         ...message.topicWatches !== void 0 && { topicWatches: message.topicWatches },
         ...message.settings !== void 0 && { settings: message.settings },
+        ...message.identity !== void 0 && { identity: message.identity },
+        ...message.forgotten !== void 0 && { forgotten: message.forgotten },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },

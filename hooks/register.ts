@@ -1,12 +1,14 @@
 import type { EngineInterface, Register } from "claude-code";
 import {
   DEFAULT_WIDGET_TYPE,
+  describeHoldings,
   type PersistedAttachments,
   type PersistedBot,
   type PersistedTagOverride,
   type PersistedTopicWatch,
   type PersistedWidgetHandler,
   readAttachments,
+  type SessionIdentityNote,
   withBot,
   withDelegation,
   withoutBot,
@@ -669,8 +671,12 @@ interface CtlResult {
   tags?: TagsReport;
   /** `ctl topic-watches`: the watched forum topics (config, this session's, in force). */
   topicWatches?: TopicWatchesReport;
-  /** `ctl attach --resume`: the runtime settings the session recorded (see recordSettings). */
+  /** `ctl attach`: the runtime settings recorded under this session's identity (see recordSettings). */
   settings?: unknown;
+  /** `ctl attach`: the identity the session attached under (#225); fresh when new. */
+  identity?: { id: string; name: string; fresh: boolean };
+  /** `ctl forget`: whether the sidecar dropped the identity. */
+  forgotten?: boolean;
   /** `ctl resumable`: bots whose latest attachment is this session's and dropped. */
   resumable?: { bot: string; label: string; droppedAt?: number }[];
   /** The permission relay: off for the bot, the owner asked, or where a request stands. */
@@ -718,6 +724,8 @@ interface CtlResult {
     setupMode?: boolean;
     environment?: "test";
     attachedLabel?: string;
+    /** The attached session's identity (#225). */
+    attachedIdentity?: { id: string; name: string };
     /** The sidecar's process id. */
     pid?: number;
     polling?: boolean;
@@ -980,7 +988,7 @@ const DEFAULT_PROJECT_FILE = ".claude/teleclaude.md";
 const MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
 const USAGE =
-  "Usage: /teleclaude connect|disconnect|status|resume|restart|info|logs|doctor [bot],/teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall|models [bot], /teleclaude transcription download|remove-model <model> [bot], /teleclaude bots, /teleclaude install-cli [remove], or /teleclaude help";
+  "Usage: /teleclaude connect [bot] [takeover], /teleclaude disconnect|forget|status|resume|restart|info|logs|doctor [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall|models [bot], /teleclaude transcription download|remove-model <model> [bot], /teleclaude bots, /teleclaude install-cli [remove], or /teleclaude help";
 
 const TRANSCRIPTION_USAGE =
   "Usage: /teleclaude transcription status|install|uninstall|models [bot], or /teleclaude transcription download|remove-model <model> [bot]";
@@ -989,7 +997,9 @@ const HELP = [
   "teleclaude: talk to this Claude Code session from Telegram.",
   "",
   "  /teleclaude connect [bot]       attach this session to a bot (taking over from another one)",
+  "  /teleclaude connect [bot] takeover   ... even from a live session under the same identity",
   "  /teleclaude disconnect [bot]    detach it",
+  "  /teleclaude forget [bot]        detach it and drop its identity with the bot, and all it held",
   "  /teleclaude status [bot]        the bot, its polling, the attached session, transcription",
   "  /teleclaude resume [bot]        resume polling after another program took the bot",
   "  /teleclaude restart [bot]       restart the bot's sidecar (after updating teleclaude, or when it misbehaves) and attach again",
@@ -1040,9 +1050,9 @@ async function registerCommand($: EngineInterface): Promise<void> {
   await $.command.register({
     name: COMMAND,
     description:
-      "Telegram bridge: connect, disconnect, status, resume, restart, info, logs, doctor [bot]; group <id|title>; transcription status|install|uninstall|models|download|remove-model; bots; install-cli [remove]; help",
+      "Telegram bridge: connect [takeover], disconnect, forget, status, resume, restart, info, logs, doctor [bot]; group <id|title>; transcription status|install|uninstall|models|download|remove-model; bots; install-cli [remove]; help",
     argumentHint:
-      "[connect|disconnect|status|resume|restart|info|logs|doctor|group|transcription|bots|install-cli|help] [bot]",
+      "[connect|disconnect|forget|status|resume|restart|info|logs|doctor|group|transcription|bots|install-cli|help] [bot]",
   });
 }
 
@@ -1080,6 +1090,16 @@ function noteProblem(report: StartupReport, step: string, error: unknown): void 
   startupProblem ??= line;
 }
 let projectDir = "";
+/**
+ * The session's name (TELECLAUDE_NAME, set by the headless wrapper's --name);
+ * empty for the project folder's name. Its identity with a bot is kept per
+ * project and name (#225).
+ */
+let sessionName = "";
+/** This session's identity with each bot it attached to, as the sidecar gave it (#225). */
+const botIdentities = new Map<string, SessionIdentityNote>();
+/** The name of the context block that tells the model what the session holds. */
+const HOLDINGS_BLOCK = "teleclaude";
 /** The project file's location (the `projectFile` option), relative to the project or absolute. */
 let projectFileOption = DEFAULT_PROJECT_FILE;
 /** The `permissionRelay` option: whether the permission relay's hooks are registered. */
@@ -1454,6 +1474,11 @@ export const register: Register = (on, options) => {
     }
 
     projectDir = env.CLAUDE_PROJECT_DIR ?? e.cwd;
+    try {
+      sessionName = (await $.env.get("TELECLAUDE_NAME")) ?? "";
+    } catch {
+      sessionName = "";
+    }
     root = env.CLAUDE_PLUGIN_ROOT ?? "";
     report.rootFrom = root !== "" ? "CLAUDE_PLUGIN_ROOT" : undefined;
     if (root === "") {
@@ -3504,6 +3529,24 @@ export const register: Register = (on, options) => {
     return started;
   });
 
+  // What the session holds with its bots (#225): its identity and the watches,
+  // delegation and handlers it set. The model forgets them at /clear or a
+  // compaction, while the attachments live on; this block comes back each time.
+  on("prompt.context", async ($, e, next) => {
+    const below = await next(e);
+    const text = await holdingsText($);
+    if (text === undefined) {
+      return below;
+    }
+    return {
+      ...below,
+      blocks: [
+        ...below.blocks.filter((block) => block.name !== HOLDINGS_BLOCK),
+        { name: HOLDINGS_BLOCK, text },
+      ],
+    };
+  });
+
   on("turn.start", async ($, e, next) => {
     if (e.agentId === undefined && !commandRefreshed && startupProblem === undefined) {
       commandRefreshed = true;
@@ -3659,7 +3702,22 @@ export const register: Register = (on, options) => {
             : describeTranscription(result),
       };
     }
-    if (!["connect", "disconnect", "status", "resume", "restart", "info", "logs"].includes(verb)) {
+    if (verb === "connect" || verb === "forget") {
+      // connect [bot] [takeover]: takeover replaces another live session under this identity.
+      const rest = e.args.trim().split(/\s+/).slice(1);
+      const takeover = verb === "connect" && rest.includes("takeover");
+      const named = rest.find((word) => word !== "takeover");
+      const bot = named ?? (await defaultBot($));
+      if (bot === undefined) {
+        return {
+          text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
+        };
+      }
+      return {
+        text: verb === "connect" ? await connectBot($, bot, takeover) : await forgetBot($, bot),
+      };
+    }
+    if (!["disconnect", "status", "resume", "restart", "info", "logs"].includes(verb)) {
       return { text: USAGE };
     }
     const bot = named ?? (await defaultBot($));
@@ -3669,8 +3727,6 @@ export const register: Register = (on, options) => {
       };
     }
     switch (verb) {
-      case "connect":
-        return { text: await connectBot($, bot) };
       case "restart":
         return { text: await restartBot($, bot) };
       case "disconnect":
@@ -5798,6 +5854,7 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       updateStatus($);
       if (event.reason === "requested" || event.reason === "taken-over") {
         void rememberAttachments($, (saved) => withoutBot(saved, bot));
+        forgetIdentityNote($, bot);
       }
       $.ui.toast(
         event.reason === "taken-over"
@@ -7044,6 +7101,7 @@ async function resumeBot($: EngineInterface, bot: string): Promise<void> {
     return;
   }
   state.resumedAt = Date.now();
+  noteIdentity($, bot, result);
   // What the session had changed comes back from the bot's store.
   const entry =
     readAttachments({ version: 1, bots: { [bot]: result.settings ?? {} } }).bots[bot] ?? {};
@@ -7082,6 +7140,7 @@ async function restoreBot($: EngineInterface, bot: string, entry: PersistedBot):
     );
     return;
   }
+  noteIdentity($, bot, result);
   const note = await applySettings($, bot, entry);
   $.ui.toast(`teleclaude: reconnected to ${bot} after a plugin reload${note}`);
 }
@@ -7135,6 +7194,7 @@ async function reattach($: EngineInterface, bot: string): Promise<void> {
     );
     return;
   }
+  noteIdentity($, bot, result);
   const restored = await restoreSessionState($, bot);
   if (restored.tagsFailed !== undefined) {
     $.ui.toast(
@@ -7227,7 +7287,7 @@ async function runConnectionTool($: EngineInterface, tool: string, bot: string):
 }
 
 /** Attaches this session to a bot (starting its bridge, and sidecar, if needed). */
-async function connectBot($: EngineInterface, bot: string): Promise<string> {
+async function connectBot($: EngineInterface, bot: string, takeover = false): Promise<string> {
   const state = stateOf(bot);
   if (!state.bridgeStarted) {
     state.bridgeStarted = true;
@@ -7237,13 +7297,39 @@ async function connectBot($: EngineInterface, bot: string): Promise<string> {
     return `teleclaude: the bridge for ${bot} did not come up; check the toast or the sidecar log`;
   }
   const commands = await sendProjectCommands($, bot);
-  const result = await ctl($, ["attach"], bot);
+  // Whether this session already held the bot before (then its settings are in force).
+  const held = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot] !== undefined;
+  const result = await ctl($, takeover ? ["attach", "--takeover"] : ["attach"], bot);
   if (!result.ok) {
+    if (result.error === "claimed") {
+      return `${failure(result)}. Run /teleclaude connect ${bot} takeover to replace it, or start this session under another name (teleclaude run --name).`;
+    }
     return failure(result);
   }
   state.resumedAt = undefined;
-  await rememberAttachments($, (saved) => withBot(saved, bot));
-  return [`Connected to Telegram bot ${result.bot}.`, commands].filter(Boolean).join("\n");
+  noteIdentity($, bot, result);
+  // Coming back under a known identity (after a takeover, or a restart under
+  // another session id): what it held with the bot comes back too (#225).
+  let note = "";
+  if (!held && result.settings !== undefined) {
+    const entry = readAttachments({ version: 1, bots: { [bot]: result.settings } }).bots[bot] ?? {};
+    await rememberAttachments($, (saved) => ({
+      version: 1,
+      bots: { ...saved.bots, [bot]: entry },
+    }));
+    note = await applySettings($, bot, entry);
+  } else {
+    await rememberAttachments($, (saved) => withBot(saved, bot));
+  }
+  const as =
+    result.identity === undefined
+      ? ""
+      : result.identity.fresh
+        ? ` as ${result.identity.name}`
+        : ` as ${result.identity.name} again`;
+  return [`Connected to Telegram bot ${result.bot}${as}${note}.`, commands]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /** Detaches this session from a bot. */
@@ -7251,8 +7337,69 @@ async function disconnectBot($: EngineInterface, bot: string): Promise<string> {
   const result = await ctl($, ["detach"], bot);
   if (result.ok) {
     await rememberAttachments($, (saved) => withoutBot(saved, bot));
+    forgetIdentityNote($, bot);
   }
   return result.ok ? `Disconnected from Telegram bot ${bot}.` : failure(result);
+}
+
+/**
+ * /teleclaude forget: drops this session's identity with a bot and all it
+ * held (#225), detaching it first; the next connect starts a new identity.
+ */
+async function forgetBot($: EngineInterface, bot: string): Promise<string> {
+  const result = await ctl($, ["forget"], bot);
+  if (!result.ok) {
+    return failure(result);
+  }
+  await rememberAttachments($, (saved) => withoutBot(saved, bot));
+  clearSessionState(bot);
+  forgetIdentityNote($, bot);
+  return result.forgotten === false
+    ? `Forgot this session's identity with ${bot} (its sidecar is not running; nothing else to drop).`
+    : `Disconnected from ${bot} and forgot this session's identity with it, with everything it held.`;
+}
+
+/**
+ * Drops what this session set with a bot from memory, once the sidecar forgot
+ * it: watched tags and topics, delegation and widget handlers.
+ */
+function clearSessionState(bot: string): void {
+  tagOverrides.delete(bot);
+  topicWatches.delete(bot);
+  delegations.delete(bot);
+  if (chosenWidgetHandlers.delete(bot)) {
+    resetWidgetHandlers(bot);
+  }
+}
+
+/** Keeps the identity an attach reply gave, and refreshes what the model is told. */
+function noteIdentity($: EngineInterface, bot: string, result: CtlResult): void {
+  if (result.identity !== undefined) {
+    botIdentities.set(bot, { id: result.identity.id, name: result.identity.name });
+    $.ui.invalidate("prompt.context");
+  }
+}
+
+function forgetIdentityNote($: EngineInterface, bot: string): void {
+  if (botIdentities.delete(bot)) {
+    $.ui.invalidate("prompt.context");
+  }
+}
+
+/** What the session holds with its attached bots, for the context block; undefined when none. */
+async function holdingsText($: EngineInterface): Promise<string | undefined> {
+  const saved = readAttachments((await $.state.get(ATTACHMENTS)).value);
+  return describeHoldings(
+    Object.entries(saved.bots).map(([bot, entry]) => {
+      const identity = botIdentities.get(bot);
+      return { bot, entry, ...(identity !== undefined && { identity }) };
+    }),
+  );
+}
+
+/** " as <name>" for the status, when the attached session has an identity. */
+function identityNote(identity: { id: string; name: string } | undefined): string {
+  return identity === undefined ? "" : ` as ${identity.name}`;
 }
 
 /** A bot's status: its sidecar, polling, the attached session, transcription. */
@@ -7303,6 +7450,7 @@ async function restartBot($: EngineInterface, bot: string): Promise<string> {
     const attached = await ctl($, ["attach", "--if-unattached"], bot);
     if (attached.ok) {
       await rememberAttachments($, (saved) => withBot(saved, bot));
+      noteIdentity($, bot, attached);
     } else if (attached.error === "taken") {
       await rememberAttachments($, (saved) => withoutBot(saved, bot));
     }
@@ -7388,6 +7536,9 @@ async function ctl(
     `--session=${sessionId}`,
     `--project=${projectDir}`,
   ];
+  if (sessionName !== "") {
+    argv.push(`--name=${sessionName}`);
+  }
   if (bot !== undefined) {
     argv.push(`--bot=${bot}`);
   }
@@ -7973,8 +8124,8 @@ function describeStatus(
     const resumedAt = result.bot === undefined ? undefined : bots.get(result.bot)?.resumedAt;
     lines.push(
       resumedAt === undefined
-        ? "This session is connected."
-        : `This session is connected (reconnected by itself ${shortAge(now - resumedAt)} ago, after it restarted).`,
+        ? `This session is connected${identityNote(status.attachedIdentity)}.`
+        : `This session is connected${identityNote(status.attachedIdentity)} (reconnected by itself ${shortAge(now - resumedAt)} ago, after it restarted).`,
     );
   } else {
     lines.push(

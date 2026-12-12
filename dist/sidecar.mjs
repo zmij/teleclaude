@@ -31885,6 +31885,25 @@ __name(isChatAction, "isChatAction");
 var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
 
+// src/shared/identity.ts
+import { createHash as createHash2, randomBytes as randomBytes2 } from "node:crypto";
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function isUuid(value) {
+  return typeof value === "string" && UUID.test(value);
+}
+__name(isUuid, "isUuid");
+function uuidv7(now = Date.now(), random = randomBytes2(10)) {
+  const bytes2 = Buffer.alloc(16);
+  bytes2.writeUIntBE(Math.max(0, Math.floor(now)) % 2 ** 48, 0, 6);
+  random.copy(bytes2, 6, 0, 10);
+  bytes2[6] = 112 | (bytes2[6] ?? 0) & 15;
+  bytes2[8] = 128 | (bytes2[8] ?? 0) & 63;
+  const hex = bytes2.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+__name(uuidv7, "uuidv7");
+var MAX_IDENTITY_NAME = 64;
+
 // src/shared/permission.ts
 var MAX_TOOL_LENGTH = 200;
 var MAX_PREVIEW_LENGTH = 4e3;
@@ -32619,20 +32638,33 @@ function parseRequestKind(record) {
       return { id, type, sessionId, range, by };
     }
     case "attach": {
-      const { ifUnattached, resume } = record;
+      const { ifUnattached, resume, takeover } = record;
       if (ifUnattached !== void 0 && typeof ifUnattached !== "boolean") {
         throw new ProtocolError("ifUnattached must be a boolean");
       }
       if (resume !== void 0 && typeof resume !== "boolean") {
         throw new ProtocolError("resume must be a boolean");
       }
+      if (takeover !== void 0 && typeof takeover !== "boolean") {
+        throw new ProtocolError("takeover must be a boolean");
+      }
+      const identity = record.identity === void 0 ? void 0 : parseIdentityClaim(record.identity);
       return {
         id,
         type,
         sessionId,
         ...ifUnattached === true && { ifUnattached },
-        ...resume === true && { resume }
+        ...resume === true && { resume },
+        ...takeover === true && { takeover },
+        ...identity !== void 0 && { identity }
       };
+    }
+    case "forget": {
+      const identity = record.identity;
+      if (identity !== void 0 && !isUuid(identity)) {
+        throw new ProtocolError("identity must be a session identity (a UUID)");
+      }
+      return { id, type, sessionId, ...identity !== void 0 && { identity } };
     }
     case "detach":
     case "status":
@@ -33632,6 +33664,33 @@ function optionalInteger2(record, name) {
   return value;
 }
 __name(optionalInteger2, "optionalInteger");
+var IDENTITY_TEXT = 512;
+function parseIdentityClaim(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError("identity must be an object");
+  }
+  const record = value;
+  const claim = {};
+  if (record.id !== void 0) {
+    if (!isUuid(record.id)) {
+      throw new ProtocolError("identity.id must be a session identity (a UUID)");
+    }
+    claim.id = record.id;
+  }
+  for (const name of ["name", "project", "host", "user"]) {
+    const text4 = record[name];
+    if (text4 === void 0) {
+      continue;
+    }
+    const max = name === "name" ? MAX_IDENTITY_NAME : IDENTITY_TEXT;
+    if (typeof text4 !== "string" || text4.trim() === "" || text4.length > max) {
+      throw new ProtocolError(`identity.${name} must be 1-${max} characters`);
+    }
+    claim[name] = text4;
+  }
+  return claim;
+}
+__name(parseIdentityClaim, "parseIdentityClaim");
 function field(record, name, maxLength) {
   const value = record[name];
   if (typeof value !== "string" || value === "") {
@@ -33807,6 +33866,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.tags !== void 0 && { tags: message.tags },
         ...message.topicWatches !== void 0 && { topicWatches: message.topicWatches },
         ...message.settings !== void 0 && { settings: message.settings },
+        ...message.identity !== void 0 && { identity: message.identity },
+        ...message.forgotten !== void 0 && { forgotten: message.forgotten },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },
@@ -35881,7 +35942,7 @@ function recoveryText(kind, bot) {
 __name(recoveryText, "recoveryText");
 
 // src/sidecar/app-tokens.ts
-import { createHmac, randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes as randomBytes3, timingSafeEqual } from "node:crypto";
 var HASH = /^[0-9a-f]{64}$/;
 var MAC = /^[A-Za-z0-9_-]{43}$/;
 var BEARER_MAX = 512;
@@ -35890,7 +35951,7 @@ function appTokenKey(token) {
 }
 __name(appTokenKey, "appTokenKey");
 function randomTokenKey() {
-  return randomBytes2(32);
+  return randomBytes3(32);
 }
 __name(randomTokenKey, "randomTokenKey");
 function mac(key, purpose, text4) {
@@ -36180,12 +36241,12 @@ function routeFor(app, repo) {
 __name(routeFor, "routeFor");
 
 // src/sidecar/apps-http.ts
-import { randomBytes as randomBytes7 } from "node:crypto";
+import { randomBytes as randomBytes8 } from "node:crypto";
 import { readFile as readFile4 } from "node:fs/promises";
 import path9 from "node:path";
 
 // src/sidecar/app-requests.ts
-import { randomBytes as randomBytes3 } from "node:crypto";
+import { randomBytes as randomBytes4 } from "node:crypto";
 var ANSWER_CODES = {
   400: "bad_request",
   403: "forbidden",
@@ -36256,7 +36317,7 @@ var AppRequests = class {
       };
     }
     const now = this.#deps.now();
-    const id = `r${randomBytes3(12).toString("base64url")}`;
+    const id = `r${randomBytes4(12).toString("base64url")}`;
     const deadline = now + (event.mode === "async" ? ASYNC_ANSWER_TTL_MS : timeoutMs);
     const entry = {
       id,
@@ -36920,13 +36981,13 @@ export declare function connect(options?: {
 `;
 
 // src/sidecar/apps-service.ts
-import { createHash as createHash3, randomBytes as randomBytes6 } from "node:crypto";
+import { createHash as createHash4, randomBytes as randomBytes7 } from "node:crypto";
 import { readdir as readdir2, rename, rm as rm2 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
 import path8 from "node:path";
 
 // src/sidecar/app-events.ts
-import { randomBytes as randomBytes4 } from "node:crypto";
+import { randomBytes as randomBytes5 } from "node:crypto";
 function canSee(audience, person2) {
   const owner = person2.access === "owner";
   if (audience.userId !== void 0 && person2.userId !== audience.userId) {
@@ -36964,7 +37025,7 @@ var AppEvents = class {
     __name(this, "AppEvents");
   }
   #now;
-  #boot = randomBytes4(4).toString("hex");
+  #boot = randomBytes5(4).toString("hex");
   #logs = /* @__PURE__ */ new Map();
   #subs = /* @__PURE__ */ new Set();
   #heartbeat;
@@ -37284,7 +37345,7 @@ function write(store, target, key, existing, value, result) {
 __name(write, "write");
 
 // src/sidecar/apps-snapshot.ts
-import { createHash as createHash2, randomBytes as randomBytes5 } from "node:crypto";
+import { createHash as createHash3, randomBytes as randomBytes6 } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat as lstat2, mkdir as mkdir2, open, readdir, readFile as readFile3, rm } from "node:fs/promises";
 import path7 from "node:path";
@@ -37476,7 +37537,7 @@ async function copyFiles(dir, files, target, maxBytes) {
       } finally {
         await output.close();
       }
-      out[rel] = { size: data.length, sha256: createHash2("sha256").update(data).digest("hex") };
+      out[rel] = { size: data.length, sha256: createHash3("sha256").update(data).digest("hex") };
     }
   } catch (error2) {
     await rm(target, { recursive: true, force: true });
@@ -37490,7 +37551,7 @@ async function copyFiles(dir, files, target, maxBytes) {
 __name(copyFiles, "copyFiles");
 function versionDigest(files, spec) {
   const { expiresAt: _expires, ...served } = spec;
-  const hash = createHash2("sha256");
+  const hash = createHash3("sha256");
   for (const rel of Object.keys(files).sort()) {
     hash.update(`${rel}\0${files[rel].sha256}
 `);
@@ -37500,7 +37561,7 @@ function versionDigest(files, spec) {
 }
 __name(versionDigest, "versionDigest");
 function tempName() {
-  return `.tmp-${randomBytes5(6).toString("hex")}`;
+  return `.tmp-${randomBytes6(6).toString("hex")}`;
 }
 __name(tempName, "tempName");
 
@@ -37606,11 +37667,11 @@ var AppsError = class extends Error {
   name = "AppsError";
 };
 function hashToken(token) {
-  return createHash3("sha256").update(token).digest("hex");
+  return createHash4("sha256").update(token).digest("hex");
 }
 __name(hashToken, "hashToken");
 function newToken() {
-  return randomBytes6(32).toString("base64url");
+  return randomBytes7(32).toString("base64url");
 }
 __name(newToken, "newToken");
 var AppsService = class {
@@ -39240,7 +39301,7 @@ var AppsHttp = class {
         page(res, 404, "Mini App launches are not set up for this bot.");
         return;
       }
-      const nonce = randomBytes7(16).toString("base64");
+      const nonce = randomBytes8(16).toString("base64");
       const script = `<script nonce="${nonce}">(function(){var tg=window.Telegram&&window.Telegram.WebApp;if(tg){try{tg.ready();}catch(e){}}var p=document.getElementById("m"),l=document.getElementById("l");var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m){p.textContent="Open this from a link in Telegram.";return;}var data=decodeURIComponent(m[1]);function go(app){p.textContent="Opening\u2026";l.textContent="";fetch(${JSON.stringify(base)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(app?{initData:data,app:app}:{initData:data})}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&typeof b.url==="string"){location.replace(b.url+(b.token?(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token):location.hash));}else if(r.ok&&b&&Array.isArray(b.choose)){choose(b.choose);}else{p.textContent=(b&&b.error&&b.error.message)||"Opening the app failed.";}});}).catch(function(){p.textContent="Opening the app failed; try again.";});}function choose(apps){if(!apps.length){p.textContent="Nothing to open here yet.";return;}p.textContent="Open an app:";apps.forEach(function(a){var b=document.createElement("button");b.textContent=a.title;b.onclick=function(){go(a.id);};var i=document.createElement("li");i.appendChild(b);l.appendChild(i);});}go();})();</script>`;
       const inset = /* @__PURE__ */ __name((side, fallback) => `calc(var(--tg-safe-area-inset-${side},${fallback}) + var(--tg-content-safe-area-inset-${side},0px) + 1em)`, "inset");
       const style = `body{margin:0;font:16px system-ui,sans-serif;padding:${inset("top", "env(safe-area-inset-top,0px)")} ${inset("right", "0px")} ${inset("bottom", "env(safe-area-inset-bottom,0px)")} ${inset("left", "0px")};background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#000)}ul{list-style:none;margin:0;padding:0}button{display:block;width:100%;margin:.4em 0;padding:.8em;font:inherit;border:0;border-radius:8px;background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff)}`;
@@ -39349,7 +39410,7 @@ var AppsHttp = class {
     const { app, token } = outcome;
     const sandbox = app.spec.isolation === "sandbox";
     const target = sandbox ? `${this.#apps.sandboxPage(app, hashToken(token))}#tc_token=${this.#apps.bearer(app, hashToken(token)).token}` : `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes7(16).toString("base64");
+    const nonce = randomBytes8(16).toString("base64");
     const body = `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p>Opening ${escapeHtml(app.title)}\u2026 <a href="${escapeHtml(target)}">Continue</a></p><script nonce="${nonce}">location.replace(${JSON.stringify(target)});</script>`;
     res.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
@@ -39440,7 +39501,7 @@ var AppsHttp = class {
    */
   #launchPage(res, app, headers) {
     const target = `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes7(16).toString("base64");
+    const nonce = randomBytes8(16).toString("base64");
     const message = `${app.title} needs an entry link: ask the bot (or its session) to send you one.`;
     const script = this.#apps.launches ? `<script nonce="${nonce}">(function(){var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m)return;var p=document.getElementById("m"),k="tc_auth_"+${JSON.stringify(app.id)};var tried=Number(sessionStorage.getItem(k)||0);if(Date.now()-tried<15000){p.textContent="This browser didn't keep the app's sign-in. Open it in the Telegram app, or ask the bot for an entry link.";return;}p.textContent="Opening "+${JSON.stringify(app.title)}+"\u2026";fetch(${JSON.stringify(`${target}_tc/auth`)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify({initData:decodeURIComponent(m[1])})}).then(function(r){return r.json().then(function(b){if(r.ok){sessionStorage.setItem(k,String(Date.now()));if(b.page){location.replace(b.page+(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token));}else{location.reload();}}else{p.textContent=(b&&b.error&&b.error.message)||"Sign-in failed.";}});}).catch(function(){p.textContent="Sign-in failed; try again.";});})();</script>` : "";
     const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>${script}`;
@@ -39954,7 +40015,7 @@ ${result.url}`}`
     }
     const mountPath = `${this.#apps.basePath}${app.mount}`;
     const finish = `${mountPath}${TC_SEGMENT}/github/finish`;
-    const nonce = randomBytes7(16).toString("base64");
+    const nonce = randomBytes8(16).toString("base64");
     const script = `<script nonce="${nonce}">(function(){var p=document.getElementById("m"),q=new URLSearchParams(location.search);var body={state:q.get("state")||""};if(q.get("code"))body.code=q.get("code");if(q.get("error"))body.error=q.get("error");try{history.replaceState(null,"",location.pathname);}catch(e){}var home=${JSON.stringify(mountPath)};function back(to,reason){location.replace((to||home)+(reason?"#github=failed:"+reason:""));}if(!body.state){back(home,"expired");return;}fetch(${JSON.stringify(finish)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&b.return){back(b.return);}else if(r.status===401){p.textContent="The app's session ended. Open the app again from Telegram and sign in to GitHub once more.";}else{back(b&&b.return,(b&&b.reason)||"github");}});}).catch(function(){p.textContent="Signing in failed; go back to the app and try again.";});})();</script>`;
     const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">Signing in to GitHub\u2026</p>${script}`;
     res.writeHead(200, {
@@ -40725,7 +40786,7 @@ __name(boostValues, "boostValues");
 
 // src/sidecar/code-commands.ts
 import { spawn as spawn2 } from "node:child_process";
-import { randomBytes as randomBytes8 } from "node:crypto";
+import { randomBytes as randomBytes9 } from "node:crypto";
 import { mkdirSync as mkdirSync2 } from "node:fs";
 import path10 from "node:path";
 var INLINE_RUN_CALLS = ["storage", "log", "stickers", "send", "inline"];
@@ -41412,7 +41473,7 @@ var CodeCommands = class {
       throw new CallError("too little of the run's time is left to wait for an answer");
     }
     this.#prunePushes();
-    const request = `c${randomBytes8(12).toString("base64url")}`;
+    const request = `c${randomBytes9(12).toString("base64url")}`;
     const deadline = this.#now() + (wait ? left - 1e3 : PUSH_ANSWER_TTL_MS);
     const pending3 = { command: name, target, wait, deadline };
     const answer2 = new Promise((resolve2) => {
@@ -44726,8 +44787,8 @@ __name(runTokenCommand, "runTokenCommand");
 import {
   createCipheriv,
   createDecipheriv,
-  createHash as createHash4,
-  randomBytes as randomBytes9,
+  createHash as createHash5,
+  randomBytes as randomBytes10,
   timingSafeEqual as timingSafeEqual3
 } from "node:crypto";
 import { mkdir as mkdir3, readFile as readFile6, writeFile } from "node:fs/promises";
@@ -44785,8 +44846,8 @@ var GithubUsers = class {
       }
       this.#pending.delete(oldest);
     }
-    const state = randomBytes9(32).toString("base64url");
-    const verifier = randomBytes9(32).toString("base64url");
+    const state = randomBytes10(32).toString("base64url");
+    const verifier = randomBytes10(32).toString("base64url");
     this.#pending.set(state, {
       ...input,
       verifier,
@@ -44797,7 +44858,7 @@ var GithubUsers = class {
       client_id: this.#deps.config.clientId,
       redirect_uri: input.redirectUri,
       state,
-      code_challenge: createHash4("sha256").update(verifier).digest("base64url"),
+      code_challenge: createHash5("sha256").update(verifier).digest("base64url"),
       code_challenge_method: "S256"
     }).toString();
     this.#log("info", "github.signin.started", "a GitHub sign-in started", {
@@ -45379,7 +45440,7 @@ var GithubUsers = class {
         return void 0;
       }
     }
-    const key = randomBytes9(KEY_BYTES);
+    const key = randomBytes10(KEY_BYTES);
     try {
       await (this.#deps.createKeyFile ?? createKeyFile)(file, key);
     } catch (cause) {
@@ -45415,7 +45476,7 @@ function sameText(a, b) {
 }
 __name(sameText, "sameText");
 function seal(key, userId, value) {
-  const nonce = randomBytes9(12);
+  const nonce = randomBytes10(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
   cipher.setAAD(Buffer.from(`github-user:${userId}`));
   const data = Buffer.concat([cipher.update(value.reveal(), "utf8"), cipher.final()]);
@@ -46365,7 +46426,7 @@ __name(handlerOf, "handlerOf");
 
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes10 } from "node:crypto";
+import { randomBytes as randomBytes11 } from "node:crypto";
 import { chmod as chmod2, mkdir as mkdir4, open as open3, readFile as readFile7, rename as rename3, rm as rm4 } from "node:fs/promises";
 import path12 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
@@ -46405,7 +46466,7 @@ __name(readMaps, "readMaps");
 async function writePrivate(file, text4) {
   const dir = path12.dirname(file);
   await mkdir4(dir, { recursive: true, mode: 448 });
-  const temp = path12.join(dir, `.${path12.basename(file)}.${randomBytes10(6).toString("hex")}.tmp`);
+  const temp = path12.join(dir, `.${path12.basename(file)}.${randomBytes11(6).toString("hex")}.tmp`);
   const handle2 = await open3(temp, "wx", 384);
   try {
     await handle2.writeFile(text4, "utf8");
@@ -47029,7 +47090,7 @@ function peerGuardNotice(verdict, chat) {
 __name(peerGuardNotice, "peerGuardNotice");
 
 // src/sidecar/permission-relay.ts
-import { randomBytes as randomBytes11 } from "node:crypto";
+import { randomBytes as randomBytes12 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
 var VERDICTS = {
@@ -47136,7 +47197,7 @@ var PermissionRelay = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes11(6).toString("base64url");
+    const nonce = randomBytes12(6).toString("base64url");
     const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
     const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten(action.preview);
@@ -47864,6 +47925,8 @@ var SidecarServer = class {
   #topicWatches = /* @__PURE__ */ new Map();
   /** The Telegram commands each registered session's project adds. */
   #commands = /* @__PURE__ */ new Map();
+  /** The identity each attached harness session is attached under (#225), by harness session id. */
+  #identities = /* @__PURE__ */ new Map();
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   #wrappers = /* @__PURE__ */ new Map();
   /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
@@ -48310,7 +48373,19 @@ var SidecarServer = class {
       case "attach": {
         const resume = request.resume === true;
         const already = this.#attachments.attached?.sessionId === sessionId;
-        if (resume && !already && this.#options.sessions?.resumable(sessionId) !== true) {
+        const known = this.#knownIdentity(sessionId, request.identity?.id);
+        const holder = this.#attachments.attached;
+        const wouldTakeOver = request.ifUnattached !== true && !resume;
+        if (wouldTakeOver && known !== void 0 && holder !== void 0 && holder.sessionId !== sessionId && this.#identities.get(holder.sessionId)?.id === known.id && request.takeover !== true) {
+          this.#respond(
+            connection,
+            id,
+            "claimed",
+            `${holder.label} is attached under this session's identity (${known.name}); take it over on purpose to replace it`
+          );
+          return;
+        }
+        if (resume && !already && this.#options.sessions?.resumable(sessionId, known?.id) !== true) {
           this.#log(`resume refused for session ${sessionId}: not its dropped attachment`);
           this.#respond(
             connection,
@@ -48340,19 +48415,24 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }
+        const identity = this.#resolveIdentity(sessionId, request.identity);
+        if (identity !== void 0) {
+          this.#identities.set(sessionId, { id: identity.id, name: identity.name });
+        }
         if (result.effects.length > 0) {
           const label = this.#attachments.bySession(sessionId)?.label ?? sessionId;
-          this.#recordAttached(sessionId, label, previous?.sessionId);
+          this.#recordAttached(sessionId, label, identity?.id, previous?.sessionId);
           if (resume) {
             this.#log(`session ${sessionId} resumed its attachment`);
           }
         }
-        const settings = resume ? this.#recordedSettings(sessionId) : void 0;
+        const settings = identity !== void 0 && !identity.fresh ? this.#recordedSettings(identity.id) : void 0;
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
-          ...settings !== void 0 && { settings }
+          ...settings !== void 0 && { settings },
+          ...identity !== void 0 && { identity }
         });
         await this.#apply(result.effects);
         return;
@@ -48403,6 +48483,38 @@ var SidecarServer = class {
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
+      case "forget": {
+        const target = request.identity ?? this.#identities.get(sessionId)?.id;
+        const holder = this.#attachments.attached;
+        if (target !== void 0 && holder !== void 0 && holder.sessionId !== sessionId && this.#identities.get(holder.sessionId)?.id === target) {
+          this.#respond(
+            connection,
+            id,
+            "claimed",
+            `${holder.label} is attached under that identity; it can forget it itself`
+          );
+          return;
+        }
+        const effects = this.#attachments.detach(sessionId);
+        if (effects.length > 0) {
+          this.#recordEnd(sessionId, "disconnected");
+        }
+        let forgotten = false;
+        if (target !== void 0) {
+          try {
+            forgotten = this.#options.sessions?.forgetIdentity(target) ?? false;
+          } catch (error2) {
+            this.#log(`forgetting a session identity failed: ${error2.message}`);
+            this.#respond(connection, id, "forget-failed", "could not forget the identity");
+            await this.#apply(effects);
+            return;
+          }
+          this.#log(`session identity ${target} forgotten`);
+        }
+        this.#write(connection, { type: "response", id, ok: true, forgotten });
+        await this.#apply(effects);
+        return;
+      }
       case "detach": {
         const effects = this.#attachments.detach(sessionId);
         if (effects.length > 0) {
@@ -48423,6 +48535,7 @@ var SidecarServer = class {
           status: {
             ...extras,
             ...this.#attachments.status(sessionId),
+            ...this.#attachedIdentityStatus(),
             pid: process.pid,
             ...polling !== void 0 && { polling: polling.active },
             ...this.attachedDelegation !== void 0 && { delegation: this.attachedDelegation },
@@ -48539,7 +48652,10 @@ var SidecarServer = class {
           return;
         }
         try {
-          this.#options.sessions?.saveSettings(sessionId, JSON.stringify(request.settings));
+          const identity = this.#identities.get(sessionId);
+          if (identity !== void 0) {
+            this.#options.sessions?.saveSettings(identity.id, JSON.stringify(request.settings));
+          }
         } catch (error2) {
           this.#log(`recording a session's settings failed: ${error2.message}`);
           this.#respond(connection, id, "settings-failed", "could not record the settings");
@@ -49509,18 +49625,54 @@ var SidecarServer = class {
       }
     }
   }
-  /** Records an attachment; a store that fails is logged, never fails the attach. */
-  #recordAttached(sessionId, label, takenOverFrom) {
+  /** The identity the attached session is attached under, for status (nothing when none). */
+  #attachedIdentityStatus() {
+    const attached = this.#attachments.attached;
+    const identity = attached === void 0 ? void 0 : this.#identities.get(attached.sessionId);
+    return identity === void 0 ? {} : { attachedIdentity: identity };
+  }
+  /**
+   * The identity a harness would attach under, when the store knows it: the
+   * presented one, else the one its session last attached under. Writes nothing.
+   */
+  #knownIdentity(sessionId, presented) {
+    const live = this.#identities.get(sessionId);
+    if (presented === void 0 && live !== void 0) {
+      return live;
+    }
+    const store = this.#options.sessions;
+    if (store === void 0) {
+      return void 0;
+    }
     try {
-      this.#options.sessions?.attached(sessionId, label, takenOverFrom);
+      return store.knownIdentity(sessionId, presented);
+    } catch (error2) {
+      this.#log(`reading a session identity failed: ${error2.message}`);
+      return void 0;
+    }
+  }
+  /** Resolves (and records) the identity an attaching harness gets; undefined without a store. */
+  #resolveIdentity(sessionId, claim) {
+    try {
+      const resolved = this.#options.sessions?.resolveIdentity(sessionId, claim ?? {});
+      return resolved === void 0 ? void 0 : { id: resolved.identity.id, name: resolved.identity.name, fresh: resolved.fresh };
+    } catch (error2) {
+      this.#log(`recording a session identity failed: ${error2.message}`);
+      return void 0;
+    }
+  }
+  /** Records an attachment; a store that fails is logged, never fails the attach. */
+  #recordAttached(sessionId, label, identity, takenOverFrom) {
+    try {
+      this.#options.sessions?.attached(sessionId, label, identity, takenOverFrom);
     } catch (error2) {
       this.#log(`recording an attachment failed: ${error2.message}`);
     }
   }
-  /** The session's recorded settings, if any and readable; a store that fails is logged. */
-  #recordedSettings(sessionId) {
+  /** An identity's recorded settings, if any and readable; a store that fails is logged. */
+  #recordedSettings(identity) {
     try {
-      const text4 = this.#options.sessions?.settings(sessionId);
+      const text4 = this.#options.sessions?.settings(identity);
       if (text4 === void 0) {
         return void 0;
       }
@@ -49533,6 +49685,7 @@ var SidecarServer = class {
   }
   /** Records how an attachment ended; a store that fails is logged. */
   #recordEnd(sessionId, end) {
+    this.#identities.delete(sessionId);
     try {
       this.#options.sessions?.ended(sessionId, end);
     } catch (error2) {
@@ -50008,7 +50161,7 @@ var StatusBoard = class {
 };
 
 // src/sidecar/stickers.ts
-import { createHash as createHash5, randomBytes as randomBytes12 } from "node:crypto";
+import { createHash as createHash6, randomBytes as randomBytes13 } from "node:crypto";
 import { lstat as lstat4, mkdtemp, readFile as readFile8, rm as rm5, stat as stat6, writeFile as writeFile2 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
 import path14 from "node:path";
@@ -50930,7 +51083,7 @@ var StickerService = class {
     }
     if (as === "photo") {
       const fileId = await this.#photoFileIdOf(source.path, stash.via());
-      const id = randomBytes12(9).toString("base64url");
+      const id = randomBytes13(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -50947,7 +51100,7 @@ var StickerService = class {
         throw new Error("a stashed sticker's source is a file: {path}");
       }
       const fileId = await this.#fileIdOf(prepared.localFile, stash.via());
-      const id = randomBytes12(9).toString("base64url");
+      const id = randomBytes13(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -51057,7 +51210,7 @@ var StickerService = class {
         height = png.height;
         extension = "png";
       }
-      const name = `sticker-${createHash5("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
+      const name = `sticker-${createHash6("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
       const destination = path14.join(dir, name);
       if ((await lstat4(destination).catch(() => void 0))?.isSymbolicLink()) {
         throw new Error(`${destination} is a symbolic link`);
@@ -52307,6 +52460,56 @@ function upgradeSessionSettings(db) {
   }
 }
 __name(upgradeSessionSettings, "upgradeSessionSettings");
+var SESSION_IDENTITIES_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS session_identities (
+    id           TEXT    PRIMARY KEY,  -- UUIDv7
+    name         TEXT    NOT NULL,
+    project      TEXT,
+    host         TEXT,
+    os_user      TEXT,
+    role         TEXT,
+    created_at   INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL
+  );
+`;
+var IDENTITY_SETTINGS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS identity_settings (
+    identity   TEXT    PRIMARY KEY,   -- session_identities.id
+    settings   TEXT    NOT NULL,      -- JSON object, opaque to the sidecar
+    updated_at INTEGER NOT NULL
+  );
+`;
+function nameOfLabel(label) {
+  return label.replace(/\s*\([0-9a-f]{6,}\)\s*$/i, "").trim() || label;
+}
+__name(nameOfLabel, "nameOfLabel");
+function upgradeToIdentities(db, makeId) {
+  const columns = db.prepare("PRAGMA table_info(sessions)").all();
+  if (!columns.some((column) => column.name === "identity")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN identity TEXT");
+  }
+  const rows = db.prepare("SELECT session_id, label, attached_at FROM sessions WHERE identity IS NULL").all();
+  const insert = db.prepare(`
+    INSERT INTO session_identities (id, name, created_at, last_seen_at) VALUES (?, ?, ?, ?)
+  `);
+  const link = db.prepare("UPDATE sessions SET identity = ? WHERE session_id = ?");
+  for (const row of rows) {
+    const id = makeId(row.attached_at);
+    insert.run(id, nameOfLabel(row.label), row.attached_at, row.attached_at);
+    link.run(id, row.session_id);
+  }
+  const old = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_settings'").get();
+  if (old !== void 0) {
+    db.exec(`
+      INSERT OR REPLACE INTO identity_settings (identity, settings, updated_at)
+        SELECT sessions.identity, session_settings.settings, session_settings.updated_at
+        FROM session_settings JOIN sessions ON sessions.session_id = session_settings.session_id
+        WHERE sessions.identity IS NOT NULL;
+      DROP TABLE session_settings;
+    `);
+  }
+}
+__name(upgradeToIdentities, "upgradeToIdentities");
 var KEPT_SESSIONS = 50;
 function toRecord2(row) {
   return {
@@ -52314,14 +52517,32 @@ function toRecord2(row) {
     label: row.label,
     attachedAt: row.attached_at,
     ...row.ended !== null && { ended: row.ended },
-    ...row.ended_at !== null && { endedAt: row.ended_at }
+    ...row.ended_at !== null && { endedAt: row.ended_at },
+    ...typeof row.identity === "string" && { identity: row.identity }
   };
 }
 __name(toRecord2, "toRecord");
-var LATEST = `SELECT session_id, label, attached_at, ended, ended_at FROM sessions
-                ORDER BY attached_at DESC, rowid DESC LIMIT 1`;
-function isResumable(latest, sessionId) {
-  return latest !== void 0 && latest.sessionId === sessionId && latest.ended === "dropped";
+function toIdentity(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    ...row.project !== null && { project: row.project },
+    ...row.host !== null && { host: row.host },
+    ...row.os_user !== null && { user: row.os_user },
+    ...row.role !== null && { role: row.role },
+    createdAt: row.created_at,
+    lastSeenAt: row.last_seen_at
+  };
+}
+__name(toIdentity, "toIdentity");
+var LATEST_COLUMNS = "session_id, label, attached_at, ended, ended_at";
+var latestQuery = /* @__PURE__ */ __name((withIdentity) => `SELECT ${LATEST_COLUMNS}${withIdentity ? ", identity" : ""} FROM sessions
+   ORDER BY attached_at DESC, rowid DESC LIMIT 1`, "latestQuery");
+function isResumable(latest, sessionId, identity) {
+  if (latest === void 0 || latest.ended !== "dropped") {
+    return false;
+  }
+  return latest.sessionId === sessionId || identity !== void 0 && latest.identity === identity;
 }
 __name(isResumable, "isResumable");
 var SessionStore = class {
@@ -52336,65 +52557,142 @@ var SessionStore = class {
   #saveSettings;
   #settings;
   #clearSettings;
-  #clearOthersSettings;
   #label;
-  constructor(db) {
+  #identityOf;
+  #identity;
+  #insertIdentity;
+  #touchIdentity;
+  #deleteIdentity;
+  #unlinkIdentity;
+  #makeId;
+  constructor(db, makeId) {
+    this.#makeId = makeId;
     this.#label = db.prepare("SELECT label FROM sessions WHERE session_id = ?");
+    this.#identityOf = db.prepare("SELECT identity FROM sessions WHERE session_id = ?");
     this.#upsert = db.prepare(`
-      INSERT INTO sessions (session_id, label, attached_at, ended, ended_at)
-      VALUES (?, ?, ?, NULL, NULL)
+      INSERT INTO sessions (session_id, label, attached_at, ended, ended_at, identity)
+      VALUES (?, ?, ?, NULL, NULL, ?)
       ON CONFLICT (session_id) DO UPDATE SET
-        label = excluded.label, attached_at = excluded.attached_at, ended = NULL, ended_at = NULL
+        label = excluded.label, attached_at = excluded.attached_at, ended = NULL, ended_at = NULL,
+        identity = excluded.identity
     `);
     this.#end = db.prepare(
       "UPDATE sessions SET ended = ?, ended_at = ? WHERE session_id = ? AND ended IS NULL"
     );
     this.#endOpen = db.prepare("UPDATE sessions SET ended = ?, ended_at = ? WHERE ended IS NULL");
-    this.#latest = db.prepare(LATEST);
+    this.#latest = db.prepare(latestQuery(true));
     this.#prune = db.prepare(`
       DELETE FROM sessions WHERE session_id NOT IN
         (SELECT session_id FROM sessions ORDER BY attached_at DESC, rowid DESC LIMIT ?)
     `);
     this.#saveSettings = db.prepare(`
-      INSERT INTO session_settings (session_id, settings, updated_at) VALUES (?, ?, ?)
-      ON CONFLICT (session_id) DO UPDATE SET
+      INSERT INTO identity_settings (identity, settings, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT (identity) DO UPDATE SET
         settings = excluded.settings, updated_at = excluded.updated_at
     `);
-    this.#settings = db.prepare("SELECT settings FROM session_settings WHERE session_id = ?");
-    this.#clearSettings = db.prepare("DELETE FROM session_settings WHERE session_id = ?");
-    this.#clearOthersSettings = db.prepare("DELETE FROM session_settings WHERE session_id != ?");
+    this.#settings = db.prepare("SELECT settings FROM identity_settings WHERE identity = ?");
+    this.#clearSettings = db.prepare("DELETE FROM identity_settings WHERE identity = ?");
+    this.#identity = db.prepare("SELECT * FROM session_identities WHERE id = ?");
+    this.#insertIdentity = db.prepare(`
+      INSERT INTO session_identities (id, name, project, host, os_user, created_at, last_seen_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    this.#touchIdentity = db.prepare(`
+      UPDATE session_identities SET name = ?, project = COALESCE(?, project),
+        host = COALESCE(?, host), os_user = COALESCE(?, os_user), last_seen_at = ?
+      WHERE id = ?
+    `);
+    this.#deleteIdentity = db.prepare("DELETE FROM session_identities WHERE id = ?");
+    this.#unlinkIdentity = db.prepare("UPDATE sessions SET identity = NULL WHERE identity = ?");
   }
   /**
-   * A session attached: its row opens (again), and any other open row ends
-   * `taken-over` (a takeover) or `dropped` (left open by a sidecar that died).
-   * No other session can resume after this, so their settings go.
+   * The identity a harness attaches under: the one it presented, when this
+   * store knows it; else the one its harness session last attached under (a
+   * plugin from before identities, or a harness that lost its file); else a
+   * new one. What it says about itself (name, project, host, user) is kept,
+   * as a label only.
    */
-  attached(sessionId, label, takenOverFrom, at = Date.now()) {
+  resolveIdentity(sessionId, claim, at = Date.now()) {
+    const known = this.knownIdentity(sessionId, claim.id);
+    if (known !== void 0) {
+      this.#touchIdentity.run(
+        claim.name ?? known.name,
+        claim.project ?? null,
+        claim.host ?? null,
+        claim.user ?? null,
+        at,
+        known.id
+      );
+      return { identity: this.identity(known.id) ?? known, fresh: false };
+    }
+    const id = this.#makeId(at);
+    this.#insertIdentity.run(
+      id,
+      claim.name ?? "session",
+      claim.project ?? null,
+      claim.host ?? null,
+      claim.user ?? null,
+      at,
+      at
+    );
+    return { identity: this.identity(id), fresh: true };
+  }
+  /**
+   * The identity a harness would attach under, without recording anything:
+   * the presented one when known, else the one its session last attached under.
+   */
+  knownIdentity(sessionId, presented) {
+    return (presented !== void 0 ? this.identity(presented) : void 0) ?? this.#ofSession(sessionId);
+  }
+  /** A stored identity, by id. */
+  identity(id) {
+    const row = this.#identity.get(id);
+    return row === void 0 ? void 0 : toIdentity(row);
+  }
+  #ofSession(sessionId) {
+    const row = this.#identityOf.get(sessionId);
+    return row?.identity == null ? void 0 : this.identity(row.identity);
+  }
+  /** Drops an identity and everything kept under it (`forget`); false when it was unknown. */
+  forgetIdentity(id) {
+    this.#clearSettings.run(id);
+    this.#unlinkIdentity.run(id);
+    return Number(this.#deleteIdentity.run(id).changes) > 0;
+  }
+  /**
+   * A session attached under an identity: its row opens (again), and any
+   * other open row ends `taken-over` (a takeover) or `dropped` (left open by
+   * a sidecar that died). Settings stay with their identities.
+   */
+  attached(sessionId, label, identity, takenOverFrom, at = Date.now()) {
     if (takenOverFrom !== void 0 && takenOverFrom !== sessionId) {
       this.#end.run("taken-over", at, takenOverFrom);
     }
     this.#endOpen.run("dropped", at);
-    this.#upsert.run(sessionId, label, at);
+    this.#upsert.run(sessionId, label, at, identity ?? null);
     this.#prune.run(KEPT_SESSIONS);
-    this.#clearOthersSettings.run(sessionId);
   }
   /**
    * A session's attachment ended (only an open one; a later end never rewrites
-   * it). Its settings are kept only if it dropped, for it to resume them.
+   * it). A deliberate detach clears what its identity kept; a drop or a
+   * takeover keeps it, for the same session to have back when it attaches again.
    */
   ended(sessionId, end, at = Date.now()) {
     this.#end.run(end, at, sessionId);
-    if (end !== "dropped") {
-      this.#clearSettings.run(sessionId);
+    if (end === "disconnected") {
+      const identity = this.#ofSession(sessionId);
+      if (identity !== void 0) {
+        this.#clearSettings.run(identity.id);
+      }
     }
   }
-  /** Records the session's runtime settings (a JSON object), replacing what it had. */
-  saveSettings(sessionId, settings, at = Date.now()) {
-    this.#saveSettings.run(sessionId, settings, at);
+  /** Records an identity's runtime settings (a JSON object), replacing what it had. */
+  saveSettings(identity, settings, at = Date.now()) {
+    this.#saveSettings.run(identity, settings, at);
   }
-  /** The session's recorded runtime settings (JSON), if any. */
-  settings(sessionId) {
-    const row = this.#settings.get(sessionId);
+  /** An identity's recorded runtime settings (JSON), if any. */
+  settings(identity) {
+    const row = this.#settings.get(identity);
     return row?.settings;
   }
   /** The label a session last attached with, if it ever attached. */
@@ -52412,8 +52710,8 @@ var SessionStore = class {
     return row === void 0 ? void 0 : toRecord2(row);
   }
   /** Whether this session may attach again by itself (see {@link isResumable}). */
-  resumable(sessionId) {
-    return isResumable(this.latest(), sessionId);
+  resumable(sessionId, identity) {
+    return isResumable(this.latest(), sessionId, identity);
   }
 };
 
@@ -53178,7 +53476,7 @@ function storePath(bot, dir = dataDir()) {
   return path15.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 41;
+var SCHEMA_VERSION = 42;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -53499,7 +53797,7 @@ var MessageStore = class _MessageStore {
     this.polls = new PollStore(db);
     this.admin = new AdminStore(db);
     this.widgets = new WidgetStore(db);
-    this.sessions = new SessionStore(db);
+    this.sessions = new SessionStore(db, (at) => uuidv7(at));
     this.welcome = new WelcomeStore(db);
     this.usage = new UsageStore(db);
     this.boosts = new BoostStore(db);
@@ -53630,7 +53928,9 @@ var MessageStore = class _MessageStore {
     upgradeWidgets(db);
     db.exec(SESSIONS_SCHEMA);
     upgradeTags(db);
-    db.exec(SESSION_SETTINGS_SCHEMA);
+    if (version < 42) {
+      db.exec(SESSION_SETTINGS_SCHEMA);
+    }
     db.exec(PEERS_SCHEMA);
     db.exec(MANAGED_BOTS_SCHEMA);
     db.exec(ACCESS_REQUESTS_SCHEMA);
@@ -53668,6 +53968,11 @@ var MessageStore = class _MessageStore {
     db.exec(STICKER_STASH_SCHEMA);
     if (version > 0 && version < 41) {
       db.exec("DELETE FROM sticker_stash");
+    }
+    db.exec(SESSION_IDENTITIES_SCHEMA);
+    db.exec(IDENTITY_SETTINGS_SCHEMA);
+    if (version < 42) {
+      upgradeToIdentities(db, (at) => uuidv7(at));
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);

@@ -72,6 +72,8 @@ In Claude Code:
 | ------------------------------------------------------------ | -------------------------------------------------------------- |
 | `/teleclaude connect [bot]`                                  | Attach this session to a bot (taking over from another one)    |
 | `/teleclaude disconnect [bot]`                               | Detach this session                                            |
+| `/teleclaude connect [bot] takeover`                         | Connect even when a live session holds this identity           |
+| `/teleclaude forget [bot]`                                   | Detach and drop this session's identity and what it held       |
 | `/teleclaude status [bot]`                                   | The bot, its polling, the attached session, transcription      |
 | `/teleclaude resume [bot]`                                   | Resume polling after another program took the bot              |
 | `/teleclaude restart [bot]`                                  | Restart the bot's sidecar (a new build) and attach again       |
