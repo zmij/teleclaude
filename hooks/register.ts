@@ -145,7 +145,7 @@ interface WatchEvent {
     source: "github";
     repo: string;
     kind: "issue" | "pr";
-    action: "opened" | "closed" | "reopened" | "merged";
+    action: "opened" | "closed" | "reopened" | "merged" | "ready";
     number: number;
     title: string;
     author?: string;

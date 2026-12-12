@@ -724,6 +724,8 @@ presses it, with the GitHub sign-in they made in an app. A session adds it to `b
   direct link (`apps.direct-link`) only the notice is shown.
 - Sign-ins are the bot's, one per person, so signing in through any app's `github-user` route
   serves every Approve button.
+- A [GitHub watch](watch.md#approve-buttons-on-posts) can put the button under its own posts of
+  pull requests opened or marked ready for review (`approve-button: { app }`).
 
 Not yet: sandboxed apps (404), signing in through the system browser where the webview can't
 reach GitHub (Telegram Web; see the design's live tests), and other write actions (request

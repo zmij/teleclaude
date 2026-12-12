@@ -69,7 +69,7 @@ import {
   pollingStopDetail,
 } from "./alerts.js";
 import { appTokenKey } from "./app-tokens.js";
-import { ApproveButtons, type ApprovePressAnswer } from "./approve-buttons.js";
+import { ApproveButtons, type ApprovePressAnswer, watchPostButtons } from "./approve-buttons.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { BoostService } from "./boosts.js";
@@ -3034,12 +3034,41 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       server.notifyAttached(event);
       return true;
     },
-    post: async (chatId, threadId, text) => {
-      const messageIds = await telegram.send(chatId, text.text, {
-        threadId,
-        entities: text.entities,
-        silent: true,
-      });
+    post: async (chatId, threadId, text, approve) => {
+      const sendWith = (keyboard: InlineKeyboard | undefined) =>
+        telegram.send(chatId, text.text, {
+          threadId,
+          entities: text.entities,
+          silent: true,
+          replyMarkup: keyboard,
+        });
+      let messageIds: number[];
+      if (approve === undefined) {
+        messageIds = await sendWith(undefined);
+      } else {
+        const buttons = watchPostButtons(
+          approve,
+          apps?.directLink({ id: approve.app }, `pr-${approve.pr}`),
+        );
+        try {
+          messageIds = await withButtons(chatId, { buttons: buttons.approve }, false, sendWith);
+        } catch (error) {
+          // The Approve button couldn't be made (set-up, or GitHub): post without it.
+          events
+            .child("watch")
+            .warn(
+              "watch.approve_button_failed",
+              "a watch post went out without its Approve button",
+              { repo: approve.repo, number: approve.pr, error: (error as Error).message },
+            );
+          messageIds = await withButtons(
+            chatId,
+            buttons.linkOnly === undefined ? undefined : { buttons: buttons.linkOnly },
+            false,
+            sendWith,
+          );
+        }
+      }
       recordSent({ chatId, threadId, messageIds, text: text.text, by: "sidecar" });
     },
     now,

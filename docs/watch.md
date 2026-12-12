@@ -33,6 +33,7 @@ telegram:
             topic: 57 # optional: a forum topic in that chat
             text: "{icon} {repo}#{number} {kind} {action}: {title}\n{url}" # optional
             format: plain # optional: plain (default), markdown or html
+            approve-button: { app: github-board } # optional: an Approve button under PRs (below)
           someone/library:
             route: triage
             instructions: Post new issues labelled "bug"; skip the rest.
@@ -41,7 +42,9 @@ telegram:
 ```
 
 The events are `issue-opened`, `issue-closed`, `issue-reopened`, `pr-opened`, `pr-closed`
-(closed without merging), `pr-merged` and `pr-reopened`.
+(closed without merging), `pr-merged`, `pr-reopened` and `pr-ready-for-review` (a draft pull
+request marked ready; turning one back into a draft is not an event). A pull request opened as a
+draft is still `pr-opened`.
 
 The placeholders of a deterministic `text` are:
 
@@ -52,6 +55,24 @@ The placeholders of a deterministic `text` are:
 - `{labels}` and `{url}`.
 
 The values go in as plain text, after formatting, so a title can never add formatting or links.
+
+### Approve buttons on posts
+
+With `approve-button: { app: <app id> }` on a deterministic watch, its post of a pull request
+**opened** (not as a draft) or **marked ready for review** carries two buttons:
+
+- **✅ Approve #n**: approves the pull request as whoever presses it, tapped twice, through the
+  GitHub sign-in they made in that app ([Approve buttons](apps.md#approve-buttons): the head is
+  read when the post goes out, with the same checks, audit and `notify`).
+- **Open in app**: the app's direct link at that pull request (`t.me/<bot>?startapp=<app>__pr-<n>`),
+  for looking at it, or signing in, first. Only with a direct link (`apps.direct-link`).
+
+Posts of other events, drafts and issues carry no buttons. The config is refused unless the
+watch's route is `deterministic`, the bot has `apps:`, `github.user-auth` with
+`actions: [approve]`, and the repository in `github.repos`. The app itself (and its `github-user`
+route for the repository) is checked when a post goes out: if the button can't be made then, the
+post goes out without it (with the link, if any) and the sidecar logs
+`watch.approve_button_failed`.
 
 Helper routes take their definition as everywhere else: `instructions` (or `instructions-file`)
 and `model`, or a `triage:` / `delegate:` map. See [delegation](delegation.md#routes).
@@ -97,7 +118,8 @@ That endpoint covers pull requests too, including whether one was merged.
   recently updated items. Nothing that happened before it is news.
 - **Afterwards:** each poll asks for what changed since the latest `updated_at` seen. An event is
   a change of state: opened, closed, reopened or merged. An issue that was only edited or
-  commented on is not an event.
+  commented on is not an event. A draft pull request is kept as `draft`, so marking it ready for
+  review is a change.
 - **Unchanged repositories:** an unchanged request is repeated with its ETag, and GitHub answers
   `304`.
 - **Restarts:** the store keeps the cursor and the states seen (schema 31). After a restart, the

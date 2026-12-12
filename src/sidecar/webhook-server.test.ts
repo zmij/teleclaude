@@ -45,11 +45,12 @@ function issuePayload(action: string, overrides: Record<string, unknown> = {}): 
   };
 }
 
-function pullPayload(action: string, merged: boolean): unknown {
+function pullPayload(action: string, merged: boolean, draft = false): unknown {
   return {
     action,
     repository: { full_name: "zmij/teleclaude" },
     pull_request: {
+      draft,
       number: 7,
       title: "feat: things",
       user: { login: "bot" },
@@ -95,6 +96,25 @@ describe("webhookEvent", () => {
     expect(webhookEvent("pull_request", pullPayload("reopened", false))).toMatchObject({
       action: "reopened",
     });
+  });
+
+  it("tells a pull request opened as a draft, and one marked ready for review", () => {
+    expect(webhookEvent("pull_request", pullPayload("opened", false, true))).toMatchObject({
+      action: "opened",
+      draft: true,
+    });
+    expect(webhookEvent("pull_request", pullPayload("opened", false))).not.toHaveProperty("draft");
+    expect(webhookEvent("pull_request", pullPayload("ready_for_review", false))).toMatchObject({
+      kind: "pr",
+      action: "ready",
+      state: "open",
+      number: 7,
+    });
+    // Back to a draft is not news, and ready_for_review is a pull request action only.
+    expect(
+      webhookEvent("pull_request", pullPayload("converted_to_draft", false, true)),
+    ).toBeUndefined();
+    expect(webhookEvent("issues", issuePayload("ready_for_review"))).toBeUndefined();
   });
 
   it("ignores other actions, events and malformed bodies", () => {

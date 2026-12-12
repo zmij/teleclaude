@@ -11,6 +11,7 @@ import {
   type WatchConfig,
   type WatchItemEvent,
   type WatchSessionEvent,
+  wantsApproveButton,
   watchValues,
 } from "../shared/watch.js";
 import { renderTemplate } from "../shared/welcome.js";
@@ -33,13 +34,29 @@ export interface WatchDeps {
   toSession: (event: WatchSessionEvent | WatchBacklogEvent) => boolean;
   /** The bot's stale-after (0: off): queued events older than this are summarised. */
   staleAfterMs?: () => number;
-  /** Posts a deterministic watch's text. */
-  post: (chatId: number, threadId: number | undefined, text: Formatted) => Promise<void>;
+  /**
+   * Posts a deterministic watch's text; with `approve`, under it a double-tap
+   * Approve button for that pull request (through the app's sign-in) and a
+   * link opening the app at it.
+   */
+  post: (
+    chatId: number,
+    threadId: number | undefined,
+    text: Formatted,
+    approve?: WatchApprove,
+  ) => Promise<void>;
   now?: () => number;
   /** The GitHub API's base URL (tests point it elsewhere; nothing reaches GitHub there). */
   api?: string;
   /** The first poll this long after start (default 10 s). */
   startDelayMs?: number;
+}
+
+/** The pull request a watch's post offers to approve, and the app whose sign-in does it. */
+export interface WatchApprove {
+  repo: string;
+  pr: number;
+  app: string;
 }
 
 /** The longest wait after repeated failures. */
@@ -274,8 +291,12 @@ export class WatchService {
     const log = this.#deps.events;
     const attributes = this.#attributes(watch, event);
     const text = renderTemplate(watch.text, watch.format, watchValues(event));
+    const approve =
+      watch.approveButton !== undefined && wantsApproveButton(watch, event)
+        ? { repo: event.repo, pr: event.number, app: watch.approveButton.app }
+        : undefined;
     try {
-      await this.#deps.post(watch.chat, watch.topic, text);
+      await this.#deps.post(watch.chat, watch.topic, text, approve);
       log.info("watch.posted", "posted a watch event", attributes);
     } catch (error) {
       log.warn("watch.post_failed", "posting a watch event failed", {
