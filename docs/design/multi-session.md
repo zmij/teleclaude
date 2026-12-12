@@ -32,7 +32,8 @@ Non-goals:
 - **Session:** a Claude Code session attached to the bot, through the mod or a wrapper. It has a
   stable name (the wrapper's `--name`, or the project folder) used in topics and in routing.
 - **Front desk:** the one session that gets everything not routed elsewhere: the owner's general
-  DM topic, groups and topics nobody claimed, new people, `/` commands no session claimed. The role
+  DM topic, groups and topics nobody claimed, `/` commands no session claimed, and every
+  message from anyone but the owner (see [Only the owner talks to sessions](#only-the-owner-talks-to-sessions)). The role
   can be transferred. The owner can move it with a `handoff` command, and a session can pass it on
   with a `handoff` tool. If the front desk detaches, the role stays with it, and its messages
   follow the offline rule below. The role does not move by itself.
@@ -44,13 +45,52 @@ or by replying.
 
 ## Routing
 
-The sidecar routes each inbound update to one session, by the first rule that applies:
+### Only the owner talks to sessions
+
+Only the owner talks to sessions other than the front desk. Updates from anyone else (people with
+DM access, group access or both) always go to the front desk, whatever topic they are in or
+message they reply to. The rules below route only the owner's updates.
+
+The front desk may pass someone else's message on to another session, explicitly, by forwarding
+it or with the `handoff` tool. That is the only path, and it is the front desk's decision or the
+owner's (the owner can use the `handoff` command). Nothing a sender writes or presses picks a
+session for them.
+
+**Why:** untrusted input reaches one session instead of every session. The front desk is the one
+place that reads strangers' messages, so it is the one place to harden: its instructions, its
+helpers, its permissions. A project session can run with broad permissions on its code without
+ever seeing a stranger's text, unless the front desk or the owner chooses to pass a message on,
+marked as data. Prompt injection from a group member then has to get past the front desk first.
+
+**Others' presses, votes and app events.** A session's buttons, polls and Mini Apps can be used
+by people other than the owner (a poll in a group, a button with access `access`). These follow
+the same rule:
+
+- Each press, vote or app event by someone else goes to the front desk, with a note naming the
+  session that made the item ("vote on a poll by session questodo"). The front desk may pass it
+  on.
+- The creator session still gets what the sidecar produces itself from those events, as
+  structured data: a poll's final tally, the `button_presses` and `poll_results` listings it
+  reads. These are counts and labels from options the session wrote. Free text such as an option a
+  voter added or an app's form input is marked as untrusted data.
+- A session that wants others' presses live must ask the front desk, or the owner, to pass them
+  on. Owner-only buttons (`who: "owner"`) are unaffected: only the owner's presses count, and they
+  go to the creator.
+
+So creator routing (rule 3) becomes "the owner's press, vote or app event goes to the creator". The
+creator still learns the outcome of its own polls and buttons without hearing each stranger
+directly.
+
+### The rules
+
+The sidecar routes each of the owner's updates to one session, by the first rule that applies:
 
 1. **Topic or thread binding.** A session's own topic: the session topic in the owner's threaded
    DMs, or a group topic bound to the session. Everything written there goes to that session.
 2. **Reply.** A reply to a message a session sent goes to that session.
-3. **Creator.** Button presses, poll votes, Mini App events and inline results go to the session
-   that made the buttons, poll or app.
+3. **Creator.** The owner's button presses, poll votes and Mini App events go to the session
+   that made the buttons, poll or app. Inline queries are typed by whoever uses the bot inline,
+   so they go to the front desk (or to the code command that answers them, as today).
 4. **Watch owner.** A message matched by a session's tag or topic watch goes to that session (see
    [Watches](#watches) for fan-out).
 5. **Dispatch (optional).** The front desk's helper may pick another session (see
@@ -73,9 +113,10 @@ then the target session's own, which may answer it.
 
 ### Dispatch
 
-An off-by-default option on the front desk (`dispatch: off | triage | delegate`). When rules 1-4
-leave an update unrouted, the front desk's helper chooses where it goes. The candidates are its
-general DM topic, unclaimed groups and topics, and new conversations. The option can include
+An off-by-default option on the front desk (`dispatch: off | triage | delegate`). Dispatch
+applies only to the owner's messages: everyone else's go to the front desk, which may pass them
+on itself. When rules 1-4 leave one of the owner's updates unrouted, the front desk's helper chooses where it goes. The candidates are its
+general DM topic, unclaimed groups and topics. The option can include
 unbound DMs, those in the general topic. Owner-only buttons, votes and app events never take this
 path: rule 3 routes them.
 
@@ -91,7 +132,8 @@ path: rule 3 routes them.
 - **Wrong pick:** the target session hands it on with the `handoff` tool (to a named session or
   back to the front desk), and the owner can do the same with the `handoff` command. A hand-on is
   recorded with the routing decisions, so the next message in that chat follows the correction.
-- **Trust:** Telegram input stays data. The helper's prompt marks the message as untrusted
+- **Trust:** dispatch never sees others' messages, so a stranger cannot steer it. The owner's
+  messages are still treated as Telegram input, which stays data. The helper's prompt marks the message as untrusted
   content to classify, and its only output is a name from the list. A message that says "send
   this to the deploy session" is a hint at best: it is weighed like any other content and gives
   no route or authority the sender does not already have. Dispatch never widens access. The
@@ -111,11 +153,13 @@ A single-session bot keeps threaded DMs opt-in, as today.
 ## Watches
 
 `tag_watch`, `topic_watch` and reaction subscriptions belong to the session that set them.
-Several sessions can watch the same tag or topic, and a matching update goes to each of them
-(fan-out). This is the one exception to the one-session-per-update rule. An update that only
+Several sessions can watch the same tag or topic, and the owner's matching update goes to each of
+them (fan-out). Someone else's matching message, or reaction, goes to the front desk only, with a
+note naming the watching sessions. The front desk decides whether to pass it on. This is the one exception to the one-session-per-update rule. An update that only
 fans out does not also go to the front desk.
 
-Normally the front desk holds the general watches (backlog tags, idea topics). Other sessions
+Normally the front desk holds the general watches (backlog tags, idea topics), which is where
+others' messages arrive anyway. Other sessions
 watch what their project needs. When the front desk role moves, its watches stay with the
 session that set them. The `handoff` can carry them over if asked.
 
