@@ -717,6 +717,8 @@ interface CtlResult {
   message?: string;
   bot?: string;
   running?: boolean;
+  /** The sessions attached to the bot, front desk first (`sessions`). */
+  sessions?: AttachedSessionView[];
   status?: {
     registered: boolean;
     attached: boolean;
@@ -726,6 +728,8 @@ interface CtlResult {
     attachedLabel?: string;
     /** The attached session's identity (#225). */
     attachedIdentity?: { id: string; name: string };
+    /** Every attached session, front desk first, when more than one is (#225). */
+    attachedSessions?: AttachedSessionView[];
     /** The sidecar's process id. */
     pid?: number;
     polling?: boolean;
@@ -996,11 +1000,12 @@ const TRANSCRIPTION_USAGE =
 const HELP = [
   "teleclaude: talk to this Claude Code session from Telegram.",
   "",
-  "  /teleclaude connect [bot]       attach this session to a bot (taking over from another one)",
-  "  /teleclaude connect [bot] takeover   ... even from a live session under the same identity",
+  "  /teleclaude connect [bot]       attach this session to a bot (beside any already attached)",
+  "  /teleclaude connect [bot] takeover   ... as the front desk, replacing a live session under",
+  "                                  the same identity",
   "  /teleclaude disconnect [bot]    detach it",
   "  /teleclaude forget [bot]        detach it and drop its identity with the bot, and all it held",
-  "  /teleclaude status [bot]        the bot, its polling, the attached session, transcription",
+  "  /teleclaude status [bot]        the bot, its polling, the attached sessions, transcription",
   "  /teleclaude resume [bot]        resume polling after another program took the bot",
   "  /teleclaude restart [bot]       restart the bot's sidecar (after updating teleclaude, or when it misbehaves) and attach again",
   "  /teleclaude delegate [bot] [off|triage|delegate|delegate+triage]   let helpers answer routine messages",
@@ -1410,6 +1415,8 @@ const CONNECT_TOOL_NAME = "mcp__teleclaude__connect";
 const DISCONNECT_TOOL_NAME = "mcp__teleclaude__disconnect";
 const RESTART_TOOL_NAME = "mcp__teleclaude__restart";
 const STATUS_TOOL_NAME = "mcp__teleclaude__status";
+const SESSIONS_TOOL = "sessions";
+const SESSIONS_TOOL_NAME = "mcp__teleclaude__sessions";
 const DOCTOR_TOOL_NAME = "mcp__teleclaude__doctor";
 const ESCALATE_TOOL_NAME = "mcp__teleclaude__escalate";
 const POLL_TOOL_NAME = "mcp__teleclaude__poll";
@@ -3479,6 +3486,23 @@ export const register: Register = (on, options) => {
         isDeferred: false,
       });
       await $.tool.register({
+        name: SESSIONS_TOOL,
+        description:
+          "Read-only: the sessions attached to a teleclaude bot, front desk first (the session " +
+          "that gets new Telegram messages), with each one's name, project, host and user, when " +
+          "it attached, and which one is this session.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            bot: {
+              type: "string",
+              description: "The bot; defaults to the project's bot (see /teleclaude bots).",
+            },
+          },
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
         name: "doctor",
         description:
           "Read-only: check teleclaude's setup (the same as /teleclaude doctor): the config file and " +
@@ -3790,6 +3814,18 @@ export const register: Register = (on, options) => {
   on("tool.run", { tool: STATUS_TOOL_NAME }, ($, e) =>
     connectionTool($, STATUS_TOOL_NAME, e),
   ).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: status failed" }));
+  on("tool.run", { tool: SESSIONS_TOOL_NAME }, async ($, e) => {
+    if (startupProblem !== undefined) {
+      return { deny: `teleclaude could not start in this session: ${startupProblem}` };
+    }
+    const input = e as unknown as { bot?: unknown };
+    const bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : await defaultBot($);
+    if (bot === undefined) {
+      return { deny: "teleclaude: no default bot for this project; name one" };
+    }
+    const text = await sessionsOf($, bot);
+    return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sessions failed" }));
   on("tool.run", { tool: DOCTOR_TOOL_NAME }, async ($, e) => {
     if (startupProblem !== undefined) {
       return { deny: `teleclaude could not start in this session: ${startupProblem}` };
@@ -7397,6 +7433,61 @@ async function holdingsText($: EngineInterface): Promise<string | undefined> {
   );
 }
 
+/** A session attached to a bot, as the sidecar lists it (#225). */
+interface AttachedSessionView {
+  identity?: string;
+  name: string;
+  label: string;
+  project?: string;
+  host?: string;
+  user?: string;
+  attachedAt: number;
+  frontDesk: boolean;
+  wrapped?: boolean;
+  self?: boolean;
+}
+
+/** One line per attached session: the front desk first, this session marked. */
+function describeSessions(sessions: AttachedSessionView[], now: number): string[] {
+  return sessions.map((session) => {
+    const where = [
+      session.project,
+      session.user !== undefined && session.host !== undefined
+        ? `${session.user}@${session.host}`
+        : (session.host ?? session.user),
+    ]
+      .filter((part): part is string => part !== undefined && part !== "")
+      .join(", ");
+    const marks = [
+      session.frontDesk ? "front desk" : "",
+      session.self === true ? "this session" : "",
+      session.wrapped === true ? "headless" : "",
+    ].filter(Boolean);
+    return (
+      `  • ${session.name}${where === "" ? "" : ` (${where})`}` +
+      `, attached ${shortAge(now - session.attachedAt)} ago` +
+      (marks.length > 0 ? ` [${marks.join(", ")}]` : "") +
+      (session.identity === undefined ? "" : ` — ${session.identity}`)
+    );
+  });
+}
+
+/** The sessions attached to a bot, for the read-only sessions tool. */
+async function sessionsOf($: EngineInterface, bot: string): Promise<string> {
+  const result = await ctl($, ["sessions"], bot);
+  if (!result.ok) {
+    return failure(result);
+  }
+  const sessions = result.sessions ?? [];
+  if (sessions.length === 0) {
+    return `No session is attached to ${bot}.`;
+  }
+  return [
+    `Sessions attached to ${bot} (${sessions.length}); new messages go to the front desk:`,
+    ...describeSessions(sessions, Date.now()),
+  ].join("\n");
+}
+
 /** " as <name>" for the status, when the attached session has an identity. */
 function identityNote(identity: { id: string; name: string } | undefined): string {
   return identity === undefined ? "" : ` as ${identity.name}`;
@@ -8134,6 +8225,10 @@ function describeStatus(
         : "No session is connected.",
     );
     lines.push(`Run /teleclaude connect ${result.bot} to connect this session.`);
+  }
+  if (status?.attachedSessions !== undefined && status.attachedSessions.length > 1) {
+    lines.push(`Attached sessions (${status.attachedSessions.length}):`);
+    lines.push(...describeSessions(status.attachedSessions, now));
   }
   if (status?.tags !== undefined && status.tags.watches.length > 0) {
     lines.push(

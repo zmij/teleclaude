@@ -163,29 +163,129 @@ describe("sidecar IPC with several sessions", () => {
     expect(owner.sent).toEqual(["Attached to project-a."]);
   });
 
-  it("transfers attachment without restarting anything", async () => {
+  it("attaches a second session beside the first, which stays the front desk", async () => {
     const a = await session("a");
     const b = await session("b");
 
     await ctl({ type: "attach", sessionId: "a" });
     await ctl({ type: "attach", sessionId: "b" });
-    await server.deliverMessage(incoming("for b"));
+    await server.deliverMessage(incoming("for the front desk"));
 
-    await vi.waitFor(() => expect(b.events).toEqual([{ type: "attached" }, messageEvent("for b")]));
-    expect(a.events).toEqual([
-      { type: "attached" },
-      { type: "detached", reason: "taken-over", by: "project-b" },
+    await vi.waitFor(() =>
+      expect(a.events).toEqual([{ type: "attached" }, messageEvent("for the front desk")]),
+    );
+    expect(b.events).toEqual([{ type: "attached" }]);
+    expect(owner.sent).toEqual([
+      "Attached to project-a.",
+      "Attached to project-b. project-a stays the front desk.",
     ]);
-    const status = await ctl({ type: "status", sessionId: "a" });
+    const listed = [
+      {
+        name: "project-a",
+        label: "project-a",
+        attachedAt: expect.any(Number),
+        frontDesk: true,
+      },
+      {
+        name: "project-b",
+        label: "project-b",
+        attachedAt: expect.any(Number),
+        frontDesk: false,
+        self: true,
+      },
+    ];
+    const status = await ctl({ type: "status", sessionId: "b" });
     expect(status.status).toEqual({
       registered: true,
-      attached: false,
-      attachedLabel: "project-b",
+      attached: true,
+      attachedLabel: "project-a",
+      attachedSessions: listed,
       pid: process.pid,
       polling: true,
       connections: 3,
       sessions: 2,
     });
+    expect((await ctl({ type: "sessions", sessionId: "b" })).sessions).toEqual(listed);
+    // Both may act: each request is checked against the session that sent it.
+    await ctl({ type: "send", sessionId: "b", text: "from b" });
+    expect(owner.sent.at(-1)).toBe("from b");
+  });
+
+  it("hands the front desk to the next oldest session when it leaves", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await ctl({ type: "attach", sessionId: "a" });
+    await ctl({ type: "attach", sessionId: "b" });
+
+    a.bridge.close();
+    await vi.waitFor(() =>
+      expect(owner.sent).toContain("project-a disconnected. project-b is now the front desk."),
+    );
+    await server.deliverMessage(incoming("for b now"));
+    await vi.waitFor(() =>
+      expect(b.events).toEqual([{ type: "attached" }, messageEvent("for b now")]),
+    );
+  });
+
+  it("routes a press or a vote to the session that made the message or poll", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await ctl({ type: "attach", sessionId: "a" });
+    await ctl({ type: "attach", sessionId: "b" });
+    const sent = await ctl({
+      type: "send",
+      sessionId: "b",
+      text: "pick one",
+      buttons: [[{ text: "Yes", label: "yes" }]],
+    });
+    const messageId = sent.sent?.messageIds[0] as number;
+    const press = (id: number) =>
+      ({
+        type: "button-press",
+        chatId: OWNER_CHAT,
+        messageId: id,
+        text: "Yes",
+        label: "yes",
+        user: { id: OWNER_CHAT, name: "Owner", access: "owner" },
+      }) as const;
+
+    server.buttonPressed(press(messageId));
+    await vi.waitFor(() => expect(b.events).toContainEqual(press(messageId)));
+    expect(a.events).not.toContainEqual(press(messageId));
+
+    // A press under a message nobody remembers making goes to the front desk.
+    server.buttonPressed(press(9999));
+    await vi.waitFor(() => expect(a.events).toContainEqual(press(9999)));
+
+    // Once the maker is gone, the front desk gets its presses too.
+    b.bridge.close();
+    await vi.waitFor(() => expect(server.sessions).toBe(1));
+    server.buttonPressed(press(messageId));
+    await vi.waitFor(() => expect(a.events).toContainEqual(press(messageId)));
+  });
+
+  it("tells every attached session that polling stopped", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await ctl({ type: "attach", sessionId: "a" });
+    await ctl({ type: "attach", sessionId: "b" });
+
+    server.notifyAttached({ type: "polling-resumed" });
+    await vi.waitFor(() => expect(a.events).toContainEqual({ type: "polling-resumed" }));
+    await vi.waitFor(() => expect(b.events).toContainEqual({ type: "polling-resumed" }));
+  });
+
+  it("makes a session the front desk when it takes over on purpose", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await ctl({ type: "attach", sessionId: "a" });
+    await ctl({ type: "attach", sessionId: "b", takeover: true });
+    await server.deliverMessage(incoming("for b"));
+
+    await vi.waitFor(() => expect(b.events).toEqual([{ type: "attached" }, messageEvent("for b")]));
+    // a stays attached, no longer the front desk.
+    expect(a.events).toEqual([{ type: "attached" }]);
+    expect((await ctl({ type: "status", sessionId: "a" })).status?.attached).toBe(true);
   });
 
   it("lets only the attached session send, enforced by the sidecar", async () => {
@@ -211,22 +311,17 @@ describe("sidecar IPC with several sessions", () => {
     });
   });
 
-  it("refuses a re-attach while another session is attached, and allows it when free", async () => {
+  it("re-attaches beside another session, and says it reconnected", async () => {
     const a = await session("a");
     await session("b");
     await ctl({ type: "attach", sessionId: "b" });
 
-    await expect(ctl({ type: "attach", sessionId: "a", ifUnattached: true })).rejects.toMatchObject(
-      {
-        code: "taken",
-        message: "project-b is attached to this bot",
-      },
-    );
-    await ctl({ type: "detach", sessionId: "b" });
     await ctl({ type: "attach", sessionId: "a", ifUnattached: true });
 
     await vi.waitFor(() => expect(a.events).toEqual([{ type: "attached" }]));
-    expect(owner.sent.at(-1)).toBe("Attached to project-a (reconnected).");
+    expect(owner.sent.at(-1)).toBe(
+      "Attached to project-a (reconnected). project-b stays the front desk.",
+    );
   });
 
   it("refuses to attach a session without a live bridge", async () => {
@@ -506,6 +601,41 @@ describe("sidecar IPC with several sessions", () => {
       expect(wrapped.events[0]).toMatchObject({ text: "thread 77" });
       await vi.waitFor(() => expect(a.events).toHaveLength(2));
       expect(a.events[1]).toMatchObject({ text: "thread 5" });
+    });
+
+    it("gets the owner's messages in its topic even when another session is the front desk", async () => {
+      await server.close();
+      server = new SidecarServer({
+        messenger: owner,
+        ownerChatId: OWNER_CHAT,
+        canSendTo: (chatId) => chatId === OWNER_CHAT,
+        wrapperTopic: async () => 77,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+      });
+      await server.listen(socketPath);
+      const a = await session("a");
+      await session("b");
+      await ctl({ type: "attach", sessionId: "a" });
+      await ctl({ type: "attach", sessionId: "b" });
+      const wrapped = await wrapper("b");
+
+      await server.deliverMessage({
+        ...incoming("for b's topic"),
+        chat: { id: OWNER_CHAT, type: "private", threadId: 77 },
+      });
+      await server.deliverMessage(incoming("for the front desk"));
+
+      await vi.waitFor(() => expect(wrapped.events).toHaveLength(1));
+      expect(wrapped.events[0]).toMatchObject({ text: "for b's topic" });
+      await vi.waitFor(() =>
+        expect(a.events).toEqual([{ type: "attached" }, messageEvent("for the front desk")]),
+      );
+      const listed = await ctl({ type: "sessions", sessionId: "a" });
+      expect(listed.sessions?.map((s) => [s.label, s.frontDesk, s.wrapped ?? false])).toEqual([
+        ["project-a", true, false],
+        ["project-b", false, true],
+      ]);
     });
 
     it("hands the owner's messages back to the bridge once the wrapper is gone", async () => {
@@ -792,7 +922,7 @@ describe("sidecar IPC: resuming after a session restarts", () => {
     expect(store.sessions.latest()).toMatchObject({ ended: "disconnected" });
   });
 
-  it("refuses a resume after another session took over", async () => {
+  it("resumes beside a session that attached meanwhile", async () => {
     const a = await session("a");
     await ctl({ type: "attach", sessionId: "a" });
     a.close();
@@ -801,17 +931,32 @@ describe("sidecar IPC: resuming after a session restarts", () => {
     await ctl({ type: "attach", sessionId: "b" });
 
     await session("a");
-    await expect(ctl({ type: "attach", sessionId: "a", resume: true })).rejects.toMatchObject({
-      code: "not-resumable",
-    });
+    await ctl({ type: "attach", sessionId: "a", resume: true });
+    expect((await ctl({ type: "status", sessionId: "a" })).status?.attached).toBe(true);
     expect((await ctl({ type: "status", sessionId: "b" })).status?.attached).toBe(true);
+    expect(owner.sent.at(-1)).toBe(
+      "Attached to project-a (reconnected). project-b stays the front desk.",
+    );
   });
 
-  it("records a takeover, so the session that lost the bot does not take it back", async () => {
+  it("records a takeover, so the session that lost its place does not take it back", async () => {
+    const a = await session("a");
+    const first = await ctl({ type: "attach", sessionId: "a" });
+    // Another session takes over a's identity on purpose.
+    await session("a2");
+    await ctl({
+      type: "attach",
+      sessionId: "a2",
+      identity: { id: first.identity?.id ?? "" },
+      takeover: true,
+    });
+    a.close();
     await session("a");
-    await session("b");
-    await ctl({ type: "attach", sessionId: "a" });
-    await ctl({ type: "attach", sessionId: "b" });
+    await expect(ctl({ type: "attach", sessionId: "a", resume: true })).rejects.toMatchObject({
+      code: "taken",
+    });
+    // Its own attachment ended in the takeover, so it stays refused once a2 is gone too.
+    await ctl({ type: "detach", sessionId: "a2" });
     await expect(ctl({ type: "attach", sessionId: "a", resume: true })).rejects.toMatchObject({
       code: "not-resumable",
     });
@@ -877,12 +1022,14 @@ describe("sidecar IPC: resuming after a session restarts", () => {
     expect((await ctl({ type: "attach", sessionId: "a" })).settings).toBeUndefined();
   });
 
-  it("keeps the settings of a session another one took over from, for when it comes back", async () => {
-    await session("a");
+  it("keeps the settings of a session that dropped while another stayed, for when it comes back", async () => {
+    const a = await session("a");
     await session("b");
     const first = await ctl({ type: "attach", sessionId: "a" });
     await ctl({ type: "settings", sessionId: "a", settings: SETTINGS });
     await ctl({ type: "attach", sessionId: "b" });
+    a.close();
+    await vi.waitFor(() => expect(store.sessions.resumable("a")).toBe(true));
     // Its harness restarted under a new session id, and presents its identity.
     await session("a2");
     const back = await ctl({

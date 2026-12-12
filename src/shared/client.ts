@@ -9,6 +9,7 @@ import type { PermissionOutcome } from "./permission.js";
 import type { PollState, PollSummary } from "./polls.js";
 import {
   type AccessOutcome,
+  type AttachedSessionInfo,
   type BotsOutcome,
   type ContactsResult,
   type DownloadResult,
@@ -53,6 +54,8 @@ export class SidecarError extends Error {
 
 export interface Reply {
   status?: StatusResult;
+  /** The sessions attached to the bot, front desk first (`sessions`). */
+  sessions?: AttachedSessionInfo[];
   health?: HealthReport;
   metrics?: MetricData[];
   tags?: TagsResult;
@@ -176,6 +179,7 @@ export class SidecarConnection {
     if (message.ok) {
       pending.resolve({
         ...(message.status !== undefined && { status: message.status }),
+        ...(message.sessions !== undefined && { sessions: message.sessions }),
         ...(message.health !== undefined && { health: message.health }),
         ...(message.metrics !== undefined && { metrics: message.metrics }),
         ...(message.tags !== undefined && { tags: message.tags }),

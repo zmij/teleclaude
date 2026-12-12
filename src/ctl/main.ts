@@ -8,6 +8,8 @@
 //       attach [--name <name>] [--takeover]: presents the session identity stored for this bot,
 //       project and name (or none: the sidecar makes one), and stores what the sidecar answers;
 //       --takeover replaces a live harness attached under the same identity (#225)
+//   node ctl.mjs sessions --session <id> [--project <dir>] [--bot <name>]   (the sessions attached
+//       to the bot, front desk first; read-only)
 //   node ctl.mjs forget --session <id> [--project <dir>] [--name <name>] [--bot <name>]
 //       (drops this session's identity on the bot and what it holds, detaching it)
 //   node ctl.mjs settings --session <id> [--bot <name>] < {JSON object}   (the attached session's
@@ -418,6 +420,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       return { type: "forget", sessionId };
     case "detach":
     case "status":
+    case "sessions":
     case "health":
       return { type: verb, sessionId };
     case "metrics":
@@ -1009,7 +1012,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, forget, status, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
+        `unknown command "${verb}"; use attach, detach, forget, status, sessions, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
       );
   }
 }
@@ -1296,6 +1299,10 @@ async function main(): Promise<number> {
     }
     if (verb === "status") {
       print({ ok: true, bot: target.bot.name, running: false, ...configWarnings(target) });
+      return 0;
+    }
+    if (verb === "sessions") {
+      print({ ok: true, bot: target.bot.name, running: false, sessions: [] });
       return 0;
     }
     if (verb === "health") {

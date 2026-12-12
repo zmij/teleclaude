@@ -295,8 +295,14 @@ export class PermissionRelay {
 
   /** The attached session changed: requests of any other session are no longer waited on. */
   sessionChanged(attachedSessionId: string | undefined): void {
+    this.sessionsChanged(attachedSessionId === undefined ? [] : [attachedSessionId]);
+  }
+
+  /** The attached sessions changed: requests of sessions no longer attached are not waited on. */
+  sessionsChanged(attachedSessionIds: readonly string[]): void {
+    const attached = new Set(attachedSessionIds);
     for (const request of this.#requests.values()) {
-      if (request.state === "pending" && request.sessionId !== attachedSessionId) {
+      if (request.state === "pending" && !attached.has(request.sessionId)) {
         void this.#resolve(request, "closed-ended");
       }
     }

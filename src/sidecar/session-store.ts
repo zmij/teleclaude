@@ -225,6 +225,9 @@ export interface SessionIdentity {
   lastSeenAt: number;
 }
 
+/** What an identity says about its session: where it runs, and its role. */
+export type IdentityDetails = Pick<SessionIdentity, "project" | "host" | "user" | "role">;
+
 /** What a harness presents and says about itself when it attaches. */
 export interface IdentityClaim {
   /** The identity it stored, if any. */
@@ -286,11 +289,20 @@ const LATEST_COLUMNS = "session_id, label, attached_at, ended, ended_at";
 const latestQuery = (withIdentity: boolean) =>
   `SELECT ${LATEST_COLUMNS}${withIdentity ? ", identity" : ""} FROM sessions
    ORDER BY attached_at DESC, rowid DESC LIMIT 1`;
+/**
+ * A session's own latest attachment: by its harness session id, or (schema 42
+ * on) by its identity. Several sessions attach side by side (#225), so another
+ * session's later attachment no longer stands in the way of a resume.
+ */
+const ownLatestQuery = (withIdentity: boolean) =>
+  `SELECT ${LATEST_COLUMNS}${withIdentity ? ", identity" : ""} FROM sessions
+   WHERE session_id = ?${withIdentity ? " OR identity = ?" : ""}
+   ORDER BY attached_at DESC, rowid DESC LIMIT 1`;
 
 /**
- * Whether the latest attachment is this session's, and it dropped (so it may
- * resume). This session's: the same harness session id, or (schema 42 on) the
- * same identity, so a harness that restarted under a new session id resumes.
+ * Whether a session's own latest attachment dropped (so it may resume). Its
+ * own: the same harness session id, or (schema 42 on) the same identity, so a
+ * harness that restarted under a new session id resumes.
  */
 export function isResumable(
   latest: SessionRecord | undefined,
@@ -308,6 +320,7 @@ export class SessionStore {
   readonly #end;
   readonly #endOpen;
   readonly #latest;
+  readonly #ownLatest;
   readonly #prune;
   readonly #saveSettings;
   readonly #settings;
@@ -337,6 +350,7 @@ export class SessionStore {
     );
     this.#endOpen = db.prepare("UPDATE sessions SET ended = ?, ended_at = ? WHERE ended IS NULL");
     this.#latest = db.prepare(latestQuery(true));
+    this.#ownLatest = db.prepare(ownLatestQuery(true));
     this.#prune = db.prepare(`
       DELETE FROM sessions WHERE session_id NOT IN
         (SELECT session_id FROM sessions ORDER BY attached_at DESC, rowid DESC LIMIT ?)
@@ -428,9 +442,11 @@ export class SessionStore {
   }
 
   /**
-   * A session attached under an identity: its row opens (again), and any
-   * other open row ends `taken-over` (a takeover) or `dropped` (left open by
-   * a sidecar that died). Settings stay with their identities.
+   * A session attached under an identity: its row opens (again). The session
+   * it took over on purpose, if any, ends `taken-over`. Other sessions stay
+   * open: several attach side by side (#225); rows left open by a sidecar that
+   * died are ended on start-up ({@link dropOpen}). Settings stay with their
+   * identities.
    */
   attached(
     sessionId: string,
@@ -442,7 +458,6 @@ export class SessionStore {
     if (takenOverFrom !== undefined && takenOverFrom !== sessionId) {
       this.#end.run("taken-over", at, takenOverFrom);
     }
-    this.#endOpen.run("dropped", at);
     this.#upsert.run(sessionId, label, at, identity ?? null);
     this.#prune.run(KEPT_SESSIONS);
   }
@@ -490,17 +505,23 @@ export class SessionStore {
     return row === undefined ? undefined : toRecord(row);
   }
 
+  /** A session's own latest attachment, by its harness session id or its identity. */
+  ownLatest(sessionId: string, identity?: string): SessionRecord | undefined {
+    const row = this.#ownLatest.get(sessionId, identity ?? null) as SessionRow | undefined;
+    return row === undefined ? undefined : toRecord(row);
+  }
+
   /** Whether this session may attach again by itself (see {@link isResumable}). */
   resumable(sessionId: string, identity?: string): boolean {
-    return isResumable(this.latest(), sessionId, identity);
+    return isResumable(this.ownLatest(sessionId, identity), sessionId, identity);
   }
 }
 
 /**
  * Reads a bot's store, read-only and without its sidecar, for whether this
- * session's attachment dropped and is still the latest (by its harness session
- * id, or by its identity when given). A missing store, or one from before
- * schema 18, has nothing to resume.
+ * session's own latest attachment dropped (by its harness session id, or by
+ * its identity when given). A missing store, or one from before schema 18,
+ * has nothing to resume.
  */
 export function readResumable(
   file: string,
@@ -524,7 +545,10 @@ export function readResumable(
     // A store a sidecar from before schema 42 still runs has no identities.
     const columns = db.prepare("PRAGMA table_info(sessions)").all() as { name: string }[];
     const withIdentity = columns.some((column) => column.name === "identity");
-    const row = db.prepare(latestQuery(withIdentity)).get() as SessionRow | undefined;
+    const query = db.prepare(ownLatestQuery(withIdentity));
+    const row = (withIdentity ? query.get(sessionId, identity ?? null) : query.get(sessionId)) as
+      | SessionRow
+      | undefined;
     const latest = row === undefined ? undefined : toRecord(row);
     return isResumable(latest, sessionId, identity) ? latest : undefined;
   } finally {

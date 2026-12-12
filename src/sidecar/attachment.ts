@@ -2,8 +2,15 @@ import type { DetachReason, SessionEvent } from "../shared/protocol.js";
 import type { NoticeKind } from "./notices.js";
 
 /**
- * Session registry and exclusive attachment: the sidecar's sole authority over
- * which session talks to the Telegram owner.
+ * Session registry and attachment: the sidecar's sole authority over which
+ * sessions talk to the Telegram owner.
+ *
+ * Several sessions can be attached at once (#225, step 2). They are kept in
+ * the order they attached; the first is the front desk, which gets every
+ * update that is not routed to a particular session. When it detaches, the
+ * next oldest takes its place. A session attaching never detaches another
+ * one, except the one it replaces on purpose (the same identity taken over);
+ * taking over the front desk (`front`) only moves a session to the head.
  *
  * Pure state, no I/O. Every operation returns the effects it implies (events
  * for connected bridges, notices for the owner) and the caller delivers them.
@@ -25,29 +32,50 @@ export interface Registration {
   label: string;
 }
 
+/** An attached session, as {@link Attachments.attachedAll} lists them. */
+export interface AttachedRegistration extends Registration {
+  /** When it attached, ms since epoch. */
+  attachedAt: number;
+}
+
 export type AttachResult =
   | { ok: true; effects: Effect[] }
-  | { ok: false; error: "not-registered" | "taken"; effects: []; attachedLabel?: string };
+  | { ok: false; error: "not-registered"; effects: [] };
 
 export interface AttachOptions {
   /**
-   * Re-attach after a sidecar restart: succeed only while no other session is
-   * attached, so a session that took the bot over meanwhile keeps it.
+   * Attaching again by itself (after a sidecar restart, or a resume): the
+   * owner is told it reconnected rather than attached.
    */
   ifUnattached?: boolean;
+  /** Make it the front desk: it goes to the head of the order. */
+  front?: boolean;
+  /**
+   * The session it replaces on purpose (the same identity taken over): that
+   * one is detached, and the new one takes its place in the order.
+   */
+  replacing?: string;
+  /** When it attached, ms since epoch (defaults to now). */
+  at?: number;
 }
 
 export interface Status {
   registered: boolean;
   attached: boolean;
-  /** Label of the attached session, if any session is attached. */
+  /** Label of the front desk (the oldest attached session), if any session is attached. */
   attachedLabel?: string;
+}
+
+interface Entry {
+  connection: ConnectionId;
+  at: number;
 }
 
 export class Attachments {
   readonly #byConnection = new Map<ConnectionId, Registration>();
   readonly #bySession = new Map<string, ConnectionId>();
-  #attached: ConnectionId | undefined;
+  /** Attached connections, oldest first: the first is the front desk. */
+  readonly #attached: Entry[] = [];
 
   /**
    * Registers a bridge connection for a session. A newer registration for the
@@ -68,64 +96,109 @@ export class Attachments {
     return effects;
   }
 
-  /** Forgets a connection that closed. Clears the attachment if it held it. */
+  /** Forgets a connection that closed. Clears its attachment if it had one. */
   unregister(connection: ConnectionId): Effect[] {
     return this.#byConnection.has(connection) ? this.#remove(connection) : [];
   }
 
-  /** Attaches a session, atomically detaching whichever session was attached. */
+  /**
+   * Attaches a session alongside the ones already attached: last in the
+   * order, or first with `front`. Attaching an attached session does nothing,
+   * unless `front` moves it to the head.
+   */
   attach(sessionId: string, options: AttachOptions = {}): AttachResult {
     const connection = this.#bySession.get(sessionId);
     if (connection === undefined) {
       return { ok: false, error: "not-registered", effects: [] };
     }
-    if (this.#attached === connection) {
-      return { ok: true, effects: [] };
-    }
-    if (options.ifUnattached === true && this.#attached !== undefined) {
+    const label = this.#label(connection);
+    const index = this.#index(connection);
+    if (index >= 0) {
+      if (options.front !== true || index === 0) {
+        return { ok: true, effects: [] };
+      }
+      const [entry] = this.#attached.splice(index, 1);
+      if (entry !== undefined) {
+        this.#attached.unshift(entry);
+      }
       return {
-        ok: false,
-        error: "taken",
-        effects: [],
-        attachedLabel: this.#label(this.#attached),
+        ok: true,
+        effects: [{ kind: "owner", notice: "attached", text: `${label} is now the front desk.` }],
       };
     }
-    const label = this.#label(connection);
     const effects: Effect[] = [];
-    if (this.#attached !== undefined) {
-      effects.push(this.#detachedEvent(this.#attached, "taken-over", label));
+    const entry: Entry = { connection, at: options.at ?? Date.now() };
+    const replaced =
+      options.replacing === undefined ? undefined : this.#bySession.get(options.replacing);
+    const replacedIndex = replaced === undefined ? -1 : this.#index(replaced);
+    if (replaced !== undefined && replacedIndex >= 0) {
+      // It takes the replaced session's place, front desk included.
+      this.#attached.splice(replacedIndex, 1, entry);
+      effects.push(this.#detachedEvent(replaced, "taken-over", label));
+    } else if (options.front === true) {
+      this.#attached.unshift(entry);
+    } else {
+      this.#attached.push(entry);
     }
-    this.#attached = connection;
+    effects.push({ kind: "session", connection, event: { type: "attached" } });
+    const note = this.#frontDeskNote(connection);
     effects.push(
-      { kind: "session", connection, event: { type: "attached" } },
       options.ifUnattached === true
-        ? { kind: "owner", notice: "reattached", text: `Attached to ${label} (reconnected).` }
-        : { kind: "owner", notice: "attached", text: `Attached to ${label}.` },
+        ? {
+            kind: "owner",
+            notice: "reattached",
+            text: `Attached to ${label} (reconnected).${note}`,
+          }
+        : { kind: "owner", notice: "attached", text: `Attached to ${label}.${note}` },
     );
     return { ok: true, effects };
   }
 
-  /** Detaches a session if it is the attached one; otherwise does nothing. */
+  /** Detaches a session if it is attached; otherwise does nothing. */
   detach(sessionId: string): Effect[] {
     const connection = this.#bySession.get(sessionId);
-    if (connection === undefined || this.#attached !== connection) {
+    const index = connection === undefined ? -1 : this.#index(connection);
+    if (connection === undefined || index < 0) {
       return [];
     }
-    this.#attached = undefined;
+    this.#attached.splice(index, 1);
     return [
       this.#detachedEvent(connection, "requested"),
-      { kind: "owner", notice: "detached", text: `${this.#label(connection)} detached.` },
+      {
+        kind: "owner",
+        notice: "detached",
+        text: `${this.#label(connection)} detached.${this.#nextFrontDesk(index)}`,
+      },
     ];
   }
 
-  /** Whether a session may send to the owner: only the attached session may. */
+  /** Whether a session may act for the bot: any attached session may. */
   canSend(sessionId: string): boolean {
-    return this.#attached !== undefined && this.#bySession.get(sessionId) === this.#attached;
+    const connection = this.#bySession.get(sessionId);
+    return connection !== undefined && this.#index(connection) >= 0;
   }
 
-  /** The connection incoming owner messages go to, if a session is attached. */
+  /** The front desk: the oldest attached session, which gets every unrouted update. */
   get attached(): Registration | undefined {
-    return this.#attached === undefined ? undefined : this.#byConnection.get(this.#attached);
+    const first = this.#attached[0];
+    return first === undefined ? undefined : this.#byConnection.get(first.connection);
+  }
+
+  /** Every attached session, oldest first (the first is the front desk). */
+  attachedAll(): AttachedRegistration[] {
+    const all: AttachedRegistration[] = [];
+    for (const { connection, at } of this.#attached) {
+      const registration = this.#byConnection.get(connection);
+      if (registration !== undefined) {
+        all.push({ ...registration, attachedAt: at });
+      }
+    }
+    return all;
+  }
+
+  /** The registration of an attached session; undefined when it is not attached. */
+  attachedSession(sessionId: string): Registration | undefined {
+    return this.canSend(sessionId) ? this.bySession(sessionId) : undefined;
   }
 
   /** The registration of a connection, if it registered. */
@@ -150,13 +223,36 @@ export class Attachments {
   }
 
   status(sessionId: string): Status {
-    const connection = this.#bySession.get(sessionId);
     const attached = this.attached;
     return {
-      registered: connection !== undefined,
-      attached: connection !== undefined && connection === this.#attached,
+      registered: this.#bySession.has(sessionId),
+      attached: this.canSend(sessionId),
       ...(attached && { attachedLabel: attached.label }),
     };
+  }
+
+  #index(connection: ConnectionId): number {
+    return this.#attached.findIndex((entry) => entry.connection === connection);
+  }
+
+  /** What the owner is told about the front desk when a session attached (none when alone). */
+  #frontDeskNote(connection: ConnectionId): string {
+    const others = this.#attached.length - 1;
+    const first = this.#attached[0];
+    if (others === 0 || first === undefined) {
+      return "";
+    }
+    return first.connection === connection
+      ? ` It is the front desk; ${others} other session(s) attached.`
+      : ` ${this.#label(first.connection)} stays the front desk.`;
+  }
+
+  /** Who has the front desk now, when the session that was at `index` (now gone) had it. */
+  #nextFrontDesk(index: number): string {
+    const next = this.#attached[0];
+    return index === 0 && next !== undefined
+      ? ` ${this.#label(next.connection)} is now the front desk.`
+      : "";
   }
 
   #remove(connection: ConnectionId, reason?: DetachReason): Effect[] {
@@ -165,8 +261,9 @@ export class Attachments {
       return [];
     }
     const effects: Effect[] = [];
-    if (this.#attached === connection) {
-      this.#attached = undefined;
+    const index = this.#index(connection);
+    if (index >= 0) {
+      this.#attached.splice(index, 1);
       // A replaced connection is still open and is told why; a closed one is not.
       if (reason !== undefined) {
         effects.push(this.#detachedEvent(connection, reason));
@@ -174,7 +271,7 @@ export class Attachments {
       effects.push({
         kind: "owner",
         notice: "disconnected",
-        text: `${registration.label} disconnected.`,
+        text: `${registration.label} disconnected.${this.#nextFrontDesk(index)}`,
       });
     }
     this.#byConnection.delete(connection);

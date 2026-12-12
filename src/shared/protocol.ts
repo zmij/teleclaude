@@ -492,6 +492,8 @@ type RequestKind =
    */
   | { id: number; type: "forget"; sessionId: string; identity?: string }
   | { id: number; type: "status"; sessionId: string }
+  /** The sessions attached to the bot, oldest (the front desk) first (#225); read-only. */
+  | { id: number; type: "sessions"; sessionId: string }
   /** The sidecar's health: named checks and the worst of them (ok, degraded, down). */
   | { id: number; type: "health"; sessionId: string }
   /** A snapshot of the sidecar's metrics (read-only, no content). */
@@ -1378,6 +1380,32 @@ export type ErrorCode =
   /** The bot has no owner configured yet (setup mode): it only tells people their id. */
   | "setup-mode";
 
+/**
+ * A session attached to a bot (#225), as status and `sessions` list them.
+ * What it says about itself (name, project, host, user, role) is a label, not
+ * a proof.
+ */
+export interface AttachedSessionInfo {
+  /** The identity it is attached under, when the sidecar knows it. */
+  identity?: string;
+  /** Its identity's name, else its label. */
+  name: string;
+  /** The label it attached with (project and short session id). */
+  label: string;
+  project?: string;
+  host?: string;
+  user?: string;
+  role?: string;
+  /** When it attached, ms since epoch. */
+  attachedAt: number;
+  /** The front desk: it gets every update not routed to a particular session. */
+  frontDesk: boolean;
+  /** Run by the headless wrapper. */
+  wrapped?: boolean;
+  /** The session that asked. */
+  self?: boolean;
+}
+
 export interface StatusResult {
   registered: boolean;
   attached: boolean;
@@ -1387,10 +1415,15 @@ export interface StatusResult {
   environment?: "test";
   /** The sidecar's process id (for /teleclaude restart's report). */
   pid?: number;
-  /** Label of the session attached to this bot, if any. */
+  /** Label of the front desk (the oldest session attached to this bot), if any. */
   attachedLabel?: string;
-  /** The identity the attached session is attached under (#225). */
+  /**
+   * The identity a session is attached under (#225): the asking session's
+   * when it is attached, else the front desk's.
+   */
   attachedIdentity?: { id: string; name: string };
+  /** Every attached session, oldest (the front desk) first, when more than one is. */
+  attachedSessions?: AttachedSessionInfo[];
   /** Whether the sidecar is receiving Telegram messages. */
   polling?: boolean;
   /** How the attached session handles messages, when it delegates them. */
@@ -1580,6 +1613,8 @@ export type Response =
       identity?: AttachIdentity;
       /** On a forget: whether the identity was known. */
       forgotten?: boolean;
+      /** The sessions attached to the bot, oldest (the front desk) first. */
+      sessions?: AttachedSessionInfo[];
       info?: InfoResult;
       history?: HistoryResult;
       count?: HistoryCount;
@@ -1983,6 +2018,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "detach":
     case "status":
+    case "sessions":
     case "health":
     case "metrics":
     case "resume-polling":

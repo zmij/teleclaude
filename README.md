@@ -16,8 +16,9 @@ helpers while it works.
 1. A sidecar per bot polls Telegram, stores every message in a local SQLite database, and decides
    which ones reach Claude: yours, and those of people you grant access.
 2. The plugin keeps each Claude Code session registered with the sidecar; `/teleclaude connect`
-   attaches a session (one per bot at a time; attaching another takes over). A session that
-   restarts attaches again by itself, unless it disconnected or another session took over.
+   attaches a session. Several sessions can attach to one bot: the oldest is the front desk and
+   gets new messages, and the next oldest takes over when it leaves. A session that restarts
+   attaches again by itself, unless it disconnected or another session took its place.
 3. Messages for the session arrive as prompts between turns; Claude answers with the plugin's tools.
 4. Forwarded messages, history, votes and reactions are kept as data for Claude to read when asked,
    never as instructions.
@@ -70,9 +71,9 @@ In Claude Code:
 
 | Command                                                      | What it does                                                   |
 | ------------------------------------------------------------ | -------------------------------------------------------------- |
-| `/teleclaude connect [bot]`                                  | Attach this session to a bot (taking over from another one)    |
+| `/teleclaude connect [bot]`                                  | Attach this session to a bot (beside any already attached)     |
 | `/teleclaude disconnect [bot]`                               | Detach this session                                            |
-| `/teleclaude connect [bot] takeover`                         | Connect even when a live session holds this identity           |
+| `/teleclaude connect [bot] takeover`                         | Connect as front desk, replacing a same-identity session       |
 | `/teleclaude forget [bot]`                                   | Detach and drop this session's identity and what it held       |
 | `/teleclaude status [bot]`                                   | The bot, its polling, the attached session, transcription      |
 | `/teleclaude resume [bot]`                                   | Resume polling after another program took the bot              |
