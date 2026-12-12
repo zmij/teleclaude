@@ -190,8 +190,8 @@ to it. Button presses, votes and app events never take this path: rule 3 routes 
 
 A bot with more than one session needs threaded private chats: each session gets a topic in the
 owner's DM, and General belongs to the front desk (which also has its dedicated topic). Without
-topics, every DM would compete for the one chat. The sidecar turns on threaded mode when a second session attaches.
-A single-session bot keeps threaded DMs opt-in, as today.
+topics, every DM would compete for the one chat. The sidecar turns on threaded mode when a second
+session attaches. A single-session bot keeps threaded DMs opt-in, as today.
 
 ## Watches
 
