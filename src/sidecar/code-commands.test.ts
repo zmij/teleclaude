@@ -65,7 +65,7 @@ describe("CodeCommands", () => {
   let refuseCrossReplies: boolean;
   let commands: CodeCommands;
   let now: number;
-  let stash: Map<string, string>;
+  let stash: Map<string, { fileId: string; format: string }>;
 
   const host = (): CodeCommandsHost => ({
     send: async (target, text, options) => {
@@ -105,17 +105,18 @@ describe("CodeCommands", () => {
       actions.push({ chatId: target.chatId, action, ms });
     },
     stash: {
-      add: async (command, file) => {
+      add: async (command, file, as) => {
         const id = `s${stash.size + 1}`;
-        stash.set(`${command} ${id}`, `FILE-${path.basename(file)}`);
-        return { id, format: "static", notes: [] };
+        const format = as === "photo" ? "photo" : "static";
+        stash.set(`${command} ${id}`, { fileId: `FILE-${path.basename(file)}`, format });
+        return { id, format, notes: [] };
       },
       drop: (command, id) => stash.delete(`${command} ${id}`),
       list: (command) =>
         [...stash.keys()]
           .filter((key) => key.startsWith(`${command} `))
           .map((key) => ({ id: key.slice(command.length + 1), format: "static" })),
-      fileId: (command, id) => stash.get(`${command} ${id}`),
+      file: (command, id) => stash.get(`${command} ${id}`),
     },
   });
 
@@ -514,10 +515,12 @@ describe("CodeCommands", () => {
     it("answers with what the handler gives, and the run goes on after", async () => {
       const command = await spec(`
         const added = await call("stickers", { kind: "stash", op: "add", source: { path: "/tmp/cat.png" } });
+        const photo = await call("stickers", { kind: "stash", op: "add", as: "photo", source: { path: "/tmp/cat.jpg" } });
         const answered = await call("inline", {
           results: [
             { type: "sticker", id: added.result.id, stash: added.result.id,
               buttons: [[{ text: "🐱 Another", switchInline: "cat" }]] },
+            { type: "photo", id: "pic", stash: photo.result.id, caption: "**meow**", format: "markdown" },
             { type: "article", id: "joke", title: "No cats", text: "No cats for " + inv.inline.query },
           ],
         });
@@ -535,6 +538,13 @@ describe("CodeCommands", () => {
             reply_markup: {
               inline_keyboard: [[{ text: "🐱 Another", switch_inline_query_current_chat: "cat" }]],
             },
+          },
+          {
+            type: "photo",
+            id: "pic",
+            photo_file_id: "FILE-cat.jpg",
+            caption: "meow",
+            caption_entities: [{ type: "bold", offset: 0, length: 4 }],
           },
           {
             type: "article",
@@ -558,6 +568,7 @@ describe("CodeCommands", () => {
           ["push", { to: "agent", task: "x" }],
           ["stickers", { kind: "pack", op: "send", name: "p", position: 0 }],
           ["inline", { results: [{ type: "sticker", stash: "nope" }] }],
+          ["inline", { results: [{ type: "photo", stash: "nope" }] }],
           ["inline", { results: [] }],
           ["inline", { results: [] }],
         ]) {
@@ -571,8 +582,9 @@ describe("CodeCommands", () => {
       const results = JSON.parse(sent[0]?.text ?? "[]") as string[];
       expect(results.slice(0, 5).every((error) => /not for inline runs/.test(error))).toBe(true);
       expect(results[5]).toMatch(/no stashed sticker nope/);
-      expect(results[6]).toBe("ok");
-      expect(results[7]).toMatch(/already answered/);
+      expect(results[6]).toMatch(/no stashed photo nope/);
+      expect(results[7]).toBe("ok");
+      expect(results[8]).toMatch(/already answered/);
     });
 
     it("gives up on a run that does not answer in time, or ends without answering", async () => {
@@ -603,7 +615,7 @@ describe("CodeCommands", () => {
       const chosen = await spec(
         `await call("stickers", { kind: "stash", op: "drop", id: inv.inline.result });`,
       );
-      stash.set("cat s9", "FILE");
+      stash.set("cat s9", { fileId: "FILE", format: "static" });
       const target = {
         chatId: 0,
         threadId: undefined,

@@ -94,7 +94,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 40;
+const SCHEMA_VERSION = 41;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -896,6 +896,12 @@ export class MessageStore {
     db.exec(APP_DIRECT_LINKS_SCHEMA); // 37 → 38: the bot's /newapp direct links
     db.exec(GITHUB_USERS_SCHEMA); // 38 → 39: people's GitHub sign-ins and the actions taken in their name
     db.exec(STICKER_STASH_SCHEMA); // 39 → 40: stickers code commands stashed for inline answers
+    if (version > 0 && version < 41) {
+      // 40 → 41: stashed stickers got uploadStickerFile ids by default, which
+      // inline answers refuse (STICKER_DOCUMENT_INVALID); forget them all, so
+      // commands stash them again through the stash chat.
+      db.exec("DELETE FROM sticker_stash");
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

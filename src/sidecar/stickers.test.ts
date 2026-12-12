@@ -232,7 +232,7 @@ describe("StickerService", () => {
   let media: Map<string, MediaInfo>;
   let encoded: { input: string; bitrate: number }[];
   let service: StickerService;
-  let stashVia: "upload" | { chatId: number };
+  let stashVia: "owner" | { chatId: number };
 
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "stickers-test-"));
@@ -241,7 +241,7 @@ describe("StickerService", () => {
     encoded = [];
     set = { name: "cats_by_tbot", title: "Cats", stickers: [] };
     media = new Map();
-    stashVia = "upload";
+    stashVia = "owner";
     service = new StickerService({
       telegram: {
         callApiWithFiles: async (method, params) => {
@@ -264,8 +264,8 @@ describe("StickerService", () => {
           if (method === "sendSticker") {
             return { message_id: 77, sticker: { file_id: "posted-file" } };
           }
-          if (method === "uploadStickerFile") {
-            return { file_id: "uploaded-file" };
+          if (method === "sendPhoto") {
+            return { message_id: 78, photo: [{ file_id: "small" }, { file_id: "large" }] };
           }
           return true;
         },
@@ -442,34 +442,82 @@ describe("StickerService", () => {
     expect(store.stickers.all()).toEqual([]);
   });
 
-  it("stashes stickers for a command's inline answers, by upload or through a chat", async () => {
+  it("stashes stickers and photos for a command's inline answers through a chat", async () => {
     const picture = path.join(dir, "cat.png");
     await writeFile(picture, encodePng(disc(200)));
+    // By default through the owner's chat, silently, the message deleted at once.
     const first = await service.stash("cat", { path: picture });
     expect(first).toMatchObject({ format: "static", notes: [expect.stringMatching(/converted/)] });
-    expect(JSON.stringify(first)).not.toMatch(/uploaded-file/);
-    expect(calls.map((call) => call.method)).toEqual(["uploadStickerFile"]);
-    expect(calls[0]?.params).toMatchObject({ user_id: OWNER, sticker_format: "static" });
+    expect(JSON.stringify(first)).not.toMatch(/posted-file/);
+    expect(calls.map((call) => [call.method, call.params.chat_id])).toEqual([
+      ["sendSticker", OWNER],
+      ["deleteMessage", OWNER],
+    ]);
+    expect(calls[0]?.params).toMatchObject({ disable_notification: true });
+    expect(calls[1]?.params).toMatchObject({ message_id: 77 });
     stashVia = { chatId: -100 };
     const second = await service.stash("cat", { path: picture });
-    expect(calls.slice(1).map((call) => [call.method, call.params.chat_id])).toEqual([
+    expect(calls.slice(2).map((call) => [call.method, call.params.chat_id])).toEqual([
       ["sendSticker", -100],
       ["deleteMessage", -100],
     ]);
-    expect(service.stashedFileId("cat", first.id)).toBe("uploaded-file");
-    expect(service.stashedFileId("cat", second.id)).toBe("posted-file");
+    const photo = await service.stash("cat", { path: picture }, "photo");
+    expect(photo).toEqual({ id: expect.any(String), format: "photo", notes: [] });
+    expect(calls.slice(4).map((call) => [call.method, call.params.chat_id])).toEqual([
+      ["sendPhoto", -100],
+      ["deleteMessage", -100],
+    ]);
+    expect(service.stashedFile("cat", first.id)).toEqual({
+      fileId: "posted-file",
+      format: "static",
+    });
+    // The largest size of the photo.
+    expect(service.stashedFile("cat", photo.id)).toEqual({ fileId: "large", format: "photo" });
     // Each command sees its own.
-    expect(service.stashedFileId("dog", first.id)).toBeUndefined();
+    expect(service.stashedFile("dog", first.id)).toBeUndefined();
     expect(
       service
         .stashed("cat")
         .map((one) => one.id)
         .sort(),
-    ).toEqual([first.id, second.id].sort());
+    ).toEqual([first.id, second.id, photo.id].sort());
     expect(service.unstash("dog", first.id)).toBe(false);
     expect(service.unstash("cat", first.id)).toBe(true);
-    expect(service.stashed("cat").map((one) => one.id)).toEqual([second.id]);
+    expect(service.stashed("cat").map((one) => one.id)).toEqual([second.id, photo.id]);
     await expect(service.stash("cat", { messageId: 3 })).rejects.toThrow(/source is a file/);
+    const text = path.join(dir, "cat.txt");
+    await writeFile(text, "meow");
+    await expect(service.stash("cat", { path: text }, "photo")).rejects.toThrow(/\.jpg/);
+    await expect(
+      service.stash("cat", { path: path.join(dir, "none.png") }, "photo"),
+    ).rejects.toThrow(/must be a file/);
+  });
+
+  it("upgrades a schema 40 store, forgetting stickers stashed by upload", async () => {
+    const file = path.join(dir, "old.sqlite");
+    const before = MessageStore.open(file);
+    before.stickerStash.add({
+      id: "a",
+      command: "cat",
+      fileId: "F",
+      format: "static",
+      createdAt: 1,
+    });
+    before.close();
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA user_version = 40;");
+    db.close();
+    const old = MessageStore.open(file);
+    expect(old.stickerStash.list("cat")).toEqual([]);
+    old.stickerStash.add({ id: "b", command: "cat", fileId: "P", format: "photo", createdAt: 2 });
+    old.close();
+    // Opening the current version keeps what is stashed.
+    const again = MessageStore.open(file);
+    expect(again.stickerStash.get("cat", "b")).toMatchObject({ fileId: "P", format: "photo" });
+    again.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 41 });
+    check.close();
   });
 
   it("upgrades a schema 39 store with the sticker stash", async () => {
@@ -485,7 +533,7 @@ describe("StickerService", () => {
     ]);
     old.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 40 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 41 });
     check.close();
   });
 
@@ -547,7 +595,7 @@ describe("the sticker sets table", () => {
     });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 40 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 41 });
     check.close();
     await rm(dir, { recursive: true, force: true });
   });

@@ -62,6 +62,19 @@ export type InlineResult =
       /** A sticker this command stashed (`stickers({kind: "stash", op: "add"})`). */
       stash: string;
       buttons?: InlineButton[][];
+    }
+  | {
+      type: "photo";
+      id?: string;
+      /** A photo this command stashed (`stickers({kind: "stash", op: "add", as: "photo"})`). */
+      stash: string;
+      /** Shown in some clients' results list. */
+      title?: string;
+      description?: string;
+      /** Posted under the photo, up to 1024 characters. */
+      caption?: string;
+      format?: "plain" | "markdown" | "html";
+      buttons?: InlineButton[][];
     };
 
 export interface InlineAnswerOptions {

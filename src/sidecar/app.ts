@@ -526,8 +526,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     ownerId: bot.ownerId,
     mediaFor: (chatId, messageId) => store.mediaFor(chatId, messageId),
     defaultChat: () => bot.ownerId,
-    // Code commands' stickers for inline answers (inline.sticker-stash: how they get file ids).
-    stash: { store: store.stickerStash, via: () => bot.inline?.stickerStash ?? "upload" },
+    // Code commands' stickers and photos for inline answers (inline.sticker-stash: where they go).
+    stash: { store: store.stickerStash, via: () => bot.inline?.stickerStash ?? "owner" },
   });
 
   // Mini Apps (apps:), created with the webhook listener they are served on.
@@ -3605,10 +3605,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
       stickers: (action, actor) => stickers.run(parseStickersAction(action), actor),
       stash: {
-        add: (command, file) => stickers.stash(command, { path: file }),
+        add: (command, file, as) => stickers.stash(command, { path: file }, as),
         drop: (command, id) => stickers.unstash(command, id),
         list: (command) => stickers.stashed(command),
-        fileId: (command, id) => stickers.stashedFileId(command, id),
+        file: (command, id) => stickers.stashedFile(command, id),
       },
       topic: (chatId, name, mayCreate) => commandTopics.choose(chatId, name, mayCreate),
       chatAction: (target, action, ms) => {

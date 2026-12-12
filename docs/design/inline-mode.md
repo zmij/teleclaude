@@ -2,9 +2,10 @@
 
 Status: phases 0 to 2 implemented (config, access, `static`, `apps` and `stickers`; code
 commands answering inline with kinds `inline` and `inline-chosen`, `tc.inline.answer` and a
-sticker stash; see [the guide](../inline.md)); `discovery: triage` to come. Whether an
-`uploadStickerFile` file id works in an inline sticker result is still to be confirmed live
-(`sticker-stash: <chat id>` is the fallback). Issue
+sticker and photo stash; see [the guide](../inline.md)); `discovery: triage` to come. An
+`uploadStickerFile` file id turned out not to work in an inline sticker result
+(`STICKER_DOCUMENT_INVALID`), so stashed stickers and photos are posted to the owner's chat (or
+`sticker-stash: <chat id>`) and deleted at once for their file ids. Issue
 [#184](https://github.com/zmij/teleclaude/issues/184).
 
 In inline mode, a person types `@<bot> <query>` in **any** chat (a DM with a friend, a group the bot
@@ -225,6 +226,7 @@ What Telegram allows here:
   - `uploadStickerFile` returns a `File` with a `file_id`, but is documented only "for later use in
     `createNewStickerSet`, `addStickerToSet` or `replaceStickerInSet`". Whether that `file_id`
     works as `sticker_file_id` is **not documented: test it live** (phase 2's first task).
+    Tested: it does not; `answerInlineQuery` refuses it with `STICKER_DOCUMENT_INVALID`.
   - The reliable way: `sendSticker` the file to a stash chat the bot owns (a private channel, set
     in the handler's config), take `sticker.file_id` from the reply and delete the stash message.
     One extra call.
