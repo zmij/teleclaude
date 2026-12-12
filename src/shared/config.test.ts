@@ -302,12 +302,22 @@ ${extra}`);
     expect(bot("    wrapper:\n      progress: each")?.wrapper).toEqual({
       progress: "each",
       drafts: true,
+      updates: true,
     });
-    expect(bot("    wrapper: {}")?.wrapper).toEqual({ progress: "line", drafts: true });
+    expect(bot("    wrapper: {}")?.wrapper).toEqual({
+      progress: "line",
+      drafts: true,
+      updates: true,
+    });
     expect(bot("    wrapper:\n      drafts: false")?.wrapper).toEqual({
       progress: "line",
       drafts: false,
+      updates: true,
     });
+    expect(bot("    wrapper:\n      updates: false")?.wrapper?.updates).toBe(false);
+    expect(() => bot("    wrapper:\n      updates: sometimes")).toThrow(
+      /wrapper.updates must be true or false/,
+    );
     expect(() => bot("    wrapper:\n      drafts: maybe")).toThrow(
       /wrapper.drafts must be true or false/,
     );

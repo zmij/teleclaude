@@ -3357,11 +3357,16 @@ export interface WrapperConfig {
    * (default true); false: "typing…" only.
    */
   drafts: boolean;
+  /**
+   * The wrapper restarts itself on a newly installed plugin version between
+   * turns (default true); false: it keeps running the version it started with.
+   */
+  updates: boolean;
 }
 
 function parseWrapper(value: unknown, where: string): WrapperConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["progress", "drafts"], where);
+  rejectUnknownKeys(map, ["progress", "drafts", "updates"], where);
   const progress = map.progress ?? "line";
   if (typeof progress !== "string" || !(WRAPPER_PROGRESS as readonly string[]).includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
@@ -3370,7 +3375,11 @@ function parseWrapper(value: unknown, where: string): WrapperConfig {
   if (typeof drafts !== "boolean") {
     throw new ConfigError(`${where}.drafts must be true or false`);
   }
-  return { progress: progress as WrapperProgress, drafts };
+  const updates = map.updates ?? true;
+  if (typeof updates !== "boolean") {
+    throw new ConfigError(`${where}.updates must be true or false`);
+  }
+  return { progress: progress as WrapperProgress, drafts, updates };
 }
 
 const SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];

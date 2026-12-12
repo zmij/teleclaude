@@ -352,6 +352,7 @@ describe("supervise", () => {
       output: (record) => seen.push(`output ${String(record.type)}`),
       session: (id) => seen.push(`session ${id}`),
       exited: () => seen.push("exited"),
+      stopping: () => seen.push("stopping"),
     };
     const controller = new AbortController();
     const done = supervise(
@@ -375,6 +376,8 @@ describe("supervise", () => {
       "session s1",
       "output system",
       "output result",
+      // Before claude's stdin closes: nothing more may go in.
+      "stopping",
       "exited",
     ]);
   });

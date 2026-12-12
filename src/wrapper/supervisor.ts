@@ -54,6 +54,8 @@ export interface SupervisorHooks {
   session?(sessionId: string): void;
   /** It exited. */
   exited?(): void;
+  /** The supervisor is stopping: claude's stdin closes, nothing more may go in. */
+  stopping?(): void;
 }
 
 export interface SupervisorOptions {
@@ -251,6 +253,7 @@ async function runOnce(
       return;
     }
     stopping = true;
+    deps.hooks?.stopping?.();
     deps.log("stopping: letting claude finish its turn");
     child.endInput();
     void stopAfterTimeout(child, options, deps);

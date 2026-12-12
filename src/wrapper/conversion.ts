@@ -49,6 +49,41 @@ export interface ConversionDeps {
   setTimer(ms: number, run: () => void): Timer;
   log(line: string): void;
   debug(line: string): void;
+  /**
+   * What must survive a restart changed: the running turn and the owner's
+   * messages not yet given to claude (kept in the wrapper's state file).
+   */
+  persist?(state: ConversationState): void;
+}
+
+/**
+ * A turn as the state file keeps it while it runs, so a restart that cuts it
+ * can close its progress line and offer to go on (see {@link Conversation.restore}).
+ */
+export interface TurnRecord {
+  startedAt: number;
+  /** line: the progress message (its Stop button still shows). */
+  progressId?: number;
+  tools: number;
+  /** The progress list's lines as shown (the last MAX_PROGRESS_LINES of `total`). */
+  lines: string[];
+  total: number;
+  /** The owner's message that started it, while claude has shown nothing of it yet. */
+  prompt?: string;
+  /** Why it was cut, when this process saw it end ("claude stopped"); else a restart. */
+  cut?: string;
+  /** The message offering to go on, while its buttons wait. */
+  offerId?: number;
+}
+
+/** What the wrapper keeps of the conversation between runs. */
+export interface ConversationState {
+  /** A turn that runs, or one a restart cut and the owner hasn't decided about yet. */
+  turn?: TurnRecord;
+  /** The owner's messages waiting for claude. */
+  queue: string[];
+  /** Background commands and agents the session started (their progress lines; the latest). */
+  background: string[];
 }
 
 export type OwnerMessage = Extract<SessionEvent, { type: "message" }>;
@@ -74,6 +109,8 @@ export const FIRST_RETRY_MS = 5_000;
 export const MAX_RETRY_MS = 5 * 60_000;
 /** Attempts to go on after API errors in a row before giving up. */
 export const MAX_RETRIES = 5;
+/** Background commands and agents remembered, to tell claude a restart stopped them. */
+export const MAX_BACKGROUND = 10;
 /** What claude is told when the wrapper goes on after a transient API error. */
 export const CONTINUE_PROMPT =
   "Your previous response was cut off by an API error (the connection to the API failed). Continue where you left off; don't repeat what is already done.";
@@ -96,6 +133,70 @@ const API_ERROR_HINTS: Record<string, string> = {
   max_output_tokens: "the answer hit the output limit; ask it to go on.",
   cloud_credential_error: "the cloud credentials were refused.",
 };
+
+/**
+ * What claude is told when the owner goes on with a turn a restart (or
+ * claude's own exit) cut off, with the background work that stopped with it.
+ */
+export function restartPrompt(cut: string | undefined, background: readonly string[]): string {
+  const why =
+    cut === undefined
+      ? "The wrapper running this session restarted"
+      : `The session's process ended (${cut})`;
+  let text = `${why} and cut off your previous turn. Continue where you left off; don't repeat what is already done.`;
+  if (background.length > 0) {
+    text += ` Background commands and agents you started before were stopped with it (${background.join("; ")}): start again those you still need.`;
+  }
+  return text;
+}
+
+/**
+ * The conversation's part of the state file, as far as it is sound: a turn
+ * record and messages written by an earlier run (or edited by hand).
+ */
+export function conversationStateOf(value: unknown): Partial<ConversationState> {
+  if (value === null || typeof value !== "object") {
+    return {};
+  }
+  const raw = value as Record<string, unknown>;
+  const strings = (list: unknown): string[] =>
+    Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : [];
+  const out: Partial<ConversationState> = {
+    queue: strings(raw.queue),
+    background: strings(raw.background),
+  };
+  const turn = raw.turn as Record<string, unknown> | null | undefined;
+  if (turn !== null && typeof turn === "object" && typeof turn.startedAt === "number") {
+    const count = (key: string): number | undefined => {
+      const n = turn[key];
+      return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+    };
+    const lines = strings(turn.lines).slice(-MAX_PROGRESS_LINES);
+    const progressId = count("progressId");
+    const offerId = count("offerId");
+    out.turn = {
+      startedAt: turn.startedAt,
+      tools: count("tools") ?? 0,
+      lines,
+      total: Math.max(count("total") ?? 0, lines.length),
+      ...(progressId !== undefined && { progressId }),
+      ...(offerId !== undefined && { offerId }),
+      ...(typeof turn.prompt === "string" && { prompt: turn.prompt }),
+      ...(typeof turn.cut === "string" && { cut: turn.cut }),
+    };
+  }
+  return out;
+}
+
+/** The buttons under the offer to go on with a cut turn. */
+export function recoverButtons(offer: number): AskButton[][] {
+  return [
+    [
+      { text: "▶️ Continue", label: `recover:${offer}:continue` },
+      { text: "🗑 Drop", label: `recover:${offer}:drop` },
+    ],
+  ];
+}
 
 /** The button under a turn's progress line that stops the turn, as /stop does. */
 export function stopButtons(turnId: number): AskButton[][] {
@@ -236,12 +337,27 @@ export function progressHtml(
   entries: readonly ProgressEntry[],
   tools: number,
 ): string {
+  return listHtml(head, shownLines(entries), entries.length, tools);
+}
+
+/** The lines the progress list shows: the last MAX_PROGRESS_LINES entries. */
+function shownLines(entries: readonly ProgressEntry[]): string[] {
+  return entries.slice(-MAX_PROGRESS_LINES).map(entryLine);
+}
+
+/** {@link progressHtml} from the lines shown and how many entries there were. */
+export function listHtml(
+  head: string,
+  lines: readonly string[],
+  total: number,
+  tools: number,
+): string {
   const first = escapeHtml(head);
-  if (tools < 2 || entries.length === 0) {
+  if (tools < 2 || lines.length === 0) {
     return first;
   }
-  const shown = entries.slice(-MAX_PROGRESS_LINES).map((entry) => escapeHtml(entryLine(entry)));
-  const earlier = entries.length - shown.length;
+  const shown = lines.map(escapeHtml);
+  const earlier = total - lines.length;
   if (earlier > 0) {
     shown.unshift(`… ${earlier} earlier`);
   }
@@ -379,6 +495,17 @@ export class Conversation {
   #retryTimer: Timer | undefined;
   /** The silent status message about going on after API errors, edited in place. */
   #retryStatusId: number | undefined;
+  /** A message went to claude for a turn of the owner's: when, and the owner's text. */
+  #inflight: { at: number; prompt?: string } | undefined;
+  /** A turn a restart (or claude's exit) cut off, until the owner decides about it. */
+  #cut: TurnRecord | undefined;
+  /** The offer to go on with #cut that is out, by its id. */
+  #offer: number | undefined;
+  #nextOffer: number;
+  /** Background commands and agents the session started. */
+  #background: string[] = [];
+  /** The wrapper is stopping: nothing more goes to claude. */
+  #holding = false;
 
   constructor(
     deps: ConversionDeps,
@@ -409,6 +536,40 @@ export class Conversation {
     });
     // Draft ids differ from a previous run's, so a late Stop press can't hit this one.
     this.#nextDraft = (Math.floor(deps.now() / 1000) % 1_000_000_000) + 1;
+    this.#nextOffer = this.#nextDraft;
+  }
+
+  /**
+   * What the previous run left (from the state file), before the first
+   * {@link attach}: its waiting messages, and a turn it was cut off in, which
+   * the owner is asked about once claude is up.
+   */
+  restore(state: Partial<ConversationState>): void {
+    this.#queue.push(...(state.queue ?? []).slice(0, MAX_QUEUED));
+    this.#background = [...(state.background ?? [])].slice(-MAX_BACKGROUND);
+    if (state.turn !== undefined) {
+      this.#cut = { ...state.turn, lines: [...state.turn.lines] };
+      this.#deps.log("the previous run was cut off in a turn: asking the owner whether to go on");
+    }
+  }
+
+  /** The wrapper is stopping: nothing more goes to claude; what waits stays for the next run. */
+  hold(): void {
+    this.#holding = true;
+  }
+
+  /**
+   * Nothing runs, waits or is undecided: the wrapper may restart now without
+   * cutting anything off.
+   */
+  get idle(): boolean {
+    return (
+      !this.busy &&
+      this.#queue.length === 0 &&
+      !this.#asks.waiting &&
+      this.#cut === undefined &&
+      !this.#holding
+    );
   }
 
   /** Whether a turn is running (or a message is waiting for claude to start one). */
@@ -436,6 +597,8 @@ export class Conversation {
     if (options.connecting) {
       this.#submitted = true;
       this.#muteNext = true;
+    } else {
+      this.#offerRecovery();
     }
     this.#pump();
   }
@@ -444,9 +607,24 @@ export class Conversation {
   detach(): void {
     this.#write = undefined;
     const turn = this.#turn;
+    // A turn of the owner's that claude's exit cuts off: the owner is asked
+    // whether to go on with it once claude is up again (in this run, or, when
+    // the wrapper is stopping, in the next).
+    const cut = this.#cut === undefined ? this.#record() : undefined;
     if (turn !== undefined) {
-      this.#finish(turn, "✗ claude stopped");
+      this.#finish(turn, this.#holding ? "✗ interrupted by restart" : "✗ claude stopped");
     }
+    if (cut !== undefined) {
+      // #finish closes its progress line.
+      delete cut.progressId;
+      if (!this.#holding) {
+        cut.cut = "claude stopped";
+      }
+      this.#cut = cut;
+    }
+    // An offer that was out goes again to the next process.
+    this.#offer = undefined;
+    this.#inflight = undefined;
     this.#asks.dropAll();
     this.#turn = undefined;
     this.#submitted = false;
@@ -456,6 +634,7 @@ export class Conversation {
     this.#retryTimer = undefined;
     this.#retries = 0;
     this.#retryStatusId = undefined;
+    this.#save();
   }
 
   /** One record of claude's stdout. */
@@ -544,6 +723,15 @@ export class Conversation {
    * a progress line, or one under a question or permission request.
    */
   onButtonPress(event: ButtonPressEvent): void {
+    const recover = /^recover:(\d+):(continue|drop)$/.exec(event.label);
+    if (recover !== null) {
+      if (this.#cut === undefined || this.#offer !== Number(recover[1])) {
+        this.#deps.debug("a press under an earlier offer to go on; ignored");
+        return;
+      }
+      this.#resolveCut(recover[2] === "continue" ? "continue" : "drop");
+      return;
+    }
     const stop = /^stop:(\d+)$/.exec(event.label);
     if (stop !== null) {
       const turn = this.#turn;
@@ -601,6 +789,12 @@ export class Conversation {
       return;
     }
     this.#queue.push(prompt);
+    this.#save();
+    if (this.#cut !== undefined) {
+      // A message instead of a button: go on with the cut turn, then this.
+      this.#resolveCut("continue");
+      return;
+    }
     if (this.#retryWaiting) {
       // The owner spoke while the wrapper waited to go on: their message is
       // the next turn instead (it can ask to go on, or not).
@@ -614,7 +808,7 @@ export class Conversation {
 
   /** Writes the next queued message when claude is free. */
   #pump(): void {
-    if (this.busy || this.#write === undefined) {
+    if (this.busy || this.#write === undefined || this.#holding || this.#cut !== undefined) {
       return;
     }
     const next = this.#queue.shift();
@@ -622,8 +816,139 @@ export class Conversation {
       return;
     }
     this.#submitted = true;
+    this.#inflight = { at: this.#deps.now(), prompt: next };
+    this.#save();
     this.#deps.debug(`owner message to claude (${this.#queue.length} still queued)`);
     this.#write(userLine(next));
+  }
+
+  /** The running turn as the state file keeps it; undefined when none of the owner's runs. */
+  #record(): TurnRecord | undefined {
+    const turn = this.#turn;
+    if (turn !== undefined) {
+      if (turn.muted) {
+        return undefined;
+      }
+      return {
+        startedAt: turn.startedAt,
+        tools: turn.tools,
+        lines: shownLines(turn.entries),
+        total: turn.entries.length,
+        ...(turn.progressId !== undefined && { progressId: turn.progressId }),
+      };
+    }
+    const inflight = this.#inflight;
+    if (inflight === undefined || this.#muteNext) {
+      return undefined;
+    }
+    // claude has shown nothing of it yet: it may not have taken the message.
+    return {
+      startedAt: inflight.at,
+      tools: 0,
+      lines: [],
+      total: 0,
+      ...(inflight.prompt !== undefined && { prompt: inflight.prompt }),
+    };
+  }
+
+  /** Hands what must survive a restart to the state file. */
+  #save(): void {
+    const turn = this.#cut ?? this.#record();
+    this.#deps.persist?.({
+      ...(turn !== undefined && { turn }),
+      queue: [...this.#queue],
+      background: [...this.#background],
+    });
+  }
+
+  /**
+   * Asks the owner whether to go on with the turn a restart cut off, once
+   * claude is up and free: the cut turn's progress line is closed, and an
+   * earlier offer's buttons go. Nothing goes to claude until they decide (or
+   * write).
+   */
+  #offerRecovery(): void {
+    const cut = this.#cut;
+    if (cut === undefined || this.#offer !== undefined || this.#write === undefined || this.busy) {
+      return;
+    }
+    const offer = this.#nextOffer++;
+    this.#offer = offer;
+    const restart = cut.cut === undefined;
+    const waiting = this.#queue.length;
+    const what =
+      cut.prompt !== undefined
+        ? `⚠️ Your last message hadn't reached Claude when ${restart ? "the wrapper restarted" : "claude stopped"}.`
+        : `⚠️ ${restart ? "A restart of the wrapper" : "Claude stopping"} cut off the last turn.`;
+    const text = `${what}${waiting > 0 ? ` ${waiting} more message(s) wait.` : ""} Go on, or drop it${waiting > 0 ? " and them" : ""}? Writing a message goes on too.`;
+    this.#deps.log(
+      `offering to go on with the cut turn${waiting > 0 ? ` (${waiting} waiting)` : ""}`,
+    );
+    this.#enqueue(async () => {
+      const earlier = cut.offerId;
+      if (earlier !== undefined) {
+        await this.#deps.out.edit(earlier, "⚠️ A turn was cut off; asked again below.", {
+          removeButtons: true,
+        });
+      }
+      const progressId = cut.progressId;
+      if (progressId !== undefined) {
+        const head = `✗ interrupted by restart${cut.tools > 0 ? ` · ${cut.tools} tool${cut.tools === 1 ? "" : "s"}` : ""}`;
+        await this.#deps.out.edit(progressId, listHtml(head, cut.lines, cut.total, cut.tools), {
+          html: true,
+          removeButtons: true,
+        });
+      }
+      const ids = await this.#deps.out.send(text, { buttons: recoverButtons(offer) });
+      delete cut.progressId;
+      const id = ids?.[ids.length - 1];
+      if (id !== undefined) {
+        cut.offerId = id;
+      } else {
+        delete cut.offerId;
+      }
+      if (this.#cut === cut) {
+        this.#save();
+      }
+    });
+  }
+
+  /**
+   * The owner decided about the cut turn: go on with it (its message again
+   * when claude never took it, else a note telling claude to continue), or
+   * drop it with the messages that waited.
+   */
+  #resolveCut(choice: "continue" | "drop"): void {
+    const cut = this.#cut;
+    if (cut === undefined) {
+      return;
+    }
+    this.#cut = undefined;
+    this.#offer = undefined;
+    const dropped = choice === "drop" ? this.#queue.length : 0;
+    if (choice === "continue") {
+      this.#queue.unshift(cut.prompt ?? restartPrompt(cut.cut, this.#background));
+    } else {
+      this.#queue.length = 0;
+    }
+    this.#background = [];
+    this.#deps.log(`the cut turn: ${choice}`);
+    this.#save();
+    this.#enqueue(async () => {
+      // Read here: the offer may still have been on its way.
+      const offerId = cut.offerId;
+      if (offerId === undefined) {
+        return;
+      }
+      await this.#deps.out.edit(
+        offerId,
+        choice === "continue"
+          ? "▶️ Going on with the cut turn."
+          : `🗑 Dropped the cut turn${dropped > 0 ? ` and ${dropped} waiting message(s)` : ""}.`,
+        { removeButtons: true },
+      );
+    });
+    this.#pump();
   }
 
   /** Whether the wrapper waits to go on after an API error (no turn runs). */
@@ -650,6 +975,10 @@ export class Conversation {
   }
 
   #stop(): void {
+    if (this.#cut !== undefined) {
+      this.#resolveCut("drop");
+      return;
+    }
     if (this.#retryWaiting) {
       this.#dropRetry("⏹ Not going on after the API error.", "/stop");
       this.#pump();
@@ -699,6 +1028,7 @@ export class Conversation {
     this.#turn = turn;
     if (!muted) {
       void this.#alive(turn);
+      this.#save();
     }
     return turn;
   }
@@ -708,6 +1038,8 @@ export class Conversation {
     this.#turn = undefined;
     this.#submitted = false;
     this.#muteNext = false;
+    this.#inflight = undefined;
+    this.#save();
     if (turn !== undefined && !turn.muted && turn.streamText.trim() !== "") {
       // Text that was being written when the turn ended (stopped): keep it.
       const left = turn.streamText;
@@ -738,6 +1070,8 @@ export class Conversation {
         }
       }
     }
+    // The wrapper's own turn (the connect) is done: claude is up.
+    this.#offerRecovery();
     this.#pump();
   }
 
@@ -793,6 +1127,7 @@ export class Conversation {
         return;
       }
       this.#submitted = true;
+      this.#inflight = { at: this.#deps.now() };
       this.#write(userLine(CONTINUE_PROMPT));
     });
   }
@@ -938,6 +1273,11 @@ export class Conversation {
    */
   #onTool(turn: Turn, name: string, block: ContentBlock, parent: string | undefined): void {
     const line = describeTool(name, block.input);
+    const input = block.input as { run_in_background?: unknown } | null | undefined;
+    if (input !== null && typeof input === "object" && input.run_in_background === true) {
+      // Stops with claude: a restart tells it so.
+      this.#background = [...this.#background, line].slice(-MAX_BACKGROUND);
+    }
     turn.tools += 1;
     turn.latest = line;
     turn.latestAgent = undefined;
@@ -978,6 +1318,9 @@ export class Conversation {
         turn.progressSending = false;
         turn.progressId = ids?.[ids.length - 1];
         turn.stopId = turn.progressId;
+        if (this.#turn === turn) {
+          this.#save();
+        }
         if (this.#turn === turn) {
           await this.#alive(turn, true);
         }
@@ -1031,6 +1374,7 @@ export class Conversation {
       return;
     }
     const text = this.#progressText(turn);
+    this.#save();
     this.#enqueue(async () => {
       if (turn.progressId !== undefined) {
         await this.#deps.out.edit(turn.progressId, text, {

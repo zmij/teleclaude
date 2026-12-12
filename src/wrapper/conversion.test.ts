@@ -5,6 +5,8 @@ import {
   apiErrorOf,
   CONTINUE_PROMPT,
   Conversation,
+  type ConversationState,
+  conversationStateOf,
   DRAFT_INTERVAL_MS,
   DRAFT_MAX,
   DRAFT_REFRESH_MS,
@@ -21,8 +23,11 @@ import {
   type OwnerMessage,
   ownerPrompt,
   PROGRESS_INTERVAL_MS,
+  recoverButtons,
+  restartPrompt,
   stopButtons,
   type TelegramOut,
+  type TurnRecord,
   TYPING_REFRESH_MS,
   userLine,
 } from "./conversion.js";
@@ -495,7 +500,10 @@ describe("Conversation", () => {
     expect(stdin).toEqual([userLine("one")]);
     const next: string[] = [];
     conversation.attach((line) => next.push(line), { connecting: false });
-    expect(next).toEqual([userLine("two")]);
+    // Writing while the cut turn waits goes on with it, then the message.
+    expect(next).toEqual([userLine(restartPrompt("claude stopped", []))]);
+    conversation.onOutput(result());
+    expect(next).toEqual([userLine(restartPrompt("claude stopped", [])), userLine("two")]);
   });
 });
 
@@ -1149,5 +1157,226 @@ describe("Conversation after API errors", () => {
     await conversation.settled();
     expect(stdin).toHaveLength(2);
     expect(out.edits.at(-1)?.text).toMatch(/your message comes first/);
+  });
+});
+
+/** A conversation that persists, started on what an earlier run left, its claude not attached yet. */
+function restored(state: Partial<ConversationState> = {}, progress: WrapperProgress = "line") {
+  const out = new FakeOut();
+  const clock = new Clock();
+  const stdin: string[] = [];
+  const saved: ConversationState[] = [];
+  const conversation = new Conversation(
+    {
+      out,
+      now: () => clock.now,
+      setTimer: clock.setTimer,
+      log: () => {},
+      debug: () => {},
+      persist: (value) => saved.push(value),
+    },
+    { progress, drafts: false },
+  );
+  conversation.restore(state);
+  /** claude comes up: the connect turn runs and ends. */
+  const start = () => {
+    conversation.attach((line) => stdin.push(line), { connecting: true });
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(result());
+  };
+  return { out, clock, stdin, saved, conversation, start };
+}
+
+const cutTurn = (extra: Partial<TurnRecord> = {}): TurnRecord => ({
+  startedAt: 1,
+  tools: 2,
+  lines: ["📖 a.ts", "▶️ Run the tests"],
+  total: 2,
+  progressId: 40,
+  ...extra,
+});
+
+describe("Conversation across restarts", () => {
+  it("keeps the running turn and the waiting messages for the state file", async () => {
+    const { saved, conversation, start } = restored();
+    start();
+    await conversation.onOwnerMessage(owner("one"));
+    // Written, nothing of it seen yet: claude may not have taken it.
+    expect(saved.at(-1)?.turn).toMatchObject({ prompt: "one", tools: 0 });
+    await conversation.onOwnerMessage(owner("two"));
+    expect(saved.at(-1)?.queue).toEqual(["two"]);
+    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    await conversation.settled();
+    const turn = saved.at(-1)?.turn;
+    expect(turn?.prompt).toBeUndefined();
+    expect(turn).toMatchObject({ tools: 1, lines: ["📖 a.ts"], progressId: 100 });
+    conversation.onOutput(result());
+    // The next message went in: its own record.
+    expect(saved.at(-1)?.turn).toMatchObject({ prompt: "two" });
+    expect(saved.at(-1)?.queue).toEqual([]);
+    conversation.onOutput(assistant(text("done")));
+    conversation.onOutput(result());
+    expect(saved.at(-1)?.turn).toBeUndefined();
+  });
+
+  it("after a restart, closes the cut turn's line and asks before anything goes to claude", async () => {
+    const { out, stdin, conversation, start } = restored({ turn: cutTurn(), queue: ["later"] });
+    start();
+    await conversation.settled();
+    expect(stdin).toEqual([]);
+    const closed = out.edits.find((edit) => edit.id === 40);
+    expect(closed?.text).toMatch(/^✗ interrupted by restart · 2 tools\n<blockquote expandable>/);
+    expect(closed?.removeButtons).toBe(true);
+    const offer = out.sent.at(-1);
+    expect(offer?.text).toMatch(/A restart of the wrapper cut off the last turn\. 1 more message/);
+    expect(offer?.buttons).toEqual(recoverButtons(FIRST_TURN));
+    expect(conversation.idle).toBe(false);
+
+    conversation.onButtonPress(press(offer?.id ?? 0, `recover:${FIRST_TURN}:continue`));
+    expect(stdin).toEqual([userLine(restartPrompt(undefined, []))]);
+    await conversation.settled();
+    expect(out.edits.at(-1)).toMatchObject({
+      id: offer?.id,
+      text: "▶️ Going on with the cut turn.",
+      removeButtons: true,
+    });
+    conversation.onOutput(result());
+    expect(stdin.at(-1)).toBe(userLine("later"));
+  });
+
+  it("Drop drops the cut turn and the messages that waited", async () => {
+    const { out, stdin, saved, conversation, start } = restored({
+      turn: cutTurn(),
+      queue: ["a", "b"],
+    });
+    start();
+    await conversation.settled();
+    const offer = out.sent.at(-1);
+    // A press under another offer counts for nothing.
+    conversation.onButtonPress(press(offer?.id ?? 0, `recover:${FIRST_TURN + 5}:drop`));
+    expect(conversation.idle).toBe(false);
+    conversation.onButtonPress(press(offer?.id ?? 0, `recover:${FIRST_TURN}:drop`));
+    await conversation.settled();
+    expect(stdin).toEqual([]);
+    expect(out.edits.at(-1)?.text).toBe("🗑 Dropped the cut turn and 2 waiting message(s).");
+    expect(saved.at(-1)).toEqual({ queue: [], background: [] });
+    expect(conversation.idle).toBe(true);
+  });
+
+  it("sends the owner's message again when claude never took it", async () => {
+    const { out, stdin, conversation, start } = restored({
+      turn: { startedAt: 1, tools: 0, lines: [], total: 0, prompt: "fix it" },
+    });
+    start();
+    await conversation.settled();
+    expect(out.sent.at(-1)?.text).toMatch(/hadn't reached Claude when the wrapper restarted/);
+    expect(out.edits).toEqual([]);
+    conversation.onButtonPress(press(out.sent.at(-1)?.id ?? 0, `recover:${FIRST_TURN}:continue`));
+    expect(stdin).toEqual([userLine("fix it")]);
+  });
+
+  it("a message instead of a button goes on, then the message", async () => {
+    const { stdin, conversation, start } = restored({ turn: cutTurn() });
+    start();
+    await conversation.onOwnerMessage(owner("and then this"));
+    expect(stdin).toEqual([userLine(restartPrompt(undefined, []))]);
+    conversation.onOutput(result());
+    expect(stdin.at(-1)).toBe(userLine("and then this"));
+  });
+
+  it("/stop drops the cut turn", async () => {
+    const { out, stdin, conversation, start } = restored({ turn: cutTurn() });
+    start();
+    await conversation.onOwnerMessage(owner("/stop", { command: { name: "stop", args: "" } }));
+    await conversation.settled();
+    expect(stdin).toEqual([]);
+    expect(out.edits.at(-1)?.text).toBe("🗑 Dropped the cut turn.");
+  });
+
+  it("asks again after another restart, taking the earlier offer's buttons off", async () => {
+    const { out, conversation, start } = restored({
+      turn: { startedAt: 1, tools: 2, lines: [], total: 0, offerId: 77 },
+    });
+    start();
+    await conversation.settled();
+    expect(out.edits[0]).toMatchObject({ id: 77, removeButtons: true });
+    expect(out.sent.at(-1)?.buttons).toEqual(recoverButtons(FIRST_TURN));
+  });
+
+  it("while stopping, holds messages for the next run and records a turn cut by the stop", async () => {
+    const { out, stdin, saved, conversation, start } = restored();
+    start();
+    await conversation.onOwnerMessage(owner("work"));
+    conversation.onOutput(
+      assistant(tool("Bash", { description: "Serve", run_in_background: true }, "b1")),
+    );
+    conversation.hold();
+    await conversation.onOwnerMessage(owner("next"));
+    expect(stdin).toEqual([userLine("work")]);
+    // The stop timeout ran out: claude is ended mid-turn.
+    conversation.detach();
+    await conversation.settled();
+    expect(out.edits.at(-1)?.text).toMatch(/^✗ interrupted by restart 1 tool/);
+    const left = saved.at(-1);
+    expect(left?.queue).toEqual(["next"]);
+    expect(left?.background).toEqual(["▶️ Serve"]);
+    expect(left?.turn?.cut).toBeUndefined();
+    expect(left?.turn?.progressId).toBeUndefined();
+
+    // The next run: the background command is named when it goes on.
+    const next = restored(conversationStateOf(JSON.parse(JSON.stringify(left))));
+    next.start();
+    await next.conversation.settled();
+    next.conversation.onButtonPress(
+      press(next.out.sent.at(-1)?.id ?? 0, `recover:${FIRST_TURN}:continue`),
+    );
+    expect(next.stdin[0]).toBe(userLine(restartPrompt(undefined, ["▶️ Serve"])));
+    expect(next.stdin[0]).toMatch(/were stopped with it \(▶️ Serve\)/);
+  });
+
+  it("asks in the same run when claude itself stops mid-turn", async () => {
+    const { out, stdin, conversation, start } = restored();
+    start();
+    await conversation.onOwnerMessage(owner("work"));
+    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    conversation.detach();
+    start();
+    await conversation.settled();
+    const offer = out.sent.at(-1);
+    expect(offer?.text).toMatch(/Claude stopping cut off the last turn/);
+    const label = offer?.buttons?.[0]?.[0]?.label ?? "";
+    conversation.onButtonPress(press(offer?.id ?? 0, label));
+    expect(stdin.at(-1)).toBe(userLine(restartPrompt("claude stopped", [])));
+  });
+
+  it("is idle only with nothing running, waiting or undecided", async () => {
+    const { conversation, start } = restored();
+    start();
+    expect(conversation.idle).toBe(true);
+    await conversation.onOwnerMessage(owner("work"));
+    expect(conversation.idle).toBe(false);
+    conversation.onOutput(result());
+    expect(conversation.idle).toBe(true);
+    conversation.hold();
+    expect(conversation.idle).toBe(false);
+  });
+});
+
+describe("conversationStateOf", () => {
+  it("keeps what is sound of a state file's conversation", () => {
+    expect(conversationStateOf(undefined)).toEqual({});
+    expect(conversationStateOf("x")).toEqual({});
+    expect(
+      conversationStateOf({
+        queue: ["a", 3, "b"],
+        background: "no",
+        turn: { startedAt: 5, tools: -1, lines: ["x", 2], total: 0, progressId: 9, prompt: 4 },
+      }),
+    ).toEqual({
+      queue: ["a", "b"],
+      background: [],
+      turn: { startedAt: 5, tools: 0, lines: ["x"], total: 1, progressId: 9 },
+    });
+    expect(conversationStateOf({ turn: { tools: 1 } }).turn).toBeUndefined();
   });
 });
