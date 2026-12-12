@@ -30814,6 +30814,18 @@ async function request(verb, sessionId) {
       }
       return { type: "settings", sessionId, settings };
     }
+    case "limits": {
+      let reading;
+      try {
+        reading = JSON.parse(await readStdin());
+      } catch {
+        throw new Error("limits reads a JSON object on stdin");
+      }
+      if (typeof reading !== "object" || reading === null || Array.isArray(reading)) {
+        throw new Error("limits reads a JSON object on stdin");
+      }
+      return { ...reading, type: "limits", sessionId };
+    }
     case "commands": {
       const project = parseProjectFile(await readStdin(), projectFileName(), values.project);
       for (const warning of project.warnings ?? []) {

@@ -12158,6 +12158,32 @@ function projectKey(dir, hash) {
 }
 __name(projectKey, "projectKey");
 
+// src/shared/clock.ts
+function clockText(at, now, timeZone) {
+  const zone = timeZone === void 0 ? {} : { timeZone };
+  const time = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    ...zone
+  }).format(at);
+  const day = /* @__PURE__ */ __name((ms) => new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    ...zone
+  }).format(ms), "day");
+  if (day(at) === day(now)) {
+    return time;
+  }
+  if (at - now < 6 * 24 * 60 * 60 * 1e3) {
+    const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", ...zone }).format(at);
+    return `${weekday} ${time}`;
+  }
+  return `${day(at)} ${time}`;
+}
+__name(clockText, "clockText");
+
 // src/wrapper/asks.ts
 var BUTTON_TEXT_MAX = 64;
 var MAX_SHOWN_INPUT = 1500;
@@ -12866,7 +12892,76 @@ function killText(line, outcome) {
   }
 }
 __name(killText, "killText");
-var TRANSIENT_API_ERRORS = /* @__PURE__ */ new Set(["overloaded", "server_error", "unknown"]);
+var TRANSIENT_API_ERRORS = /* @__PURE__ */ new Set(["overloaded", "server_error", "unknown", "rate_limit"]);
+function rateLimitOf(record) {
+  const info = record.rate_limit_info;
+  if (record.type !== "rate_limit_event" || typeof info !== "object" || info === null) {
+    return void 0;
+  }
+  const { status, resetsAt, rateLimitType, isUsingOverage, utilization, unifiedWindows } = info;
+  const ms = /* @__PURE__ */ __name((seconds) => typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1e3) : void 0, "ms");
+  const percent = /* @__PURE__ */ __name((fraction) => Math.round(Math.max(0, fraction) * 1e3) / 10, "percent");
+  const windows = [];
+  if (typeof unifiedWindows === "object" && unifiedWindows !== null) {
+    for (const [kind, value] of Object.entries(unifiedWindows)) {
+      if (typeof value !== "object" || value === null) {
+        continue;
+      }
+      const window = value;
+      if (typeof window.utilization !== "number" || !Number.isFinite(window.utilization)) {
+        continue;
+      }
+      const at2 = ms(window.resetsAt);
+      windows.push({
+        kind: kind.slice(0, 40),
+        percentUsed: percent(window.utilization),
+        ...at2 !== void 0 && { resetsAt: at2 }
+      });
+    }
+  }
+  if (windows.length === 0 && typeof rateLimitType === "string" && rateLimitType !== "" && typeof utilization === "number" && Number.isFinite(utilization)) {
+    const at2 = ms(resetsAt);
+    windows.push({
+      kind: rateLimitType.slice(0, 40),
+      percentUsed: percent(utilization),
+      ...at2 !== void 0 && { resetsAt: at2 }
+    });
+  }
+  const limited = status === "rejected" && isUsingOverage !== true;
+  const at = ms(resetsAt);
+  return {
+    windows: windows.slice(0, 8),
+    limited,
+    ...limited && at !== void 0 && { resetsAt: at }
+  };
+}
+__name(rateLimitOf, "rateLimitOf");
+function usageLimitOf(record) {
+  for (const block of contentBlocks(record)) {
+    if (block.type !== "text" || typeof block.text !== "string") {
+      continue;
+    }
+    const text2 = block.text.trim();
+    if (!/usage limit reached|hit your (usage )?limit/i.test(text2)) {
+      continue;
+    }
+    const epoch = /\|(\d{9,11})\b/.exec(text2);
+    return epoch === null ? {} : { resetsAt: Number(epoch[1]) * 1e3 };
+  }
+  return void 0;
+}
+__name(usageLimitOf, "usageLimitOf");
+var LIMIT_RESUME_SLACK_MS = 3e4;
+function pauseButtons(pause) {
+  return [
+    [
+      { text: "\u25B6\uFE0F Resume now", label: `limit:${pause}:resume` },
+      { text: "\u2716 Cancel", label: `limit:${pause}:cancel` }
+    ]
+  ];
+}
+__name(pauseButtons, "pauseButtons");
+var LIMIT_CONTINUE_PROMPT = "The usage limit that stopped your last turn has lifted. Continue where you left off.";
 var API_ERROR_HINTS = {
   authentication_failed: "Claude's login failed: log in again on this machine (claude /login).",
   oauth_org_not_allowed: "this organisation isn't allowed for the login on this machine.",
@@ -13148,8 +13243,15 @@ var Conversation = class {
   #pid;
   /** The owner stopped a stalled turn to go on: the note to go on follows its end. */
   #continueAfterStop = false;
+  /** claude's latest rate-limit event said a usage limit was hit (#225, step 6). */
+  #usageLimit;
+  /** Paused by a usage limit: nothing goes to claude until it lifts or the owner decides. */
+  #pause;
+  #nextPause = 1;
+  #onLimits;
   constructor(deps, options) {
     this.#deps = deps;
+    this.#onLimits = options.onLimits;
     this.#progress = options.progress;
     this.#drafts = options.drafts ?? true;
     this.#asks = new Asks({
@@ -13201,7 +13303,11 @@ var Conversation = class {
   }
   /** Whether a turn is running (or a message is waiting for claude to start one). */
   get busy() {
-    return this.#turn !== void 0 || this.#submitted || this.#retryTimer !== void 0;
+    return this.#turn !== void 0 || this.#submitted || this.#retryTimer !== void 0 || this.#pause !== void 0;
+  }
+  /** Paused by a usage limit (#225, step 6). */
+  get paused() {
+    return this.#pause !== void 0;
   }
   /** Owner messages waiting for a turn. */
   get queued() {
@@ -13277,6 +13383,14 @@ var Conversation = class {
       }
       return;
     }
+    if (type === "rate_limit_event") {
+      const reading = rateLimitOf(record);
+      if (reading !== void 0) {
+        this.#usageLimit = reading.limited ? reading.resetsAt === void 0 ? {} : { resetsAt: reading.resetsAt } : void 0;
+        this.#onLimits?.(reading);
+      }
+      return;
+    }
     const topLevel = record.parent_tool_use_id === null || record.parent_tool_use_id === void 0;
     this.#stall?.activity(
       this.#deps.now(),
@@ -13295,7 +13409,12 @@ var Conversation = class {
       const turn = this.#startTurn();
       if (topLevel) {
         turn.streamText = "";
-        const apiError = apiErrorOf(record);
+        let apiError = apiErrorOf(record);
+        const usageLimit = usageLimitOf(record);
+        if (usageLimit !== void 0 && (apiError === "rate_limit" || apiError === "unknown")) {
+          apiError = "rate_limit";
+          this.#usageLimit = { ...this.#usageLimit, ...usageLimit };
+        }
         if (apiError !== void 0) {
           turn.apiError = apiError;
           this.#deps.log(`claude reported an API error (${apiError})`);
@@ -13347,6 +13466,16 @@ var Conversation = class {
    * a progress line, or one under a question or permission request.
    */
   onButtonPress(event) {
+    const limit = /^limit:(\d+):(resume|cancel)$/.exec(event.label);
+    if (limit !== null) {
+      const pause = this.#pause;
+      if (pause === void 0 || pause.n !== Number(limit[1])) {
+        this.#deps.debug("a press under an earlier pause; ignored");
+        return;
+      }
+      this.#endPause(pause, limit[2] === "resume" ? "resume" : "cancel");
+      return;
+    }
     const stall = /^stall:(\d+):(kill|stop|cont|wait)$/.exec(event.label);
     if (stall !== null) {
       this.#onStallPress(Number(stall[1]), stall[2]);
@@ -13406,6 +13535,17 @@ var Conversation = class {
     }
     this.#queue.push(prompt);
     this.#save();
+    const pause = this.#pause;
+    if (pause !== void 0) {
+      const waiting = this.#queue.length;
+      const when = this.#untilText(pause.until);
+      this.#enqueue(async () => {
+        await this.#deps.out.send(`\u23F8 Queued (${waiting} waiting): paused${when}.`, {
+          silent: true
+        });
+      });
+      return;
+    }
     if (this.#cut !== void 0) {
       this.#resolveCut("continue");
       return;
@@ -13578,6 +13718,10 @@ var Conversation = class {
       this.#resolveCut("drop");
       return;
     }
+    if (this.#pause !== void 0) {
+      this.#endPause(this.#pause, "cancel");
+      return;
+    }
     if (this.#retryWaiting) {
       this.#dropRetry("\u23F9 Not going on after the API error.", "/stop");
       this.#pump();
@@ -13681,6 +13825,10 @@ var Conversation = class {
    * retrying wouldn't help.
    */
   #onApiError(kind) {
+    if (kind === "rate_limit" && this.#usageLimit !== void 0) {
+      this.#startPause(this.#usageLimit.resetsAt);
+      return;
+    }
     if (!TRANSIENT_API_ERRORS.has(kind)) {
       this.#retries = 0;
       this.#retryStatusId = void 0;
@@ -13709,7 +13857,8 @@ var Conversation = class {
     }
     this.#retries += 1;
     const wait = Math.min(FIRST_RETRY_MS * 2 ** (this.#retries - 1), MAX_RETRY_MS);
-    const text2 = `\u26A0\uFE0F The connection to Claude's API failed; going on in ${formatSpan(wait)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
+    const what = kind === "rate_limit" ? "Claude's API is rate limiting (a short limit, not the usage limit)" : "The connection to Claude's API failed";
+    const text2 = `\u26A0\uFE0F ${what}; going on in ${formatSpan(wait)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
     this.#deps.log(`going on after the API error in ${Math.round(wait / 1e3)} s`);
     this.#enqueue(async () => {
       if (this.#retryStatusId !== void 0) {
@@ -13730,6 +13879,62 @@ var Conversation = class {
       this.#stall?.submitted(this.#deps.now());
       this.#armStall();
     });
+  }
+  /**
+   * A usage limit stopped the turn (#225, step 6): a silent "paused until"
+   * notice with Resume now and Cancel; the owner's messages wait. At the
+   * reset (or on Resume), claude is told to go on, then the messages follow.
+   */
+  #startPause(until) {
+    this.#retries = 0;
+    this.#retryStatusId = void 0;
+    this.#pause?.timer?.cancel();
+    const pause = { n: this.#nextPause++, until };
+    this.#pause = pause;
+    const when = this.#untilText(until);
+    this.#deps.log(
+      `paused by a usage limit${until === void 0 ? "" : ` for ${formatSpan(Math.max(0, until - this.#deps.now()))}`}`
+    );
+    this.#enqueue(async () => {
+      const ids = await this.#deps.out.send(
+        `\u23F8 Paused${when} (usage limit). Your messages wait; Claude goes on by itself${until === void 0 ? " when you resume" : " at the reset"}.`,
+        { silent: true, buttons: pauseButtons(pause.n) }
+      );
+      pause.statusId = ids?.[ids.length - 1];
+    });
+    if (until !== void 0) {
+      const wait = Math.max(0, until - this.#deps.now()) + LIMIT_RESUME_SLACK_MS;
+      pause.timer = this.#deps.setTimer(wait, () => this.#endPause(pause, "reset"));
+    }
+  }
+  /** The pause ends: at the reset, on Resume now (both go on), or on Cancel (or /stop). */
+  #endPause(pause, how) {
+    if (this.#pause !== pause) {
+      return;
+    }
+    this.#pause = void 0;
+    pause.timer?.cancel();
+    if (how !== "cancel") {
+      this.#usageLimit = void 0;
+      this.#queue.unshift(LIMIT_CONTINUE_PROMPT);
+      this.#save();
+    }
+    this.#deps.log(`the usage-limit pause ended (${how})`);
+    const waiting = this.#queue.length - (how === "cancel" ? 0 : 1);
+    const text2 = how === "reset" ? "\u25B6\uFE0F The usage limit lifted: going on." : how === "resume" ? "\u25B6\uFE0F Resumed before the usage limit's reset." : `\u2716 Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
+    this.#enqueue(async () => {
+      const statusId = pause.statusId;
+      if (statusId !== void 0) {
+        await this.#deps.out.edit(statusId, text2, { removeButtons: true });
+      } else {
+        await this.#deps.out.send(text2, { silent: true });
+      }
+    });
+    this.#pump();
+  }
+  /** " until 14:05", or nothing when the time is unknown. */
+  #untilText(until) {
+    return until === void 0 ? "" : ` until ${clockText(until, this.#deps.now())}`;
   }
   /** A turn ended well after going on from API errors: the status says so. */
   #recovered() {
@@ -14291,6 +14496,8 @@ var SidecarLink = class {
   #onDraftStopped;
   #onPress;
   #waiting = false;
+  /** The latest usage reading, sent again after a reconnect. */
+  #limits;
   #sessionId;
   #wrapped;
   #waiters = [];
@@ -14350,6 +14557,9 @@ var SidecarLink = class {
         );
         if (this.#waiting) {
           void this.#sendStatus(this.#wrapped);
+        }
+        if (this.#limits !== void 0) {
+          void this.#sendLimits(this.#wrapped, this.#limits);
         }
         failures = 0;
         for (const wake of this.#waiters.splice(0)) {
@@ -14440,6 +14650,30 @@ var SidecarLink = class {
     const wrapped = this.#wrapped;
     if (wrapped !== void 0) {
       void this.#sendStatus(wrapped);
+    }
+  }
+  /**
+   * The session's usage reading (#225, step 6), for the sidecar to pick the
+   * front desk by. Sent again after a reconnect.
+   */
+  reportLimits(reading) {
+    this.#limits = reading;
+    const wrapped = this.#wrapped;
+    if (wrapped !== void 0) {
+      void this.#sendLimits(wrapped, reading);
+    }
+  }
+  async #sendLimits(wrapped, reading) {
+    try {
+      await wrapped.connection.request({
+        type: "limits",
+        sessionId: wrapped.sessionId,
+        windows: reading.windows,
+        limited: reading.limited,
+        ...reading.resetsAt !== void 0 && { resetsAt: reading.resetsAt }
+      });
+    } catch (error) {
+      this.#deps.debug(`reporting the usage reading failed: ${error.message}`);
     }
   }
   async #sendStatus(wrapped) {
@@ -15262,7 +15496,8 @@ async function runWrapper(run2) {
       progress,
       drafts,
       ...stall !== void 0 && { stall },
-      onWaiting: /* @__PURE__ */ __name((waiting) => link.setWaiting(waiting), "onWaiting")
+      onWaiting: /* @__PURE__ */ __name((waiting) => link.setWaiting(waiting), "onWaiting"),
+      onLimits: /* @__PURE__ */ __name((reading) => link.reportLimits(reading), "onLimits")
     }
   );
   conversation.restore(conversationStateOf(saved.conversation));

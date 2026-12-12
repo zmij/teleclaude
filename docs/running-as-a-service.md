@@ -239,8 +239,14 @@ Under the wrapper, your private chat with the bot is the session's terminal:
 - **API errors** that are passing (a connection lost mid-answer, an overloaded or failing server)
   don't end the work: the wrapper tells the session to go on where it left off, after 5 s, then
   10 s, 20 s and so on (5 attempts), with one silent status message edited in place. `/stop`, or a
-  message of yours, ends the wait. Errors retrying can't fix (sign-in, billing, usage limits) are
-  reported and left to you.
+  message of yours, ends the wait. A plain rate limit (a 429 from the API) is retried the same
+  way. Errors retrying can't fix (sign-in, billing) are reported and left to you.
+- **Usage limits** (the subscription's five-hour or weekly window) pause the session: a silent
+  "⏸ Paused until 14:05 (usage limit)" with ▶️ Resume now and ✖ Cancel. Your messages wait
+  meanwhile; at the reset the session is told to continue, then your messages follow. Resume now
+  goes on at once (if the limit has really lifted); Cancel, or `/stop`, doesn't go on, and your
+  waiting messages go. The wrapper also reports the session's usage to the sidecar, so with
+  several sessions the front desk fails over to one with headroom (below).
 - **Restarts and updates** don't lose your messages. Messages that wait for the session are kept
   on disk across a restart, and a turn a restart cuts off (or one claude stops in) ends
   "✗ interrupted by restart". Once the session is back you're asked whether to go on with it
@@ -276,6 +282,10 @@ With several sessions on one bot, `--front-desk` makes the wrapped session front
 every bot it attaches to: the sidecar gives it General and the messages no session has of its own
 when the role is free, or held by a session that isn't capable. `/teleclaude frontdesk off`, sent
 to the session, overrides it for one bot. `/frontdesk` in a session's topic moves the role by hand.
+The sidecar prefers the capable session with the most usage left, and when the front desk runs out
+of its usage limits the role moves to another capable one ("Front desk is now b (a is out of limits
+until 14:05)" in Status), with its unanswered messages. If none has headroom, the front desk's
+messages are held until one has. The role doesn't switch back when the limit resets.
 See [the design](design/multi-session.md#choosing-the-front-desk).
 
 ## 5. macOS: a launchd agent

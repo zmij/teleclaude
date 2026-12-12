@@ -32446,6 +32446,39 @@ var LIMITS = {
   inlinePlaceholder: 256
 };
 var WRAP_STATUSES = ["online", "waiting"];
+var MAX_LIMIT_WINDOWS = 8;
+function parseLimitWindows(value) {
+  if (value === void 0) {
+    return [];
+  }
+  if (!Array.isArray(value) || value.length > MAX_LIMIT_WINDOWS) {
+    throw new ProtocolError(`windows must be an array of at most ${MAX_LIMIT_WINDOWS}`);
+  }
+  return value.map((item) => {
+    if (typeof item !== "object" || item === null) {
+      throw new ProtocolError("a window must be an object");
+    }
+    const record = item;
+    const kind = field(record, "kind", 40);
+    const { percentUsed, resetsAt } = record;
+    if (typeof percentUsed !== "number" || !Number.isFinite(percentUsed) || percentUsed < 0) {
+      throw new ProtocolError("percentUsed must be a number from 0");
+    }
+    return {
+      kind,
+      percentUsed,
+      ...resetsAt !== void 0 && { resetsAt: parseResetsAt(resetsAt) }
+    };
+  });
+}
+__name(parseLimitWindows, "parseLimitWindows");
+function parseResetsAt(value) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new ProtocolError("resetsAt must be a time in ms since epoch");
+  }
+  return value;
+}
+__name(parseResetsAt, "parseResetsAt");
 var MAX_CONTACTS = 200;
 var DEFAULT_CONTACTS = 50;
 var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
@@ -32661,6 +32694,20 @@ function parseRequestKind(record) {
         throw new ProtocolError(`status must be one of ${WRAP_STATUSES.join(", ")}`);
       }
       return { id, type, sessionId, status };
+    }
+    case "limits": {
+      const { limited, resetsAt } = record;
+      if (typeof limited !== "boolean") {
+        throw new ProtocolError("limited must be a boolean");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        windows: parseLimitWindows(record.windows),
+        limited,
+        ...resetsAt !== void 0 && { resetsAt: parseResetsAt(resetsAt) }
+      };
     }
     case "usage": {
       const range = record.range ?? "today";
@@ -47915,6 +47962,58 @@ import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { chmod as chmod3 } from "node:fs/promises";
 import { createServer } from "node:net";
 
+// src/shared/clock.ts
+function clockText(at, now, timeZone) {
+  const zone = timeZone === void 0 ? {} : { timeZone };
+  const time = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    ...zone
+  }).format(at);
+  const day = /* @__PURE__ */ __name((ms) => new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    ...zone
+  }).format(ms), "day");
+  if (day(at) === day(now)) {
+    return time;
+  }
+  if (at - now < 6 * 24 * 60 * 60 * 1e3) {
+    const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", ...zone }).format(at);
+    return `${weekday} ${time}`;
+  }
+  return `${day(at)} ${time}`;
+}
+__name(clockText, "clockText");
+
+// src/sidecar/limits.ts
+function readingOf(windows, limited, resetsAt) {
+  let percentUsed;
+  for (const window2 of windows) {
+    percentUsed = Math.max(percentUsed ?? 0, window2.percentUsed);
+  }
+  return {
+    limited,
+    ...limited && resetsAt !== void 0 && { resetsAt },
+    ...percentUsed !== void 0 && { percentUsed },
+    windows: [...windows]
+  };
+}
+__name(readingOf, "readingOf");
+function hasHeadroom(reading, now) {
+  if (reading === void 0 || !reading.limited) {
+    return true;
+  }
+  return reading.resetsAt !== void 0 && reading.resetsAt <= now;
+}
+__name(hasHeadroom, "hasHeadroom");
+function untilText(resetsAt, now, timeZone) {
+  return resetsAt === void 0 ? "" : ` until ${clockText(resetsAt, now, timeZone)}`;
+}
+__name(untilText, "untilText");
+
 // src/sidecar/attachment.ts
 var Attachments = class {
   static {
@@ -47927,8 +48026,14 @@ var Attachments = class {
   /** Connections that declared themselves front-desk capable. */
   #capable = /* @__PURE__ */ new Set();
   #pick;
+  /** The latest usage reading of each connection that reported one (#225, step 6). */
+  #readings = /* @__PURE__ */ new Map();
+  #now;
+  #timeZone;
   constructor(options = {}) {
     this.#pick = options.pick ?? ((candidates) => candidates[0]?.sessionId);
+    this.#now = options.now ?? Date.now;
+    this.#timeZone = options.timeZone;
   }
   /**
    * Registers a bridge connection for a session. A newer registration for the
@@ -47980,6 +48085,7 @@ var Attachments = class {
     const replacedIndex = replaced === void 0 ? -1 : this.#index(replaced);
     const front = this.#attached[0]?.connection;
     let standIn;
+    let limitedFront;
     if (replaced !== void 0 && replacedIndex >= 0) {
       this.#attached.splice(replacedIndex, 1, entry);
       effects.push(this.#detachedEvent(replaced, "taken-over", label));
@@ -47988,11 +48094,14 @@ var Attachments = class {
     } else if (front !== void 0 && !this.#capable.has(front) && this.#capable.has(connection)) {
       this.#attached.unshift(entry);
       standIn = front;
+    } else if (front !== void 0 && this.#capable.has(connection) && !this.#headroom(front) && this.#headroom(connection)) {
+      this.#attached.unshift(entry);
+      limitedFront = front;
     } else {
       this.#attached.push(entry);
     }
     effects.push({ kind: "session", connection, event: { type: "attached" } });
-    const note = standIn === void 0 ? this.#frontDeskNote(connection) : "";
+    const note = standIn === void 0 && limitedFront === void 0 ? this.#frontDeskNote(connection) : "";
     effects.push(
       options.ifUnattached === true ? {
         kind: "owner",
@@ -48002,6 +48111,9 @@ var Attachments = class {
     );
     if (standIn !== void 0) {
       effects.push(this.#switched(connection, `${this.#label(standIn)} was standing in`));
+    }
+    if (limitedFront !== void 0) {
+      effects.push(this.#switched(connection, this.#outOfLimits(limitedFront)));
     }
     return { ok: true, effects };
   }
@@ -48057,6 +48169,84 @@ var Attachments = class {
       }
     }
     return [];
+  }
+  /**
+   * A session's usage reading (#225, step 6). When the front desk is out of
+   * limits, the role fails over to a capable session with headroom; when none
+   * has any, the owner is told messages are held. Nothing switches back when
+   * a limit lifts.
+   */
+  setUsage(sessionId, reading) {
+    const connection = this.#bySession.get(sessionId);
+    if (connection === void 0) {
+      return [];
+    }
+    const before = this.#readings.get(connection);
+    this.#readings.set(connection, reading);
+    const front = this.#attached[0]?.connection;
+    if (front === void 0 || this.#index(connection) < 0 || this.#headroom(front)) {
+      return [];
+    }
+    const wasLimited = !hasHeadroom(before, this.#now());
+    if (connection === front && wasLimited && before?.resetsAt === reading.resetsAt) {
+      return [];
+    }
+    if (connection !== front && !this.#headroom(connection)) {
+      return [];
+    }
+    return this.failOver();
+  }
+  /**
+   * When the front desk is out of limits: hands the role to a capable session
+   * with headroom, or says messages are held when none has any. Also run when
+   * a limit lifts, so a session whose limit lifted first takes over.
+   */
+  failOver() {
+    const front = this.#attached[0]?.connection;
+    if (front === void 0 || this.#headroom(front)) {
+      return [];
+    }
+    const rest = this.#attached.slice(1).filter((entry) => this.#capable.has(entry.connection) && this.#headroom(entry.connection));
+    const next = this.#pickFrom(rest);
+    if (next !== void 0) {
+      this.#toHead(this.#index(next));
+      return [this.#switched(next, this.#outOfLimits(front))];
+    }
+    return [
+      {
+        kind: "owner",
+        notice: "front-desk",
+        text: `No front desk: messages are held (${this.#outOfLimits(front)}).`
+      }
+    ];
+  }
+  /** The latest usage reading of a session, if it reported one. */
+  usage(sessionId) {
+    const connection = this.#bySession.get(sessionId);
+    return connection === void 0 ? void 0 : this.#readings.get(connection);
+  }
+  /** Whether a session can take messages: it is not out of usage limits. */
+  hasHeadroom(sessionId) {
+    const connection = this.#bySession.get(sessionId);
+    return connection === void 0 || this.#headroom(connection);
+  }
+  /** Whether the front desk is out of limits now (messages to it are held). */
+  frontLimited() {
+    const front = this.#attached[0]?.connection;
+    return front !== void 0 && !this.#headroom(front);
+  }
+  /** The earliest time an attached session's limit lifts, for a timer. */
+  nextReset() {
+    const now = this.#now();
+    let next;
+    for (const { connection } of this.#attached) {
+      const reading = this.#readings.get(connection);
+      const at = reading?.limited === true ? reading.resetsAt : void 0;
+      if (at !== void 0 && at > now && (next === void 0 || at < next)) {
+        next = at;
+      }
+    }
+    return next;
   }
   /** Whether a session declared itself front-desk capable. */
   isCapable(sessionId) {
@@ -48169,6 +48359,8 @@ var Attachments = class {
       }
     }
     if (candidates.length > 0) {
+      const rank = /* @__PURE__ */ __name((candidate) => this.#headroom(candidate.connection) ? this.#readings.get(candidate.connection)?.percentUsed ?? 0 : Number.POSITIVE_INFINITY, "rank");
+      candidates.sort((a, b) => rank(a) - rank(b));
       const picked = this.#pick(candidates);
       const chosen = candidates.find((candidate) => candidate.sessionId === picked) ?? candidates[0];
       return chosen?.connection;
@@ -48190,6 +48382,15 @@ var Attachments = class {
     if (entry !== void 0) {
       this.#attached.unshift(entry);
     }
+  }
+  /** Whether a connection can take messages: not out of usage limits. */
+  #headroom(connection) {
+    return hasHeadroom(this.#readings.get(connection), this.#now());
+  }
+  /** "X is out of limits until 14:05". */
+  #outOfLimits(connection) {
+    const until = untilText(this.#readings.get(connection)?.resetsAt, this.#now(), this.#timeZone);
+    return `${this.#label(connection)} is out of limits${until}`;
   }
   #setCapableFlag(connection, capable) {
     if (capable) {
@@ -48221,6 +48422,7 @@ var Attachments = class {
       effects.push(this.#leftNotice(connection, index, "disconnected"));
     }
     this.#capable.delete(connection);
+    this.#readings.delete(connection);
     this.#byConnection.delete(connection);
     if (this.#bySession.get(registration.sessionId) === connection) {
       this.#bySession.delete(registration.sessionId);
@@ -48418,11 +48620,20 @@ var SidecarServer = class {
   #server;
   #nextConnection = 1;
   #idleTimer;
+  /**
+   * Messages for the front desk held while it is out of usage limits and no
+   * capable session has headroom (#225, step 6); they go to the front desk
+   * once one can take them.
+   */
+  #limitHeld = [];
+  /** Wakes the sidecar when an attached session's usage limit lifts. */
+  #resetTimer;
   constructor(options) {
     this.#options = options;
-    this.#attachments = new Attachments(
-      options.pickFrontDesk === void 0 ? {} : { pick: options.pickFrontDesk }
-    );
+    this.#attachments = new Attachments({
+      ...options.pickFrontDesk !== void 0 && { pick: options.pickFrontDesk },
+      ...options.timeZone !== void 0 && { timeZone: options.timeZone }
+    });
     this.#server = createServer((socket) => this.#accept(socket));
   }
   /** Starts listening on a Unix socket path, accessible by the owning user only. */
@@ -48441,6 +48652,8 @@ var SidecarServer = class {
   async close() {
     clearTimeout(this.#idleTimer);
     this.#idleTimer = void 0;
+    clearTimeout(this.#resetTimer?.timer);
+    this.#resetTimer = void 0;
     this.#closing = true;
     for (const state of this.#topicStatus.values()) {
       clearTimeout(state.timer);
@@ -48515,6 +48728,12 @@ var SidecarServer = class {
       await this.#notice("no-session", message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
       return false;
     }
+    if (this.#attachments.frontLimited()) {
+      this.#limitHeld.push(routed);
+      this.#limitHeld.splice(0, Math.max(0, this.#limitHeld.length - MAX_HELD_IN_MEMORY));
+      this.#log("a message for the front desk is held: it is out of usage limits");
+      return false;
+    }
     this.#write(this.#connectionFor(attached, routed), {
       type: "event",
       event: { type: "message", ...routed }
@@ -48571,16 +48790,17 @@ var SidecarServer = class {
   /**
    * The messages a session that went away got as the front desk and did not
    * answer go to the front desk now, marked as meant for it (#225, step 5). A
-   * session still attached keeps its own: it answers them itself.
+   * session still attached keeps its own: it answers them itself, unless it
+   * lost the role for being out of usage limits (step 6).
    */
   #moveRoleQueues() {
     const now = Date.now();
+    const front = this.#attachments.attached;
     for (const [sessionId, queue] of this.#roleQueue) {
-      if (this.#attachments.canSend(sessionId)) {
+      if (this.#attachments.canSend(sessionId) && (sessionId === front?.sessionId || this.#attachments.hasHeadroom(sessionId))) {
         continue;
       }
       this.#roleQueue.delete(sessionId);
-      const front = this.#attachments.attached;
       const fresh = queue.filter((queued) => now - queued.at < ROLE_QUEUE_MAX_AGE_MS);
       if (front === void 0 || fresh.length === 0) {
         continue;
@@ -48593,6 +48813,10 @@ var SidecarServer = class {
             reason: "offline"
           }
         };
+        if (this.#attachments.frontLimited()) {
+          this.#limitHeld.push(moved);
+          continue;
+        }
         this.#write(this.#connectionFor(front, moved), {
           type: "event",
           event: { type: "message", ...moved }
@@ -48601,6 +48825,45 @@ var SidecarServer = class {
       }
       this.#log(`${fresh.length} unanswered message(s) moved to the front desk`);
     }
+  }
+  /** Delivers the messages held while the front desk was out of limits, once it can take them. */
+  #releaseLimitHeld() {
+    const front = this.#attachments.attached;
+    if (this.#limitHeld.length === 0 || front === void 0 || this.#attachments.frontLimited()) {
+      return;
+    }
+    const held = this.#limitHeld;
+    this.#limitHeld = [];
+    for (const message of held) {
+      this.#write(this.#connectionFor(front, message), {
+        type: "event",
+        event: { type: "message", ...message }
+      });
+      this.#queueForRole(front.sessionId, message);
+    }
+    this.#log(`${held.length} message(s) held for want of usage limits delivered`);
+  }
+  /**
+   * Keeps a timer for the earliest time an attached session's usage limit
+   * lifts: then the front desk fails over (or takes its messages again).
+   */
+  #armResetTimer() {
+    const at = this.#attachments.nextReset();
+    if (at === this.#resetTimer?.at || this.#closing) {
+      return;
+    }
+    clearTimeout(this.#resetTimer?.timer);
+    this.#resetTimer = void 0;
+    if (at === void 0) {
+      return;
+    }
+    const delay2 = Math.min(Math.max(0, at - Date.now()) + 1e3, 2 ** 31 - 1);
+    const timer = setTimeout(() => {
+      this.#resetTimer = void 0;
+      void this.#apply(this.#attachments.failOver()).finally(() => this.#checkCommands());
+    }, delay2);
+    timer.unref();
+    this.#resetTimer = { at, timer };
   }
   /**
    * Whether a message or press comes from someone other than the owner in a
@@ -49338,6 +49601,8 @@ var SidecarServer = class {
       this.#options.onAttachedChange?.(this.attachedLabel, attached);
     }
     this.#moveRoleQueues();
+    this.#releaseLimitHeld();
+    this.#armResetTimer();
     const commands = this.attachedCommands;
     const key = JSON.stringify(commands);
     if (key !== this.#reportedCommands) {
@@ -49601,6 +49866,19 @@ var SidecarServer = class {
           this.#setTopicStatus(wrapper.threadId, wrapper.name, request.status);
         }
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "limits": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          return;
+        }
+        const effects = this.#attachments.setUsage(
+          sessionId,
+          readingOf(request.windows, request.limited, request.resetsAt)
+        );
+        this.#write(connection, { type: "response", id, ok: true });
+        await this.#apply(effects);
         return;
       }
       case "forget": {
