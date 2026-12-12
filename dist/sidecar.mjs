@@ -32382,6 +32382,7 @@ var LIMITS = {
   /** Telegram checks the real limit; this only keeps requests sane. */
   inlinePlaceholder: 256
 };
+var WRAP_STATUSES = ["online", "waiting"];
 var MAX_CONTACTS = 200;
 var DEFAULT_CONTACTS = 50;
 var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
@@ -32591,6 +32592,13 @@ function parseRequestKind(record) {
       return { id, type, sessionId };
     case "wrap":
       return { id, type, sessionId, name: field(record, "name", LIMITS.label) };
+    case "wrap-status": {
+      const status = record.status;
+      if (typeof status !== "string" || !WRAP_STATUSES.includes(status)) {
+        throw new ProtocolError(`status must be one of ${WRAP_STATUSES.join(", ")}`);
+      }
+      return { id, type, sessionId, status };
+    }
     case "usage": {
       const range = record.range ?? "today";
       if (typeof range !== "string" || !USAGE_RANGES.includes(range)) {
@@ -47780,6 +47788,19 @@ var SETUP_MODE_REQUESTS = /* @__PURE__ */ new Set([
 ]);
 var NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 var MAX_WRAPPER_DRAFTS = 64;
+var MAX_WRAPPER_BUTTONS = 256;
+var TOPIC_STATUS_MARKS = {
+  online: "\u{1F7E2}",
+  waiting: "\u23F3",
+  offline: "\u{1F534}"
+};
+var TOPIC_STATUS_DELAY_MS = 5e3;
+var TOPIC_NAME_LIMIT = 128;
+function statusTopicName(status, name) {
+  const full = Array.from(`${TOPIC_STATUS_MARKS[status]} ${name}`);
+  return full.length <= TOPIC_NAME_LIMIT ? full.join("") : full.slice(0, TOPIC_NAME_LIMIT).join("");
+}
+__name(statusTopicName, "statusTopicName");
 var SidecarServer = class {
   static {
     __name(this, "SidecarServer");
@@ -47800,6 +47821,11 @@ var SidecarServer = class {
   #wrappers = /* @__PURE__ */ new Map();
   /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
   #wrapperDrafts = /* @__PURE__ */ new Map();
+  /** Messages with buttons that wrappers sent (`chat:message`), newest last: whose a press is. */
+  #wrapperButtons = /* @__PURE__ */ new Map();
+  /** The coarse status of wrapped sessions' topics, by thread. */
+  #topicStatus = /* @__PURE__ */ new Map();
+  #closing = false;
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
   #reportedCommands = "{}";
   /** The attached session {@link SidecarServerOptions.onAttachedChange} last reported. */
@@ -47828,6 +47854,11 @@ var SidecarServer = class {
   async close() {
     clearTimeout(this.#idleTimer);
     this.#idleTimer = void 0;
+    this.#closing = true;
+    for (const state of this.#topicStatus.values()) {
+      clearTimeout(state.timer);
+      state.timer = void 0;
+    }
     const attached = this.#attachments.attached;
     if (attached !== void 0) {
       this.#recordEnd(attached.sessionId, "dropped");
@@ -47892,6 +47923,71 @@ var SidecarServer = class {
     this.#wrapperDrafts.delete(draftId);
     this.#write(connection, { type: "event", event: { type: "draft-stopped", draftId } });
     return true;
+  }
+  /**
+   * Someone with access pressed a button. A press under one of a wrapper's
+   * messages (its questions and permission requests) goes to that wrapper
+   * only, and only when the owner pressed; anyone else's press there, or one
+   * after the wrapper went away, goes nowhere. Other presses go to the
+   * attached session, as before.
+   */
+  buttonPressed(event) {
+    const connection = event.ephemeral === true ? void 0 : this.#wrapperButtons.get(`${event.chatId}:${event.messageId}`);
+    if (connection === void 0) {
+      this.notifyAttached(event);
+      return;
+    }
+    if (event.user.id !== this.#options.ownerChatId || !this.#connections.has(connection)) {
+      this.#log(`a press under wrapper message ${event.messageId} was not passed on`);
+      return;
+    }
+    this.#write(connection, { type: "event", event });
+  }
+  #noteWrapperButtons(chatId, messageIds, connection) {
+    for (const messageId of messageIds) {
+      const key = `${chatId}:${messageId}`;
+      this.#wrapperButtons.delete(key);
+      this.#wrapperButtons.set(key, connection);
+    }
+    while (this.#wrapperButtons.size > MAX_WRAPPER_BUTTONS) {
+      const oldest = this.#wrapperButtons.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#wrapperButtons.delete(oldest);
+    }
+  }
+  /** Shows a wrapped session's status in its topic's name, after a moment, on a change only. */
+  #setTopicStatus(threadId, name, status) {
+    const rename4 = this.#options.renameWrapperTopic;
+    if (rename4 === void 0 || this.#closing) {
+      return;
+    }
+    let state = this.#topicStatus.get(threadId);
+    if (state === void 0) {
+      state = { name, wanted: status };
+      this.#topicStatus.set(threadId, state);
+    }
+    state.name = name;
+    state.wanted = status;
+    if (state.timer !== void 0) {
+      return;
+    }
+    const current = state;
+    current.timer = setTimeout(() => {
+      current.timer = void 0;
+      const wanted = current.wanted;
+      if (wanted === current.shown || this.#closing) {
+        return;
+      }
+      rename4(threadId, statusTopicName(wanted, current.name)).then(
+        () => {
+          current.shown = wanted;
+        },
+        (error2) => this.#log(`renaming the wrapped session's topic failed: ${error2.message}`)
+      );
+    }, this.#options.topicStatusDelayMs ?? TOPIC_STATUS_DELAY_MS);
+    current.timer.unref?.();
   }
   #noteWrapperDraft(draftId, connection) {
     this.#wrapperDrafts.delete(draftId);
@@ -48065,6 +48161,9 @@ var SidecarServer = class {
         if (wrapper.connection === connection) {
           this.#wrappers.delete(wrapped);
           this.#log(`session ${wrapped}: its wrapper disconnected`);
+          if (wrapper.threadId !== void 0) {
+            this.#setTopicStatus(wrapper.threadId, wrapper.name, "offline");
+          }
         }
       }
       if (sessionId !== void 0 && !this.#attachments.status(sessionId).registered) {
@@ -48220,8 +48319,12 @@ var SidecarServer = class {
         }
         this.#wrappers.set(sessionId, {
           connection,
+          name: request.name,
           ...threadId !== void 0 && { threadId }
         });
+        if (threadId !== void 0) {
+          this.#setTopicStatus(threadId, request.name, "online");
+        }
         this.#log(
           `session ${sessionId} is wrapped${threadId === void 0 ? "" : ` (topic ${threadId})`}`
         );
@@ -48234,6 +48337,23 @@ var SidecarServer = class {
             ...threadId !== void 0 && { threadId }
           }
         });
+        return;
+      }
+      case "wrap-status": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === void 0 || wrapper.connection !== connection) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the session's wrapper sets its status"
+          );
+          return;
+        }
+        if (wrapper.threadId !== void 0) {
+          this.#setTopicStatus(wrapper.threadId, wrapper.name, request.status);
+        }
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "detach": {
@@ -49114,6 +49234,9 @@ var SidecarServer = class {
           for (const messageId of sent.messageIds) {
             this.#options.reactions?.subscribe(chatId, messageId);
           }
+        }
+        if (request.buttons !== void 0 && request.toUserId === void 0 && this.#wrappers.get(sessionId)?.connection === connection) {
+          this.#noteWrapperButtons(chatId, sent.messageIds, connection);
         }
         this.#write(connection, { type: "response", id, ok: true, sent });
         return;
@@ -59347,7 +59470,7 @@ async function startSidecar(deps) {
     }
     const topic = store.topicName(message.chat.id, threadId);
     const user = pressUser(press.from);
-    server.notifyAttached({
+    server.buttonPressed({
       type: "button-press",
       chatId: message.chat.id,
       ...threadId !== void 0 && { threadId },
@@ -60799,6 +60922,13 @@ async function startSidecar(deps) {
     },
     ownerChatId: bot.ownerId,
     wrapperTopic: /* @__PURE__ */ __name((name) => dmTopics.named(name), "wrapperTopic"),
+    renameWrapperTopic: /* @__PURE__ */ __name(async (threadId, name) => {
+      await telegram.callApi("editForumTopic", {
+        chat_id: bot.ownerId,
+        message_thread_id: threadId,
+        name
+      });
+    }, "renameWrapperTopic"),
     quietNotices: bot.quietNotices,
     ...statusBoard !== void 0 && { statusBoard },
     tagWatches: bot.tags,

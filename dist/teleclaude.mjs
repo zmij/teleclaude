@@ -12071,6 +12071,408 @@ function projectKey(dir, hash) {
 }
 __name(projectKey, "projectKey");
 
+// src/wrapper/asks.ts
+var BUTTON_TEXT_MAX = 64;
+var MAX_SHOWN_INPUT = 1500;
+var DENIED_MESSAGE = "The owner denied this in Telegram.";
+function controlResponse(requestId, response) {
+  return JSON.stringify({
+    type: "control_response",
+    response: { subtype: "success", request_id: requestId, response }
+  });
+}
+__name(controlResponse, "controlResponse");
+function controlError(requestId, error) {
+  return JSON.stringify({
+    type: "control_response",
+    response: { subtype: "error", request_id: requestId, error }
+  });
+}
+__name(controlError, "controlError");
+function parseQuestions(input) {
+  const raw = input.questions;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return void 0;
+  }
+  const questions = [];
+  for (const item of raw) {
+    if (item === null || typeof item !== "object") {
+      return void 0;
+    }
+    const q = item;
+    if (typeof q.question !== "string" || q.question.trim() === "" || !Array.isArray(q.options)) {
+      return void 0;
+    }
+    const options = [];
+    for (const o of q.options) {
+      if (o === null || typeof o !== "object") {
+        return void 0;
+      }
+      const option = o;
+      if (typeof option.label !== "string" || option.label.trim() === "") {
+        return void 0;
+      }
+      options.push({
+        label: option.label,
+        ...typeof option.description === "string" && option.description.trim() !== "" && { description: option.description }
+      });
+    }
+    questions.push({
+      question: q.question,
+      ...typeof q.header === "string" && q.header.trim() !== "" && { header: q.header },
+      options,
+      multiSelect: q.multiSelect === true
+    });
+  }
+  return questions;
+}
+__name(parseQuestions, "parseQuestions");
+function plain(text2) {
+  return text2.replace(/[&<>]/g, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;");
+}
+__name(plain, "plain");
+function inCode(text2) {
+  const shown = text2.length > MAX_SHOWN_INPUT ? `${text2.slice(0, MAX_SHOWN_INPUT - 1)}\u2026` : text2;
+  return `<pre>${plain(shown)}</pre>`;
+}
+__name(inCode, "inCode");
+function buttonText(text2) {
+  const chars = Array.from(text2.replace(/\s+/g, " ").trim());
+  return chars.length <= BUTTON_TEXT_MAX ? chars.join("") : `${chars.slice(0, BUTTON_TEXT_MAX - 1).join("")}\u2026`;
+}
+__name(buttonText, "buttonText");
+function permissionText(request) {
+  const tool = typeof request.tool_name === "string" ? request.tool_name : "a tool";
+  const shownName = typeof request.display_name === "string" ? request.display_name : tool;
+  const input = request.input !== null && typeof request.input === "object" ? request.input : {};
+  const str = /* @__PURE__ */ __name((key) => typeof input[key] === "string" && input[key].trim() !== "" ? input[key] : void 0, "str");
+  const lines = [`\u{1F510} <b>Allow ${plain(shownName)}?</b>`];
+  const description = typeof request.description === "string" && request.description.trim() !== "" ? request.description : str("description");
+  if (description !== void 0) {
+    lines.push(plain(description.split("\n")[0] ?? ""));
+  }
+  const command = str("command");
+  const file = str("file_path") ?? str("notebook_path") ?? str("path");
+  const url = str("url");
+  if (tool === "Bash" && command !== void 0) {
+    lines.push(inCode(command));
+  } else if (file !== void 0) {
+    lines.push(`\u{1F4C4} ${plain(file)}`);
+  } else if (url !== void 0) {
+    lines.push(`\u{1F310} ${plain(url)}`);
+  } else if (Object.keys(input).length > 0) {
+    lines.push(inCode(JSON.stringify(input, null, 1)));
+  }
+  if (typeof request.blocked_path === "string" && request.blocked_path !== "") {
+    lines.push(`Outside the allowed folders: ${plain(request.blocked_path)}`);
+  }
+  return lines.join("\n");
+}
+__name(permissionText, "permissionText");
+var Asks = class {
+  static {
+    __name(this, "Asks");
+  }
+  #deps;
+  #pending = /* @__PURE__ */ new Map();
+  #nextKey = 1;
+  #waiting = false;
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** Whether something waits for the owner. */
+  get waiting() {
+    return this.#pending.size > 0;
+  }
+  /** A control request from claude's stdout. */
+  onControlRequest(record) {
+    const requestId = record.request_id;
+    const request = record.request;
+    if (typeof requestId !== "string" || request === null || typeof request !== "object") {
+      this.#deps.log("a malformed control request from claude; ignored");
+      return;
+    }
+    const body = request;
+    if (body.subtype !== "can_use_tool") {
+      this.#deps.debug(`control request ${String(body.subtype)}: not handled`);
+      this.#deps.respond(controlError(requestId, "not handled by the teleclaude wrapper"));
+      return;
+    }
+    const input = body.input !== null && typeof body.input === "object" ? body.input : {};
+    const pending = {
+      key: this.#nextKey++,
+      requestId,
+      input,
+      text: "",
+      index: 0,
+      answers: {},
+      picked: /* @__PURE__ */ new Set(),
+      awaitingText: false
+    };
+    if (body.tool_name === "AskUserQuestion") {
+      const questions = parseQuestions(input);
+      if (questions === void 0) {
+        this.#deps.respond(
+          controlResponse(requestId, {
+            behavior: "deny",
+            message: "The question could not be shown in Telegram: it is not in the expected form."
+          })
+        );
+        return;
+      }
+      pending.questions = questions;
+      this.#deps.log("a question for the owner");
+    } else {
+      pending.text = permissionText(body);
+      this.#deps.log(`a permission request for the owner (${String(body.tool_name)})`);
+    }
+    this.#pending.set(pending.key, pending);
+    this.#changed();
+    this.#show(pending);
+  }
+  /** claude no longer needs an answer (the turn was interrupted). */
+  onCancel(requestId) {
+    for (const pending of this.#pending.values()) {
+      if (pending.requestId === requestId) {
+        this.#close(pending, "\u23F9 Cancelled.");
+      }
+    }
+  }
+  /**
+   * The owner stopped the turn: whatever waits is denied (claude cancels it
+   * too, after the interrupt) and its message says so.
+   */
+  stopAll() {
+    for (const pending of [...this.#pending.values()]) {
+      this.#deps.respond(
+        controlResponse(pending.requestId, {
+          behavior: "deny",
+          message: "The owner stopped the turn."
+        })
+      );
+      this.#close(pending, "\u23F9 Stopped.");
+    }
+  }
+  /** claude exited: nothing it asked can be answered any more. */
+  dropAll() {
+    for (const pending of [...this.#pending.values()]) {
+      this.#close(pending, "\u2717 claude stopped before the answer.");
+    }
+  }
+  /** The owner's press under one of the wrapper's messages. */
+  onPress(event) {
+    const match = /^ask:(\d+):(.+)$/.exec(event.label);
+    const pending = match === null ? void 0 : this.#pending.get(Number(match[1]));
+    if (match === null || pending === void 0 || pending.messageId !== event.messageId) {
+      this.#deps.debug("a press under an answered question; ignored");
+      return;
+    }
+    const what = match[2];
+    if (pending.questions === void 0) {
+      if (what === "allow") {
+        this.#deps.log("the owner allowed it");
+        this.#deps.respond(
+          controlResponse(pending.requestId, { behavior: "allow", updatedInput: pending.input })
+        );
+        this.#close(pending, "\u2705 Allowed.");
+      } else if (what === "deny") {
+        this.#deps.log("the owner denied it");
+        this.#deps.respond(
+          controlResponse(pending.requestId, { behavior: "deny", message: DENIED_MESSAGE })
+        );
+        this.#close(pending, "\u274C Denied.");
+      }
+      return;
+    }
+    const [index, choice] = what.split(":");
+    const question = pending.questions[pending.index];
+    if (question === void 0 || Number(index) !== pending.index || choice === void 0) {
+      return;
+    }
+    if (choice === "other") {
+      pending.awaitingText = true;
+      this.#show(pending);
+      return;
+    }
+    if (choice === "done") {
+      if (pending.picked.size === 0) {
+        return;
+      }
+      const labels = [...pending.picked].sort((a, b) => a - b).map((i) => question.options[i]?.label ?? "");
+      this.#answer(pending, labels.join(", "));
+      return;
+    }
+    const option = Number(choice);
+    const picked = question.options[option];
+    if (!Number.isInteger(option) || picked === void 0) {
+      return;
+    }
+    if (question.multiSelect) {
+      if (pending.picked.has(option)) {
+        pending.picked.delete(option);
+      } else {
+        pending.picked.add(option);
+      }
+      this.#show(pending);
+      return;
+    }
+    this.#answer(pending, picked.label);
+  }
+  /**
+   * One of the owner's messages: the answer to a question waiting for one
+   * ("Other…"). Returns whether it was taken as that.
+   */
+  takeText(text2) {
+    const pending = [...this.#pending.values()].find((p) => p.awaitingText);
+    if (pending === void 0 || text2.trim() === "") {
+      return false;
+    }
+    this.#answer(pending, text2.trim());
+    return true;
+  }
+  #answer(pending, answer) {
+    const questions = pending.questions ?? [];
+    const question = questions[pending.index];
+    if (question === void 0) {
+      return;
+    }
+    pending.answers[question.question] = answer;
+    pending.index += 1;
+    pending.picked.clear();
+    pending.awaitingText = false;
+    if (pending.index < questions.length) {
+      this.#show(pending);
+      return;
+    }
+    this.#deps.log("the owner answered");
+    this.#deps.respond(
+      controlResponse(pending.requestId, {
+        behavior: "allow",
+        updatedInput: { ...pending.input, answers: pending.answers }
+      })
+    );
+    this.#close(pending, void 0);
+  }
+  /** Sends the request's message, or edits it to its current state. */
+  #show(pending) {
+    const { text: text2, buttons } = this.#render(pending);
+    pending.text = text2;
+    this.#deps.enqueue(async () => {
+      if (!this.#pending.has(pending.key)) {
+        return;
+      }
+      if (pending.messageId !== void 0) {
+        await this.#deps.out.edit(pending.messageId, text2, { html: true, buttons });
+        return;
+      }
+      const ids = await this.#deps.out.send(text2, { html: true, buttons });
+      const messageId = ids?.[ids.length - 1];
+      if (messageId === void 0) {
+        this.#deps.log("a question for the owner could not be sent; denied");
+        this.#pending.delete(pending.key);
+        this.#deps.respond(
+          controlResponse(pending.requestId, {
+            behavior: "deny",
+            message: "The owner could not be asked in Telegram."
+          })
+        );
+        this.#changed();
+        return;
+      }
+      pending.messageId = messageId;
+    });
+  }
+  #render(pending) {
+    const key = pending.key;
+    const questions = pending.questions;
+    if (questions === void 0) {
+      return {
+        text: pending.text,
+        buttons: [
+          [
+            { text: "\u2705 Allow", label: `ask:${key}:allow` },
+            { text: "\u274C Deny", label: `ask:${key}:deny` }
+          ]
+        ]
+      };
+    }
+    const index = pending.index;
+    const question = questions[index];
+    const lines = [];
+    for (const [i, q] of questions.slice(0, index).entries()) {
+      lines.push(`${plain(q.question)}
+\u2192 ${plain(pending.answers[q.question] ?? "")}`);
+      if (i === index - 1) {
+        lines.push("");
+      }
+    }
+    const header = question.header !== void 0 ? `${plain(question.header)}: ` : "";
+    const count = questions.length > 1 ? ` (${index + 1}/${questions.length})` : "";
+    lines.push(`\u2753 <b>${header}${plain(question.question)}</b>${count}`);
+    for (const option of question.options) {
+      if (option.description !== void 0) {
+        lines.push(`\u2022 ${plain(option.label)}: ${plain(option.description)}`);
+      }
+    }
+    if (question.multiSelect) {
+      lines.push("Pick any, then Done.");
+    }
+    if (pending.awaitingText) {
+      lines.push("\u270D\uFE0F Send your answer as a message.");
+    }
+    const buttons = question.options.map((option, i) => [
+      {
+        text: buttonText(
+          `${question.multiSelect && pending.picked.has(i) ? "\u2713 " : ""}${option.label}`
+        ),
+        label: `ask:${key}:${index}:${i}`
+      }
+    ]);
+    const last = [{ text: "Other\u2026", label: `ask:${key}:${index}:other` }];
+    if (question.multiSelect) {
+      last.push({ text: "Done", label: `ask:${key}:${index}:done` });
+    }
+    buttons.push(last);
+    return { text: lines.join("\n"), buttons };
+  }
+  /** The request is over: its message keeps what was asked and says how it ended. */
+  #close(pending, outcome) {
+    if (!this.#pending.delete(pending.key)) {
+      return;
+    }
+    this.#changed();
+    let text2;
+    if (pending.questions !== void 0) {
+      const lines = pending.questions.slice(0, pending.index).map((q) => `${plain(q.question)}
+\u2192 ${plain(pending.answers[q.question] ?? "")}`);
+      const open2 = pending.questions[pending.index];
+      if (open2 !== void 0) {
+        lines.push(`\u2753 ${plain(open2.question)}`);
+      }
+      if (outcome !== void 0) {
+        lines.push(outcome);
+      }
+      text2 = lines.join("\n");
+    } else {
+      text2 = `${pending.text}
+
+${outcome ?? ""}`;
+    }
+    this.#deps.enqueue(async () => {
+      if (pending.messageId !== void 0) {
+        await this.#deps.out.edit(pending.messageId, text2, { html: true, removeButtons: true });
+      }
+    });
+  }
+  #changed() {
+    const waiting = this.#pending.size > 0;
+    if (waiting !== this.#waiting) {
+      this.#waiting = waiting;
+      this.#deps.onWaiting(waiting);
+    }
+  }
+};
+
 // src/wrapper/conversion.ts
 var PROGRESS_INTERVAL_MS = 3e3;
 var MAX_QUEUED = 20;
@@ -12216,10 +12618,26 @@ var Conversation = class {
   /** Telegram calls, one at a time, in order. */
   #chain = Promise.resolve();
   #nextRequest = 1;
+  /** Questions and permission requests waiting for the owner. */
+  #asks;
   constructor(deps, options) {
     this.#deps = deps;
     this.#progress = options.progress;
     this.#drafts = options.drafts ?? true;
+    this.#asks = new Asks({
+      out: deps.out,
+      respond: /* @__PURE__ */ __name((line) => this.#write?.(line), "respond"),
+      enqueue: /* @__PURE__ */ __name((step) => this.#enqueue(step), "enqueue"),
+      onWaiting: /* @__PURE__ */ __name((waiting) => {
+        options.onWaiting?.(waiting);
+        const turn = this.#turn;
+        if (!waiting && turn !== void 0 && !turn.muted) {
+          void this.#alive(turn);
+        }
+      }, "onWaiting"),
+      log: deps.log,
+      debug: deps.debug
+    });
     this.#nextDraft = Math.floor(deps.now() / 1e3) % 1e9 + 1;
   }
   /** Whether a turn is running (or a message is waiting for claude to start one). */
@@ -12254,6 +12672,7 @@ var Conversation = class {
     if (turn !== void 0) {
       this.#finish(turn, "\u2717 claude stopped");
     }
+    this.#asks.dropAll();
     this.#turn = void 0;
     this.#submitted = false;
     this.#muteNext = false;
@@ -12263,6 +12682,16 @@ var Conversation = class {
     const type = record.type;
     if (type === "result") {
       this.#onResult(record);
+      return;
+    }
+    if (type === "control_request") {
+      this.#asks.onControlRequest(record);
+      return;
+    }
+    if (type === "control_cancel_request") {
+      if (typeof record.request_id === "string") {
+        this.#asks.onCancel(record.request_id);
+      }
       return;
     }
     const topLevel = record.parent_tool_use_id === null || record.parent_tool_use_id === void 0;
@@ -12305,6 +12734,14 @@ var Conversation = class {
     this.#endDrafts(turn);
     this.#stop();
   }
+  /** The owner pressed a button under one of the wrapper's questions or permission requests. */
+  onButtonPress(event) {
+    this.#asks.onPress(event);
+  }
+  /** Whether a question or permission request waits for the owner. */
+  get waiting() {
+    return this.#asks.waiting;
+  }
   /** One of the owner's messages in their private chat (or the session's topic). */
   async onOwnerMessage(message) {
     if (message.command?.name === "stop") {
@@ -12318,6 +12755,9 @@ var Conversation = class {
     }
     const prompt = ownerPrompt(message, transcript);
     if (prompt.trim() === "") {
+      return;
+    }
+    if (this.#asks.takeText(prompt)) {
       return;
     }
     if (this.#queue.length >= MAX_QUEUED) {
@@ -12357,6 +12797,7 @@ var Conversation = class {
     }
     this.#deps.log("interrupting the current turn (/stop)");
     this.#write(interruptLine(`teleclaude-stop-${this.#nextRequest++}`));
+    this.#asks.stopAll();
     const waiting = this.#queue.length;
     this.#enqueue(async () => {
       await this.#deps.out.send(
@@ -12443,7 +12884,7 @@ var Conversation = class {
   }
   /** A draft update at most every DRAFT_INTERVAL_MS, coalescing what came meanwhile. */
   #scheduleDraft(turn) {
-    if (turn.draftsOff || turn.muted || this.#turn !== turn) {
+    if (turn.draftsOff || turn.muted || this.#turn !== turn || this.#asks.waiting) {
       return;
     }
     if (turn.draftQueued || turn.draftTimer !== void 0) {
@@ -12466,7 +12907,7 @@ var Conversation = class {
     turn.draftQueued = true;
     this.#enqueue(async () => {
       turn.draftQueued = false;
-      if (turn.draftsOff || this.#turn !== turn) {
+      if (turn.draftsOff || this.#turn !== turn || this.#asks.waiting) {
         return;
       }
       turn.draftAt = this.#deps.now();
@@ -12606,6 +13047,10 @@ function contentBlocks(record) {
 __name(contentBlocks, "contentBlocks");
 
 // src/wrapper/link.ts
+function formatOf(options) {
+  return options.html === true ? "html" : options.markdown === true ? "markdown" : void 0;
+}
+__name(formatOf, "formatOf");
 var RETRY_DELAYS_MS = [1e3, 2e3, 5e3, 1e4, 3e4];
 var TYPING_MS = 6e4;
 var READY_WAIT_MS = 3e4;
@@ -12617,6 +13062,8 @@ var SidecarLink = class {
   #name;
   #onMessage;
   #onDraftStopped;
+  #onPress;
+  #waiting = false;
   #sessionId;
   #wrapped;
   #waiters = [];
@@ -12627,6 +13074,7 @@ var SidecarLink = class {
     this.#name = options.name;
     this.#onMessage = options.onMessage;
     this.#onDraftStopped = options.onDraftStopped;
+    this.#onPress = options.onPress;
   }
   /** The session claude runs (from its init event): wrap it, again if it changed. */
   setSession(sessionId) {
@@ -12663,6 +13111,8 @@ var SidecarLink = class {
             this.#onMessage(event);
           } else if (event.type === "draft-stopped") {
             this.#onDraftStopped?.(event.draftId);
+          } else if (event.type === "button-press") {
+            this.#onPress?.(event);
           }
         });
         const reply = await connection.request({ type: "wrap", sessionId, name: this.#name });
@@ -12671,6 +13121,9 @@ var SidecarLink = class {
         this.#deps.log(
           `linked to the owner's chat${place.threadId === void 0 ? "" : ` (topic ${place.threadId})`}`
         );
+        if (this.#waiting) {
+          void this.#sendStatus(this.#wrapped);
+        }
         failures = 0;
         for (const wake of this.#waiters.splice(0)) {
           wake();
@@ -12708,6 +13161,7 @@ var SidecarLink = class {
       this.#deps.log("a message for the owner was dropped: not linked to the sidecar");
       return void 0;
     }
+    const format = formatOf(options);
     try {
       const reply = await wrapped.connection.request({
         type: "send",
@@ -12715,8 +13169,10 @@ var SidecarLink = class {
         text: text2,
         chatId: wrapped.place.chatId,
         ...wrapped.place.threadId !== void 0 && { threadId: wrapped.place.threadId },
-        ...options.markdown === true && { format: "markdown" },
-        ...options.silent === true && { silent: true }
+        ...format !== void 0 && { format },
+        ...options.silent === true && { silent: true },
+        // Only the owner's presses count; the sidecar passes them on to this link only.
+        ...options.buttons !== void 0 && { buttons: options.buttons, who: "owner" }
       });
       return reply.sent?.messageIds;
     } catch (error) {
@@ -12724,21 +13180,50 @@ var SidecarLink = class {
       return void 0;
     }
   }
-  async edit(messageId, text2) {
+  async edit(messageId, text2, options = {}) {
     const wrapped = await this.#ready();
     if (wrapped === void 0) {
       return;
     }
+    const format = formatOf(options);
     try {
       await wrapped.connection.request({
         type: "edit",
         sessionId: wrapped.sessionId,
         chatId: wrapped.place.chatId,
         messageId,
-        text: text2
+        text: text2,
+        ...format !== void 0 && { format },
+        ...options.buttons !== void 0 && { buttons: options.buttons, who: "owner" },
+        ...options.removeButtons === true && { removeButtons: true }
       });
     } catch (error) {
-      this.#deps.debug(`editing the progress line failed: ${error.message}`);
+      this.#deps.debug(`editing a message failed: ${error.message}`);
+    }
+  }
+  /**
+   * Whether something waits for the owner (a question, a permission): shown
+   * in the session topic's name. Sent again after a reconnect.
+   */
+  setWaiting(waiting) {
+    if (waiting === this.#waiting) {
+      return;
+    }
+    this.#waiting = waiting;
+    const wrapped = this.#wrapped;
+    if (wrapped !== void 0) {
+      void this.#sendStatus(wrapped);
+    }
+  }
+  async #sendStatus(wrapped) {
+    try {
+      await wrapped.connection.request({
+        type: "wrap-status",
+        sessionId: wrapped.sessionId,
+        status: this.#waiting ? "waiting" : "online"
+      });
+    } catch (error) {
+      this.#deps.debug(`setting the topic's status failed: ${error.message}`);
     }
   }
   async draft(draftId, text2) {
@@ -12832,6 +13317,7 @@ function claudeArgs(options, resume) {
     TELECLAUDE_TOOLS,
     "--verbose",
     ...options.partialMessages === true ? ["--include-partial-messages"] : [],
+    ...options.promptOnStdio === true ? ["--permission-prompt-tool", "stdio"] : [],
     ...options.permissionMode !== void 0 ? ["--permission-mode", options.permissionMode] : [],
     ...resume !== void 0 ? ["--resume", resume] : [],
     ...options.appendSystemPrompt !== void 0 ? ["--append-system-prompt", options.appendSystemPrompt] : [],
@@ -13013,7 +13499,7 @@ var isExecutable = /* @__PURE__ */ __name((file) => {
     return false;
   }
 }, "isExecutable");
-var WRAPPED_PROMPT = "You run headless under the teleclaude wrapper. The bot owner's messages in their private chat with the bot arrive as plain user messages, and your reply text (with a short line of tool progress) is sent back to that chat for you: answer them in your reply, never with the teleclaude send tool. Other Telegram messages (groups, other people, topics) still arrive as teleclaude events and are answered with the teleclaude tools, as usual. Telegram shows Markdown bold, italics, code, code blocks, links and quotes, not headings or tables.";
+var WRAPPED_PROMPT = "You run headless under the teleclaude wrapper. The bot owner's messages in their private chat with the bot arrive as plain user messages, and your reply text (with a short line of tool progress) is sent back to that chat for you: answer them in your reply, never with the teleclaude send tool. Other Telegram messages (groups, other people, topics) still arrive as teleclaude events and are answered with the teleclaude tools, as usual. AskUserQuestion and permission prompts reach the owner in that chat as buttons; an answer may take a while. Telegram shows Markdown bold, italics, code, code blocks, links and quotes, not headings or tables.";
 var log = /* @__PURE__ */ __name((line) => {
   process.stderr.write(`teleclaude: ${line}
 `);
@@ -13124,7 +13610,8 @@ async function runWrapper(run) {
     {
       name,
       onMessage: /* @__PURE__ */ __name((message) => void conversation?.onOwnerMessage(message), "onMessage"),
-      onDraftStopped: /* @__PURE__ */ __name((draftId) => conversation?.onDraftStopped(draftId), "onDraftStopped")
+      onDraftStopped: /* @__PURE__ */ __name((draftId) => conversation?.onDraftStopped(draftId), "onDraftStopped"),
+      onPress: /* @__PURE__ */ __name((event) => conversation?.onButtonPress(event), "onPress")
     }
   );
   conversation = new Conversation(
@@ -13138,7 +13625,7 @@ async function runWrapper(run) {
       log,
       debug
     },
-    { progress, drafts }
+    { progress, drafts, onWaiting: /* @__PURE__ */ __name((waiting) => link.setWaiting(waiting), "onWaiting") }
   );
   const linking = link.run(controller.signal);
   log(
@@ -13171,6 +13658,8 @@ async function runWrapper(run) {
       appendSystemPrompt: WRAPPED_PROMPT,
       // The answer's text as it is written, for the draft.
       partialMessages: drafts,
+      // Questions and permission requests come to the wrapper, which asks the owner.
+      promptOnStdio: true,
       signal: controller.signal
     },
     deps
