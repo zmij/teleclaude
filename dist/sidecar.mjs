@@ -35855,7 +35855,7 @@ function bearerOf(header2) {
 __name(bearerOf, "bearerOf");
 
 // src/sidecar/approve-buttons.ts
-var CONFIRM_MS = 1e4;
+var CONFIRM_MS = 3e4;
 var REFUSALS = {
   not_allowed: "This bot doesn't allow approving (github.user-auth.actions).",
   not_signed_in: "Sign in to GitHub in the app first.",
@@ -35973,16 +35973,24 @@ var ApproveButtons = class {
     const apps = this.#apps();
     const users = apps?.githubUsers;
     if (apps === void 0 || users === void 0) {
-      return { toast: "GitHub sign-in isn't set up for this bot any more." };
+      return {
+        toast: "GitHub sign-in isn't set up for this bot any more.",
+        alert: true,
+        outcome: "unavailable"
+      };
     }
     const found = apps.get(target.app);
     const app = found?.discardedAt === void 0 ? found : void 0;
     const route2 = app === void 0 ? void 0 : routeFor(app, target.repo);
     if (app === void 0 || route2 === void 0) {
-      return { toast: "The app behind this button is gone." };
+      return { toast: "The app behind this button is gone.", alert: true, outcome: "unavailable" };
     }
     if (await apps.openerAccess(app.spec.access, userId) === void 0) {
-      return { toast: `Only people who may open ${app.title} can approve from here.` };
+      return {
+        toast: `Only people who may open ${app.title} can approve from here.`,
+        alert: true,
+        outcome: "no-access"
+      };
     }
     const link = users.linkOf(userId);
     if (link === void 0 || link.state !== "active") {
@@ -35990,6 +35998,8 @@ var ApproveButtons = class {
       const signInLink = apps.directLink(app, `pr-${target.pr}`);
       return {
         toast: link?.state === "expired" ? `Your GitHub sign-in ran out: sign in again in ${app.title}.` : `Sign in to GitHub in ${app.title} first.`,
+        alert: true,
+        outcome: "sign-in",
         ...signInLink !== void 0 && { signInLink }
       };
     }
@@ -35999,7 +36009,11 @@ var ApproveButtons = class {
     const armed = this.#armed.get(key);
     if (armed === void 0 || armed < now) {
       this.#armed.set(key, now + CONFIRM_MS);
-      return { toast: `Tap again to approve #${target.pr} as @${link.login}.` };
+      return {
+        toast: `Tap Approve again within ${CONFIRM_MS / 1e3} seconds to approve #${target.pr} as @${link.login}.`,
+        alert: true,
+        outcome: "armed"
+      };
     }
     this.#armed.delete(key);
     const result = await users.approve({
@@ -36013,6 +36027,8 @@ var ApproveButtons = class {
       const signInLink = result.reason === "expired" || result.reason === "not_signed_in" ? apps.directLink(app, `pr-${target.pr}`) : void 0;
       return {
         toast: REFUSALS[result.reason],
+        alert: true,
+        outcome: `refused:${result.reason}`,
         ...signInLink !== void 0 && { signInLink }
       };
     }
@@ -36023,7 +36039,11 @@ var ApproveButtons = class {
 ${result.url}`}`
       );
     }
-    return { toast: `Approved #${target.pr} as @${result.login}.` };
+    return {
+      toast: `Approved #${target.pr} as @${result.login}.`,
+      alert: false,
+      outcome: "approved"
+    };
   }
   #sweep(now) {
     for (const [key, until] of this.#armed) {
@@ -43470,8 +43490,11 @@ var Telegram = class {
     }
     return ids;
   }
-  async answerCallback(callbackId, text4) {
-    await this.#api.answerCallbackQuery(callbackId, text4 === void 0 ? {} : { text: text4 });
+  async answerCallback(callbackId, text4, alert) {
+    await this.#api.answerCallbackQuery(
+      callbackId,
+      text4 === void 0 ? {} : { text: text4, ...alert === true && { show_alert: true } }
+    );
   }
   async removeButtons(chatId, messageId) {
     await this.#api.editMessageReplyMarkup(chatId, messageId, {
@@ -58904,9 +58927,15 @@ async function startSidecar(deps) {
       });
     } catch (error2) {
       log2(`an Approve button press failed: ${error2.message}`);
-      await answer2("Something went wrong: try again later.");
+      await answer2("Something went wrong: try again later.", true);
       return;
     }
+    events.info("approve.pressed", "an Approve button was pressed", {
+      user_id: press.from.id,
+      repo: target.repo,
+      pr: target.pr,
+      outcome: result.outcome
+    });
     if (result.signInLink !== void 0) {
       const threadOfPress = message.is_topic_message === true ? message.message_thread_id : void 0;
       try {
@@ -58923,7 +58952,7 @@ async function startSidecar(deps) {
         log2(`sending a sign-in link for an Approve button failed: ${error2.message}`);
       }
     }
-    await answer2(result.toast);
+    await answer2(result.toast, result.alert);
     store.recordPress(button, pressUser(press.from), true);
   }, "onApprovePress");
   const onCallback = /* @__PURE__ */ __name(async (press) => {
@@ -58931,9 +58960,9 @@ async function startSidecar(deps) {
     const ephemeral = message !== void 0 && message.message_id === 0 && message.ephemeral_message_id !== void 0;
     const messageId = ephemeral ? message?.ephemeral_message_id : message?.message_id;
     const button = message === void 0 || messageId === void 0 ? void 0 : store.pressedButton(press.data, message.chat.id, messageId, ephemeral);
-    const answer2 = /* @__PURE__ */ __name(async (text4) => {
+    const answer2 = /* @__PURE__ */ __name(async (text4, alert) => {
       try {
-        await telegram.answerCallback(press.id, text4);
+        await telegram.answerCallback(press.id, text4, alert);
       } catch (error2) {
         log2(`answering a button press failed: ${error2.message}`);
       }

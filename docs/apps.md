@@ -714,10 +714,13 @@ presses it, with the GitHub sign-in they made in an app. A session adds it to `b
 - When the message goes out, the sidecar reads the pull request with the bot's token and keeps
   its head commit with the button; a press approves only that commit (`stale_head` otherwise).
   Sending fails when the pull request isn't open or something above is missing.
-- **Two taps:** the first press answers "Tap again to approve #12 as @login"; a second press by
-  the same person within 10 seconds approves. Other people's taps never confirm someone else's.
-- The answer is a short notice to the presser: approved, or why not (the same checks and audit
-  row as `pulls/<n>/approve` above). A press never reaches the session.
+- **Two taps:** the first press answers "Tap Approve again within 30 seconds to approve #12 as
+  @login"; a second press by the same person within those 30 seconds approves, and a later one
+  only asks again. Other people's taps never confirm someone else's.
+- The answer goes to the presser alone: a short toast once approved; the request for the second
+  tap and every refusal (the same checks and audit row as `pulls/<n>/approve` above) come as a
+  dialog they dismiss, so they can't be missed. A press never reaches the session; each is
+  logged (`approve.pressed`, with the presser's id, the pull request and the outcome).
 - **Not signed in** (or the sign-in ran out): the presser alone gets a private message with a
   button to the app's direct link at that pull request, `t.me/<bot>?startapp=<app>__pr-<n>`
   (the app reads `pr-<n>` as its `param`); they sign in there and tap Approve again. Without a
