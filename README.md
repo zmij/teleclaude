@@ -80,6 +80,9 @@ In Claude Code:
 | `/teleclaude doctor [bot]`                                   | Check the setup, with a fix for each problem (every bot)       |
 | `/teleclaude group <id or title> [bot]`                      | The bot's role and admin rights in a group, and its settings   |
 | `/teleclaude transcription status\|install\|uninstall [bot]` | The voice transcription setup                                  |
+| `/teleclaude transcription models [bot]`                     | The downloaded transcription models and the ones available     |
+| `/teleclaude transcription download <model> [bot]`           | Download another model (switch with `transcribe.model`)        |
+| `/teleclaude transcription remove-model <model> [bot]`       | Delete a downloaded model other than the configured one        |
 | `/teleclaude bots`                                           | List the configured bots (names only) and the default          |
 | `/teleclaude help`                                           | A short usage summary                                          |
 

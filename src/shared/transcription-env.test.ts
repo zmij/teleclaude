@@ -1,17 +1,22 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ManagedTranscribeConfig } from "./config.js";
 import {
+  downloadModel,
   envState,
   envStatus,
   installEnv,
+  listModels,
   MARKER,
+  modelRepo,
   type Runner,
+  removeModel,
   transcribeCommand,
   transcriberScript,
   uninstallEnv,
+  WHISPER_MODELS,
 } from "./transcription-env.js";
 
 describe("managed transcription environment", () => {
@@ -206,6 +211,144 @@ describe("managed transcription environment", () => {
         timeoutMs: 1,
       }),
     ).toEqual(["stt", "{input}"]);
+  });
+
+  describe("models", () => {
+    const ready = async (): Promise<void> => {
+      await mkdir(path.join(venv, "models"), { recursive: true });
+      await writeFile(path.join(venv, MARKER), JSON.stringify({ status: "ready", model: "tiny" }));
+    };
+    const fakeModel = async (repo: string, bytes: number): Promise<string> => {
+      const folder = path.join(venv, "models", `models--${repo.replace("/", "--")}`);
+      await mkdir(path.join(folder, "blobs"), { recursive: true });
+      await writeFile(path.join(folder, "blobs", "model.bin"), "x".repeat(bytes));
+      return folder;
+    };
+
+    it("maps model names to their repositories, aliases included", () => {
+      expect(modelRepo("small")).toBe("Systran/faster-whisper-small");
+      expect(modelRepo("turbo")).toBe(modelRepo("large-v3-turbo"));
+      expect(modelRepo("someone/custom-ct2")).toBe("someone/custom-ct2");
+      expect(modelRepo("../etc")).toBeUndefined();
+      expect(Object.keys(WHISPER_MODELS)).toContain("distil-large-v3.5");
+    });
+
+    it("lists the downloaded models with sizes, aliases and the configured one", async () => {
+      await ready();
+      await fakeModel("mobiuslabsgmbh/faster-whisper-large-v3-turbo", 300);
+      await fakeModel("Systran/faster-whisper-tiny", 100);
+      await fakeModel("someone/custom-ct2", 10);
+      await writeFile(path.join(venv, "models", "CACHEDIR.TAG"), "");
+      const list = await listModels(config({ model: "turbo" }));
+      expect(list.configured).toBe("turbo");
+      expect(list.downloaded).toEqual([
+        {
+          names: ["large-v3-turbo", "turbo"],
+          repo: "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+          bytes: 300,
+          configured: true,
+        },
+        { names: ["someone/custom-ct2"], repo: "someone/custom-ct2", bytes: 10, configured: false },
+        { names: ["tiny"], repo: "Systran/faster-whisper-tiny", bytes: 100, configured: false },
+      ]);
+      expect(list.known).toContain("small");
+    });
+
+    it("lists nothing when the models folder is missing", async () => {
+      const list = await listModels(config());
+      expect(list.downloaded).toEqual([]);
+    });
+
+    it("downloads a known model with an argument list, under the lock", async () => {
+      await ready();
+      const progress: string[] = [];
+      await downloadModel(config(), "small", {
+        run,
+        script: "/plugin/scripts/transcribe.py",
+        progress: (line) => progress.push(line),
+      });
+      expect(calls).toEqual([
+        [
+          path.join(venv, "bin", "python"),
+          "/plugin/scripts/transcribe.py",
+          "--download-only",
+          "--model",
+          "small",
+          "--model-dir",
+          path.join(venv, "models"),
+        ],
+      ]);
+      expect(progress).toEqual(["downloading the small model"]);
+      await expect(envStatus(config())).resolves.toMatchObject({ installing: false });
+    });
+
+    it("refuses unknown names, a missing or unfinished environment, and a running job", async () => {
+      await expect(downloadModel(config(), "huge", { run })).rejects.toThrow(/unknown model/);
+      await expect(downloadModel(config(), "small; rm -rf ~", { run })).rejects.toThrow(
+        /unknown model/,
+      );
+      await expect(downloadModel(config(), "small", { run })).rejects.toThrow(/not installed/);
+      await mkdir(venv, { recursive: true });
+      await writeFile(path.join(venv, MARKER), JSON.stringify({ status: "failed", model: "tiny" }));
+      await expect(downloadModel(config(), "small", { run })).rejects.toThrow(/not installed/);
+      await ready();
+      await writeFile(`${venv}.lock`, String(process.pid));
+      await expect(downloadModel(config(), "small", { run })).rejects.toThrow(/is running/);
+      expect(calls).toEqual([]);
+    });
+
+    it("reports a failed download", async () => {
+      await ready();
+      failOn = "--download-only";
+      await expect(downloadModel(config(), "small", { run, script: "s" })).rejects.toThrow(
+        /downloading small failed: boom/,
+      );
+    });
+
+    it("never refuses a foreign folder quietly", async () => {
+      await mkdir(venv, { recursive: true });
+      await writeFile(path.join(venv, "notes.txt"), "mine");
+      await expect(downloadModel(config(), "small", { run })).rejects.toThrow(/not created by/);
+      await expect(removeModel(config(), "small")).rejects.toThrow(/not created by/);
+    });
+
+    it("removes a downloaded model but never the configured one", async () => {
+      await ready();
+      const small = await fakeModel("Systran/faster-whisper-small", 10);
+      const turbo = await fakeModel("mobiuslabsgmbh/faster-whisper-large-v3-turbo", 10);
+      await expect(removeModel(config({ model: "large-v3-turbo" }), "turbo")).rejects.toThrow(
+        /configured model/,
+      );
+      expect(await removeModel(config({ model: "turbo" }), "small")).toBe(true);
+      expect(await envState(small)).toEqual({ state: "missing" });
+      expect(await removeModel(config({ model: "turbo" }), "small")).toBe(false);
+      expect(await envState(turbo)).not.toEqual({ state: "missing" });
+    });
+  });
+
+  it("counts and removes shared blobs a model links to, keeping ones still used", async () => {
+    await mkdir(path.join(venv, "models", "blobs", "aa"), { recursive: true });
+    await writeFile(path.join(venv, MARKER), JSON.stringify({ status: "ready", model: "tiny" }));
+    const shared = path.join(venv, "models", "blobs", "aa", "shared");
+    const own = path.join(venv, "models", "blobs", "aa", "own");
+    await writeFile(shared, "s".repeat(50));
+    await writeFile(own, "o".repeat(200));
+    const link = async (repo: string, name: string, target: string): Promise<void> => {
+      const blobs = path.join(venv, "models", `models--${repo.replace("/", "--")}`, "blobs");
+      await mkdir(blobs, { recursive: true });
+      await symlink(path.relative(blobs, target), path.join(blobs, name));
+    };
+    await link("Systran/faster-whisper-small", "a", own);
+    await link("Systran/faster-whisper-small", "b", shared);
+    await link("Systran/faster-whisper-tiny", "c", shared);
+    const list = await listModels(config());
+    expect(list.downloaded.map((model) => [model.names[0], model.bytes])).toEqual([
+      ["small", 250],
+      ["tiny", 50],
+    ]);
+    expect(await removeModel(config(), "small")).toBe(true);
+    expect(await envState(own)).toEqual({ state: "missing" });
+    expect(await readFile(shared, "utf8")).toHaveLength(50);
   });
 
   it("finds the bundled script next to the build, or in the checkout", () => {

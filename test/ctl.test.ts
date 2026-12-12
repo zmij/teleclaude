@@ -412,8 +412,31 @@ describe("ctl command line", () => {
     });
     expect(run(["transcription", "upgrade", "--bot=t_bot"], "", withConfig).out).toMatchObject({
       ok: false,
-      message: expect.stringMatching(/use status, install or uninstall/),
+      message: expect.stringMatching(/use status, install, uninstall, models/),
     });
+    expect(run(["transcription", "models", "--bot=t_bot"], "", withConfig).out).toMatchObject({
+      ok: true,
+      bot: "t_bot",
+      models: {
+        venv,
+        configured: "tiny",
+        downloaded: [],
+        known: expect.arrayContaining(["small"]),
+      },
+    });
+    expect(run(["transcription", "download", "--bot=t_bot"], "", withConfig).out).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/needs --model=<name>/),
+    });
+    expect(
+      run(["transcription", "download", "--model=huge", "--bot=t_bot"], "", withConfig).out,
+    ).toMatchObject({ ok: false, message: expect.stringMatching(/unknown model "huge"/) });
+    expect(
+      run(["transcription", "download", "--model=small", "--bot=t_bot"], "", withConfig).out,
+    ).toMatchObject({ ok: false, message: expect.stringMatching(/not installed/) });
+    expect(
+      run(["transcription", "remove-model", "--model=tiny", "--bot=t_bot"], "", withConfig).out,
+    ).toMatchObject({ ok: false, message: expect.stringMatching(/configured model/) });
   });
 
   it("checks buttons and button-presses arguments before reaching the sidecar", () => {

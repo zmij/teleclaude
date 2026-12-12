@@ -764,6 +764,13 @@ interface CtlResult {
       error?: string;
     };
   };
+  // transcription models|download|remove-model
+  models?: {
+    venv: string;
+    configured: string;
+    downloaded: { names: string[]; repo: string; bytes: number; configured: boolean }[];
+    known: string[];
+  };
   default?: string | null;
   /** bots: the ones on Telegram's test server, and the ones in setup mode (no owner-id). */
   test?: string[];
@@ -967,7 +974,10 @@ const DEFAULT_PROJECT_FILE = ".claude/teleclaude.md";
 const MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
 const USAGE =
-  "Usage: /teleclaude connect|disconnect|status|resume|restart|info|logs|doctor [bot],/teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall [bot], /teleclaude bots, or /teleclaude help";
+  "Usage: /teleclaude connect|disconnect|status|resume|restart|info|logs|doctor [bot],/teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall|models [bot], /teleclaude transcription download|remove-model <model> [bot], /teleclaude bots, or /teleclaude help";
+
+const TRANSCRIPTION_USAGE =
+  "Usage: /teleclaude transcription status|install|uninstall|models [bot], or /teleclaude transcription download|remove-model <model> [bot]";
 
 const HELP = [
   "teleclaude: talk to this Claude Code session from Telegram.",
@@ -984,6 +994,8 @@ const HELP = [
   "  /teleclaude doctor [bot]        check the setup (config, Node, build, folders, sidecars, Telegram) with fixes",
   "  /teleclaude group <id|title> [bot]   the bot's role and rights in a group",
   "  /teleclaude transcription status|install|uninstall [bot]   the voice transcription setup",
+  "  /teleclaude transcription models [bot]   the downloaded models and the ones available",
+  "  /teleclaude transcription download|remove-model <model> [bot]   fetch another model, or delete one",
   "  /teleclaude bots                the configured bots and the default",
   "",
   "Without a bot name the project's default bot is used. Messages from Telegram arrive between",
@@ -1021,7 +1033,7 @@ async function registerCommand($: EngineInterface): Promise<void> {
   await $.command.register({
     name: COMMAND,
     description:
-      "Telegram bridge: connect, disconnect, status, resume, restart, info, logs, doctor [bot]; group <id|title>; transcription status|install|uninstall; bots; help",
+      "Telegram bridge: connect, disconnect, status, resume, restart, info, logs, doctor [bot]; group <id|title>; transcription status|install|uninstall|models|download|remove-model; bots; help",
     argumentHint:
       "[connect|disconnect|status|resume|restart|info|logs|doctor|group|transcription|bots|help] [bot]",
   });
@@ -3590,9 +3602,17 @@ export const register: Register = (on, options) => {
       return { text: await describeGroupCommand($, e.args.trim().split(/\s+/).slice(1)) };
     }
     if (verb === "transcription") {
-      const [action = "status", namedBot] = e.args.trim().split(/\s+/).slice(1);
-      if (!["status", "install", "uninstall"].includes(action)) {
-        return { text: "Usage: /teleclaude transcription status|install|uninstall [bot]" };
+      const [action = "status", ...rest] = e.args.trim().split(/\s+/).slice(1);
+      const withModel = action === "download" || action === "remove-model";
+      if (
+        !["status", "install", "uninstall", "models", "download", "remove-model"].includes(action)
+      ) {
+        return { text: TRANSCRIPTION_USAGE };
+      }
+      const model = withModel ? rest[0] : undefined;
+      const namedBot = withModel ? rest[1] : rest[0];
+      if (withModel && (model === undefined || !/^[\w.-]{1,64}$/.test(model))) {
+        return { text: TRANSCRIPTION_USAGE };
       }
       const bot = namedBot ?? lastChat?.bot ?? (await defaultBot($));
       if (bot === undefined) {
@@ -3607,8 +3627,27 @@ export const register: Register = (on, options) => {
           text: `Installing transcription for ${bot} in the background; progress shows as notifications.`,
         };
       }
-      const result = await ctl($, ["transcription", action], bot);
-      return { text: result.ok ? describeTranscription(result) : failure(result) };
+      if (action === "download" && model !== undefined) {
+        // A model is hundreds of MB to a few GB: runs on, reporting through toasts.
+        void downloadTranscriptionModel($, bot, model);
+        return {
+          text: `Downloading the ${model} model for ${bot} in the background; progress shows as notifications.`,
+        };
+      }
+      const result = await ctl(
+        $,
+        ["transcription", action, ...(model !== undefined ? [`--model=${model}`] : [])],
+        bot,
+      );
+      if (!result.ok) {
+        return { text: failure(result) };
+      }
+      return {
+        text:
+          result.models !== undefined
+            ? describeModels(result.bot ?? bot, result.models)
+            : describeTranscription(result),
+      };
     }
     if (!["connect", "disconnect", "status", "resume", "restart", "info", "logs"].includes(verb)) {
       return { text: USAGE };
@@ -7686,6 +7725,41 @@ async function runDoctor($: EngineInterface, bot: string | undefined): Promise<s
 /** Installs the managed transcription environment through ctl, reporting each step as a toast. */
 async function installTranscription($: EngineInterface, bot: string): Promise<void> {
   $.ui.toast(`teleclaude: installing transcription for ${bot}…`);
+  const last = await runTranscriptionJob($, bot, ["install"]);
+  if (last !== undefined && !last.ok) {
+    $.ui.toast(`teleclaude: transcription install failed: ${last.message ?? "no result"}`);
+  }
+}
+
+/** Downloads one more transcription model through ctl, reporting each step as a toast. */
+async function downloadTranscriptionModel(
+  $: EngineInterface,
+  bot: string,
+  model: string,
+): Promise<void> {
+  $.ui.toast(`teleclaude: downloading the ${model} model for ${bot}…`);
+  const last = await runTranscriptionJob($, bot, ["download", `--model=${model}`]);
+  if (last === undefined) {
+    return;
+  }
+  if (!last.ok) {
+    $.ui.toast(`teleclaude: downloading ${model} failed: ${last.message ?? "no result"}`);
+  } else if (last.models?.configured !== model) {
+    $.ui.toast(
+      `teleclaude: ${model} is ready; to use it, set transcribe.model: ${model} for ${bot} in the config and restart the bot (/teleclaude restart ${bot})`,
+    );
+  }
+}
+
+/**
+ * Runs a long `ctl transcription` job, turning its progress lines into toasts.
+ * Returns its final result, or undefined when it could not run (already said).
+ */
+async function runTranscriptionJob(
+  $: EngineInterface,
+  bot: string,
+  args: string[],
+): Promise<CtlResult | undefined> {
   let last: CtlResult | undefined;
   try {
     const child = $.process.spawn({
@@ -7693,7 +7767,7 @@ async function installTranscription($: EngineInterface, bot: string): Promise<vo
         "node",
         `${root}/dist/ctl.mjs`,
         "transcription",
-        "install",
+        ...args,
         `--project=${projectDir}`,
         `--bot=${bot}`,
       ],
@@ -7723,12 +7797,31 @@ async function installTranscription($: EngineInterface, bot: string): Promise<vo
       }
     }
   } catch (error) {
-    $.ui.toast(`teleclaude: cannot run the installer: ${(error as Error).message}`);
-    return;
+    $.ui.toast(`teleclaude: cannot run ctl transcription: ${(error as Error).message}`);
+    return undefined;
   }
-  if (last === undefined || !last.ok) {
-    $.ui.toast(`teleclaude: transcription install failed: ${last?.message ?? "no result"}`);
+  return last ?? { ok: false, message: "no result" };
+}
+
+/** /teleclaude transcription models: what is downloaded, and what can be. */
+function describeModels(bot: string, models: NonNullable<CtlResult["models"]>): string {
+  const lines = [`Transcription models for ${bot} in ${models.venv}/models:`];
+  if (models.downloaded.length === 0) {
+    lines.push("  none downloaded yet");
   }
+  for (const model of models.downloaded) {
+    const size = `${Math.max(1, Math.round(model.bytes / 1e6))} MB`;
+    lines.push(`  ${model.names.join(" / ")}  ${size}${model.configured ? "  (configured)" : ""}`);
+  }
+  if (!models.downloaded.some((model) => model.configured)) {
+    lines.push(`  the configured model, ${models.configured}, is not downloaded yet`);
+  }
+  lines.push(
+    "",
+    `Available: ${models.known.join(", ")}.`,
+    `Download one with /teleclaude transcription download <model> ${bot}; use it by setting transcribe.model in the config.`,
+  );
+  return lines.join("\n");
 }
 
 function describeTranscription(result: CtlResult): string {
