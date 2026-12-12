@@ -184,7 +184,6 @@ first rule that applies:
    goes to the front desk.
 
    **`/bind`** is owner-only and picks from [keyboards](#keyboards):
-
    - In a session's own topic in the owner's DM, it shows the groups, then the chosen group's
      forum topics, and binds the picked topic to this session.
    - In a group forum topic, it shows the sessions, and binds this topic to the one picked. The
