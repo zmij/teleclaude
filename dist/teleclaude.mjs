@@ -8276,6 +8276,68 @@ function decodeAll(value) {
 }
 __name(decodeAll, "decodeAll");
 
+// src/shared/unknown-keys.ts
+var sink;
+function collectUnknownKeys(parse3) {
+  const outer = sink;
+  const warnings = [];
+  sink = warnings;
+  try {
+    return { value: parse3(), warnings };
+  } finally {
+    sink = outer;
+  }
+}
+__name(collectUnknownKeys, "collectUnknownKeys");
+function checkUnknownKeys(map, known, where, fail) {
+  for (const key of Object.keys(map)) {
+    if (known.includes(key)) {
+      continue;
+    }
+    const near = closest(key, known);
+    if (sink === void 0) {
+      throw fail(
+        `${where}: unknown key "${key}"${near === void 0 ? "" : ` (did you mean "${near}"?)`} (expected: ${known.join(", ")})`
+      );
+    }
+    delete map[key];
+    sink.push(
+      `${where}: ignored unknown key "${key}"${near === void 0 ? " (written for a newer teleclaude?)" : ` (did you mean "${near}"?)`}`
+    );
+  }
+}
+__name(checkUnknownKeys, "checkUnknownKeys");
+function closest(key, known) {
+  const limit = key.length <= 4 ? 1 : 2;
+  let best;
+  let bestDistance = limit + 1;
+  for (const candidate of known) {
+    const distance = editDistance(key.toLowerCase(), candidate.toLowerCase());
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+__name(closest, "closest");
+function editDistance(a, b) {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = Math.min(
+        (previous[j] ?? 0) + 1,
+        (current[j - 1] ?? 0) + 1,
+        (previous[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length] ?? 0;
+}
+__name(editDistance, "editDistance");
+
 // src/shared/inline.ts
 var INLINE_APPS_OFFERS = ["open", "share", "both"];
 var DEFAULT_INLINE_CACHE_MS = 3e4;
@@ -8523,11 +8585,7 @@ function expectMap(value, where) {
 }
 __name(expectMap, "expectMap");
 function rejectUnknown(map, keys, where) {
-  for (const key of Object.keys(map)) {
-    if (!keys.includes(key)) {
-      throw new Error(`${where}: unknown key ${key} (known: ${keys.join(", ")})`);
-    }
-  }
+  checkUnknownKeys(map, keys, where, (message) => new Error(message));
 }
 __name(rejectUnknown, "rejectUnknown");
 
@@ -8697,14 +8755,12 @@ function parseDefinition(value, where, options) {
     );
   }
   const map = value;
-  const unknown = Object.keys(map).filter(
-    (key) => !["instructions", "instructions-file", "model"].includes(key)
+  checkUnknownKeys(
+    map,
+    ["instructions", "instructions-file", "model"],
+    where,
+    (message) => new RouteError(message)
   );
-  if (unknown.length > 0) {
-    throw new RouteError(
-      `${where}: unknown key ${unknown[0]}; known: instructions, instructions-file, model`
-    );
-  }
   const definition = parseFlatDefinition(map, where, options);
   if (definition === void 0) {
     throw new RouteError(`${where} needs instructions or instructions-file`);
@@ -8887,10 +8943,7 @@ function parseHandlerConfig(record, where, fallback, readInstructions) {
       route !== void 0 ? `${where}: handler: ${record.handler} is now route: ${route}` : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`
     );
   }
-  const extra = Object.keys(record).filter((key) => !HANDLER_KEYS.includes(key));
-  if (extra.length > 0) {
-    throw new WidgetError(`${where}: unknown key(s): ${extra.join(", ")}`);
-  }
+  checkUnknownKeys(record, HANDLER_KEYS, where, (message) => new WidgetError(message));
   let spec;
   try {
     spec = parseLooseRouteSpec(record, where, {
@@ -8923,13 +8976,13 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
   if (!isMap(value)) {
     throw new WidgetError(`${where} must be a map (default, types)`);
   }
-  const unknown = Object.keys(value).filter((key) => !["default", "types"].includes(key));
-  if (unknown.length > 0) {
-    const old = unknown.find((key) => ["handler", "model", "instructions"].includes(key));
+  const old = Object.keys(value).find((key) => ["handler", "model", "instructions"].includes(key));
+  if (old !== void 0) {
     throw new WidgetError(
-      old !== void 0 ? `${where}.${old}: the default handler's settings go under default: (with route: instead of handler:)` : `${where}: unknown key(s): ${unknown.join(", ")}`
+      `${where}.${old}: the default handler's settings go under default: (with route: instead of handler:)`
     );
   }
+  checkUnknownKeys(value, ["default", "types"], where, (message) => new WidgetError(message));
   let base = DEFAULT_WIDGETS_CONFIG.default;
   if (value.default !== void 0) {
     if (!isMap(value.default)) {
@@ -9320,6 +9373,13 @@ function mergeManaged(root, managed, managedBy) {
 }
 __name(mergeManaged, "mergeManaged");
 function parseConfig(text2, source = "config", managed, options = {}) {
+  const { value, warnings } = collectUnknownKeys(
+    () => parseConfigBody(text2, source, managed, options)
+  );
+  return warnings.length === 0 ? value : { ...value, warnings };
+}
+__name(parseConfig, "parseConfig");
+function parseConfigBody(text2, source, managed, options) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
@@ -9634,7 +9694,7 @@ function parseConfig(text2, source = "config", managed, options = {}) {
     projects
   };
 }
-__name(parseConfig, "parseConfig");
+__name(parseConfigBody, "parseConfigBody");
 function resolveBot(config, options = {}) {
   const { projectDir, env = process.env } = options;
   const choose = /* @__PURE__ */ __name((name, why) => {
@@ -9981,11 +10041,7 @@ function parseSidecar(value, base, where) {
 }
 __name(parseSidecar, "parseSidecar");
 function rejectUnknownKeys(map, known, where) {
-  for (const key of Object.keys(map)) {
-    if (!known.includes(key)) {
-      throw new ConfigError(`${where}: unknown key "${key}" (expected: ${known.join(", ")})`);
-    }
-  }
+  checkUnknownKeys(map, known, where, (message) => new ConfigError(message));
 }
 __name(rejectUnknownKeys, "rejectUnknownKeys");
 var SHORT_UNITS = { s: 1e3, m: 60 * 1e3, h: 60 * 60 * 1e3 };
@@ -11794,7 +11850,7 @@ async function resolveTarget(projectDir, botName) {
   const config = await loadConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
   await ensureRuntimeDir();
-  return { bot, paths: botPaths(bot.fileKey) };
+  return { bot, paths: botPaths(bot.fileKey), configWarnings: config.warnings ?? [] };
 }
 __name(resolveTarget, "resolveTarget");
 var MAX_INSTRUCTIONS_BYTES = 64 * 1024;
