@@ -44181,20 +44181,36 @@ function replyParams(options) {
 __name(replyParams, "replyParams");
 
 // src/sidecar/dm-topics.ts
+function sessionRole(identity) {
+  return `session:${identity}`;
+}
+__name(sessionRole, "sessionRole");
 var DM_TOPIC_NAMES = {
   general: "General",
   status: "Status"
 };
 function topicName(role) {
-  return role.startsWith("topic:") ? role.slice("topic:".length) : DM_TOPIC_NAMES[role];
+  if (role.startsWith("topic:")) {
+    return role.slice("topic:".length);
+  }
+  return role.startsWith("session:") ? "Session" : DM_TOPIC_NAMES[role];
 }
 __name(topicName, "topicName");
+function cleanTopicName(name) {
+  const line = name.replace(/[\r\n]+/g, " ").trim();
+  if (line === "") {
+    return void 0;
+  }
+  const chars = Array.from(line);
+  return chars.length <= TOPIC_NAME_MAX ? line : chars.slice(0, TOPIC_NAME_MAX).join("");
+}
+__name(cleanTopicName, "cleanTopicName");
 var TOPIC_NAME_MAX = 128;
 var MAX_NAMED_TOPICS = 20;
 var DM_TOPICS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS dm_topics (
     chat_id     INTEGER NOT NULL,
-    role        TEXT    NOT NULL,   -- general | status | topic:<name>
+    role        TEXT    NOT NULL,   -- general | status | topic:<name> | session:<identity>
     thread_id   INTEGER NOT NULL,
     created_at  INTEGER NOT NULL,
     PRIMARY KEY (chat_id, role)
@@ -44228,6 +44244,25 @@ var DmTopicStore = class {
   roleOf(chatId, threadId) {
     const row = this.#db.prepare("SELECT role FROM dm_topics WHERE chat_id = ? AND thread_id = ?").get(chatId, threadId);
     return row?.role;
+  }
+  /** The identity whose own topic a thread of a chat is, if any (#225). */
+  sessionOf(chatId, threadId) {
+    const row = this.#db.prepare(
+      "SELECT role FROM dm_topics WHERE chat_id = ? AND thread_id = ? AND role LIKE 'session:%'"
+    ).get(chatId, threadId);
+    return row?.role.slice("session:".length);
+  }
+  /**
+   * Makes a thread an identity's own topic: a wrapped session's named topic
+   * becomes its session topic, so each session has one.
+   */
+  adopt(chatId, identity, threadId, at = Date.now()) {
+    this.#db.prepare("DELETE FROM dm_topics WHERE chat_id = ? AND thread_id = ? AND role LIKE 'topic:%'").run(chatId, threadId);
+    this.set(chatId, sessionRole(identity), threadId, at);
+  }
+  /** Forgets an identity's own topic (the identity was forgotten). */
+  dropSession(chatId, identity) {
+    this.#db.prepare("DELETE FROM dm_topics WHERE chat_id = ? AND role = ?").run(chatId, sessionRole(identity));
   }
 };
 var TOPICS_ENABLED_TTL_MS = 10 * 6e4;
@@ -44273,6 +44308,58 @@ var DmTopics = class {
   /** Whether a private chat has topics: eligible, and the bot's private chats have them. */
   async threaded(chatId) {
     return this.#eligible(chatId) && await this.#topicsEnabled();
+  }
+  /** Whether standing topics are turned off in the config. */
+  get disabled() {
+    return this.#deps.disabled === true;
+  }
+  /** The sidecar turned the bot's private-chat topics on (setMySettings): remembered as on. */
+  markEnabled() {
+    this.#enabled = { value: true, at: this.#deps.now() };
+  }
+  /**
+   * A session's own topic in the owner's chat (#225), by its identity, made on
+   * first use and named after the session. With `adoptNamed`, a topic named
+   * `name` from before identities (a wrapped session's) is taken over instead.
+   * Undefined when the owner's chat has no topics or creating failed.
+   */
+  async sessionTopic(identity, name, adoptNamed = false) {
+    const chatId = this.#deps.ownerId;
+    if (!await this.threaded(chatId)) {
+      return void 0;
+    }
+    const role = sessionRole(identity);
+    const known = this.known(chatId, role);
+    if (known !== void 0) {
+      return known;
+    }
+    const label = cleanTopicName(name);
+    if (adoptNamed && label !== void 0) {
+      const named2 = this.known(chatId, `topic:${label}`);
+      if (named2 !== void 0) {
+        this.adopt(identity, named2);
+        return named2;
+      }
+    }
+    return this.#create(chatId, role, label ?? topicName(role));
+  }
+  /** The identity whose own topic a thread of the owner's chat is. */
+  sessionOf(threadId) {
+    try {
+      return this.#deps.store.sessionOf(this.#deps.ownerId, threadId);
+    } catch {
+      return void 0;
+    }
+  }
+  /** Makes a thread of the owner's chat an identity's own topic (a wrapped session's). */
+  adopt(identity, threadId) {
+    try {
+      this.#deps.store.adopt(this.#deps.ownerId, identity, threadId, this.#deps.now());
+    } catch (error2) {
+      this.#deps.log(
+        `keeping the topic of session ${identity} failed: ${error2.message}`
+      );
+    }
   }
   /**
    * A topic of the owner's chat with this name, made on first use and kept
@@ -44346,9 +44433,12 @@ var DmTopics = class {
     }
     this.#deps.log(`the ${topicName(role)} topic in chat ${chatId} is gone; creating it again`);
     this.#failedAt.delete(`${chatId}:${role}`);
-    return this.#create(chatId, role);
+    const identity = role.startsWith("session:") ? role.slice("session:".length) : void 0;
+    const name = identity === void 0 ? void 0 : this.#deps.sessionName?.(identity);
+    const label = name === void 0 ? void 0 : cleanTopicName(name);
+    return this.#create(chatId, role, label ?? topicName(role));
   }
-  #create(chatId, role) {
+  #create(chatId, role, name = topicName(role)) {
     const key = `${chatId}:${role}`;
     const failed = this.#failedAt.get(key);
     if (failed !== void 0 && this.#deps.now() - failed < CREATE_RETRY_MS) {
@@ -44360,14 +44450,14 @@ var DmTopics = class {
     }
     const creating = (async () => {
       try {
-        const threadId = await this.#deps.create(chatId, topicName(role));
+        const threadId = await this.#deps.create(chatId, name);
         this.#deps.store.set(chatId, role, threadId, this.#deps.now());
         this.#failedAt.delete(key);
         return threadId;
       } catch (error2) {
         this.#failedAt.set(key, this.#deps.now());
         this.#deps.log(
-          `creating the ${topicName(role)} topic in chat ${chatId} failed: ${error2.message}`
+          `creating the ${name} topic in chat ${chatId} failed: ${error2.message}`
         );
         return void 0;
       } finally {
@@ -47991,6 +48081,17 @@ var SETUP_MODE_REQUESTS = /* @__PURE__ */ new Set([
   "shutdown",
   "commands"
 ]);
+function offlineReply(name) {
+  return `${name} is offline. Your message is held and reaches it when it attaches again.`;
+}
+__name(offlineReply, "offlineReply");
+var MAX_HELD_IN_MEMORY = 100;
+var LIFECYCLE_NOTICES = /* @__PURE__ */ new Set([
+  "attached",
+  "reattached",
+  "detached",
+  "disconnected"
+]);
 var NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 var MAX_WRAPPER_DRAFTS = 64;
 var MAX_WRAPPER_BUTTONS = 256;
@@ -48051,6 +48152,15 @@ var SidecarServer = class {
   #created = /* @__PURE__ */ new Map();
   /** The coarse status of wrapped sessions' topics, by thread. */
   #topicStatus = /* @__PURE__ */ new Map();
+  /** Sessions' own topics in the owner's chat (#225), by identity, and whether each is online. */
+  #ownTopics = /* @__PURE__ */ new Map();
+  /** Identities whose topic got the "offline, held" reply since they went away. */
+  #offlineTold = /* @__PURE__ */ new Set();
+  /** Messages held for detached sessions, by identity, when there is no store. */
+  #heldInMemory = /* @__PURE__ */ new Map();
+  /** A topic sync runs; another is wanted after it. */
+  #syncing = false;
+  #syncAgain = false;
   #closing = false;
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
   #reportedCommands = "{}";
@@ -48097,12 +48207,17 @@ var SidecarServer = class {
   }
   /**
    * Routes a forwarded Telegram message to a session, or says nobody is
-   * there. Provisional routing (#225, step 2): the owner's message in a
-   * wrapped session's own topic goes to that session's wrapper; a reply to a
+   * there. Routing (#225): the owner's message in a session's own topic goes
+   * to that session, or is held while it is away (step 3); in a wrapped
+   * session's own topic, to that session's wrapper; a reply to a
    * message a session sent goes to that session (rule 2); everything else
    * goes to the front desk, the oldest attached session.
    */
   async deliverMessage(message) {
+    const own = await this.#ownTopicDelivery(message);
+    if (own !== void 0) {
+      return own;
+    }
     const attached = this.#attachments.attached;
     if (attached === void 0) {
       this.#options.telemetry?.sessionEvent("message", false);
@@ -48130,6 +48245,190 @@ var SidecarServer = class {
     const target = this.#topicWrapper(message) ?? this.#connectionFor(this.#replyTarget(message) ?? attached, message);
     this.#write(target, { type: "event", event: { type: "message", ...message } });
     return true;
+  }
+  /**
+   * The owner's own message in a session's own topic (#225, step 3): it goes
+   * to that session, whichever is the front desk and whatever it replies to.
+   * While the session is away it is held for it, and the first such message
+   * gets a short reply saying so. Undefined for any other message. A held
+   * message counts as not delivered (no "typing…", no reaction).
+   */
+  async #ownTopicDelivery(message) {
+    const topics = this.#options.sessionTopics;
+    const threadId = message.chat.threadId;
+    if (topics === void 0 || threadId === void 0 || !this.#forWrapper(message, threadId)) {
+      return void 0;
+    }
+    const identity = topics.identityOf(threadId);
+    if (identity === void 0) {
+      return void 0;
+    }
+    const session = this.#attachedUnder(identity, "");
+    if (session !== void 0) {
+      this.#write(this.#connectionFor(session, message), {
+        type: "event",
+        event: { type: "message", ...message }
+      });
+      return true;
+    }
+    this.#hold(identity, message);
+    if (!this.#offlineTold.has(identity)) {
+      this.#offlineTold.add(identity);
+      const name = this.#ownTopics.get(identity)?.name ?? this.#identityName(identity) ?? "This session";
+      try {
+        await this.#options.messenger.send(
+          this.#options.ownerChatId,
+          offlineReply(name),
+          threadId,
+          "sidecar"
+        );
+      } catch (error2) {
+        this.#log(
+          `answering in the topic of session ${identity} failed: ${error2.message}`
+        );
+      }
+    }
+    return false;
+  }
+  /** An identity's stored name, if the store knows it. */
+  #identityName(identity) {
+    try {
+      return this.#options.sessions?.identity?.(identity)?.name;
+    } catch {
+      return void 0;
+    }
+  }
+  /** Holds a message for the detached session under an identity, in the store when there is one. */
+  #hold(identity, message) {
+    const text4 = JSON.stringify(message);
+    const hold = this.#options.sessions?.hold;
+    if (hold !== void 0) {
+      try {
+        hold.call(this.#options.sessions, identity, text4);
+        return;
+      } catch (error2) {
+        this.#log(`holding a message for session ${identity} failed: ${error2.message}`);
+      }
+    }
+    const held = this.#heldInMemory.get(identity) ?? [];
+    held.push(text4);
+    held.splice(0, Math.max(0, held.length - MAX_HELD_IN_MEMORY));
+    this.#heldInMemory.set(identity, held);
+  }
+  /** Delivers what was held for an identity to the session now attached under it. */
+  #deliverHeld(identity, session) {
+    let held = [];
+    try {
+      held = this.#options.sessions?.takeHeld?.(identity) ?? [];
+    } catch (error2) {
+      this.#log(
+        `reading the messages held for session ${identity} failed: ${error2.message}`
+      );
+    }
+    held.push(...this.#heldInMemory.get(identity) ?? []);
+    this.#heldInMemory.delete(identity);
+    for (const text4 of held) {
+      let message;
+      try {
+        message = JSON.parse(text4);
+      } catch {
+        this.#log(`a message held for session ${identity} is unreadable; dropped`);
+        continue;
+      }
+      this.#write(this.#connectionFor(session, message), {
+        type: "event",
+        event: { type: "message", ...message }
+      });
+    }
+    if (held.length > 0) {
+      this.#log(`session ${identity}: ${held.length} held message(s) delivered`);
+    }
+  }
+  /** Brings the sessions' own topics up to date; runs one at a time, again when asked meanwhile. */
+  #syncTopics() {
+    const topics = this.#options.sessionTopics;
+    if (topics === void 0 || this.#closing) {
+      return;
+    }
+    if (this.#syncing) {
+      this.#syncAgain = true;
+      return;
+    }
+    this.#syncing = true;
+    void this.#runTopicSync(topics).finally(() => {
+      this.#syncing = false;
+      if (this.#syncAgain) {
+        this.#syncAgain = false;
+        this.#syncTopics();
+      }
+    });
+  }
+  /**
+   * Threaded DMs per session (#225, step 3). With two sessions attached or
+   * more, the bot's private-chat topics are turned on and each attached
+   * session gets its own topic, named after its identity (a wrapped
+   * session's topic becomes its identity's). A session that comes back gets
+   * 🟢 on its topic and what was held for it; one that went away gets 🔴. A
+   * single session makes no topics: threaded DMs stay opt-in.
+   */
+  async #runTopicSync(topics) {
+    try {
+      const attached = this.#attachments.attachedAll();
+      const live = /* @__PURE__ */ new Map();
+      for (const session of attached) {
+        const identity = this.#identities.get(session.sessionId);
+        if (identity !== void 0) {
+          live.set(identity.id, { name: identity.name, session });
+        }
+      }
+      const threaded = live.size >= 2 && await topics.enable();
+      for (const [identity, { name, session }] of live) {
+        const wrapper = this.#wrappers.get(session.sessionId);
+        let threadId = topics.known(identity);
+        if (threadId === void 0 && wrapper?.threadId !== void 0) {
+          topics.adopt(identity, wrapper.threadId);
+          threadId = wrapper.threadId;
+        } else if (threadId === void 0 && threaded) {
+          threadId = await topics.ensure(identity, name);
+        }
+        if (threadId === void 0) {
+          continue;
+        }
+        const state = this.#ownTopics.get(identity);
+        if (state?.online === true && state.threadId === threadId) {
+          continue;
+        }
+        const label = wrapper?.name ?? name;
+        this.#ownTopics.set(identity, { threadId, name: label, online: true });
+        this.#offlineTold.delete(identity);
+        this.#setTopicStatus(threadId, label, "online");
+        if (this.#identities.get(session.sessionId)?.id === identity) {
+          this.#deliverHeld(identity, session);
+        }
+      }
+      for (const [identity, state] of this.#ownTopics) {
+        if (state.online && !live.has(identity)) {
+          state.online = false;
+          this.#setTopicStatus(state.threadId, state.name, "offline");
+        }
+      }
+    } catch (error2) {
+      this.#log(`updating the sessions' topics failed: ${error2.message}`);
+    }
+  }
+  /**
+   * The thread a session's message to the owner's chat goes to when it names
+   * none (#225, step 3): its own topic, when it has one.
+   */
+  #ownThread(sessionId, chatId, request) {
+    if (request.threadId !== void 0 || request.toUserId !== void 0) {
+      return request.threadId;
+    }
+    const identity = this.#identities.get(sessionId)?.id;
+    if (chatId !== this.#options.ownerChatId || identity === void 0) {
+      return void 0;
+    }
+    return this.#options.sessionTopics?.known(identity);
   }
   /** Where a message for a session goes: its wrapper, when the message is for it, else its bridge. */
   #connectionFor(session, message) {
@@ -48459,6 +48758,7 @@ var SidecarServer = class {
       this.#reportedSessions = allKey;
       this.#options.onSessionsChange?.(all);
     }
+    this.#syncTopics();
     const attached = this.#attachments.attached?.sessionId;
     if (attached !== this.#reportedAttached) {
       this.#reportedAttached = attached;
@@ -48681,8 +48981,10 @@ var SidecarServer = class {
       }
       case "wrap": {
         let threadId;
+        const identity = this.#identities.get(sessionId) ?? this.#knownIdentity(sessionId);
+        const topics = this.#options.sessionTopics;
         try {
-          threadId = await this.#options.wrapperTopic?.(request.name);
+          threadId = identity !== void 0 && topics !== void 0 ? await topics.ensure(identity.id, request.name, true) : await this.#options.wrapperTopic?.(request.name);
         } catch (error2) {
           this.#log(`the topic for wrapped session ${sessionId}: ${error2.message}`);
         }
@@ -49321,7 +49623,12 @@ var SidecarServer = class {
           return;
         }
         try {
-          const sent = await media.send({ ...request, chatId });
+          const threadId = this.#ownThread(sessionId, chatId, request);
+          const sent = await media.send({
+            ...request,
+            chatId,
+            ...threadId !== void 0 && { threadId }
+          });
           if (request.notifyReactions === true) {
             for (const messageId of sent.messageIds) {
               this.#options.reactions?.subscribe(chatId, messageId);
@@ -49612,6 +49919,7 @@ var SidecarServer = class {
           );
           return;
         }
+        const threadId = this.#ownThread(sessionId, chatId, request);
         let sent;
         try {
           const messenger = this.#options.messenger;
@@ -49624,7 +49932,7 @@ var SidecarServer = class {
             sent = await messenger.sendStyled(
               chatId,
               request.text,
-              request.threadId,
+              threadId,
               {
                 ...extras,
                 ...request.format !== void 0 && { format: request.format },
@@ -49637,20 +49945,14 @@ var SidecarServer = class {
             sent = await messenger.sendEphemeral(
               chatId,
               request.text,
-              request.threadId,
+              threadId,
               { toUserId: request.toUserId, replyToEphemeral: request.replyToEphemeral },
               "session",
               extras
             );
           } else {
             sent = {
-              messageIds: await messenger.send(
-                chatId,
-                request.text,
-                request.threadId,
-                "session",
-                extras
-              )
+              messageIds: await messenger.send(chatId, request.text, threadId, "session", extras)
             };
           }
         } catch (error2) {
@@ -49843,12 +50145,13 @@ var SidecarServer = class {
           this.#respond(connection, id, "send-failed", "this sidecar cannot show chat actions");
           return;
         }
+        const threadId = this.#ownThread(sessionId, chatId, request);
         if (request.stop === true || request.action === void 0) {
-          chatActions.stop(chatId, request.threadId);
+          chatActions.stop(chatId, threadId);
         } else {
           chatActions.start(
             chatId,
-            request.threadId,
+            threadId,
             request.action,
             request.durationMs ?? CHAT_ACTION_DEFAULT_MS
           );
@@ -50042,11 +50345,23 @@ var SidecarServer = class {
       return;
     }
     const silent = noticeSilent(kind, this.#options.quietNotices ?? true);
+    let thread = threadId;
+    const topics = this.#options.sessionTopics;
+    if (thread === void 0 && topics !== void 0 && chatId === this.#options.ownerChatId && LIFECYCLE_NOTICES.has(kind)) {
+      try {
+        if (this.#attachments.attachedAll().length >= 2) {
+          await topics.enable();
+        }
+        thread = await topics.status();
+      } catch (error2) {
+        this.#log(`finding the Status topic failed: ${error2.message}`);
+      }
+    }
     try {
       await this.#options.messenger.send(
         chatId,
         text4,
-        threadId,
+        thread,
         "sidecar",
         silent ? { silent: true } : void 0
       );
@@ -52817,6 +53132,16 @@ var MADE_BY_SCHEMA = `
   CREATE INDEX IF NOT EXISTS made_by_made_at ON made_by (made_at);
   CREATE INDEX IF NOT EXISTS made_by_identity ON made_by (identity);
 `;
+var HELD_MESSAGES_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS held_messages (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    identity TEXT    NOT NULL,     -- session_identities.id
+    message  TEXT    NOT NULL,     -- the message event, JSON
+    held_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS held_messages_identity ON held_messages (identity, id);
+`;
+var MAX_HELD = 100;
 function nameOfLabel(label) {
   return label.replace(/\s*\([0-9a-f]{6,}\)\s*$/i, "").trim() || label;
 }
@@ -52910,6 +53235,11 @@ var SessionStore = class {
   #madeBy;
   #forgetMade;
   #pruneMade;
+  #hold;
+  #trimHeld;
+  #held;
+  #forgetHeld;
+  #pruneHeld;
   #makeId;
   constructor(db, makeId) {
     this.#makeId = makeId;
@@ -52958,6 +53288,27 @@ var SessionStore = class {
     this.#madeBy = db.prepare("SELECT identity FROM made_by WHERE key = ?");
     this.#forgetMade = db.prepare("DELETE FROM made_by WHERE identity = ?");
     this.#pruneMade = db.prepare("DELETE FROM made_by WHERE made_at < ?");
+    this.#hold = db.prepare(
+      "INSERT INTO held_messages (identity, message, held_at) VALUES (?, ?, ?)"
+    );
+    this.#trimHeld = db.prepare(`
+      DELETE FROM held_messages WHERE identity = ?1 AND id NOT IN
+        (SELECT id FROM held_messages WHERE identity = ?1 ORDER BY id DESC LIMIT ?2)
+    `);
+    this.#held = db.prepare("SELECT message FROM held_messages WHERE identity = ? ORDER BY id");
+    this.#forgetHeld = db.prepare("DELETE FROM held_messages WHERE identity = ?");
+    this.#pruneHeld = db.prepare("DELETE FROM held_messages WHERE held_at < ?");
+  }
+  /** Holds a message (JSON) for the detached session under `identity`, the latest MAX_HELD kept. */
+  hold(identity, message, at = Date.now()) {
+    this.#hold.run(identity, message, at);
+    this.#trimHeld.run(identity, MAX_HELD);
+  }
+  /** The messages held for `identity`, oldest first; they are no longer held. */
+  takeHeld(identity) {
+    const rows = this.#held.all(identity);
+    this.#forgetHeld.run(identity);
+    return rows.map((row) => row.message);
   }
   /** Records that the session under `identity` made these (`chat:message`, `poll:<id>`). */
   noteMade(identity, keys, at = Date.now()) {
@@ -52972,7 +53323,7 @@ var SessionStore = class {
   }
   /** Forgets what was made before `before` (ms since epoch), with the bot's message retention. */
   pruneMadeBefore(before) {
-    return Number(this.#pruneMade.run(before).changes);
+    return Number(this.#pruneMade.run(before).changes) + Number(this.#pruneHeld.run(before).changes);
   }
   /**
    * The identity a harness attaches under: the one it presented, when this
@@ -53026,6 +53377,7 @@ var SessionStore = class {
   forgetIdentity(id) {
     this.#clearSettings.run(id);
     this.#forgetMade.run(id);
+    this.#forgetHeld.run(id);
     this.#unlinkIdentity.run(id);
     return Number(this.#deleteIdentity.run(id).changes) > 0;
   }
@@ -53852,7 +54204,7 @@ function storePath(bot, dir = dataDir()) {
   return path15.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 43;
+var SCHEMA_VERSION = 44;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -54351,6 +54703,7 @@ var MessageStore = class _MessageStore {
       upgradeToIdentities(db, (at) => uuidv7(at));
     }
     db.exec(MADE_BY_SCHEMA);
+    db.exec(HELD_MESSAGES_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -58526,6 +58879,7 @@ var TAG_DISPATCH_REASONS = /* @__PURE__ */ new Set([
 ]);
 var ADMIN_STATUS_TTL_MS = 6e4;
 var EPHEMERAL_REPLY_MARGIN_MS = 2e3;
+var ENABLE_TOPICS_RETRY_MS = 10 * 6e4;
 var STALE_SETTLE_MS = 2e3;
 var LATE_DELIVERY_MS = 6e4;
 function staleNotice(count) {
@@ -58567,11 +58921,42 @@ async function startSidecar(deps) {
       }
       return topic.message_thread_id;
     }, "create"),
+    sessionName: /* @__PURE__ */ __name((identity2) => store.sessions.identity(identity2)?.name, "sessionName"),
     store: store.dmTopics,
     now,
     log: log2
   });
   const dmThreads = new DmThreads(bot.ownerId, ownerTopic, dmTopics);
+  let enableFailedAt;
+  const sessionTopics = {
+    enable: /* @__PURE__ */ __name(async () => {
+      if (dmTopics.disabled) {
+        return false;
+      }
+      if (await dmTopics.threaded(bot.ownerId)) {
+        return true;
+      }
+      if (enableFailedAt !== void 0 && now() - enableFailedAt < ENABLE_TOPICS_RETRY_MS) {
+        return false;
+      }
+      try {
+        await deps.telegram.callApi("setMySettings", { has_topics_enabled: true });
+      } catch (error2) {
+        enableFailedAt = now();
+        log2(`turning on topics in private chats failed: ${error2.message}`);
+        return false;
+      }
+      enableFailedAt = void 0;
+      dmTopics.markEnabled();
+      log2("several sessions attached: topics in private chats turned on");
+      return true;
+    }, "enable"),
+    ensure: /* @__PURE__ */ __name((identity2, name, adoptNamed) => dmTopics.sessionTopic(identity2, name, adoptNamed), "ensure"),
+    known: /* @__PURE__ */ __name((identity2) => dmTopics.known(bot.ownerId, sessionRole(identity2)), "known"),
+    identityOf: /* @__PURE__ */ __name((threadId) => dmTopics.sessionOf(threadId), "identityOf"),
+    status: /* @__PURE__ */ __name(() => dmTopics.thread(bot.ownerId, "status"), "status"),
+    adopt: /* @__PURE__ */ __name((identity2, threadId) => dmTopics.adopt(identity2, threadId), "adopt")
+  };
   const telegram = dmTopicPort(deps.telegram, dmThreads);
   const telemetry = deps.telemetry ?? new SidecarTelemetry();
   const adminSpans = /* @__PURE__ */ new Map();
@@ -61692,6 +62077,7 @@ async function startSidecar(deps) {
     },
     ownerChatId: bot.ownerId,
     wrapperTopic: /* @__PURE__ */ __name((name) => dmTopics.named(name), "wrapperTopic"),
+    sessionTopics,
     renameWrapperTopic: /* @__PURE__ */ __name(async (threadId, name) => {
       await telegram.callApi("editForumTopic", {
         chat_id: bot.ownerId,
