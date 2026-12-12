@@ -48043,10 +48043,10 @@ var SidecarServer = class {
   /** Messages with buttons that wrappers sent (`chat:message`), newest last: whose a press is. */
   #wrapperButtons = /* @__PURE__ */ new Map();
   /**
-   * Who made what (creator routing, #225): messages sessions sent with buttons
-   * or a reaction subscription (`chat:message`) and polls (`poll:<id>`), by
-   * harness session id, newest last. Kept in memory only: after a sidecar
-   * restart their presses and votes go to the front desk.
+   * Who made what (creator and reply routing, #225): messages sessions sent
+   * (`chat:message`) and polls (`poll:<id>`), by harness session id, newest
+   * last. The store keeps the same by identity ({@link SessionRecorder.noteMade}),
+   * so it outlives a sidecar restart; this covers sessions without one.
    */
   #created = /* @__PURE__ */ new Map();
   /** The coarse status of wrapped sessions' topics, by thread. */
@@ -48098,8 +48098,9 @@ var SidecarServer = class {
   /**
    * Routes a forwarded Telegram message to a session, or says nobody is
    * there. Provisional routing (#225, step 2): the owner's message in a
-   * wrapped session's own topic goes to that session's wrapper; everything
-   * else goes to the front desk, the oldest attached session.
+   * wrapped session's own topic goes to that session's wrapper; a reply to a
+   * message a session sent goes to that session (rule 2); everything else
+   * goes to the front desk, the oldest attached session.
    */
   async deliverMessage(message) {
     const attached = this.#attachments.attached;
@@ -48126,10 +48127,30 @@ var SidecarServer = class {
       await this.#notice("no-session", message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
       return false;
     }
-    const wrapper = this.#wrappers.get(attached.sessionId);
-    const target = this.#topicWrapper(message) ?? (wrapper !== void 0 && this.#forWrapper(message, wrapper.threadId) ? wrapper.connection : attached.connection);
+    const target = this.#topicWrapper(message) ?? this.#connectionFor(this.#replyTarget(message) ?? attached, message);
     this.#write(target, { type: "event", event: { type: "message", ...message } });
     return true;
+  }
+  /** Where a message for a session goes: its wrapper, when the message is for it, else its bridge. */
+  #connectionFor(session, message) {
+    const wrapper = this.#wrappers.get(session.sessionId);
+    return wrapper !== void 0 && this.#forWrapper(message, wrapper.threadId) ? wrapper.connection : session.connection;
+  }
+  /**
+   * The session a reply goes to (rule 2 of the routing design, #225): the one
+   * that sent the message it replies to, while it is attached. In private
+   * chats only the owner's replies are routed so; anyone else's DM goes to the
+   * front desk, whatever it replies to.
+   */
+  #replyTarget(message) {
+    if (message.replyTo === void 0 || message.ephemeral !== void 0) {
+      return void 0;
+    }
+    const owner = this.#options.ownerChatId;
+    if (message.chat.type === "private" && (message.chat.id !== owner || message.from.id !== owner)) {
+      return void 0;
+    }
+    return this.#madeBySession(createdKey(message.chat.id, message.replyTo));
   }
   /**
    * The wrapper whose own topic in the owner's chat a message is in, when its
@@ -48267,29 +48288,54 @@ var SidecarServer = class {
       return;
     }
     const creator = this.#creatorOf(event);
-    const attached = (creator === void 0 ? void 0 : this.#attachments.attachedSession(creator)) ?? this.#attachments.attached;
+    const attached = (creator === void 0 ? void 0 : this.#madeBySession(creator)) ?? this.#attachments.attached;
     if (attached !== void 0) {
       this.#write(attached.connection, { type: "event", event });
     } else {
       this.#options.telemetry?.sessionEvent(event.type, false);
     }
   }
-  /** The session that made what an event is about (creator routing), if remembered. */
+  /** The creator-routing key of what an event is about, if it has one. */
   #creatorOf(event) {
     switch (event.type) {
       case "button-press":
-        return event.ephemeral === true ? void 0 : this.#created.get(createdKey(event.chatId, event.messageId));
+        return event.ephemeral === true ? void 0 : createdKey(event.chatId, event.messageId);
       case "reaction":
-        return this.#created.get(createdKey(event.chatId, event.messageId));
+        return createdKey(event.chatId, event.messageId);
       case "poll-vote":
       case "poll-closed":
-        return this.#created.get(`poll:${event.poll.id}`);
+        return `poll:${event.poll.id}`;
       default:
         return void 0;
     }
   }
-  /** Remembers which session made a message or poll, for creator routing; the oldest go first. */
+  /**
+   * The attached session that made a message or poll: by the identity the
+   * store recorded (which outlives a sidecar restart and a harness's new
+   * session id), else by the harness session this sidecar remembers.
+   */
+  #madeBySession(key) {
+    const identity = this.#options.sessions?.madeBy?.(key);
+    if (identity !== void 0) {
+      for (const attached of this.#attachments.attachedAll()) {
+        if (this.#identities.get(attached.sessionId)?.id === identity) {
+          return attached;
+        }
+      }
+    }
+    const sessionId = this.#created.get(key);
+    return sessionId === void 0 ? void 0 : this.#attachments.attachedSession(sessionId);
+  }
+  /** Remembers which session made a message or poll, for creator and reply routing. */
   #noteCreated(sessionId, keys) {
+    const identity = this.#identities.get(sessionId)?.id;
+    if (identity !== void 0 && keys.length > 0) {
+      try {
+        this.#options.sessions?.noteMade?.(identity, keys);
+      } catch (error2) {
+        this.#log(`recording what session ${sessionId} made failed: ${error2.message}`);
+      }
+    }
     for (const key of keys) {
       this.#created.delete(key);
       this.#created.set(key, sessionId);
@@ -49281,7 +49327,7 @@ var SidecarServer = class {
               this.#options.reactions?.subscribe(chatId, messageId);
             }
           }
-          if (request.buttons !== void 0 || request.notifyReactions === true) {
+          if (request.toUserId === void 0) {
             this.#noteCreated(
               sessionId,
               sent.messageIds.map((messageId) => createdKey(chatId, messageId))
@@ -49616,7 +49662,7 @@ var SidecarServer = class {
             this.#options.reactions?.subscribe(chatId, messageId);
           }
         }
-        if (request.toUserId === void 0 && (request.buttons !== void 0 || request.notifyReactions === true)) {
+        if (request.toUserId === void 0) {
           this.#noteCreated(
             sessionId,
             sent.messageIds.map((messageId) => createdKey(chatId, messageId))
@@ -49673,6 +49719,10 @@ var SidecarServer = class {
           this.#respond(connection, id, "send-failed", error2);
           return;
         }
+        this.#noteCreated(
+          sessionId,
+          messageIds.map((messageId) => createdKey(chatId, messageId))
+        );
         this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
         return;
       }
@@ -52758,6 +52808,15 @@ var IDENTITY_SETTINGS_SCHEMA = `
     updated_at INTEGER NOT NULL
   );
 `;
+var MADE_BY_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS made_by (
+    key      TEXT    PRIMARY KEY,  -- 'chat:message' or 'poll:<id>'
+    identity TEXT    NOT NULL,     -- session_identities.id
+    made_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS made_by_made_at ON made_by (made_at);
+  CREATE INDEX IF NOT EXISTS made_by_identity ON made_by (identity);
+`;
 function nameOfLabel(label) {
   return label.replace(/\s*\([0-9a-f]{6,}\)\s*$/i, "").trim() || label;
 }
@@ -52847,6 +52906,10 @@ var SessionStore = class {
   #touchIdentity;
   #deleteIdentity;
   #unlinkIdentity;
+  #noteMade;
+  #madeBy;
+  #forgetMade;
+  #pruneMade;
   #makeId;
   constructor(db, makeId) {
     this.#makeId = makeId;
@@ -52888,6 +52951,28 @@ var SessionStore = class {
     `);
     this.#deleteIdentity = db.prepare("DELETE FROM session_identities WHERE id = ?");
     this.#unlinkIdentity = db.prepare("UPDATE sessions SET identity = NULL WHERE identity = ?");
+    this.#noteMade = db.prepare(`
+      INSERT INTO made_by (key, identity, made_at) VALUES (?, ?, ?)
+      ON CONFLICT (key) DO UPDATE SET identity = excluded.identity, made_at = excluded.made_at
+    `);
+    this.#madeBy = db.prepare("SELECT identity FROM made_by WHERE key = ?");
+    this.#forgetMade = db.prepare("DELETE FROM made_by WHERE identity = ?");
+    this.#pruneMade = db.prepare("DELETE FROM made_by WHERE made_at < ?");
+  }
+  /** Records that the session under `identity` made these (`chat:message`, `poll:<id>`). */
+  noteMade(identity, keys, at = Date.now()) {
+    for (const key of keys) {
+      this.#noteMade.run(key, identity, at);
+    }
+  }
+  /** The identity that made a message or poll, if recorded. */
+  madeBy(key) {
+    const row = this.#madeBy.get(key);
+    return row?.identity;
+  }
+  /** Forgets what was made before `before` (ms since epoch), with the bot's message retention. */
+  pruneMadeBefore(before) {
+    return Number(this.#pruneMade.run(before).changes);
   }
   /**
    * The identity a harness attaches under: the one it presented, when this
@@ -52940,6 +53025,7 @@ var SessionStore = class {
   /** Drops an identity and everything kept under it (`forget`); false when it was unknown. */
   forgetIdentity(id) {
     this.#clearSettings.run(id);
+    this.#forgetMade.run(id);
     this.#unlinkIdentity.run(id);
     return Number(this.#deleteIdentity.run(id).changes) > 0;
   }
@@ -53766,7 +53852,7 @@ function storePath(bot, dir = dataDir()) {
   return path15.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 42;
+var SCHEMA_VERSION = 43;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -54264,6 +54350,7 @@ var MessageStore = class _MessageStore {
     if (version < 42) {
       upgradeToIdentities(db, (at) => uuidv7(at));
     }
+    db.exec(MADE_BY_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -55295,6 +55382,7 @@ var MessageStore = class _MessageStore {
     this.#dropOrphans(before);
     this.polls.pruneClosedBefore(before);
     this.admin.pruneBefore(before);
+    this.sessions.pruneMadeBefore(before);
     return Number(result.changes);
   }
   /** Related rows older than `before` whose message is gone (kept messages keep theirs). */

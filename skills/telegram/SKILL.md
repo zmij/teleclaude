@@ -521,7 +521,8 @@ the file in parts, then delete it.
   `/teleclaude forget` drops the identity and all it held; it is the person's call, never yours.
 - Several sessions may be attached to one bot. The oldest is the front desk: new Telegram messages
   go to it, and to the next oldest when it leaves. Presses, votes and reactions on what this
-  session sent come back to this session. The read-only `sessions` tool lists who is attached
+  session sent come back to this session, and so do replies to its messages (the owner's in their
+  DM, anyone's in a group); other people's DMs always go to the front desk. The read-only `sessions` tool lists who is attached
   (this session marked); `status` lists them too. There is no messaging between sessions yet.
 - "Polling stopped": another program polls the same bot. `/teleclaude resume` takes it back once
   the other program has stopped.
