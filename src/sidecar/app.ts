@@ -2433,7 +2433,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     press: CallbackPress,
     message: NonNullable<CallbackPress["message"]>,
     button: StoredButton,
-    answer: (text?: string) => Promise<void>,
+    answer: (text?: string, alert?: boolean) => Promise<void>,
   ): Promise<void> => {
     const target = button.approve;
     if (target === undefined) {
@@ -2453,9 +2453,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       });
     } catch (error) {
       log(`an Approve button press failed: ${(error as Error).message}`);
-      await answer("Something went wrong: try again later.");
+      await answer("Something went wrong: try again later.", true);
       return;
     }
+    events.info("approve.pressed", "an Approve button was pressed", {
+      user_id: press.from.id,
+      repo: target.repo,
+      pr: target.pr,
+      outcome: result.outcome,
+    });
     if (result.signInLink !== undefined) {
       // Only the presser sees it (Bot API 10.4), sent before the press is answered.
       const threadOfPress =
@@ -2474,7 +2480,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         log(`sending a sign-in link for an Approve button failed: ${(error as Error).message}`);
       }
     }
-    await answer(result.toast);
+    await answer(result.toast, result.alert);
     store.recordPress(button, pressUser(press.from), true);
   };
 
@@ -2495,9 +2501,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       message === undefined || messageId === undefined
         ? undefined
         : store.pressedButton(press.data, message.chat.id, messageId, ephemeral);
-    const answer = async (text?: string): Promise<void> => {
+    const answer = async (text?: string, alert?: boolean): Promise<void> => {
       try {
-        await telegram.answerCallback(press.id, text);
+        await telegram.answerCallback(press.id, text, alert);
       } catch (error) {
         log(`answering a button press failed: ${(error as Error).message}`);
       }

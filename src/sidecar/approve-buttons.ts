@@ -16,7 +16,7 @@ import type { GithubProxy } from "./github-proxy.js";
 import type { ApproveFailure, GithubUsers } from "./github-users.js";
 
 /** How long the first tap of an Approve button waits for the second. */
-export const CONFIRM_MS = 10_000;
+export const CONFIRM_MS = 30_000;
 
 /** What an Approve button needs from the apps (AppsService, or a fake in tests). */
 export interface ApproveButtonsApps {
@@ -31,9 +31,24 @@ export interface ApproveButtonsApps {
 /** The part of GithubUsers an Approve button uses. */
 export type ApproveUsers = Pick<GithubUsers, "approves" | "linkOf" | "approve">;
 
-/** What a press answers: a toast, and (signed out) a link to the app to sign in there. */
+/** What a press did, for the log. */
+export type ApprovePressOutcome =
+  | "armed"
+  | "approved"
+  | "sign-in"
+  | "no-access"
+  | "unavailable"
+  | `refused:${ApproveFailure}`;
+
+/**
+ * What a press answers: a notice, and (signed out) a link to the app to sign
+ * in there. `alert` notices are shown as a dialog the presser must dismiss,
+ * not a toast that vanishes in a second: everything but the final "Approved".
+ */
 export interface ApprovePressAnswer {
   toast: string;
+  alert: boolean;
+  outcome: ApprovePressOutcome;
   /** The app's direct link at that pull request, for a person who must sign in first. */
   signInLink?: string;
 }
@@ -164,16 +179,24 @@ export class ApproveButtons {
     const apps = this.#apps();
     const users = apps?.githubUsers;
     if (apps === undefined || users === undefined) {
-      return { toast: "GitHub sign-in isn't set up for this bot any more." };
+      return {
+        toast: "GitHub sign-in isn't set up for this bot any more.",
+        alert: true,
+        outcome: "unavailable",
+      };
     }
     const found = apps.get(target.app);
     const app = found?.discardedAt === undefined ? found : undefined;
     const route = app === undefined ? undefined : routeFor(app, target.repo);
     if (app === undefined || route === undefined) {
-      return { toast: "The app behind this button is gone." };
+      return { toast: "The app behind this button is gone.", alert: true, outcome: "unavailable" };
     }
     if ((await apps.openerAccess(app.spec.access, userId)) === undefined) {
-      return { toast: `Only people who may open ${app.title} can approve from here.` };
+      return {
+        toast: `Only people who may open ${app.title} can approve from here.`,
+        alert: true,
+        outcome: "no-access",
+      };
     }
     const link = users.linkOf(userId);
     if (link === undefined || link.state !== "active") {
@@ -184,6 +207,8 @@ export class ApproveButtons {
           link?.state === "expired"
             ? `Your GitHub sign-in ran out: sign in again in ${app.title}.`
             : `Sign in to GitHub in ${app.title} first.`,
+        alert: true,
+        outcome: "sign-in",
         ...(signInLink !== undefined && { signInLink }),
       };
     }
@@ -193,7 +218,11 @@ export class ApproveButtons {
     const armed = this.#armed.get(key);
     if (armed === undefined || armed < now) {
       this.#armed.set(key, now + CONFIRM_MS);
-      return { toast: `Tap again to approve #${target.pr} as @${link.login}.` };
+      return {
+        toast: `Tap Approve again within ${CONFIRM_MS / 1000} seconds to approve #${target.pr} as @${link.login}.`,
+        alert: true,
+        outcome: "armed",
+      };
     }
     this.#armed.delete(key);
     const result = await users.approve({
@@ -210,6 +239,8 @@ export class ApproveButtons {
           : undefined;
       return {
         toast: REFUSALS[result.reason],
+        alert: true,
+        outcome: `refused:${result.reason}`,
         ...(signInLink !== undefined && { signInLink }),
       };
     }
@@ -219,7 +250,11 @@ export class ApproveButtons {
         `✅ ${result.login} approved ${target.repo}#${target.pr}${result.title === "" ? "" : ` "${result.title}"`} from a message button${result.url === undefined ? "" : `\n${result.url}`}`,
       );
     }
-    return { toast: `Approved #${target.pr} as @${result.login}.` };
+    return {
+      toast: `Approved #${target.pr} as @${result.login}.`,
+      alert: false,
+      outcome: "approved",
+    };
   }
 
   #sweep(now: number): void {
