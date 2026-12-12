@@ -1,7 +1,7 @@
 # Several sessions on one bot: design
 
-Status: proposal; steps 1–4 built (session identity, several attached sessions, threaded DMs per
-session, routing rules and the front desk)
+Status: proposal; steps 1–5 built (session identity, several attached sessions, threaded DMs per
+session, routing rules, and choosing the front desk)
 ([#225](https://github.com/zmij/teleclaude/issues/225)). Follows the design decisions on
 [#2](https://github.com/zmij/teleclaude/issues/2) and the [headless wrapper](headless-wrapper.md).
 
@@ -107,6 +107,43 @@ sessions (identity, name, project, host, user, attached since, the front-desk ma
 limit-driven picking, no inter-session messages. Per-session DM threads came in step 3: see
 [Threaded DMs are required](#threaded-dms-are-required); the routing rules and per-session state
 in step 4: see [Built in step 4](#built-in-step-4).
+
+**As built (step 5):** declaring and picking, without limits yet. A session declares itself
+front-desk capable per bot with `/teleclaude frontdesk [bot] on|off` (kept with the session's
+settings for the bot, so a restart or resume keeps it; a deliberate disconnect drops it, as it
+drops the other settings), or the wrapper's `--front-desk` (`TELECLAUDE_FRONT_DESK=1` in the
+session's environment, its default on every bot). The attach request carries it (`frontDesk`), and
+the sidecar also reads it from the identity's recorded settings. The sidecar picks among the
+attached, capable sessions:
+
+- when there is none (the first session to attach is it, as before);
+- when a capable session attaches, or declares itself, while one that is not capable stands in;
+- when the current front desk detaches, disconnects, or stops being capable.
+
+The pick goes through one hook (`pickFrontDesk`, the oldest capable session by default), which step
+6 replaces with a pick by the sessions' usage readings. **If no session is capable, the oldest
+attached stands in**, so a single session and setups from before step 5 work as they did. A former
+front desk that comes back is an ordinary session: the role never switches back by itself.
+
+`/frontdesk`, the owner's in a session's own topic of their DM, makes that session the front desk.
+The sidecar answers it and it never reaches a session; anywhere else it says how to use it, and
+for a session that isn't attached it changes nothing and says so. When the old front desk holds
+watches (tag changes or topic watches), the reply has a button, owner only, to carry them over to
+the new one (the new one's own win where both watch the same tag or topic); by default they stay.
+Both sessions get a `watches` event with what they hold now, and remember it.
+
+What moves with the role: General (and the rest of what has no session of its own, such as other
+people's DMs), and the old front desk's unanswered messages. The sidecar notes each message it
+gives the front desk as the role until that session sends to the chat; when the session goes away
+(detaches or disconnects), the ones still unanswered, at most 50 and 30 minutes old, go to the
+front desk now, marked `meant_for` the old one (`offline`). A front desk that is still attached
+keeps its own: it answers them itself. The old front desk keeps its topic and its own
+conversations.
+
+Every switch posts a note in the Status topic (`Front desk is now b (a detached)`, `(chosen by the
+owner)`, `(a was standing in)`), and so does a capable front desk leaving with nobody attached (`No
+front desk: no session is attached`). The sessions get a `front-desk` event (a toast in the plugin).
+General's pinned intro, recorded when the sidecar posts it, is edited to name the new front desk.
 
 #### Detecting limits
 

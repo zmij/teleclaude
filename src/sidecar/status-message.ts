@@ -21,6 +21,7 @@ export const STATUS_KINDS: ReadonlySet<NoticeKind> = new Set<NoticeKind>([
   "reattached",
   "detached",
   "disconnected",
+  "front-desk",
   "restarting",
 ]);
 

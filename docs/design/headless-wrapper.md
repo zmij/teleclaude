@@ -253,7 +253,9 @@ false` turns the checks off, and `--stall-model`, `--stall-tool` and `--no-stall
 the config for one run.
 
 **One bot per wrapped session**, as today's advice for several projects. Several sessions sharing
-one bot (a topic each) is out of scope for now.
+one bot (a topic each) came with [#225](https://github.com/zmij/teleclaude/issues/225); see
+[the multi-session design](multi-session.md). `--front-desk` sets `TELECLAUDE_FRONT_DESK=1` for
+the session, which the plugin reads as its default front-desk capability on every bot.
 
 Relation to what exists:
 

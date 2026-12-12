@@ -294,6 +294,17 @@ export type SessionEvent =
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
   | { type: "polling-resumed" }
   /**
+   * This session became the front desk, or stopped being it (#225, step 5):
+   * `front` says which; `note` is the owner's notice of the move.
+   */
+  | { type: "front-desk"; front: boolean; note: string }
+  /**
+   * The owner moved watches between sessions (`/frontdesk`, carrying the old
+   * front desk's watches over): this session's tag changes and topic watches
+   * are now these, to remember for a restart.
+   */
+  | { type: "watches"; tagOverrides: TagOverride[]; topicWatches: TopicWatch[] }
+  /**
    * The sidecar is in trouble (`recovered`: no longer): the same condition
    * an owner alert reports, whether or not the alert went out.
    */
@@ -504,6 +515,8 @@ type RequestKind =
        * Without it, a second live claim of an attached identity is refused (`claimed`).
        */
       takeover?: boolean;
+      /** The session declares itself front-desk capable (#225, step 5). */
+      frontDesk?: boolean;
     }
   | { id: number; type: "detach"; sessionId: string }
   /**
@@ -2007,7 +2020,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       return { id, type, sessionId, range: range as UsageRange, by: by as UsageBy };
     }
     case "attach": {
-      const { ifUnattached, resume, takeover } = record;
+      const { ifUnattached, resume, takeover, frontDesk } = record;
       if (ifUnattached !== undefined && typeof ifUnattached !== "boolean") {
         throw new ProtocolError("ifUnattached must be a boolean");
       }
@@ -2016,6 +2029,9 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       }
       if (takeover !== undefined && typeof takeover !== "boolean") {
         throw new ProtocolError("takeover must be a boolean");
+      }
+      if (frontDesk !== undefined && typeof frontDesk !== "boolean") {
+        throw new ProtocolError("frontDesk must be a boolean");
       }
       const identity =
         record.identity === undefined ? undefined : parseIdentityClaim(record.identity);
@@ -2026,6 +2042,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(ifUnattached === true && { ifUnattached }),
         ...(resume === true && { resume }),
         ...(takeover === true && { takeover }),
+        ...(frontDesk !== undefined && { frontDesk }),
         ...(identity !== undefined && { identity }),
       };
     }

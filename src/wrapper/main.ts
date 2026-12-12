@@ -413,6 +413,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
       cwd,
       ...(run.bot !== undefined && { bot: run.bot }),
       name,
+      ...(run.frontDesk && { frontDesk: true }),
       ...(run.permissionMode !== undefined && { permissionMode: run.permissionMode }),
       ...(shell !== undefined && { shell }),
       extraArgs: run.extraArgs,

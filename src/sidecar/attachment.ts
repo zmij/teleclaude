@@ -6,11 +6,20 @@ import type { NoticeKind } from "./notices.js";
  * sessions talk to the Telegram owner.
  *
  * Several sessions can be attached at once (#225, step 2). They are kept in
- * the order they attached; the first is the front desk, which gets every
- * update that is not routed to a particular session. When it detaches, the
- * next oldest takes its place. A session attaching never detaches another
- * one, except the one it replaces on purpose (the same identity taken over);
- * taking over the front desk (`front`) only moves a session to the head.
+ * the order they attached, except that the first is always the front desk,
+ * which gets every update that is not routed to a particular session. A
+ * session attaching never detaches another one, except the one it replaces
+ * on purpose (the same identity taken over); taking over the front desk
+ * (`front`) only moves a session to the head.
+ *
+ * Choosing the front desk (#225, step 5): a session may declare itself
+ * front-desk capable. The front desk is picked among the attached, capable
+ * sessions when there is none and when the current one leaves; a capable
+ * session attaching while one that is not capable stands in takes the role.
+ * Without any capable session the oldest attached stands in, as before. The
+ * role never switches back by itself: a former front desk that returns is an
+ * ordinary session until it is picked again, or the owner chooses it
+ * (`/frontdesk`, {@link Attachments.makeFront}).
  *
  * Pure state, no I/O. Every operation returns the effects it implies (events
  * for connected bridges, notices for the owner) and the caller delivers them.
@@ -38,6 +47,18 @@ export interface AttachedRegistration extends Registration {
   attachedAt: number;
 }
 
+/**
+ * Picks the front desk among the capable candidates (attached sessions, in
+ * attach order); returns the session id of one of them. The default takes the
+ * oldest. Picking by the sessions' usage limits (#225, step 6) plugs in here.
+ */
+export type FrontDeskPicker = (candidates: readonly AttachedRegistration[]) => string | undefined;
+
+export type MakeFrontResult =
+  | { ok: true; changed: false; effects: [] }
+  | { ok: true; changed: true; previous?: Registration; effects: Effect[] }
+  | { ok: false; error: "not-attached"; effects: [] };
+
 export type AttachResult =
   | { ok: true; effects: Effect[] }
   | { ok: false; error: "not-registered"; effects: [] };
@@ -57,6 +78,8 @@ export interface AttachOptions {
   replacing?: string;
   /** When it attached, ms since epoch (defaults to now). */
   at?: number;
+  /** Whether it declared itself front-desk capable (unchanged when left out). */
+  capable?: boolean;
 }
 
 export interface Status {
@@ -74,8 +97,15 @@ interface Entry {
 export class Attachments {
   readonly #byConnection = new Map<ConnectionId, Registration>();
   readonly #bySession = new Map<string, ConnectionId>();
-  /** Attached connections, oldest first: the first is the front desk. */
+  /** Attached connections, oldest first, except the first, which is the front desk. */
   readonly #attached: Entry[] = [];
+  /** Connections that declared themselves front-desk capable. */
+  readonly #capable = new Set<ConnectionId>();
+  readonly #pick: FrontDeskPicker;
+
+  constructor(options: { pick?: FrontDeskPicker } = {}) {
+    this.#pick = options.pick ?? ((candidates) => candidates[0]?.sessionId);
+  }
 
   /**
    * Registers a bridge connection for a session. A newer registration for the
@@ -111,37 +141,40 @@ export class Attachments {
     if (connection === undefined) {
       return { ok: false, error: "not-registered", effects: [] };
     }
+    if (options.capable !== undefined) {
+      this.#setCapableFlag(connection, options.capable);
+    }
     const label = this.#label(connection);
     const index = this.#index(connection);
     if (index >= 0) {
       if (options.front !== true || index === 0) {
         return { ok: true, effects: [] };
       }
-      const [entry] = this.#attached.splice(index, 1);
-      if (entry !== undefined) {
-        this.#attached.unshift(entry);
-      }
-      return {
-        ok: true,
-        effects: [{ kind: "owner", notice: "attached", text: `${label} is now the front desk.` }],
-      };
+      this.#toHead(index);
+      return { ok: true, effects: [this.#switched(connection, "taken over")] };
     }
     const effects: Effect[] = [];
     const entry: Entry = { connection, at: options.at ?? Date.now() };
     const replaced =
       options.replacing === undefined ? undefined : this.#bySession.get(options.replacing);
     const replacedIndex = replaced === undefined ? -1 : this.#index(replaced);
+    const front = this.#attached[0]?.connection;
+    let standIn: ConnectionId | undefined;
     if (replaced !== undefined && replacedIndex >= 0) {
       // It takes the replaced session's place, front desk included.
       this.#attached.splice(replacedIndex, 1, entry);
       effects.push(this.#detachedEvent(replaced, "taken-over", label));
     } else if (options.front === true) {
       this.#attached.unshift(entry);
+    } else if (front !== undefined && !this.#capable.has(front) && this.#capable.has(connection)) {
+      // A capable session takes the role from one standing in for want of any.
+      this.#attached.unshift(entry);
+      standIn = front;
     } else {
       this.#attached.push(entry);
     }
     effects.push({ kind: "session", connection, event: { type: "attached" } });
-    const note = this.#frontDeskNote(connection);
+    const note = standIn === undefined ? this.#frontDeskNote(connection) : "";
     effects.push(
       options.ifUnattached === true
         ? {
@@ -151,7 +184,71 @@ export class Attachments {
           }
         : { kind: "owner", notice: "attached", text: `Attached to ${label}.${note}` },
     );
+    if (standIn !== undefined) {
+      effects.push(this.#switched(connection, `${this.#label(standIn)} was standing in`));
+    }
     return { ok: true, effects };
+  }
+
+  /**
+   * The owner's choice (`/frontdesk`): makes an attached session the front
+   * desk. Watches stay where they are; the caller offers to carry them over.
+   */
+  makeFront(sessionId: string): MakeFrontResult {
+    const connection = this.#bySession.get(sessionId);
+    const index = connection === undefined ? -1 : this.#index(connection);
+    if (connection === undefined || index < 0) {
+      return { ok: false, error: "not-attached", effects: [] };
+    }
+    if (index === 0) {
+      return { ok: true, changed: false, effects: [] };
+    }
+    const first = this.#attached[0]?.connection;
+    const previous = first === undefined ? undefined : this.#byConnection.get(first);
+    this.#toHead(index);
+    return {
+      ok: true,
+      changed: true,
+      ...(previous !== undefined && { previous }),
+      effects: [this.#switched(connection, "chosen by the owner")],
+    };
+  }
+
+  /**
+   * A session declares (or stops declaring) itself front-desk capable. A
+   * capable session takes the role from a stand-in that is not; a front desk
+   * that stops being capable hands it to a capable one, if one is attached.
+   */
+  setCapable(sessionId: string, capable: boolean): Effect[] {
+    const connection = this.#bySession.get(sessionId);
+    if (connection === undefined || this.#capable.has(connection) === capable) {
+      return [];
+    }
+    this.#setCapableFlag(connection, capable);
+    const index = this.#index(connection);
+    const front = this.#attached[0]?.connection;
+    if (index < 0 || front === undefined) {
+      return [];
+    }
+    if (capable && index > 0 && !this.#capable.has(front)) {
+      this.#toHead(index);
+      return [this.#switched(connection, `${this.#label(front)} was standing in`)];
+    }
+    if (!capable && index === 0) {
+      const rest = this.#attached.slice(1).filter((entry) => this.#capable.has(entry.connection));
+      const next = this.#pickFrom(rest);
+      if (next !== undefined) {
+        this.#toHead(this.#index(next));
+        return [this.#switched(next, `${this.#label(connection)} is no longer capable`)];
+      }
+    }
+    return [];
+  }
+
+  /** Whether a session declared itself front-desk capable. */
+  isCapable(sessionId: string): boolean {
+    const connection = this.#bySession.get(sessionId);
+    return connection !== undefined && this.#capable.has(connection);
   }
 
   /** Detaches a session if it is attached; otherwise does nothing. */
@@ -164,11 +261,7 @@ export class Attachments {
     this.#attached.splice(index, 1);
     return [
       this.#detachedEvent(connection, "requested"),
-      {
-        kind: "owner",
-        notice: "detached",
-        text: `${this.#label(connection)} detached.${this.#nextFrontDesk(index)}`,
-      },
+      this.#leftNotice(connection, index, "detached"),
     ];
   }
 
@@ -247,12 +340,83 @@ export class Attachments {
       : ` ${this.#label(first.connection)} stays the front desk.`;
   }
 
-  /** Who has the front desk now, when the session that was at `index` (now gone) had it. */
-  #nextFrontDesk(index: number): string {
-    const next = this.#attached[0];
-    return index === 0 && next !== undefined
-      ? ` ${this.#label(next.connection)} is now the front desk.`
-      : "";
+  /**
+   * The owner's notice about a session that left from `index` (already
+   * removed); when it was the front desk, it picks the next one and says so.
+   */
+  #leftNotice(
+    connection: ConnectionId,
+    index: number,
+    notice: "detached" | "disconnected",
+  ): Effect {
+    const label = this.#label(connection);
+    if (index !== 0) {
+      return { kind: "owner", notice, text: `${label} ${notice}.` };
+    }
+    const next = this.#pickFrom(this.#attached);
+    if (next === undefined) {
+      // Only worth a word where sessions declare the role.
+      const none = this.#capable.has(connection) ? " No front desk: no session is attached." : "";
+      return { kind: "owner", notice, text: `${label} ${notice}.${none}` };
+    }
+    this.#toHead(this.#index(next));
+    return {
+      kind: "owner",
+      notice,
+      text: `Front desk is now ${this.#label(next)} (${label} ${notice}).`,
+    };
+  }
+
+  /** The next front desk among `entries`: a capable one the picker chooses, else the oldest. */
+  #pickFrom(entries: readonly Entry[]): ConnectionId | undefined {
+    const candidates: AttachedRegistration[] = [];
+    for (const { connection, at } of entries) {
+      const registration = this.#byConnection.get(connection);
+      if (registration !== undefined && this.#capable.has(connection)) {
+        candidates.push({ ...registration, attachedAt: at });
+      }
+    }
+    if (candidates.length > 0) {
+      const picked = this.#pick(candidates);
+      const chosen =
+        candidates.find((candidate) => candidate.sessionId === picked) ?? candidates[0];
+      return chosen?.connection;
+    }
+    let oldest: Entry | undefined;
+    for (const entry of entries) {
+      if (oldest === undefined || entry.at < oldest.at) {
+        oldest = entry;
+      }
+    }
+    return oldest?.connection;
+  }
+
+  /** Moves the entry at `index` to the head: it becomes the front desk. */
+  #toHead(index: number): void {
+    if (index <= 0) {
+      return;
+    }
+    const [entry] = this.#attached.splice(index, 1);
+    if (entry !== undefined) {
+      this.#attached.unshift(entry);
+    }
+  }
+
+  #setCapableFlag(connection: ConnectionId, capable: boolean): void {
+    if (capable) {
+      this.#capable.add(connection);
+    } else {
+      this.#capable.delete(connection);
+    }
+  }
+
+  /** The owner's notice that the front desk moved to `connection`, and why. */
+  #switched(connection: ConnectionId, why: string): Effect {
+    return {
+      kind: "owner",
+      notice: "front-desk",
+      text: `Front desk is now ${this.#label(connection)} (${why}).`,
+    };
   }
 
   #remove(connection: ConnectionId, reason?: DetachReason): Effect[] {
@@ -268,12 +432,9 @@ export class Attachments {
       if (reason !== undefined) {
         effects.push(this.#detachedEvent(connection, reason));
       }
-      effects.push({
-        kind: "owner",
-        notice: "disconnected",
-        text: `${registration.label} disconnected.${this.#nextFrontDesk(index)}`,
-      });
+      effects.push(this.#leftNotice(connection, index, "disconnected"));
     }
+    this.#capable.delete(connection);
     this.#byConnection.delete(connection);
     if (this.#bySession.get(registration.sessionId) === connection) {
       this.#bySession.delete(registration.sessionId);

@@ -1332,6 +1332,40 @@ export class MessageStore {
   }
 
   /**
+   * Records the pinned intro of the owner's General topic (#225), kept past
+   * the bot's retention so it can be edited when the front desk moves.
+   */
+  recordIntroMessage(
+    chatId: number,
+    messageId: number,
+    text: string,
+    threadId?: number,
+    at = Date.now(),
+  ): void {
+    this.recordSent({ chatId, threadId, messageIds: [messageId], text, by: "intro" }, at);
+    this.#db
+      .prepare(
+        `UPDATE messages SET keep_until = ?, keep_reason = 'intro'
+         WHERE chat_id = ? AND message_id = ? AND sent_by = 'intro'`,
+      )
+      .run(KEEP_FOREVER, chatId, messageId);
+  }
+
+  /** The latest General intro recorded in a chat that isn't known to be deleted. */
+  introMessage(chatId: number): { row: number; messageId: number; text: string } | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT id, message_id, text FROM messages
+         WHERE chat_id = ? AND sent_by = 'intro' AND deleted_at IS NULL
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId) as { id: number; message_id: number; text: string | null } | undefined;
+    return row === undefined
+      ? undefined
+      : { row: row.id, messageId: row.message_id, text: row.text ?? "" };
+  }
+
+  /**
    * Stores the buttons for a message about to be sent and returns Telegram's
    * keyboard for them: callback buttons carry `b:<id>`, never the label.
    * The ids are attached to the message once it is sent ({@link attachButtons}).

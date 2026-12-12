@@ -29,6 +29,8 @@ Options of run:
                             offered to kill it (default 10m)
   --name <name>             the session's topic in the owner's chat, when it has topics
                             (default: the project folder's name)
+  --front-desk              the session may be the bot's front desk: it gets General and
+                            other people's messages when the role is free (see the docs)
   --debug                   log each event type claude emits (never message text)
 
 The owner's private chat with the bot (or the session's topic in it) becomes the
@@ -62,6 +64,8 @@ export interface RunArgs {
   stallModelMs?: number;
   stallToolMs?: number;
   name?: string;
+  /** --front-desk: the session declares itself front-desk capable (#225). */
+  frontDesk: boolean;
   debug: boolean;
   extraArgs: string[];
 }
@@ -89,7 +93,7 @@ export function parseArgs(argv: readonly string[]): Parsed {
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
   }
-  const run: RunArgs = { keepShell: false, debug: false, extraArgs: [] };
+  const run: RunArgs = { keepShell: false, frontDesk: false, debug: false, extraArgs: [] };
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index] as string;
     if (arg === "--") {
@@ -105,6 +109,10 @@ export function parseArgs(argv: readonly string[]): Parsed {
     }
     if (arg === "--debug") {
       run.debug = true;
+      continue;
+    }
+    if (arg === "--front-desk") {
+      run.frontDesk = true;
       continue;
     }
     if (arg === "--no-drafts") {

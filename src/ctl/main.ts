@@ -7,7 +7,8 @@
 //        carries the runtime settings the session recorded)
 //       attach [--name <name>] [--takeover]: presents the session identity stored for this bot,
 //       project and name (or none: the sidecar makes one), and stores what the sidecar answers;
-//       --takeover replaces a live harness attached under the same identity (#225)
+//       --takeover replaces a live harness attached under the same identity (#225);
+//       --front-desk=on|off declares whether the session may be the front desk (#225, step 5)
 //   node ctl.mjs sessions --session <id> [--project <dir>] [--bot <name>]   (the sessions attached
 //       to the bot, front desk first; read-only)
 //   node ctl.mjs forget --session <id> [--project <dir>] [--name <name>] [--bot <name>]
@@ -246,6 +247,7 @@ const options = {
   // attach: the session's name (its identity file is per bot, project and name; #225).
   name: { type: "string" },
   takeover: { type: "boolean" },
+  "front-desk": { type: "string" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -356,6 +358,14 @@ function ephemeralOptions(): { toUserId?: number; replyToEphemeral?: number } {
   };
 }
 
+/** `--front-desk=on|off`. */
+function frontDeskFlag(value: string): boolean {
+  if (value !== "on" && value !== "off") {
+    throw new Error("--front-desk must be on or off");
+  }
+  return value === "on";
+}
+
 function integer(name: string, value: string | undefined): number | undefined {
   if (value === undefined || value === "") {
     return undefined;
@@ -415,6 +425,9 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values["if-unattached"] === true && { ifUnattached: true }),
         ...(values.resume === true && { resume: true }),
         ...(values.takeover === true && { takeover: true }),
+        ...(values["front-desk"] !== undefined && {
+          frontDesk: frontDeskFlag(values["front-desk"]),
+        }),
       };
     case "forget":
       return { type: "forget", sessionId };

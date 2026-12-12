@@ -478,6 +478,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       const text = dmTopicIntro(role, name, chatId === bot.ownerId, server.attachedLabel);
       const [messageId] = await deps.telegram.send(chatId, text, { threadId, silent: true });
       if (role === "general" && chatId === bot.ownerId && messageId !== undefined) {
+        // Edited to name the new front desk when it moves (#225, step 5).
+        store.recordIntroMessage(chatId, messageId, text, threadId, now());
         await deps.telegram.callApi("pinChatMessage", {
           chat_id: chatId,
           message_id: messageId,
@@ -1455,6 +1457,144 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
   };
 
+  /**
+   * `/frontdesk` offers to carry the old front desk's watches over: the
+   * button's callback (`fd:<n>`) names one of these, kept in memory (a
+   * restart forgets them, and the button then says so).
+   */
+  const frontDeskOffers = new Map<number, { from: string; to: string; name: string }>();
+  let nextFrontDeskOffer = 1;
+
+  /**
+   * `/frontdesk` (#225, step 5), the owner's, in a session's own topic of
+   * their private chat: makes that session the front desk. Handled here, it
+   * never reaches a session.
+   */
+  const frontDeskCommand = async (message: TgMessage): Promise<void> => {
+    const threadId = threadOf(message);
+    const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    if (identity === undefined) {
+      const front = server.attachedLabel;
+      await answerIn(
+        message,
+        `Send /frontdesk in a session's own topic to make that session the front desk.${front === undefined ? "" : ` The front desk is ${front}.`}`,
+      );
+      return;
+    }
+    const choice = await server.makeFrontDesk(identity);
+    if (choice.status === "not-attached") {
+      await answerIn(message, `${choice.name} is not attached; the front desk stays where it is.`);
+      return;
+    }
+    if (choice.status === "already") {
+      await answerIn(message, `${choice.name} is the front desk already.`);
+      return;
+    }
+    const previous = choice.previous;
+    const text = `${choice.name} is the front desk now.${previous === undefined ? "" : ` ${previous.name} keeps its topic, its conversations and its watches.`}`;
+    if (previous === undefined || previous.watches === 0) {
+      await answerIn(message, text);
+      return;
+    }
+    const offer = nextFrontDeskOffer++;
+    frontDeskOffers.set(offer, {
+      from: previous.sessionId,
+      to: choice.sessionId,
+      name: previous.name,
+    });
+    while (frontDeskOffers.size > 16) {
+      const oldest = frontDeskOffers.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      frontDeskOffers.delete(oldest);
+    }
+    const messageIds = await telegram.send(message.chat.id, text, {
+      threadId,
+      replyMarkup: {
+        inline_keyboard: [
+          [
+            {
+              text: `Carry over ${previous.name}'s watches (${previous.watches})`,
+              callback_data: `fd:${offer}`,
+            },
+          ],
+        ],
+      },
+    });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text, by: "sidecar" });
+  };
+
+  /** A press on `/frontdesk`'s button; returns whether it was one. Owner only. */
+  const onFrontDeskPress = async (press: CallbackPress): Promise<boolean> => {
+    const match = /^fd:(\d+)$/.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    const answer = async (text: string): Promise<void> => {
+      try {
+        await telegram.answerCallback(press.id, text);
+      } catch (error) {
+        log(`answering a front desk press failed: ${(error as Error).message}`);
+      }
+    };
+    if (press.from.id !== bot.ownerId) {
+      await answer("Only the bot's owner can do this.");
+      return true;
+    }
+    const offer = frontDeskOffers.get(Number(match[1]));
+    frontDeskOffers.delete(Number(match[1]));
+    const moved = offer === undefined ? 0 : server.carryWatches(offer.from, offer.to);
+    await answer(
+      moved > 0
+        ? `Carried over ${moved} watch(es).`
+        : "Nothing to carry over: the watches are gone or this offer expired.",
+    );
+    const pressed = press.message?.message_id;
+    if (pressed !== undefined && pressed !== 0 && press.message !== undefined) {
+      try {
+        await telegram.callApi("editMessageReplyMarkup", {
+          chat_id: press.message.chat.id,
+          message_id: pressed,
+          reply_markup: { inline_keyboard: [] },
+        });
+      } catch (error) {
+        log(`removing the front desk button failed: ${(error as Error).message}`);
+      }
+    }
+    return true;
+  };
+
+  /**
+   * General's pinned intro in the owner's chat names the front desk: edited
+   * when the role moves (#225, step 5). Without a recorded intro (an older
+   * chat, or no topics), nothing to do.
+   */
+  const updateGeneralIntro = async (): Promise<void> => {
+    try {
+      const intro = store.introMessage(bot.ownerId);
+      const front = server.attachedLabel;
+      if (intro === undefined || front === undefined) {
+        return;
+      }
+      const text = dmTopicIntro("general", "General", true, front);
+      if (text === intro.text) {
+        return;
+      }
+      await deps.telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: intro.messageId,
+        text,
+      });
+      store.updateStatusText(intro.row, text, now());
+    } catch (error) {
+      const message = (error as Error).message;
+      if (!/message is not modified/i.test(message)) {
+        log(`updating General's intro failed: ${message}`);
+      }
+    }
+  };
+
   /** Answers what the sidecar handles itself: its commands, configured responses, refusals. */
   const answerBySidecar = async (
     message: TgMessage,
@@ -1498,6 +1638,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     if (decision.action === "respond") {
       await answerResponse(message, decision);
+      return;
+    }
+    if (
+      decision.command === "frontdesk" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await frontDeskCommand(message);
       return;
     }
     const recent =
@@ -2870,6 +3018,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           // every other press as usual.
           if (
             !(await admin.onPress(press)) &&
+            !(await onFrontDeskPress(press)) &&
             !(await permissions.onPress(press)) &&
             !(await accessRequests.onPress(press)) &&
             !(await guard.onPress(press))
@@ -4472,6 +4621,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     onAttachedChange: (label, sessionId) => {
       widgets.setDriver(label === undefined ? undefined : `session ${label}`);
+      void updateGeneralIntro();
       if (sessionId !== undefined) {
         // Watch events queued while none was attached, once the attach is answered.
         setTimeout(() => {

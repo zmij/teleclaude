@@ -15,6 +15,8 @@ export type NoticeKind =
   | "detached"
   /** The attached session's connection closed (it ended or crashed). */
   | "disconnected"
+  /** The front desk moved to another session (#225). */
+  | "front-desk"
   /** The sidecar is restarting on request. */
   | "restarting"
   /** Late messages after downtime were kept, not acted on. */
@@ -56,6 +58,7 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   reattached: { quiet: true },
   detached: { quiet: true },
   disconnected: { quiet: true },
+  "front-desk": { quiet: true },
   restarting: { quiet: true },
   "offline-backlog": { quiet: true },
   "no-session": { quiet: false },

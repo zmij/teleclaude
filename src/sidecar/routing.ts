@@ -204,6 +204,10 @@ export const BOT_COMMANDS = {
     description: "Inline mode: /inline [on [placeholder] | off]",
     ownerOnly: true,
   },
+  frontdesk: {
+    description: "Make this session the front desk (in a session's own topic)",
+    ownerOnly: true,
+  },
 } as const;
 
 export type BotCommand = keyof typeof BOT_COMMANDS;

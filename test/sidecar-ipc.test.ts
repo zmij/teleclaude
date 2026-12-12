@@ -222,11 +222,19 @@ describe("sidecar IPC with several sessions", () => {
 
     a.bridge.close();
     await vi.waitFor(() =>
-      expect(owner.sent).toContain("project-a disconnected. project-b is now the front desk."),
+      expect(owner.sent).toContain("Front desk is now project-b (project-a disconnected)."),
     );
     await server.deliverMessage(incoming("for b now"));
     await vi.waitFor(() =>
-      expect(b.events).toEqual([{ type: "attached" }, messageEvent("for b now")]),
+      expect(b.events).toEqual([
+        { type: "attached" },
+        {
+          type: "front-desk",
+          front: true,
+          note: "Front desk is now project-b (project-a disconnected).",
+        },
+        messageEvent("for b now"),
+      ]),
     );
   });
 
@@ -331,9 +339,16 @@ describe("sidecar IPC with several sessions", () => {
     await ctl({ type: "attach", sessionId: "b", takeover: true });
     await server.deliverMessage(incoming("for b"));
 
-    await vi.waitFor(() => expect(b.events).toEqual([{ type: "attached" }, messageEvent("for b")]));
+    const moved = { type: "front-desk", note: "Front desk is now project-b." };
+    await vi.waitFor(() =>
+      expect(b.events).toEqual([
+        { type: "attached" },
+        { ...moved, front: true },
+        messageEvent("for b"),
+      ]),
+    );
     // a stays attached, no longer the front desk.
-    expect(a.events).toEqual([{ type: "attached" }]);
+    expect(a.events).toEqual([{ type: "attached" }, { ...moved, front: false }]);
     expect((await ctl({ type: "status", sessionId: "a" })).status?.attached).toBe(true);
   });
 
@@ -1861,5 +1876,220 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
       deploy: { description: "beta's" },
       both: { description: "alpha's" },
     });
+  });
+});
+
+describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
+  let dir: string;
+  let socketPath: string;
+  let store: MessageStore;
+  let owner: FakeOwner;
+  let topics: FakeTopics;
+  let server: SidecarServer;
+  const open: SidecarConnection[] = [];
+
+  async function session(id: string): Promise<Session> {
+    const bridge = await SidecarConnection.connect(socketPath);
+    open.push(bridge);
+    const events: SessionEvent[] = [];
+    bridge.onEvent((event) => events.push(event));
+    await bridge.request({ type: "register", sessionId: id, label: `project-${id}` });
+    return { id, bridge, events };
+  }
+
+  async function ctl(body: Parameters<SidecarConnection["request"]>[0]): Promise<Reply> {
+    const connection = await SidecarConnection.connect(socketPath);
+    try {
+      return await connection.request(body);
+    } finally {
+      connection.close();
+    }
+  }
+
+  /** Attaches a session under a name (front-desk capable or not); its identity's id. */
+  async function attach(sessionId: string, frontDesk?: boolean): Promise<string> {
+    const reply = await ctl({
+      type: "attach",
+      sessionId,
+      identity: { name: sessionId },
+      ...(frontDesk !== undefined && { frontDesk }),
+    });
+    return reply.identity?.id ?? "";
+  }
+
+  const texts = (events: SessionEvent[]): string[] =>
+    events.flatMap((event) => (event.type === "message" ? [event.text] : []));
+  const roles = (events: SessionEvent[]): boolean[] =>
+    events.flatMap((event) => (event.type === "front-desk" ? [event.front] : []));
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-front-desk-"));
+    socketPath = path.join(dir, "bot.sock");
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    owner = new FakeOwner();
+    topics = new FakeTopics();
+    server = new SidecarServer({
+      messenger: owner,
+      ownerChatId: OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT || chatId === STRANGER || chatId === GROUP_CHAT,
+      sessionTopics: topics,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      sessions: store.sessions,
+    });
+    await server.listen(socketPath);
+  });
+
+  afterEach(async () => {
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("gives the role to a capable session over an older one that is not, and tells both", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await attach("a");
+    await attach("b", true);
+    expect(server.attachedLabel).toBe("project-b");
+    await vi.waitFor(() =>
+      expect(owner.sent).toContain("Front desk is now project-b (project-a was standing in)."),
+    );
+    await vi.waitFor(() => expect(roles(a.events)).toEqual([false]));
+    expect(roles(b.events)).toEqual([true]);
+    const status = await ctl({ type: "status", sessionId: "a" });
+    expect(status.status?.attachedSessions?.map((s) => [s.label, s.frontDesk])).toEqual([
+      ["project-b", true],
+      ["project-a", false],
+    ]);
+  });
+
+  it("keeps the oldest as the front desk when nobody is capable", async () => {
+    await session("a");
+    await session("b");
+    await attach("a");
+    await attach("b");
+    expect(server.attachedLabel).toBe("project-a");
+  });
+
+  it("takes capability from the session's recorded settings, and re-picks when they change", async () => {
+    await session("a");
+    const b = await session("b");
+    await attach("a");
+    const id = await attach("b");
+    // b declares itself capable (as /teleclaude frontdesk does): the role moves to it.
+    await ctl({ type: "settings", sessionId: "b", settings: { frontDesk: true } });
+    expect(server.attachedLabel).toBe("project-b");
+    // b's connection drops, and it comes back under its identity, whose settings say capable.
+    b.bridge.close();
+    await vi.waitFor(() => expect(server.attachedLabel).toBe("project-a"));
+    await session("b2");
+    await ctl({ type: "attach", sessionId: "b2", identity: { id, name: "b" } });
+    expect(server.attachedLabel).toBe("project-b2");
+  });
+
+  it("does not switch back when a former front desk returns", async () => {
+    await session("a");
+    await session("b");
+    await attach("a", true);
+    await attach("b", true);
+    await ctl({ type: "detach", sessionId: "a" });
+    expect(server.attachedLabel).toBe("project-b");
+    await attach("a", true);
+    expect(server.attachedLabel).toBe("project-b");
+  });
+
+  it("moves what a leaving front desk got and did not answer, and keeps what it answered", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await attach("a", true);
+    await attach("b", true);
+    await server.deliverMessage(inThread("answered"));
+    await server.deliverMessage({
+      text: "not answered",
+      chat: { id: STRANGER, type: "private" },
+      from: { id: STRANGER, name: "Someone" },
+    });
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["answered", "not answered"]));
+    await ctl({ type: "send", sessionId: "a", text: "done" });
+    await ctl({ type: "detach", sessionId: "a" });
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["not answered"]));
+    expect(b.events.find((event) => event.type === "message")).toMatchObject({
+      meantFor: { session: "a", reason: "offline" },
+    });
+  });
+
+  it("leaves a session that is still attached its own unanswered messages", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await attach("a", true);
+    const bId = await attach("b", true);
+    await server.deliverMessage(inThread("for the front desk"));
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["for the front desk"]));
+    await topics.enable();
+    await topics.ensure(bId, "b");
+    expect(await server.makeFrontDesk(bId)).toMatchObject({ status: "moved", name: "b" });
+    expect(texts(b.events)).toEqual([]);
+  });
+
+  it("makes the session of a topic the front desk on the owner's choice, and carries watches on request", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await attach("a", true);
+    const bId = await attach("b");
+    await ctl({
+      type: "tags",
+      sessionId: "a",
+      overrides: [{ tag: "bug", watch: { route: "agent", from: "all" } }] as never,
+    });
+    await ctl({
+      type: "topic-watches",
+      sessionId: "a",
+      watches: [{ chat: GROUP_CHAT, topic: 7, route: "agent", from: "all" }],
+    } as never);
+    await ctl({
+      type: "tags",
+      sessionId: "b",
+      overrides: [{ tag: "bug" }] as never,
+    });
+
+    const choice = await server.makeFrontDesk(bId);
+    expect(choice).toEqual({
+      status: "moved",
+      name: "b",
+      sessionId: "b",
+      previous: { sessionId: "a", name: "a", watches: 2 },
+    });
+    expect(server.attachedLabel).toBe("project-b");
+    await vi.waitFor(() =>
+      expect(owner.sent).toContain("Front desk is now project-b (chosen by the owner)."),
+    );
+    expect(await server.makeFrontDesk(bId)).toEqual({ status: "already", name: "b" });
+
+    // The watches stay with a until the owner carries them over.
+    expect(server.carryWatches("a", "b")).toBe(2);
+    await vi.waitFor(() =>
+      expect(a.events).toContainEqual({ type: "watches", tagOverrides: [], topicWatches: [] }),
+    );
+    const told = b.events.find((event) => event.type === "watches");
+    // b's own change of #bug wins over a's.
+    expect(told).toMatchObject({
+      tagOverrides: [{ tag: "bug" }],
+      topicWatches: [{ chatId: GROUP_CHAT, threadId: 7 }],
+    });
+    expect(server.carryWatches("a", "b")).toBe(0);
+  });
+
+  it("does nothing when the chosen session is not attached", async () => {
+    await session("a");
+    await attach("a", true);
+    await session("b");
+    const bId = await attach("b");
+    await ctl({ type: "detach", sessionId: "b" });
+    expect(await server.makeFrontDesk(bId)).toEqual({ status: "not-attached", name: "b" });
+    expect(server.attachedLabel).toBe("project-a");
   });
 });

@@ -519,8 +519,13 @@ the file in parts, then delete it.
   or a compaction; don't set those again. If `connect` says another live session holds this
   identity, tell the person: `/teleclaude connect <bot> takeover` replaces it, on purpose only.
   `/teleclaude forget` drops the identity and all it held; it is the person's call, never yours.
-- Several sessions may be attached to one bot. The oldest is the front desk: new Telegram messages
-  go to it, and to the next oldest when it leaves. Presses, votes and reactions on what this
+- Several sessions may be attached to one bot. One is the front desk: new Telegram messages go to
+  it. The sidecar picks it among the sessions that declared themselves front-desk capable
+  (`/teleclaude frontdesk on`, or the wrapper's `--front-desk`), else the oldest, and picks again
+  when it leaves; the owner moves it with `/frontdesk` in a session's topic. Whether this session
+  may be the front desk is the person's call, never yours. When the role reaches this session you
+  are told, and may get the old front desk's unanswered messages, marked `meant_for` it; when the
+  owner carries watches over, you are told too. Presses, votes and reactions on what this
   session sent come back to this session, and so do replies to its messages (the owner's in their
   DM, anyone's in a group); other people's DMs always go to the front desk. The read-only `sessions` tool lists who is attached
   (this session marked); `status` lists them too. There is no messaging between sessions yet.
