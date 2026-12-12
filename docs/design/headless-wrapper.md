@@ -92,15 +92,15 @@ What the POC must answer, live:
 Once the wrapper owns the session's stdin and stdout, it can talk to Telegram directly, and the
 owner's private chat becomes the session's terminal:
 
-| Harness (stream-json)                            | Telegram                                                                               |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| user message in                                  | the owner's DM (text, voice transcript, files as paths)                                |
-| assistant text out                               | a DM, streamed as an edited draft, split at Telegram's 4096 characters, Markdown kept  |
-| tool calls and results                           | by default one progress line ("✏️ editing src/app.ts", "▶️ pnpm test"), edited in place |
-| `AskUserQuestion`                                | a message with one button per option, plus "Other…" that takes the next DM as the text |
-| permission request (the prompt tool)             | the existing relay's Allow/Deny message, answered from Telegram                        |
-| turn `result`                                    | the draft finalised; errors and cost summary if configured                             |
-| owner's `/stop`                                  | interrupt the turn                                                                     |
+| Harness (stream-json)                | Telegram                                                                                |
+| ------------------------------------ | --------------------------------------------------------------------------------------- |
+| user message in                      | the owner's DM (text, voice transcript, files as paths)                                 |
+| assistant text out                   | a DM, streamed as an edited draft, split at Telegram's 4096 characters, Markdown kept   |
+| tool calls and results               | by default one progress line ("✏️ editing src/app.ts", "▶️ pnpm test"), edited in place |
+| `AskUserQuestion`                    | a message with one button per option, plus "Other…" that takes the next DM as the text  |
+| permission request (the prompt tool) | the existing relay's Allow/Deny message, answered from Telegram                         |
+| turn `result`                        | the draft finalised; errors and cost summary if configured                              |
+| owner's `/stop`                      | interrupt the turn                                                                      |
 
 **Where the transcript goes.** In a bot without private-chat topics, the owner's main DM: busy
 sessions make that chat noisy, which is the user's choice. In a bot with private-chat topics
@@ -145,10 +145,10 @@ Security:
 
 ## Phases
 
-| Phase          | Contents                                                                                                                                           |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Wrapper POC | [#202](https://github.com/zmij/teleclaude/issues/202): `wrapper.mjs`, connect on first start, resume, supervision; the live answers above.         |
-| 2. Conversion  | [#203](https://github.com/zmij/teleclaude/issues/203): DMs in, transcript out, questions as buttons, permissions as Allow/Deny, progress (`none | line | each`), `/stop`, the session topic. |
+| Phase          | Contents                                                                                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1. Wrapper POC | [#202](https://github.com/zmij/teleclaude/issues/202): `wrapper.mjs`, connect on first start, resume, supervision; the live answers above.                                                 |
+| 2. Conversion  | [#203](https://github.com/zmij/teleclaude/issues/203): DMs in, transcript out, questions as buttons, permissions as Allow/Deny, progress (none, line or each), `/stop`, the session topic. |
 
 These are independent of the [guided setup](service-setup.md)
 ([#201](https://github.com/zmij/teleclaude/issues/201)), which offers the wrapper once it exists.
