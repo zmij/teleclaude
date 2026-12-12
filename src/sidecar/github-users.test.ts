@@ -299,3 +299,108 @@ describe("GitHub sign-in", () => {
     expect(store.githubUsers.userIds()).toEqual([]);
   });
 });
+
+describe("approve", () => {
+  const SHA = "a1".repeat(32);
+  const approve = (service: GithubUsers, number = 12, sha = SHA) =>
+    service.approve({ userId: PERSON, app: "board", repo: "zmij/teleclaude", number, sha });
+
+  beforeEach(() => {
+    github.pulls.set(12, { state: "open", sha: SHA, author: 9000, title: "feat: a thing" });
+  });
+
+  it("approves as the person at the head the page showed, and records it", async () => {
+    const service = users();
+    await signIn(service);
+    expect(await approve(service)).toEqual({
+      ok: true,
+      login: "octo7001",
+      title: "feat: a thing",
+      url: "https://github.com/zmij/teleclaude/pull/12",
+    });
+    expect(github.reviews).toEqual([{ user: 7001, pull: 12, commit: SHA, event: "APPROVE" }]);
+    expect(store.githubUsers.recentActions()).toEqual([
+      {
+        at: T0,
+        userId: PERSON,
+        login: "octo7001",
+        app: "board",
+        repo: "zmij/teleclaude",
+        action: "approve",
+        target: `pull/12@${SHA}`,
+        outcome: "approved",
+      },
+    ]);
+    expect(logs.join("\n")).not.toMatch(/ghu_|ghr_|fake-client-secret/);
+  });
+
+  it("refuses without approve in actions, and without a sign-in", async () => {
+    const service = new GithubUsers({
+      config: {
+        clientId: "Iv23liFAKEFAKE00",
+        clientSecretFile: path.join(root, "secret"),
+        keyFile: path.join(root, "keys", "github-user-key"),
+        actions: [],
+      },
+      store: store.githubUsers,
+      fetch: github.fetch,
+      now: () => clock.now,
+    });
+    await signIn(service);
+    expect(await approve(service)).toEqual({ ok: false, reason: "not_allowed" });
+    const other = users();
+    await other.signOut(PERSON);
+    expect(await approve(other)).toEqual({ ok: false, reason: "not_signed_in" });
+    expect(github.reviews).toEqual([]);
+  });
+
+  it("refuses a moved head, a closed or missing pull request, one's own, and without push", async () => {
+    const service = users();
+    await signIn(service);
+    expect(await approve(service, 12, "b2".repeat(32))).toEqual({
+      ok: false,
+      reason: "stale_head",
+    });
+    github.pulls.set(13, { state: "closed", sha: SHA, author: 9000, title: "old" });
+    expect(await approve(service, 13)).toEqual({ ok: false, reason: "closed" });
+    expect(await approve(service, 99)).toEqual({ ok: false, reason: "not_found" });
+    github.pulls.set(14, { state: "open", sha: SHA, author: 7001, title: "mine" });
+    expect(await approve(service, 14)).toEqual({ ok: false, reason: "own_pr" });
+    github.push = false;
+    expect(await approve(service)).toEqual({ ok: false, reason: "no_permission" });
+    github.push = true;
+    github.reviewStatus = 422;
+    // canWrite is remembered for five minutes: let it go.
+    clock.now += 6 * 60 * 1000;
+    expect(await approve(service)).toEqual({ ok: false, reason: "github" });
+    expect(github.reviews).toEqual([]);
+    expect(store.githubUsers.recentActions().map((row) => row.outcome)).toEqual([
+      "github",
+      "no_permission",
+      "own_pr",
+      "not_found",
+      "closed",
+      "stale_head",
+    ]);
+  });
+
+  it("says an expired sign-in is expired", async () => {
+    const service = users();
+    await signIn(service);
+    store.githubUsers.setState(PERSON, "expired");
+    expect(await approve(service)).toEqual({ ok: false, reason: "expired" });
+  });
+
+  it("allows ten writes a minute per person", async () => {
+    const service = users();
+    await signIn(service);
+    for (let n = 0; n < 10; n++) {
+      expect((await approve(service, 12, "c3".repeat(32))).ok).toBe(false);
+    }
+    const limited = await approve(service);
+    expect(limited).toMatchObject({ ok: false, reason: "rate_limited" });
+    expect((limited as { retryAfter: number }).retryAfter).toBeGreaterThan(0);
+    clock.now += 61_000;
+    expect((await approve(service)).ok).toBe(true);
+  });
+});

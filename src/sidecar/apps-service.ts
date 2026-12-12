@@ -18,6 +18,7 @@ import {
   DIRECT_LINK_MAIN,
   defaultMount,
   describeAccess,
+  type GithubActionNotify,
   idFromFolder,
   isModelHandler,
   LINKS_PER_HOUR,
@@ -155,6 +156,11 @@ export interface AppsDeps {
   github?: GithubProxy;
   /** People's GitHub sign-ins behind `github-user` routes; without it they answer 503. */
   githubUsers?: GithubUsers;
+  /**
+   * Sends a plain notice to a chat (a github-user route's `notify`), if the
+   * bot may post there; throws otherwise.
+   */
+  notifyChat?: (chatId: number, text: string) => Promise<void>;
   events: Logger;
   now?: () => number;
   /** The home directory, which is never an app folder (tests set it). */
@@ -249,6 +255,27 @@ export class AppsService {
   /** People's GitHub sign-ins for `github-user` routes, when the bot has `github.user-auth`. */
   get githubUsers(): GithubUsers | undefined {
     return this.#deps.githubUsers;
+  }
+
+  /**
+   * Tells whoever a github-user route names (`notify`) of a write made through
+   * it. A failure is logged, never shown to the page: the write is done.
+   */
+  async notifyGithubAction(notify: GithubActionNotify, text: string): Promise<void> {
+    try {
+      if (notify === "owner") {
+        await this.#deps.notifyOwner(text);
+      } else if (this.#deps.notifyChat !== undefined) {
+        await this.#deps.notifyChat(notify, text);
+      } else {
+        throw new Error("no way to post to a chat");
+      }
+    } catch (cause) {
+      this.#deps.events.warn("apps.github_notify_failed", "couldn't tell of a GitHub action", {
+        target: notify === "owner" ? "owner" : String(notify),
+        error: (cause as Error).message.slice(0, 120),
+      });
+    }
   }
 
   get basePath(): string {

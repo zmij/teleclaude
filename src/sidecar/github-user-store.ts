@@ -51,6 +51,20 @@ export interface GithubUserRow {
   lastUsedAt: number;
 }
 
+/** An audit row (github_actions). */
+export interface GithubActionRow {
+  at: number;
+  userId: number;
+  login: string;
+  app: string;
+  repo: string;
+  action: string;
+  /** e.g. pull/12@<sha> */
+  target: string;
+  /** approved, or why not (stale_head, own_pr, ...). */
+  outcome: string;
+}
+
 interface Raw {
   user_id: number;
   github_id: number;
@@ -125,6 +139,45 @@ export class GithubUserStore {
 
   delete(userId: number): void {
     this.#db.prepare("DELETE FROM github_users WHERE user_id = ?").run(userId);
+  }
+
+  /** An audit row for a write an app asked for in a person's name: no token, no text. */
+  recordAction(row: GithubActionRow): void {
+    this.#db
+      .prepare(
+        `INSERT INTO github_actions (at, user_id, login, app, repo, action, target, outcome)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(row.at, row.userId, row.login, row.app, row.repo, row.action, row.target, row.outcome);
+  }
+
+  /** The latest audit rows, newest first. */
+  recentActions(limit = 50): GithubActionRow[] {
+    return (
+      this.#db
+        .prepare(
+          "SELECT at, user_id, login, app, repo, action, target, outcome FROM github_actions ORDER BY id DESC LIMIT ?",
+        )
+        .all(limit) as {
+        at: number;
+        user_id: number;
+        login: string;
+        app: string;
+        repo: string;
+        action: string;
+        target: string;
+        outcome: string;
+      }[]
+    ).map((raw) => ({
+      at: raw.at,
+      userId: raw.user_id,
+      login: raw.login,
+      app: raw.app,
+      repo: raw.repo,
+      action: raw.action,
+      target: raw.target,
+      outcome: raw.outcome,
+    }));
   }
 
   /** Drops every link (their tokens can't be read any more: a lost or changed key). */

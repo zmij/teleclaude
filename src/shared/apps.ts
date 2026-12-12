@@ -118,10 +118,14 @@ export interface AppRoute {
      * GitHub sign-in as the person (docs/design/github-user-sign-in.md): `me`,
      * `start`, `signout` (and the bot's allowed write actions) for one
      * repository. Each sub-path has its own method, so the route's is unused.
+     * `notify`: who hears of approvals made through it (none by default).
      */
-    | { type: "github-user"; repo: string }
+    | { type: "github-user"; repo: string; notify?: GithubActionNotify }
     | ModelHandler;
 }
+
+/** Who hears of a write made through a github-user route: the owner, or a chat (its id). */
+export type GithubActionNotify = "owner" | number;
 
 /** Whether a route is answered by a model. */
 export function isModelHandler(handler: AppRoute["handler"]): handler is ModelHandler {
@@ -1128,20 +1132,35 @@ function parseRoutes(
         break;
       }
       case "github-user": {
-        const known = Object.keys(handler).filter((key) => !["type", "repo"].includes(key));
+        const known = Object.keys(handler).filter(
+          (key) => !["type", "repo", "notify"].includes(key),
+        );
         if (known.length > 0) {
-          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, repo)`);
+          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, repo, notify)`);
         }
         const repo = handler.repo;
         if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
           errors.push(`${at}.handler.repo must be the owner/name of a GitHub repository`);
           continue;
         }
+        const notify = handler.notify;
+        if (
+          notify !== undefined &&
+          notify !== "owner" &&
+          !(typeof notify === "number" && Number.isSafeInteger(notify) && notify !== 0)
+        ) {
+          errors.push(`${at}.handler.notify must be "owner" or a chat id`);
+          continue;
+        }
         routes[name] = {
           method,
           access,
           limits,
-          handler: { type: "github-user", repo: repo.toLowerCase() },
+          handler: {
+            type: "github-user",
+            repo: repo.toLowerCase(),
+            ...(notify !== undefined && { notify: notify as GithubActionNotify }),
+          },
         };
         break;
       }
