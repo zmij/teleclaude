@@ -216,6 +216,42 @@ resumes the session, links again, and posts a silent "↻ The wrapper updated it
 a checkout or a copy says so in its log and stays. `--no-updates` or `wrapper: updates: false`
 turns it off.
 
+**Stall checks.** A turn can hang: the API stops answering mid-response, or a command never ends.
+claude runs with `--include-partial-messages` whether or not drafts are on, so its stream shows
+it is alive as it writes (and thinks), and a long answer can't be taken for a stall. Every 15 s
+while a turn runs the wrapper looks at:
+
+- **The model:** no output at all while it waits on the API (no tool call outstanding) for
+  `model` (default 2 m).
+- **A tool call** with no `tool_result` after `tool` (default 10 m) for Bash and anything not
+  quick, or `quick` (default 2 m) for reads, searches and edits.
+- **A subagent** (Agent or Task call): only its own output counts, not how long it has run, so it
+  stalls after `model` of silence with no call of its own outstanding. A stalled call inside it
+  counts as that call's stall.
+- **A background command** (Bash with `run_in_background`), between turns too: after
+  `background` (default 30 m) the wrapper checks whether it still runs.
+
+Time spent waiting on the owner (a question, a permission) doesn't count. A stall is told once,
+in a silent message with the owner's buttons, and the progress line's head shows it
+("⏳ ▶️ pnpm test · 14 m"):
+
+- **🔪 Kill** (Bash): the wrapper finds the command's process and kills it with what it started;
+  claude gets the command's failure and goes on with the turn. claude runs each Bash call as a
+  direct child, `bash -c "… eval '<the command, single-quoted>' && pwd -P >| …"`, in a session and
+  process group of its own. So the wrapper reads claude's descendants (`/proc` on Linux, `ps`
+  elsewhere), matches the command's quoted form, sends SIGTERM to the process group and to any
+  descendant that left it, and SIGKILL to what is left 3 s later. When two separate processes match,
+  or none, nothing is killed and the message says so. Never claude, never its group.
+- **⏹ Stop turn**, as Stop on the progress line. For a model stall it is **⏹ Stop and
+  continue**: the turn is interrupted, then claude is told to go on where it left off, as after a
+  passing API error.
+- **⏳ Keep waiting**: not told again about this one.
+
+When the stall ends by itself, the message says so ("✓ ▶️ pnpm test finished after 12 m") and
+loses its buttons; so it does when the turn ends. `wrapper: stall:` sets the thresholds, `stall:
+false` turns the checks off, and `--stall-model`, `--stall-tool` and `--no-stall-checks` override
+the config for one run.
+
 **One bot per wrapped session**, as today's advice for several projects. Several sessions sharing
 one bot (a topic each) is out of scope for now.
 

@@ -7543,79 +7543,12 @@ var require_dist = __commonJS({
 import { spawn } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
 import { accessSync, constants, existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
-import { mkdir as mkdir2, readFile as readFile2, rename, writeFile } from "node:fs/promises";
+import { mkdir as mkdir2, readFile as readFile3, rename, writeFile } from "node:fs/promises";
 import { homedir as homedir2 } from "node:os";
 import path6 from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
-
-// src/shared/sidecar.ts
-import { fileURLToPath } from "node:url";
-
-// src/shared/client.ts
-import { connect } from "node:net";
-
-// src/shared/ndjson.ts
-var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
-var NdjsonError = class extends Error {
-  static {
-    __name(this, "NdjsonError");
-  }
-  name = "NdjsonError";
-};
-function encode(message) {
-  return `${JSON.stringify(message)}
-`;
-}
-__name(encode, "encode");
-var NdjsonDecoder = class {
-  static {
-    __name(this, "NdjsonDecoder");
-  }
-  #buffer = "";
-  #maxLineLength;
-  constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
-    this.#maxLineLength = maxLineLength;
-  }
-  /**
-   * Feeds a chunk and returns the values of every line it completes.
-   * Blank lines are skipped. Throws {@link NdjsonError} on a malformed line or
-   * when a line exceeds the length limit; the decoder must then be discarded.
-   */
-  push(chunk) {
-    this.#buffer += chunk;
-    const values = [];
-    let newline = this.#buffer.indexOf("\n");
-    while (newline !== -1) {
-      const line = this.#buffer.slice(0, newline).trim();
-      this.#buffer = this.#buffer.slice(newline + 1);
-      if (line.length > this.#maxLineLength) {
-        throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
-      }
-      if (line !== "") {
-        values.push(parseLine(line));
-      }
-      newline = this.#buffer.indexOf("\n");
-    }
-    if (this.#buffer.length > this.#maxLineLength) {
-      throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
-    }
-    return values;
-  }
-  /** True when a partial line is buffered (the stream ended mid-message). */
-  get hasPartialLine() {
-    return this.#buffer.trim() !== "";
-  }
-};
-function parseLine(line) {
-  try {
-    return JSON.parse(line);
-  } catch (error) {
-    throw new NdjsonError(`malformed JSON line: ${error.message}`);
-  }
-}
-__name(parseLine, "parseLine");
 
 // src/shared/config.ts
 var import_yaml = __toESM(require_dist(), 1);
@@ -9829,7 +9762,7 @@ function parseCommandEntries(value, where, options = {}) {
   return commands;
 }
 __name(parseCommandEntries, "parseCommandEntries");
-function checkHandlerFiles(dir, run, at) {
+function checkHandlerFiles(dir, run2, at) {
   let info;
   try {
     info = statSync(dir);
@@ -9839,10 +9772,10 @@ function checkHandlerFiles(dir, run, at) {
   if (!info.isDirectory()) {
     throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
   }
-  if (typeof run !== "string" || run.trim() === "" || path.isAbsolute(run) || run.split(/[\\/]/).includes("..")) {
+  if (typeof run2 !== "string" || run2.trim() === "" || path.isAbsolute(run2) || run2.split(/[\\/]/).includes("..")) {
     throw new ConfigError(`${at}.run must be a file in the handler's folder`);
   }
-  const file = path.join(dir, run.trim());
+  const file = path.join(dir, run2.trim());
   let isFile = false;
   try {
     isFile = statSync(file).isFile();
@@ -9852,7 +9785,7 @@ function checkHandlerFiles(dir, run, at) {
   if (!isFile) {
     throw new ConfigError(`${at}.run: ${file} is not a file`);
   }
-  return run.trim();
+  return run2.trim();
 }
 __name(checkHandlerFiles, "checkHandlerFiles");
 function checkHandlerArgs(args, at) {
@@ -9893,7 +9826,7 @@ function parseCodeCommand(map, at, baseDir) {
   } else {
     throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
   }
-  const run = checkHandlerFiles(dir, handler.run, `${at}.handler`);
+  const run2 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access = checkCodeAccess(map.access, `${at}.access`);
   const limits = {
@@ -9928,7 +9861,7 @@ function parseCodeCommand(map, at, baseDir) {
       limits.storageBytes = bytes;
     }
   }
-  return { handler: { type: "code", dir, run, args }, access, limits };
+  return { handler: { type: "code", dir, run: run2, args }, access, limits };
 }
 __name(parseCodeCommand, "parseCodeCommand");
 function checkCodeSpec(value, at) {
@@ -9939,7 +9872,7 @@ function checkCodeSpec(value, at) {
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
-  const run = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
+  const run2 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access = checkCodeAccess(map.access, `${at}.access`);
   const limits = expectMap2(map.limits, `${at}.limits`);
@@ -9949,7 +9882,7 @@ function checkCodeSpec(value, at) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
   return {
-    handler: { type: "code", dir: handler.dir, run, args },
+    handler: { type: "code", dir: handler.dir, run: run2, args },
     access,
     limits: {
       rate: { count: rate.count, windowMs: rate.windowMs },
@@ -11318,9 +11251,34 @@ function resolvePath(value, where, baseDir) {
 }
 __name(resolvePath, "resolvePath");
 var WRAPPER_PROGRESS = ["none", "line", "each"];
+var DEFAULT_WRAPPER_STALL = {
+  model: 2 * 6e4,
+  tool: 10 * 6e4,
+  quick: 2 * 6e4,
+  background: 30 * 6e4
+};
+function parseWrapperStall(value, where) {
+  if (value === false) {
+    return false;
+  }
+  if (value === true || value === void 0 || value === null) {
+    return { ...DEFAULT_WRAPPER_STALL };
+  }
+  const map = expectMap2(value, where);
+  const keys = ["model", "tool", "quick", "background"];
+  rejectUnknownKeys(map, [...keys], where);
+  const out = { ...DEFAULT_WRAPPER_STALL };
+  for (const key of keys) {
+    if (map[key] !== void 0) {
+      out[key] = parseShortDuration(map[key], `${where}.${key}`);
+    }
+  }
+  return out;
+}
+__name(parseWrapperStall, "parseWrapperStall");
 function parseWrapper(value, where) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["progress", "drafts", "updates"], where);
+  rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall"], where);
   const progress = map.progress ?? "line";
   if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
@@ -11333,7 +11291,8 @@ function parseWrapper(value, where) {
   if (typeof updates !== "boolean") {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
-  return { progress, drafts, updates };
+  const stall = parseWrapperStall(map.stall, `${where}.stall`);
+  return { progress, drafts, updates, stall };
 }
 __name(parseWrapper, "parseWrapper");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
@@ -11401,6 +11360,73 @@ function botList(config) {
   return [...config.bots.keys()].join(", ");
 }
 __name(botList, "botList");
+
+// src/shared/sidecar.ts
+import { fileURLToPath } from "node:url";
+
+// src/shared/client.ts
+import { connect } from "node:net";
+
+// src/shared/ndjson.ts
+var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
+var NdjsonError = class extends Error {
+  static {
+    __name(this, "NdjsonError");
+  }
+  name = "NdjsonError";
+};
+function encode(message) {
+  return `${JSON.stringify(message)}
+`;
+}
+__name(encode, "encode");
+var NdjsonDecoder = class {
+  static {
+    __name(this, "NdjsonDecoder");
+  }
+  #buffer = "";
+  #maxLineLength;
+  constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
+    this.#maxLineLength = maxLineLength;
+  }
+  /**
+   * Feeds a chunk and returns the values of every line it completes.
+   * Blank lines are skipped. Throws {@link NdjsonError} on a malformed line or
+   * when a line exceeds the length limit; the decoder must then be discarded.
+   */
+  push(chunk) {
+    this.#buffer += chunk;
+    const values = [];
+    let newline = this.#buffer.indexOf("\n");
+    while (newline !== -1) {
+      const line = this.#buffer.slice(0, newline).trim();
+      this.#buffer = this.#buffer.slice(newline + 1);
+      if (line.length > this.#maxLineLength) {
+        throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
+      }
+      if (line !== "") {
+        values.push(parseLine(line));
+      }
+      newline = this.#buffer.indexOf("\n");
+    }
+    if (this.#buffer.length > this.#maxLineLength) {
+      throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
+    }
+    return values;
+  }
+  /** True when a partial line is buffered (the stream ended mid-message). */
+  get hasPartialLine() {
+    return this.#buffer.trim() !== "";
+  }
+};
+function parseLine(line) {
+  try {
+    return JSON.parse(line);
+  } catch (error) {
+    throw new NdjsonError(`malformed JSON line: ${error.message}`);
+  }
+}
+__name(parseLine, "parseLine");
 
 // src/shared/chat-actions.ts
 var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
@@ -11966,6 +11992,12 @@ Options of run:
                             "typing\u2026" only (default: the bot's wrapper: drafts:, else drafts)
   --no-updates              keep running this plugin version: no restart on a newly
                             installed one between turns (default: the bot's wrapper: updates:)
+  --no-stall-checks         don't tell the owner about a turn that stalls (default: the
+                            bot's wrapper: stall:, else on)
+  --stall-model <duration>  how long a turn may wait on Claude's API with no output
+                            before the owner is told (default 2m)
+  --stall-tool <duration>   how long a Bash call may run before the owner is told and
+                            offered to kill it (default 10m)
   --name <name>             the session's topic in the owner's chat, when it has topics
                             (default: the project folder's name)
   --debug                   log each event type claude emits (never message text)
@@ -11982,7 +12014,9 @@ var VALUED = /* @__PURE__ */ new Set([
   "--shell",
   "--stop-timeout",
   "--progress",
-  "--name"
+  "--name",
+  "--stall-model",
+  "--stall-tool"
 ]);
 function parseArgs(argv) {
   const [command, ...rest] = argv;
@@ -11995,30 +12029,34 @@ function parseArgs(argv) {
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
   }
-  const run = { keepShell: false, debug: false, extraArgs: [] };
+  const run2 = { keepShell: false, debug: false, extraArgs: [] };
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index];
     if (arg === "--") {
-      run.extraArgs = rest.slice(index + 1);
+      run2.extraArgs = rest.slice(index + 1);
       break;
     }
     if (arg === "--help" || arg === "-h") {
       return { kind: "help" };
     }
     if (arg === "--keep-shell") {
-      run.keepShell = true;
+      run2.keepShell = true;
       continue;
     }
     if (arg === "--debug") {
-      run.debug = true;
+      run2.debug = true;
       continue;
     }
     if (arg === "--no-drafts") {
-      run.drafts = false;
+      run2.drafts = false;
       continue;
     }
     if (arg === "--no-updates") {
-      run.updates = false;
+      run2.updates = false;
+      continue;
+    }
+    if (arg === "--no-stall-checks") {
+      run2.stallChecks = false;
       continue;
     }
     const eq = arg.indexOf("=");
@@ -12038,40 +12076,55 @@ function parseArgs(argv) {
     }
     switch (name) {
       case "--bot":
-        run.bot = value;
+        run2.bot = value;
         break;
       case "--permission-mode":
-        run.permissionMode = value;
+        run2.permissionMode = value;
         break;
       case "--claude":
-        run.claude = value;
+        run2.claude = value;
         break;
       case "--shell":
-        run.shell = value;
+        run2.shell = value;
         break;
       case "--progress":
         if (!WRAPPER_PROGRESS.includes(value)) {
           return { kind: "error", message: `--progress takes ${WRAPPER_PROGRESS.join(", ")}` };
         }
-        run.progress = value;
+        run2.progress = value;
         break;
       case "--name":
-        run.name = value;
+        run2.name = value;
         break;
+      case "--stall-model":
+      case "--stall-tool": {
+        let ms;
+        try {
+          ms = parseShortDuration(value, name);
+        } catch {
+          return { kind: "error", message: `${name} takes a duration such as 90s, 2m or 1h` };
+        }
+        if (name === "--stall-model") {
+          run2.stallModelMs = ms;
+        } else {
+          run2.stallToolMs = ms;
+        }
+        break;
+      }
       case "--stop-timeout": {
         const seconds = Number(value);
         if (!Number.isFinite(seconds) || seconds < 0) {
           return { kind: "error", message: "--stop-timeout takes a number of seconds" };
         }
-        run.stopTimeoutMs = seconds * 1e3;
+        run2.stopTimeoutMs = seconds * 1e3;
         break;
       }
     }
   }
-  if (run.keepShell && run.shell !== void 0) {
+  if (run2.keepShell && run2.shell !== void 0) {
     return { kind: "error", message: "--shell and --keep-shell exclude each other" };
   }
-  return { kind: "run", run };
+  return { kind: "run", run: run2 };
 }
 __name(parseArgs, "parseArgs");
 function findOnPath(name, pathList, isExecutable2) {
@@ -12491,6 +12544,238 @@ ${outcome ?? ""}`;
   }
 };
 
+// src/wrapper/stall.ts
+var QUICK_TOOLS = /* @__PURE__ */ new Set([
+  "Read",
+  "Grep",
+  "Glob",
+  "Edit",
+  "MultiEdit",
+  "Write",
+  "NotebookEdit",
+  "TodoWrite",
+  "LS"
+]);
+var STALL_CHECK_MS = 15e3;
+var StallTracker = class {
+  static {
+    __name(this, "StallTracker");
+  }
+  #settings;
+  /** Calls of the running turn without a result, by id. */
+  #calls = /* @__PURE__ */ new Map();
+  /** Background commands the session started, until they are found gone. */
+  #background = /* @__PURE__ */ new Map();
+  /** The latest output of the main thread. */
+  #activeAt = 0;
+  /** While the owner is asked something, nothing ages. */
+  #pausedAt;
+  /** Stalls the owner was told about and that still hold, by key. */
+  #reported = /* @__PURE__ */ new Map();
+  /** Stalls the owner chose to wait out: not reported again. */
+  #waived = /* @__PURE__ */ new Set();
+  constructor(settings) {
+    this.#settings = settings;
+  }
+  get settings() {
+    return this.#settings;
+  }
+  /** Something came from claude: from a subagent when `parent` names its call. */
+  activity(now, parent) {
+    this.#activeAt = now;
+    if (parent !== void 0) {
+      const agent = this.#calls.get(parent);
+      if (agent !== void 0) {
+        agent.activeAt = now;
+      }
+    }
+  }
+  /** A message went to claude: it now waits on the model. */
+  submitted(now) {
+    this.#activeAt = now;
+  }
+  toolStarted(now, call) {
+    const input = call.input !== null && typeof call.input === "object" ? call.input : {};
+    this.#calls.set(call.id, {
+      id: call.id,
+      name: call.name,
+      line: call.line,
+      startedAt: now,
+      parent: call.parent,
+      ...call.name === "Bash" && typeof input.command === "string" && input.command.trim() !== "" && { command: input.command },
+      background: input.run_in_background === true,
+      activeAt: now
+    });
+    this.activity(now, call.parent);
+  }
+  /** A call's result came back; a background command goes on being watched. */
+  toolDone(now, id) {
+    const call = this.#calls.get(id);
+    this.#calls.delete(id);
+    this.activity(now);
+    if (call?.background === true && call.command !== void 0) {
+      this.#background.set(`bg:${id}`, {
+        key: `bg:${id}`,
+        line: call.line,
+        command: call.command,
+        startedAt: call.startedAt
+      });
+    }
+  }
+  /** The turn ended: its calls are over (background commands stay). */
+  turnEnded() {
+    this.#calls.clear();
+    this.#pausedAt = void 0;
+    for (const key of this.#waived) {
+      if (!key.startsWith("bg:")) {
+        this.#waived.delete(key);
+      }
+    }
+  }
+  /** claude exited: its calls and background commands are gone with it. */
+  reset() {
+    this.#calls.clear();
+    this.#background.clear();
+    this.#reported.clear();
+    this.#waived.clear();
+    this.#pausedAt = void 0;
+  }
+  /** A background command was found gone (or killed). */
+  backgroundGone(key) {
+    this.#background.delete(key);
+    this.#reported.delete(key);
+    this.#waived.delete(key);
+  }
+  /** The owner is asked something: time stops for the stall checks. */
+  pause(now) {
+    this.#pausedAt ??= now;
+  }
+  /** The owner answered: what ran goes on aging from here. */
+  resume(now) {
+    const paused = this.#pausedAt;
+    if (paused === void 0) {
+      return;
+    }
+    this.#pausedAt = void 0;
+    const shift = Math.max(0, now - paused);
+    this.#activeAt += shift;
+    for (const call of this.#calls.values()) {
+      call.startedAt += shift;
+      call.activeAt += shift;
+    }
+  }
+  /** Don't report this stall again. */
+  waive(key) {
+    this.#waived.add(key);
+  }
+  /** Whether anything could stall: a turn runs, or background commands are watched. */
+  watching(turnRunning) {
+    return turnRunning || this.#background.size > 0;
+  }
+  /** Background commands past their threshold, to check whether they still run. */
+  backgroundDue(now) {
+    return [...this.#background.values()].filter(
+      (bg) => now - bg.startedAt >= this.#settings.background && !this.#waived.has(bg.key) && !this.#reported.has(bg.key)
+    );
+  }
+  /** A background command checked and still running: reported from now on. */
+  reportBackground(key) {
+    const bg = this.#background.get(key);
+    if (bg === void 0) {
+      return void 0;
+    }
+    const stall = {
+      kind: "background",
+      key,
+      since: bg.startedAt,
+      line: bg.line,
+      command: bg.command
+    };
+    this.#reported.set(key, stall);
+    return stall;
+  }
+  /**
+   * The stalls of the running turn: the ones that started now (to tell the
+   * owner), and the ones reported before that no longer hold (to say so).
+   * `running`: a turn of the owner's runs.
+   */
+  check(now, running) {
+    const current = /* @__PURE__ */ new Map();
+    if (running && this.#pausedAt === void 0) {
+      for (const stall of this.#current(now)) {
+        current.set(stall.key, stall);
+      }
+    }
+    const started = [];
+    const ended = [];
+    for (const [key, stall] of this.#reported) {
+      if (stall.kind === "background") {
+        continue;
+      }
+      if (!current.has(key)) {
+        this.#reported.delete(key);
+        ended.push(stall);
+      }
+    }
+    for (const [key, stall] of current) {
+      if (this.#reported.has(key) || this.#waived.has(key)) {
+        continue;
+      }
+      this.#reported.set(key, stall);
+      started.push(stall);
+    }
+    return { started, ended };
+  }
+  /** The reported stalls that still hold, oldest first. */
+  get reported() {
+    return [...this.#reported.values()].sort((a, b) => a.since - b.since);
+  }
+  /** What stalls now, reported or not. */
+  #current(now) {
+    const out = [];
+    const s = this.#settings;
+    const agents = [...this.#calls.values()].filter(
+      (call) => call.name === "Agent" || call.name === "Task"
+    );
+    for (const call of this.#calls.values()) {
+      if (call.name === "Agent" || call.name === "Task" || call.background) {
+        continue;
+      }
+      const limit = QUICK_TOOLS.has(call.name) ? s.quick : s.tool;
+      if (now - call.startedAt >= limit) {
+        out.push({
+          kind: "tool",
+          key: `tool:${call.id}`,
+          since: call.startedAt,
+          name: call.name,
+          line: call.line,
+          ...call.command !== void 0 && { command: call.command }
+        });
+      }
+    }
+    for (const agent of agents) {
+      const busy = [...this.#calls.values()].some(
+        (call) => call.parent === agent.id && !call.background
+      );
+      if (!busy && now - agent.activeAt >= s.model) {
+        out.push({
+          kind: "agent",
+          key: `agent:${agent.id}:${agent.activeAt}`,
+          since: agent.activeAt,
+          line: agent.line
+        });
+      }
+    }
+    const mainBusy = [...this.#calls.values()].some(
+      (call) => call.parent === void 0 && !call.background
+    );
+    if (!mainBusy && now - this.#activeAt >= s.model) {
+      out.push({ kind: "model", key: `model:${this.#activeAt}`, since: this.#activeAt });
+    }
+    return out;
+  }
+};
+
 // src/wrapper/conversion.ts
 var PROGRESS_INTERVAL_MS = 3e3;
 var MAX_QUEUED = 20;
@@ -12505,6 +12790,70 @@ var MAX_RETRY_MS = 5 * 6e4;
 var MAX_RETRIES = 5;
 var MAX_BACKGROUND = 10;
 var CONTINUE_PROMPT = "Your previous response was cut off by an API error (the connection to the API failed). Continue where you left off; don't repeat what is already done.";
+var STALL_CONTINUE_PROMPT = "Your previous response stalled (no output from the API for a while) and was stopped. Continue where you left off; don't repeat what is already done.";
+function stallButtons(n, stall) {
+  const wait = { text: "\u23F3 Keep waiting", label: `stall:${n}:wait` };
+  switch (stall.kind) {
+    case "model":
+      return [[{ text: "\u23F9 Stop and continue", label: `stall:${n}:cont` }, wait]];
+    case "agent":
+      return [[{ text: "\u23F9 Stop turn", label: `stall:${n}:stop` }, wait]];
+    case "background":
+      return [[{ text: "\u{1F52A} Kill", label: `stall:${n}:kill` }, wait]];
+    case "tool":
+      return [
+        [
+          ...stall.command !== void 0 ? [{ text: "\u{1F52A} Kill", label: `stall:${n}:kill` }] : [],
+          { text: "\u23F9 Stop turn", label: `stall:${n}:stop` },
+          wait
+        ]
+      ];
+  }
+}
+__name(stallButtons, "stallButtons");
+function stallText(stall, now) {
+  const span = formatSpan(now - stall.since);
+  switch (stall.kind) {
+    case "model":
+      return `\u23F3 No output from Claude's API for ${span}: it may have stalled.`;
+    case "agent":
+      return `\u23F3 ${stall.line} has shown nothing for ${span}.`;
+    case "background":
+      return `\u23F3 The background command ${stall.line} has been running for ${span}.`;
+    case "tool":
+      return `\u23F3 ${stall.line} has been running for ${span}.`;
+  }
+}
+__name(stallText, "stallText");
+function stallTextWith(stall, now, ending) {
+  return `${stallText(stall, now).replace(/\.$/, "")}${ending}`;
+}
+__name(stallTextWith, "stallTextWith");
+function stallHead(stall, now) {
+  const span = formatSpan(now - stall.since);
+  switch (stall.kind) {
+    case "model":
+      return `\u23F3 waiting on Claude's API \xB7 ${span}`;
+    case "agent":
+      return `\u23F3 ${stall.line} \xB7 quiet ${span}`;
+    default:
+      return `\u23F3 ${stall.line} \xB7 ${span}`;
+  }
+}
+__name(stallHead, "stallHead");
+function killText(line, outcome) {
+  switch (outcome.kind) {
+    case "killed":
+      return `\u{1F52A} Killed ${line} (${outcome.processes} process${outcome.processes === 1 ? "" : "es"}${outcome.forced ? ", with SIGKILL" : ""}).`;
+    case "none":
+      return `\u{1F52A} Nothing to kill: no running process of ${line} was found (it may have just ended).`;
+    case "ambiguous":
+      return `\u{1F52A} Not killed: ${outcome.count} running processes match ${line}, so it isn't clear which one.`;
+    case "failed":
+      return `\u{1F52A} Couldn't kill ${line}: ${outcome.reason}`;
+  }
+}
+__name(killText, "killText");
 var TRANSIENT_API_ERRORS = /* @__PURE__ */ new Set(["overloaded", "server_error", "unknown"]);
 var API_ERROR_HINTS = {
   authentication_failed: "Claude's login failed: log in again on this machine (claude /login).",
@@ -12777,6 +13126,16 @@ var Conversation = class {
   #background = [];
   /** The wrapper is stopping: nothing more goes to claude. */
   #holding = false;
+  /** The stall checks, when on. */
+  #stall;
+  #stallTimer;
+  /** Stall notices out, by their number: the stall, the message, whether it was acted on. */
+  #stallNotices = /* @__PURE__ */ new Map();
+  #nextStall = 1;
+  /** The claude process's pid, to find (and kill) its commands. */
+  #pid;
+  /** The owner stopped a stalled turn to go on: the note to go on follows its end. */
+  #continueAfterStop = false;
   constructor(deps, options) {
     this.#deps = deps;
     this.#progress = options.progress;
@@ -12787,6 +13146,11 @@ var Conversation = class {
       enqueue: /* @__PURE__ */ __name((step) => this.#enqueue(step), "enqueue"),
       onWaiting: /* @__PURE__ */ __name((waiting) => {
         options.onWaiting?.(waiting);
+        if (waiting) {
+          this.#stall?.pause(deps.now());
+        } else {
+          this.#stall?.resume(deps.now());
+        }
         const turn = this.#turn;
         if (!waiting && turn !== void 0 && !turn.muted) {
           void this.#alive(turn);
@@ -12797,6 +13161,7 @@ var Conversation = class {
     });
     this.#nextDraft = Math.floor(deps.now() / 1e3) % 1e9 + 1;
     this.#nextOffer = this.#nextDraft;
+    this.#stall = options.stall === void 0 ? void 0 : new StallTracker(options.stall);
   }
   /**
    * What the previous run left (from the state file), before the first
@@ -12841,6 +13206,7 @@ var Conversation = class {
    */
   attach(write, options) {
     this.#write = write;
+    this.#pid = options.pid;
     if (options.connecting) {
       this.#submitted = true;
       this.#muteNext = true;
@@ -12870,6 +13236,12 @@ var Conversation = class {
     this.#turn = void 0;
     this.#submitted = false;
     this.#muteNext = false;
+    this.#pid = void 0;
+    this.#continueAfterStop = false;
+    this.#stall?.reset();
+    this.#stallTimer?.cancel();
+    this.#stallTimer = void 0;
+    this.#closeStallNotices("claude stopped");
     this.#retryTimer?.cancel();
     this.#retryTimer = void 0;
     this.#retries = 0;
@@ -12894,6 +13266,10 @@ var Conversation = class {
       return;
     }
     const topLevel = record.parent_tool_use_id === null || record.parent_tool_use_id === void 0;
+    this.#stall?.activity(
+      this.#deps.now(),
+      topLevel ? void 0 : String(record.parent_tool_use_id)
+    );
     if (type === "stream_event") {
       const turn = this.#startTurn();
       const piece = textDelta(record);
@@ -12928,15 +13304,19 @@ var Conversation = class {
     }
     if (type === "user" || type === "system" && record.subtype === "init") {
       const turn = this.#startTurn();
-      if (type === "user" && topLevel) {
+      if (type === "user") {
         for (const block of contentBlocks(record)) {
           if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
-            const agent = agentEntry(turn, block.tool_use_id);
-            if (agent !== void 0) {
-              agent.done = true;
+            this.#stall?.toolDone(this.#deps.now(), block.tool_use_id);
+            if (topLevel) {
+              const agent = agentEntry(turn, block.tool_use_id);
+              if (agent !== void 0) {
+                agent.done = true;
+              }
             }
           }
         }
+        this.#armStall();
       }
     }
   }
@@ -12955,6 +13335,11 @@ var Conversation = class {
    * a progress line, or one under a question or permission request.
    */
   onButtonPress(event) {
+    const stall = /^stall:(\d+):(kill|stop|cont|wait)$/.exec(event.label);
+    if (stall !== null) {
+      this.#onStallPress(Number(stall[1]), stall[2]);
+      return;
+    }
     const recover = /^recover:(\d+):(continue|drop)$/.exec(event.label);
     if (recover !== null) {
       if (this.#cut === void 0 || this.#offer !== Number(recover[1])) {
@@ -13035,6 +13420,8 @@ var Conversation = class {
     this.#save();
     this.#deps.debug(`owner message to claude (${this.#queue.length} still queued)`);
     this.#write(userLine(next));
+    this.#stall?.submitted(this.#deps.now());
+    this.#armStall();
   }
   /** The running turn as the state file keeps it; undefined when none of the owner's runs. */
   #record() {
@@ -13236,6 +13623,12 @@ var Conversation = class {
     this.#submitted = false;
     this.#muteNext = false;
     this.#inflight = void 0;
+    this.#stall?.turnEnded();
+    this.#checkStalls();
+    if (turn?.interrupted === true && this.#continueAfterStop) {
+      this.#queue.unshift(STALL_CONTINUE_PROMPT);
+    }
+    this.#continueAfterStop = false;
     this.#save();
     if (turn !== void 0 && !turn.muted && turn.streamText.trim() !== "") {
       const left = turn.streamText;
@@ -13322,6 +13715,8 @@ var Conversation = class {
       this.#submitted = true;
       this.#inflight = { at: this.#deps.now() };
       this.#write(userLine(CONTINUE_PROMPT));
+      this.#stall?.submitted(this.#deps.now());
+      this.#armStall();
     });
   }
   /** A turn ended well after going on from API errors: the status says so. */
@@ -13458,6 +13853,16 @@ var Conversation = class {
     turn.tools += 1;
     turn.latest = line;
     turn.latestAgent = void 0;
+    if (typeof block.id === "string" && !turn.muted) {
+      this.#stall?.toolStarted(this.#deps.now(), {
+        id: block.id,
+        name,
+        line,
+        ...parent !== void 0 && { parent },
+        input: block.input
+      });
+      this.#armStall();
+    }
     if (parent === void 0) {
       if ((name === "Agent" || name === "Task") && typeof block.id === "string") {
         turn.entries.push({ kind: "agent", id: block.id, line, tools: 0, done: false });
@@ -13561,6 +13966,9 @@ var Conversation = class {
    * and how many other calls came, over the list of them all.
    */
   #progressText(turn) {
+    if (turn.stallHead !== void 0) {
+      return progressHtml(turn.stallHead, turn.entries, turn.tools);
+    }
     let current = turn.latest ?? "working";
     const agent = turn.latestAgent;
     if (agent !== void 0) {
@@ -13604,6 +14012,212 @@ var Conversation = class {
         await this.#deps.out.edit(turn.progressId, summary, { html: true, removeButtons: true });
       }
     });
+  }
+  /** Runs the stall checks every STALL_CHECK_MS while anything could stall. */
+  #armStall() {
+    if (this.#stall === void 0 || this.#stallTimer !== void 0) {
+      return;
+    }
+    if (!this.#stall.watching(this.busy)) {
+      return;
+    }
+    this.#stallTimer = this.#deps.setTimer(STALL_CHECK_MS, () => {
+      this.#stallTimer = void 0;
+      this.#checkStalls();
+      this.#armStall();
+    });
+  }
+  /**
+   * Tells the owner about what started to stall, says so of what no longer
+   * does, checks background commands past their time, and marks the progress
+   * line with the oldest stall.
+   */
+  #checkStalls() {
+    const tracker = this.#stall;
+    if (tracker === void 0) {
+      return;
+    }
+    const now = this.#deps.now();
+    const turn = this.#turn;
+    const running = turn !== void 0 && !turn.muted || turn === void 0 && this.#submitted && !this.#muteNext;
+    const { started, ended } = tracker.check(now, running && !this.#asks.waiting);
+    const over = !running && turn === void 0 && !this.#submitted;
+    for (const stall of ended) {
+      this.#endStallNotice(stall, over ? "; the turn ended." : void 0);
+    }
+    for (const stall of started) {
+      this.#deps.log(`stall: ${stall.kind} (${formatSpan(now - stall.since)})`);
+      this.#notifyStall(stall, now);
+    }
+    this.#checkBackground(now);
+    if (turn !== void 0 && !turn.muted) {
+      const oldest = tracker.reported.find((stall) => stall.kind !== "background");
+      const head = oldest === void 0 ? void 0 : stallHead(oldest, now);
+      if (head !== turn.stallHead) {
+        turn.stallHead = head;
+        if (this.#progress === "line" && turn.progressId !== void 0 && this.#turn === turn) {
+          this.#schedule(turn);
+        }
+      }
+    }
+  }
+  /** Background commands past their time: told about while they still run, forgotten once gone. */
+  #checkBackground(now) {
+    const tracker = this.#stall;
+    const processes = this.#deps.processes;
+    const pid = this.#pid;
+    if (tracker === void 0 || processes === void 0 || pid === void 0) {
+      return;
+    }
+    for (const bg of tracker.backgroundDue(now)) {
+      const stall = tracker.reportBackground(bg.key);
+      if (stall === void 0) {
+        continue;
+      }
+      void processes.find(pid, bg.command).then(
+        (found) => {
+          if (found === "none") {
+            tracker.backgroundGone(bg.key);
+            return;
+          }
+          this.#deps.log(
+            `stall: a background command still runs (${formatSpan(now - bg.startedAt)})`
+          );
+          this.#notifyStall(stall, this.#deps.now());
+        },
+        (error) => {
+          this.#deps.log(`stall: ${error.message}`);
+        }
+      );
+    }
+  }
+  #notifyStall(stall, now) {
+    const n = this.#nextStall++;
+    const notice = { stall, acted: false };
+    this.#stallNotices.set(n, notice);
+    const text2 = stallText(stall, now);
+    this.#enqueue(async () => {
+      const ids = await this.#deps.out.send(text2, {
+        silent: true,
+        buttons: stallButtons(n, stall)
+      });
+      notice.id = ids?.[ids.length - 1];
+    });
+  }
+  /** Edits a stall notice (in order with the rest), taking its buttons off. */
+  #editNotice(notice, text2, buttons) {
+    this.#enqueue(async () => {
+      if (notice.id !== void 0) {
+        await this.#deps.out.edit(
+          notice.id,
+          text2,
+          buttons === void 0 ? { removeButtons: true } : { buttons }
+        );
+      }
+    });
+  }
+  /**
+   * A stall no longer holds: its notice says how it ended (`ending`: the turn
+   * is over), and its buttons go.
+   */
+  #endStallNotice(stall, ending) {
+    for (const [n, notice] of this.#stallNotices) {
+      if (notice.stall.key !== stall.key) {
+        continue;
+      }
+      this.#stallNotices.delete(n);
+      if (notice.acted) {
+        return;
+      }
+      const now = this.#deps.now();
+      const span = formatSpan(now - stall.since);
+      const text2 = ending !== void 0 ? stallTextWith(stall, now, ending) : stall.kind === "model" ? `\u2713 Claude went on after ${span}.` : stall.kind === "agent" ? `\u2713 ${stall.line} went on after ${span}.` : `\u2713 ${stall.line} finished after ${span}.`;
+      this.#editNotice(notice, text2);
+      return;
+    }
+  }
+  /** Every stall notice out loses its buttons (claude stopped). */
+  #closeStallNotices(why) {
+    for (const notice of this.#stallNotices.values()) {
+      if (!notice.acted) {
+        this.#editNotice(notice, stallTextWith(notice.stall, this.#deps.now(), `; ${why}.`));
+      }
+    }
+    this.#stallNotices.clear();
+  }
+  /** The owner pressed a button under a stall notice. */
+  #onStallPress(n, choice) {
+    const notice = this.#stallNotices.get(n);
+    const tracker = this.#stall;
+    if (notice === void 0 || notice.acted || tracker === void 0) {
+      this.#deps.debug("a press under an earlier stall notice; ignored");
+      return;
+    }
+    const stall = notice.stall;
+    this.#deps.log(`stall: the owner chose ${choice}`);
+    if (choice === "wait") {
+      notice.acted = true;
+      this.#stallNotices.delete(n);
+      tracker.waive(stall.key);
+      this.#editNotice(notice, stallTextWith(stall, this.#deps.now(), ": waiting."));
+      return;
+    }
+    if (choice === "stop" || choice === "cont") {
+      notice.acted = true;
+      this.#stallNotices.delete(n);
+      if (this.#turn === void 0 && !this.#submitted) {
+        this.#editNotice(
+          notice,
+          stallTextWith(stall, this.#deps.now(), "; the turn already ended.")
+        );
+        return;
+      }
+      if (choice === "cont") {
+        this.#continueAfterStop = true;
+      }
+      this.#editNotice(
+        notice,
+        choice === "cont" ? "\u23F9 Stopping the stalled turn, then going on." : "\u23F9 Stopping the turn."
+      );
+      this.#stop();
+      return;
+    }
+    const command = stall.kind === "tool" || stall.kind === "background" ? stall.command : void 0;
+    const line = stall.kind === "model" ? "the command" : stall.line;
+    const processes = this.#deps.processes;
+    const pid = this.#pid;
+    if (command === void 0 || processes === void 0 || pid === void 0) {
+      notice.acted = true;
+      this.#stallNotices.delete(n);
+      this.#editNotice(notice, `\u{1F52A} Can't kill ${line} from here.`);
+      return;
+    }
+    notice.acted = true;
+    this.#editNotice(notice, `\u{1F52A} Killing ${line}\u2026`);
+    void processes.kill(pid, command).then(
+      (outcome) => {
+        this.#deps.log(`stall: kill: ${outcome.kind}`);
+        if (outcome.kind === "killed") {
+          this.#stallNotices.delete(n);
+          if (stall.kind === "background") {
+            tracker.backgroundGone(stall.key);
+          }
+          this.#editNotice(notice, killText(line, outcome));
+          return;
+        }
+        notice.acted = false;
+        this.#editNotice(notice, killText(line, outcome), stallButtons(n, stall));
+      },
+      (error) => {
+        notice.acted = false;
+        this.#deps.log(`stall: kill failed: ${error.message}`);
+        this.#editNotice(
+          notice,
+          killText(line, { kind: "failed", reason: "an error" }),
+          stallButtons(n, stall)
+        );
+      }
+    );
   }
   #enqueue(step) {
     this.#chain = this.#chain.then(step).catch((error) => {
@@ -13898,13 +14512,236 @@ var SidecarLink = class {
   }
 };
 
+// src/wrapper/processes.ts
+import { execFile } from "node:child_process";
+import { readdir, readFile as readFile2 } from "node:fs/promises";
+import { promisify } from "node:util";
+function shellQuote(text2) {
+  return `'${text2.replace(/'/g, `'"'"'`)}'`;
+}
+__name(shellQuote, "shellQuote");
+function descendants(procs, root) {
+  const children = /* @__PURE__ */ new Map();
+  for (const proc of procs) {
+    if (proc.pid === proc.ppid) {
+      continue;
+    }
+    const list = children.get(proc.ppid);
+    if (list === void 0) {
+      children.set(proc.ppid, [proc]);
+    } else {
+      list.push(proc);
+    }
+  }
+  const out = [];
+  const seen = /* @__PURE__ */ new Set([root]);
+  const queue = [...children.get(root) ?? []];
+  while (queue.length > 0) {
+    const proc = queue.shift();
+    if (seen.has(proc.pid)) {
+      continue;
+    }
+    seen.add(proc.pid);
+    out.push(proc);
+    queue.push(...children.get(proc.pid) ?? []);
+  }
+  return out;
+}
+__name(descendants, "descendants");
+function matchTool(procs, args, claudePid, command) {
+  if (command.trim() === "") {
+    return { kind: "none" };
+  }
+  const below = descendants(procs, claudePid);
+  const byPid = new Map(procs.map((proc) => [proc.pid, proc]));
+  const outermost = /* @__PURE__ */ __name((found2) => {
+    const pids = new Set(found2.map((proc) => proc.pid));
+    return found2.filter((proc) => {
+      let parent = byPid.get(proc.ppid);
+      while (parent !== void 0 && parent.pid !== claudePid) {
+        if (pids.has(parent.pid)) {
+          return false;
+        }
+        parent = byPid.get(parent.ppid);
+      }
+      return true;
+    });
+  }, "outermost");
+  const needle = `eval ${shellQuote(command)}`;
+  let found = outermost(below.filter((proc) => args.get(proc.pid)?.includes(needle) === true));
+  if (found.length === 0 && command.trim().length >= MIN_RAW_MATCH) {
+    found = below.filter(
+      (proc) => proc.ppid === claudePid && args.get(proc.pid)?.includes(command) === true
+    );
+  }
+  if (found.length === 0) {
+    return { kind: "none" };
+  }
+  if (found.length > 1) {
+    return { kind: "ambiguous", count: found.length };
+  }
+  return { kind: "found", proc: found[0] };
+}
+__name(matchTool, "matchTool");
+var MIN_RAW_MATCH = 12;
+function killPlan(procs, target, claude) {
+  const claudePid = claude?.pid;
+  const claudeGroup = claude?.pgid;
+  const all = [target, ...descendants(procs, target.pid)].filter((proc) => proc.pid !== claudePid);
+  const group = target.pgid === target.pid && target.pgid !== claudeGroup && target.pgid > 1 ? target.pgid : void 0;
+  const pids = all.filter((proc) => group === void 0 || proc.pgid !== group).map((proc) => proc.pid);
+  return { ...group !== void 0 && { group }, pids };
+}
+__name(killPlan, "killPlan");
+var KILL_GRACE_MS = 3e3;
+async function killTool(deps, claudePid, command) {
+  let procs;
+  try {
+    procs = await deps.table.list();
+  } catch (error) {
+    return { kind: "failed", reason: `could not list processes: ${error.message}` };
+  }
+  const args = /* @__PURE__ */ new Map();
+  for (const proc of descendants(procs, claudePid)) {
+    const line = await deps.table.args(proc.pid);
+    if (line !== void 0) {
+      args.set(proc.pid, line);
+    }
+  }
+  const match = matchTool(procs, args, claudePid, command);
+  if (match.kind !== "found") {
+    return match;
+  }
+  const claude = procs.find((proc) => proc.pid === claudePid);
+  const plan = killPlan(procs, match.proc, claude);
+  const targets = /* @__PURE__ */ new Set([
+    match.proc.pid,
+    ...descendants(procs, match.proc.pid).map((p) => p.pid)
+  ]);
+  const send = /* @__PURE__ */ __name((signal) => {
+    if (plan.group !== void 0) {
+      try {
+        deps.signal(-plan.group, signal);
+      } catch {
+      }
+    }
+    for (const pid of plan.pids) {
+      try {
+        deps.signal(pid, signal);
+      } catch {
+      }
+    }
+  }, "send");
+  send("SIGTERM");
+  await deps.sleep(KILL_GRACE_MS);
+  let left = [];
+  try {
+    left = (await deps.table.list()).filter(
+      (proc) => targets.has(proc.pid) && proc.pid !== claudePid
+    );
+  } catch {
+    left = [];
+  }
+  if (left.length > 0) {
+    for (const proc of left) {
+      try {
+        deps.signal(proc.pid, "SIGKILL");
+      } catch {
+      }
+    }
+  }
+  return { kind: "killed", processes: targets.size, forced: left.length > 0 };
+}
+__name(killTool, "killTool");
+function parseProcStat(text2) {
+  const end = text2.lastIndexOf(")");
+  if (end === -1) {
+    return void 0;
+  }
+  const fields = text2.slice(end + 1).trim().split(/\s+/);
+  const ppid = Number(fields[1]);
+  const pgid = Number(fields[2]);
+  if (!Number.isSafeInteger(ppid) || !Number.isSafeInteger(pgid)) {
+    return void 0;
+  }
+  return { ppid, pgid };
+}
+__name(parseProcStat, "parseProcStat");
+function parsePsList(text2) {
+  const out = [];
+  for (const line of text2.split("\n")) {
+    const fields = line.trim().split(/\s+/);
+    if (fields.length < 3) {
+      continue;
+    }
+    const [pid, ppid, pgid] = fields.map(Number);
+    if (Number.isSafeInteger(pid) && Number.isSafeInteger(ppid) && Number.isSafeInteger(pgid)) {
+      out.push({ pid, ppid, pgid });
+    }
+  }
+  return out;
+}
+__name(parsePsList, "parsePsList");
+var run = promisify(execFile);
+function systemProcessTable() {
+  if (process.platform === "linux") {
+    return {
+      list: /* @__PURE__ */ __name(async () => {
+        const out = [];
+        for (const name of await readdir("/proc")) {
+          const pid = Number(name);
+          if (!Number.isSafeInteger(pid) || pid <= 0) {
+            continue;
+          }
+          try {
+            const stat3 = parseProcStat(await readFile2(`/proc/${pid}/stat`, "utf8"));
+            if (stat3 !== void 0) {
+              out.push({ pid, ...stat3 });
+            }
+          } catch {
+          }
+        }
+        return out;
+      }, "list"),
+      args: /* @__PURE__ */ __name(async (pid) => {
+        try {
+          const raw = await readFile2(`/proc/${pid}/cmdline`, "utf8");
+          return raw.replace(/\0+$/, "").split("\0").join(" ");
+        } catch {
+          return void 0;
+        }
+      }, "args")
+    };
+  }
+  return {
+    list: /* @__PURE__ */ __name(async () => {
+      const { stdout } = await run("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
+        maxBuffer: 16 * 1024 * 1024
+      });
+      return parsePsList(stdout);
+    }, "list"),
+    args: /* @__PURE__ */ __name(async (pid) => {
+      try {
+        const { stdout } = await run("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
+          maxBuffer: 4 * 1024 * 1024
+        });
+        const line = stdout.replace(/\n$/, "");
+        return line === "" ? void 0 : line;
+      } catch {
+        return void 0;
+      }
+    }, "args")
+  };
+}
+__name(systemProcessTable, "systemProcessTable");
+
 // src/wrapper/supervisor.ts
 var FIRST_BACKOFF_MS = 5e3;
 var MAX_BACKOFF_MS = 5 * 6e4;
 var HEALTHY_RUN_MS = 6e4;
 var MAX_FAILED_RESUMES = 3;
 var DEFAULT_STOP_TIMEOUT_MS = 6e4;
-var KILL_GRACE_MS = 1e4;
+var KILL_GRACE_MS2 = 1e4;
 var TELECLAUDE_TOOLS = "mcp__teleclaude__*";
 function claudeArgs(options, resume) {
   return [
@@ -13971,11 +14808,11 @@ async function supervise(options, deps) {
   while (!options.signal.aborted) {
     const state = await deps.readState();
     const resume = state.sessionId;
-    const run = await runOnce(options, deps, resume);
+    const run2 = await runOnce(options, deps, resume);
     if (options.signal.aborted) {
       return;
     }
-    if (resume !== void 0 && run.sessionId === void 0) {
+    if (resume !== void 0 && run2.sessionId === void 0) {
       failedResumes += 1;
       if (failedResumes >= MAX_FAILED_RESUMES) {
         deps.log(
@@ -13987,9 +14824,9 @@ async function supervise(options, deps) {
     } else {
       failedResumes = 0;
     }
-    backoff = nextBackoff(backoff, run.ranMs);
+    backoff = nextBackoff(backoff, run2.ranMs);
     deps.log(
-      `claude exited (${run.code === null ? "by a signal" : `code ${run.code}`}) after ${Math.round(run.ranMs / 1e3)} s; starting it again in ${Math.round(backoff / 1e3)} s`
+      `claude exited (${run2.code === null ? "by a signal" : `code ${run2.code}`}) after ${Math.round(run2.ranMs / 1e3)} s; starting it again in ${Math.round(backoff / 1e3)} s`
     );
     await deps.sleep(backoff, options.signal);
   }
@@ -14011,7 +14848,10 @@ async function runOnce(options, deps, resume) {
   const child = deps.spawn({ argv: claudeArgs(options, resume), cwd: options.cwd, env });
   deps.log(resume === void 0 ? "started a new claude session" : `resuming session ${resume}`);
   child.write(userMessage(connectCommand(options.bot)));
-  deps.hooks?.started?.((line) => child.write(line), { connecting: true });
+  deps.hooks?.started?.((line) => child.write(line), {
+    connecting: true,
+    ...child.pid !== void 0 && { pid: child.pid }
+  });
   if (resume !== void 0) {
     deps.hooks?.session?.(resume);
   }
@@ -14087,7 +14927,7 @@ async function stopAfterTimeout(child, options, deps) {
   const killTimer = new AbortController();
   const gone = await Promise.race([
     exited,
-    deps.sleep(KILL_GRACE_MS, killTimer.signal).then(() => false)
+    deps.sleep(KILL_GRACE_MS2, killTimer.signal).then(() => false)
   ]);
   killTimer.abort();
   if (!gone) {
@@ -14197,10 +15037,50 @@ function spawnClaude(request) {
     exited,
     kill: /* @__PURE__ */ __name((signal) => {
       child.kill(signal);
-    }, "kill")
+    }, "kill"),
+    pid: child.pid
   };
 }
 __name(spawnClaude, "spawnClaude");
+function claudeProcesses() {
+  const table = systemProcessTable();
+  return {
+    find: /* @__PURE__ */ __name(async (claudePid, command) => {
+      const procs = await table.list();
+      const args = /* @__PURE__ */ new Map();
+      for (const proc of descendants(procs, claudePid)) {
+        const line = await table.args(proc.pid);
+        if (line !== void 0) {
+          args.set(proc.pid, line);
+        }
+      }
+      return matchTool(procs, args, claudePid, command).kind;
+    }, "find"),
+    kill: /* @__PURE__ */ __name((claudePid, command) => killTool(
+      {
+        table,
+        signal: /* @__PURE__ */ __name((pid, signal) => {
+          process.kill(pid, signal);
+        }, "signal"),
+        sleep: /* @__PURE__ */ __name((ms) => delay(ms), "sleep")
+      },
+      claudePid,
+      command
+    ), "kill")
+  };
+}
+__name(claudeProcesses, "claudeProcesses");
+function stallSettings(run2, configured) {
+  if (run2.stallChecks === false || configured === false) {
+    return void 0;
+  }
+  return {
+    ...configured ?? DEFAULT_WRAPPER_STALL,
+    ...run2.stallModelMs !== void 0 && { model: run2.stallModelMs },
+    ...run2.stallToolMs !== void 0 && { tool: run2.stallToolMs }
+  };
+}
+__name(stallSettings, "stallSettings");
 function stateFile(cwd) {
   const key = projectKey(cwd, (text2) => createHash2("sha256").update(text2).digest("hex"));
   return path6.join(homedir2(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
@@ -14221,7 +15101,7 @@ var StateFile = class {
   /** Reads the file once, at start; missing or unreadable: empty. */
   async load() {
     try {
-      const value = JSON.parse(await readFile2(this.#file, "utf8"));
+      const value = JSON.parse(await readFile3(this.#file, "utf8"));
       if (value !== null && typeof value === "object" && !Array.isArray(value)) {
         this.#data = value;
       }
@@ -14305,14 +15185,14 @@ function resolveClaude(given) {
   return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude");
 }
 __name(resolveClaude, "resolveClaude");
-function resolveShell(run) {
-  if (run.keepShell) {
+function resolveShell(run2) {
+  if (run2.keepShell) {
     return void 0;
   }
-  return run.shell ?? findOnPath("bash", process.env.PATH, isExecutable);
+  return run2.shell ?? findOnPath("bash", process.env.PATH, isExecutable);
 }
 __name(resolveShell, "resolveShell");
-async function runWrapper(run) {
+async function runWrapper(run2) {
   const cwd = process.cwd();
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
@@ -14329,15 +15209,16 @@ async function runWrapper(run) {
   }, "onSignal");
   process.once("SIGTERM", onSignal("SIGTERM"));
   process.once("SIGINT", onSignal("SIGINT"));
-  const shell = resolveShell(run);
-  const claude = resolveClaude(run.claude);
-  const target = await resolveTarget(cwd, run.bot);
-  const progress = run.progress ?? target.bot.wrapper?.progress ?? "line";
-  const drafts = run.drafts ?? target.bot.wrapper?.drafts ?? true;
-  const updates = run.updates ?? target.bot.wrapper?.updates ?? true;
-  const name = run.name ?? (path6.basename(cwd) || "session");
+  const shell = resolveShell(run2);
+  const claude = resolveClaude(run2.claude);
+  const target = await resolveTarget(cwd, run2.bot);
+  const progress = run2.progress ?? target.bot.wrapper?.progress ?? "line";
+  const drafts = run2.drafts ?? target.bot.wrapper?.drafts ?? true;
+  const updates = run2.updates ?? target.bot.wrapper?.updates ?? true;
+  const stall = stallSettings(run2, target.bot.wrapper?.stall);
+  const name = run2.name ?? (path6.basename(cwd) || "session");
   const sleep = /* @__PURE__ */ __name((ms, signal) => delay(ms, void 0, { signal }).catch(() => void 0), "sleep");
-  const debug = run.debug ? log : () => {
+  const debug = run2.debug ? log : () => {
   };
   let conversation;
   const link = new SidecarLink(
@@ -14359,15 +15240,21 @@ async function runWrapper(run) {
       }, "setTimer"),
       log,
       debug,
-      persist: /* @__PURE__ */ __name((value) => void state.update({ conversation: conversationField(value) }), "persist")
+      persist: /* @__PURE__ */ __name((value) => void state.update({ conversation: conversationField(value) }), "persist"),
+      processes: claudeProcesses()
     },
-    { progress, drafts, onWaiting: /* @__PURE__ */ __name((waiting) => link.setWaiting(waiting), "onWaiting") }
+    {
+      progress,
+      drafts,
+      ...stall !== void 0 && { stall },
+      onWaiting: /* @__PURE__ */ __name((waiting) => link.setWaiting(waiting), "onWaiting")
+    }
   );
   conversation.restore(conversationStateOf(saved.conversation));
   const linking = link.run(linkController.signal);
   const version = readBuild().version;
   log(
-    `${version}: running ${claude} in ${cwd}${run.bot === void 0 ? "" : ` for ${run.bot}`}${shell === void 0 ? "" : ` with SHELL=${shell}`}`
+    `${version}: running ${claude} in ${cwd}${run2.bot === void 0 ? "" : ` for ${run2.bot}`}${shell === void 0 ? "" : ` with SHELL=${shell}`}`
   );
   if (updatedFrom !== void 0 && updatedFrom !== version) {
     log(`updated from ${updatedFrom}`);
@@ -14432,15 +15319,15 @@ async function runWrapper(run) {
     {
       claude,
       cwd,
-      ...run.bot !== void 0 && { bot: run.bot },
+      ...run2.bot !== void 0 && { bot: run2.bot },
       name,
-      ...run.permissionMode !== void 0 && { permissionMode: run.permissionMode },
+      ...run2.permissionMode !== void 0 && { permissionMode: run2.permissionMode },
       ...shell !== void 0 && { shell },
-      extraArgs: run.extraArgs,
-      ...run.stopTimeoutMs !== void 0 && { stopTimeoutMs: run.stopTimeoutMs },
+      extraArgs: run2.extraArgs,
+      ...run2.stopTimeoutMs !== void 0 && { stopTimeoutMs: run2.stopTimeoutMs },
       appendSystemPrompt: WRAPPED_PROMPT,
-      // The answer's text as it is written, for the draft.
-      partialMessages: drafts,
+      // The answer's text as it is written: for the draft, and to tell a stall from a long answer.
+      partialMessages: true,
       // Questions and permission requests come to the wrapper, which asks the owner.
       promptOnStdio: true,
       signal: controller.signal

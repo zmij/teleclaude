@@ -30446,9 +30446,34 @@ function resolvePath(value, where, baseDir) {
 }
 __name(resolvePath, "resolvePath");
 var WRAPPER_PROGRESS = ["none", "line", "each"];
+var DEFAULT_WRAPPER_STALL = {
+  model: 2 * 6e4,
+  tool: 10 * 6e4,
+  quick: 2 * 6e4,
+  background: 30 * 6e4
+};
+function parseWrapperStall(value, where) {
+  if (value === false) {
+    return false;
+  }
+  if (value === true || value === void 0 || value === null) {
+    return { ...DEFAULT_WRAPPER_STALL };
+  }
+  const map = expectMap2(value, where);
+  const keys = ["model", "tool", "quick", "background"];
+  rejectUnknownKeys(map, [...keys], where);
+  const out = { ...DEFAULT_WRAPPER_STALL };
+  for (const key of keys) {
+    if (map[key] !== void 0) {
+      out[key] = parseShortDuration(map[key], `${where}.${key}`);
+    }
+  }
+  return out;
+}
+__name(parseWrapperStall, "parseWrapperStall");
 function parseWrapper(value, where) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["progress", "drafts", "updates"], where);
+  rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall"], where);
   const progress = map.progress ?? "line";
   if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
@@ -30461,7 +30486,8 @@ function parseWrapper(value, where) {
   if (typeof updates !== "boolean") {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
-  return { progress, drafts, updates };
+  const stall = parseWrapperStall(map.stall, `${where}.stall`);
+  return { progress, drafts, updates, stall };
 }
 __name(parseWrapper, "parseWrapper");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
