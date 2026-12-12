@@ -11675,6 +11675,7 @@ var SidecarConnection = class _SidecarConnection {
       pending.resolve({
         ...message.status !== void 0 && { status: message.status },
         ...message.sessions !== void 0 && { sessions: message.sessions },
+        ...message.sessionSend !== void 0 && { sessionSend: message.sessionSend },
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },

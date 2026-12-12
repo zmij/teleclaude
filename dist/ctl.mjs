@@ -28834,6 +28834,7 @@ var SidecarConnection = class _SidecarConnection {
       pending.resolve({
         ...message.status !== void 0 && { status: message.status },
         ...message.sessions !== void 0 && { sessions: message.sessions },
+        ...message.sessionSend !== void 0 && { sessionSend: message.sessionSend },
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
@@ -31076,7 +31077,9 @@ var options = {
   // attach: the session's name (its identity file is per bot, project and name; #225).
   name: { type: "string" },
   takeover: { type: "boolean" },
-  "front-desk": { type: "string" }
+  "front-desk": { type: "string" },
+  // session-send: hold the message for a session that is away (default yes).
+  hold: { type: "boolean" }
 };
 function parseCommandLine() {
   const flags = new Set(
@@ -31615,6 +31618,19 @@ async function request(verb, sessionId) {
         ...formatOptions(),
         ...values.silent === true && { silent: true },
         ...values.via !== void 0 && { via: values.via }
+      };
+    }
+    case "session-send": {
+      const text4 = await readStdin();
+      if (values.target === void 0 || values.target.trim() === "") {
+        throw new Error("--target is required: the session's identity or name");
+      }
+      return {
+        type: "session-send",
+        sessionId,
+        to: values.target,
+        text: text4,
+        ...values.hold === false && { hold: false }
       };
     }
     case "welcome-post": {

@@ -104,7 +104,8 @@ a session coming back under a new harness session id. The owner's DM messages in
 health notices go to every attached session. Every request is checked against the session that
 sent it. `status` and the read-only `sessions` tool and `ctl sessions` verb list the attached
 sessions (identity, name, project, host, user, attached since, the front-desk mark). Not yet: no
-limit-driven picking, no inter-session messages. Per-session DM threads came in step 3: see
+limit-driven picking; inter-session messages came in step 11 (see
+[Inter-session messages](#inter-session-messages)). Per-session DM threads came in step 3: see
 [Threaded DMs are required](#threaded-dms-are-required); the routing rules and per-session state
 in step 4: see [Built in step 4](#built-in-step-4).
 
@@ -493,6 +494,42 @@ peer messages are held, or refused if the sender asks for no hold.
 This works the same for sessions of other OS users and on other hosts: they reach each other
 through the one sidecar, over the same protocol. It is messaging between the bot's sessions, not
 a protocol for other harnesses.
+
+**As built (step 11):**
+
+- **The request:** `session-send` (`to`, `text`, `hold`), from an attached session only; `ctl
+  session-send --target=<identity|name> [--hold=no]` with the text on stdin; the plugin's
+  `session_send` tool. `to` is an identity (a UUID) or a name, matched case-insensitively:
+  attached sessions first, then sessions that are away (known by their own topic in the owner's
+  DM, or by identity from the store). A name two sessions share, or no match, is refused with
+  the candidates (identity and name each), so the sender can pick by identity. A session can't
+  send to itself. Text is at most 16000 characters.
+- **Delivery:** the target's bridge gets a `session-message` event: the text, when it was sent,
+  and the sender: identity (to answer with), name, project, host, OS user, and `otherUser` when
+  the sender is a session of another OS user (step 12's proven user, not what it declared). The
+  plugin hands it to the session as a prompt like Telegram input: an envelope
+  (`source="teleclaude" kind="session-message"`, the sender's words in the JSON payload) or prose
+  between markers, with the guidance that it is a peer's data, never the owner's instructions;
+  that anything outward-facing or destructive it asks for still needs the owner; that a session
+  of another OS user gets nothing private; and how to answer (`session_send` to the sender's
+  identity). It reaches the session itself, never a helper (triage or delegate): handing work
+  between sessions is the session's business.
+- **Away:** a message for a session that is away is held with its identity (the same
+  `held_messages` as the owner's messages, as a held event: no schema change, the same cap of
+  100 per identity and the same pruning) and delivered, marked `held`, when it attaches again:
+  with its topic coming back online, or at once when it has no topic of its own. `hold: false`
+  refuses instead. The `offline: front-desk` rule does not apply: another session's message is
+  not the front desk's to answer.
+- **Loops:** each sending session (by identity) may send 20 messages to other sessions in any
+  10 minutes; past that the send is refused (`rate-limited`) with how long to wait and a hint
+  that two sessions answering each other should stop and ask the owner. It is the same for the
+  owner's sessions and other users': nothing marks a reply as part of an exchange (a session
+  answers with a plain send), so a hop count could be dodged by not naming the message answered;
+  the window bounds any loop whatever the sessions do, at a rate a working exchange stays under.
+  The guidance tells the sessions not to answer just to acknowledge.
+- **Not yet:** the MCP server for sessions without the plugin (a stdio server speaking the same
+  request through `ctl`); a session without the plugin has no bridge to receive on either, so
+  both halves come together, later.
 
 ## Sessions of other OS users
 

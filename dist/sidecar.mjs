@@ -32565,6 +32565,7 @@ var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
 var MAX_HISTORY_MESSAGES = 200;
 var SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 };
 var MAX_SESSION_COMMANDS = 50;
+var MAX_SESSION_MESSAGE = 16e3;
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
 var DELEGATION_MODES = ["off", "triage", "delegate", "delegate+triage"];
 var METER_ROUTES = ["agent", "triage", "delegate"];
@@ -32833,6 +32834,22 @@ function parseRequestKind(record) {
         limited,
         ...resetsAt !== void 0 && { resetsAt: parseResetsAt(resetsAt) }
       };
+    }
+    case "session-send": {
+      const { to, text: text4, hold } = record;
+      if (typeof to !== "string" || to.trim() === "" || to.length > 128) {
+        throw new ProtocolError("to must name a session: its identity or its name");
+      }
+      if (typeof text4 !== "string" || text4.trim() === "") {
+        throw new ProtocolError("text is required");
+      }
+      if (text4.length > MAX_SESSION_MESSAGE) {
+        throw new ProtocolError(`text is too long (at most ${MAX_SESSION_MESSAGE} characters)`);
+      }
+      if (hold !== void 0 && typeof hold !== "boolean") {
+        throw new ProtocolError("hold must be a boolean");
+      }
+      return { id, type, sessionId, to: to.trim(), text: text4, ...hold === false && { hold } };
     }
     case "usage": {
       const range = record.range ?? "today";
@@ -34081,6 +34098,7 @@ var SidecarConnection = class _SidecarConnection {
       pending3.resolve({
         ...message.status !== void 0 && { status: message.status },
         ...message.sessions !== void 0 && { sessions: message.sessions },
+        ...message.sessionSend !== void 0 && { sessionSend: message.sessionSend },
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
@@ -48277,7 +48295,7 @@ var Attachments = class {
   #now;
   #timeZone;
   constructor(options = {}) {
-    this.#pick = options.pick ?? ((candidates) => candidates[0]?.sessionId);
+    this.#pick = options.pick ?? ((candidates2) => candidates2[0]?.sessionId);
     this.#now = options.now ?? Date.now;
     this.#timeZone = options.timeZone;
   }
@@ -48597,18 +48615,18 @@ var Attachments = class {
   }
   /** The next front desk among `entries`: a capable one the picker chooses, else the oldest. */
   #pickFrom(entries) {
-    const candidates = [];
+    const candidates2 = [];
     for (const { connection, at } of entries) {
       const registration = this.#byConnection.get(connection);
       if (registration !== void 0 && this.#capable.has(connection)) {
-        candidates.push({ ...registration, attachedAt: at });
+        candidates2.push({ ...registration, attachedAt: at });
       }
     }
-    if (candidates.length > 0) {
+    if (candidates2.length > 0) {
       const rank = /* @__PURE__ */ __name((candidate) => this.#headroom(candidate.connection) ? this.#readings.get(candidate.connection)?.percentUsed ?? 0 : Number.POSITIVE_INFINITY, "rank");
-      candidates.sort((a, b) => rank(a) - rank(b));
-      const picked = this.#pick(candidates);
-      const chosen = candidates.find((candidate) => candidate.sessionId === picked) ?? candidates[0];
+      candidates2.sort((a, b) => rank(a) - rank(b));
+      const picked = this.#pick(candidates2);
+      const chosen = candidates2.find((candidate) => candidate.sessionId === picked) ?? candidates2[0];
       return chosen?.connection;
     }
     let oldest;
@@ -48684,6 +48702,92 @@ var Attachments = class {
   }
   #label(connection) {
     return this.#byConnection.get(connection)?.label ?? "unknown session";
+  }
+};
+
+// src/sidecar/session-messages.ts
+var SESSION_MESSAGE_LIMIT = 20;
+var SESSION_MESSAGE_WINDOW_MS = 10 * 6e4;
+var UUID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function resolvePeer(to, attached, away, knownIdentity) {
+  const wanted = to.trim();
+  if (UUID2.test(wanted)) {
+    const id = wanted.toLowerCase();
+    const live2 = attached.find((session) => session.identity?.toLowerCase() === id);
+    if (live2 !== void 0) {
+      return { kind: "attached", target: live2 };
+    }
+    const gone2 = away.find((session) => session.identity.toLowerCase() === id);
+    if (gone2 !== void 0) {
+      return { kind: "away", target: gone2 };
+    }
+    const name = knownIdentity?.(id);
+    if (name !== void 0) {
+      return { kind: "away", target: { identity: id, name } };
+    }
+    return { kind: "unknown", candidates: candidates(attached, away) };
+  }
+  const key = wanted.toLowerCase();
+  const live = attached.filter((session) => session.name.toLowerCase() === key);
+  if (live.length === 1 && live[0] !== void 0) {
+    return { kind: "attached", target: live[0] };
+  }
+  if (live.length > 1) {
+    return { kind: "ambiguous", candidates: live };
+  }
+  const gone = away.filter((session) => session.name.toLowerCase() === key);
+  if (gone.length === 1 && gone[0] !== void 0) {
+    return { kind: "away", target: gone[0] };
+  }
+  if (gone.length > 1) {
+    return { kind: "ambiguous", candidates: gone };
+  }
+  return { kind: "unknown", candidates: candidates(attached, away) };
+}
+__name(resolvePeer, "resolvePeer");
+function candidates(attached, away) {
+  return [...attached, ...away].map((session) => ({
+    ...session.identity !== void 0 && { identity: session.identity },
+    name: session.name,
+    ...session.sessionId !== void 0 && { sessionId: session.sessionId }
+  }));
+}
+__name(candidates, "candidates");
+function describeCandidates(list) {
+  if (list.length === 0) {
+    return "no other session is known";
+  }
+  return list.map(
+    (session) => session.identity === void 0 ? session.name : `${session.name} (${session.identity})`
+  ).join(", ");
+}
+__name(describeCandidates, "describeCandidates");
+var SendWindow = class {
+  constructor(limit = SESSION_MESSAGE_LIMIT, windowMs = SESSION_MESSAGE_WINDOW_MS) {
+    this.limit = limit;
+    this.windowMs = windowMs;
+  }
+  limit;
+  windowMs;
+  static {
+    __name(this, "SendWindow");
+  }
+  #sent = /* @__PURE__ */ new Map();
+  /**
+   * Counts a send by `sender` at `now` when the window has room: undefined
+   * then; else how long until it has room again (ms), counting nothing.
+   */
+  admit(sender, now) {
+    const since = now - this.windowMs;
+    const recent = (this.#sent.get(sender) ?? []).filter((at) => at > since);
+    if (recent.length >= this.limit) {
+      this.#sent.set(sender, recent);
+      const oldest = recent[0] ?? now;
+      return Math.max(1, oldest + this.windowMs - now);
+    }
+    recent.push(now);
+    this.#sent.set(sender, recent);
+    return void 0;
   }
 };
 
@@ -49012,6 +49116,8 @@ var SidecarServer = class {
   #ownTopics = /* @__PURE__ */ new Map();
   /** Identities whose topic got the "offline, held" reply since they went away. */
   #offlineTold = /* @__PURE__ */ new Set();
+  /** How many messages each session sent others lately (#225, step 11), by identity. */
+  #peerWindow = new SendWindow();
   /** Messages held for detached sessions, by identity, when there is no store. */
   #heldInMemory = /* @__PURE__ */ new Map();
   /**
@@ -50478,6 +50584,12 @@ var SidecarServer = class {
           ...identity !== void 0 && { identity }
         });
         await this.#apply(result.effects);
+        if (identity !== void 0 && this.#options.sessionTopics?.known(identity.id) === void 0) {
+          const session = this.#attachments.attachedSession(sessionId);
+          if (session !== void 0 && this.#identities.get(sessionId)?.id === identity.id) {
+            this.#deliverHeld(identity.id, session);
+          }
+        }
         return;
       }
       case "wrap": {
@@ -50541,6 +50653,9 @@ var SidecarServer = class {
         await this.#apply(effects);
         return;
       }
+      case "session-send":
+        this.#sessionSend(connection, request);
+        return;
       case "forget": {
         const target = request.identity ?? this.#identities.get(sessionId)?.id;
         const holder = target === void 0 ? void 0 : this.#attachedUnder(target, sessionId);
@@ -51752,6 +51867,135 @@ var SidecarServer = class {
         return;
       }
     }
+  }
+  /**
+   * A message from one of the bot's sessions to another (#225, step 11). The
+   * sender must be attached; the target is named by identity or name. An
+   * attached target gets it as an event now; one that is away gets it when it
+   * attaches again (held like the owner's messages), unless the sender asked
+   * for no hold. Every sender has a small sliding window, so two sessions
+   * answering each other can't loop for long.
+   */
+  #sessionSend(connection, request) {
+    const { id, sessionId } = request;
+    if (!this.#attachments.canSend(sessionId)) {
+      this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+      return;
+    }
+    const fail2 = /* @__PURE__ */ __name((message) => this.#respond(connection, id, "session-send-failed", message), "fail");
+    const attached = this.#attachments.attachedAll().map((session) => {
+      const known = this.#identities.get(session.sessionId);
+      return {
+        ...known !== void 0 && { identity: known.id },
+        name: known?.name ?? session.label,
+        sessionId: session.sessionId
+      };
+    });
+    const liveIdentities = new Set(attached.flatMap((session) => session.identity ?? []));
+    const away = [...this.#ownTopics.entries()].filter(([identity2]) => !liveIdentities.has(identity2)).map(([identity2, topic]) => ({ identity: identity2, name: this.#identityName(identity2) ?? topic.name }));
+    const found = resolvePeer(
+      request.to,
+      attached,
+      away,
+      (identity2) => this.#identityName(identity2)
+    );
+    if (found.kind === "unknown") {
+      fail2(
+        `no session ${JSON.stringify(request.to)} on this bot; known: ${describeCandidates(found.candidates.filter((c) => c.sessionId !== sessionId))}`
+      );
+      return;
+    }
+    if (found.kind === "ambiguous") {
+      fail2(
+        `more than one session is called ${JSON.stringify(request.to)}; name it by identity: ${describeCandidates(found.candidates)}`
+      );
+      return;
+    }
+    const self = this.#identities.get(sessionId);
+    if (found.kind === "attached" && found.target.sessionId === sessionId || found.target.identity !== void 0 && found.target.identity === self?.id) {
+      fail2("that is this session itself");
+      return;
+    }
+    if (found.kind === "away" && request.hold === false) {
+      fail2(`${found.target.name} is away, and the message was not to be held`);
+      return;
+    }
+    const wait = this.#peerWindow.admit(self?.id ?? sessionId, Date.now());
+    if (wait !== void 0) {
+      this.#log(`session ${sessionId}: too many messages to other sessions; refused`);
+      this.#respond(
+        connection,
+        id,
+        "rate-limited",
+        `this session sent ${SESSION_MESSAGE_LIMIT} messages to other sessions in the last ${SESSION_MESSAGE_WINDOW_MS / 6e4} minutes; wait ${Math.ceil(wait / 1e3)} s. If two sessions are answering each other, stop and ask the owner.`
+      );
+      return;
+    }
+    const event = {
+      type: "session-message",
+      from: this.#peerSender(sessionId, connection),
+      text: request.text,
+      sentAt: Date.now()
+    };
+    const to = {
+      ...found.target.identity !== void 0 && { identity: found.target.identity },
+      name: found.target.name
+    };
+    if (found.kind === "attached") {
+      const target = this.#attachments.attachedSession(found.target.sessionId);
+      if (target !== void 0) {
+        this.#write(target.connection, { type: "event", event });
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          sessionSend: { status: "delivered", to }
+        });
+        return;
+      }
+      if (found.target.identity === void 0) {
+        fail2(`${found.target.name} is no longer attached`);
+        return;
+      }
+    }
+    const identity = found.target.identity;
+    if (identity === void 0) {
+      fail2(`${found.target.name} is no longer attached`);
+      return;
+    }
+    if (request.hold === false) {
+      fail2(`${found.target.name} is away, and the message was not to be held`);
+      return;
+    }
+    this.#hold(identity, { heldEvent: { ...event, held: true } });
+    this.#write(connection, {
+      type: "response",
+      id,
+      ok: true,
+      sessionSend: { status: "held", to }
+    });
+  }
+  /** Who a session-send comes from: the sending session's identity and what it says of itself. */
+  #peerSender(sessionId, connection) {
+    const known = this.#identities.get(sessionId);
+    let details;
+    if (known !== void 0) {
+      try {
+        details = this.#options.sessions?.identity?.(known.id);
+      } catch (error2) {
+        this.#log(`reading a session identity failed: ${error2.message}`);
+      }
+    }
+    const principal = this.#principalOf(connection);
+    const user = principal.kind === "shared" ? principal.user : details?.user;
+    return {
+      ...known !== void 0 && { identity: known.id },
+      name: known?.name ?? this.#attachments.bySession(sessionId)?.label ?? sessionId,
+      ...details?.project !== void 0 && { project: details.project },
+      ...details?.host !== void 0 && { host: details.host },
+      ...user !== void 0 && { user },
+      ...principal.kind === "shared" && { otherUser: true }
+    };
   }
   /**
    * The identity a session is attached under, for status: the asking
@@ -58542,11 +58786,11 @@ function transcribeCommand(config, script = transcriberScript()) {
 __name(transcribeCommand, "transcribeCommand");
 function transcriberScript(from = import.meta.url) {
   const here = path19.dirname(fileURLToPath2(from));
-  const candidates = [
+  const candidates2 = [
     path19.resolve(here, "..", "scripts", "transcribe.py"),
     path19.resolve(here, "..", "..", "scripts", "transcribe.py")
   ];
-  return candidates.find((file) => existsSync3(file)) ?? candidates[0];
+  return candidates2.find((file) => existsSync3(file)) ?? candidates2[0];
 }
 __name(transcriberScript, "transcriberScript");
 async function hasNvidiaGpu(run2 = runProgram) {
