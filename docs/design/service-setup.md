@@ -71,6 +71,5 @@ wrapper once it exists.
 
 1. **Setup's form:** a Node script shipped with releases (needs Node first, which the plugin needs
    anyway), or a shell one-liner that installs Node too?
-2. **Several projects:** the setup makes one unit per project; whether each gets its own bot
-   (today's advice) or one bot serves them all with a topic per session is decided in
-   [the wrapper's design](headless-wrapper.md#open-questions).
+2. **Several projects:** decided in [the wrapper's design](headless-wrapper.md#decided-questions):
+   one bot per wrapped session, so the setup makes one unit and one bot per project.

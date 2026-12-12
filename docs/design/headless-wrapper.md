@@ -47,11 +47,12 @@ typed API: streaming input, `interrupt()`, and a `canUseTool` callback that rece
 permission requests and `AskUserQuestion` questions
 ([Handle approvals and user input](https://code.claude.com/docs/en/agent-sdk/user-input)).
 
-**Decision for the POC: the CLI with stream-json, not the SDK.** It needs no new dependency, runs
-under the person's existing Claude Code login, and loads the installed plugin exactly as their
-other sessions do. Whether to move to the SDK (for `canUseTool` and `interrupt()`) is an open
-question for the conversion layer; that layer is written against our own event types, so either
-can sit under it.
+**Decision: the CLI with stream-json, not the SDK**, for the POC and the conversion layer. The
+Agent SDK needs an API key and can't run on the person's Claude subscription; the CLI runs under
+their existing Claude Code login, needs no new dependency, and loads the installed plugin exactly
+as their other sessions do. Permission requests therefore come through
+`--permission-prompt-tool` (or a `PermissionRequest` hook), and `/stop` through the CLI's own
+interrupt, not `canUseTool` and `interrupt()`.
 
 ## The POC
 
@@ -74,6 +75,10 @@ A new entry point, `dist/wrapper.mjs`, run by the service instead of `claude`:
    bash ("zsh didn't split the IDs. Running it under bash."). That costs a turn and tokens each
    time. A config key can keep the user's shell or name another one.
 
+The POC has no permission tool and no conversion layer: it starts a headless session with the
+test bot's credentials and checks that it stays alive and answers, then the work moves on to
+proper Telegram ↔ Claude streaming.
+
 What the POC must answer, live:
 
 - Do prompts the plugin submits between turns start turns in a `-p` stream-json session? (The
@@ -91,11 +96,25 @@ owner's private chat becomes the session's terminal:
 | ------------------------------------------------ | -------------------------------------------------------------------------------------- |
 | user message in                                  | the owner's DM (text, voice transcript, files as paths)                                |
 | assistant text out                               | a DM, streamed as an edited draft, split at Telegram's 4096 characters, Markdown kept  |
-| tool calls and results                           | a short progress line ("✏️ editing src/app.ts", "▶️ pnpm test"), edited in place       |
+| tool calls and results                           | by default one progress line ("✏️ editing src/app.ts", "▶️ pnpm test"), edited in place |
 | `AskUserQuestion`                                | a message with one button per option, plus "Other…" that takes the next DM as the text |
-| permission request (prompt tool or `canUseTool`) | the existing relay's Allow/Deny message, answered from Telegram                        |
+| permission request (the prompt tool)             | the existing relay's Allow/Deny message, answered from Telegram                        |
 | turn `result`                                    | the draft finalised; errors and cost summary if configured                             |
 | owner's `/stop`                                  | interrupt the turn                                                                     |
+
+**Where the transcript goes.** In a bot without private-chat topics, the owner's main DM: busy
+sessions make that chat noisy, which is the user's choice. In a bot with private-chat topics
+(threaded DMs), each wrapped session gets a dedicated topic in the owner's chat, named after the
+session's own name (the one `/rename` sets), and the session's messages go to and come from that
+topic only.
+
+**Tool activity.** A config value, `none | line | each`, default `line`: `none` shows only the
+answers; `line` keeps one progress line per turn, edited in place and turned into a summary when
+the turn ends; `each` posts a line per tool call (throttled). Lines show tool names and short
+arguments, never output.
+
+**One bot per wrapped session**, as today's advice for several projects. Several sessions sharing
+one bot (a topic each) is out of scope for now.
 
 Relation to what exists:
 
@@ -106,7 +125,7 @@ Relation to what exists:
   feature keep going through the plugin and its tools: the wrapper only takes over the owner's
   private chat.
 - **The permission relay moves into the wrapper** for wrapped sessions: the wrapper is the
-  `--permission-prompt-tool` (or `canUseTool`), so there is one place that asks, and no race with an
+  `--permission-prompt-tool` (or a `PermissionRequest` hook), so there is one place that asks, and no race with an
   app that isn't there. Interactive sessions keep the plugin's relay.
 - **The sidecar stays the only thing that talks to Telegram.** The wrapper is a sidecar client like
   the bridge: it gets the owner's DMs as events and sends through the sidecar, so access checks,
@@ -129,18 +148,15 @@ Security:
 | Phase          | Contents                                                                                                                                           |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1. Wrapper POC | [#202](https://github.com/zmij/teleclaude/issues/202): `wrapper.mjs`, connect on first start, resume, supervision; the live answers above.         |
-| 2. Conversion  | [#203](https://github.com/zmij/teleclaude/issues/203): DMs in, transcript out, questions as buttons, permissions as Allow/Deny, progress, `/stop`. |
+| 2. Conversion  | [#203](https://github.com/zmij/teleclaude/issues/203): DMs in, transcript out, questions as buttons, permissions as Allow/Deny, progress (`none | line | each`), `/stop`, the session topic. |
 
 These are independent of the [guided setup](service-setup.md)
 ([#201](https://github.com/zmij/teleclaude/issues/201)), which offers the wrapper once it exists.
 
-## Open questions
+## Decided questions
 
-1. **CLI or Agent SDK under the wrapper** for the conversion layer: the SDK gives `canUseTool` and
-   `interrupt()` directly; the CLI keeps us dependency-free and on the person's own login.
-2. **Where the transcript goes:** the owner's main DM, or a dedicated topic in it (threaded DMs) so
-   the session's chatter doesn't bury everything else?
-3. **How much of the tool activity to show** by default: none, one edited progress line, or a line
-   per tool?
-4. **Several projects:** one bot per project (today's advice), or one bot with a topic per wrapped
-   session?
+1. **CLI or Agent SDK:** the CLI. The SDK requires an API key and can't use the subscription.
+2. **Where the transcript goes:** the owner's main DM; with threaded DMs, a dedicated topic named
+   after the session.
+3. **Tool activity:** configurable `none | line | each`, default `line`.
+4. **Several projects:** one bot per wrapped session; several sessions on one bot is out of scope.
