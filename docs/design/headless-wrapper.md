@@ -1,27 +1,23 @@
-# Running as a service, and the headless wrapper: design
+# The headless wrapper: design
 
-Status: proposed. Issues [#201](https://github.com/zmij/teleclaude/issues/201) (setup),
-[#202](https://github.com/zmij/teleclaude/issues/202) (wrapper POC),
+Status: proposed. Issues [#202](https://github.com/zmij/teleclaude/issues/202) (wrapper POC),
 [#203](https://github.com/zmij/teleclaude/issues/203) (conversion layer).
 
 Today a session runs as a service the way [Running as a service](../running-as-a-service.md)
-describes: you write a systemd unit or a launchd plist by hand, around `claude remote-control` or
-an interactive `claude` in a detached `screen`. That works for the maintainer and is out of reach
-for anyone who doesn't already know systemd. This document proposes two things:
+describes, around `claude remote-control` or an interactive `claude` in a detached `screen`.
+This document proposes **a second service variant, the headless wrapper:** teleclaude itself is
+the service, and it runs Claude Code headless with JSON on stdin and stdout. The wrapper sees
+everything the harness says and can answer for the person, which opens a direct Telegram ↔ harness
+path: your DMs become the session's input, its answers come back as DMs, its questions arrive as
+buttons and its permission requests as Allow/Deny.
 
-1. **A guided setup** that does those steps for you.
-2. **A second service variant, the headless wrapper:** teleclaude itself is the service, and it runs
-   Claude Code headless with JSON on stdin and stdout. The wrapper sees everything the harness says
-   and can answer for the person, which opens a direct Telegram ↔ harness path: your DMs become the
-   session's input, its answers come back as DMs, its questions arrive as buttons and its
-   permission requests as Allow/Deny.
+Installing and starting it as a service is the job of the [guided setup](service-setup.md), which
+offers the wrapper as its "headless" variant, replacing the `screen` recipe.
 
 ## Goals and non-goals
 
 Goals:
 
-- Someone who can make a Telegram bot with BotFather can get a session running as a service by
-  answering a few questions.
 - A headless session needs no terminal, no `screen`, and no app to unblock it.
 - The owner can hold a whole conversation with the session from Telegram, including its questions
   and permission requests.
@@ -29,47 +25,7 @@ Goals:
 Non-goals: Windows services; running several owners' sessions through one wrapper; replacing
 remote control (it stays the variant for people who use the Claude app).
 
-## 1. Guided setup
-
-A `setup` command shipped with releases, run as `node <plugin>/dist/setup.mjs` or, once the plugin
-is installed, `/teleclaude setup` for the parts that don't need a terminal. It walks through:
-
-1. **Checks.** Claude Code installed and logged in (`claude --version`, and a hint to run `claude`
-   once if not); Node 24+ on `PATH` (and where it is, so the service gets the same `PATH`);
-   `systemctl --user` or `launchctl` present. Each failure says what to do, in one sentence.
-2. **The bot.** Ask for the token from BotFather (read without echo), check it with `getMe`, and
-   write the bot into `~/.config/teleclaude/config.yaml` (created with mode 600; an existing file is
-   edited in place, never overwritten, with a backup). The token is never printed back.
-3. **The owner.** "Send /start to @your_bot now": the script polls `getUpdates` for up to two
-   minutes, shows the name of whoever wrote, asks "Is this you?", and writes their id as `owner-id`.
-   No numeric ids to look up.
-4. **The plugin.** `claude plugin marketplace add zmij/teleclaude` and `claude plugin install
-   teleclaude@teleclaude`, skipped when already installed.
-5. **The project.** Which folder, which variant (remote control, or the headless wrapper of
-   section 2), which permission mode (default `acceptEdits` with the permission relay on). Trust
-   the folder once: the script runs `claude` there and asks the person to accept the prompt.
-6. **The service.** Linux: a systemd user unit `teleclaude-<project>.service`, `daemon-reload`,
-   `enable --now`, and `loginctl enable-linger` (asks for sudo, explains why, can be skipped).
-   macOS: a launch agent `com.teleclaude.<project>.plist`, `bootstrap` and `kickstart`, and the
-   advice about sleep.
-7. **Done.** The bot sends the owner "Your session for <project> is running" with the status.
-
-Also `setup status` (service state, the bot's status, the plugin's version), `setup restart`,
-`setup update` (marketplace update, plugin update, restart the services the setup made), and
-`setup uninstall <project>` (stops and removes the unit or agent; leaves config.yaml and the
-conversation alone unless asked).
-
-Rules: **idempotent** (running it twice changes nothing; a second project adds a unit), every file
-it writes is listed at the end, **never prints secrets**, and every step can be skipped and done by
-hand as the existing guide describes. It writes only under `~/.config`, `~/Library/LaunchAgents`
-and `~/.config/systemd/user`, and runs `sudo` only for `enable-linger`, after asking.
-
-Tests: the planning part (what to write, given what exists) is pure and tested with a fake
-filesystem; the Telegram calls go through the existing fake `TelegramPort`.
-
-## 2. The headless wrapper (POC)
-
-### What the harness offers
+## What the harness offers
 
 Claude Code runs headless with `-p` ([Run Claude Code
 programmatically](https://code.claude.com/docs/en/headless)):
@@ -94,10 +50,10 @@ permission requests and `AskUserQuestion` questions
 **Decision for the POC: the CLI with stream-json, not the SDK.** It needs no new dependency, runs
 under the person's existing Claude Code login, and loads the installed plugin exactly as their
 other sessions do. Whether to move to the SDK (for `canUseTool` and `interrupt()`) is an open
-question for phase 3; the conversion layer is written against our own event types, so either can
-sit under it.
+question for the conversion layer; that layer is written against our own event types, so either
+can sit under it.
 
-### The POC
+## The POC
 
 A new entry point, `dist/wrapper.mjs`, run by the service instead of `claude`:
 
@@ -117,13 +73,11 @@ What the POC must answer, live:
 
 - Do prompts the plugin submits between turns start turns in a `-p` stream-json session? (The
   service guide lists this as untested.) If not, the wrapper delivers Telegram messages itself as
-  stdin user messages, which is phase 3's first step anyway.
+  stdin user messages, which is the conversion layer's first step anyway.
 - Does `/teleclaude connect` as a stdin message run the plugin's command?
 - Does the session stay idle and alive between messages for hours?
 
-The setup of section 1 offers the wrapper as the "headless" variant, replacing the `screen` recipe.
-
-## 3. The conversion layer
+## The conversion layer
 
 Once the wrapper owns the session's stdin and stdout, it can talk to Telegram directly, and the
 owner's private chat becomes the session's terminal:
@@ -165,25 +119,23 @@ Security:
   arguments, never output; full output only on request, and never for tools whose output the
   config marks as sensitive.
 
-## 4. Phases
+## Phases
 
 | Phase          | Contents                                                                                                                                           |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Setup       | [#201](https://github.com/zmij/teleclaude/issues/201): checks, bot, owner discovery, plugin, unit or agent, status/update/uninstall.               |
-| 2. Wrapper POC | [#202](https://github.com/zmij/teleclaude/issues/202): `wrapper.mjs`, connect on first start, resume, supervision; the live answers above.         |
-| 3. Conversion  | [#203](https://github.com/zmij/teleclaude/issues/203): DMs in, transcript out, questions as buttons, permissions as Allow/Deny, progress, `/stop`. |
+| 1. Wrapper POC | [#202](https://github.com/zmij/teleclaude/issues/202): `wrapper.mjs`, connect on first start, resume, supervision; the live answers above.         |
+| 2. Conversion  | [#203](https://github.com/zmij/teleclaude/issues/203): DMs in, transcript out, questions as buttons, permissions as Allow/Deny, progress, `/stop`. |
 
-Phases 1 and 2 are independent; setup offers the wrapper once it exists.
+These are independent of the [guided setup](service-setup.md)
+([#201](https://github.com/zmij/teleclaude/issues/201)), which offers the wrapper once it exists.
 
 ## Open questions
 
-1. **Setup's form:** a Node script shipped with releases (needs Node first, which the plugin needs
-   anyway), or a shell one-liner that installs Node too?
-2. **CLI or Agent SDK under the wrapper** for phase 3: the SDK gives `canUseTool` and
+1. **CLI or Agent SDK under the wrapper** for the conversion layer: the SDK gives `canUseTool` and
    `interrupt()` directly; the CLI keeps us dependency-free and on the person's own login.
-3. **Where the transcript goes:** the owner's main DM, or a dedicated topic in it (threaded DMs) so
+2. **Where the transcript goes:** the owner's main DM, or a dedicated topic in it (threaded DMs) so
    the session's chatter doesn't bury everything else?
-4. **How much of the tool activity to show** by default: none, one edited progress line, or a line
+3. **How much of the tool activity to show** by default: none, one edited progress line, or a line
    per tool?
-5. **Several projects:** one bot per project (today's advice), or one bot with a topic per wrapped
+4. **Several projects:** one bot per project (today's advice), or one bot with a topic per wrapped
    session?
