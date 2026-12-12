@@ -22,7 +22,7 @@ this exact relative path (the pre-approval matches it).
    build (no session was attached at the restart) gets restarted with the `restart` tool.
 6. **Release note:** in the maintainer's Releases topic (the chat and topic are in local memory),
    starting `#release teleclaude <version>`: one bullet per merged PR with its number, then the PR
-   links, with link previews off.
+   links, with link previews off, sent silently (no notification sound).
 
 The questodo session restarts on its own schedule: never message it about releases, and never
 restart its service.
