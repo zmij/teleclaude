@@ -51,6 +51,7 @@ import {
   widgetQueryEvent,
   widgetsReportEvent,
 } from "./envelope";
+import { type LimitWindow, limitsReport, limitWindows, usageLimitReset } from "./limits";
 import { type Meter, MeterPool, meterArgs } from "./meter";
 import { restoreSession, type SessionRestoreResult } from "./session-restore";
 import { type DoctorCheckView, formatDoctor, olderBuildHint, shortAge } from "./status-format";
@@ -1115,6 +1116,14 @@ let sessionName = "";
  * `/teleclaude frontdesk` says otherwise (#225, step 5).
  */
 let wrapperFrontDesk = false;
+/** Whether the headless wrapper runs this session (TELECLAUDE_WRAPPED): it reports usage itself. */
+let wrappedSession = false;
+/** The rate-limit windows the engine measured last (#225, step 6). */
+let limitWindowsSeen: LimitWindow[] = [];
+/** Until when a `rate_limit` stop failure put the session out of usage limits (ms since epoch). */
+let limitedUntil: number | undefined;
+/** The usage reading last reported, as sent; empty to send the next one whatever it is. */
+let lastLimitsReport = "";
 /** This session's identity with each bot it attached to, as the sidecar gave it (#225). */
 const botIdentities = new Map<string, SessionIdentityNote>();
 /** The name of the context block that tells the model what the session holds. */
@@ -1504,6 +1513,11 @@ export const register: Register = (on, options) => {
       wrapperFrontDesk = (await $.env.get("TELECLAUDE_FRONT_DESK")) === "1";
     } catch {
       wrapperFrontDesk = false;
+    }
+    try {
+      wrappedSession = (await $.env.get("TELECLAUDE_WRAPPED")) === "1";
+    } catch {
+      wrappedSession = false;
     }
     root = env.CLAUDE_PLUGIN_ROOT ?? "";
     report.rootFrom = root !== "" ? "CLAUDE_PLUGIN_ROOT" : undefined;
@@ -3643,6 +3657,29 @@ export const register: Register = (on, options) => {
       // Answered or interrupted: Telegram drops an unrefreshed draft by itself.
       activeDraft.stopped = true;
       activeDraft = undefined;
+    }
+    return next(e);
+  });
+
+  // Usage limits (#225, step 6): the session's readings go to the bots it is
+  // attached to, which pick and fail over the front desk by them. Under the
+  // headless wrapper the wrapper reports (it reads claude's rate-limit events).
+  on("session.measure", ($, e, next) => {
+    if (!wrappedSession && e.changed.includes("rateLimits")) {
+      limitWindowsSeen = limitWindows(e.rateLimits);
+      void reportLimits($);
+    }
+    return next(e);
+  });
+
+  on("classic.StopFailure", ($, e, next) => {
+    if (!wrappedSession && e.error === "rate_limit") {
+      // A usage limit when a window is full; else a plain 429, which the engine retries.
+      const reset = usageLimitReset(limitWindowsSeen, Date.now());
+      if (reset !== undefined) {
+        limitedUntil = reset;
+        void reportLimits($);
+      }
     }
     return next(e);
   });
@@ -5926,6 +5963,11 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       // A (re)started sidecar may have stream-drafts on now: ask again.
       draftsOff.delete(bot);
       updateStatus($);
+      if (!wrappedSession && limitWindowsSeen.length > 0) {
+        // The bot gets the session's usage reading (#225, step 6).
+        lastLimitsReport = "";
+        void reportLimits($);
+      }
       return;
     case "detached":
       state.attached = false;
@@ -7743,6 +7785,28 @@ async function sendProjectCommands($: EngineInterface, bot: string): Promise<str
   }
   const names = result.commands ?? [];
   return names.length === 0 ? "" : `Project commands: ${names.map((name) => `/${name}`).join(" ")}`;
+}
+
+/**
+ * Sends the session's usage reading to each bot it is attached to, when it
+ * changed (#225, step 6). A failed report is sent again with the next reading.
+ */
+async function reportLimits($: EngineInterface): Promise<void> {
+  const report = limitsReport(limitWindowsSeen, Date.now(), limitedUntil);
+  const text = JSON.stringify(report);
+  if (text === lastLimitsReport) {
+    return;
+  }
+  lastLimitsReport = text;
+  for (const [bot, state] of bots) {
+    if (!state.attached) {
+      continue;
+    }
+    const result = await ctl($, ["limits"], bot, text);
+    if (!result.ok) {
+      lastLimitsReport = "";
+    }
+  }
 }
 
 async function ctl(

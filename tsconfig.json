@@ -15,5 +15,12 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "test", "vitest.config.ts", "hooks/attachments.ts", "hooks/meter.ts"]
+  "include": [
+    "src",
+    "test",
+    "vitest.config.ts",
+    "hooks/attachments.ts",
+    "hooks/meter.ts",
+    "hooks/limits.ts"
+  ]
 }
