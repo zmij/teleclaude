@@ -62,7 +62,7 @@ You need root once, for the group and the shared folder. Everything else is your
 
 ```sh
 sudo groupadd teleclaude
-sudo usermod -aG teleclaude "$USER" alice      # you, and each user whose sessions use the bot
+for u in "$USER" alice; do sudo usermod -aG teleclaude "$u"; done   # you, and each user whose sessions use the bot
 sudo install -d -o "$USER" -g teleclaude -m 3770 /srv/teleclaude
 ```
 
