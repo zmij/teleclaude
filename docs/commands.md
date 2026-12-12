@@ -174,7 +174,10 @@ still gets every kind. `tc.inline.answer(results, {cacheTime, nextOffset})`:
   - `{type: "sticker", stash}`: posts a sticker the command stashed with
     `tc.stickers({kind: "stash", op: "add", source: {path}})` (it returns the `id`; `op: "drop"`
     and `op: "list"` too);
-  - `buttons` on either: rows of `{text, url}` or `{text, switchInline}` (starts another inline
+  - `{type: "photo", stash, caption?, format?, title?, description?}`: posts a photo the command
+    stashed with `tc.stickers({kind: "stash", op: "add", as: "photo", source: {path}})` (JPEG,
+    PNG or WebP, up to 10 MB, kept as it is);
+  - `buttons` on any: rows of `{text, url}` or `{text, switchInline}` (starts another inline
     query in that chat, such as `"cat"`);
 - `cacheTime`: seconds this answer may be reused for the same person and query (default 0);
 - `nextOffset`: the next page, which the next run gets as `invocation.inline.offset`.

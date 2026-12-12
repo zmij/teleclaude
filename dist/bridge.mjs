@@ -8284,6 +8284,10 @@ function collectUnknownKeys(parse3) {
   }
 }
 __name(collectUnknownKeys, "collectUnknownKeys");
+function noteWarning(message) {
+  sink?.push(message);
+}
+__name(noteWarning, "noteWarning");
 function checkUnknownKeys(map, known, where, fail) {
   for (const key of Object.keys(map)) {
     if (known.includes(key)) {
@@ -8404,10 +8408,14 @@ function parseInlineConfig(value, where, options = {}) {
     }
   }
   const stash = map["sticker-stash"];
-  let stickerStash = "upload";
-  if (stash !== void 0 && stash !== "upload") {
+  let stickerStash = "owner";
+  if (stash === "upload") {
+    noteWarning(
+      `${where}.sticker-stash: upload is no longer supported; stickers are posted to the owner's chat instead`
+    );
+  } else if (stash !== void 0 && stash !== "owner") {
     if (typeof stash !== "number" || !Number.isSafeInteger(stash) || stash === 0) {
-      throw new Error(`${where}.sticker-stash must be upload or the id of a chat the bot posts to`);
+      throw new Error(`${where}.sticker-stash must be owner or the id of a chat the bot posts to`);
     }
     stickerStash = { chatId: stash };
   }

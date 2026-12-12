@@ -26918,6 +26918,10 @@ function collectUnknownKeys(parse3) {
   }
 }
 __name(collectUnknownKeys, "collectUnknownKeys");
+function noteWarning(message) {
+  sink?.push(message);
+}
+__name(noteWarning, "noteWarning");
 function checkUnknownKeys(map, known, where, fail2) {
   for (const key of Object.keys(map)) {
     if (known.includes(key)) {
@@ -27038,10 +27042,14 @@ function parseInlineConfig(value, where, options = {}) {
     }
   }
   const stash = map["sticker-stash"];
-  let stickerStash = "upload";
-  if (stash !== void 0 && stash !== "upload") {
+  let stickerStash = "owner";
+  if (stash === "upload") {
+    noteWarning(
+      `${where}.sticker-stash: upload is no longer supported; stickers are posted to the owner's chat instead`
+    );
+  } else if (stash !== void 0 && stash !== "owner") {
     if (typeof stash !== "number" || !Number.isSafeInteger(stash) || stash === 0) {
-      throw new Error(`${where}.sticker-stash must be upload or the id of a chat the bot posts to`);
+      throw new Error(`${where}.sticker-stash must be owner or the id of a chat the bot posts to`);
     }
     stickerStash = { chatId: stash };
   }
@@ -41508,9 +41516,10 @@ var CodeCommands = class {
     return sends ? withWhere(sent.result, choice, sent.note) : sent.result;
   }
   /**
-   * `stickers` with `kind: "stash"`: stickers kept for inline answers. `add`
-   * makes a picture file a sticker and hands it to Telegram, returning an
-   * opaque id; `drop` forgets one; `list` gives the command's ids.
+   * `stickers` with `kind: "stash"`: stickers and photos kept for inline
+   * answers. `add` makes a picture file a sticker (or, with `as: "photo"`,
+   * takes it as a photo) and hands it to Telegram, returning an opaque id;
+   * `drop` forgets one; `list` gives the command's ids.
    */
   async #stash(name, args) {
     const stash = this.#deps.host.stash;
@@ -41524,8 +41533,12 @@ var CodeCommands = class {
         if (typeof file !== "string" || !path10.isAbsolute(file)) {
           throw new CallError("source must be a picture file: {path} (absolute)");
         }
+        const as = args.as ?? "sticker";
+        if (as !== "sticker" && as !== "photo") {
+          throw new CallError("as must be sticker or photo");
+        }
         try {
-          return await stash.add(name, file);
+          return await stash.add(name, file, as);
         } catch (error2) {
           throw new CallError(error2.message);
         }
@@ -41558,7 +41571,7 @@ var CodeCommands = class {
     if (target.inline.settled) {
       throw new CallError("the query was already answered, or the answer came too late");
     }
-    const answer2 = inlineAnswerOf(args, (id) => this.#deps.host.stash?.fileId(name, id));
+    const answer2 = inlineAnswerOf(args, (id) => this.#deps.host.stash?.file(name, id));
     target.inline.deliver(answer2);
     return { results: answer2.results.length };
   }
@@ -41672,14 +41685,48 @@ function inlineAnswerOf(args, stashed) {
       if (typeof result.stash !== "string") {
         throw new CallError(`${at}.stash must be a stashed sticker's id`);
       }
-      const fileId = stashed(result.stash);
-      if (fileId === void 0) {
+      const file = stashed(result.stash);
+      if (file === void 0 || file.format === "photo") {
         throw new CallError(`${at}.stash: no stashed sticker ${result.stash}`);
       }
-      return { type: "sticker", id, sticker_file_id: fileId, ...markup };
+      return { type: "sticker", id, sticker_file_id: file.fileId, ...markup };
+    }
+    if (result.type === "photo") {
+      if (typeof result.stash !== "string") {
+        throw new CallError(`${at}.stash must be a stashed photo's id`);
+      }
+      const file = stashed(result.stash);
+      if (file === void 0 || file.format !== "photo") {
+        throw new CallError(`${at}.stash: no stashed photo ${result.stash}`);
+      }
+      const title3 = result.title === void 0 ? void 0 : requireText(result.title, `${at}.title`, 256);
+      const description2 = result.description === void 0 ? void 0 : requireText(result.description, `${at}.description`, 256);
+      let caption;
+      if (result.caption !== void 0) {
+        const text5 = requireText(result.caption, `${at}.caption`, 1024);
+        const format2 = result.format ?? "plain";
+        if (!TEXT_FORMATS.includes(format2)) {
+          throw new CallError(`${at}.format must be one of ${TEXT_FORMATS.join(", ")}`);
+        }
+        try {
+          caption = formatText(text5, format2);
+        } catch (error2) {
+          throw new CallError(`${at}.caption: ${error2.message}`);
+        }
+      }
+      return {
+        type: "photo",
+        id,
+        photo_file_id: file.fileId,
+        ...title3 !== void 0 && { title: title3 },
+        ...description2 !== void 0 && { description: description2 },
+        ...caption !== void 0 && { caption: caption.text },
+        ...caption !== void 0 && caption.entities.length > 0 && { caption_entities: caption.entities },
+        ...markup
+      };
     }
     if (result.type !== "article") {
-      throw new CallError(`${at}.type must be article or sticker`);
+      throw new CallError(`${at}.type must be article, sticker or photo`);
     }
     const title2 = requireText(result.title, `${at}.title`, 256);
     const description = result.description === void 0 ? void 0 : requireText(result.description, `${at}.description`, 256);
@@ -50691,6 +50738,8 @@ var MAX_STICKER_BYTES = 512 * 1024;
 var THUMBNAIL_SIDE = 100;
 var MAX_THUMBNAIL_BYTES = 128 * 1024;
 var DEFAULT_EMOJI = ["\u{1F642}"];
+var STASH_PHOTO_TYPES = [".jpg", ".jpeg", ".png", ".webp"];
+var MAX_STASH_PHOTO_BYTES = 10 * 1024 * 1024;
 var StickerService = class {
   static {
     __name(this, "StickerService");
@@ -50869,15 +50918,27 @@ var StickerService = class {
    * posted to the stash chat and deleted), and kept by its file id under an
    * opaque id, which is returned. A command keeps at most MAX_STASHED_STICKERS.
    */
-  async stash(command, source) {
+  async stash(command, source, as = "sticker") {
     const stash = this.#stash();
     if (stash.store.count(command) >= MAX_STASHED_STICKERS) {
       throw new Error(
-        `a command keeps at most ${MAX_STASHED_STICKERS} stashed stickers; drop some first`
+        `a command keeps at most ${MAX_STASHED_STICKERS} stashed stickers and photos; drop some first`
       );
     }
     if (!("path" in source)) {
       throw new Error("a stashed sticker's source is a file: {path}");
+    }
+    if (as === "photo") {
+      const fileId = await this.#photoFileIdOf(source.path, stash.via());
+      const id = randomBytes12(9).toString("base64url");
+      stash.store.add({
+        id,
+        command,
+        fileId,
+        format: "photo",
+        createdAt: (this.#o.now ?? Date.now)()
+      });
+      return { id, format: "photo", notes: [] };
     }
     return this.#withTemp(async (temp) => {
       const notes = [];
@@ -50885,7 +50946,7 @@ var StickerService = class {
       if (!("localFile" in prepared)) {
         throw new Error("a stashed sticker's source is a file: {path}");
       }
-      const fileId = await this.#fileIdOf(prepared.localFile, prepared.format, stash.via());
+      const fileId = await this.#fileIdOf(prepared.localFile, stash.via());
       const id = randomBytes12(9).toString("base64url");
       stash.store.add({
         id,
@@ -50901,13 +50962,14 @@ var StickerService = class {
   unstash(command, id) {
     return this.#stash().store.drop(command, id);
   }
-  /** A command's stashed stickers' ids, oldest first. */
+  /** A command's stashed stickers' and photos' ids, oldest first. */
   stashed(command) {
     return this.#stash().store.list(command).map((sticker) => ({ id: sticker.id, format: sticker.format }));
   }
-  /** The file id of a command's stashed sticker, for an inline answer; undefined when unknown. */
-  stashedFileId(command, id) {
-    return this.#o.stash?.store.get(command, id)?.fileId;
+  /** The file id of a command's stashed sticker or photo, for an inline answer; undefined when unknown. */
+  stashedFile(command, id) {
+    const stashed = this.#o.stash?.store.get(command, id);
+    return stashed === void 0 ? void 0 : { fileId: stashed.fileId, format: stashed.format };
   }
   #stash() {
     if (this.#o.stash === void 0) {
@@ -50915,33 +50977,54 @@ var StickerService = class {
     }
     return this.#o.stash;
   }
-  /** A sticker file's Telegram file id, by uploading it or posting it to the stash chat. */
-  async #fileIdOf(localFile, format, via) {
-    if (via === "upload") {
-      const file = await this.#call("uploadStickerFile", {
-        user_id: this.#o.ownerId,
-        sticker: { localFile },
-        sticker_format: format
-      });
-      if (typeof file?.file_id !== "string") {
-        throw new Error("Telegram returned no file for the uploaded sticker");
-      }
-      return file.file_id;
-    }
-    const sent = await this.#call("sendSticker", {
-      chat_id: via.chatId,
-      sticker: { localFile },
-      disable_notification: true
-    });
-    if (typeof sent?.message_id === "number") {
-      await this.#call("deleteMessage", { chat_id: via.chatId, message_id: sent.message_id }).catch(
-        () => void 0
-      );
-    }
+  /**
+   * A sticker file's Telegram file id, by posting it to the stash chat (the
+   * owner's by default) and deleting it at once. Not uploadStickerFile: its
+   * file ids are for sticker sets only, and inline answers refuse them.
+   */
+  async #fileIdOf(localFile, via) {
+    const sent = await this.#postToStash(via, "sendSticker", { sticker: { localFile } });
     if (typeof sent?.sticker?.file_id !== "string") {
       throw new Error("Telegram returned no sticker for the stash chat's message");
     }
     return sent.sticker.file_id;
+  }
+  /** A photo's Telegram file id, posted to the stash chat as for stickers. */
+  async #photoFileIdOf(file, via) {
+    if (!path14.isAbsolute(file)) {
+      throw new Error("a stashed photo's source must be an absolute path");
+    }
+    if (!STASH_PHOTO_TYPES.includes(path14.extname(file).toLowerCase())) {
+      throw new Error(`a stashed photo must be a ${STASH_PHOTO_TYPES.join(", ")} file`);
+    }
+    const info2 = await lstat4(file).catch(() => void 0);
+    if (info2 === void 0 || !info2.isFile()) {
+      throw new Error("a stashed photo's source must be a file");
+    }
+    if (info2.size > MAX_STASH_PHOTO_BYTES) {
+      throw new Error("a stashed photo must be at most 10 MB");
+    }
+    const sent = await this.#postToStash(via, "sendPhoto", { photo: { localFile: file } });
+    const largest = sent?.photo?.at(-1)?.file_id;
+    if (typeof largest !== "string") {
+      throw new Error("Telegram returned no photo for the stash chat's message");
+    }
+    return largest;
+  }
+  /** Posts to the stash chat silently, deleting the message at once; returns what Telegram sent. */
+  async #postToStash(via, method, payload) {
+    const chatId = via === "owner" ? this.#o.ownerId : via.chatId;
+    const sent = await this.#call(method, {
+      chat_id: chatId,
+      ...payload,
+      disable_notification: true
+    });
+    if (typeof sent?.message_id === "number") {
+      await this.#call("deleteMessage", { chat_id: chatId, message_id: sent.message_id }).catch(
+        () => void 0
+      );
+    }
+    return sent;
   }
   /**
    * Makes a sticker file into `dir`, under a name from its content: a 512 px
@@ -52387,8 +52470,8 @@ var STICKER_STASH_SCHEMA = `
   CREATE TABLE IF NOT EXISTS sticker_stash (
     id          TEXT PRIMARY KEY,   -- opaque, random
     command     TEXT NOT NULL,      -- the code command that stashed it
-    file_id     TEXT NOT NULL,      -- Telegram's file id of the sticker
-    format      TEXT NOT NULL,      -- static or video
+    file_id     TEXT NOT NULL,      -- Telegram's file id of the sticker (or photo)
+    format      TEXT NOT NULL,      -- static or video (stickers), or photo
     created_at  INTEGER NOT NULL    -- ms since epoch
   );
   CREATE INDEX IF NOT EXISTS sticker_stash_command ON sticker_stash (command, created_at);
@@ -52409,7 +52492,7 @@ var StickerStashStore = class {
     this.#get = db.prepare("SELECT * FROM sticker_stash WHERE command = ? AND id = ?");
     this.#drop = db.prepare("DELETE FROM sticker_stash WHERE command = ? AND id = ?");
     this.#list = db.prepare(
-      "SELECT * FROM sticker_stash WHERE command = ? ORDER BY created_at, id"
+      "SELECT * FROM sticker_stash WHERE command = ? ORDER BY created_at, rowid"
     );
     this.#count = db.prepare("SELECT count(*) AS n FROM sticker_stash WHERE command = ?");
   }
@@ -52436,7 +52519,7 @@ function stashFromRow(row) {
     id: row.id,
     command: row.command,
     fileId: row.file_id,
-    format: row.format === "video" ? "video" : "static",
+    format: row.format === "video" || row.format === "photo" ? row.format : "static",
     createdAt: row.created_at
   };
 }
@@ -53095,7 +53178,7 @@ function storePath(bot, dir = dataDir()) {
   return path15.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 40;
+var SCHEMA_VERSION = 41;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -53583,6 +53666,9 @@ var MessageStore = class _MessageStore {
     db.exec(APP_DIRECT_LINKS_SCHEMA);
     db.exec(GITHUB_USERS_SCHEMA);
     db.exec(STICKER_STASH_SCHEMA);
+    if (version > 0 && version < 41) {
+      db.exec("DELETE FROM sticker_stash");
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -57847,8 +57933,8 @@ async function startSidecar(deps) {
     ownerId: bot.ownerId,
     mediaFor: /* @__PURE__ */ __name((chatId, messageId) => store.mediaFor(chatId, messageId), "mediaFor"),
     defaultChat: /* @__PURE__ */ __name(() => bot.ownerId, "defaultChat"),
-    // Code commands' stickers for inline answers (inline.sticker-stash: how they get file ids).
-    stash: { store: store.stickerStash, via: /* @__PURE__ */ __name(() => bot.inline?.stickerStash ?? "upload", "via") }
+    // Code commands' stickers and photos for inline answers (inline.sticker-stash: where they go).
+    stash: { store: store.stickerStash, via: /* @__PURE__ */ __name(() => bot.inline?.stickerStash ?? "owner", "via") }
   });
   let apps;
   const approveButtons = new ApproveButtons(() => apps);
@@ -60320,10 +60406,10 @@ async function startSidecar(deps) {
       }, "sendAnswer"),
       stickers: /* @__PURE__ */ __name((action, actor) => stickers.run(parseStickersAction(action), actor), "stickers"),
       stash: {
-        add: /* @__PURE__ */ __name((command, file) => stickers.stash(command, { path: file }), "add"),
+        add: /* @__PURE__ */ __name((command, file, as) => stickers.stash(command, { path: file }, as), "add"),
         drop: /* @__PURE__ */ __name((command, id) => stickers.unstash(command, id), "drop"),
         list: /* @__PURE__ */ __name((command) => stickers.stashed(command), "list"),
-        fileId: /* @__PURE__ */ __name((command, id) => stickers.stashedFileId(command, id), "fileId")
+        file: /* @__PURE__ */ __name((command, id) => stickers.stashedFile(command, id), "file")
       },
       topic: /* @__PURE__ */ __name((chatId, name, mayCreate) => commandTopics.choose(chatId, name, mayCreate), "topic"),
       chatAction: /* @__PURE__ */ __name((target, action, ms) => {

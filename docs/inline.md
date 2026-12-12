@@ -45,7 +45,7 @@ inline:
     dice: { type: command, command: dice } # a command handled by code; or `inline:` on the command
     me: { type: static, access: owner, results: [{ title: "My card", text: "…" }] }
   default: none # or a keyword: the handler for queries whose first word is no keyword
-  sticker-stash: upload # or a chat id: how code commands' stashed stickers get file ids
+  sticker-stash: owner # or a chat id: where code commands' stashed stickers and photos are posted for file ids
 ```
 
 `placeholder` and `feedback`, when given, are applied when the sidecar starts and win over what
@@ -126,20 +126,27 @@ Each query runs the handler with `kind: "inline"`; it answers with `tc.inline.an
   `owner.send` work;
 - the answer is cached for `cacheTime` seconds (default 0: every query runs the handler).
 
-Results are articles (a text to post) or stickers the command stashed. Each has an `id` of the
+Results are articles (a text to post), or stickers or photos the command stashed. Each has an `id` of the
 handler's; Telegram shows "via @your_bot" on what is posted. When someone posts one (and
 `feedback` is on, `feedback: 1` for every one), the handler runs again with
 `kind: "inline-chosen"` and the result's id in `invocation.inline.result`: e.g. to drop what was
 posted from a cache. Those runs count against the command's `rate`, and name no chat either.
 
-**Stickers** need a Telegram file id before a query comes, so a command stashes them ahead:
-`tc.stickers({kind: "stash", op: "add", source: {path}})` makes the picture a sticker (as for a
-pack: PNG/JPEG to 512 px, GIF/video to WebM, which needs ffmpeg), hands it to Telegram and returns
-an opaque `id`; the file id stays in the sidecar. Answer with `{type: "sticker", stash: id}`. `op:
-"drop"` forgets one, `op: "list"` lists them; a command keeps up to 50. `sticker-stash` says how
-the file id is got: `upload` (default; `uploadStickerFile` under the owner's id) or a chat id:
-the sticker is posted there, silently, and deleted at once (a private group or channel of yours
-with the bot in it).
+**Stickers and photos** need a Telegram file id before a query comes, so a command stashes them
+ahead: `tc.stickers({kind: "stash", op: "add", source: {path}})` makes the picture a sticker (as
+for a pack: PNG/JPEG to 512 px, GIF/video to WebM, which needs ffmpeg), hands it to Telegram and
+returns an opaque `id`; the file id stays in the sidecar. Answer with `{type: "sticker", stash:
+id}`. With `as: "photo"` the file (JPEG, PNG or WebP, up to 10 MB) is kept as it is, as a photo:
+answer with `{type: "photo", stash: id, caption?, format?, title?, description?}`. `op: "drop"`
+forgets one, `op: "list"` lists them (a photo's `format` is `photo`); a command keeps up to 50 of
+both together.
+
+To get the file id, the sidecar posts the sticker or photo to a chat, silently, and deletes it at
+once: by default the owner's chat with the bot, or the chat `sticker-stash` names (a private group
+or channel of yours with the bot in it). An `uploadStickerFile` id does not do here: Telegram
+takes it for sticker sets only and refuses it in inline answers (`STICKER_DOCUMENT_INVALID`), so
+the old `sticker-stash: upload` is ignored with a warning, and stickers an older version stashed are
+forgotten on upgrade: a command stashes them again (`op: "list"` comes back empty).
 
 ## Mentions in groups
 
