@@ -1,10 +1,10 @@
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Reply, SidecarConnection, SidecarError } from "../src/shared/client.js";
 import { fetchDownload, uploadFile } from "../src/shared/contents.js";
-import type { DownloadRequest, SendMediaRequest } from "../src/shared/protocol.js";
+import type { DownloadRequest, SendMediaRequest, SessionEvent } from "../src/shared/protocol.js";
 import { readProof, writeProof } from "../src/shared/share.js";
 import { proveUser } from "../src/shared/sidecar.js";
 import { type Messenger, SidecarServer } from "../src/sidecar/server.js";
@@ -247,6 +247,50 @@ describe("a shared socket", () => {
     const hers = sessions?.find((entry) => entry.identity === attached.identity?.id);
     expect(hers?.user).toBe("alice");
     expect(sessions?.some((entry) => entry.identity === ownerIdentity)).toBe(true);
+  });
+
+  it("carries messages between alice's and the owner's sessions, naming her (#225, step 11)", async () => {
+    const owner = await SidecarConnection.connect(privateSocket);
+    open.push(owner);
+    const ownerEvents: SessionEvent[] = [];
+    owner.onEvent((event) => ownerEvents.push(event));
+    await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
+    const mine = await owner.request({
+      type: "attach",
+      sessionId: "own",
+      identity: { name: "main", user: "owner" },
+    });
+    const alice = await asAlice();
+    const aliceEvents: SessionEvent[] = [];
+    alice.onEvent((event) => aliceEvents.push(event));
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    // She says she is root; the proof says alice.
+    const hers = await alice.request({
+      type: "attach",
+      sessionId: "a1",
+      identity: { name: "helper", user: "root" },
+    });
+    await alice.request({ type: "session-send", sessionId: "a1", to: "main", text: "done" });
+    await vi.waitFor(() =>
+      expect(ownerEvents.some((event) => event.type === "session-message")).toBe(true),
+    );
+    expect(ownerEvents.find((event) => event.type === "session-message")).toMatchObject({
+      text: "done",
+      from: { identity: hers.identity?.id, name: "helper", user: "alice", otherUser: true },
+    });
+
+    await owner.request({
+      type: "session-send",
+      sessionId: "own",
+      to: hers.identity?.id ?? "",
+      text: "thanks",
+    });
+    await vi.waitFor(() =>
+      expect(aliceEvents.find((event) => event.type === "session-message")).toMatchObject({
+        text: "thanks",
+        from: { identity: mine.identity?.id, name: "main", user: "owner" },
+      }),
+    );
   });
 
   it("gives the bot's defaults to other users' sessions", async () => {

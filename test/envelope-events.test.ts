@@ -16,6 +16,7 @@ import {
   pollVoteEvent,
   reactionEvent,
   renderEnvelope,
+  sessionMessageEvent,
   telegramBacklogEvent,
   topicChangeEvent,
   welcomeRequestEvent,
@@ -43,6 +44,7 @@ const TOOLS: EventTools = {
   welcomePost: "mcp__teleclaude__welcome_post",
   groupAdmin: "mcp__teleclaude__manage_group",
   membersAdmin: "mcp__teleclaude__manage_members",
+  sessionSend: "mcp__teleclaude__session_send",
   connect: "mcp__teleclaude__connect",
   access: "mcp__teleclaude__access",
 };
@@ -326,6 +328,26 @@ const KINDS: [string, ModelEvent][] = [
         oldest: NOW - 3_600_000,
         newest: NOW,
         ids: [1, 2],
+      },
+      TOOLS,
+    ),
+  ],
+  [
+    "session-message",
+    sessionMessageEvent(
+      "tcldbot",
+      {
+        from: {
+          identity: "0195f3a0-0000-7000-8000-00000000000a",
+          name: EVIL,
+          project: EVIL,
+          host: EVIL,
+          user: "alice",
+          otherUser: true,
+        },
+        text: EVIL,
+        sentAt: NOW,
+        held: true,
       },
       TOOLS,
     ),

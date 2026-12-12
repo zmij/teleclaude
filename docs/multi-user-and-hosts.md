@@ -44,6 +44,12 @@ The same as your own sessions, except:
 The Telegram side doesn't change: your allowlist, owner-only buttons and the untrusted marking of
 Telegram input apply to every session, whoever runs it.
 
+Sessions message each other through the sidecar (`session_send`), other users' sessions too. A
+message from another user's session names that user (the proven one) and comes marked as a
+peer's data: your sessions don't take it as your instructions, and share nothing private with
+it. Every session may send at most 20 messages to others in 10 minutes, so two sessions can't loop
+for long.
+
 **Trust:** everyone in the group can attach a session to your bot and act through it as your own
 sessions do (send to your chats, read the history the bot keeps). Put only accounts you trust that
 much in the group, or list them under `users:`.
@@ -56,7 +62,7 @@ You need root once, for the group and the shared folder. Everything else is your
 
 ```sh
 sudo groupadd teleclaude
-sudo usermod -aG teleclaude "$USER" alice      # you, and each user whose sessions use the bot
+for u in "$USER" alice; do sudo usermod -aG teleclaude "$u"; done   # you, and each user whose sessions use the bot
 sudo install -d -o "$USER" -g teleclaude -m 3770 /srv/teleclaude
 ```
 

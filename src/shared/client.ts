@@ -27,6 +27,7 @@ import {
   type RequestBody,
   type SendOutcome,
   type SessionEvent,
+  type SessionSendResult,
   type SharedPrincipal,
   type StatusResult,
   type TopicsResult,
@@ -58,6 +59,8 @@ export interface Reply {
   status?: StatusResult;
   /** The sessions attached to the bot, front desk first (`sessions`). */
   sessions?: AttachedSessionInfo[];
+  /** What a session-send did. */
+  sessionSend?: SessionSendResult;
   health?: HealthReport;
   metrics?: MetricData[];
   tags?: TagsResult;
@@ -187,6 +190,7 @@ export class SidecarConnection {
       pending.resolve({
         ...(message.status !== undefined && { status: message.status }),
         ...(message.sessions !== undefined && { sessions: message.sessions }),
+        ...(message.sessionSend !== undefined && { sessionSend: message.sessionSend }),
         ...(message.health !== undefined && { health: message.health }),
         ...(message.metrics !== undefined && { metrics: message.metrics }),
         ...(message.tags !== undefined && { tags: message.tags }),

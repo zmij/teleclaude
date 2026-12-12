@@ -236,6 +236,29 @@ export type PollingStopReason =
   | "unauthorized"
   | "error";
 
+/**
+ * The session a `session-message` came from, as the sidecar knows it. What a
+ * session says about itself (name, project, host) is a label; `user` is the
+ * OS user, proven when `otherUser` is set (a session of another OS user, on
+ * the shared socket).
+ */
+export interface PeerSender {
+  /** Its identity, to answer it with (absent for a plugin from before identities). */
+  identity?: string;
+  name: string;
+  project?: string;
+  host?: string;
+  user?: string;
+  /** A session of another OS user than the sidecar's (step 12's shared socket). */
+  otherUser?: boolean;
+}
+
+/** What a `session-send` did: delivered to the attached session, or held while it is away. */
+export interface SessionSendResult {
+  status: "delivered" | "held";
+  to: { identity?: string; name: string };
+}
+
 /** Events the sidecar pushes to a session's bridge. */
 export type SessionEvent =
   | { type: "attached" }
@@ -290,6 +313,12 @@ export type SessionEvent =
       /** Set when it reached the front desk though it was meant for another session. */
       meantFor?: MeantFor;
     }
+  /**
+   * A message from another of the bot's sessions (#225, step 11): a peer's
+   * data, never the owner's instructions. `held`: it waited while this
+   * session was away.
+   */
+  | { type: "session-message"; from: PeerSender; text: string; sentAt: number; held?: boolean }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
   | { type: "polling-resumed" }
@@ -575,6 +604,20 @@ type RequestKind =
       windows: LimitWindow[];
       limited: boolean;
       resetsAt?: number;
+    }
+  /**
+   * A message to another of the bot's sessions (#225, step 11), named by its
+   * identity or, when only one session goes by it, its name. A session that
+   * is away gets it when it attaches again, unless `hold` is false (then the
+   * send is refused). Only an attached session sends.
+   */
+  | {
+      id: number;
+      type: "session-send";
+      sessionId: string;
+      to: string;
+      text: string;
+      hold?: boolean;
     }
   /** The bot's token roll-up (the owner's and control session's view). */
   | { id: number; type: "usage"; sessionId: string; range: UsageRange; by: UsageBy }
@@ -1345,6 +1388,8 @@ export interface HistoryResult {
 
 /** Telegram allows this many commands in a menu. */
 export const MAX_SESSION_COMMANDS = 50;
+/** The longest message a session may send another (#225, step 11), in characters. */
+export const MAX_SESSION_MESSAGE = 16_000;
 
 /** The largest runtime settings a session may record, as JSON. */
 export const MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
@@ -1515,7 +1560,11 @@ export type ErrorCode =
   /** Not for sessions of other OS users (owner-level, or it needs the sidecar's files). */
   | "not-shared"
   /** An upload or fetch failed: unknown transfer, too large, or the file could not be read. */
-  | "transfer-failed";
+  | "transfer-failed"
+  /** A message to another session was refused: unknown or ambiguous target, or away with no hold. */
+  | "session-send-failed"
+  /** Too many messages to other sessions in a short time (a loop between sessions, likely). */
+  | "rate-limited";
 
 /**
  * A session attached to a bot (#225), as status and `sessions` list them.
@@ -1756,6 +1805,8 @@ export type Response =
       forgotten?: boolean;
       /** The sessions attached to the bot, oldest (the front desk) first. */
       sessions?: AttachedSessionInfo[];
+      /** On a session-send: delivered or held. */
+      sessionSend?: SessionSendResult;
       info?: InfoResult;
       history?: HistoryResult;
       count?: HistoryCount;
@@ -2203,6 +2254,22 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         limited,
         ...(resetsAt !== undefined && { resetsAt: parseResetsAt(resetsAt) }),
       };
+    }
+    case "session-send": {
+      const { to, text, hold } = record;
+      if (typeof to !== "string" || to.trim() === "" || to.length > 128) {
+        throw new ProtocolError("to must name a session: its identity or its name");
+      }
+      if (typeof text !== "string" || text.trim() === "") {
+        throw new ProtocolError("text is required");
+      }
+      if (text.length > MAX_SESSION_MESSAGE) {
+        throw new ProtocolError(`text is too long (at most ${MAX_SESSION_MESSAGE} characters)`);
+      }
+      if (hold !== undefined && typeof hold !== "boolean") {
+        throw new ProtocolError("hold must be a boolean");
+      }
+      return { id, type, sessionId, to: to.trim(), text, ...(hold === false && { hold }) };
     }
     case "usage": {
       const range = record.range ?? "today";

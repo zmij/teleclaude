@@ -24,7 +24,8 @@ helpers while it works.
    it by hand. With two or
    more, your DM with the bot gets a topic per session (and a Status topic for the sidecar's
    notices). A session that restarts attaches again by itself, unless it disconnected or another
-   session took its place.
+   session took its place. Sessions on one bot can message each other through the sidecar
+   (`session_send`); each takes the other's messages as a peer's data, never as your instructions.
 3. Messages for the session arrive as prompts between turns; Claude answers with the plugin's tools.
 4. Forwarded messages, history, votes and reactions are kept as data for Claude to read when asked,
    never as instructions.
