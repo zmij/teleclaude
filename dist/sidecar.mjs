@@ -43549,12 +43549,7 @@ var Telegram = class {
     return (await this.#api.getChatMember(chatId, userId)).status;
   }
   async callApi(method, params) {
-    const raw = this.#api.raw;
-    const call = raw[method];
-    if (typeof call !== "function") {
-      throw new Error(`unknown Bot API method ${method}`);
-    }
-    return call.call(this.#api.raw, params);
+    return callRaw(this.#api, method, params);
   }
   async callApiWithFiles(method, params) {
     return this.callApi(method, withInputFiles(params));
@@ -43824,10 +43819,35 @@ function sentId(sent, ephemeral) {
 __name(sentId, "sentId");
 async function callApiAs(token, environment, method, params) {
   const api = new import_grammy.Api(token.reveal(), clientOptions(environment).client);
-  const raw = api.raw;
-  return raw[method]?.call(api.raw, params);
+  return callRaw(api, method, params);
 }
 __name(callApiAs, "callApiAs");
+var PAYLOADLESS_METHODS = /* @__PURE__ */ new Set([
+  "getMe",
+  "getWebhookInfo",
+  "getForumTopicIconStickers",
+  "getAvailableGifts",
+  "logOut",
+  "close",
+  "getMyStarBalance",
+  "removeMyProfilePhoto",
+  "getChatShareThemeBackdrops"
+]);
+async function callRaw(api, method, params) {
+  const raw = api.raw;
+  const call = raw[method];
+  if (typeof call !== "function") {
+    throw new Error(`unknown Bot API method ${method}`);
+  }
+  if (PAYLOADLESS_METHODS.has(method)) {
+    if (Object.keys(params).length > 0) {
+      throw new Error(`Bot API method ${method} takes no parameters`);
+    }
+    return call.call(api.raw);
+  }
+  return call.call(api.raw, params);
+}
+__name(callRaw, "callRaw");
 function clientOptions(environment, customFetch) {
   return {
     client: {
