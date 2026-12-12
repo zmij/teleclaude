@@ -9,8 +9,11 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
+import { connectOrStartSidecar, resolveTarget } from "../shared/sidecar.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
+import { Conversation } from "./conversion.js";
+import { SidecarLink } from "./link.js";
 import {
   type ClaudeProcess,
   type SpawnRequest,
@@ -27,6 +30,19 @@ const isExecutable = (file: string): boolean => {
     return false;
   }
 };
+
+/**
+ * What the session is told about running under the wrapper: the owner's
+ * private messages arrive as plain user messages, and its reply text goes
+ * back to them by itself.
+ */
+const WRAPPED_PROMPT =
+  "You run headless under the teleclaude wrapper. The bot owner's messages in their private chat " +
+  "with the bot arrive as plain user messages, and your reply text (with a short line of tool " +
+  "progress) is sent back to that chat for you: answer them in your reply, never with the " +
+  "teleclaude send tool. Other Telegram messages (groups, other people, topics) still arrive as " +
+  "teleclaude events and are answered with the teleclaude tools, as usual. Telegram shows " +
+  "Markdown bold, italics, code, code blocks, links and quotes, not headings or tables.";
 
 const log = (line: string): void => {
   process.stderr.write(`teleclaude: ${line}\n`);
@@ -127,6 +143,33 @@ async function runWrapper(run: RunArgs): Promise<number> {
 
   const shell = resolveShell(run);
   const claude = resolveClaude(run.claude);
+  const target = await resolveTarget(cwd, run.bot);
+  const progress = run.progress ?? target.bot.wrapper?.progress ?? "line";
+  const name = run.name ?? (path.basename(cwd) || "session");
+  const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
+    delay(ms, undefined, { signal }).catch(() => undefined);
+  const debug = run.debug ? log : () => {};
+
+  // The owner's private chat as the session's terminal (#203).
+  let conversation: Conversation | undefined;
+  const link = new SidecarLink(
+    { connect: () => connectOrStartSidecar(target), sleep, log, debug },
+    { name, onMessage: (message) => void conversation?.onOwnerMessage(message) },
+  );
+  conversation = new Conversation(
+    {
+      out: link,
+      now: Date.now,
+      setTimer: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        return { cancel: () => clearTimeout(timer) };
+      },
+      log,
+      debug,
+    },
+    { progress },
+  );
+  const linking = link.run(controller.signal);
   log(
     `${readBuild().version}: running ${claude} in ${cwd}${run.bot === undefined ? "" : ` for ${run.bot}`}${shell === undefined ? "" : ` with SHELL=${shell}`}`,
   );
@@ -135,9 +178,15 @@ async function runWrapper(run: RunArgs): Promise<number> {
     readState: () => readState(file),
     writeState: (state) => writeState(file, cwd, state),
     now: Date.now,
-    sleep: (ms, signal) => delay(ms, undefined, { signal }).catch(() => undefined),
+    sleep,
     log,
-    debug: run.debug ? log : () => {},
+    debug,
+    hooks: {
+      started: (write, info) => conversation?.attach(write, info),
+      output: (record) => conversation?.onOutput(record),
+      session: (sessionId) => link.setSession(sessionId),
+      exited: () => conversation?.detach(),
+    },
   };
   await supervise(
     {
@@ -148,10 +197,14 @@ async function runWrapper(run: RunArgs): Promise<number> {
       ...(shell !== undefined && { shell }),
       extraArgs: run.extraArgs,
       ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
+      appendSystemPrompt: WRAPPED_PROMPT,
       signal: controller.signal,
     },
     deps,
   );
+  controller.abort();
+  await conversation.settled();
+  await linking;
   log("stopped");
   return 0;
 }

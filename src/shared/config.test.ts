@@ -274,6 +274,16 @@ ${extra}`).bots.get("a");
     );
   });
 
+  it("reads the wrapper's progress setting", () => {
+    expect(bot("")?.wrapper).toBeUndefined();
+    expect(bot("    wrapper:\n      progress: each")?.wrapper).toEqual({ progress: "each" });
+    expect(bot("    wrapper: {}")?.wrapper).toEqual({ progress: "line" });
+    expect(() => bot("    wrapper:\n      progress: loud")).toThrow(
+      /wrapper.progress must be one of none, line, each/,
+    );
+    expect(() => bot("    wrapper:\n      colour: red")).toThrow(/colour/);
+  });
+
   it("starts the sidecar in a systemd scope unless sidecar.scope is off, top level or per bot", () => {
     expect(bot("")?.sidecarScope).toBe(true);
     expect(bot("    sidecar:\n      scope: false")?.sidecarScope).toBe(false);

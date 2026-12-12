@@ -434,6 +434,14 @@ export type Request = RequestKind & { meter?: Meter };
 
 type RequestKind =
   | { id: number; type: "register"; sessionId: string; label: string }
+  /**
+   * The headless wrapper (`teleclaude run`) of a session takes over the
+   * owner's private chat for it: while that session is attached, the owner's
+   * messages there (in the session's topic, when the chat has topics) come
+   * as events on this connection instead of to the session's bridge. `name`
+   * names the session's topic. Ends when the connection closes.
+   */
+  | { id: number; type: "wrap"; sessionId: string; name: string }
   /** What a turn spent since its last metered request, with no message (the turn's end). */
   | { id: number; type: "meter"; sessionId: string }
   /** The bot's token roll-up (the owner's and control session's view). */
@@ -1538,8 +1546,17 @@ export type Response =
       apps?: AppsOutcome;
       stickers?: StickersOutcome;
       commandAnswer?: { summary: string };
+      wrap?: WrapResult;
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
+
+/** What a wrap request set up. */
+export interface WrapResult {
+  /** The owner's chat. */
+  chatId: number;
+  /** The session's topic in it, when the chat has topics. */
+  threadId?: number;
+}
 
 export type ServerMessage = Response | { type: "event"; event: SessionEvent };
 
@@ -1853,6 +1870,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
     case "meter":
       return { id, type, sessionId };
+    case "wrap":
+      return { id, type, sessionId, name: field(record, "name", LIMITS.label) };
     case "usage": {
       const range = record.range ?? "today";
       if (typeof range !== "string" || !(USAGE_RANGES as readonly string[]).includes(range)) {

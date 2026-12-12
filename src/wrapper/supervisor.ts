@@ -40,6 +40,20 @@ export interface SupervisorDeps {
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   log(line: string): void;
   debug(line: string): void;
+  /** Hooks for the conversion layer (all optional). */
+  hooks?: SupervisorHooks;
+}
+
+/** What the conversion layer hears from the supervisor. */
+export interface SupervisorHooks {
+  /** A claude process started: its stdin; `connecting` when the connect command went in. */
+  started?(write: (line: string) => void, info: { connecting: boolean }): void;
+  /** One record of its stdout (a JSON object). */
+  output?(record: Record<string, unknown>): void;
+  /** The session id it reported. */
+  session?(sessionId: string): void;
+  /** It exited. */
+  exited?(): void;
 }
 
 export interface SupervisorOptions {
@@ -52,6 +66,8 @@ export interface SupervisorOptions {
   permissionMode?: string;
   /** SHELL for the session; undefined keeps the wrapper's own. */
   shell?: string;
+  /** Added to claude's system prompt (`--append-system-prompt`). */
+  appendSystemPrompt?: string;
   /** More arguments for claude, after the wrapper's own. */
   extraArgs?: string[];
   /** How long a stop waits for the current turn before ending claude. */
@@ -87,6 +103,9 @@ export function claudeArgs(options: SupervisorOptions, resume: string | undefine
     "--verbose",
     ...(options.permissionMode !== undefined ? ["--permission-mode", options.permissionMode] : []),
     ...(resume !== undefined ? ["--resume", resume] : []),
+    ...(options.appendSystemPrompt !== undefined
+      ? ["--append-system-prompt", options.appendSystemPrompt]
+      : []),
     ...(options.extraArgs ?? []),
   ];
 }
@@ -106,6 +125,8 @@ export interface OutputEvent {
   type: string;
   subtype?: string;
   sessionId?: string;
+  /** The whole record, for the conversion layer; never logged. */
+  record?: Record<string, unknown>;
 }
 
 export function parseOutputLine(line: string): OutputEvent | undefined {
@@ -128,6 +149,7 @@ export function parseOutputLine(line: string): OutputEvent | undefined {
     type,
     ...(typeof record.subtype === "string" && { subtype: record.subtype }),
     ...(typeof record.session_id === "string" && { sessionId: record.session_id }),
+    record,
   };
 }
 
@@ -193,12 +215,15 @@ async function runOnce(
   if (options.shell !== undefined) {
     env.SHELL = options.shell;
   }
+  // The plugin and the skill can tell the session runs under the wrapper.
+  env.TELECLAUDE_WRAPPED = "1";
   const child = deps.spawn({ argv: claudeArgs(options, resume), cwd: options.cwd, env });
   deps.log(resume === undefined ? "started a new claude session" : `resuming session ${resume}`);
   if (resume === undefined) {
     // A fresh session attaches itself to the bot; a resumed one is reattached by the plugin.
     child.write(userMessage(connectCommand(options.bot)));
   }
+  deps.hooks?.started?.((line) => child.write(line), { connecting: resume === undefined });
 
   let stopping = false;
   const stop = (): void => {
@@ -229,6 +254,14 @@ async function runOnce(
           sessionId = event.sessionId;
           deps.log(`session ${sessionId}`);
           await deps.writeState({ sessionId });
+          deps.hooks?.session?.(sessionId);
+        }
+      }
+      if (event.record !== undefined) {
+        try {
+          deps.hooks?.output?.(event.record);
+        } catch (error) {
+          deps.log(`handling claude's output failed: ${(error as Error).message}`);
         }
       }
     }
@@ -239,6 +272,7 @@ async function runOnce(
     deps.log(`reading claude's output failed: ${(error as Error).message}`);
   });
   options.signal.removeEventListener("abort", stop);
+  deps.hooks?.exited?.();
   return {
     code,
     ranMs: deps.now() - startedAt,

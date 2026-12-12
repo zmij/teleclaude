@@ -180,15 +180,19 @@ describe("claudeArgs", () => {
 });
 
 describe("parseOutputLine", () => {
-  it("keeps the type, subtype and session id, never the text", () => {
-    expect(
-      parseOutputLine(
-        JSON.stringify({ type: "system", subtype: "init", session_id: "s1", cwd: "/x" }),
-      ),
-    ).toEqual({ type: "system", subtype: "init", sessionId: "s1" });
-    expect(
-      parseOutputLine(JSON.stringify({ type: "assistant", message: { content: "hi" } })),
-    ).toEqual({ type: "assistant" });
+  it("reads the type, subtype and session id, and keeps the record for the conversion", () => {
+    const init = { type: "system", subtype: "init", session_id: "s1", cwd: "/x" };
+    expect(parseOutputLine(JSON.stringify(init))).toEqual({
+      type: "system",
+      subtype: "init",
+      sessionId: "s1",
+      record: init,
+    });
+    const assistant = { type: "assistant", message: { content: "hi" } };
+    expect(parseOutputLine(JSON.stringify(assistant))).toEqual({
+      type: "assistant",
+      record: assistant,
+    });
     expect(parseOutputLine("not json")).toEqual({ type: "unparsed" });
     expect(parseOutputLine("  ")).toBeUndefined();
   });
@@ -214,7 +218,11 @@ describe("supervise", () => {
     );
 
     const first = await h.nextChild();
-    expect(first.request.env).toEqual({ TELECLAUDE_BOT: "my_bot", SHELL: "/bin/bash" });
+    expect(first.request.env).toEqual({
+      TELECLAUDE_BOT: "my_bot",
+      SHELL: "/bin/bash",
+      TELECLAUDE_WRAPPED: "1",
+    });
     expect(first.request.cwd).toBe("/proj");
     expect(first.request.argv).not.toContain("--resume");
     expect(first.written).toEqual([userMessage("/teleclaude connect my_bot")]);
@@ -249,7 +257,7 @@ describe("supervise", () => {
     const done = supervise({ ...base, signal: controller.signal }, h.deps);
     const child = await h.nextChild();
     expect(child.written).toEqual([userMessage("/teleclaude connect")]);
-    expect(child.request.env).toEqual({});
+    expect(child.request.env).toEqual({ TELECLAUDE_WRAPPED: "1" });
     controller.abort();
     child.exit(0);
     await done;
@@ -323,5 +331,44 @@ describe("supervise", () => {
     await done;
     await h.advance(10 * 60_000);
     expect(child.killed).toEqual([]);
+  });
+
+  it("hands each process's stdin and output to the conversion hooks", async () => {
+    const h = harness();
+    const seen: string[] = [];
+    const writers: ((line: string) => void)[] = [];
+    h.deps.hooks = {
+      started: (write, info) => {
+        writers.push(write);
+        seen.push(`started connecting=${info.connecting}`);
+      },
+      output: (record) => seen.push(`output ${String(record.type)}`),
+      session: (id) => seen.push(`session ${id}`),
+      exited: () => seen.push("exited"),
+    };
+    const controller = new AbortController();
+    const done = supervise(
+      { ...base, appendSystemPrompt: "be brief", signal: controller.signal },
+      h.deps,
+    );
+    const child = await h.nextChild();
+    expect(child.request.argv).toEqual(
+      expect.arrayContaining(["--append-system-prompt", "be brief"]),
+    );
+    writers[0]?.("hello");
+    expect(child.written.at(-1)).toBe("hello");
+    child.emit({ type: "system", subtype: "init", session_id: "s1" });
+    child.emit({ type: "result", subtype: "success" });
+    await h.settle();
+    controller.abort();
+    child.exit(0);
+    await done;
+    expect(seen).toEqual([
+      "started connecting=true",
+      "session s1",
+      "output system",
+      "output result",
+      "exited",
+    ]);
   });
 });

@@ -49,6 +49,14 @@ describe("parseArgs", () => {
     expect(parseArgs(["run", "--keep-shell", "--shell=/bin/sh"])).toMatchObject({ kind: "error" });
   });
 
+  it("takes the progress level and the session's topic name", () => {
+    expect(parseArgs(["run", "--progress=each", "--name", "my project"])).toMatchObject({
+      kind: "run",
+      run: { progress: "each", name: "my project" },
+    });
+    expect(parseArgs(["run", "--progress", "loud"])).toMatchObject({ kind: "error" });
+  });
+
   it("refuses unknown commands, unknown options and missing values", () => {
     expect(parseArgs(["start"])).toMatchObject({ kind: "error" });
     expect(parseArgs(["run", "--model", "x"])).toMatchObject({

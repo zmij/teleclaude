@@ -23,8 +23,13 @@ describe("parseRequest", () => {
     { id: 9, type: "delegation", sessionId: "s", mode: "delegate+triage", model: "haiku" },
     { id: 10, type: "delegation", sessionId: "s", mode: "off" },
     { id: 8, type: "send", sessionId: "s", text: "in a thread", chatId: 5, threadId: 42 },
+    { id: 11, type: "wrap", sessionId: "s", name: "project" },
   ])("accepts $type", (request) => {
     expect(parseRequest(request)).toEqual(request);
+  });
+
+  it("wants a name on wrap", () => {
+    expect(() => parseRequest({ id: 1, type: "wrap", sessionId: "s" })).toThrow(/name/);
   });
 
   it("accepts a re-attach flag on attach and checks its type", () => {
