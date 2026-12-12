@@ -1,0 +1,301 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { FakeGithub } from "../../test/fixtures/fake-github.js";
+import { GithubUsers, REFRESH_AHEAD_MS, SIGN_IN_TTL_MS } from "./github-users.js";
+import { MessageStore } from "./store.js";
+
+const T0 = Date.parse("2026-12-12T10:00:00Z");
+const PERSON = 42;
+const SESSION = "a".repeat(64);
+const REDIRECT = "https://apps.example.test/tlc/board/_tc/github/callback";
+
+let root: string;
+let store: MessageStore;
+let clock: { now: number };
+let github: FakeGithub;
+let logs: string[];
+
+function users(): GithubUsers {
+  return new GithubUsers({
+    config: {
+      clientId: "Iv23liFAKEFAKE00",
+      clientSecretFile: path.join(root, "secret"),
+      keyFile: path.join(root, "keys", "github-user-key"),
+      actions: ["approve"],
+    },
+    store: store.githubUsers,
+    fetch: github.fetch,
+    now: () => clock.now,
+    log: (level, event, text, attributes) =>
+      logs.push(`${level} ${event} ${text} ${JSON.stringify(attributes)}`),
+  });
+}
+
+beforeEach(async () => {
+  root = await mkdtemp(path.join(tmpdir(), "gh-users-"));
+  await writeFile(path.join(root, "secret"), "fake-client-secret\n", { mode: 0o600 });
+  store = MessageStore.open(path.join(root, "bot.sqlite"));
+  clock = { now: T0 };
+  github = new FakeGithub(() => clock.now);
+  logs = [];
+});
+
+afterEach(async () => {
+  store.close();
+  await rm(root, { recursive: true, force: true });
+});
+
+async function signIn(service: GithubUsers, user = 7001) {
+  const { url } = service.start({
+    userId: PERSON,
+    app: "board",
+    sessionHash: SESSION,
+    redirectUri: REDIRECT,
+    returnTo: "/tlc/board/",
+  });
+  const back = github.authorize(url, user);
+  return service.finish({
+    state: back.state,
+    code: back.code,
+    userId: PERSON,
+    app: "board",
+    sessionHash: SESSION,
+  });
+}
+
+describe("GitHub sign-in", () => {
+  it("signs a person in with PKCE and keeps their tokens encrypted under a key file it creates", async () => {
+    const service = users();
+    const { url } = service.start({
+      userId: PERSON,
+      app: "board",
+      sessionHash: SESSION,
+      redirectUri: REDIRECT,
+      returnTo: "/tlc/board/?tab=prs",
+    });
+    const query = new URL(url).searchParams;
+    expect(query.get("client_id")).toBe("Iv23liFAKEFAKE00");
+    expect(query.get("redirect_uri")).toBe(REDIRECT);
+    expect(query.get("code_challenge_method")).toBe("S256");
+    expect(query.get("state")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const back = github.authorize(url);
+    expect(
+      await service.finish({
+        state: back.state,
+        code: back.code,
+        userId: PERSON,
+        app: "board",
+        sessionHash: SESSION,
+      }),
+    ).toEqual({ ok: true, returnTo: "/tlc/board/?tab=prs", login: "octo7001" });
+    expect(await service.me(PERSON, "zmij/teleclaude")).toEqual({
+      signedIn: true,
+      login: "octo7001",
+      avatar: "https://avatars.example.test/7001",
+      canWrite: true,
+    });
+    const key = path.join(root, "keys", "github-user-key");
+    expect((await readFile(key)).length).toBe(32);
+    expect((await stat(key)).mode & 0o777).toBe(0o600);
+    // The database holds ciphertext only.
+    store.close();
+    const db = new DatabaseSync(path.join(root, "bot.sqlite"), { readOnly: true });
+    const dump = JSON.stringify(db.prepare("SELECT * FROM github_users").all());
+    db.close();
+    store = MessageStore.open(path.join(root, "bot.sqlite"));
+    for (const token of github.liveTokens) {
+      expect(dump).not.toContain(token);
+      expect(logs.join("\n")).not.toContain(token);
+    }
+    expect(dump).toContain("octo7001");
+  });
+
+  it("uses a state once, for the session, person and app that started it, for ten minutes", async () => {
+    const service = users();
+    const start = () =>
+      service.start({
+        userId: PERSON,
+        app: "board",
+        sessionHash: SESSION,
+        redirectUri: REDIRECT,
+        returnTo: "/tlc/board/",
+      });
+    const first = github.authorize(start().url);
+    expect(
+      await service.finish({
+        state: first.state,
+        code: first.code,
+        userId: PERSON,
+        app: "board",
+        sessionHash: "b".repeat(64),
+      }),
+    ).toMatchObject({ ok: false, reason: "mismatch" });
+    // Taken by the failed attempt: no second try with it.
+    expect(
+      await service.finish({
+        state: first.state,
+        code: first.code,
+        userId: PERSON,
+        app: "board",
+        sessionHash: SESSION,
+      }),
+    ).toMatchObject({ ok: false, reason: "expired" });
+    const other = github.authorize(start().url);
+    expect(
+      await service.finish({
+        state: other.state,
+        code: other.code,
+        userId: PERSON + 1,
+        app: "board",
+        sessionHash: SESSION,
+      }),
+    ).toMatchObject({ ok: false, reason: "mismatch" });
+    const late = github.authorize(start().url);
+    clock.now += SIGN_IN_TTL_MS + 1;
+    expect(
+      await service.finish({
+        state: late.state,
+        code: late.code,
+        userId: PERSON,
+        app: "board",
+        sessionHash: SESSION,
+      }),
+    ).toMatchObject({ ok: false, reason: "expired" });
+    const refused = github.authorize(start().url);
+    expect(
+      await service.finish({
+        state: refused.state,
+        error: "access_denied",
+        userId: PERSON,
+        app: "board",
+        sessionHash: SESSION,
+      }),
+    ).toEqual({ ok: false, reason: "denied", returnTo: "/tlc/board/" });
+    expect(await service.me(PERSON, "zmij/teleclaude")).toEqual({ signedIn: false });
+  });
+
+  it("refuses a code redeemed with another verifier or redirect", async () => {
+    const service = users();
+    const { url } = service.start({
+      userId: PERSON,
+      app: "board",
+      sessionHash: SESSION,
+      redirectUri: REDIRECT,
+      returnTo: "/tlc/board/",
+    });
+    const back = github.authorize(url);
+    // Another sign-in's state with this code: the verifier doesn't match the challenge.
+    const second = service.start({
+      userId: PERSON,
+      app: "board",
+      sessionHash: SESSION,
+      redirectUri: REDIRECT,
+      returnTo: "/tlc/board/",
+    });
+    const state = new URL(second.url).searchParams.get("state") as string;
+    expect(
+      await service.finish({
+        state,
+        code: back.code,
+        userId: PERSON,
+        app: "board",
+        sessionHash: SESSION,
+      }),
+    ).toMatchObject({ ok: false, reason: "github" });
+  });
+
+  it("refreshes a token that is due once, under a lock, and marks a refused refresh expired", async () => {
+    const service = users();
+    await signIn(service);
+    const before = await service.token(PERSON);
+    clock.now += 8 * 3600_000 - REFRESH_AHEAD_MS + 1;
+    const [a, b, c] = await Promise.all([
+      service.token(PERSON),
+      service.token(PERSON),
+      service.me(PERSON, "zmij/teleclaude"),
+    ]);
+    const refreshes = github.calls.filter(
+      (call) => call.url === "https://github.com/login/oauth/access_token",
+    );
+    // One code exchange and one refresh, however many asked at once.
+    expect(refreshes).toHaveLength(2);
+    expect(a?.reveal()).toBe(b?.reveal());
+    expect(a?.reveal()).not.toBe(before?.reveal());
+    expect(c).toMatchObject({ signedIn: true });
+    // The refresh token was spent; GitHub refuses it from now on.
+    github.tokenFailure = new Response(JSON.stringify({ error: "bad_refresh_token" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+    clock.now += 8 * 3600_000;
+    expect(await service.token(PERSON)).toBeUndefined();
+    expect(await service.me(PERSON, "zmij/teleclaude")).toEqual({
+      signedIn: false,
+      expired: true,
+      login: "octo7001",
+      avatar: "https://avatars.example.test/7001",
+    });
+    github.tokenFailure = undefined;
+    // Signing in again replaces the expired link.
+    expect(await signIn(service)).toMatchObject({ ok: true });
+    expect(await service.me(PERSON, "zmij/teleclaude")).toMatchObject({ signedIn: true });
+  });
+
+  it("keeps a link when GitHub can't be reached for a refresh", async () => {
+    const service = users();
+    await signIn(service);
+    clock.now += 8 * 3600_000;
+    github.tokenFailure = new Response("oops", { status: 502 });
+    expect(await service.token(PERSON)).toBeUndefined();
+    expect(store.githubUsers.get(PERSON)?.state).toBe("active");
+  });
+
+  it("revokes the grant on sign-out and when a person loses access", async () => {
+    const service = users();
+    await signIn(service);
+    const token = (await service.token(PERSON))?.reveal();
+    expect(await service.signOut(PERSON)).toBe(true);
+    expect(github.revoked).toEqual([token]);
+    expect(await service.me(PERSON, "zmij/teleclaude")).toEqual({ signedIn: false });
+    expect(await service.signOut(PERSON)).toBe(false);
+    await signIn(service);
+    await service.forgetWithoutAccess((userId) => userId !== PERSON);
+    expect(store.githubUsers.get(PERSON)).toBeUndefined();
+    expect(github.revoked).toHaveLength(2);
+  });
+
+  it("answers canWrite from the person's own permission, and caches it for a while", async () => {
+    const service = users();
+    await signIn(service);
+    github.push = false;
+    expect((await service.me(PERSON, "zmij/teleclaude")).canWrite).toBe(false);
+    github.push = true;
+    expect((await service.me(PERSON, "zmij/teleclaude")).canWrite).toBe(false);
+    clock.now += 5 * 60_000 + 1;
+    expect((await service.me(PERSON, "zmij/teleclaude")).canWrite).toBe(true);
+    expect((await service.me(PERSON, "zmij/other")).canWrite).toBe(false);
+  });
+
+  it("drops links when the key changes, and refuses to work without the client secret", async () => {
+    await signIn(users());
+    const key = path.join(root, "keys", "github-user-key");
+    await writeFile(key, Buffer.alloc(32, 1));
+    const fresh = users();
+    expect(await fresh.me(PERSON, "zmij/teleclaude")).toEqual({ signedIn: false });
+    expect(store.githubUsers.get(PERSON)).toBeUndefined();
+    await rm(path.join(root, "secret"));
+    expect(await signIn(fresh)).toMatchObject({ ok: false, reason: "unavailable" });
+    expect(logs.join("\n")).not.toContain("fake-client-secret");
+  });
+
+  it("drops stored links when the key file is gone and a new one is created", async () => {
+    await signIn(users());
+    await rm(path.join(root, "keys", "github-user-key"));
+    const fresh = users();
+    expect(await fresh.me(PERSON, "zmij/teleclaude")).toEqual({ signedIn: false });
+    expect(store.githubUsers.userIds()).toEqual([]);
+  });
+});

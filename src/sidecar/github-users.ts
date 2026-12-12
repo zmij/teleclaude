@@ -1,0 +1,756 @@
+/**
+ * GitHub sign-in for Mini Apps, phase 1 (docs/design/github-user-sign-in.md):
+ * a person signs in to GitHub as themselves inside the Mini App, with the
+ * GitHub App's web flow (authorization code + PKCE S256), and the sidecar
+ * keeps their tokens, encrypted, so apps can later ask for write actions in
+ * their name (approve, phase 2: `token()` is the seam).
+ *
+ * Tokens exist in plain form only inside a Secret, for the length of a request
+ * to GitHub. They never go into the store unencrypted, nor into logs, errors,
+ * IPC or answers to the page. The client secret and the key are read from the
+ * files the config names.
+ */
+
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { Secret } from "../shared/config.js";
+import type { GithubUserAuthConfig } from "../shared/github-access.js";
+import type { GithubUserRow, GithubUserStore } from "./github-user-store.js";
+
+/** GitHub's web origin (sign-in, token exchange) and API origin: the only hosts asked. */
+export const GITHUB_WEB = "https://github.com";
+export const GITHUB_API = "https://api.github.com";
+/** A sign-in started and not finished within this long is void. */
+export const SIGN_IN_TTL_MS = 10 * 60 * 1000;
+/** Tokens this close to their expiry are refreshed before use. */
+export const REFRESH_AHEAD_MS = 5 * 60 * 1000;
+/** How long a person's write permission on a repository is remembered. */
+export const CAN_WRITE_TTL_MS = 5 * 60 * 1000;
+/** At most this many sign-ins wait at once (the oldest go first), and this many per person. */
+const MAX_PENDING = 500;
+const MAX_PENDING_PER_USER = 5;
+/** How long a request to GitHub may take. */
+const TIMEOUT_MS = 15_000;
+/** The client secret is read again after this long (it may be rotated). */
+const SECRET_REREAD_MS = 60_000;
+const KEY_BYTES = 32;
+
+/** Why a sign-in didn't complete (shown to the page as `#github=failed:<reason>`). */
+export type SignInFailure =
+  | "denied" // the person refused on GitHub
+  | "expired" // unknown, used or expired state
+  | "mismatch" // another session, person or app than the one that started it
+  | "github" // GitHub refused the code or didn't answer
+  | "unavailable"; // the client secret or the key couldn't be read
+
+export interface StartedSignIn {
+  /** GitHub's authorize URL, to navigate the page to. */
+  url: string;
+}
+
+export interface MeAnswer {
+  signedIn: boolean;
+  login?: string;
+  avatar?: string;
+  /** The person's own push permission on the route's repository (signed in only). */
+  canWrite?: boolean;
+  /** The link expired (its refresh token was refused): sign in again. */
+  expired?: boolean;
+}
+
+export interface GithubUsersDeps {
+  config: GithubUserAuthConfig;
+  store: GithubUserStore;
+  /** Replaced in tests; never the real network there. */
+  fetch?: typeof fetch;
+  readFile?: (file: string) => Promise<Buffer>;
+  /** Creates the key file (mode 600; fails if it exists). */
+  createKeyFile?: (file: string, key: Buffer) => Promise<void>;
+  now?: () => number;
+  /** Logged: events and ids, never a token, a code or the state. */
+  log?: (
+    level: "info" | "warn",
+    event: string,
+    text: string,
+    attributes: Record<string, string | number>,
+  ) => void;
+}
+
+interface PendingSignIn {
+  userId: number;
+  app: string;
+  sessionHash: string;
+  redirectUri: string;
+  returnTo: string;
+  verifier: string;
+  expiresAt: number;
+}
+
+interface TokenAnswer {
+  accessToken: Secret;
+  accessExpiresAt?: number;
+  refreshToken?: Secret;
+  refreshExpiresAt?: number;
+}
+
+export class GithubUsers {
+  readonly #deps: GithubUsersDeps;
+  readonly #fetch: typeof fetch;
+  readonly #now: () => number;
+  readonly #pending = new Map<string, PendingSignIn>();
+  /** Refreshes in flight, per person: two requests never spend the same refresh token. */
+  readonly #refreshing = new Map<number, Promise<Secret | undefined>>();
+  readonly #canWrite = new Map<string, { value: boolean; at: number }>();
+  #key: Promise<Buffer | undefined> | undefined;
+  #secret: { value: Secret; at: number } | undefined;
+
+  constructor(deps: GithubUsersDeps) {
+    this.#deps = deps;
+    this.#fetch = deps.fetch ?? fetch;
+    this.#now = deps.now ?? Date.now;
+  }
+
+  /** The write actions apps may offer (`user-auth.actions`). */
+  get actions(): readonly string[] {
+    return this.#deps.config.actions;
+  }
+
+  /**
+   * Starts a sign-in for a person in an app session: the authorize URL to
+   * navigate to. The state is random, single-use, bound to the person, the
+   * app and the session, and lives 10 minutes in memory only.
+   */
+  start(input: {
+    userId: number;
+    app: string;
+    sessionHash: string;
+    redirectUri: string;
+    returnTo: string;
+  }): StartedSignIn {
+    this.#prune();
+    const mine = [...this.#pending.entries()].filter(([, entry]) => entry.userId === input.userId);
+    for (const [state] of mine.slice(0, Math.max(0, mine.length - MAX_PENDING_PER_USER + 1))) {
+      this.#pending.delete(state);
+    }
+    while (this.#pending.size >= MAX_PENDING) {
+      const oldest = this.#pending.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.#pending.delete(oldest);
+    }
+    const state = randomBytes(32).toString("base64url");
+    const verifier = randomBytes(32).toString("base64url");
+    this.#pending.set(state, {
+      ...input,
+      verifier,
+      expiresAt: this.#now() + SIGN_IN_TTL_MS,
+    });
+    const url = new URL("/login/oauth/authorize", GITHUB_WEB);
+    url.search = new URLSearchParams({
+      client_id: this.#deps.config.clientId,
+      redirect_uri: input.redirectUri,
+      state,
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+    }).toString();
+    this.#log("info", "github.signin.started", "a GitHub sign-in started", {
+      user: input.userId,
+      app: input.app,
+    });
+    return { url: url.toString() };
+  }
+
+  /**
+   * Finishes a sign-in from the callback: the state is taken (once) and must
+   * belong to this person, app and session; the code is redeemed with the
+   * client secret and the PKCE verifier, and the person's GitHub account read.
+   */
+  async finish(input: {
+    state: string;
+    code?: string;
+    error?: string;
+    userId: number;
+    app: string;
+    sessionHash: string;
+  }): Promise<
+    | { ok: true; returnTo: string; login: string }
+    | { ok: false; reason: SignInFailure; returnTo?: string }
+  > {
+    const pending = this.#take(input.state);
+    if (pending === undefined) {
+      return this.#failed("expired", input);
+    }
+    if (
+      pending.userId !== input.userId ||
+      pending.app !== input.app ||
+      !sameText(pending.sessionHash, input.sessionHash)
+    ) {
+      return this.#failed("mismatch", input, pending.returnTo);
+    }
+    if (input.error !== undefined || input.code === undefined) {
+      return this.#failed("denied", input, pending.returnTo);
+    }
+    const secret = await this.#clientSecret();
+    const key = await this.#keyBuffer();
+    if (secret === undefined || key === undefined) {
+      return this.#failed("unavailable", input, pending.returnTo);
+    }
+    const tokens = await this.#exchange(
+      {
+        client_id: this.#deps.config.clientId,
+        client_secret: secret.reveal(),
+        code: input.code,
+        redirect_uri: pending.redirectUri,
+        code_verifier: pending.verifier,
+      },
+      "code",
+    );
+    if (!tokens.ok) {
+      return this.#failed("github", input, pending.returnTo);
+    }
+    const user = await this.#user(tokens.value.accessToken);
+    if (user === undefined) {
+      return this.#failed("github", input, pending.returnTo);
+    }
+    const now = this.#now();
+    this.#deps.store.put({
+      userId: input.userId,
+      githubId: user.id,
+      login: user.login,
+      ...(user.avatar !== undefined && { avatar: user.avatar }),
+      ...this.#sealed(key, input.userId, tokens.value),
+      state: "active",
+      createdAt: now,
+      lastUsedAt: now,
+    });
+    this.#forgetCanWrite(input.userId);
+    this.#log("info", "github.signin.done", "a person signed in to GitHub", {
+      user: input.userId,
+      app: input.app,
+      login: user.login,
+    });
+    return { ok: true, returnTo: pending.returnTo, login: user.login };
+  }
+
+  /** The person's sign-in as an app may show it, and their write permission on `repo`. */
+  async me(userId: number, repo: string): Promise<MeAnswer> {
+    const row = this.#deps.store.get(userId);
+    if (row === undefined || row.state === "pending") {
+      return { signedIn: false };
+    }
+    const shown = { login: row.login, ...(row.avatar !== undefined && { avatar: row.avatar }) };
+    if (row.state === "expired") {
+      return { signedIn: false, expired: true, ...shown };
+    }
+    const token = await this.token(userId);
+    if (token === undefined) {
+      const now = this.#deps.store.get(userId);
+      return now?.state === "expired"
+        ? { signedIn: false, expired: true, ...shown }
+        : { signedIn: false };
+    }
+    return { signedIn: true, ...shown, canWrite: await this.#canWriteTo(userId, repo, token) };
+  }
+
+  /**
+   * The person's access token, refreshed first when it is due (under a
+   * per-person lock); undefined when not signed in, expired or unreadable.
+   * Phase 2's write actions use it.
+   */
+  async token(userId: number): Promise<Secret | undefined> {
+    const running = this.#refreshing.get(userId);
+    if (running !== undefined) {
+      return running;
+    }
+    const row = this.#deps.store.get(userId);
+    if (row === undefined || row.state !== "active") {
+      return undefined;
+    }
+    const key = await this.#keyBuffer();
+    if (key === undefined) {
+      return undefined;
+    }
+    // Another request may have started a refresh while this one waited for the key.
+    const started = this.#refreshing.get(userId);
+    if (started !== undefined) {
+      return started;
+    }
+    const current = this.#deps.store.get(userId);
+    if (current === undefined || current.state !== "active") {
+      return undefined;
+    }
+    const access = this.#open(key, userId, current.accessToken);
+    if (access === undefined) {
+      return undefined;
+    }
+    const now = this.#now();
+    if (current.accessExpiresAt === undefined || current.accessExpiresAt - now > REFRESH_AHEAD_MS) {
+      this.#deps.store.touch(userId, now);
+      return access;
+    }
+    const refresh = this.#refresh(key, current).finally(() => {
+      this.#refreshing.delete(userId);
+    });
+    this.#refreshing.set(userId, refresh);
+    return refresh;
+  }
+
+  /**
+   * Signs a person out: the link is deleted, and the grant revoked on GitHub
+   * (which ends every token of the app for them). The link goes even when
+   * GitHub can't be reached; that is logged.
+   */
+  async signOut(
+    userId: number,
+    why: "signed-out" | "lost-access" = "signed-out",
+  ): Promise<boolean> {
+    const row = this.#deps.store.get(userId);
+    if (row === undefined) {
+      return false;
+    }
+    const key = await this.#keyBuffer();
+    const access = key === undefined ? undefined : this.#open(key, userId, row.accessToken);
+    this.#deps.store.delete(userId);
+    this.#forgetCanWrite(userId);
+    const secret = await this.#clientSecret();
+    let revoked = false;
+    if (access !== undefined && secret !== undefined) {
+      try {
+        const response = await this.#fetch(
+          new URL(
+            `/applications/${encodeURIComponent(this.#deps.config.clientId)}/grant`,
+            GITHUB_API,
+          ),
+          {
+            method: "DELETE",
+            redirect: "error",
+            signal: AbortSignal.timeout(TIMEOUT_MS),
+            headers: {
+              ...apiHeaders(),
+              authorization: `Basic ${Buffer.from(`${this.#deps.config.clientId}:${secret.reveal()}`).toString("base64")}`,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ access_token: access.reveal() }),
+          },
+        );
+        await response.body?.cancel().catch(() => undefined);
+        // 404: the grant was already gone (revoked on GitHub's settings page).
+        revoked = response.status === 204 || response.status === 404;
+      } catch (cause) {
+        this.#log("warn", "github.signout.unrevoked", "GitHub didn't answer the revocation", {
+          user: userId,
+          error: (cause as Error).name,
+        });
+      }
+    }
+    this.#log("info", "github.signout", "a person's GitHub sign-in was removed", {
+      user: userId,
+      why,
+      revoked: revoked ? "yes" : "no",
+    });
+    return true;
+  }
+
+  /** Signs out everyone who no longer has access to the bot. */
+  async forgetWithoutAccess(hasAccess: (userId: number) => boolean): Promise<void> {
+    for (const userId of this.#deps.store.userIds()) {
+      if (!hasAccess(userId)) {
+        await this.signOut(userId, "lost-access");
+      }
+    }
+  }
+
+  async #refresh(key: Buffer, row: GithubUserRow): Promise<Secret | undefined> {
+    const now = this.#now();
+    const refresh =
+      row.refreshToken === undefined ? undefined : this.#open(key, row.userId, row.refreshToken);
+    if (
+      refresh === undefined ||
+      (row.refreshExpiresAt !== undefined && row.refreshExpiresAt <= now)
+    ) {
+      this.#expire(row.userId, "the refresh token ran out");
+      return undefined;
+    }
+    const secret = await this.#clientSecret();
+    if (secret === undefined) {
+      return undefined;
+    }
+    const tokens = await this.#exchange(
+      {
+        client_id: this.#deps.config.clientId,
+        client_secret: secret.reveal(),
+        grant_type: "refresh_token",
+        refresh_token: refresh.reveal(),
+      },
+      "refresh",
+    );
+    if (!tokens.ok) {
+      if (tokens.refused) {
+        this.#expire(row.userId, "GitHub refused the refresh token");
+      }
+      return undefined;
+    }
+    this.#deps.store.put({
+      ...row,
+      ...this.#sealed(key, row.userId, {
+        ...tokens.value,
+        // GitHub always returns a new refresh token; keep the old one only if it didn't.
+        ...(tokens.value.refreshToken === undefined && { refreshToken: refresh }),
+      }),
+      lastUsedAt: now,
+    });
+    this.#log("info", "github.token.refreshed", "a person's GitHub token was refreshed", {
+      user: row.userId,
+    });
+    return tokens.value.accessToken;
+  }
+
+  #expire(userId: number, text: string): void {
+    this.#deps.store.setState(userId, "expired");
+    this.#forgetCanWrite(userId);
+    this.#log("info", "github.signin.expired", text, { user: userId });
+  }
+
+  async #canWriteTo(userId: number, repo: string, token: Secret): Promise<boolean> {
+    const cacheKey = `${userId}:${repo.toLowerCase()}`;
+    const now = this.#now();
+    const cached = this.#canWrite.get(cacheKey);
+    if (cached !== undefined && now - cached.at < CAN_WRITE_TTL_MS) {
+      return cached.value;
+    }
+    const [owner = "", name = ""] = repo.toLowerCase().split("/");
+    try {
+      const response = await this.#fetch(
+        new URL(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, GITHUB_API),
+        {
+          redirect: "error",
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+          headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` },
+        },
+      );
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => undefined);
+        // 404: the GitHub App isn't installed there, or the person can't see it.
+        const value = false;
+        this.#canWrite.set(cacheKey, { value, at: now });
+        return value;
+      }
+      const body = (await response.json()) as { permissions?: { push?: unknown } };
+      const value = body.permissions?.push === true;
+      this.#canWrite.set(cacheKey, { value, at: now });
+      return value;
+    } catch {
+      return false;
+    }
+  }
+
+  #forgetCanWrite(userId: number): void {
+    for (const key of [...this.#canWrite.keys()]) {
+      if (key.startsWith(`${userId}:`)) {
+        this.#canWrite.delete(key);
+      }
+    }
+  }
+
+  /** GitHub's token endpoint: a code or a refresh token for a pair of tokens. */
+  async #exchange(
+    form: Record<string, string>,
+    kind: "code" | "refresh",
+  ): Promise<{ ok: true; value: TokenAnswer } | { ok: false; refused: boolean }> {
+    let response: Response;
+    try {
+      response = await this.#fetch(new URL("/login/oauth/access_token", GITHUB_WEB), {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: {
+          accept: "application/json",
+          "content-type": "application/x-www-form-urlencoded",
+          "user-agent": "teleclaude",
+        },
+        body: new URLSearchParams(form).toString(),
+      });
+    } catch (cause) {
+      this.#log("warn", "github.token.failed", `GitHub didn't answer the ${kind} exchange`, {
+        error: (cause as Error).name,
+      });
+      return { ok: false, refused: false };
+    }
+    let body: Record<string, unknown> | undefined;
+    try {
+      body = (await response.json()) as Record<string, unknown>;
+    } catch {
+      body = undefined;
+    }
+    const now = this.#now();
+    const access = body?.access_token;
+    if (
+      response.status !== 200 ||
+      typeof access !== "string" ||
+      access === "" ||
+      /\s/.test(access)
+    ) {
+      // GitHub answers 200 with {"error": "bad_verification_code" | "bad_refresh_token" | ...}.
+      const code = typeof body?.error === "string" ? body.error : `status ${response.status}`;
+      this.#log("warn", "github.token.refused", `GitHub refused the ${kind} exchange`, {
+        error: code.slice(0, 64),
+      });
+      return {
+        ok: false,
+        refused: response.status === 200 && typeof body?.error === "string",
+      };
+    }
+    const seconds = (value: unknown): number | undefined =>
+      typeof value === "number" && Number.isFinite(value) && value > 0 ? value * 1000 : undefined;
+    const accessIn = seconds(body?.expires_in);
+    const refreshIn = seconds(body?.refresh_token_expires_in);
+    const refresh = body?.refresh_token;
+    return {
+      ok: true,
+      value: {
+        accessToken: new Secret(access),
+        ...(accessIn !== undefined && { accessExpiresAt: now + accessIn }),
+        ...(typeof refresh === "string" && refresh !== "" && { refreshToken: new Secret(refresh) }),
+        ...(refreshIn !== undefined && { refreshExpiresAt: now + refreshIn }),
+      },
+    };
+  }
+
+  async #user(token: Secret): Promise<{ id: number; login: string; avatar?: string } | undefined> {
+    try {
+      const response = await this.#fetch(new URL("/user", GITHUB_API), {
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` },
+      });
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => undefined);
+        this.#log("warn", "github.user.failed", "GitHub didn't tell who signed in", {
+          status: response.status,
+        });
+        return undefined;
+      }
+      const body = (await response.json()) as {
+        id?: unknown;
+        login?: unknown;
+        avatar_url?: unknown;
+      };
+      if (
+        typeof body.id !== "number" ||
+        typeof body.login !== "string" ||
+        !/^[A-Za-z0-9-]{1,39}$/.test(body.login)
+      ) {
+        return undefined;
+      }
+      const avatar =
+        typeof body.avatar_url === "string" && body.avatar_url.startsWith("https://")
+          ? body.avatar_url
+          : undefined;
+      return { id: body.id, login: body.login, ...(avatar !== undefined && { avatar }) };
+    } catch (cause) {
+      this.#log("warn", "github.user.failed", "GitHub didn't answer", {
+        error: (cause as Error).name,
+      });
+      return undefined;
+    }
+  }
+
+  #take(state: string): PendingSignIn | undefined {
+    this.#prune();
+    const pending = this.#pending.get(state);
+    this.#pending.delete(state);
+    return pending;
+  }
+
+  #prune(): void {
+    const now = this.#now();
+    for (const [state, entry] of this.#pending) {
+      if (entry.expiresAt <= now) {
+        this.#pending.delete(state);
+      }
+    }
+  }
+
+  #failed(
+    reason: SignInFailure,
+    input: { userId: number; app: string },
+    returnTo?: string,
+  ): { ok: false; reason: SignInFailure; returnTo?: string } {
+    this.#log("info", "github.signin.failed", `a GitHub sign-in didn't complete: ${reason}`, {
+      user: input.userId,
+      app: input.app,
+      reason,
+    });
+    return { ok: false, reason, ...(returnTo !== undefined && { returnTo }) };
+  }
+
+  /** Encrypts a token pair for the store. */
+  #sealed(
+    key: Buffer,
+    userId: number,
+    tokens: TokenAnswer,
+  ): Pick<GithubUserRow, "accessToken" | "accessExpiresAt" | "refreshToken" | "refreshExpiresAt"> {
+    return {
+      accessToken: seal(key, userId, tokens.accessToken),
+      ...(tokens.accessExpiresAt !== undefined && { accessExpiresAt: tokens.accessExpiresAt }),
+      ...(tokens.refreshToken !== undefined && {
+        refreshToken: seal(key, userId, tokens.refreshToken),
+      }),
+      ...(tokens.refreshExpiresAt !== undefined && { refreshExpiresAt: tokens.refreshExpiresAt }),
+    };
+  }
+
+  /** Decrypts a stored token; a link that doesn't open (another key) is dropped. */
+  #open(key: Buffer, userId: number, sealed: string): Secret | undefined {
+    const opened = open(key, userId, sealed);
+    if (opened === undefined) {
+      this.#deps.store.delete(userId);
+      this.#forgetCanWrite(userId);
+      this.#log(
+        "warn",
+        "github.signin.unreadable",
+        "a stored GitHub sign-in couldn't be decrypted; dropped",
+        {
+          user: userId,
+        },
+      );
+    }
+    return opened;
+  }
+
+  async #clientSecret(): Promise<Secret | undefined> {
+    const now = this.#now();
+    if (this.#secret !== undefined && now - this.#secret.at < SECRET_REREAD_MS) {
+      return this.#secret.value;
+    }
+    try {
+      const raw = (await (this.#deps.readFile ?? readFile)(this.#deps.config.clientSecretFile))
+        .toString("utf8")
+        .trim();
+      if (raw === "" || /\s/.test(raw)) {
+        throw Object.assign(new Error("empty"), { name: "Empty" });
+      }
+      this.#secret = { value: new Secret(raw), at: now };
+      return this.#secret.value;
+    } catch (cause) {
+      // Only the error's kind: the file's contents are the secret.
+      this.#log("warn", "github.secret.failed", "the GitHub App's client secret couldn't be read", {
+        error: (cause as Error).name,
+      });
+      return undefined;
+    }
+  }
+
+  /** The encryption key, read once; created (mode 600) when the file doesn't exist. */
+  #keyBuffer(): Promise<Buffer | undefined> {
+    this.#key ??= this.#loadKey().then((key) => {
+      if (key === undefined) {
+        // Try again on the next request (the file may be fixed meanwhile).
+        this.#key = undefined;
+      }
+      return key;
+    });
+    return this.#key;
+  }
+
+  async #loadKey(): Promise<Buffer | undefined> {
+    const file = this.#deps.config.keyFile;
+    const read = this.#deps.readFile ?? readFile;
+    try {
+      const key = await read(file);
+      if (key.length !== KEY_BYTES) {
+        this.#log("warn", "github.key.failed", `the key file must hold ${KEY_BYTES} bytes`, {});
+        return undefined;
+      }
+      return key;
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.#log("warn", "github.key.failed", "the key file couldn't be read", {
+          error: (cause as Error).name,
+        });
+        return undefined;
+      }
+    }
+    const key = randomBytes(KEY_BYTES);
+    try {
+      await (this.#deps.createKeyFile ?? createKeyFile)(file, key);
+    } catch (cause) {
+      this.#log("warn", "github.key.failed", "the key file couldn't be created", {
+        error: (cause as Error).name,
+      });
+      return undefined;
+    }
+    // Links encrypted under a key that is gone can't be read any more.
+    if (this.#deps.store.userIds().length > 0) {
+      this.#deps.store.clear();
+      this.#log("warn", "github.key.created", "a new key: stored GitHub sign-ins were dropped", {});
+    } else {
+      this.#log("info", "github.key.created", "created the key for GitHub sign-ins", {});
+    }
+    return key;
+  }
+
+  #log(
+    level: "info" | "warn",
+    event: string,
+    text: string,
+    attributes: Record<string, string | number>,
+  ): void {
+    this.#deps.log?.(level, event, text, attributes);
+  }
+}
+
+function apiHeaders(): Record<string, string> {
+  return {
+    accept: "application/vnd.github+json",
+    "x-github-api-version": "2022-11-28",
+    "user-agent": "teleclaude",
+  };
+}
+
+function sameText(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+/** AES-256-GCM with a fresh nonce; the user id is associated data. base64url(nonce|tag|data). */
+export function seal(key: Buffer, userId: number, value: Secret): string {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  cipher.setAAD(Buffer.from(`github-user:${userId}`));
+  const data = Buffer.concat([cipher.update(value.reveal(), "utf8"), cipher.final()]);
+  return Buffer.concat([nonce, cipher.getAuthTag(), data]).toString("base64url");
+}
+
+export function open(key: Buffer, userId: number, sealed: string): Secret | undefined {
+  try {
+    const raw = Buffer.from(sealed, "base64url");
+    if (raw.length < 29) {
+      return undefined;
+    }
+    const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+    decipher.setAAD(Buffer.from(`github-user:${userId}`));
+    decipher.setAuthTag(raw.subarray(12, 28));
+    const text = Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString(
+      "utf8",
+    );
+    return new Secret(text);
+  } catch {
+    return undefined;
+  }
+}
+
+async function createKeyFile(file: string, key: Buffer): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  // wx: never overwrite a key that appeared meanwhile.
+  await writeFile(file, key, { mode: 0o600, flag: "wx" });
+}

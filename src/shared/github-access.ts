@@ -17,6 +17,28 @@ export interface GithubAccessConfig {
   token: GithubTokenSource;
   /** Repositories apps may read, as lower-case owner/name (deny by default). */
   repos: string[];
+  /** People signing in to GitHub as themselves inside Mini Apps (`user-auth:`), when set. */
+  userAuth?: GithubUserAuthConfig;
+}
+
+/** Write actions apps may offer signed-in people; only these exist. */
+export const GITHUB_USER_ACTIONS = ["approve"] as const;
+export type GithubUserAction = (typeof GITHUB_USER_ACTIONS)[number];
+
+/**
+ * `github.user-auth:` (docs/design/github-user-sign-in.md): the bot's GitHub
+ * App, whose web sign-in people use inside the bot's Mini Apps. The config
+ * names files, never their contents.
+ */
+export interface GithubUserAuthConfig {
+  /** The GitHub App's client id (public; it is in every sign-in URL). */
+  clientId: string;
+  /** A file holding the GitHub App's client secret (mode 600). */
+  clientSecretFile: string;
+  /** A file holding the 32-byte key the people's tokens are encrypted with; created on first use. */
+  keyFile: string;
+  /** The write actions apps may offer. */
+  actions: GithubUserAction[];
 }
 
 /** owner/name, as GitHub allows them. */
@@ -25,7 +47,17 @@ export const GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1
 /** Default lifetime of a token-command's token (GitHub App installation tokens last 60 minutes). */
 export const DEFAULT_TOKEN_TTL_MINUTES = 50;
 
-const KEYS = ["token-env", "token-file", "token-command", "token-ttl-minutes", "repos"];
+const KEYS = [
+  "token-env",
+  "token-file",
+  "token-command",
+  "token-ttl-minutes",
+  "repos",
+  "user-auth",
+];
+const USER_AUTH_KEYS = ["client-id", "client-secret-file", "key-file", "actions"];
+/** GitHub client ids: an App's (Iv1./Iv23…) or an OAuth app's (hex). */
+const CLIENT_ID = /^[A-Za-z0-9.]{8,64}$/;
 
 /**
  * Parses `github:`. `resolvePath` makes token-file absolute (as the config's
@@ -105,5 +137,57 @@ export function parseGithubAccess(
       list.push(lower);
     }
   }
-  return { token, repos: list };
+  const userAuth =
+    map["user-auth"] === undefined || map["user-auth"] === null
+      ? undefined
+      : parseUserAuth(map["user-auth"], `${where}.user-auth`, resolvePath);
+  return { token, repos: list, ...(userAuth !== undefined && { userAuth }) };
+}
+
+function parseUserAuth(
+  value: unknown,
+  where: string,
+  resolvePath: (file: string, where: string) => string,
+): GithubUserAuthConfig {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be a map`);
+  }
+  const map = value as Record<string, unknown>;
+  for (const key of Object.keys(map)) {
+    if (!USER_AUTH_KEYS.includes(key)) {
+      throw new Error(`${where}: unknown ${key} (${USER_AUTH_KEYS.join(", ")})`);
+    }
+  }
+  const clientId = map["client-id"];
+  if (typeof clientId !== "string" || !CLIENT_ID.test(clientId)) {
+    throw new Error(`${where}.client-id must be the GitHub App's client id`);
+  }
+  const file = (key: string): string => {
+    const raw = map[key];
+    if (typeof raw !== "string" || raw.trim() === "") {
+      throw new Error(`${where}.${key} must be the path of a file`);
+    }
+    return resolvePath(raw.trim(), `${where}.${key}`);
+  };
+  const clientSecretFile = file("client-secret-file");
+  const keyFile = file("key-file");
+  if (clientSecretFile === keyFile) {
+    throw new Error(`${where}: client-secret-file and key-file must be different files`);
+  }
+  const rawActions = map.actions ?? [];
+  if (!Array.isArray(rawActions)) {
+    throw new Error(`${where}.actions must be a list of ${GITHUB_USER_ACTIONS.join(", ")}`);
+  }
+  const actions: GithubUserAction[] = [];
+  for (const action of rawActions) {
+    if (!(GITHUB_USER_ACTIONS as readonly unknown[]).includes(action)) {
+      throw new Error(
+        `${where}.actions: ${JSON.stringify(action)} is not one of ${GITHUB_USER_ACTIONS.join(", ")}`,
+      );
+    }
+    if (!actions.includes(action as GithubUserAction)) {
+      actions.push(action as GithubUserAction);
+    }
+  }
+  return { clientId, clientSecretFile, keyFile, actions };
 }

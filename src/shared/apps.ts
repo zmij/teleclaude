@@ -114,6 +114,12 @@ export interface AppRoute {
     | { type: "storage"; ns: string; op: StorageOp }
     /** Read-only GitHub REST reads for one repository, with the bot's token (#186). */
     | { type: "github"; repo: string }
+    /**
+     * GitHub sign-in as the person (docs/design/github-user-sign-in.md): `me`,
+     * `start`, `signout` (and the bot's allowed write actions) for one
+     * repository. Each sub-path has its own method, so the route's is unused.
+     */
+    | { type: "github-user"; repo: string }
     | ModelHandler;
 }
 
@@ -1030,9 +1036,17 @@ function parseRoutes(
       }
     }
     const rawHandler = route.handler as Record<string, unknown> | null | undefined;
+    const githubUser =
+      rawHandler !== null && typeof rawHandler === "object" && rawHandler.type === "github-user";
+    if (githubUser && route.method !== undefined) {
+      errors.push(`${at}.method: github-user routes have a method per sub-path; leave it out`);
+      continue;
+    }
     const method =
       route.method ??
-      (rawHandler !== null && typeof rawHandler === "object" && rawHandler.type === "github"
+      (rawHandler !== null &&
+      typeof rawHandler === "object" &&
+      (rawHandler.type === "github" || githubUser)
         ? "GET"
         : "POST");
     if (method !== "GET" && method !== "POST") {
@@ -1113,6 +1127,24 @@ function parseRoutes(
         };
         break;
       }
+      case "github-user": {
+        const known = Object.keys(handler).filter((key) => !["type", "repo"].includes(key));
+        if (known.length > 0) {
+          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, repo)`);
+        }
+        const repo = handler.repo;
+        if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
+          errors.push(`${at}.handler.repo must be the owner/name of a GitHub repository`);
+          continue;
+        }
+        routes[name] = {
+          method,
+          access,
+          limits,
+          handler: { type: "github-user", repo: repo.toLowerCase() },
+        };
+        break;
+      }
       case "triage":
       case "delegate":
       case "agent": {
@@ -1127,7 +1159,7 @@ function parseRoutes(
         break;
       default:
         errors.push(
-          `${at}.handler.type must be static-json, storage, github, triage, delegate or agent`,
+          `${at}.handler.type must be static-json, storage, github, github-user, triage, delegate or agent`,
         );
     }
   }

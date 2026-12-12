@@ -77,6 +77,7 @@ import { CommandTopics } from "./command-topics.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
 import { DmThreads, DmTopics, dmTopicPort } from "./dm-topics.js";
 import { GithubProxy } from "./github-proxy.js";
+import { GithubUsers } from "./github-users.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { checkInitData, webAppKey } from "./init-data.js";
@@ -3165,6 +3166,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             } else {
               log.debug(event, text, attributes);
             }
+          },
+        }),
+      }),
+      ...(bot.github?.userAuth !== undefined && {
+        githubUsers: new GithubUsers({
+          config: bot.github.userAuth,
+          store: store.githubUsers,
+          ...(deps.githubFetch !== undefined && { fetch: deps.githubFetch }),
+          log: (level, event, text, attributes) => {
+            events.child("apps")[level](event, text, attributes);
           },
         }),
       }),

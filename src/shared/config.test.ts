@@ -953,6 +953,58 @@ describe("github", () => {
   ])("refuses %s", (_name, body, message) => {
     expect(() => parseConfig(bot(body))).toThrow(message);
   });
+
+  const userAuth = (body: string) =>
+    bot(`      token-env: GH\n      repos: [zmij/teleclaude]\n      user-auth:\n${body}`);
+
+  it("takes user-auth: the GitHub App's client id, its secret's file, a key file and the actions", () => {
+    const config = parseConfig(
+      userAuth(
+        "        client-id: Iv23liFAKEFAKE00\n" +
+          "        client-secret-file: ~/.config/teleclaude/gh-app-secret\n" +
+          "        key-file: /srv/keys/gh-user-key\n" +
+          "        actions: [approve, approve]\n",
+      ),
+    );
+    expect(config.bots.get("a")?.github?.userAuth).toEqual({
+      clientId: "Iv23liFAKEFAKE00",
+      clientSecretFile: path.join(homedir(), ".config/teleclaude/gh-app-secret"),
+      keyFile: "/srv/keys/gh-user-key",
+      actions: ["approve"],
+    });
+    const signInOnly = parseConfig(
+      userAuth(
+        "        client-id: Iv23liFAKEFAKE00\n        client-secret-file: /a\n        key-file: /b\n",
+      ),
+    );
+    expect(signInOnly.bots.get("a")?.github?.userAuth?.actions).toEqual([]);
+  });
+
+  it.each([
+    ["no client id", "        client-secret-file: /a\n        key-file: /b\n", /client-id/],
+    [
+      "no secret file",
+      "        client-id: Iv23liFAKEFAKE00\n        key-file: /b\n",
+      /client-secret-file/,
+    ],
+    [
+      "the same file twice",
+      "        client-id: Iv23liFAKEFAKE00\n        client-secret-file: /a\n        key-file: /a\n",
+      /different/,
+    ],
+    [
+      "an action that doesn't exist",
+      "        client-id: Iv23liFAKEFAKE00\n        client-secret-file: /a\n        key-file: /b\n        actions: [merge]\n",
+      /merge/,
+    ],
+    [
+      "a secret in the config",
+      "        client-id: Iv23liFAKEFAKE00\n        client-secret: abc\n        client-secret-file: /a\n        key-file: /b\n",
+      /unknown client-secret/,
+    ],
+  ])("refuses user-auth with %s", (_name, body, message) => {
+    expect(() => parseConfig(userAuth(body))).toThrow(message);
+  });
 });
 
 describe("resolveBot", () => {

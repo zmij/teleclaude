@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { FakeGithub } from "../../test/fixtures/fake-github.js";
 import { type AppRequestEvent, type AppsConfig, DAY_MS, parseAppsAction } from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
@@ -12,6 +13,7 @@ import { SDK_JS } from "./app-sdk.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsError, AppsService, type LinkDelivery, type SharedLinkPost } from "./apps-service.js";
 import { GithubProxy } from "./github-proxy.js";
+import { GithubUsers } from "./github-users.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { route } from "./routing.js";
 import { MessageStore } from "./store.js";
@@ -79,7 +81,11 @@ interface Harness {
 
 let h: Harness;
 
-async function harness(config: Partial<AppsConfig> = {}, github?: GithubProxy): Promise<Harness> {
+async function harness(
+  config: Partial<AppsConfig> = {},
+  github?: GithubProxy,
+  githubUsers?: (store: MessageStore, root: string) => GithubUsers,
+): Promise<Harness> {
   const root = await mkdtemp(path.join(tmpdir(), "apps-"));
   const store = MessageStore.open(path.join(root, "bot.sqlite"));
   store.grant({ id: FRIEND, name: "Friend" }, "dm");
@@ -140,6 +146,7 @@ async function harness(config: Partial<AppsConfig> = {}, github?: GithubProxy): 
     home: path.join(root, "home"),
     checkInitData: (data, now) => checkInitData(data, KEY, now),
     ...(github !== undefined && { github }),
+    ...(githubUsers !== undefined && { githubUsers: githubUsers(store, root) }),
   });
   await service.start();
   const http = new AppsHttp(service);
@@ -729,6 +736,201 @@ describe("github routes", () => {
     expect((await fetch(`${h.base}/tlc/apps/board/_tc/api/gh/issues`)).status).toBe(401);
     expect(asked).toHaveLength(1);
     expect(h.logs.join("\n")).not.toContain(TOKEN);
+  });
+});
+
+describe("github-user routes", () => {
+  const manifest = (extra: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      routes: { me: { handler: { type: "github-user", repo: "zmij/teleclaude" } } },
+      ...extra,
+    });
+  let github: FakeGithub;
+
+  async function withSignIn(): Promise<void> {
+    github = new FakeGithub(() => h.clock.now);
+    const proxy = new GithubProxy({
+      config: { token: { kind: "env", name: "GH" }, repos: ["zmij/teleclaude"] },
+      env: { GH: "github_pat_fake_for_tests_only" },
+      fetch: github.fetch,
+    });
+    await teardown();
+    h = await harness({}, proxy, (store, root) => {
+      const secret = path.join(root, "gh-secret");
+      return new GithubUsers({
+        config: {
+          clientId: "Iv23liFAKEFAKE00",
+          clientSecretFile: secret,
+          keyFile: path.join(root, "gh-key"),
+          actions: [],
+        },
+        store: store.githubUsers,
+        fetch: github.fetch,
+        now: () => h.clock.now,
+        readFile: async (file) =>
+          file === secret
+            ? Buffer.from("fake-client-secret")
+            : (await import("node:fs/promises")).readFile(file),
+      });
+    });
+  }
+
+  const call = (target: string, cookie: string, init: RequestInit = {}) =>
+    fetch(`${h.base}/tlc/apps/board/_tc/${target}`, {
+      ...init,
+      headers: {
+        cookie,
+        origin: ORIGIN,
+        "x-teleclaude": "1",
+        "content-type": "application/json",
+        ...(init.headers as Record<string, string> | undefined),
+      },
+    });
+
+  it("answers 503 without user-auth, and refuses a method on the route", async () => {
+    await publish(await folder("board", { "index.html": "x", "app.json": manifest() }));
+    const cookie = await enter("board");
+    expect((await call("api/me/me", cookie)).status).toBe(503);
+    await expect(
+      publish(
+        await folder("other", {
+          "index.html": "x",
+          "app.json": JSON.stringify({
+            routes: {
+              me: { method: "GET", handler: { type: "github-user", repo: "zmij/teleclaude" } },
+            },
+          }),
+        }),
+      ),
+    ).rejects.toThrow(/method per sub-path/);
+  });
+
+  it("signs a person in through GitHub and back, bound to their session, and out again", async () => {
+    await withSignIn();
+    await publish(
+      await folder("board", {
+        "index.html": "x",
+        "app.json": manifest({ access: { users: [FRIEND] } }),
+      }),
+    );
+    const cookie = await enter("board");
+    expect(await (await call("api/me/me", cookie)).json()).toEqual({ signedIn: false });
+    // Starting needs the header and the app's origin, like every write.
+    expect(
+      (
+        await call("api/me/start", cookie, {
+          method: "POST",
+          body: "{}",
+          headers: { "x-teleclaude": "0" },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await call("api/me/start", cookie, {
+          method: "POST",
+          body: JSON.stringify({ return: "/tlc/apps/other/" }),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await call("api/me/start", cookie, {
+          method: "POST",
+          body: JSON.stringify({ return: "/tlc/apps/board/../x" }),
+        })
+      ).status,
+    ).toBe(400);
+    const started = (await (
+      await call("api/me/start", cookie, {
+        method: "POST",
+        body: JSON.stringify({ return: "/tlc/apps/board/?tab=prs" }),
+      })
+    ).json()) as { url: string };
+    const back = github.authorize(started.url);
+    expect(back.redirect).toBe(`${PUBLIC_URL}/apps/board/_tc/github/callback`);
+    // The callback answers a page (no session needed) that finishes the sign-in from our origin.
+    const page = await fetch(
+      `${h.base}/tlc/apps/board/_tc/github/callback?code=${back.code}&state=${back.state}`,
+    );
+    expect(page.status).toBe(200);
+    expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(page.headers.get("content-security-policy")).toContain(
+      `connect-src ${ORIGIN}/tlc/apps/board/_tc/github/finish`,
+    );
+    const html = await page.text();
+    expect(html).toContain("/tlc/apps/board/_tc/github/finish");
+    expect(html).not.toContain(back.code);
+    // Without the session (or with another person's), the finish is refused.
+    const finishBody = JSON.stringify({ state: back.state, code: back.code });
+    expect(
+      (
+        await fetch(`${h.base}/tlc/apps/board/_tc/github/finish`, {
+          method: "POST",
+          headers: { origin: ORIGIN, "x-teleclaude": "1" },
+          body: finishBody,
+        })
+      ).status,
+    ).toBe(401);
+    const friend = await enter("board", FRIEND);
+    const stolen = await call("github/finish", friend, { method: "POST", body: finishBody });
+    expect(stolen.status).toBe(400);
+    expect(await stolen.json()).toEqual({ reason: "mismatch", return: "/tlc/apps/board/?tab=prs" });
+    // The state was used up by that attempt: start again.
+    const again = (await (
+      await call("api/me/start", cookie, { method: "POST", body: "{}" })
+    ).json()) as { url: string };
+    const second = github.authorize(again.url);
+    const finished = await call("github/finish", cookie, {
+      method: "POST",
+      body: JSON.stringify({ state: second.state, code: second.code }),
+    });
+    expect(finished.status).toBe(200);
+    expect(await finished.json()).toEqual({ return: "/tlc/apps/board/", login: "octo7001" });
+    const me = (await (await call("api/me/me", cookie)).json()) as Record<string, unknown>;
+    expect(me).toEqual({
+      signedIn: true,
+      login: "octo7001",
+      avatar: "https://avatars.example.test/7001",
+      canWrite: true,
+    });
+    // Signed in per person: the friend isn't.
+    expect(await (await call("api/me/me", friend)).json()).toEqual({ signedIn: false });
+    expect(JSON.stringify(me)).not.toMatch(/ghu_|ghr_/);
+    expect((await call("api/me/signout", cookie, { method: "POST" })).status).toBe(200);
+    expect(github.revoked).toHaveLength(1);
+    expect(await (await call("api/me/me", cookie)).json()).toEqual({ signedIn: false });
+    expect(h.logs.join("\n")).not.toMatch(/ghu_|ghr_|fake-client-secret|code-\d/);
+  });
+
+  it("sends a refused sign-in back to the page with the reason", async () => {
+    await withSignIn();
+    await publish(await folder("board", { "index.html": "x", "app.json": manifest() }));
+    const cookie = await enter("board");
+    const started = (await (
+      await call("api/me/start", cookie, { method: "POST", body: "{}" })
+    ).json()) as { url: string };
+    const { state } = github.authorize(started.url);
+    const refused = await call("github/finish", cookie, {
+      method: "POST",
+      body: JSON.stringify({ state, error: "access_denied" }),
+    });
+    expect(await refused.json()).toEqual({ reason: "denied", return: "/tlc/apps/board/" });
+    expect(await (await call("api/me/me", cookie)).json()).toEqual({ signedIn: false });
+  });
+
+  it("refuses a repository the bot doesn't allow", async () => {
+    await withSignIn();
+    await publish(
+      await folder("board", {
+        "index.html": "x",
+        "app.json": JSON.stringify({
+          routes: { me: { handler: { type: "github-user", repo: "someone/else" } } },
+        }),
+      }),
+    );
+    const cookie = await enter("board");
+    expect((await call("api/me/me", cookie)).status).toBe(403);
   });
 });
 
@@ -2673,7 +2875,7 @@ describe("the store", () => {
     expect(store.apps.takeTicket("h")).toBeUndefined();
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
     check.close();
   });
 
@@ -2689,7 +2891,7 @@ describe("the store", () => {
     expect(store.apps.storageGet("poll", "votes", "41", "x")).toMatchObject({ json: "1" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
     check.close();
   });
 
@@ -2705,7 +2907,7 @@ describe("the store", () => {
     expect(store.apps.channelAccess("ask", "staff")).toEqual([FRIEND]);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
     check.close();
   });
 
@@ -2732,7 +2934,7 @@ describe("the store", () => {
     expect(store.apps.session("t")?.telegram).toBe(true);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
     check.close();
   });
 
@@ -2749,7 +2951,32 @@ describe("the store", () => {
     expect(store.apps.directLinkOf("demo")).toBe("demo_board");
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 38 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
+    check.close();
+  });
+
+  it("upgrades a schema 38 store with the GitHub sign-in tables, keeping its apps", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    const file = path.join(h.root, "bot.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE github_users; DROP TABLE github_actions; PRAGMA user_version = 38;");
+    db.close();
+    const store = MessageStore.open(file);
+    expect(store.apps.get("demo")?.id).toBe("demo");
+    expect(store.githubUsers.userIds()).toEqual([]);
+    store.githubUsers.put({
+      userId: 42,
+      githubId: 7001,
+      login: "octo",
+      accessToken: "sealed",
+      state: "active",
+      createdAt: 1,
+      lastUsedAt: 1,
+    });
+    expect(store.githubUsers.get(42)).toMatchObject({ login: "octo", state: "active" });
+    store.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
     check.close();
   });
 

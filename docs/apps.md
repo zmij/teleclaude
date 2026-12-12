@@ -454,7 +454,8 @@ Named routes at `<mount>_tc/api/<name>` (a `/<rest>` after the name is the handl
 
 - `method`: `GET` or `POST` (default). Routes that change storage must be `POST`.
 - `handler`: `static-json` serves one of the app's `.json` files; `github` reads a repository
-  through the bot's token (see [GitHub routes](#github-routes)); `storage` runs `op` on namespace
+  through the bot's token (see [GitHub routes](#github-routes)); `github-user` signs people in to
+  GitHub as themselves (see [GitHub sign-in](#github-sign-in)); `storage` runs `op` on namespace
   `ns`. The key comes from the path (`api/vote/red`), else the body's `key` (`POST`) or `?key=`
   (`GET`); `value`, `by`, `prefix` and `limit` from the body or the query. The namespace's `read`
   and `write` rights apply on top of the route's access. `triage`, `delegate` and `agent`: see
@@ -528,6 +529,84 @@ const pulls = await app.api.call("gh", undefined, {
 - Who may call it follows the route's `access` like any route; public apps can't have one.
   Everyone who may open the app reads the repository with the bot's token, so give a private
   repository's route only to apps for people who may see it.
+
+## GitHub sign-in
+
+Reads go through the bot's token ([GitHub routes](#github-routes)). A `github-user` route lets a
+person **sign in to GitHub as themselves** inside the Mini App, so apps can later act in their
+name (approving a pull request is next; see
+[the design](design/github-user-sign-in.md)). The person's tokens stay in the sidecar,
+encrypted; the page only learns their login and avatar.
+
+**One-time setup** (the owner):
+
+1. Create a GitHub App (Settings → Developer settings → GitHub Apps → New), separate from any app
+   agents use:
+   - _Callback URL_: `<public-url><mount>_tc/github/callback` for each app that signs people in,
+     for example `https://example.com/tlc/board/_tc/github/callback` (add one per app).
+   - _Expire user authorization tokens_: on. _Request user authorization (OAuth) during
+     installation_: off. _Enable Device Flow_: off. _Webhook_: off.
+   - _Permissions_: Repository → _Pull requests_: read and write, _Metadata_: read. Nothing else.
+   - Install it on the repositories apps act on (only those).
+2. Generate a client secret and save it in a file (`chmod 600`). No private key is needed.
+3. Add `user-auth` to the bot's `github:` block in `config.yaml` and restart the sidecar:
+
+```yaml
+telegram:
+  my_bot:
+    github:
+      token-file: ~/.config/teleclaude/github-token # reads, as above (required)
+      repos: [zmij/teleclaude]
+      user-auth:
+        client-id: Iv23li0123456789abcd # the GitHub App's client id
+        client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
+        key-file: ~/.config/teleclaude/github-user-key # created (chmod 600) on first sign-in
+        actions: [approve] # optional: write actions apps may offer (none yet in this version)
+```
+
+The key file holds the key the people's tokens are encrypted with (AES-256-GCM). Keep it out of
+backups of the database; if it is lost or changed, everyone signs in again.
+
+**The route** names one repository, which must be in the bot's `repos`; it has no `method`:
+
+```json
+{ "routes": { "github": { "handler": { "type": "github-user", "repo": "zmij/teleclaude" } } } }
+```
+
+| Request        | Answers                                                                     |
+| -------------- | --------------------------------------------------------------------------- |
+| `GET me`       | `{ signedIn, login?, avatar?, canWrite?, expired? }`                        |
+| `POST start`   | `{ url }`: GitHub's sign-in page; body `{ "return"?: a path in the mount }` |
+| `POST signout` | `{ signedIn: false }`; also revokes the app's access on GitHub              |
+
+`canWrite` is the person's own push permission on the repository, checked with their token and
+remembered for 5 minutes. Everyone who may open the app may sign in.
+
+With the client library:
+
+```js
+const gh = app.github("github"); // the route's name
+const me = await gh.me();
+if (!me.signedIn) {
+  signInButton.onclick = () => gh.signIn(); // the page goes to GitHub and comes back signed in
+}
+if (gh.lastError) showError(gh.lastError); // denied, expired, mismatch, github or unavailable
+app.events.subscribe(["user"], (event) => {
+  if (event.type === "github.signed-in" || event.type === "github.signed-out") refresh();
+});
+```
+
+How it works: `start` creates a single-use state (10 minutes, in memory) bound to the person, the
+app and their app session, and a PKCE verifier; the page navigates its own webview to GitHub.
+GitHub sends the person back to `<mount>_tc/github/callback`, a small page of ours that posts the
+code to `_tc/github/finish` with the app session, so a sign-in only completes in the session that
+started it. A failed or refused one comes back with `#github=failed:<reason>`. Tokens are
+refreshed before they run out (8 hours; the refresh token lasts 6 months), one refresh at a time
+per person; a refused refresh shows `expired: true` until the person signs in again. People who
+lose access to the bot are signed out within ten minutes.
+
+Not yet: sandboxed apps (404), signing in through the system browser where the webview can't
+reach GitHub (Telegram Web; see the design's live tests), and write actions.
 
 ## Model routes
 
@@ -718,6 +797,10 @@ is.
   and query parameters on `https://api.github.com` (no redirects followed), for repositories the
   bot's config allows; the token is never logged, sent to a page or shown to the model, and a
   failing `token-command`'s output is never logged.
+- **People's GitHub tokens** (sign-in) are encrypted in the store with a key from its own file,
+  exist in plain form only for a request to GitHub, and never reach a page, the session, a model
+  or the logs. The client secret is read from its file and never logged. A sign-in completes only
+  in the app session that started it (state, PKCE, the session cookie).
 - **Telegram launch data** is checked with a key derived from the bot token, which stays in the
   sidecar; the data itself is never stored or logged, only why it was refused.
 - **Data the app shows** (route answers, storage values) is people's data: insert it as text,
