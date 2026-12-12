@@ -12481,6 +12481,7 @@ ${outcome ?? ""}`;
 var PROGRESS_INTERVAL_MS = 3e3;
 var MAX_QUEUED = 20;
 var MAX_ARG = 60;
+var MAX_PROGRESS_LINES = 40;
 var DRAFT_INTERVAL_MS = 1e3;
 var DRAFT_REFRESH_MS = 2e4;
 var DRAFT_MAX = 4e3;
@@ -12590,6 +12591,31 @@ function describeTool(name, input) {
   }
 }
 __name(describeTool, "describeTool");
+function escapeHtml(text2) {
+  return text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+__name(escapeHtml, "escapeHtml");
+function entryLine(entry) {
+  if (entry.kind === "tool" || entry.tools === 0) {
+    return entry.line;
+  }
+  return `${entry.line} \xB7 ${entry.tools} tool${entry.tools === 1 ? "" : "s"}`;
+}
+__name(entryLine, "entryLine");
+function progressHtml(head, entries, tools) {
+  const first = escapeHtml(head);
+  if (tools < 2 || entries.length === 0) {
+    return first;
+  }
+  const shown = entries.slice(-MAX_PROGRESS_LINES).map((entry) => escapeHtml(entryLine(entry)));
+  const earlier = entries.length - shown.length;
+  if (earlier > 0) {
+    shown.unshift(`\u2026 ${earlier} earlier`);
+  }
+  return `${first}
+<blockquote expandable>${shown.join("\n")}</blockquote>`;
+}
+__name(progressHtml, "progressHtml");
 function formatSpan(ms) {
   const seconds = Math.max(0, Math.round(ms / 1e3));
   if (seconds < 60) {
@@ -12765,19 +12791,30 @@ var Conversation = class {
           return;
         }
       }
+      const parent = topLevel ? void 0 : String(record.parent_tool_use_id);
       for (const block of contentBlocks(record)) {
         if (block.type === "text" && topLevel && typeof block.text === "string") {
           if (!turn.muted && block.text.trim() !== "") {
             this.#sendText(block.text);
           }
         } else if (block.type === "tool_use" && typeof block.name === "string") {
-          this.#onTool(turn, describeTool(block.name, block.input));
+          this.#onTool(turn, block.name, block, parent);
         }
       }
       return;
     }
     if (type === "user" || type === "system" && record.subtype === "init") {
-      this.#startTurn();
+      const turn = this.#startTurn();
+      if (type === "user" && topLevel) {
+        for (const block of contentBlocks(record)) {
+          if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
+            const agent = agentEntry(turn, block.tool_use_id);
+            if (agent !== void 0) {
+              agent.done = true;
+            }
+          }
+        }
+      }
     }
   }
   /** The owner pressed Stop under a draft: the turn it belongs to stops, as with /stop. */
@@ -12915,6 +12952,7 @@ var Conversation = class {
     const turn = {
       startedAt: this.#deps.now(),
       tools: 0,
+      entries: [],
       pending: [],
       muted,
       interrupted: false,
@@ -13140,9 +13178,32 @@ var Conversation = class {
     turn.refreshTimer?.cancel();
     turn.refreshTimer = void 0;
   }
-  #onTool(turn, line) {
+  /**
+   * One tool call. A main-thread call is a line of the turn's list (an Agent
+   * or Task call: its subagent's line); a subagent's own call counts under
+   * its subagent's line.
+   */
+  #onTool(turn, name, block, parent) {
+    const line = describeTool(name, block.input);
     turn.tools += 1;
     turn.latest = line;
+    turn.latestAgent = void 0;
+    if (parent === void 0) {
+      if ((name === "Agent" || name === "Task") && typeof block.id === "string") {
+        turn.entries.push({ kind: "agent", id: block.id, line, tools: 0, done: false });
+      } else {
+        turn.entries.push({ kind: "tool", line });
+      }
+    } else {
+      let agent = agentEntry(turn, parent);
+      if (agent === void 0) {
+        agent = { kind: "agent", id: parent, line: "\u{1F916} an agent", tools: 0, done: false };
+        turn.entries.push(agent);
+      }
+      agent.tools += 1;
+      agent.latest = line;
+      turn.latestAgent = agent;
+    }
     if (turn.muted || this.#progress === "none") {
       return;
     }
@@ -13153,6 +13214,7 @@ var Conversation = class {
       turn.progressSending = true;
       this.#enqueue(async () => {
         const ids = await this.#deps.out.send(this.#progressText(turn), {
+          html: true,
           silent: true,
           buttons: stopButtons(turn.draftId)
         });
@@ -13212,12 +13274,28 @@ var Conversation = class {
     const text2 = this.#progressText(turn);
     this.#enqueue(async () => {
       if (turn.progressId !== void 0) {
-        await this.#deps.out.edit(turn.progressId, text2, { buttons: stopButtons(turn.draftId) });
+        await this.#deps.out.edit(turn.progressId, text2, {
+          html: true,
+          buttons: stopButtons(turn.draftId)
+        });
       }
     });
   }
+  /**
+   * The progress line while the turn runs: the latest call (a subagent's own
+   * call only while it is the one subagent running; else the subagent's line)
+   * and how many other calls came, over the list of them all.
+   */
   #progressText(turn) {
-    return `\u2699\uFE0F ${turn.latest ?? "working"}${turn.tools > 1 ? ` \xB7 ${turn.tools} tools` : ""}`;
+    let current = turn.latest ?? "working";
+    const agent = turn.latestAgent;
+    if (agent !== void 0) {
+      const running = turn.entries.filter((entry) => entry.kind === "agent" && !entry.done);
+      current = running.length === 1 && running[0] === agent && agent.latest !== void 0 ? `${agent.line} \u203A ${agent.latest}` : entryLine(agent);
+    }
+    const others = turn.tools - 1;
+    const head = `\u2699\uFE0F ${current}${others > 0 ? ` + ${others} tool${others === 1 ? "" : "s"}` : ""}`;
+    return progressHtml(head, turn.entries, turn.tools);
   }
   /** The end of a turn: the progress line becomes a summary; pending lines go out. */
   #finish(turn, status) {
@@ -13242,10 +13320,14 @@ var Conversation = class {
       return;
     }
     const span = formatSpan(this.#deps.now() - turn.startedAt);
-    const summary = `${status} ${turn.tools} tool${turn.tools === 1 ? "" : "s"} \xB7 ${span}`;
+    const summary = progressHtml(
+      `${status} ${turn.tools} tool${turn.tools === 1 ? "" : "s"} \xB7 ${span}`,
+      turn.entries,
+      turn.tools
+    );
     this.#enqueue(async () => {
       if (turn.progressId !== void 0) {
-        await this.#deps.out.edit(turn.progressId, summary, { removeButtons: true });
+        await this.#deps.out.edit(turn.progressId, summary, { html: true, removeButtons: true });
       }
     });
   }
@@ -13255,6 +13337,15 @@ var Conversation = class {
     });
   }
 };
+function agentEntry(turn, id) {
+  for (const entry of turn.entries) {
+    if (entry.kind === "agent" && entry.id === id) {
+      return entry;
+    }
+  }
+  return void 0;
+}
+__name(agentEntry, "agentEntry");
 function textDelta(record) {
   const event = record.event;
   if (event === null || typeof event !== "object") {
