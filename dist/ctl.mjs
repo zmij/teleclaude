@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path10) {
-      const ctrl = callVisitor(key, node, visitor, path10);
+    function visit_(key, node, visitor, path11) {
+      const ctrl = callVisitor(key, node, visitor, path11);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path10, ctrl);
-        return visit_(key, ctrl, visitor, path10);
+        replaceNode(key, path11, ctrl);
+        return visit_(key, ctrl, visitor, path11);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path10 = Object.freeze(path10.concat(node));
+          path11 = Object.freeze(path11.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path10);
+            const ci = visit_(i, node.items[i], visitor, path11);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path10 = Object.freeze(path10.concat(node));
-          const ck = visit_("key", node.key, visitor, path10);
+          path11 = Object.freeze(path11.concat(node));
+          const ck = visit_("key", node.key, visitor, path11);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path10);
+          const cv = visit_("value", node.value, visitor, path11);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path10) {
-      const ctrl = await callVisitor(key, node, visitor, path10);
+    async function visitAsync_(key, node, visitor, path11) {
+      const ctrl = await callVisitor(key, node, visitor, path11);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path10, ctrl);
-        return visitAsync_(key, ctrl, visitor, path10);
+        replaceNode(key, path11, ctrl);
+        return visitAsync_(key, ctrl, visitor, path11);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path10 = Object.freeze(path10.concat(node));
+          path11 = Object.freeze(path11.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path10);
+            const ci = await visitAsync_(i, node.items[i], visitor, path11);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path10 = Object.freeze(path10.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path10);
+          path11 = Object.freeze(path11.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path11);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path10);
+          const cv = await visitAsync_("value", node.value, visitor, path11);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path10) {
+    function callVisitor(key, node, visitor, path11) {
       if (typeof visitor === "function")
-        return visitor(key, node, path10);
+        return visitor(key, node, path11);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path10);
+        return visitor.Map?.(key, node, path11);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path10);
+        return visitor.Seq?.(key, node, path11);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path10);
+        return visitor.Pair?.(key, node, path11);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path10);
+        return visitor.Scalar?.(key, node, path11);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path10);
+        return visitor.Alias?.(key, node, path11);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path10, node) {
-      const parent = path10[path10.length - 1];
+    function replaceNode(key, path11, node) {
+      const parent = path11[path11.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path10, value) {
+    function collectionFromPath(schema, path11, value) {
       let v = value;
-      for (let i = path10.length - 1; i >= 0; --i) {
-        const k = path10[i];
+      for (let i = path11.length - 1; i >= 0; --i) {
+        const k = path11[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path10) => path10 == null || typeof path10 === "object" && !!path10[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path11) => path11 == null || typeof path11 === "object" && !!path11[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path10, value) {
-        if (isEmptyPath(path10))
+      addIn(path11, value) {
+        if (isEmptyPath(path11))
           this.add(value);
         else {
-          const [key, ...rest] = path10;
+          const [key, ...rest] = path11;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path10) {
-        const [key, ...rest] = path10;
+      deleteIn(path11) {
+        const [key, ...rest] = path11;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path10, keepScalar) {
-        const [key, ...rest] = path10;
+      getIn(path11, keepScalar) {
+        const [key, ...rest] = path11;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path10) {
-        const [key, ...rest] = path10;
+      hasIn(path11) {
+        const [key, ...rest] = path11;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path10, value) {
-        const [key, ...rest] = path10;
+      setIn(path11, value) {
+        const [key, ...rest] = path11;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path10, value) {
+      addIn(path11, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path10, value);
+          this.contents.addIn(path11, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path10) {
-        if (Collection.isEmptyPath(path10)) {
+      deleteIn(path11) {
+        if (Collection.isEmptyPath(path11)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path10) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path11) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path10, keepScalar) {
-        if (Collection.isEmptyPath(path10))
+      getIn(path11, keepScalar) {
+        if (Collection.isEmptyPath(path11))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path10, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path11, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path10) {
-        if (Collection.isEmptyPath(path10))
+      hasIn(path11) {
+        if (Collection.isEmptyPath(path11))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path10) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path11) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path10, value) {
-        if (Collection.isEmptyPath(path10)) {
+      setIn(path11, value) {
+        if (Collection.isEmptyPath(path11)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path10), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path11), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path10, value);
+          this.contents.setIn(path11, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path10) => {
+    visit.itemAtPath = (cst, path11) => {
       let item = cst;
-      for (const [field, index] of path10) {
+      for (const [field, index] of path11) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path10) => {
-      const parent = visit.itemAtPath(cst, path10.slice(0, -1));
-      const field = path10[path10.length - 1][0];
+    visit.parentCollection = (cst, path11) => {
+      const parent = visit.itemAtPath(cst, path11.slice(0, -1));
+      const field = path11[path11.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path10, item, visitor) {
-      let ctrl = visitor(item, path10);
+    function _visit(path11, item, visitor) {
+      let ctrl = visitor(item, path11);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path10.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path11.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path10);
+            ctrl = ctrl(item, path11);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path10) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path11) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -13810,14 +13810,14 @@ var require_url_state_machine = __commonJS({
     }
     __name(trimTabAndNewline, "trimTabAndNewline");
     function shortenPath(url) {
-      const path10 = url.path;
-      if (path10.length === 0) {
+      const path11 = url.path;
+      if (path11.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path10.length === 1 && isNormalizedWindowsDriveLetter(path10[0])) {
+      if (url.scheme === "file" && path11.length === 1 && isNormalizedWindowsDriveLetter(path11[0])) {
         return;
       }
-      path10.pop();
+      path11.pop();
     }
     __name(shortenPath, "shortenPath");
     function includesCredentials(url) {
@@ -22806,7 +22806,7 @@ var require_mod2 = __commonJS({
 
 // src/ctl/main.ts
 import { homedir as homedir4 } from "node:os";
-import path9 from "node:path";
+import path10 from "node:path";
 import { parseArgs } from "node:util";
 
 // src/shared/config.ts
@@ -24492,8 +24492,8 @@ function parseWidgetAction(value) {
   const record = value;
   switch (record.kind) {
     case "create": {
-      const path10 = record.layoutPath;
-      if (typeof path10 !== "string" || !path10.startsWith("/") || path10.length > 4096) {
+      const path11 = record.layoutPath;
+      if (typeof path11 !== "string" || !path11.startsWith("/") || path11.length > 4096) {
         throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
       }
       const width = positiveInt(record, "width");
@@ -24524,7 +24524,7 @@ function parseWidgetAction(value) {
       const threadId = positiveInt(record, "threadId");
       return {
         kind: "create",
-        layoutPath: path10,
+        layoutPath: path11,
         ...threadId !== void 0 && { threadId },
         ...width !== void 0 && { width },
         ...height !== void 0 && { height },
@@ -27311,11 +27311,11 @@ function parseAdminAction(value) {
     case "set-description":
       return { kind: "set-description", description: text4("description", 0, 255) };
     case "set-photo": {
-      const path10 = text4("path", 1, 4096);
-      if (!path10.startsWith("/")) {
+      const path11 = text4("path", 1, 4096);
+      if (!path11.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
-      return { kind: "set-photo", path: path10 };
+      return { kind: "set-photo", path: path11 };
     }
     case "set-permissions":
       return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
@@ -27541,6 +27541,115 @@ function isChatAction(value) {
 __name(isChatAction, "isChatAction");
 var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
+
+// src/shared/cli-launcher.ts
+import { chmod, mkdir, readFile as readFile2, rm, writeFile } from "node:fs/promises";
+import path2 from "node:path";
+var LAUNCHER_MARKER = "# teleclaude launcher, written by /teleclaude install-cli";
+var RESOLVER = [
+  'const fs = require("fs"), p = require("path"), os = require("os");',
+  'const dir = process.env.CLAUDE_CONFIG_DIR || p.join(os.homedir(), ".claude");',
+  "let found;",
+  "try {",
+  '  const list = JSON.parse(fs.readFileSync(p.join(dir, "plugins", "installed_plugins.json"), "utf8"));',
+  "  for (const [key, value] of Object.entries(list.plugins || {})) {",
+  '    if (!key.startsWith("teleclaude@")) continue;',
+  "    for (const entry of [].concat(value)) {",
+  "      const root = entry && entry.installPath;",
+  '      if (typeof root !== "string" || !fs.existsSync(p.join(root, "dist", "teleclaude.mjs"))) continue;',
+  '      if (found === undefined || entry.scope === "user") found = root;',
+  "    }",
+  "  }",
+  "} catch {}",
+  "if (found === undefined) {",
+  '  console.error("teleclaude: Claude Code has no teleclaude plugin installed with the teleclaude executable (looked in " + p.join(dir, "plugins", "installed_plugins.json") + ")");',
+  "  process.exit(1);",
+  "}",
+  "console.log(found);"
+].join("\n");
+function launcherScript(nodePath) {
+  if (RESOLVER.includes("'")) {
+    throw new Error("the resolver must not contain single quotes");
+  }
+  return [
+    "#!/bin/sh",
+    LAUNCHER_MARKER,
+    "# (/teleclaude install-cli remove deletes it). Runs the teleclaude executable of the",
+    "# plugin version Claude Code has installed now.",
+    `node=${shellQuote(nodePath)}`,
+    '[ -x "$node" ] || node="$(command -v node)" || {',
+    '  echo "teleclaude: node not found; install Node.js 24 or run /teleclaude install-cli again" >&2',
+    "  exit 127",
+    "}",
+    `root="$("$node" -e '${RESOLVER}')" || exit 1`,
+    'exec "$node" "$root/dist/teleclaude.mjs" "$@"',
+    ""
+  ].join("\n");
+}
+__name(launcherScript, "launcherScript");
+function shellQuote(value) {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+__name(shellQuote, "shellQuote");
+function launcherPath(home) {
+  return path2.join(home, ".local", "bin", "teleclaude");
+}
+__name(launcherPath, "launcherPath");
+function isOnPath(dir, pathList) {
+  return (pathList ?? "").split(":").some((entry) => entry !== "" && path2.resolve(entry) === path2.resolve(dir));
+}
+__name(isOnPath, "isOnPath");
+async function readIfThere(file) {
+  try {
+    return await readFile2(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return void 0;
+    }
+    throw error;
+  }
+}
+__name(readIfThere, "readIfThere");
+function foreign(file) {
+  return {
+    ok: false,
+    path: file,
+    error: "foreign",
+    message: `${file} exists and was not written by /teleclaude install-cli; leaving it alone`
+  };
+}
+__name(foreign, "foreign");
+async function installLauncher(options2) {
+  const file = launcherPath(options2.home);
+  const text4 = launcherScript(options2.nodePath);
+  const existing = await readIfThere(file);
+  if (existing !== void 0 && !existing.includes(LAUNCHER_MARKER)) {
+    return foreign(file);
+  }
+  const onPath = isOnPath(path2.dirname(file), options2.pathList);
+  if (existing === text4) {
+    await chmod(file, 493);
+    return { ok: true, path: file, changed: false, onPath };
+  }
+  await mkdir(path2.dirname(file), { recursive: true });
+  await writeFile(file, text4, { mode: 493 });
+  await chmod(file, 493);
+  return { ok: true, path: file, changed: true, onPath };
+}
+__name(installLauncher, "installLauncher");
+async function removeLauncher(options2) {
+  const file = launcherPath(options2.home);
+  const existing = await readIfThere(file);
+  if (existing === void 0) {
+    return { ok: true, path: file, changed: false, onPath: false };
+  }
+  if (!existing.includes(LAUNCHER_MARKER)) {
+    return foreign(file);
+  }
+  await rm(file);
+  return { ok: true, path: file, changed: true, onPath: false };
+}
+__name(removeLauncher, "removeLauncher");
 
 // src/shared/client.ts
 import { connect } from "node:net";
@@ -28063,11 +28172,11 @@ __name(optionalInteger, "optionalInteger");
 function parseSource(value) {
   const map = object(value, "source");
   if (map.path !== void 0) {
-    const path10 = text3(map, "path", MAX_PATH, true);
-    if (!path10.startsWith("/")) {
+    const path11 = text3(map, "path", MAX_PATH, true);
+    if (!path11.startsWith("/")) {
       throw new Error("source path must be absolute");
     }
-    return { path: path10 };
+    return { path: path11 };
   }
   const messageId = optionalInteger(map, "messageId");
   if (messageId === void 0 || messageId <= 0) {
@@ -28483,12 +28592,12 @@ var SidecarConnection = class _SidecarConnection {
 
 // src/shared/doctor.ts
 import { constants } from "node:fs";
-import { access, lstat, readdir, readFile as readFile2, stat as stat2 } from "node:fs/promises";
-import path4 from "node:path";
+import { access, lstat, readdir, readFile as readFile3, stat as stat2 } from "node:fs/promises";
+import path5 from "node:path";
 
 // src/shared/scope.ts
 import { existsSync } from "node:fs";
-import path2 from "node:path";
+import path3 from "node:path";
 var SCOPE_PREFIX = "teleclaude-sidecar-";
 function escapeUnitName(text4) {
   let out = "";
@@ -28524,26 +28633,26 @@ function canUseScope(host = realHost()) {
     return true;
   }
   const runtime = host.env.XDG_RUNTIME_DIR;
-  return runtime !== void 0 && runtime !== "" && host.exists(path2.join(runtime, "bus"));
+  return runtime !== void 0 && runtime !== "" && host.exists(path3.join(runtime, "bus"));
 }
 __name(canUseScope, "canUseScope");
 
 // src/shared/version.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import path3 from "node:path";
+import path4 from "node:path";
 import { fileURLToPath } from "node:url";
 function readBuild(fromFile = fileURLToPath(import.meta.url)) {
   const root = pluginRoot(fromFile);
-  return root === void 0 ? { version: "unknown" } : buildIn(root, path3.join(root, ".claude-plugin", "plugin.json"));
+  return root === void 0 ? { version: "unknown" } : buildIn(root, path4.join(root, ".claude-plugin", "plugin.json"));
 }
 __name(readBuild, "readBuild");
 function pluginRoot(fromFile = fileURLToPath(import.meta.url)) {
-  let dir = path3.dirname(fromFile);
+  let dir = path4.dirname(fromFile);
   for (let level = 0; level < 5; level++) {
-    if (existsSync2(path3.join(dir, ".claude-plugin", "plugin.json"))) {
+    if (existsSync2(path4.join(dir, ".claude-plugin", "plugin.json"))) {
       return dir;
     }
-    dir = path3.dirname(dir);
+    dir = path4.dirname(dir);
   }
   return void 0;
 }
@@ -28558,7 +28667,7 @@ function buildIn(root, manifest) {
   } catch {
   }
   try {
-    const release = readFileSync2(path3.join(root, "RELEASE"), "utf8");
+    const release = readFileSync2(path4.join(root, "RELEASE"), "utf8");
     const match = /built from ([0-9a-f]{7,})/.exec(release);
     if (match !== null) {
       return { version, source: match[1].slice(0, 12) };
@@ -28771,11 +28880,11 @@ function checkNode(version) {
 }
 __name(checkNode, "checkNode");
 async function checkBuild(root, build) {
-  const dist = path4.join(root, "dist");
+  const dist = path5.join(root, "dist");
   const missing = [];
   let oldest = Number.POSITIVE_INFINITY;
   for (const bundle of BUNDLES) {
-    const info = await stat2(path4.join(dist, bundle)).catch(() => void 0);
+    const info = await stat2(path5.join(dist, bundle)).catch(() => void 0);
     if (info === void 0) {
       missing.push(bundle);
     } else {
@@ -28791,7 +28900,7 @@ async function checkBuild(root, build) {
     };
   }
   if (build.source === void 0) {
-    const newer = await newestMtime(path4.join(root, "src"));
+    const newer = await newestMtime(path5.join(root, "src"));
     if (newer > oldest) {
       return {
         name: "build",
@@ -28809,7 +28918,7 @@ async function newestMtime(dir) {
   const entries = await readdir(dir, { withFileTypes: true, recursive: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.isFile() && entry.name.endsWith(".ts")) {
-      const info = await stat2(path4.join(entry.parentPath, entry.name)).catch(() => void 0);
+      const info = await stat2(path5.join(entry.parentPath, entry.name)).catch(() => void 0);
       newest = Math.max(newest, info?.mtimeMs ?? 0);
     }
   }
@@ -28868,7 +28977,7 @@ async function checkTelemetryDir(dir, uid) {
 __name(checkTelemetryDir, "checkTelemetryDir");
 async function checkStartupLog(file, now) {
   const name = "plugin start";
-  const text4 = await readFile2(file, "utf8").catch(() => void 0);
+  const text4 = await readFile3(file, "utf8").catch(() => void 0);
   if (text4 === void 0) {
     return {
       name,
@@ -29191,33 +29300,33 @@ __name(historyRange, "historyRange");
 
 // src/shared/paths.ts
 import { createHash } from "node:crypto";
-import { chmod, lstat as lstat2, mkdir } from "node:fs/promises";
+import { chmod as chmod2, lstat as lstat2, mkdir as mkdir2 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 var MAX_SOCKET_PATH = 100;
 function runtimeDir(env = process.env) {
   if (env.XDG_RUNTIME_DIR) {
-    return path5.join(env.XDG_RUNTIME_DIR, "teleclaude");
+    return path6.join(env.XDG_RUNTIME_DIR, "teleclaude");
   }
   const uid = process.getuid?.() ?? "user";
-  return path5.join(tmpdir(), `teleclaude-${uid}`);
+  return path6.join(tmpdir(), `teleclaude-${uid}`);
 }
 __name(runtimeDir, "runtimeDir");
 function botPaths(bot, dir = runtimeDir()) {
-  let socket = path5.join(dir, `${bot}.sock`);
+  let socket = path6.join(dir, `${bot}.sock`);
   if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
     const digest = createHash("sha256").update(bot).digest("hex").slice(0, 16);
-    socket = path5.join(dir, `${digest}.sock`);
+    socket = path6.join(dir, `${digest}.sock`);
   }
   return {
     socket,
-    lock: path5.join(dir, `${bot}.lock`),
-    log: path5.join(dir, `${bot}.log`)
+    lock: path6.join(dir, `${bot}.lock`),
+    log: path6.join(dir, `${bot}.log`)
   };
 }
 __name(botPaths, "botPaths");
 async function ensureRuntimeDir(dir = runtimeDir()) {
-  await mkdir(dir, { recursive: true, mode: 448 });
+  await mkdir2(dir, { recursive: true, mode: 448 });
   const info = await lstat2(dir);
   if (!info.isDirectory() || info.isSymbolicLink()) {
     throw new Error(`${dir} is not a directory`);
@@ -29227,7 +29336,7 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
     throw new Error(`${dir} belongs to another user`);
   }
   if ((info.mode & 63) !== 0) {
-    await chmod(dir, 448);
+    await chmod2(dir, 448);
   }
   return dir;
 }
@@ -29278,7 +29387,7 @@ function parseProjectFile(text4, where, baseDir) {
 __name(parseProjectFile, "parseProjectFile");
 
 // src/shared/restart.ts
-import { readFile as readFile3 } from "node:fs/promises";
+import { readFile as readFile4 } from "node:fs/promises";
 var RestartError = class extends Error {
   static {
     __name(this, "RestartError");
@@ -29340,7 +29449,7 @@ async function restartSidecar(target, deps) {
 }
 __name(restartSidecar, "restartSidecar");
 async function lockPid(file) {
-  const text4 = await readFile3(file, "utf8").catch(() => "");
+  const text4 = await readFile4(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text4.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
@@ -29448,7 +29557,7 @@ __name(namedBot, "namedBot");
 
 // src/shared/telemetry/files.ts
 import { homedir as homedir2 } from "node:os";
-import path6 from "node:path";
+import path7 from "node:path";
 
 // src/shared/telemetry/otlp.ts
 var SEVERITY = { debug: 5, info: 9, warn: 13, error: 17 };
@@ -29459,10 +29568,10 @@ var BY_SEVERITY = new Map(
 // src/shared/telemetry/files.ts
 function defaultTelemetryDir(env = process.env, platform = process.platform, home = homedir2()) {
   if (platform === "darwin") {
-    return path6.join(home, "Library", "Logs", "teleclaude", "otel");
+    return path7.join(home, "Library", "Logs", "teleclaude", "otel");
   }
-  const base = env.XDG_STATE_HOME || path6.join(home, ".local", "state");
-  return path6.join(base, "teleclaude", "otel");
+  const base = env.XDG_STATE_HOME || path7.join(home, ".local", "state");
+  return path7.join(base, "teleclaude", "otel");
 }
 __name(defaultTelemetryDir, "defaultTelemetryDir");
 
@@ -29511,12 +29620,12 @@ __name(renderPrometheus, "renderPrometheus");
 // src/shared/transcription-env.ts
 import { execFile } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir2, readdir as readdir2, readFile as readFile5, rm, stat as stat4, writeFile } from "node:fs/promises";
-import path7 from "node:path";
+import { mkdir as mkdir3, readdir as readdir2, readFile as readFile6, rm as rm2, stat as stat4, writeFile as writeFile2 } from "node:fs/promises";
+import path8 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/sidecar/lock.ts
-import { open, readFile as readFile4, stat as stat3, unlink } from "node:fs/promises";
+import { open, readFile as readFile5, stat as stat3, unlink } from "node:fs/promises";
 var DEFAULT_GRACE_MS = 1e4;
 var BREAK_STALE_MS = 1e4;
 var MAX_ATTEMPTS = 20;
@@ -29526,8 +29635,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path10, pid) {
-    this.#path = path10;
+  constructor(path11, pid) {
+    this.#path = path11;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -29621,7 +29730,7 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
 }
 __name(breakStaleLock, "breakStaleLock");
 async function readPid(file) {
-  const text4 = await readFile4(file, "utf8").catch(() => "");
+  const text4 = await readFile5(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text4.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
@@ -29677,7 +29786,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile5(path7.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile6(path8.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -29706,7 +29815,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir2(path7.dirname(dir), { recursive: true });
+  await mkdir3(path8.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: /* @__PURE__ */ __name(async () => true, "isServing") });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -29739,28 +29848,28 @@ async function installEnv(config, deps = {}) {
       await step(`creating the environment in ${dir}`, python, ["-m", "venv", dir]);
       await writeMarker(dir, marker);
     }
-    const bin = path7.join(dir, "bin");
-    await step("installing faster-whisper", path7.join(bin, "pip"), [
+    const bin = path8.join(dir, "bin");
+    await step("installing faster-whisper", path8.join(bin, "pip"), [
       "install",
       "--disable-pip-version-check",
       ...PACKAGES
     ]);
     if (gpu) {
-      await step("installing the CUDA libraries (about 2.5 GB)", path7.join(bin, "pip"), [
+      await step("installing the CUDA libraries (about 2.5 GB)", path8.join(bin, "pip"), [
         "install",
         "--disable-pip-version-check",
         ...GPU_PACKAGES
       ]);
     }
-    await step(`downloading the ${config.model} model`, path7.join(bin, "python"), [
+    await step(`downloading the ${config.model} model`, path8.join(bin, "python"), [
       script,
       "--download-only",
       "--model",
       config.model,
       "--model-dir",
-      path7.join(dir, "models")
+      path8.join(dir, "models")
     ]);
-    const version = await run(path7.join(bin, "python"), [
+    const version = await run(path8.join(bin, "python"), [
       "-c",
       "import faster_whisper; print(faster_whisper.__version__)"
     ]);
@@ -29797,7 +29906,7 @@ async function uninstallEnv(dir) {
     throw new TranscriptionEnvError(`an install into ${dir} is running; try again when it ends`);
   }
   try {
-    await rm(dir, { recursive: true, force: true });
+    await rm2(dir, { recursive: true, force: true });
   } finally {
     await lock.release();
   }
@@ -29819,17 +29928,17 @@ async function envStatus(config) {
     state: state.state,
     ...state.state === "managed" && { marker: state.marker },
     ...state.state === "managed" && {
-      modelsBytes: await folderSize(path7.join(config.venv, "models"))
+      modelsBytes: await folderSize(path8.join(config.venv, "models"))
     },
     installing: lock !== void 0
   };
 }
 __name(envStatus, "envStatus");
 function transcriberScript(from = import.meta.url) {
-  const here = path7.dirname(fileURLToPath2(from));
+  const here = path8.dirname(fileURLToPath2(from));
   const candidates = [
-    path7.resolve(here, "..", "scripts", "transcribe.py"),
-    path7.resolve(here, "..", "..", "scripts", "transcribe.py")
+    path8.resolve(here, "..", "scripts", "transcribe.py"),
+    path8.resolve(here, "..", "..", "scripts", "transcribe.py")
   ];
   return candidates.find((file) => existsSync3(file)) ?? candidates[0];
 }
@@ -29840,7 +29949,7 @@ async function hasNvidiaGpu(run = runProgram) {
 }
 __name(hasNvidiaGpu, "hasNvidiaGpu");
 async function writeMarker(dir, marker) {
-  await writeFile(path7.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+  await writeFile2(path8.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
 __name(writeMarker, "writeMarker");
@@ -29849,7 +29958,7 @@ async function folderSize(dir) {
   const entries = await readdir2(dir, { withFileTypes: true, recursive: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.isFile()) {
-      const info = await stat4(path7.join(entry.parentPath, entry.name)).catch(() => void 0);
+      const info = await stat4(path8.join(entry.parentPath, entry.name)).catch(() => void 0);
       total += info?.size ?? 0;
     }
   }
@@ -29950,7 +30059,7 @@ __name(readResumable, "readResumable");
 
 // src/sidecar/store.ts
 import { homedir as homedir3 } from "node:os";
-import path8 from "node:path";
+import path9 from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
 // src/sidecar/telegram.ts
@@ -29972,12 +30081,12 @@ var DAY_MS3 = 24 * 60 * 60 * 1e3;
 
 // src/sidecar/store.ts
 function dataDir(env = process.env) {
-  const base = env.XDG_DATA_HOME || path8.join(homedir3(), ".local", "share");
-  return path8.join(base, "teleclaude");
+  const base = env.XDG_DATA_HOME || path9.join(homedir3(), ".local", "share");
+  return path9.join(base, "teleclaude");
 }
 __name(dataDir, "dataDir");
 function storePath(bot, dir = dataDir()) {
-  return path8.join(dir, `${bot}.sqlite`);
+  return path9.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -30893,7 +31002,7 @@ async function doctor() {
     runtimeDir: runtimeDir(),
     dataDir: dataDir(),
     telemetryDir: /* @__PURE__ */ __name((bot) => bot.telemetry.dir ?? defaultTelemetryDir(), "telemetryDir"),
-    startupLog: path9.join(homedir4(), ".local", "state", "teleclaude", "plugin-start.log"),
+    startupLog: path10.join(homedir4(), ".local", "state", "teleclaude", "plugin-start.log"),
     ask: askSidecar,
     transcription: /* @__PURE__ */ __name((bot) => envStatus(bot.transcribe), "transcription"),
     now: Date.now,
@@ -30915,6 +31024,19 @@ async function main() {
   }
   if (verb === "transcription") {
     return transcription(positionals[1] ?? "status");
+  }
+  if (verb === "install-cli") {
+    const action = positionals[1] ?? "install";
+    if (action !== "install" && action !== "remove") {
+      throw new Error("install-cli takes install or remove");
+    }
+    const result = action === "remove" ? await removeLauncher({ home: homedir4() }) : await installLauncher({
+      home: homedir4(),
+      nodePath: process.execPath,
+      pathList: process.env.PATH
+    });
+    print({ ...result, action });
+    return result.ok ? 0 : 1;
   }
   if (verb === "restart") {
     const target2 = await resolveTarget(values.project, values.bot);
