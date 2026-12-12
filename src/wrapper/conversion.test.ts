@@ -13,6 +13,8 @@ import {
   FIRST_RETRY_MS,
   formatSpan,
   interruptLine,
+  MAX_ARG,
+  MAX_PROGRESS_LINES,
   MAX_QUEUED,
   MAX_RETRIES,
   MAX_RETRY_MS,
@@ -42,6 +44,8 @@ class FakeOut implements TelegramOut {
     buttons?: AskButton[][];
     removeButtons?: boolean;
   }[] = [];
+  /** Whether each edit, in order, was HTML. */
+  readonly editsHtml: boolean[] = [];
   #next = 100;
   transcript: string | undefined = undefined;
   sendOk = true;
@@ -64,6 +68,7 @@ class FakeOut implements TelegramOut {
     text: string,
     options: { html?: boolean; buttons?: AskButton[][]; removeButtons?: boolean } = {},
   ): Promise<void> {
+    this.editsHtml.push(options.html === true);
     this.edits.push({
       id: messageId,
       text,
@@ -159,7 +164,24 @@ const assistant = (...content: unknown[]) => ({
   message: { role: "assistant", content },
 });
 const text = (value: string) => ({ type: "text", text: value });
-const tool = (name: string, input: unknown = {}) => ({ type: "tool_use", id: "t", name, input });
+const tool = (name: string, input: unknown = {}, id = "t") => ({
+  type: "tool_use",
+  id,
+  name,
+  input,
+});
+/** A subagent's message: its own tool calls, under the call that started it. */
+const sub = (parent: string, ...content: unknown[]) => ({
+  type: "assistant",
+  parent_tool_use_id: parent,
+  message: { role: "assistant", content },
+});
+/** The main thread gets a call's result (a subagent's, when `id` started one). */
+const toolResult = (id: string) => ({
+  type: "user",
+  parent_tool_use_id: null,
+  message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
+});
 const delta = (value: string, parent: string | null = null) => ({
   type: "stream_event",
   parent_tool_use_id: parent,
@@ -258,8 +280,15 @@ describe("Conversation", () => {
     conversation.onOutput(assistant(tool("Read", { file_path: "/repo/src/app.ts" })));
     await conversation.settled();
     // The progress line carries the turn's Stop button.
+    // One tool: just the line, no list.
     expect(out.sent).toEqual([
-      { id: 100, text: "⚙️ 📖 app.ts", silent: true, buttons: stopButtons(FIRST_TURN) },
+      {
+        id: 100,
+        text: "⚙️ 📖 app.ts",
+        html: true,
+        silent: true,
+        buttons: stopButtons(FIRST_TURN),
+      },
     ]);
     conversation.onOutput(assistant(tool("Bash", { description: "Run tests", command: "x" })));
     conversation.onOutput(assistant(tool("Grep", { pattern: "TODO" })));
@@ -267,19 +296,115 @@ describe("Conversation", () => {
     expect(out.edits).toEqual([]);
     clock.advance(PROGRESS_INTERVAL_MS);
     await conversation.settled();
-    // An edit repeats the button, or Telegram would drop it.
+    // The latest call and how many others came, over the list of them all;
+    // an edit repeats the button, or Telegram would drop it.
+    const list = "<blockquote expandable>📖 app.ts\n▶️ Run tests\n🔎 TODO</blockquote>";
     expect(out.edits).toEqual([
-      { id: 100, text: "⚙️ 🔎 TODO · 3 tools", buttons: stopButtons(FIRST_TURN) },
+      { id: 100, text: `⚙️ 🔎 TODO + 2 tools\n${list}`, buttons: stopButtons(FIRST_TURN) },
     ]);
     clock.advance(65_000);
     conversation.onOutput(result());
     await conversation.settled();
+    // The summary, over the list, which stays.
     expect(out.edits.at(-1)).toEqual({
       id: 100,
-      text: "✓ 3 tools · 1 m 8 s",
+      text: `✓ 3 tools · 1 m 8 s\n${list}`,
       removeButtons: true,
     });
+    expect(out.editsHtml).toEqual([true, true]);
     expect(out.sent).toHaveLength(1);
+  });
+
+  it("line: a turn with one tool ends with the summary alone", async () => {
+    const { out, conversation } = setup("line");
+    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.edits.at(-1)).toEqual({ id: 100, text: "✓ 1 tool · 0 s", removeButtons: true });
+  });
+
+  it("line: tool descriptions are escaped for HTML", async () => {
+    const { out, clock, conversation } = setup("line");
+    conversation.onOutput(assistant(tool("Grep", { pattern: "a<b>&c" })));
+    await conversation.settled();
+    expect(out.sent[0]?.text).toBe("⚙️ 🔎 a&lt;b&gt;&amp;c");
+    conversation.onOutput(assistant(tool("Bash", { description: "</blockquote><b>x" })));
+    clock.advance(PROGRESS_INTERVAL_MS);
+    await conversation.settled();
+    expect(out.edits.at(-1)?.text).toBe(
+      "⚙️ ▶️ &lt;/blockquote&gt;&lt;b&gt;x + 1 tool\n" +
+        "<blockquote expandable>🔎 a&lt;b&gt;&amp;c\n▶️ &lt;/blockquote&gt;&lt;b&gt;x</blockquote>",
+    );
+  });
+
+  it("line: a long turn's list keeps the last lines and counts the earlier ones", async () => {
+    const { out, clock, conversation } = setup("line");
+    const count = MAX_PROGRESS_LINES + 15;
+    for (let i = 0; i < count; i++) {
+      conversation.onOutput(
+        assistant(tool("Bash", { description: `step ${i} ${"x".repeat(MAX_ARG)}` })),
+      );
+    }
+    clock.advance(PROGRESS_INTERVAL_MS);
+    conversation.onOutput(result());
+    await conversation.settled();
+    const last = out.edits.at(-1)?.text ?? "";
+    const quoted = last.split("<blockquote expandable>")[1]?.split("\n") ?? [];
+    expect(quoted[0]).toBe("… 15 earlier");
+    expect(quoted).toHaveLength(MAX_PROGRESS_LINES + 1);
+    expect(quoted[1]).toMatch(/^▶️ step 15 /);
+    expect(last.startsWith(`✓ ${count} tools`)).toBe(true);
+    // Well within Telegram's 4096 characters, tags aside.
+    expect(last.replace(/<[^>]+>/g, "").length).toBeLessThan(4096);
+  });
+
+  it("line: a subagent is one line with the count of its calls", async () => {
+    const { out, clock, conversation } = setup("line");
+    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+    conversation.onOutput(assistant(tool("Agent", { description: "Find the formatter" }, "a1")));
+    conversation.onOutput(sub("a1", tool("Grep", { pattern: "format" }, "s1")));
+    conversation.onOutput(sub("a1", tool("Read", { file_path: "format.ts" }, "s2")));
+    clock.advance(PROGRESS_INTERVAL_MS);
+    await conversation.settled();
+    // The one subagent running: its own latest call shows on the first line.
+    expect(out.edits.at(-1)?.text).toBe(
+      "⚙️ 🤖 Find the formatter › 📖 format.ts + 3 tools\n" +
+        "<blockquote expandable>📖 a.ts\n🤖 Find the formatter · 2 tools</blockquote>",
+    );
+    // Two subagents at once: the first line shows the subagent's line instead.
+    conversation.onOutput(assistant(tool("Agent", { description: "Check docs" }, "a2")));
+    conversation.onOutput(sub("a2", tool("Glob", { pattern: "docs/*" }, "s3")));
+    clock.advance(PROGRESS_INTERVAL_MS);
+    await conversation.settled();
+    expect(out.edits.at(-1)?.text).toBe(
+      "⚙️ 🤖 Check docs · 1 tool + 5 tools\n" +
+        "<blockquote expandable>📖 a.ts\n🤖 Find the formatter · 2 tools\n🤖 Check docs · 1 tool</blockquote>",
+    );
+    // The first one is done: the other is the one running again.
+    conversation.onOutput(toolResult("a1"));
+    conversation.onOutput(sub("a2", tool("Read", { file_path: "README.md" }, "s4")));
+    clock.advance(PROGRESS_INTERVAL_MS);
+    await conversation.settled();
+    expect(out.edits.at(-1)?.text.split("\n")[0]).toBe("⚙️ 🤖 Check docs › 📖 README.md + 6 tools");
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.edits.at(-1)?.text.split("\n")[0]).toBe("✓ 7 tools · 9 s");
+  });
+
+  it("line: Stop leaves the list under the stopped summary", async () => {
+    const { out, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("go"));
+    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    conversation.onOutput(assistant(tool("Read", { file_path: "b.ts" })));
+    await conversation.settled();
+    conversation.onButtonPress(press(100, `stop:${FIRST_TURN}`));
+    conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
+    await conversation.settled();
+    expect(out.edits.at(-1)).toEqual({
+      id: 100,
+      text: "⏹ stopped 2 tools · 0 s\n<blockquote expandable>📖 a.ts\n📖 b.ts</blockquote>",
+      removeButtons: true,
+    });
   });
 
   it("line: no progress message for a turn without tools", async () => {

@@ -59,6 +59,8 @@ export const PROGRESS_INTERVAL_MS = 3_000;
 export const MAX_QUEUED = 20;
 /** The longest argument a progress line shows. */
 export const MAX_ARG = 60;
+/** The most lines the progress line's expandable list shows; earlier ones are counted. */
+export const MAX_PROGRESS_LINES = 40;
 /** At most one draft update this often. */
 export const DRAFT_INTERVAL_MS = 1_000;
 /** An unchanged draft is shown again this often: Telegram drops one after about 30 s. */
@@ -196,6 +198,56 @@ export function describeTool(name: string, input: unknown): string {
   }
 }
 
+/** Escapes text for Telegram's HTML: &, < and >. */
+export function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** A subagent in a turn's tool list, folded into one line with the count of its own calls. */
+interface AgentEntry {
+  kind: "agent";
+  /** The id of the Agent (Task) call that started it. */
+  id: string;
+  line: string;
+  tools: number;
+  /** Its latest call. */
+  latest?: string;
+  /** Its result came back. */
+  done: boolean;
+}
+
+/** One line of a turn's tool list: a main-thread tool call, or a subagent. */
+export type ProgressEntry = { kind: "tool"; line: string } | AgentEntry;
+
+function entryLine(entry: ProgressEntry): string {
+  if (entry.kind === "tool" || entry.tools === 0) {
+    return entry.line;
+  }
+  return `${entry.line} · ${entry.tools} tool${entry.tools === 1 ? "" : "s"}`;
+}
+
+/**
+ * A turn's progress line, in Telegram's HTML: `head` on the first line and,
+ * once there are two or more tool calls, the list of them in an expandable
+ * quote (the last MAX_PROGRESS_LINES entries; earlier ones are counted).
+ */
+export function progressHtml(
+  head: string,
+  entries: readonly ProgressEntry[],
+  tools: number,
+): string {
+  const first = escapeHtml(head);
+  if (tools < 2 || entries.length === 0) {
+    return first;
+  }
+  const shown = entries.slice(-MAX_PROGRESS_LINES).map((entry) => escapeHtml(entryLine(entry)));
+  const earlier = entries.length - shown.length;
+  if (earlier > 0) {
+    shown.unshift(`… ${earlier} earlier`);
+  }
+  return `${first}\n<blockquote expandable>${shown.join("\n")}</blockquote>`;
+}
+
 /** A duration for people: 45 s, 3 m 20 s, 1 h 5 m. */
 export function formatSpan(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000));
@@ -256,10 +308,14 @@ export function ownerPrompt(message: OwnerMessage, transcript: string | undefine
 
 interface Turn {
   startedAt: number;
-  /** Tool calls so far. */
+  /** Tool calls so far, subagents' included. */
   tools: number;
   /** The latest tool call, as the progress shows it. */
   latest?: string;
+  /** The turn's tool list: main-thread calls, and a line for each subagent. */
+  entries: ProgressEntry[];
+  /** The subagent the latest call came from, if it came from one. */
+  latestAgent?: AgentEntry | undefined;
   /** line: the progress message, once sent. */
   progressId?: number | undefined;
   /** The message with the Stop button (line: the progress message; each: its first batch). */
@@ -444,19 +500,31 @@ export class Conversation {
           return;
         }
       }
+      const parent = topLevel ? undefined : String(record.parent_tool_use_id);
       for (const block of contentBlocks(record)) {
         if (block.type === "text" && topLevel && typeof block.text === "string") {
           if (!turn.muted && block.text.trim() !== "") {
             this.#sendText(block.text);
           }
         } else if (block.type === "tool_use" && typeof block.name === "string") {
-          this.#onTool(turn, describeTool(block.name, block.input));
+          this.#onTool(turn, block.name, block, parent);
         }
       }
       return;
     }
     if (type === "user" || (type === "system" && record.subtype === "init")) {
-      this.#startTurn();
+      const turn = this.#startTurn();
+      if (type === "user" && topLevel) {
+        // A subagent's result came back: it is done.
+        for (const block of contentBlocks(record)) {
+          if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
+            const agent = agentEntry(turn, block.tool_use_id);
+            if (agent !== undefined) {
+              agent.done = true;
+            }
+          }
+        }
+      }
     }
   }
 
@@ -618,6 +686,7 @@ export class Conversation {
     const turn: Turn = {
       startedAt: this.#deps.now(),
       tools: 0,
+      entries: [],
       pending: [],
       muted,
       interrupted: false,
@@ -862,9 +931,33 @@ export class Conversation {
     turn.refreshTimer = undefined;
   }
 
-  #onTool(turn: Turn, line: string): void {
+  /**
+   * One tool call. A main-thread call is a line of the turn's list (an Agent
+   * or Task call: its subagent's line); a subagent's own call counts under
+   * its subagent's line.
+   */
+  #onTool(turn: Turn, name: string, block: ContentBlock, parent: string | undefined): void {
+    const line = describeTool(name, block.input);
     turn.tools += 1;
     turn.latest = line;
+    turn.latestAgent = undefined;
+    if (parent === undefined) {
+      if ((name === "Agent" || name === "Task") && typeof block.id === "string") {
+        turn.entries.push({ kind: "agent", id: block.id, line, tools: 0, done: false });
+      } else {
+        turn.entries.push({ kind: "tool", line });
+      }
+    } else {
+      let agent = agentEntry(turn, parent);
+      if (agent === undefined) {
+        // A subagent whose start wasn't seen: a line of its own.
+        agent = { kind: "agent", id: parent, line: "🤖 an agent", tools: 0, done: false };
+        turn.entries.push(agent);
+      }
+      agent.tools += 1;
+      agent.latest = line;
+      turn.latestAgent = agent;
+    }
     if (turn.muted || this.#progress === "none") {
       return;
     }
@@ -878,6 +971,7 @@ export class Conversation {
         // always show theirs, and come and go).
         // A turn that ended meanwhile: #finish's edit, queued after this, takes the button off.
         const ids = await this.#deps.out.send(this.#progressText(turn), {
+          html: true,
           silent: true,
           buttons: stopButtons(turn.draftId),
         });
@@ -939,13 +1033,32 @@ export class Conversation {
     const text = this.#progressText(turn);
     this.#enqueue(async () => {
       if (turn.progressId !== undefined) {
-        await this.#deps.out.edit(turn.progressId, text, { buttons: stopButtons(turn.draftId) });
+        await this.#deps.out.edit(turn.progressId, text, {
+          html: true,
+          buttons: stopButtons(turn.draftId),
+        });
       }
     });
   }
 
+  /**
+   * The progress line while the turn runs: the latest call (a subagent's own
+   * call only while it is the one subagent running; else the subagent's line)
+   * and how many other calls came, over the list of them all.
+   */
   #progressText(turn: Turn): string {
-    return `⚙️ ${turn.latest ?? "working"}${turn.tools > 1 ? ` · ${turn.tools} tools` : ""}`;
+    let current = turn.latest ?? "working";
+    const agent = turn.latestAgent;
+    if (agent !== undefined) {
+      const running = turn.entries.filter((entry) => entry.kind === "agent" && !entry.done);
+      current =
+        running.length === 1 && running[0] === agent && agent.latest !== undefined
+          ? `${agent.line} › ${agent.latest}`
+          : entryLine(agent);
+    }
+    const others = turn.tools - 1;
+    const head = `⚙️ ${current}${others > 0 ? ` + ${others} tool${others === 1 ? "" : "s"}` : ""}`;
+    return progressHtml(head, turn.entries, turn.tools);
   }
 
   /** The end of a turn: the progress line becomes a summary; pending lines go out. */
@@ -972,10 +1085,15 @@ export class Conversation {
       return;
     }
     const span = formatSpan(this.#deps.now() - turn.startedAt);
-    const summary = `${status} ${turn.tools} tool${turn.tools === 1 ? "" : "s"} · ${span}`;
+    // The summary over the whole list, which stays as the turn's record.
+    const summary = progressHtml(
+      `${status} ${turn.tools} tool${turn.tools === 1 ? "" : "s"} · ${span}`,
+      turn.entries,
+      turn.tools,
+    );
     this.#enqueue(async () => {
       if (turn.progressId !== undefined) {
-        await this.#deps.out.edit(turn.progressId, summary, { removeButtons: true });
+        await this.#deps.out.edit(turn.progressId, summary, { html: true, removeButtons: true });
       }
     });
   }
@@ -992,6 +1110,20 @@ interface ContentBlock {
   text?: unknown;
   name?: unknown;
   input?: unknown;
+  /** tool_use: its id. */
+  id?: unknown;
+  /** tool_result: the call it answers. */
+  tool_use_id?: unknown;
+}
+
+/** The turn's line for the subagent started by the call `id`, if there is one. */
+function agentEntry(turn: Turn, id: string): AgentEntry | undefined {
+  for (const entry of turn.entries) {
+    if (entry.kind === "agent" && entry.id === id) {
+      return entry;
+    }
+  }
+  return undefined;
 }
 
 /** The text a stream event adds to the message being written (`--include-partial-messages`). */
