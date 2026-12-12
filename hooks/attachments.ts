@@ -340,3 +340,62 @@ export function withTopicWatches(
     },
   };
 }
+
+/** A bot's identity for this session, as the sidecar gave it on attach (#225). */
+export interface SessionIdentityNote {
+  id: string;
+  name: string;
+}
+
+/**
+ * What a session holds with each bot, for the model: its identity with the bot
+ * and the subscriptions it set (watched tags and topics, delegation, widget
+ * handlers). It comes back after `/clear` or a compaction, when the model no
+ * longer remembers setting them. Undefined when no bot is attached.
+ */
+export function describeHoldings(
+  attached: readonly { bot: string; identity?: SessionIdentityNote; entry: PersistedBot }[],
+): string | undefined {
+  if (attached.length === 0) {
+    return undefined;
+  }
+  const lines = [
+    "This session is attached to these teleclaude Telegram bots, and still holds what it set with them earlier (it outlives /clear and compaction):",
+  ];
+  for (const { bot, identity, entry } of attached) {
+    const named = identity === undefined ? "" : ` as "${identity.name}" (identity ${identity.id})`;
+    lines.push(`- ${bot}${named}:`);
+    const held: string[] = [];
+    for (const change of entry.tagOverrides ?? []) {
+      held.push(
+        change.watch === undefined
+          ? `stopped watching #${change.tag}`
+          : `watches #${change.tag}${routeNote(change.watch.route)}`,
+      );
+    }
+    for (const watch of entry.topicWatches ?? []) {
+      held.push(`watches topic ${watch.topic} in chat ${watch.chat}${routeNote(watch.route)}`);
+    }
+    if (entry.delegation !== undefined) {
+      held.push(`delegates routine messages (${entry.delegation.mode})`);
+    }
+    for (const [type, handler] of Object.entries(entry.widgetHandlers ?? {})) {
+      held.push(
+        `${type === DEFAULT_WIDGET_TYPE ? "widget requests" : `${type} widget requests`} go to ${handler.route}`,
+      );
+    }
+    lines.push(
+      ...(held.length === 0
+        ? ["  nothing beyond the attachment"]
+        : held.map((item) => `  ${item}`)),
+    );
+  }
+  lines.push(
+    "Change them with tag_watch, topic_watch, delegate and widget_handler; /teleclaude forget drops the identity and all of it.",
+  );
+  return lines.join("\n");
+}
+
+function routeNote(route: string | undefined): string {
+  return route === undefined ? "" : ` (to ${route})`;
+}

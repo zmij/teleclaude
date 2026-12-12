@@ -11,6 +11,7 @@ import {
   isCallbackButton,
   parseApproveLabel,
 } from "../shared/buttons.js";
+import { uuidv7 } from "../shared/identity.js";
 import type {
   ContactsKind,
   ContactsResult,
@@ -51,10 +52,13 @@ import {
   type TgMessage,
 } from "./routing.js";
 import {
+  IDENTITY_SETTINGS_SCHEMA,
+  SESSION_IDENTITIES_SCHEMA,
   SESSION_SETTINGS_SCHEMA,
   SESSIONS_SCHEMA,
   SessionStore,
   upgradeSessionSettings,
+  upgradeToIdentities,
 } from "./session-store.js";
 import {
   STICKER_SETS_SCHEMA,
@@ -94,7 +98,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 41;
+const SCHEMA_VERSION = 42;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -695,7 +699,7 @@ export class MessageStore {
     this.polls = new PollStore(db);
     this.admin = new AdminStore(db);
     this.widgets = new WidgetStore(db);
-    this.sessions = new SessionStore(db);
+    this.sessions = new SessionStore(db, (at) => uuidv7(at));
     this.welcome = new WelcomeStore(db);
     this.usage = new UsageStore(db);
     this.boosts = new BoostStore(db);
@@ -851,7 +855,10 @@ export class MessageStore {
     upgradeWidgets(db); // 16 → 17: widget types, interactive, owners
     db.exec(SESSIONS_SCHEMA); // 17 → 18: attached sessions and how each attachment ended
     upgradeTags(db); // 18 → 19: the hashtags of each message
-    db.exec(SESSION_SETTINGS_SCHEMA); // 19 → 20: the attached session's runtime settings
+    if (version < 42) {
+      // 19 → 20: the attached session's runtime settings (moved to identity_settings in 42)
+      db.exec(SESSION_SETTINGS_SCHEMA);
+    }
     db.exec(PEERS_SCHEMA); // 20 → 21: peer bots
     db.exec(MANAGED_BOTS_SCHEMA); // 21 → 22: bots this bot manages
     db.exec(ACCESS_REQUESTS_SCHEMA); // 22 → 23: access requests from people without access
@@ -901,6 +908,12 @@ export class MessageStore {
       // inline answers refuse (STICKER_DOCUMENT_INVALID); forget them all, so
       // commands stash them again through the stash chat.
       db.exec("DELETE FROM sticker_stash");
+    }
+    // 41 → 42: session identities; settings move from harness session ids to identities.
+    db.exec(SESSION_IDENTITIES_SCHEMA);
+    db.exec(IDENTITY_SETTINGS_SCHEMA);
+    if (version < 42) {
+      upgradeToIdentities(db, (at) => uuidv7(at));
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);

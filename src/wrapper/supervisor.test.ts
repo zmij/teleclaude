@@ -218,13 +218,14 @@ describe("supervise", () => {
     const h = harness();
     const controller = new AbortController();
     const done = supervise(
-      { ...base, bot: "my_bot", shell: "/bin/bash", signal: controller.signal },
+      { ...base, bot: "my_bot", name: "api", shell: "/bin/bash", signal: controller.signal },
       h.deps,
     );
 
     const first = await h.nextChild();
     expect(first.request.env).toEqual({
       TELECLAUDE_BOT: "my_bot",
+      TELECLAUDE_NAME: "api",
       SHELL: "/bin/bash",
       TELECLAUDE_WRAPPED: "1",
     });

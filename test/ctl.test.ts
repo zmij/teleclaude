@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { identityDir, identityPath, writeIdentity } from "../src/shared/identity.js";
 import { MessageStore } from "../src/sidecar/store.js";
 
 /**
@@ -64,7 +65,7 @@ describe("ctl command line", () => {
     });
   });
 
-  it("lists the bots a session may resume, read from their stores without a sidecar", () => {
+  it("lists the bots a session may resume, read from their stores without a sidecar", async () => {
     const data = path.join(dir, "data");
     expect(run(["resumable"]).out).toMatchObject({ ok: false });
     expect(run(["resumable", "--session=s1"], "", { XDG_DATA_HOME: data }).out).toEqual({
@@ -72,16 +73,32 @@ describe("ctl command line", () => {
       resumable: [],
     });
     const store = MessageStore.open(path.join(data, "teleclaude", "-dash_bot.sqlite"));
-    store.sessions.attached("s1", "proj (s1)", undefined, 1000);
+    const { identity } = store.sessions.resolveIdentity("s1", { name: "proj" }, 1000);
+    store.sessions.attached("s1", "proj (s1)", identity.id, undefined, 1000);
     store.sessions.ended("s1", "dropped", 2000);
     store.close();
-    expect(run(["resumable", "--session=s1"], "", { XDG_DATA_HOME: data }).out).toEqual({
+    const env = { XDG_DATA_HOME: data, XDG_STATE_HOME: path.join(dir, "state") };
+    expect(run(["resumable", "--session=s1"], "", env).out).toEqual({
       ok: true,
       resumable: [{ bot: "-dash_bot", label: "proj (s1)", droppedAt: 2000 }],
     });
-    expect(run(["resumable", "--session=s2"], "", { XDG_DATA_HOME: data }).out).toEqual({
+    expect(run(["resumable", "--session=s2"], "", env).out).toEqual({
       ok: true,
       resumable: [],
+    });
+    // A session that restarted under a new id resumes by the identity it stored (#225).
+    const project = path.join(dir, "proj");
+    await writeIdentity(identityPath(identityDir(env), "-dash_bot", project, "proj"), {
+      id: identity.id,
+      bot: "-dash_bot",
+      project,
+      name: "proj",
+    });
+    expect(
+      run(["resumable", "--session=s2", `--project=${project}`, "--name=proj"], "", env).out,
+    ).toEqual({
+      ok: true,
+      resumable: [{ bot: "-dash_bot", label: "proj (s1)", droppedAt: 2000 }],
     });
   });
 

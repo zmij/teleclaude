@@ -5,6 +5,11 @@
 //       (attach --if-unattached: after a sidecar restart; attach --resume: after the session's own
 //        restart, only when the bot's latest attachment is this session's dropped one; its reply
 //        carries the runtime settings the session recorded)
+//       attach [--name <name>] [--takeover]: presents the session identity stored for this bot,
+//       project and name (or none: the sidecar makes one), and stores what the sidecar answers;
+//       --takeover replaces a live harness attached under the same identity (#225)
+//   node ctl.mjs forget --session <id> [--project <dir>] [--name <name>] [--bot <name>]
+//       (drops this session's identity on the bot and what it holds, detaching it)
 //   node ctl.mjs settings --session <id> [--bot <name>] < {JSON object}   (the attached session's
 //       runtime settings, recorded for a resume after its restart)
 //   node ctl.mjs health [--session <id>] [--bot <name>]   (exit 0 ok, 1 degraded, 2 down)
@@ -91,7 +96,7 @@
 //   node ctl.mjs topic-watches --session <id> [--bot <name>] [--set]   (watched forum topics;
 //       --set replaces the session's with the JSON list of {chat, topic, route, ...} on stdin)
 
-import { homedir } from "node:os";
+import { homedir, hostname, userInfo } from "node:os";
 import path from "node:path";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import { parseAdminAction } from "../shared/admin.js";
@@ -123,11 +128,20 @@ import {
   type TextFormat,
 } from "../shared/format.js";
 import { historyRange, parseTimePoint } from "../shared/history.js";
+import {
+  deleteIdentity,
+  identityDir,
+  identityPath,
+  readIdentity,
+  sessionName,
+  writeIdentity,
+} from "../shared/identity.js";
 import { botPaths, runtimeDir } from "../shared/paths.js";
 import { parsePermissionAction } from "../shared/permission.js";
 import { pollSpecFromTool } from "../shared/polls.js";
 import { parseProjectFile } from "../shared/project.js";
 import {
+  type IdentityClaimInput,
   type KeepUntil,
   PINS_ACTIONS,
   type PinsAction,
@@ -227,6 +241,9 @@ const options = {
   seconds: { type: "string" },
   stop: { type: "boolean" },
   placeholder: { type: "string" },
+  // attach: the session's name (its identity file is per bot, project and name; #225).
+  name: { type: "string" },
+  takeover: { type: "boolean" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -389,12 +406,16 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       return { type: "usage", sessionId, range: range as UsageRange, by: by as UsageBy };
     }
     case "attach":
+      // The identity claim is added once the bot is known (withIdentity).
       return {
         type: "attach",
         sessionId,
         ...(values["if-unattached"] === true && { ifUnattached: true }),
         ...(values.resume === true && { resume: true }),
+        ...(values.takeover === true && { takeover: true }),
       };
+    case "forget":
+      return { type: "forget", sessionId };
     case "detach":
     case "status":
     case "health":
@@ -988,7 +1009,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     default:
       throw new Error(
-        `unknown command "${verb}"; use attach, detach, status, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
+        `unknown command "${verb}"; use attach, detach, forget, status, health, metrics, doctor, resume, send, edit, delete-own, admin, button-presses, info, react, chat-action, reactions-subscribe, reactions-unsubscribe, history, history-count, keep, pins, logs, contacts, topics, download, transcribe, send-media, poll, poll-close, poll-results, polls, widget, delegation, commands, delegate-settings, widget-settings, resumable or bots`,
       );
   }
 }
@@ -1065,6 +1086,36 @@ async function transcription(action: string): Promise<number> {
   return 0;
 }
 
+/** The project folder this session runs in (the plugin passes it; else the working folder). */
+function sessionProject(): string {
+  return values.project || process.cwd();
+}
+
+/** This session's identity file for a bot (#225): per bot, project and name. */
+function identityFile(bot: string): string {
+  const project = sessionProject();
+  return identityPath(identityDir(), bot, project, sessionName(values.name, project));
+}
+
+/** What this session says about itself when it attaches, with the identity it stored. */
+async function identityClaim(bot: string): Promise<IdentityClaimInput> {
+  const project = sessionProject();
+  const stored = await readIdentity(identityFile(bot));
+  let user: string | undefined;
+  try {
+    user = userInfo().username || undefined;
+  } catch {
+    user = undefined;
+  }
+  return {
+    ...(stored !== undefined && { id: stored }),
+    name: sessionName(values.name, project),
+    project: project.slice(0, 512),
+    host: hostname().slice(0, 512) || "localhost",
+    ...(user !== undefined && { user: user.slice(0, 512) }),
+  };
+}
+
 /**
  * The configured bots this session may attach to again by itself: their
  * stores, read without starting a sidecar, say its attachment dropped and is
@@ -1077,7 +1128,9 @@ async function resumableBots(sessionId: string): Promise<ResumableBot[]> {
     if (bot.setupMode) {
       continue;
     }
-    const record = readResumable(storePath(bot.fileKey), sessionId);
+    // A session that restarted under a new harness id is still the same one by its identity.
+    const identity = await readIdentity(identityFile(bot.name));
+    const record = readResumable(storePath(bot.fileKey), sessionId, identity);
     if (record !== undefined) {
       found.push({
         bot: bot.name,
@@ -1220,13 +1273,27 @@ async function main(): Promise<number> {
   if (!sessionId) {
     throw new Error("--session is required");
   }
-  const body = withMeter(await request(verb, sessionId));
+  let body = withMeter(await request(verb, sessionId));
   const target = await resolveTarget(values.project, values.bot);
+  // Session identity (#225): attach presents the stored one; forget names it.
+  const identityAt = identityFile(target.bot.name);
+  if (body.type === "attach") {
+    body = { ...body, identity: await identityClaim(target.bot.name) };
+  } else if (body.type === "forget") {
+    const stored = await readIdentity(identityAt);
+    body = { ...body, ...(stored !== undefined && { identity: stored }) };
+  }
 
   let connection: SidecarConnection;
   try {
     connection = await SidecarConnection.connect(target.paths.socket);
   } catch {
+    if (verb === "forget") {
+      // No sidecar to tell: the stored identity goes anyway, and the next attach makes a new one.
+      await deleteIdentity(identityAt);
+      print({ ok: true, bot: target.bot.name, running: false, forgotten: false });
+      return 0;
+    }
     if (verb === "status") {
       print({ ok: true, bot: target.bot.name, running: false, ...configWarnings(target) });
       return 0;
@@ -1252,6 +1319,27 @@ async function main(): Promise<number> {
   }
   try {
     const reply = await connection.request(body);
+    if (body.type === "attach" && reply.identity !== undefined) {
+      const claimed = body.identity?.id;
+      if (reply.identity.id !== claimed) {
+        try {
+          await writeIdentity(identityAt, {
+            id: reply.identity.id,
+            bot: target.bot.name,
+            project: sessionProject(),
+            name: reply.identity.name,
+          });
+        } catch (error) {
+          // Attached all the same; the next attach gets a new identity.
+          process.stderr.write(
+            `could not store the session identity: ${(error as Error).message}\n`,
+          );
+        }
+      }
+    }
+    if (body.type === "forget") {
+      await deleteIdentity(identityAt);
+    }
     if (body.type === "metrics" && values.format === "prometheus") {
       // For a human's quick look: the Prometheus text format, not a JSON line.
       process.stdout.write(renderPrometheus(reply.metrics ?? []));
