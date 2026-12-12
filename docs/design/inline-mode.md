@@ -1,7 +1,10 @@
 # Inline mode: design
 
-Status: phase 0 and phase 1 implemented (config, access, `static`, `apps` and `stickers`; see
-[the guide](../inline.md)); `discovery: triage` and phase 2 to come. Issue
+Status: phases 0 to 2 implemented (config, access, `static`, `apps` and `stickers`; code
+commands answering inline with kinds `inline` and `inline-chosen`, `tc.inline.answer` and a
+sticker stash; see [the guide](../inline.md)); `discovery: triage` to come. Whether an
+`uploadStickerFile` file id works in an inline sticker result is still to be confirmed live
+(`sticker-stash: <chat id>` is the fallback). Issue
 [#184](https://github.com/zmij/teleclaude/issues/184).
 
 In inline mode, a person types `@<bot> <query>` in **any** chat (a DM with a friend, a group the bot

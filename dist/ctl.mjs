@@ -23853,20 +23853,21 @@ var KEYS2 = [
   "menu",
   "discovery",
   "handlers",
-  "default"
+  "default",
+  "sticker-stash"
 ];
 var COMMON_KEYS = ["type", "description", "access"];
 var TYPE_KEYS = {
   static: ["results"],
   apps: ["offer"],
-  stickers: ["pack", "limit"]
+  stickers: ["pack", "limit"],
+  command: ["command"]
 };
 var RESULT_KEYS = ["title", "description", "text", "format", "url", "button", "thumbnail"];
 var LATER_TYPES = {
-  command: "code commands answering inline come in a later version",
   model: "model answers are deferred (docs/design/inline-mode.md, section 6)"
 };
-function parseInlineConfig(value, where) {
+function parseInlineConfig(value, where, options2 = {}) {
   const map = expectMap(value, where);
   rejectUnknown(map, KEYS2, where);
   const placeholder = map.placeholder;
@@ -23895,7 +23896,7 @@ function parseInlineConfig(value, where) {
       handlers.set(keyword, parseHandler(keyword, raw, at));
     }
   }
-  if (handlers.size === 0) {
+  if (handlers.size === 0 && options2.allowEmpty !== true) {
     throw new Error(`${where}.handlers must name at least one handler`);
   }
   const fallback = map.default;
@@ -23904,6 +23905,14 @@ function parseInlineConfig(value, where) {
       throw new Error(`${where}.default must be none or the keyword of a handler`);
     }
   }
+  const stash = map["sticker-stash"];
+  let stickerStash = "upload";
+  if (stash !== void 0 && stash !== "upload") {
+    if (typeof stash !== "number" || !Number.isSafeInteger(stash) || stash === 0) {
+      throw new Error(`${where}.sticker-stash must be upload or the id of a chat the bot posts to`);
+    }
+    stickerStash = { chatId: stash };
+  }
   return {
     ...placeholder !== void 0 && { placeholder },
     ...feedback !== void 0 && { feedback },
@@ -23911,7 +23920,8 @@ function parseInlineConfig(value, where) {
     cacheMs,
     menu,
     handlers,
-    ...typeof fallback === "string" && fallback !== "none" && { default: fallback }
+    ...typeof fallback === "string" && fallback !== "none" && { default: fallback },
+    stickerStash
   };
 }
 __name(parseInlineConfig, "parseInlineConfig");
@@ -23954,6 +23964,13 @@ function parseHandler(keyword, value, where) {
         throw new Error(`${where}.offer must be one of ${INLINE_APPS_OFFERS.join(", ")}`);
       }
       return { ...common, type, offer };
+    }
+    case "command": {
+      const command = map.command;
+      if (typeof command !== "string" || !/^[a-z0-9_]{1,32}$/.test(command)) {
+        throw new Error(`${where}.command must name a command handled by code (commands:)`);
+      }
+      return { ...common, type, command };
     }
     default: {
       const pack = map.pack;
@@ -25169,7 +25186,7 @@ function parseConfig(text4, source = "config", managed, options2 = {}) {
       let inline2;
       if (bot.inline !== void 0 && bot.inline !== null) {
         try {
-          inline2 = parseInlineConfig(bot.inline, `${where}.inline`);
+          inline2 = parseInlineConfig(bot.inline, `${where}.inline`, { allowEmpty: true });
         } catch (cause) {
           throw new ConfigError(cause.message);
         }
@@ -25236,6 +25253,40 @@ function parseConfig(text4, source = "config", managed, options2 = {}) {
       const usageRetentionMs = bot["usage-retention"] === "forever" ? void 0 : bot["usage-retention"] === void 0 ? DEFAULT_USAGE_RETENTION_MS : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
       const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
       const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
+      for (const handler of inline2?.handlers.values() ?? []) {
+        if (handler.type === "command" && commands.get(handler.command)?.code === void 0) {
+          throw new ConfigError(
+            `${where}.inline.handlers.${handler.keyword}: ${handler.command} is not a command handled by code in ${where}.commands`
+          );
+        }
+      }
+      for (const [name2, command] of commands) {
+        if (command.inline === void 0) {
+          continue;
+        }
+        inline2 ??= parseInlineConfig({ handlers: {} }, `${where}.inline`, { allowEmpty: true });
+        const taken = inline2.handlers.get(command.inline);
+        if (taken !== void 0 && !(taken.type === "command" && taken.command === name2)) {
+          throw new ConfigError(
+            `${where}.commands.${name2}.inline: the keyword ${command.inline} is already a handler in ${where}.inline.handlers`
+          );
+        }
+        if (taken === void 0) {
+          inline2.handlers.set(command.inline, {
+            keyword: command.inline,
+            description: command.description,
+            // The command's own access (handler.access) is checked when it runs.
+            access: "access",
+            type: "command",
+            command: name2
+          });
+        }
+      }
+      if (inline2 !== void 0 && inline2.handlers.size === 0) {
+        throw new ConfigError(
+          `${where}.inline.handlers must name at least one handler (or a command its inline keyword)`
+        );
+      }
       const appCommand = [...commands].find(([, command]) => command.app !== void 0);
       if (appCommand !== void 0 && apps === void 0) {
         throw new ConfigError(
@@ -25381,7 +25432,7 @@ function parseCommandEntries(value, where, options2 = {}) {
         "photo",
         "ephemeral",
         // A session's commands arrive parsed already (the project file was read by ctl).
-        ...options2.wire === true ? ["code"] : ["handler", "access", "limits"],
+        ...options2.wire === true ? ["code"] : ["handler", "access", "limits", "inline"],
         ...options2.apps === true ? ["app"] : []
       ],
       at
@@ -25392,8 +25443,14 @@ function parseCommandEntries(value, where, options2 = {}) {
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code === void 0 && (map.access !== void 0 || map.limits !== void 0)) {
-      throw new ConfigError(`${at}: access and limits are for commands with a handler`);
+    if (code === void 0 && (map.access !== void 0 || map.limits !== void 0 || map.inline !== void 0)) {
+      throw new ConfigError(`${at}: access, limits and inline are for commands with a handler`);
+    }
+    const inlineKeyword = map.inline === true ? name : map.inline;
+    if (inlineKeyword !== void 0 && (typeof inlineKeyword !== "string" || !INLINE_KEYWORD.test(inlineKeyword))) {
+      throw new ConfigError(
+        `${at}.inline must be true (the command's name) or a keyword: 1-32 lower-case letters, digits, _ or -`
+      );
     }
     if (map.app !== void 0) {
       if (typeof map.app !== "string" || checkAppId(map.app) !== void 0) {
@@ -25423,7 +25480,8 @@ function parseCommandEntries(value, where, options2 = {}) {
       ...photo !== void 0 && { photo },
       ...map.ephemeral === true && { ephemeral: true },
       ...typeof map.app === "string" && { app: map.app },
-      ...code !== void 0 && { code }
+      ...code !== void 0 && { code },
+      ...typeof inlineKeyword === "string" && { inline: inlineKeyword }
     });
   }
   return commands;

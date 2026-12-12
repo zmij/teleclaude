@@ -26363,6 +26363,11 @@ var CODE_STORAGE_MAX_KEYS = 1e4;
 var CODE_STORAGE_MAX_VALUE = 256 * 1024;
 var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
+var INLINE_DEADLINE_MS = 2500;
+var INLINE_RUNS_PER_MINUTE = 60;
+var MAX_INLINE_ANSWER_RESULTS = 50;
+var MAX_INLINE_RESULT_ID = 30;
+var MAX_STASHED_STICKERS = 50;
 var WIRE_CALLS = [
   "send",
   "edit",
@@ -26374,7 +26379,8 @@ var WIRE_CALLS = [
   "history",
   "stickers",
   "chatAction",
-  "log"
+  "log",
+  "inline"
 ];
 var PUSH_TARGETS = ["triage", "delegate", "agent"];
 var CODE_BUTTON_PREFIX = "cmd:";
@@ -26913,20 +26919,21 @@ var KEYS2 = [
   "menu",
   "discovery",
   "handlers",
-  "default"
+  "default",
+  "sticker-stash"
 ];
 var COMMON_KEYS = ["type", "description", "access"];
 var TYPE_KEYS = {
   static: ["results"],
   apps: ["offer"],
-  stickers: ["pack", "limit"]
+  stickers: ["pack", "limit"],
+  command: ["command"]
 };
 var RESULT_KEYS = ["title", "description", "text", "format", "url", "button", "thumbnail"];
 var LATER_TYPES = {
-  command: "code commands answering inline come in a later version",
   model: "model answers are deferred (docs/design/inline-mode.md, section 6)"
 };
-function parseInlineConfig(value, where) {
+function parseInlineConfig(value, where, options = {}) {
   const map = expectMap(value, where);
   rejectUnknown(map, KEYS2, where);
   const placeholder = map.placeholder;
@@ -26955,7 +26962,7 @@ function parseInlineConfig(value, where) {
       handlers.set(keyword, parseHandler(keyword, raw, at));
     }
   }
-  if (handlers.size === 0) {
+  if (handlers.size === 0 && options.allowEmpty !== true) {
     throw new Error(`${where}.handlers must name at least one handler`);
   }
   const fallback = map.default;
@@ -26964,6 +26971,14 @@ function parseInlineConfig(value, where) {
       throw new Error(`${where}.default must be none or the keyword of a handler`);
     }
   }
+  const stash = map["sticker-stash"];
+  let stickerStash = "upload";
+  if (stash !== void 0 && stash !== "upload") {
+    if (typeof stash !== "number" || !Number.isSafeInteger(stash) || stash === 0) {
+      throw new Error(`${where}.sticker-stash must be upload or the id of a chat the bot posts to`);
+    }
+    stickerStash = { chatId: stash };
+  }
   return {
     ...placeholder !== void 0 && { placeholder },
     ...feedback !== void 0 && { feedback },
@@ -26971,7 +26986,8 @@ function parseInlineConfig(value, where) {
     cacheMs,
     menu,
     handlers,
-    ...typeof fallback === "string" && fallback !== "none" && { default: fallback }
+    ...typeof fallback === "string" && fallback !== "none" && { default: fallback },
+    stickerStash
   };
 }
 __name(parseInlineConfig, "parseInlineConfig");
@@ -27014,6 +27030,13 @@ function parseHandler(keyword, value, where) {
         throw new Error(`${where}.offer must be one of ${INLINE_APPS_OFFERS.join(", ")}`);
       }
       return { ...common, type, offer };
+    }
+    case "command": {
+      const command = map.command;
+      if (typeof command !== "string" || !/^[a-z0-9_]{1,32}$/.test(command)) {
+        throw new Error(`${where}.command must name a command handled by code (commands:)`);
+      }
+      return { ...common, type, command };
     }
     default: {
       const pack = map.pack;
@@ -28594,7 +28617,7 @@ function parseConfig(text4, source = "config", managed, options = {}) {
       let inline2;
       if (bot.inline !== void 0 && bot.inline !== null) {
         try {
-          inline2 = parseInlineConfig(bot.inline, `${where}.inline`);
+          inline2 = parseInlineConfig(bot.inline, `${where}.inline`, { allowEmpty: true });
         } catch (cause) {
           throw new ConfigError(cause.message);
         }
@@ -28661,6 +28684,40 @@ function parseConfig(text4, source = "config", managed, options = {}) {
       const usageRetentionMs = bot["usage-retention"] === "forever" ? void 0 : bot["usage-retention"] === void 0 ? DEFAULT_USAGE_RETENTION_MS : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
       const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
       const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
+      for (const handler of inline2?.handlers.values() ?? []) {
+        if (handler.type === "command" && commands.get(handler.command)?.code === void 0) {
+          throw new ConfigError(
+            `${where}.inline.handlers.${handler.keyword}: ${handler.command} is not a command handled by code in ${where}.commands`
+          );
+        }
+      }
+      for (const [name2, command] of commands) {
+        if (command.inline === void 0) {
+          continue;
+        }
+        inline2 ??= parseInlineConfig({ handlers: {} }, `${where}.inline`, { allowEmpty: true });
+        const taken = inline2.handlers.get(command.inline);
+        if (taken !== void 0 && !(taken.type === "command" && taken.command === name2)) {
+          throw new ConfigError(
+            `${where}.commands.${name2}.inline: the keyword ${command.inline} is already a handler in ${where}.inline.handlers`
+          );
+        }
+        if (taken === void 0) {
+          inline2.handlers.set(command.inline, {
+            keyword: command.inline,
+            description: command.description,
+            // The command's own access (handler.access) is checked when it runs.
+            access: "access",
+            type: "command",
+            command: name2
+          });
+        }
+      }
+      if (inline2 !== void 0 && inline2.handlers.size === 0) {
+        throw new ConfigError(
+          `${where}.inline.handlers must name at least one handler (or a command its inline keyword)`
+        );
+      }
       const appCommand = [...commands].find(([, command]) => command.app !== void 0);
       if (appCommand !== void 0 && apps === void 0) {
         throw new ConfigError(
@@ -28770,7 +28827,7 @@ function parseCommandEntries(value, where, options = {}) {
         "photo",
         "ephemeral",
         // A session's commands arrive parsed already (the project file was read by ctl).
-        ...options.wire === true ? ["code"] : ["handler", "access", "limits"],
+        ...options.wire === true ? ["code"] : ["handler", "access", "limits", "inline"],
         ...options.apps === true ? ["app"] : []
       ],
       at
@@ -28781,8 +28838,14 @@ function parseCommandEntries(value, where, options = {}) {
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code === void 0 && (map.access !== void 0 || map.limits !== void 0)) {
-      throw new ConfigError(`${at}: access and limits are for commands with a handler`);
+    if (code === void 0 && (map.access !== void 0 || map.limits !== void 0 || map.inline !== void 0)) {
+      throw new ConfigError(`${at}: access, limits and inline are for commands with a handler`);
+    }
+    const inlineKeyword = map.inline === true ? name : map.inline;
+    if (inlineKeyword !== void 0 && (typeof inlineKeyword !== "string" || !INLINE_KEYWORD.test(inlineKeyword))) {
+      throw new ConfigError(
+        `${at}.inline must be true (the command's name) or a keyword: 1-32 lower-case letters, digits, _ or -`
+      );
     }
     if (map.app !== void 0) {
       if (typeof map.app !== "string" || checkAppId(map.app) !== void 0) {
@@ -28812,7 +28875,8 @@ function parseCommandEntries(value, where, options = {}) {
       ...photo !== void 0 && { photo },
       ...map.ephemeral === true && { ephemeral: true },
       ...typeof map.app === "string" && { app: map.app },
-      ...code !== void 0 && { code }
+      ...code !== void 0 && { code },
+      ...typeof inlineKeyword === "string" && { inline: inlineKeyword }
     });
   }
   return commands;
@@ -40540,6 +40604,7 @@ import { spawn as spawn2 } from "node:child_process";
 import { randomBytes as randomBytes8 } from "node:crypto";
 import { mkdirSync as mkdirSync2 } from "node:fs";
 import path10 from "node:path";
+var INLINE_RUN_CALLS = ["storage", "log", "stickers", "send", "inline"];
 var CallError = class extends Error {
   static {
     __name(this, "CallError");
@@ -40565,6 +40630,10 @@ var CodeCommands = class {
   #ownerSends = /* @__PURE__ */ new Map();
   /** Recent topics created per command, for TOPIC_CREATE_LIMIT. */
   #topicsMade = /* @__PURE__ */ new Map();
+  /** Recent inline runs per command and person, for INLINE_RUNS_PER_MINUTE. */
+  #recentInline = /* @__PURE__ */ new Map();
+  /** Each person's inline run still to answer, per command: a newer query cancels it. */
+  #unanswered = /* @__PURE__ */ new Map();
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
@@ -40611,6 +40680,102 @@ var CodeCommands = class {
     } finally {
       this.#running -= 1;
     }
+  }
+  /**
+   * Runs the handler for an inline query (kind inline) and resolves with its
+   * answer as soon as it gives one (the `inline` call), so the query is
+   * answered while the run may go on (e.g. refilling a cache) until its
+   * timeout. Rejects with the reason when it is refused, gives no answer
+   * within INLINE_DEADLINE_MS, ends without one, or a newer query from the
+   * same person to the same command comes first (that run is stopped).
+   * Inline runs count apart from the command's `rate` (one per keystroke).
+   */
+  inline(name, spec, call, deadlineMs = INLINE_DEADLINE_MS) {
+    const userId = call.user.id;
+    if (!this.allows(spec, userId)) {
+      return Promise.reject(new Error(`/${name} is not for this person`));
+    }
+    const key = `${name} ${userId}`;
+    const now = this.#now();
+    const recent = (this.#recentInline.get(key) ?? []).filter((at) => now - at < 6e4);
+    if (recent.length >= INLINE_RUNS_PER_MINUTE) {
+      this.#recentInline.set(key, recent);
+      return Promise.reject(new Error("too many inline queries; refused"));
+    }
+    if (this.#running >= MAX_CODE_RUNS) {
+      return Promise.reject(new Error("too much is running"));
+    }
+    recent.push(now);
+    this.#recentInline.set(key, recent);
+    this.#unanswered.get(key)?.();
+    const stateDir = path10.join(this.#deps.stateRoot, name);
+    mkdirSync2(stateDir, { recursive: true, mode: 448 });
+    const invocation = {
+      v: 1,
+      kind: "inline",
+      command: name,
+      args: "",
+      user: call.user,
+      inline: call.inline,
+      stateDir
+    };
+    return new Promise((resolve2, reject) => {
+      let kill;
+      const settle = /* @__PURE__ */ __name(() => {
+        if (slot.settled) {
+          return false;
+        }
+        slot.settled = true;
+        clearTimeout(deadline);
+        if (this.#unanswered.get(key) === cancel) {
+          this.#unanswered.delete(key);
+        }
+        return true;
+      }, "settle");
+      const slot = {
+        settled: false,
+        deliver: /* @__PURE__ */ __name((answer2) => {
+          if (settle()) {
+            resolve2(answer2);
+          }
+        }, "deliver")
+      };
+      const cancel = /* @__PURE__ */ __name(() => {
+        if (settle()) {
+          kill?.();
+          reject(new Error("a newer query came first"));
+        }
+      }, "cancel");
+      const deadline = setTimeout(() => {
+        if (settle()) {
+          reject(new Error(`no answer within ${deadlineMs} ms`));
+        }
+      }, deadlineMs);
+      deadline.unref();
+      this.#unanswered.set(key, cancel);
+      const target = {
+        chatId: 0,
+        threadId: void 0,
+        userId,
+        replyToEphemeral: void 0,
+        by: `inline /${name}`,
+        inline: slot
+      };
+      this.#running += 1;
+      void this.#runProcess(name, spec, invocation, target, (stop) => {
+        kill = stop;
+      }).then((outcome) => {
+        if (settle()) {
+          reject(
+            new Error(
+              outcome.ok && outcome.error !== void 0 ? outcome.error : "the run ended without answering"
+            )
+          );
+        }
+      }).finally(() => {
+        this.#running -= 1;
+      });
+    });
   }
   /** Records a model's answer to a push. Throws with why it can't be. */
   answer(request, answer2, by) {
@@ -40668,7 +40833,7 @@ var CodeCommands = class {
     }
     return spawn2(command, argv, { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"], shell: false });
   }
-  #runProcess(name, spec, invocation, target) {
+  #runProcess(name, spec, invocation, target, started) {
     const env = {
       ...process.env,
       TELECLAUDE_COMMAND: name,
@@ -40690,13 +40855,14 @@ var CodeCommands = class {
         return;
       }
       this.#children.add(child);
+      started?.(() => child.kill("SIGKILL"));
       let ended = false;
       let timedOut = false;
       let calls = 0;
       let stderr = "";
       let buffer = "";
       let spawnError;
-      const started = this.#now();
+      const startedAt = this.#now();
       const write2 = /* @__PURE__ */ __name((value) => {
         if (ended || child.stdin.destroyed) {
           return;
@@ -40726,7 +40892,7 @@ var CodeCommands = class {
           if (line !== "") {
             calls += 1;
             void this.#onLine(name, spec, invocation, target, line, write2, () => {
-              const left = spec.limits.timeoutMs - (this.#now() - started);
+              const left = spec.limits.timeoutMs - (this.#now() - startedAt);
               return Math.max(0, left);
             });
           }
@@ -40743,6 +40909,12 @@ var CodeCommands = class {
       child.on("close", (exitCode) => {
         ended = true;
         clearTimeout(killTimer);
+        this.#deps.events.info("commands.run_ended", `/${name} ended`, {
+          command: name,
+          kind: invocation.kind,
+          ms: this.#now() - startedAt,
+          calls
+        });
         this.#children.delete(child);
         if (this.#showing.has(target)) {
           this.#showing.delete(target);
@@ -40806,7 +40978,17 @@ var CodeCommands = class {
     return result;
   }
   async #dispatch(name, spec, invocation, target, call, args, timeLeft) {
+    const inlineRun = invocation.kind === "inline" || invocation.kind === "inline-chosen";
+    if (inlineRun) {
+      if (!INLINE_RUN_CALLS.includes(call) || call === "send" && args.to !== "owner" || call === "stickers" && args.op === "send") {
+        throw new CallError(
+          `${call === "send" ? "send (but to the owner)" : call === "stickers" ? "a sticker send" : call} is not for inline runs: a query names no chat`
+        );
+      }
+    }
     switch (call) {
+      case "inline":
+        return this.#inline(name, invocation, target, args);
       case "send":
         return this.#send(name, invocation, target, args);
       case "edit": {
@@ -41153,6 +41335,9 @@ var CodeCommands = class {
     return { request, ...got };
   }
   async #stickers(name, invocation, target, args) {
+    if (args.kind === "stash") {
+      return this.#stash(name, args);
+    }
     const stickers = this.#deps.host.stickers;
     if (stickers === void 0) {
       throw new CallError("this sidecar has no sticker operations yet");
@@ -41205,6 +41390,61 @@ var CodeCommands = class {
       (replyTo) => stickers({ ...action, ...replyTo !== void 0 && { replyTo } }, actor)
     );
     return sends ? withWhere(sent.result, choice, sent.note) : sent.result;
+  }
+  /**
+   * `stickers` with `kind: "stash"`: stickers kept for inline answers. `add`
+   * makes a picture file a sticker and hands it to Telegram, returning an
+   * opaque id; `drop` forgets one; `list` gives the command's ids.
+   */
+  async #stash(name, args) {
+    const stash = this.#deps.host.stash;
+    if (stash === void 0) {
+      throw new CallError("this sidecar keeps no stashed stickers");
+    }
+    switch (args.op) {
+      case "add": {
+        const source = args.source;
+        const file = typeof source === "string" ? source : source?.path;
+        if (typeof file !== "string" || !path10.isAbsolute(file)) {
+          throw new CallError("source must be a picture file: {path} (absolute)");
+        }
+        try {
+          return await stash.add(name, file);
+        } catch (error2) {
+          throw new CallError(error2.message);
+        }
+      }
+      case "drop": {
+        if (typeof args.id !== "string") {
+          throw new CallError("id must be a stashed sticker's id");
+        }
+        return { dropped: stash.drop(name, args.id) };
+      }
+      case "list":
+        return { stickers: stash.list(name) };
+      default:
+        throw new CallError("op must be add, drop or list (kind stash)");
+    }
+  }
+  /**
+   * `inline`: an inline run's answer, once. Results are articles (a text to
+   * post) or stashed stickers, each with an id of the handler's (the
+   * inline-chosen run gets it back) and optional link or switch-inline
+   * buttons under what is posted.
+   */
+  #inline(name, invocation, target, args) {
+    if (invocation.kind !== "inline" || target.inline === void 0) {
+      throw new CallError("inline is for inline runs (kind inline)");
+    }
+    if (args.op !== void 0 && args.op !== "answer") {
+      throw new CallError("op must be answer");
+    }
+    if (target.inline.settled) {
+      throw new CallError("the query was already answered, or the answer came too late");
+    }
+    const answer2 = inlineAnswerOf(args, (id) => this.#deps.host.stash?.fileId(name, id));
+    target.inline.deliver(answer2);
+    return { results: answer2.results.length };
   }
   #prunePushes() {
     const now = this.#now();
@@ -41291,6 +41531,119 @@ function replyOf(args, invocation) {
   return { replyTo: requireId(args.reply, "reply") };
 }
 __name(replyOf, "replyOf");
+function inlineAnswerOf(args, stashed) {
+  const results = args.results;
+  if (!Array.isArray(results) || results.length > MAX_INLINE_ANSWER_RESULTS) {
+    throw new CallError(`results must be a list of at most ${MAX_INLINE_ANSWER_RESULTS} results`);
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const out = results.map((value, index) => {
+    const at = `results[${index}]`;
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      throw new CallError(`${at} must be an object`);
+    }
+    const result = value;
+    const id = result.id ?? String(index);
+    if (typeof id !== "string" || id.length > MAX_INLINE_RESULT_ID || !/^[A-Za-z0-9_.-]+$/.test(id)) {
+      throw new CallError(`${at}.id must be 1-${MAX_INLINE_RESULT_ID} letters, digits, _, - or .`);
+    }
+    if (seen.has(id)) {
+      throw new CallError(`${at}.id ${id} is given twice`);
+    }
+    seen.add(id);
+    const markup = inlineButtonsOf(result.buttons, `${at}.buttons`);
+    if (result.type === "sticker") {
+      if (typeof result.stash !== "string") {
+        throw new CallError(`${at}.stash must be a stashed sticker's id`);
+      }
+      const fileId = stashed(result.stash);
+      if (fileId === void 0) {
+        throw new CallError(`${at}.stash: no stashed sticker ${result.stash}`);
+      }
+      return { type: "sticker", id, sticker_file_id: fileId, ...markup };
+    }
+    if (result.type !== "article") {
+      throw new CallError(`${at}.type must be article or sticker`);
+    }
+    const title2 = requireText(result.title, `${at}.title`, 256);
+    const description = result.description === void 0 ? void 0 : requireText(result.description, `${at}.description`, 256);
+    const text4 = requireText(result.text, `${at}.text`, 4096);
+    const format = result.format ?? "plain";
+    if (!TEXT_FORMATS.includes(format)) {
+      throw new CallError(`${at}.format must be one of ${TEXT_FORMATS.join(", ")}`);
+    }
+    let message;
+    try {
+      message = formatText(text4, format);
+    } catch (error2) {
+      throw new CallError(`${at}.text: ${error2.message}`);
+    }
+    return {
+      type: "article",
+      id,
+      title: title2,
+      ...description !== void 0 && { description },
+      input_message_content: {
+        message_text: message.text,
+        ...message.entities.length > 0 && { entities: message.entities }
+      },
+      ...markup
+    };
+  });
+  const cacheTime = args.cacheTime ?? 0;
+  if (typeof cacheTime !== "number" || !Number.isInteger(cacheTime) || cacheTime < 0 || cacheTime * 1e3 > MAX_INLINE_CACHE_MS) {
+    throw new CallError(`cacheTime must be whole seconds from 0 to ${MAX_INLINE_CACHE_MS / 1e3}`);
+  }
+  const nextOffset = args.nextOffset;
+  if (nextOffset !== void 0 && (typeof nextOffset !== "string" || Buffer.byteLength(nextOffset) > 64)) {
+    throw new CallError("nextOffset must be text of at most 64 bytes");
+  }
+  return {
+    results: out,
+    cacheTime,
+    ...typeof nextOffset === "string" && { nextOffset }
+  };
+}
+__name(inlineAnswerOf, "inlineAnswerOf");
+function inlineButtonsOf(value, where) {
+  if (value === void 0) {
+    return {};
+  }
+  if (!Array.isArray(value) || value.length === 0 || value.length > 8) {
+    throw new CallError(`${where} must be 1 to 8 rows of buttons`);
+  }
+  const rows = value.map((row, r) => {
+    if (!Array.isArray(row) || row.length === 0 || row.length > 8) {
+      throw new CallError(`${where}[${r}] must be a row of 1 to 8 buttons`);
+    }
+    return row.map((button, b) => {
+      const at = `${where}[${r}][${b}]`;
+      const map = button ?? {};
+      const text4 = requireText(map.text, `${at}.text`, 64);
+      if (typeof map.url === "string" && map.switchInline === void 0) {
+        let ok = false;
+        try {
+          ok = ["https:", "http:", "tg:"].includes(new URL(map.url).protocol);
+        } catch {
+          ok = false;
+        }
+        if (!ok) {
+          throw new CallError(`${at}.url must be an http(s) or tg: link`);
+        }
+        return { text: text4, url: map.url };
+      }
+      if (typeof map.switchInline === "string" && map.url === void 0) {
+        if (map.switchInline.length > 256) {
+          throw new CallError(`${at}.switchInline must be at most 256 characters`);
+        }
+        return { text: text4, switch_inline_query_current_chat: map.switchInline };
+      }
+      throw new CallError(`${at} needs url or switchInline`);
+    });
+  });
+  return { reply_markup: { inline_keyboard: rows } };
+}
+__name(inlineButtonsOf, "inlineButtonsOf");
 
 // src/sidecar/command-topics.ts
 var CommandTopics = class {
@@ -42794,7 +43147,13 @@ function parseInlineUpdate(kind, raw) {
   if (from === void 0 || typeof from.id !== "number") {
     return void 0;
   }
-  const sender = { id: from.id, isBot: from.is_bot === true };
+  const sender = {
+    id: from.id,
+    isBot: from.is_bot === true,
+    ...typeof from.first_name === "string" && { firstName: from.first_name },
+    ...typeof from.last_name === "string" && { lastName: from.last_name },
+    ...typeof from.username === "string" && { username: from.username }
+  };
   if (kind === "query") {
     if (typeof u.id !== "string" || typeof u.query !== "string") {
       return void 0;
@@ -42815,6 +43174,7 @@ function parseInlineUpdate(kind, raw) {
     kind,
     resultId: u.result_id,
     from: sender,
+    query: typeof u.query === "string" ? u.query : "",
     ...typeof u.inline_message_id === "string" && { inlineMessageId: u.inline_message_id }
   };
 }
@@ -45420,7 +45780,8 @@ var InlineService = class {
       update.from.id,
       update.query,
       update.offset,
-      update.from.isBot
+      update.from.isBot,
+      { from: update.from, ...update.chatType !== void 0 && { chatType: update.chatType } }
     );
     if (computed.outcome === "no-access") {
       this.#strangers++;
@@ -45459,7 +45820,7 @@ var InlineService = class {
     }
   }
   /** The answer to one query; exported for tests. */
-  async compute(userId, query, offset, isBot = false) {
+  async compute(userId, query, offset, isBot = false, context) {
     const person2 = isBot ? "none" : this.#person(userId);
     if (person2 === "none") {
       return {
@@ -45481,7 +45842,13 @@ var InlineService = class {
         cache: true
       };
     }
-    const computed = await this.#compute(userId, person2, normalized, offset);
+    const computed = await this.#compute(
+      userId,
+      person2,
+      normalized,
+      offset,
+      context ?? { from: { id: userId, isBot } }
+    );
     if (computed.cache && computed.answer.cacheTime > 0) {
       if (this.#cache.size >= MAX_CACHED2) {
         this.#evict(now);
@@ -45521,7 +45888,7 @@ var InlineService = class {
       }
     };
   }
-  async #compute(userId, person2, query, offset) {
+  async #compute(userId, person2, query, offset, context) {
     const config = this.#d.config;
     const cacheTime = Math.round(config.cacheMs / 1e3);
     const empty = /* @__PURE__ */ __name(() => ({
@@ -45544,11 +45911,13 @@ var InlineService = class {
       return empty();
     }
     try {
-      const answer2 = await this.#run(handler, userId, argument, offset, cacheTime);
+      const answer2 = await this.#run(handler, userId, argument, offset, cacheTime, context);
       return {
         answer: answer2,
         handler: handler.keyword,
         outcome: answer2.results.length === 0 && answer2.button === void 0 ? "empty" : "answered",
+        // Apps answers follow publishes and access changes at once; a command's
+        // is kept only as long as it says.
         cache: handler.type !== "apps"
       };
     } catch (error2) {
@@ -45558,15 +45927,36 @@ var InlineService = class {
         error: error2.message
       });
       return {
-        answer: { results: [], cacheTime: FAILED_CACHE_SECONDS },
+        // A command's next query may well work (it was busy, or slow once).
+        answer: { results: [], cacheTime: handler.type === "command" ? 0 : FAILED_CACHE_SECONDS },
         handler: handler.keyword,
         outcome: "failed",
         cache: false
       };
     }
   }
-  async #run(handler, userId, argument, offset, cacheTime) {
+  async #run(handler, userId, argument, offset, cacheTime, context) {
     switch (handler.type) {
+      case "command": {
+        const run = this.#d.command;
+        if (run === void 0) {
+          throw new Error("this sidecar runs no code commands for inline queries");
+        }
+        const answer2 = await run(handler, {
+          from: context.from,
+          argument,
+          offset,
+          ...context.chatType !== void 0 && { chatType: context.chatType }
+        });
+        return {
+          ...answer2,
+          // The keyword goes first, so a posted result finds its handler again.
+          results: answer2.results.map((result) => ({
+            ...result,
+            id: resultId(handler.keyword, String(result.id))
+          }))
+        };
+      }
       case "static": {
         const needle = argument.toLowerCase();
         const results = handler.results.map((result, index) => ({ result, index })).filter(
@@ -45707,6 +46097,22 @@ var InlineService = class {
     this.#d.events.info("inline.chosen", "someone posted an inline result", {
       handler,
       user_id: update.from.id
+    });
+    const config = this.#d.config.handlers.get(handler);
+    if (config?.type !== "command" || this.#d.chosen === void 0) {
+      return;
+    }
+    const person2 = update.from.isBot ? "none" : this.#person(update.from.id);
+    if (!this.#allows(config, update.from.id, person2)) {
+      return;
+    }
+    const query = update.query.trim().replace(/\s+/g, " ");
+    const word = (query.split(" ")[0] ?? "").toLowerCase();
+    this.#d.chosen(config, {
+      from: update.from,
+      result: update.resultId.slice(handler.length + 1),
+      argument: word === handler ? query.slice(word.length).trim() : query,
+      ...update.inlineMessageId !== void 0 && { inlineMessageId: update.inlineMessageId }
     });
   }
   #evict(now) {
@@ -49146,7 +49552,7 @@ var StatusBoard = class {
 };
 
 // src/sidecar/stickers.ts
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash5, randomBytes as randomBytes12 } from "node:crypto";
 import { lstat as lstat4, mkdtemp, readFile as readFile8, rm as rm5, stat as stat6, writeFile as writeFile2 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
 import path14 from "node:path";
@@ -50047,6 +50453,86 @@ var StickerService = class {
         };
       }
     }
+  }
+  /**
+   * Stashes a picture as a sticker for a code command's inline answers: it is
+   * made a sticker as for a pack, handed to Telegram (uploadStickerFile, or
+   * posted to the stash chat and deleted), and kept by its file id under an
+   * opaque id, which is returned. A command keeps at most MAX_STASHED_STICKERS.
+   */
+  async stash(command, source) {
+    const stash = this.#stash();
+    if (stash.store.count(command) >= MAX_STASHED_STICKERS) {
+      throw new Error(
+        `a command keeps at most ${MAX_STASHED_STICKERS} stashed stickers; drop some first`
+      );
+    }
+    if (!("path" in source)) {
+      throw new Error("a stashed sticker's source is a file: {path}");
+    }
+    return this.#withTemp(async (temp) => {
+      const notes = [];
+      const prepared = await this.#prepare(source, temp, notes, "sticker");
+      if (!("localFile" in prepared)) {
+        throw new Error("a stashed sticker's source is a file: {path}");
+      }
+      const fileId = await this.#fileIdOf(prepared.localFile, prepared.format, stash.via());
+      const id = randomBytes12(9).toString("base64url");
+      stash.store.add({
+        id,
+        command,
+        fileId,
+        format: prepared.format,
+        createdAt: (this.#o.now ?? Date.now)()
+      });
+      return { id, format: prepared.format, notes };
+    });
+  }
+  /** Drops a command's stashed sticker; false when it had none by that id. */
+  unstash(command, id) {
+    return this.#stash().store.drop(command, id);
+  }
+  /** A command's stashed stickers' ids, oldest first. */
+  stashed(command) {
+    return this.#stash().store.list(command).map((sticker) => ({ id: sticker.id, format: sticker.format }));
+  }
+  /** The file id of a command's stashed sticker, for an inline answer; undefined when unknown. */
+  stashedFileId(command, id) {
+    return this.#o.stash?.store.get(command, id)?.fileId;
+  }
+  #stash() {
+    if (this.#o.stash === void 0) {
+      throw new Error("this sidecar keeps no stashed stickers");
+    }
+    return this.#o.stash;
+  }
+  /** A sticker file's Telegram file id, by uploading it or posting it to the stash chat. */
+  async #fileIdOf(localFile, format, via) {
+    if (via === "upload") {
+      const file = await this.#call("uploadStickerFile", {
+        user_id: this.#o.ownerId,
+        sticker: { localFile },
+        sticker_format: format
+      });
+      if (typeof file?.file_id !== "string") {
+        throw new Error("Telegram returned no file for the uploaded sticker");
+      }
+      return file.file_id;
+    }
+    const sent = await this.#call("sendSticker", {
+      chat_id: via.chatId,
+      sticker: { localFile },
+      disable_notification: true
+    });
+    if (typeof sent?.message_id === "number") {
+      await this.#call("deleteMessage", { chat_id: via.chatId, message_id: sent.message_id }).catch(
+        () => void 0
+      );
+    }
+    if (typeof sent?.sticker?.file_id !== "string") {
+      throw new Error("Telegram returned no sticker for the stash chat's message");
+    }
+    return sent.sticker.file_id;
   }
   /**
    * Makes a sticker file into `dir`, under a name from its content: a 512 px
@@ -51488,6 +51974,64 @@ function fromRow3(row) {
   return { name: row.name, title: row.title, ownerId: row.owner_id, createdAt: row.created_at };
 }
 __name(fromRow3, "fromRow");
+var STICKER_STASH_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS sticker_stash (
+    id          TEXT PRIMARY KEY,   -- opaque, random
+    command     TEXT NOT NULL,      -- the code command that stashed it
+    file_id     TEXT NOT NULL,      -- Telegram's file id of the sticker
+    format      TEXT NOT NULL,      -- static or video
+    created_at  INTEGER NOT NULL    -- ms since epoch
+  );
+  CREATE INDEX IF NOT EXISTS sticker_stash_command ON sticker_stash (command, created_at);
+`;
+var StickerStashStore = class {
+  static {
+    __name(this, "StickerStashStore");
+  }
+  #add;
+  #get;
+  #drop;
+  #list;
+  #count;
+  constructor(db) {
+    this.#add = db.prepare(
+      "INSERT INTO sticker_stash (id, command, file_id, format, created_at) VALUES (?, ?, ?, ?, ?)"
+    );
+    this.#get = db.prepare("SELECT * FROM sticker_stash WHERE command = ? AND id = ?");
+    this.#drop = db.prepare("DELETE FROM sticker_stash WHERE command = ? AND id = ?");
+    this.#list = db.prepare(
+      "SELECT * FROM sticker_stash WHERE command = ? ORDER BY created_at, id"
+    );
+    this.#count = db.prepare("SELECT count(*) AS n FROM sticker_stash WHERE command = ?");
+  }
+  add(sticker) {
+    this.#add.run(sticker.id, sticker.command, sticker.fileId, sticker.format, sticker.createdAt);
+  }
+  get(command, id) {
+    const row = this.#get.get(command, id);
+    return row === void 0 ? void 0 : stashFromRow(row);
+  }
+  /** Drops a stashed sticker; false when the command had none by that id. */
+  drop(command, id) {
+    return Number(this.#drop.run(command, id).changes) > 0;
+  }
+  list(command) {
+    return this.#list.all(command).map(stashFromRow);
+  }
+  count(command) {
+    return Number(this.#count.get(command).n);
+  }
+};
+function stashFromRow(row) {
+  return {
+    id: row.id,
+    command: row.command,
+    fileId: row.file_id,
+    format: row.format === "video" ? "video" : "static",
+    createdAt: row.created_at
+  };
+}
+__name(stashFromRow, "stashFromRow");
 
 // src/sidecar/watch-store.ts
 var WATCH_SCHEMA = `
@@ -52142,7 +52686,7 @@ function storePath(bot, dir = dataDir()) {
   return path15.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 39;
+var SCHEMA_VERSION = 40;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -52451,6 +52995,7 @@ var MessageStore = class _MessageStore {
   apps;
   /** The sticker sets the bot created. */
   stickers;
+  stickerStash;
   /** People's GitHub sign-ins (tokens encrypted) and the actions taken in their name. */
   githubUsers;
   #insert;
@@ -52471,6 +53016,7 @@ var MessageStore = class _MessageStore {
     this.dmTopics = new DmTopicStore(db);
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
+    this.stickerStash = new StickerStashStore(db);
     this.githubUsers = new GithubUserStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
@@ -52627,6 +53173,7 @@ var MessageStore = class _MessageStore {
     }
     db.exec(APP_DIRECT_LINKS_SCHEMA);
     db.exec(GITHUB_USERS_SCHEMA);
+    db.exec(STICKER_STASH_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -56890,7 +57437,9 @@ async function startSidecar(deps) {
     botUsername: /* @__PURE__ */ __name(() => identity.username, "botUsername"),
     ownerId: bot.ownerId,
     mediaFor: /* @__PURE__ */ __name((chatId, messageId) => store.mediaFor(chatId, messageId), "mediaFor"),
-    defaultChat: /* @__PURE__ */ __name(() => bot.ownerId, "defaultChat")
+    defaultChat: /* @__PURE__ */ __name(() => bot.ownerId, "defaultChat"),
+    // Code commands' stickers for inline answers (inline.sticker-stash: how they get file ids).
+    stash: { store: store.stickerStash, via: /* @__PURE__ */ __name(() => bot.inline?.stickerStash ?? "upload", "via") }
   });
   let apps;
   const approveButtons = new ApproveButtons(() => apps);
@@ -59143,9 +59692,75 @@ async function startSidecar(deps) {
         ] : []
       );
     }, "stickerSet"),
+    // A `command` handler runs its code command: kind inline for each
+    // query, kind inline-chosen for each posted result (feedback on).
+    command: /* @__PURE__ */ __name(async (handler, query) => {
+      const spec = commands().get(handler.command)?.code;
+      if (spec === void 0) {
+        throw new Error(`${handler.command} is not a command handled by code`);
+      }
+      return codeCommands.inline(handler.command, spec, {
+        user: inlineUser(query.from),
+        inline: {
+          query: query.argument,
+          offset: query.offset,
+          ...query.chatType !== void 0 && { chatType: query.chatType }
+        }
+      });
+    }, "command"),
+    chosen: /* @__PURE__ */ __name((handler, chosen) => {
+      const spec = commands().get(handler.command)?.code;
+      if (spec === void 0) {
+        return;
+      }
+      void codeCommands.run(
+        handler.command,
+        spec,
+        {
+          kind: "inline-chosen",
+          args: "",
+          user: inlineUser(chosen.from),
+          inline: {
+            query: chosen.argument,
+            result: chosen.result,
+            ...chosen.inlineMessageId !== void 0 && {
+              inlineMessageId: chosen.inlineMessageId
+            }
+          }
+        },
+        {
+          chatId: 0,
+          threadId: void 0,
+          userId: chosen.from.id,
+          replyToEphemeral: void 0
+        }
+      ).then((outcome) => {
+        if (!outcome.ok) {
+          events.info("inline.chosen_refused", "a posted result's run was refused", {
+            command: handler.command,
+            user_id: chosen.from.id,
+            reason: outcome.refused
+          });
+        }
+      }).catch(
+        (error2) => events.warn("inline.chosen_failed", "a posted result's run failed", {
+          command: handler.command,
+          error: error2.message
+        })
+      );
+    }, "chosen"),
     events: events.child("inline"),
     now
   });
+  const inlineUser = /* @__PURE__ */ __name((from) => {
+    const name = [from.firstName, from.lastName].filter((part) => part !== void 0).join(" ");
+    return {
+      id: from.id,
+      ...name !== "" && { name },
+      ...from.username !== void 0 && { username: from.username },
+      access: accessOf(from.id)
+    };
+  }, "inlineUser");
   const commandTopics = new CommandTopics({
     ownerId: bot.ownerId,
     dmTopics,
@@ -59278,6 +59893,12 @@ async function startSidecar(deps) {
         await sendText(target.chatId, text4, target.threadId, target.by);
       }, "sendAnswer"),
       stickers: /* @__PURE__ */ __name((action, actor) => stickers.run(parseStickersAction(action), actor), "stickers"),
+      stash: {
+        add: /* @__PURE__ */ __name((command, file) => stickers.stash(command, { path: file }), "add"),
+        drop: /* @__PURE__ */ __name((command, id) => stickers.unstash(command, id), "drop"),
+        list: /* @__PURE__ */ __name((command) => stickers.stashed(command), "list"),
+        fileId: /* @__PURE__ */ __name((command, id) => stickers.stashedFileId(command, id), "fileId")
+      },
       topic: /* @__PURE__ */ __name((chatId, name, mayCreate) => commandTopics.choose(chatId, name, mayCreate), "topic"),
       chatAction: /* @__PURE__ */ __name((target, action, ms) => {
         if (action === void 0) {

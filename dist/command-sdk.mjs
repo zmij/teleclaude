@@ -101,6 +101,9 @@ function connect(input = process.stdin, output = process.stdout) {
       log: /* @__PURE__ */ __name(async (text) => {
         await call("log", { text });
       }, "log"),
+      inline: {
+        answer: /* @__PURE__ */ __name((results, options = {}) => call("inline", { op: "answer", results, ...options }), "answer")
+      },
       call,
       close: /* @__PURE__ */ __name(() => {
         closed = true;
@@ -114,10 +117,29 @@ function connect(input = process.stdin, output = process.stdout) {
   __name(makeClient, "makeClient");
 }
 __name(connect, "connect");
+var HANDLER_OF = {
+  command: "command",
+  button: "button",
+  inline: "inline",
+  "inline-chosen": "inlineChosen"
+};
+async function dispatch(client, handler) {
+  if (typeof handler === "function") {
+    await handler(client);
+    return;
+  }
+  const chosen = handler[HANDLER_OF[client.invocation.kind] ?? "command"];
+  if (chosen !== void 0) {
+    await chosen(client);
+  } else if (client.invocation.kind === "inline") {
+    await client.inline.answer([]);
+  }
+}
+__name(dispatch, "dispatch");
 async function run(handler) {
   const client = await connect();
   try {
-    await handler(client);
+    await dispatch(client, handler);
   } catch (error) {
     process.exitCode = 1;
     process.stderr.write(`${error.stack ?? String(error)}
@@ -130,6 +152,7 @@ __name(run, "run");
 export {
   CallFailed,
   connect,
+  dispatch,
   run
 };
 //# sourceMappingURL=command-sdk.mjs.map
