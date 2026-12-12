@@ -119,7 +119,7 @@ describe("usage roll-up", () => {
     store.usage.add(agent(opus(1, 2)), main, true, NOW);
     expect(store.usage.report("today", "model", NOW).total.messages).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 40 });
     check.close();
   });
 });

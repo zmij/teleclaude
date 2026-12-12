@@ -77,11 +77,32 @@ describe("parseInlineConfig", () => {
     ).toBe(undefined);
   });
 
+  it("reads command handlers and how stashed stickers get file ids", () => {
+    const config = parseInlineConfig(
+      { handlers: { cat: { type: "command", command: "cat" } }, "sticker-stash": -100123 },
+      W,
+    );
+    expect(config.handlers.get("cat")).toEqual({
+      keyword: "cat",
+      access: "access",
+      type: "command",
+      command: "cat",
+    });
+    expect(config.stickerStash).toEqual({ chatId: -100123 });
+    expect(parseInlineConfig({ handlers: { a: { type: "apps" } } }, W).stickerStash).toBe("upload");
+    expect(parseInlineConfig({}, W, { allowEmpty: true }).handlers.size).toBe(0);
+  });
+
   it.each([
     [{}, /handlers must name at least one handler/],
     [{ handlers: { a: { type: "apps" } }, discovery: "triage" }, /triage is not supported yet/],
     [{ handlers: { a: { type: "apps" } }, discovery: "model" }, /discovery must be keywords/],
-    [{ handlers: { a: { type: "command", command: "cat" } } }, /type command is not supported yet/],
+    [{ handlers: { a: { type: "command" } } }, /command must name a command handled by code/],
+    [{ handlers: { a: { type: "command", command: "cat", pack: "p" } } }, /unknown key pack/],
+    [
+      { handlers: { a: { type: "apps" } }, "sticker-stash": "chat" },
+      /sticker-stash must be upload/,
+    ],
     [{ handlers: { a: { type: "model" } } }, /type model is not supported yet/],
     [{ handlers: { a: { type: "weather" } } }, /type must be one of static, apps, stickers/],
     [{ handlers: { Cat: { type: "apps" } } }, /keywords are 1-32 lower-case/],

@@ -27,6 +27,17 @@ describe("commands handled by code in the config", () => {
       baseDir,
     }).get("cat");
 
+  it("reads the inline keyword a command answers under", () => {
+    const handler = { type: "code", dir, run: "cat.mjs" };
+    expect(parse({ handler, inline: true })?.inline).toBe("cat");
+    expect(parse({ handler, inline: "kitty" })?.inline).toBe("kitty");
+    expect(parse({ handler })?.inline).toBeUndefined();
+    expect(() => parse({ handler, inline: "Kitty!" })).toThrow(/inline must be true/);
+    expect(() => parse({ response: "x", inline: true })).toThrow(
+      /access, limits and inline are for commands with a handler/,
+    );
+  });
+
   it("reads the handler, access and limits, with defaults", () => {
     expect(parse({ handler: { type: "code", dir, run: "cat.mjs" } })?.code).toEqual({
       handler: { type: "code", dir, run: "cat.mjs", args: [] },

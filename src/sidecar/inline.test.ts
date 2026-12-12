@@ -6,6 +6,9 @@ import type { LogRecord } from "../shared/telemetry/otlp.js";
 import {
   type InlineAnswer,
   type InlineApp,
+  type InlineCommandChosen,
+  type InlineCommandQuery,
+  type InlineDeps,
   InlineService,
   STRANGER_CACHE_SECONDS,
 } from "./inline.js";
@@ -45,7 +48,13 @@ const CONFIG = {
 
 function setup(
   raw: Record<string, unknown> = CONFIG,
-  options: { apps?: InlineApp[]; launches?: boolean; level?: "info" | "debug" } = {},
+  options: {
+    apps?: InlineApp[];
+    launches?: boolean;
+    level?: "info" | "debug";
+    command?: InlineDeps["command"];
+    chosen?: InlineDeps["chosen"];
+  } = {},
 ) {
   let clock = 1_000_000;
   const records: LogRecord[] = [];
@@ -73,6 +82,8 @@ function setup(
         { fileId: "f3" },
       ];
     },
+    ...(options.command !== undefined && { command: options.command }),
+    ...(options.chosen !== undefined && { chosen: options.chosen }),
     events: new Logger({ level: options.level ?? "info", sinks: [(r) => records.push(r)] }),
     now: () => clock,
   });
@@ -289,11 +300,13 @@ describe("InlineService", () => {
     await t.query(OWNER, "nothing here");
     await t.service.onUpdate({
       kind: "chosen",
+      query: "",
       resultId: "link:0",
       from: { id: PAL, isBot: false },
     });
     await t.service.onUpdate({
       kind: "chosen",
+      query: "",
       resultId: ":menu-link",
       from: { id: PAL, isBot: false },
     });
@@ -342,5 +355,83 @@ describe("InlineService", () => {
       attributes: { handler: "link" },
     });
     expect(JSON.stringify(records)).not.toContain("private");
+  });
+
+  describe("command handlers", () => {
+    const RAW = { handlers: { cat: { type: "command", command: "cat" } } };
+
+    it("runs the command for a query, keyword first in its result ids", async () => {
+      const asked: InlineCommandQuery[] = [];
+      const t = setup(RAW, {
+        command: async (handler, query) => {
+          expect(handler.command).toBe("cat");
+          asked.push(query);
+          return {
+            results: [{ type: "sticker", id: "s1", sticker_file_id: "F" }],
+            cacheTime: 0,
+          };
+        },
+      });
+      await t.query(PAL, "cat  fluffy one");
+      expect(asked).toEqual([
+        {
+          from: { id: PAL, isBot: false },
+          argument: "fluffy one",
+          offset: "",
+          chatType: "private",
+        },
+      ]);
+      expect(t.answers[0]?.answer).toEqual({
+        results: [{ type: "sticker", id: "cat:s1", sticker_file_id: "F" }],
+        cacheTime: 0,
+      });
+      // Not kept: every query runs the command again.
+      await t.query(PAL, "cat fluffy one");
+      expect(asked).toHaveLength(2);
+      // Strangers never reach it.
+      await t.query(4, "cat");
+      expect(asked).toHaveLength(2);
+    });
+
+    it("answers empty, cached by nobody, when the command gives no answer", async () => {
+      const t = setup(RAW, {
+        command: async () => {
+          throw new Error("no answer within 2500 ms");
+        },
+      });
+      await t.query(PAL, "cat");
+      expect(t.answers[0]?.answer).toEqual({ results: [], cacheTime: 0 });
+    });
+
+    it("hands a posted result to the command, with its own id", async () => {
+      const posted: InlineCommandChosen[] = [];
+      const t = setup(RAW, {
+        command: async () => ({ results: [], cacheTime: 0 }),
+        chosen: (_handler, chosen) => posted.push(chosen),
+      });
+      await t.service.onUpdate({
+        kind: "chosen",
+        resultId: "cat:s1",
+        query: "cat  fluffy",
+        from: { id: PAL, isBot: false },
+        inlineMessageId: "IM",
+      });
+      // Not for strangers.
+      await t.service.onUpdate({
+        kind: "chosen",
+        resultId: "cat:s2",
+        query: "cat",
+        from: { id: 4, isBot: false },
+      });
+      expect(posted).toEqual([
+        {
+          from: { id: PAL, isBot: false },
+          result: "s1",
+          argument: "fluffy",
+          inlineMessageId: "IM",
+        },
+      ]);
+      expect(t.service.summary().counts.chosen).toEqual({ cat: 2 });
+    });
   });
 });

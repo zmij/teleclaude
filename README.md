@@ -279,7 +279,9 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
         link: { type: static, results: [{ title: "Our repo", text: "https://github.com/me/repo" }] }
         app: { type: apps, offer: both } # open (the button above the results) | share (link cards) | both; needs apps:
         cat: { type: stickers, pack: cats, limit: 20 } # a sticker set the bot made, by its short name
+        roll: { type: command, command: dice } # a command handled by code answers (or inline: on the command)
       default: none # optional: the handler for queries matching no keyword; default none (empty answer)
+      sticker-stash: upload # optional: how code commands' stashed stickers get file ids: upload (default) or a chat id
     peers: # optional: loop guards for peer bots (which bots are peers: /allow bot, kept in the store); see docs/peers.md
       rate-per-minute: 10 # optional: at most this many peer-bot messages reach the session per chat per minute; default 10
       max-chain: 6 # optional: at most this many in a row in a chat with no person writing; default 6
@@ -315,6 +317,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
         handler: { type: code, dir: ~/bots/dice, run: main.mjs } # .mjs/.js/.cjs run with Node; else executable
         access: access # optional: access (default), owner, or a list of user ids
         limits: { rate: 6/min, timeout: 30s, storage-bytes: 1MiB } # optional; defaults 10/min, 60s, 5MiB
+        inline: true # optional: also answer @bot dice (or a keyword given here); see docs/inline.md
     delegation: # optional: defaults for /teleclaude delegate; see docs/delegation.md
       mode: delegate+triage # off | triage | delegate | delegate+triage; default delegate
       triage: { model: haiku, instructions: "Answer greetings and pings." } # optional: the triage model's definition

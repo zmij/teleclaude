@@ -56,7 +56,12 @@ import {
   SessionStore,
   upgradeSessionSettings,
 } from "./session-store.js";
-import { STICKER_SETS_SCHEMA, StickerSetStore } from "./sticker-store.js";
+import {
+  STICKER_SETS_SCHEMA,
+  STICKER_STASH_SCHEMA,
+  StickerSetStore,
+  StickerStashStore,
+} from "./sticker-store.js";
 import { WATCH_SCHEMA, WatchStore } from "./watch-store.js";
 
 /** The id of the message a message really replies to, for the store: none for an ephemeral target or a forum topic's first message. */
@@ -89,7 +94,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 39;
+const SCHEMA_VERSION = 40;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -677,6 +682,7 @@ export class MessageStore {
   readonly apps: AppStore;
   /** The sticker sets the bot created. */
   readonly stickers: StickerSetStore;
+  readonly stickerStash: StickerStashStore;
   /** People's GitHub sign-ins (tokens encrypted) and the actions taken in their name. */
   readonly githubUsers: GithubUserStore;
   readonly #insert;
@@ -698,6 +704,7 @@ export class MessageStore {
     this.dmTopics = new DmTopicStore(db);
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
+    this.stickerStash = new StickerStashStore(db);
     this.githubUsers = new GithubUserStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
@@ -888,6 +895,7 @@ export class MessageStore {
     }
     db.exec(APP_DIRECT_LINKS_SCHEMA); // 37 → 38: the bot's /newapp direct links
     db.exec(GITHUB_USERS_SCHEMA); // 38 → 39: people's GitHub sign-ins and the actions taken in their name
+    db.exec(STICKER_STASH_SCHEMA); // 39 → 40: stickers code commands stashed for inline answers
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

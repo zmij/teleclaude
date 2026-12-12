@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CodeCommandSpec,
   type CommandRequestEvent,
@@ -65,6 +65,7 @@ describe("CodeCommands", () => {
   let refuseCrossReplies: boolean;
   let commands: CodeCommands;
   let now: number;
+  let stash: Map<string, string>;
 
   const host = (): CodeCommandsHost => ({
     send: async (target, text, options) => {
@@ -102,6 +103,19 @@ describe("CodeCommands", () => {
     },
     chatAction: (target, action, ms) => {
       actions.push({ chatId: target.chatId, action, ms });
+    },
+    stash: {
+      add: async (command, file) => {
+        const id = `s${stash.size + 1}`;
+        stash.set(`${command} ${id}`, `FILE-${path.basename(file)}`);
+        return { id, format: "static", notes: [] };
+      },
+      drop: (command, id) => stash.delete(`${command} ${id}`),
+      list: (command) =>
+        [...stash.keys()]
+          .filter((key) => key.startsWith(`${command} `))
+          .map((key) => ({ id: key.slice(command.length + 1), format: "static" })),
+      fileId: (command, id) => stash.get(`${command} ${id}`),
     },
   });
 
@@ -149,6 +163,7 @@ describe("CodeCommands", () => {
     mediaCalls = [];
     refuseCrossReplies = false;
     attached = true;
+    stash = new Map();
     now = 1_000_000;
     commands = new CodeCommands({
       host: host(),
@@ -487,5 +502,139 @@ describe("CodeCommands", () => {
     );
     expect(stickerCalls).toHaveLength(1);
     expect(stickerCalls[0]?.action).toMatchObject({ chatId: CHAT, threadId: 3 });
+  });
+
+  describe("inline runs", () => {
+    const query = (userId = FRIEND, text = "") => ({
+      user: { id: userId, access: "dm" },
+      inline: { query: text, offset: "", chatType: "private" },
+    });
+    const ended = () => vi.waitFor(() => expect(commands.running).toBe(0), { timeout: 10_000 });
+
+    it("answers with what the handler gives, and the run goes on after", async () => {
+      const command = await spec(`
+        const added = await call("stickers", { kind: "stash", op: "add", source: { path: "/tmp/cat.png" } });
+        const answered = await call("inline", {
+          results: [
+            { type: "sticker", id: added.result.id, stash: added.result.id,
+              buttons: [[{ text: "🐱 Another", switchInline: "cat" }]] },
+            { type: "article", id: "joke", title: "No cats", text: "No cats for " + inv.inline.query },
+          ],
+        });
+        await call("storage", { op: "set", key: "after", value: answered.result.results });
+        await call("send", { to: "owner", text: inv.kind });
+      `);
+      const answer = await commands.inline("cat", command, query(FRIEND, "please"));
+      expect(answer).toEqual({
+        cacheTime: 0,
+        results: [
+          {
+            type: "sticker",
+            id: "s1",
+            sticker_file_id: "FILE-cat.png",
+            reply_markup: {
+              inline_keyboard: [[{ text: "🐱 Another", switch_inline_query_current_chat: "cat" }]],
+            },
+          },
+          {
+            type: "article",
+            id: "joke",
+            title: "No cats",
+            input_message_content: { message_text: "No cats for please" },
+          },
+        ],
+      });
+      await ended();
+      expect(sent.map((one) => [one.target.chatId, one.text])).toEqual([[OWNER, "inline"]]);
+    });
+
+    it("refuses calls that write to a chat, and a second answer", async () => {
+      const command = await spec(`
+        const results = [];
+        for (const [name, args] of [
+          ["send", { text: "hi" }],
+          ["media", { files: ["/tmp/x.png"] }],
+          ["history", {}],
+          ["push", { to: "agent", task: "x" }],
+          ["stickers", { kind: "pack", op: "send", name: "p", position: 0 }],
+          ["inline", { results: [{ type: "sticker", stash: "nope" }] }],
+          ["inline", { results: [] }],
+          ["inline", { results: [] }],
+        ]) {
+          const got = await call(name, args);
+          results.push(got.ok ? "ok" : got.error);
+        }
+        await call("send", { to: "owner", text: JSON.stringify(results) });
+      `);
+      expect(await commands.inline("cat", command, query())).toEqual({ results: [], cacheTime: 0 });
+      await ended();
+      const results = JSON.parse(sent[0]?.text ?? "[]") as string[];
+      expect(results.slice(0, 5).every((error) => /not for inline runs/.test(error))).toBe(true);
+      expect(results[5]).toMatch(/no stashed sticker nope/);
+      expect(results[6]).toBe("ok");
+      expect(results[7]).toMatch(/already answered/);
+    });
+
+    it("gives up on a run that does not answer in time, or ends without answering", async () => {
+      const slow = await spec(`await new Promise((r) => setTimeout(r, 1500));`);
+      await expect(commands.inline("cat", slow, query(), 300)).rejects.toThrow(/no answer within/);
+      const quiet = await spec(`await call("log", { text: "nothing to say" });`);
+      await expect(commands.inline("cat", quiet, query())).rejects.toThrow(/without answering/);
+      await ended();
+    });
+
+    it("stops a person's unanswered run when their next query comes", async () => {
+      const slow = await spec(`await new Promise((r) => setTimeout(r, 5000));`);
+      const first = commands.inline("cat", slow, query(FRIEND, "c"));
+      await new Promise((r) => setTimeout(r, 200));
+      const fast = await spec(`await call("inline", { results: [] });`);
+      const second = commands.inline("cat", fast, query(FRIEND, "ca"));
+      await expect(first).rejects.toThrow(/newer query/);
+      await expect(second).resolves.toEqual({ results: [], cacheTime: 0 });
+      await ended();
+    });
+
+    it("does not count inline runs against the command's rate; posted results count", async () => {
+      const fast = await spec(`await call("inline", { results: [] });`);
+      for (let i = 0; i < 12; i++) {
+        await commands.inline("cat", fast, query());
+      }
+      await ended();
+      const chosen = await spec(
+        `await call("stickers", { kind: "stash", op: "drop", id: inv.inline.result });`,
+      );
+      stash.set("cat s9", "FILE");
+      const target = {
+        chatId: 0,
+        threadId: undefined,
+        userId: FRIEND,
+        replyToEphemeral: undefined,
+      };
+      const run = () =>
+        commands.run(
+          "cat",
+          chosen,
+          {
+            kind: "inline-chosen",
+            args: "",
+            user: query().user,
+            inline: { query: "", result: "s9" },
+          },
+          target,
+        );
+      expect(await run()).toMatchObject({ ok: true, exitCode: 0 });
+      expect(stash.has("cat s9")).toBe(false);
+      for (let i = 0; i < 9; i++) {
+        await run();
+      }
+      expect(await run()).toEqual({ ok: false, refused: expect.stringMatching(/too often/) });
+    });
+
+    it("refuses people the command is not for", async () => {
+      const fast = await spec(`await call("inline", { results: [] });`);
+      await expect(
+        commands.inline("cat", { ...fast, access: "owner" }, query(FRIEND)),
+      ).rejects.toThrow(/not for this person/);
+    });
   });
 });

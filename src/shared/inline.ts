@@ -2,8 +2,8 @@
  * A bot's inline mode (`inline:`, in its config or settings file): what
  * `@bot <query>` answers in any chat (docs/design/inline-mode.md, #184). The
  * first word of a query picks a handler by keyword; handlers answer from the
- * config (`static`), the bot's Mini Apps (`apps`) or a sticker pack the bot
- * owns (`stickers`), without a model. Errors are plain Errors, so the
+ * config (`static`), the bot's Mini Apps (`apps`), a sticker pack the bot
+ * owns (`stickers`), or a command handled by code (`command`), without a model. Errors are plain Errors, so the
  * config parser raises its own kind.
  */
 
@@ -38,7 +38,15 @@ export type InlineHandler = {
   | { type: "static"; results: InlineStaticResult[] }
   | { type: "apps"; offer: InlineAppsOffer }
   | { type: "stickers"; pack: string; limit: number }
+  | { type: "command"; command: string }
 );
+
+/**
+ * How a code command's stashed stickers get their Telegram file ids:
+ * `upload` (uploadStickerFile, the owner's) or by posting each to a chat the
+ * bot controls and deleting it at once (`{ chatId }`).
+ */
+export type StickerStash = "upload" | { chatId: number };
 
 export type InlineHandlerType = InlineHandler["type"];
 
@@ -57,6 +65,8 @@ export interface InlineConfig {
   handlers: Map<string, InlineHandler>;
   /** The handler for queries whose first word is no keyword; undefined: an empty answer. */
   default?: string;
+  /** How stashed stickers get file ids (default upload). */
+  stickerStash: StickerStash;
 }
 
 export const DEFAULT_INLINE_CACHE_MS = 30_000;
@@ -78,23 +88,28 @@ const KEYS = [
   "discovery",
   "handlers",
   "default",
+  "sticker-stash",
 ];
 const COMMON_KEYS = ["type", "description", "access"];
 const TYPE_KEYS: Record<string, string[]> = {
   static: ["results"],
   apps: ["offer"],
   stickers: ["pack", "limit"],
+  command: ["command"],
 };
 const RESULT_KEYS = ["title", "description", "text", "format", "url", "button", "thumbnail"];
 
 /** Handler types of later phases, refused with a note rather than as unknown. */
 const LATER_TYPES: Record<string, string> = {
-  command: "code commands answering inline come in a later version",
   model: "model answers are deferred (docs/design/inline-mode.md, section 6)",
 };
 
 /** Parses `inline:`. */
-export function parseInlineConfig(value: unknown, where: string): InlineConfig {
+export function parseInlineConfig(
+  value: unknown,
+  where: string,
+  options: { allowEmpty?: boolean } = {},
+): InlineConfig {
   const map = expectMap(value, where);
   rejectUnknown(map, KEYS, where);
   const placeholder = map.placeholder;
@@ -132,7 +147,7 @@ export function parseInlineConfig(value: unknown, where: string): InlineConfig {
       handlers.set(keyword, parseHandler(keyword, raw, at));
     }
   }
-  if (handlers.size === 0) {
+  if (handlers.size === 0 && options.allowEmpty !== true) {
     throw new Error(`${where}.handlers must name at least one handler`);
   }
   const fallback = map.default;
@@ -140,6 +155,14 @@ export function parseInlineConfig(value: unknown, where: string): InlineConfig {
     if (typeof fallback !== "string" || !handlers.has(fallback)) {
       throw new Error(`${where}.default must be none or the keyword of a handler`);
     }
+  }
+  const stash = map["sticker-stash"];
+  let stickerStash: StickerStash = "upload";
+  if (stash !== undefined && stash !== "upload") {
+    if (typeof stash !== "number" || !Number.isSafeInteger(stash) || stash === 0) {
+      throw new Error(`${where}.sticker-stash must be upload or the id of a chat the bot posts to`);
+    }
+    stickerStash = { chatId: stash };
   }
   return {
     ...(placeholder !== undefined && { placeholder }),
@@ -149,6 +172,7 @@ export function parseInlineConfig(value: unknown, where: string): InlineConfig {
     menu,
     handlers,
     ...(typeof fallback === "string" && fallback !== "none" && { default: fallback }),
+    stickerStash,
   };
 }
 
@@ -194,6 +218,13 @@ function parseHandler(keyword: string, value: unknown, where: string): InlineHan
         throw new Error(`${where}.offer must be one of ${INLINE_APPS_OFFERS.join(", ")}`);
       }
       return { ...common, type, offer: offer as InlineAppsOffer };
+    }
+    case "command": {
+      const command = map.command;
+      if (typeof command !== "string" || !/^[a-z0-9_]{1,32}$/.test(command)) {
+        throw new Error(`${where}.command must name a command handled by code (commands:)`);
+      }
+      return { ...common, type, command };
     }
     default: {
       const pack = map.pack;

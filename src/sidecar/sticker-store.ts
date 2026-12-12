@@ -71,3 +71,87 @@ export class StickerSetStore {
 function fromRow(row: Row): StoredStickerSet {
   return { name: row.name, title: row.title, ownerId: row.owner_id, createdAt: row.created_at };
 }
+
+/**
+ * Schema 40: stickers code commands stashed for inline answers (#184). Each
+ * is a sticker file Telegram already has, kept by its file id under an opaque
+ * id the command holds; the file id never reaches the command.
+ */
+export const STICKER_STASH_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS sticker_stash (
+    id          TEXT PRIMARY KEY,   -- opaque, random
+    command     TEXT NOT NULL,      -- the code command that stashed it
+    file_id     TEXT NOT NULL,      -- Telegram's file id of the sticker
+    format      TEXT NOT NULL,      -- static or video
+    created_at  INTEGER NOT NULL    -- ms since epoch
+  );
+  CREATE INDEX IF NOT EXISTS sticker_stash_command ON sticker_stash (command, created_at);
+`;
+
+export interface StashedSticker {
+  id: string;
+  command: string;
+  fileId: string;
+  format: "static" | "video";
+  createdAt: number;
+}
+
+interface StashRow {
+  id: string;
+  command: string;
+  file_id: string;
+  format: string;
+  created_at: number;
+}
+
+export class StickerStashStore {
+  readonly #add: StatementSync;
+  readonly #get: StatementSync;
+  readonly #drop: StatementSync;
+  readonly #list: StatementSync;
+  readonly #count: StatementSync;
+
+  constructor(db: DatabaseSync) {
+    this.#add = db.prepare(
+      "INSERT INTO sticker_stash (id, command, file_id, format, created_at) VALUES (?, ?, ?, ?, ?)",
+    );
+    this.#get = db.prepare("SELECT * FROM sticker_stash WHERE command = ? AND id = ?");
+    this.#drop = db.prepare("DELETE FROM sticker_stash WHERE command = ? AND id = ?");
+    this.#list = db.prepare(
+      "SELECT * FROM sticker_stash WHERE command = ? ORDER BY created_at, id",
+    );
+    this.#count = db.prepare("SELECT count(*) AS n FROM sticker_stash WHERE command = ?");
+  }
+
+  add(sticker: StashedSticker): void {
+    this.#add.run(sticker.id, sticker.command, sticker.fileId, sticker.format, sticker.createdAt);
+  }
+
+  get(command: string, id: string): StashedSticker | undefined {
+    const row = this.#get.get(command, id) as StashRow | undefined;
+    return row === undefined ? undefined : stashFromRow(row);
+  }
+
+  /** Drops a stashed sticker; false when the command had none by that id. */
+  drop(command: string, id: string): boolean {
+    return Number(this.#drop.run(command, id).changes) > 0;
+  }
+
+  list(command: string): StashedSticker[] {
+    return (this.#list.all(command) as unknown as StashRow[]).map(stashFromRow);
+  }
+
+  count(command: string): number {
+    return Number((this.#count.get(command) as { n: number }).n);
+  }
+}
+
+function stashFromRow(row: StashRow): StashedSticker {
+  return {
+    id: row.id,
+    command: row.command,
+    fileId: row.file_id,
+    format: row.format === "video" ? "video" : "static",
+    createdAt: row.created_at,
+  };
+}

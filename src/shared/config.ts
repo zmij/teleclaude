@@ -52,7 +52,7 @@ import {
   type GuardRules,
   type GuardSourceKey,
 } from "./guard.js";
-import { type InlineConfig, parseInlineConfig } from "./inline.js";
+import { INLINE_KEYWORD, type InlineConfig, parseInlineConfig } from "./inline.js";
 import { WELCOME_SOURCE_KEYS, type WelcomeSourceKey } from "./join-source.js";
 import { isReactionEmoji } from "./reactions.js";
 import {
@@ -748,6 +748,12 @@ export interface CommandConfig {
   app?: string;
   /** Handled by a program the sidecar runs for each call (#165); see docs/commands.md. */
   code?: CodeCommandSpec;
+  /**
+   * The inline keyword the command answers under (`@bot <keyword> ...`): its
+   * handler then also runs for inline queries and posted results
+   * (docs/inline.md). Bot config commands with a handler only.
+   */
+  inline?: string;
 }
 
 /** Telegram allows lowercase letters, digits and underscores, up to 32 characters. */
@@ -1079,7 +1085,8 @@ export function parseConfig(
       let inline: InlineConfig | undefined;
       if (bot.inline !== undefined && bot.inline !== null) {
         try {
-          inline = parseInlineConfig(bot.inline, `${where}.inline`);
+          // Handlers may all come from commands' own inline keywords (checked below).
+          inline = parseInlineConfig(bot.inline, `${where}.inline`, { allowEmpty: true });
         } catch (cause) {
           throw new ConfigError((cause as Error).message);
         }
@@ -1170,6 +1177,42 @@ export function parseConfig(
             : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
       const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
       const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
+      for (const handler of inline?.handlers.values() ?? []) {
+        if (handler.type === "command" && commands.get(handler.command)?.code === undefined) {
+          throw new ConfigError(
+            `${where}.inline.handlers.${handler.keyword}: ${handler.command} is not a command handled by code in ${where}.commands`,
+          );
+        }
+      }
+      // Commands that declare a keyword (commands.<name>.inline) answer inline
+      // under it, as a `command` handler would; inline: is then optional.
+      for (const [name, command] of commands) {
+        if (command.inline === undefined) {
+          continue;
+        }
+        inline ??= parseInlineConfig({ handlers: {} }, `${where}.inline`, { allowEmpty: true });
+        const taken = inline.handlers.get(command.inline);
+        if (taken !== undefined && !(taken.type === "command" && taken.command === name)) {
+          throw new ConfigError(
+            `${where}.commands.${name}.inline: the keyword ${command.inline} is already a handler in ${where}.inline.handlers`,
+          );
+        }
+        if (taken === undefined) {
+          inline.handlers.set(command.inline, {
+            keyword: command.inline,
+            description: command.description,
+            // The command's own access (handler.access) is checked when it runs.
+            access: "access",
+            type: "command",
+            command: name,
+          });
+        }
+      }
+      if (inline !== undefined && inline.handlers.size === 0) {
+        throw new ConfigError(
+          `${where}.inline.handlers must name at least one handler (or a command its inline keyword)`,
+        );
+      }
       const appCommand = [...commands].find(([, command]) => command.app !== undefined);
       if (appCommand !== undefined && apps === undefined) {
         throw new ConfigError(
@@ -1359,7 +1402,7 @@ export function parseCommandEntries(
         "photo",
         "ephemeral",
         // A session's commands arrive parsed already (the project file was read by ctl).
-        ...(options.wire === true ? ["code"] : ["handler", "access", "limits"]),
+        ...(options.wire === true ? ["code"] : ["handler", "access", "limits", "inline"]),
         ...(options.apps === true ? ["app"] : []),
       ],
       at,
@@ -1380,8 +1423,20 @@ export function parseCommandEntries(
         `${at}: a command with a handler has no response or photo (and /start has none)`,
       );
     }
-    if (code === undefined && (map.access !== undefined || map.limits !== undefined)) {
-      throw new ConfigError(`${at}: access and limits are for commands with a handler`);
+    if (
+      code === undefined &&
+      (map.access !== undefined || map.limits !== undefined || map.inline !== undefined)
+    ) {
+      throw new ConfigError(`${at}: access, limits and inline are for commands with a handler`);
+    }
+    const inlineKeyword = map.inline === true ? name : map.inline;
+    if (
+      inlineKeyword !== undefined &&
+      (typeof inlineKeyword !== "string" || !INLINE_KEYWORD.test(inlineKeyword))
+    ) {
+      throw new ConfigError(
+        `${at}.inline must be true (the command's name) or a keyword: 1-32 lower-case letters, digits, _ or -`,
+      );
     }
     if (map.app !== undefined) {
       if (typeof map.app !== "string" || checkAppId(map.app) !== undefined) {
@@ -1417,6 +1472,7 @@ export function parseCommandEntries(
       ...(map.ephemeral === true && { ephemeral: true }),
       ...(typeof map.app === "string" && { app: map.app }),
       ...(code !== undefined && { code }),
+      ...(typeof inlineKeyword === "string" && { inline: inlineKeyword }),
     });
   }
   return commands;
