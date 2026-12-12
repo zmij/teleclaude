@@ -65,6 +65,56 @@ export const DRAFT_INTERVAL_MS = 1_000;
 export const DRAFT_REFRESH_MS = 20_000;
 /** The most of the answer a draft shows: its tail (Telegram takes 4096 characters). */
 export const DRAFT_MAX = 4_000;
+/** "typing…" is shown again this often while a turn runs without a draft (Telegram shows it ~5 s). */
+export const TYPING_REFRESH_MS = 4_500;
+/** The first wait before going on after an API error; it doubles up to MAX_RETRY_MS. */
+export const FIRST_RETRY_MS = 5_000;
+export const MAX_RETRY_MS = 5 * 60_000;
+/** Attempts to go on after API errors in a row before giving up. */
+export const MAX_RETRIES = 5;
+/** What claude is told when the wrapper goes on after a transient API error. */
+export const CONTINUE_PROMPT =
+  "Your previous response was cut off by an API error (the connection to the API failed). Continue where you left off; don't repeat what is already done.";
+
+/**
+ * API errors claude reports on an assistant message (`error`): the ones worth
+ * going on after (claude has already retried what it retries itself), and
+ * what to tell the owner about the others, which retrying won't fix.
+ */
+const TRANSIENT_API_ERRORS = new Set(["overloaded", "server_error", "unknown"]);
+const API_ERROR_HINTS: Record<string, string> = {
+  authentication_failed: "Claude's login failed: log in again on this machine (claude /login).",
+  oauth_org_not_allowed: "this organisation isn't allowed for the login on this machine.",
+  account_on_hold: "the Claude account is on hold.",
+  verification_required: "the Claude account needs verification.",
+  billing_error: "a billing problem with the Claude account.",
+  rate_limit: "a usage or rate limit was reached; try again later.",
+  invalid_request: "the API refused the request as invalid.",
+  model_not_found: "the model isn't available to this login.",
+  max_output_tokens: "the answer hit the output limit; ask it to go on.",
+  cloud_credential_error: "the cloud credentials were refused.",
+};
+
+/** The button under a turn's progress line that stops the turn, as /stop does. */
+export function stopButtons(turnId: number): AskButton[][] {
+  return [[{ text: "⏹ Stop", label: `stop:${turnId}` }]];
+}
+
+/** The kind of API error an assistant record wraps, or undefined when it is none. */
+export function apiErrorOf(record: Record<string, unknown>): string | undefined {
+  if (typeof record.error === "string" && record.error !== "") {
+    return record.error;
+  }
+  // Older producers: the error is only the message's text.
+  for (const block of contentBlocks(record)) {
+    if (block.type === "text" && typeof block.text === "string") {
+      if (/^API Error\b/.test(block.text.trim())) {
+        return "unknown";
+      }
+    }
+  }
+  return undefined;
+}
 
 /** The stdin line of a user message. */
 export function userLine(text: string): string {
@@ -212,6 +262,14 @@ interface Turn {
   latest?: string;
   /** line: the progress message, once sent. */
   progressId?: number | undefined;
+  /** The message with the Stop button (line: the progress message; each: its first batch). */
+  stopId?: number | undefined;
+  /** each: the text of the message with the Stop button, to take the button off at the end. */
+  stopText?: string;
+  /** "typing…" shown again while no draft shows. */
+  typingTimer?: Timer | undefined;
+  /** The API error that cut the turn's answer, if any. */
+  apiError?: string;
   /** line: the progress message is being sent. */
   progressSending?: boolean;
   /** each: lines not sent yet. */
@@ -259,6 +317,12 @@ export class Conversation {
   #nextRequest = 1;
   /** Questions and permission requests waiting for the owner. */
   readonly #asks: Asks;
+  /** API errors in a row the wrapper went on after. */
+  #retries = 0;
+  /** The wait before going on after an API error. */
+  #retryTimer: Timer | undefined;
+  /** The silent status message about going on after API errors, edited in place. */
+  #retryStatusId: number | undefined;
 
   constructor(
     deps: ConversionDeps,
@@ -293,7 +357,7 @@ export class Conversation {
 
   /** Whether a turn is running (or a message is waiting for claude to start one). */
   get busy(): boolean {
-    return this.#turn !== undefined || this.#submitted;
+    return this.#turn !== undefined || this.#submitted || this.#retryTimer !== undefined;
   }
 
   /** Owner messages waiting for a turn. */
@@ -331,6 +395,11 @@ export class Conversation {
     this.#turn = undefined;
     this.#submitted = false;
     this.#muteNext = false;
+    // A new process starts afresh: no going on after the old one's API errors.
+    this.#retryTimer?.cancel();
+    this.#retryTimer = undefined;
+    this.#retries = 0;
+    this.#retryStatusId = undefined;
   }
 
   /** One record of claude's stdout. */
@@ -366,6 +435,14 @@ export class Conversation {
       if (topLevel) {
         // The message is complete: what the draft showed of it is sent below.
         turn.streamText = "";
+        const apiError = apiErrorOf(record);
+        if (apiError !== undefined) {
+          // claude's own "API Error: …" text is no answer: the end of the turn
+          // goes on after it, or tells the owner what went wrong.
+          turn.apiError = apiError;
+          this.#deps.log(`claude reported an API error (${apiError})`);
+          return;
+        }
       }
       for (const block of contentBlocks(record)) {
         if (block.type === "text" && topLevel && typeof block.text === "string") {
@@ -394,8 +471,25 @@ export class Conversation {
     this.#stop();
   }
 
-  /** The owner pressed a button under one of the wrapper's questions or permission requests. */
+  /**
+   * The owner pressed a button under one of the wrapper's messages: Stop under
+   * a progress line, or one under a question or permission request.
+   */
   onButtonPress(event: ButtonPressEvent): void {
+    const stop = /^stop:(\d+)$/.exec(event.label);
+    if (stop !== null) {
+      const turn = this.#turn;
+      if (
+        turn === undefined ||
+        turn.draftId !== Number(stop[1]) ||
+        turn.stopId !== event.messageId
+      ) {
+        this.#deps.debug("a Stop press under an earlier turn; ignored");
+        return;
+      }
+      this.#stop();
+      return;
+    }
     this.#asks.onPress(event);
   }
 
@@ -439,6 +533,14 @@ export class Conversation {
       return;
     }
     this.#queue.push(prompt);
+    if (this.#retryWaiting) {
+      // The owner spoke while the wrapper waited to go on: their message is
+      // the next turn instead (it can ask to go on, or not).
+      this.#dropRetry(
+        "↪️ Not going on after the API error: your message comes first.",
+        "owner message",
+      );
+    }
     this.#pump();
   }
 
@@ -456,7 +558,35 @@ export class Conversation {
     this.#write(userLine(next));
   }
 
+  /** Whether the wrapper waits to go on after an API error (no turn runs). */
+  get #retryWaiting(): boolean {
+    return this.#retryTimer !== undefined && this.#turn === undefined && !this.#submitted;
+  }
+
+  /** Doesn't go on after the API error after all; the status says why. */
+  #dropRetry(text: string, why: string): void {
+    this.#retryTimer?.cancel();
+    this.#retryTimer = undefined;
+    this.#retries = 0;
+    this.#deps.log(`not going on after the API error (${why})`);
+    this.#enqueue(async () => {
+      // Read here: the status may still have been on its way.
+      const statusId = this.#retryStatusId;
+      this.#retryStatusId = undefined;
+      if (statusId !== undefined) {
+        await this.#deps.out.edit(statusId, text);
+      } else {
+        await this.#deps.out.send(text, { silent: true });
+      }
+    });
+  }
+
   #stop(): void {
+    if (this.#retryWaiting) {
+      this.#dropRetry("⏹ Not going on after the API error.", "/stop");
+      this.#pump();
+      return;
+    }
     if (!this.busy || this.#write === undefined) {
       this.#enqueue(async () => {
         await this.#deps.out.send("Nothing is running.", { silent: true });
@@ -518,19 +648,99 @@ export class Conversation {
       });
     }
     if (turn !== undefined && !turn.muted) {
-      const failed = record.is_error === true || record.subtype !== "success";
+      const failed =
+        turn.apiError !== undefined || record.is_error === true || record.subtype !== "success";
       const status = turn.interrupted ? "⏹ stopped" : failed ? "⚠️ ended with an error" : "✓";
       this.#finish(turn, status);
-      if (failed && !turn.interrupted) {
-        const subtype = typeof record.subtype === "string" ? record.subtype : "error";
-        this.#enqueue(async () => {
-          await this.#deps.out.send(`⚠️ The turn ended with an error (${subtype}).`, {
-            silent: true,
+      if (turn.interrupted) {
+        this.#retries = 0;
+        this.#retryStatusId = undefined;
+      } else if (turn.apiError !== undefined) {
+        this.#onApiError(turn.apiError);
+      } else {
+        this.#recovered();
+        if (failed) {
+          const subtype = typeof record.subtype === "string" ? record.subtype : "error";
+          this.#enqueue(async () => {
+            await this.#deps.out.send(`⚠️ The turn ended with an error (${subtype}).`, {
+              silent: true,
+            });
           });
-        });
+        }
       }
     }
     this.#pump();
+  }
+
+  /**
+   * A turn's answer was cut by an API error. A transient one (claude already
+   * retried what it retries itself): go on after a wait that doubles, telling
+   * claude to continue where it left off; re-sending the owner's message
+   * instead could repeat what it already did. Any other: tell the owner why;
+   * retrying wouldn't help.
+   */
+  #onApiError(kind: string): void {
+    if (!TRANSIENT_API_ERRORS.has(kind)) {
+      this.#retries = 0;
+      this.#retryStatusId = undefined;
+      const hint = API_ERROR_HINTS[kind] ?? "retrying won't help.";
+      this.#enqueue(async () => {
+        await this.#deps.out.send(`⚠️ Claude's API refused the turn (${kind}): ${hint}`, {
+          silent: true,
+        });
+      });
+      return;
+    }
+    if (this.#retries >= MAX_RETRIES) {
+      const statusId = this.#retryStatusId;
+      this.#retries = 0;
+      this.#retryStatusId = undefined;
+      this.#deps.log(`giving up after ${MAX_RETRIES} API errors in a row`);
+      const text = `⚠️ Claude's API kept failing (${MAX_RETRIES} attempts). Send a message to try again.`;
+      this.#enqueue(async () => {
+        if (statusId !== undefined) {
+          await this.#deps.out.edit(statusId, text);
+        } else {
+          await this.#deps.out.send(text, { silent: true });
+        }
+      });
+      return;
+    }
+    this.#retries += 1;
+    const wait = Math.min(FIRST_RETRY_MS * 2 ** (this.#retries - 1), MAX_RETRY_MS);
+    const text = `⚠️ The connection to Claude's API failed; going on in ${formatSpan(wait)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
+    this.#deps.log(`going on after the API error in ${Math.round(wait / 1000)} s`);
+    this.#enqueue(async () => {
+      if (this.#retryStatusId !== undefined) {
+        await this.#deps.out.edit(this.#retryStatusId, text);
+      } else {
+        const ids = await this.#deps.out.send(text, { silent: true });
+        this.#retryStatusId = ids?.[ids.length - 1];
+      }
+    });
+    this.#retryTimer = this.#deps.setTimer(wait, () => {
+      this.#retryTimer = undefined;
+      if (this.#write === undefined || this.busy) {
+        return;
+      }
+      this.#submitted = true;
+      this.#write(userLine(CONTINUE_PROMPT));
+    });
+  }
+
+  /** A turn ended well after going on from API errors: the status says so. */
+  #recovered(): void {
+    if (this.#retries === 0) {
+      return;
+    }
+    const statusId = this.#retryStatusId;
+    this.#retries = 0;
+    this.#retryStatusId = undefined;
+    if (statusId !== undefined) {
+      this.#enqueue(async () => {
+        await this.#deps.out.edit(statusId, "✓ Went on after a connection error.");
+      });
+    }
   }
 
   #sendText(text: string): void {
@@ -545,12 +755,14 @@ export class Conversation {
   }
 
   /**
-   * Shows that the turn goes on: its draft (with the Stop button), or
-   * "typing…" where drafts are off. `inChain`: called from a step of the
-   * Telegram chain (after a message went out, which ended both).
+   * Shows that the turn goes on: the draft of the answer being written, or
+   * "typing…" while nothing is being written (tools running, thinking), kept
+   * up until a draft or the end of the turn. No empty draft: its placeholder
+   * lingered for whole turns. `inChain`: called from a step of the Telegram
+   * chain (after a message went out, which ended both).
    */
   async #alive(turn: Turn, inChain = false): Promise<void> {
-    if (!turn.draftsOff) {
+    if (!turn.draftsOff && turn.streamText.trim() !== "") {
       this.#scheduleDraft(turn);
       return;
     }
@@ -559,12 +771,35 @@ export class Conversation {
     } else {
       this.#enqueue(() => this.#deps.out.typing());
     }
+    this.#keepTyping(turn);
+  }
+
+  #keepTyping(turn: Turn): void {
+    if (turn.typingTimer !== undefined) {
+      return;
+    }
+    turn.typingTimer = this.#deps.setTimer(TYPING_REFRESH_MS, () => {
+      turn.typingTimer = undefined;
+      if (this.#turn !== turn || turn.muted || this.#asks.waiting) {
+        return;
+      }
+      if (!turn.draftsOff && turn.streamText.trim() !== "") {
+        // A draft shows now, and keeps itself up.
+        return;
+      }
+      this.#enqueue(() => this.#deps.out.typing());
+      this.#keepTyping(turn);
+    });
   }
 
   /** A draft update at most every DRAFT_INTERVAL_MS, coalescing what came meanwhile. */
   #scheduleDraft(turn: Turn): void {
     if (turn.draftsOff || turn.muted || this.#turn !== turn || this.#asks.waiting) {
       // While a question waits, no draft under it: it comes back once answered.
+      return;
+    }
+    if (turn.streamText.trim() === "") {
+      // Nothing being written: no draft ("typing…" shows instead).
       return;
     }
     if (turn.draftQueued || turn.draftTimer !== undefined) {
@@ -591,13 +826,18 @@ export class Conversation {
       if (turn.draftsOff || this.#turn !== turn || this.#asks.waiting) {
         return;
       }
+      const text = draftTail(turn.streamText);
+      if (text === "") {
+        // The text went out as a message meanwhile.
+        return;
+      }
       turn.draftAt = this.#deps.now();
-      const ok = await this.#deps.out.draft(turn.draftId, draftTail(turn.streamText));
+      const ok = await this.#deps.out.draft(turn.draftId, text);
       if (!ok) {
         this.#endDrafts(turn);
         this.#deps.debug("drafts refused: typing… for the rest of the turn");
         if (this.#turn === turn) {
-          await this.#deps.out.typing();
+          await this.#alive(turn, true);
         }
         return;
       }
@@ -607,6 +847,10 @@ export class Conversation {
         turn.refreshTimer = undefined;
         this.#scheduleDraft(turn);
       });
+      if (draftTail(turn.streamText) !== text) {
+        // More came while this one went out: it follows after the interval.
+        this.#scheduleDraft(turn);
+      }
     });
   }
 
@@ -630,9 +874,16 @@ export class Conversation {
     if (this.#progress === "line" && turn.progressId === undefined && !turn.progressSending) {
       turn.progressSending = true;
       this.#enqueue(async () => {
-        const ids = await this.#deps.out.send(this.#progressText(turn), { silent: true });
+        // The progress line carries the turn's Stop button (drafts don't
+        // always show theirs, and come and go).
+        // A turn that ended meanwhile: #finish's edit, queued after this, takes the button off.
+        const ids = await this.#deps.out.send(this.#progressText(turn), {
+          silent: true,
+          buttons: stopButtons(turn.draftId),
+        });
         turn.progressSending = false;
         turn.progressId = ids?.[ids.length - 1];
+        turn.stopId = turn.progressId;
         if (this.#turn === turn) {
           await this.#alive(turn, true);
         }
@@ -656,12 +907,28 @@ export class Conversation {
     });
   }
 
-  #flushProgress(turn: Turn): void {
+  /**
+   * Edits the progress line (Telegram drops buttons an edit doesn't repeat, so
+   * Stop goes along), or sends a batch of lines; the turn's first batch
+   * carries Stop. `final`: the turn is over, no Stop on a last batch.
+   */
+  #flushProgress(turn: Turn, final = false): void {
     if (this.#progress === "each") {
       const lines = turn.pending.splice(0);
       if (lines.length > 0) {
+        const withStop = !final && turn.stopText === undefined;
+        const text = lines.join("\n");
+        if (withStop) {
+          turn.stopText = text;
+        }
         this.#enqueue(async () => {
-          await this.#deps.out.send(lines.join("\n"), { silent: true });
+          const ids = await this.#deps.out.send(text, {
+            silent: true,
+            ...(withStop && { buttons: stopButtons(turn.draftId) }),
+          });
+          if (withStop) {
+            turn.stopId = ids?.[ids.length - 1];
+          }
           if (this.#turn === turn) {
             await this.#alive(turn, true);
           }
@@ -672,7 +939,7 @@ export class Conversation {
     const text = this.#progressText(turn);
     this.#enqueue(async () => {
       if (turn.progressId !== undefined) {
-        await this.#deps.out.edit(turn.progressId, text);
+        await this.#deps.out.edit(turn.progressId, text, { buttons: stopButtons(turn.draftId) });
       }
     });
   }
@@ -685,19 +952,30 @@ export class Conversation {
   #finish(turn: Turn, status: string): void {
     turn.timer?.cancel();
     turn.timer = undefined;
+    turn.typingTimer?.cancel();
+    turn.typingTimer = undefined;
     this.#endDrafts(turn);
     if (turn.muted || this.#progress === "none" || turn.tools === 0) {
       return;
     }
     if (this.#progress === "each") {
-      this.#flushProgress(turn);
+      this.#flushProgress(turn, true);
+      const stopText = turn.stopText;
+      if (stopText !== undefined) {
+        // The turn is over: its Stop goes.
+        this.#enqueue(async () => {
+          if (turn.stopId !== undefined) {
+            await this.#deps.out.edit(turn.stopId, stopText, { removeButtons: true });
+          }
+        });
+      }
       return;
     }
     const span = formatSpan(this.#deps.now() - turn.startedAt);
     const summary = `${status} ${turn.tools} tool${turn.tools === 1 ? "" : "s"} · ${span}`;
     this.#enqueue(async () => {
       if (turn.progressId !== undefined) {
-        await this.#deps.out.edit(turn.progressId, summary);
+        await this.#deps.out.edit(turn.progressId, summary, { removeButtons: true });
       }
     });
   }

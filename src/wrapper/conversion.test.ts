@@ -2,19 +2,26 @@ import { describe, expect, it } from "vitest";
 import type { WrapperProgress } from "../shared/config.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
 import {
+  apiErrorOf,
+  CONTINUE_PROMPT,
   Conversation,
   DRAFT_INTERVAL_MS,
   DRAFT_MAX,
   DRAFT_REFRESH_MS,
   describeTool,
   draftTail,
+  FIRST_RETRY_MS,
   formatSpan,
   interruptLine,
   MAX_QUEUED,
+  MAX_RETRIES,
+  MAX_RETRY_MS,
   type OwnerMessage,
   ownerPrompt,
   PROGRESS_INTERVAL_MS,
+  stopButtons,
   type TelegramOut,
+  TYPING_REFRESH_MS,
   userLine,
 } from "./conversion.js";
 
@@ -165,6 +172,9 @@ const result = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+/** The first turn's id under the test clock (turn ids start from the time). */
+const FIRST_TURN = 1001;
+
 describe("Conversation", () => {
   it("writes the owner's message to stdin and sends the answer back as Markdown", async () => {
     const { out, stdin, conversation } = setup();
@@ -247,18 +257,28 @@ describe("Conversation", () => {
     const { out, clock, conversation } = setup("line");
     conversation.onOutput(assistant(tool("Read", { file_path: "/repo/src/app.ts" })));
     await conversation.settled();
-    expect(out.sent).toEqual([{ id: 100, text: "⚙️ 📖 app.ts", silent: true }]);
+    // The progress line carries the turn's Stop button.
+    expect(out.sent).toEqual([
+      { id: 100, text: "⚙️ 📖 app.ts", silent: true, buttons: stopButtons(FIRST_TURN) },
+    ]);
     conversation.onOutput(assistant(tool("Bash", { description: "Run tests", command: "x" })));
     conversation.onOutput(assistant(tool("Grep", { pattern: "TODO" })));
     await conversation.settled();
     expect(out.edits).toEqual([]);
     clock.advance(PROGRESS_INTERVAL_MS);
     await conversation.settled();
-    expect(out.edits).toEqual([{ id: 100, text: "⚙️ 🔎 TODO · 3 tools" }]);
+    // An edit repeats the button, or Telegram would drop it.
+    expect(out.edits).toEqual([
+      { id: 100, text: "⚙️ 🔎 TODO · 3 tools", buttons: stopButtons(FIRST_TURN) },
+    ]);
     clock.advance(65_000);
     conversation.onOutput(result());
     await conversation.settled();
-    expect(out.edits.at(-1)).toEqual({ id: 100, text: "✓ 3 tools · 1 m 8 s" });
+    expect(out.edits.at(-1)).toEqual({
+      id: 100,
+      text: "✓ 3 tools · 1 m 8 s",
+      removeButtons: true,
+    });
     expect(out.sent).toHaveLength(1);
   });
 
@@ -355,21 +375,24 @@ describe("Conversation", () => {
 });
 
 describe("Conversation with drafts", () => {
-  it("shows a Thinking… draft with Stop at once, then the answer as it is written", async () => {
+  it("shows typing… until text streams, then the answer as it is written; no empty draft", async () => {
     const { out, clock, conversation } = setup("line", true);
     await conversation.onOwnerMessage(owner("hello"));
     conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
     await conversation.settled();
-    expect(out.drafts.map((d) => d.text)).toEqual([""]);
-    expect(out.calls).not.toContain("typing");
+    expect(out.drafts).toEqual([]);
+    expect(out.calls).toEqual(["typing"]);
     conversation.onOutput(delta("Hi "));
+    await conversation.settled();
+    // The first text shows at once.
+    expect(out.drafts.map((d) => d.text)).toEqual(["Hi"]);
     conversation.onOutput(delta("**there**"));
     await conversation.settled();
     // Throttled: the next update waits for the interval, with everything since.
     expect(out.drafts).toHaveLength(1);
     clock.advance(DRAFT_INTERVAL_MS);
     await conversation.settled();
-    expect(out.drafts.map((d) => d.text)).toEqual(["", "Hi **there**"]);
+    expect(out.drafts.map((d) => d.text)).toEqual(["Hi", "Hi **there**"]);
     const id = out.drafts[0]?.id;
     expect(out.drafts.every((d) => d.id === id)).toBe(true);
     conversation.onOutput(assistant(text("Hi **there**")));
@@ -382,19 +405,38 @@ describe("Conversation with drafts", () => {
     expect(out.drafts).toHaveLength(2);
   });
 
-  it("brings the draft back after a message and keeps it alive while tools run", async () => {
+  it("follows up with what streamed while a draft was on its way", async () => {
+    const { out, clock, conversation } = setup("none", true);
+    await conversation.onOwnerMessage(owner("go"));
+    conversation.onOutput(delta("One"));
+    // The draft is queued, not yet sent, when more comes.
+    conversation.onOutput(delta(" two"));
+    await conversation.settled();
+    conversation.onOutput(delta(" three"));
+    await conversation.settled();
+    clock.advance(DRAFT_INTERVAL_MS);
+    await conversation.settled();
+    expect(out.drafts.map((d) => d.text)).toEqual(["One two", "One two three"]);
+  });
+
+  it("keeps typing… up between messages and while tools run, with no draft", async () => {
     const { out, clock, conversation } = setup("none", true);
     await conversation.onOwnerMessage(owner("work"));
     conversation.onOutput(assistant(text("Looking.")));
     await conversation.settled();
-    clock.advance(DRAFT_INTERVAL_MS);
-    await conversation.settled();
-    expect(out.calls).toEqual(["draft ", "send Looking.", "draft "]);
+    expect(out.calls).toEqual(["typing", "send Looking.", "typing"]);
     conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
-    clock.advance(DRAFT_REFRESH_MS);
+    clock.advance(TYPING_REFRESH_MS);
     await conversation.settled();
-    expect(out.calls.at(-1)).toBe("draft ");
-    expect(out.drafts).toHaveLength(3);
+    clock.advance(TYPING_REFRESH_MS);
+    await conversation.settled();
+    expect(out.calls).toEqual(["typing", "send Looking.", "typing", "typing", "typing"]);
+    expect(out.drafts).toEqual([]);
+    conversation.onOutput(result());
+    clock.advance(TYPING_REFRESH_MS * 2);
+    await conversation.settled();
+    // The turn is over: no more typing….
+    expect(out.calls).toHaveLength(5);
   });
 
   it("leaves a subagent's text out of the draft", async () => {
@@ -403,7 +445,7 @@ describe("Conversation with drafts", () => {
     conversation.onOutput(delta("secret plan", "toolu_1"));
     clock.advance(DRAFT_INTERVAL_MS);
     await conversation.settled();
-    expect(out.drafts.map((d) => d.text)).toEqual([""]);
+    expect(out.drafts).toEqual([]);
   });
 
   it("Stop under the draft interrupts the turn and keeps what was written", async () => {
@@ -432,12 +474,15 @@ describe("Conversation with drafts", () => {
     await conversation.onOwnerMessage(owner("hi"));
     conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
     await conversation.settled();
-    expect(out.calls).toEqual(["draft ", "typing"]);
+    expect(out.calls).toEqual(["typing"]);
     conversation.onOutput(delta("text"));
-    clock.advance(DRAFT_INTERVAL_MS);
-    conversation.onOutput(assistant(text("text")));
     await conversation.settled();
-    expect(out.calls).toEqual(["draft ", "typing", "send text", "typing"]);
+    expect(out.calls).toEqual(["typing", "draft text", "typing"]);
+    conversation.onOutput(delta(" more"));
+    clock.advance(DRAFT_INTERVAL_MS);
+    conversation.onOutput(assistant(text("text more")));
+    await conversation.settled();
+    expect(out.calls).toEqual(["typing", "draft text", "typing", "send text more", "typing"]);
   });
 
   it("shows only the tail of a long answer", () => {
@@ -728,13 +773,17 @@ describe("Conversation with questions and permissions", () => {
     const { out, clock, conversation } = setup("none", true);
     await conversation.onOwnerMessage(owner("go"));
     conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(delta("Checking"));
     await conversation.settled();
     expect(out.drafts).toHaveLength(1);
     conversation.onOutput(canUse("r1", "Bash", { command: "ls" }));
     await conversation.settled();
+    const typed = out.calls.filter((c) => c === "typing").length;
     clock.advance(DRAFT_REFRESH_MS * 3);
     await conversation.settled();
+    // Neither the draft nor "typing…" under the question.
     expect(out.drafts).toHaveLength(1);
+    expect(out.calls.filter((c) => c === "typing")).toHaveLength(typed);
     conversation.onButtonPress(press(out.sent.at(-1)?.id ?? 0, "ask:1:allow"));
     await conversation.settled();
     clock.advance(DRAFT_INTERVAL_MS);
@@ -771,5 +820,152 @@ describe("Conversation with questions and permissions", () => {
       },
     ]);
     expect(conversation.waiting).toBe(false);
+  });
+});
+
+describe("Conversation's Stop button", () => {
+  it("line: Stop on the progress line stops its own turn, and goes when the turn ends", async () => {
+    const { out, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("work"));
+    conversation.onOutput(assistant(tool("Bash", { description: "Long job" })));
+    await conversation.settled();
+    expect(out.sent[0]?.buttons).toEqual(stopButtons(FIRST_TURN));
+    // Another turn's Stop, or a Stop label under another message: ignored.
+    conversation.onButtonPress(press(100, `stop:${FIRST_TURN + 1}`));
+    conversation.onButtonPress(press(101, `stop:${FIRST_TURN}`));
+    expect(stdin).toHaveLength(1);
+    conversation.onButtonPress(press(100, `stop:${FIRST_TURN}`));
+    expect(stdin[1]).toBe(interruptLine("teleclaude-stop-1"));
+    conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
+    await conversation.settled();
+    expect(out.edits.at(-1)).toMatchObject({ id: 100, removeButtons: true });
+    expect(out.edits.at(-1)?.text).toMatch(/^⏹ stopped 1 tool/);
+    // A late press, the turn over: nothing.
+    const sent = out.sent.length;
+    conversation.onButtonPress(press(100, `stop:${FIRST_TURN}`));
+    await conversation.settled();
+    expect(stdin).toHaveLength(2);
+    expect(out.sent).toHaveLength(sent);
+  });
+
+  it("each: the turn's first batch carries Stop, taken off when the turn ends", async () => {
+    const { out, clock, conversation } = setup("each");
+    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    conversation.onOutput(assistant(tool("Read", { file_path: "b.ts" })));
+    clock.advance(PROGRESS_INTERVAL_MS);
+    await conversation.settled();
+    expect(out.sent).toEqual([
+      { id: 100, text: "📖 a.ts\n📖 b.ts", silent: true, buttons: stopButtons(FIRST_TURN) },
+    ]);
+    conversation.onOutput(assistant(tool("Write", { file_path: "c.ts" })));
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.sent[1]).toEqual({ id: 101, text: "✏️ c.ts", silent: true });
+    expect(out.edits).toEqual([{ id: 100, text: "📖 a.ts\n📖 b.ts", removeButtons: true }]);
+  });
+});
+
+const apiFailure = (kind?: string) => ({
+  ...assistant(text("API Error: Connection lost mid-response. Please retry.")),
+  ...(kind !== undefined && { error: kind }),
+});
+
+describe("apiErrorOf", () => {
+  it("reads claude's error kind, or its API Error text", () => {
+    expect(apiErrorOf(apiFailure("rate_limit"))).toBe("rate_limit");
+    expect(apiErrorOf(apiFailure())).toBe("unknown");
+    expect(apiErrorOf(assistant(text("Fixed the API Error handling.")))).toBeUndefined();
+    expect(apiErrorOf(assistant(tool("Read")))).toBeUndefined();
+  });
+});
+
+describe("Conversation after API errors", () => {
+  /** One failed attempt: claude's init, its API error, and the turn's end. */
+  const fail = (conversation: Conversation, kind?: string) => {
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(apiFailure(kind));
+    conversation.onOutput(result());
+  };
+
+  it("goes on after a transient one with a back-off, in one status edited in place", async () => {
+    const { out, clock, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation);
+    await conversation.settled();
+    // claude's error text is no answer: only the status goes out.
+    expect(out.sent).toHaveLength(1);
+    expect(out.sent[0]).toMatchObject({ id: 100, silent: true });
+    expect(out.sent[0]?.text).toMatch(/going on in 5 s \(attempt 1 of 5\)/);
+    expect(conversation.busy).toBe(true);
+    clock.advance(FIRST_RETRY_MS - 1);
+    expect(stdin).toHaveLength(1);
+    clock.advance(1);
+    expect(stdin[1]).toBe(userLine(CONTINUE_PROMPT));
+    fail(conversation, "overloaded");
+    await conversation.settled();
+    expect(out.edits.at(-1)?.id).toBe(100);
+    expect(out.edits.at(-1)?.text).toMatch(/going on in 10 s \(attempt 2 of 5\)/);
+    clock.advance(FIRST_RETRY_MS * 2);
+    expect(stdin[2]).toBe(userLine(CONTINUE_PROMPT));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(assistant(text("Done.")));
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toEqual([out.sent[0]?.text, "Done."]);
+    expect(out.edits.at(-1)).toEqual({ id: 100, text: "✓ Went on after a connection error." });
+    expect(conversation.busy).toBe(false);
+  });
+
+  it("gives up after the last attempt, and says so", async () => {
+    const { out, clock, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("work"));
+    for (let i = 0; i <= MAX_RETRIES; i++) {
+      fail(conversation);
+      await conversation.settled();
+      clock.advance(MAX_RETRY_MS);
+    }
+    await conversation.settled();
+    expect(stdin).toHaveLength(1 + MAX_RETRIES);
+    expect(out.sent).toHaveLength(1);
+    expect(out.edits.at(-1)?.text).toMatch(/kept failing \(5 attempts\)/);
+    expect(conversation.busy).toBe(false);
+  });
+
+  it("tells the owner about one retrying won't fix, and doesn't go on", async () => {
+    const { out, clock, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation, "rate_limit");
+    clock.advance(MAX_RETRY_MS);
+    await conversation.settled();
+    expect(stdin).toHaveLength(1);
+    expect(out.sent.map((m) => m.text)).toEqual([
+      expect.stringMatching(/^⚠️ Claude's API refused the turn \(rate_limit\): /),
+    ]);
+    expect(conversation.busy).toBe(false);
+  });
+
+  it("/stop while it waits leaves it", async () => {
+    const { out, clock, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation);
+    await conversation.onOwnerMessage(owner("/stop", { command: { name: "stop", args: "" } }));
+    clock.advance(MAX_RETRY_MS);
+    await conversation.settled();
+    expect(stdin).toHaveLength(1);
+    expect(out.edits.at(-1)).toEqual({ id: 100, text: "⏹ Not going on after the API error." });
+    expect(conversation.busy).toBe(false);
+  });
+
+  it("the owner's message while it waits goes first instead", async () => {
+    const { out, clock, stdin, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("work"));
+    fail(conversation);
+    await conversation.settled();
+    await conversation.onOwnerMessage(owner("never mind"));
+    expect(stdin[1]).toBe(userLine("never mind"));
+    clock.advance(MAX_RETRY_MS);
+    await conversation.settled();
+    expect(stdin).toHaveLength(2);
+    expect(out.edits.at(-1)?.text).toMatch(/your message comes first/);
   });
 });

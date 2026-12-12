@@ -247,7 +247,8 @@ describe("supervise", () => {
     await h.advance(FIRST_BACKOFF_MS);
     const second = await secondStarted;
     expect(second.request.argv.slice(-2)).toEqual(["--resume", "sess-1"]);
-    expect(second.written).toEqual([]);
+    // A resumed session prints nothing until its first input: it connects too (#216).
+    expect(second.written).toEqual([userMessage("/teleclaude connect my_bot")]);
 
     controller.abort();
     expect(second.inputEnded).toBe(true);
@@ -375,5 +376,28 @@ describe("supervise", () => {
       "output result",
       "exited",
     ]);
+  });
+
+  it("links a resumed session at once with its stored id, and again if claude starts afresh", async () => {
+    const h = harness({ sessionId: "stored" });
+    const seen: string[] = [];
+    h.deps.hooks = {
+      started: (_write, info) => seen.push(`started connecting=${info.connecting}`),
+      session: (id) => seen.push(`session ${id}`),
+    };
+    const controller = new AbortController();
+    const done = supervise({ ...base, bot: "b", signal: controller.signal }, h.deps);
+    const child = await h.nextChild();
+    expect(child.request.argv.slice(-2)).toEqual(["--resume", "stored"]);
+    expect(child.written).toEqual([userMessage("/teleclaude connect b")]);
+    // Before any output: linked with the stored id (#216).
+    expect(seen).toEqual(["started connecting=true", "session stored"]);
+    child.emit({ type: "system", subtype: "init", session_id: "fresh" });
+    await h.settle();
+    expect(seen.at(-1)).toBe("session fresh");
+    expect(h.state()).toEqual({ sessionId: "fresh" });
+    controller.abort();
+    child.exit(0);
+    await done;
   });
 });

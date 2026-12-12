@@ -73,7 +73,11 @@ service instead of `claude`:
    from the `system/init` event in `~/.local/state/teleclaude/wrapper-<project>.json`, and logs
    events at debug level without message text.
 4. **Supervises:** when `claude` exits, starts it again with `--resume <id>` after a back-off
-   (5 s, doubling to 5 min); the plugin reattaches the resumed session by itself. SIGTERM to the
+   (5 s, doubling to 5 min), and writes `/teleclaude connect` again: a resumed `-p` session
+   prints nothing, not even its `system/init`, until its first input
+   ([#216](https://github.com/zmij/teleclaude/issues/216)), so the wrapper links to the owner's
+   chat at once with the stored id, and again if the init names another one (the resume failed
+   and claude started afresh). SIGTERM to the
    wrapper closes stdin, waits for the current turn up to a timeout, then stops `claude`.
 5. **Shell:** starts `claude` with `SHELL` set to bash when bash is installed (found on `PATH`,
    unless configured otherwise), whatever the login shell is. On macOS the login shell is zsh,
@@ -122,15 +126,32 @@ all this in its system prompt (`--append-system-prompt`), so it answers in its r
 
 **Answers stream as drafts.** The wrapper runs claude with `--include-partial-messages` and shows
 the text as it comes as a Telegram draft (`sendMessageDraft`, Bot API 9.3) in the owner's chat,
-"Thinking…" until the first words, at most one update a second, refreshed every 20 s (a draft
-lasts about 30 s). Each finished text block still goes out as a real message, which replaces the
-draft. The draft carries Telegram's Stop button (`can_stop`, Bot API 10.3): a press comes back as
-a `stopped_message_generation` update, which the sidecar routes only to the wrapper that drew that
+at most one update a second, refreshed every 20 s (a draft lasts about 30 s). Each finished text
+block still goes out as a real message, which replaces the draft. There is no empty draft: while
+nothing is being written (thinking, tools running) the chat shows "typing…", repeated every 4.5 s.
+Live, an empty draft's "Thinking…" placeholder lingered through whole turns of tool calls, while
+the text blocks between them were short and went out as messages almost at once. The draft asks
+for Telegram's Stop button (`can_stop`, Bot API 10.3): a press comes back as a
+`stopped_message_generation` update, which the sidecar routes only to the wrapper that drew that
 draft (the owner's chat, a draft id it sent), and the wrapper interrupts the turn as `/stop` does;
-the text so far is kept as a message. The wrapper may always draft in the owner's chat; the bot's
+the text so far is kept as a message. Telegram for iOS showed no such button, so the turn's own
+⏹ Stop is an inline button on its progress line (`line`; on the first batch with `each`), pressed
+by the owner only, matched to that turn and that message, repeated on each edit (an edit without
+the keyboard drops it) and taken off when the turn ends. With `none` there is no progress message
+to carry it, by the owner's choice; `/stop` remains. The wrapper may always draft in the owner's chat; the bot's
 `stream-drafts` setting is for plugin sessions. Where drafts don't work (an older API, an error),
 the wrapper falls back to "typing…" for the rest of the turn; `--no-drafts` or `wrapper: drafts:
 false` turns them off. Markdown list items ("- ", "* ") become "• ", since Telegram has no lists.
+
+**API errors.** claude reports a failed API call as an assistant message with an `error` kind
+(and the text "API Error: …"), then ends the turn, often with `success`. The wrapper doesn't pass
+that text on. A transient kind (`overloaded`, `server_error`, or an unclassified "API Error"):
+after 5 s, doubling up to 5 min, for at most 5 attempts in a row, it writes a user message telling
+claude to continue where it left off (re-sending the owner's message could repeat work already
+done). One silent status message says so and is edited in place: the wait and attempt, "went on"
+once a turn ends well, or that it gave up. `/stop` or an owner message during the wait ends it.
+Other kinds (authentication, billing, rate limits, an invalid request) are reported with a hint
+and not retried.
 
 **Where the transcript goes.** In a bot without private-chat topics, the owner's main DM: busy
 sessions make that chat noisy, which is the user's choice. In a bot with private-chat topics
