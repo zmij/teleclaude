@@ -10,6 +10,8 @@
 import type { WrapperProgress } from "../shared/config.js";
 import type { SessionEvent } from "../shared/protocol.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
+import type { KillOutcome, ToolMatch } from "./processes.js";
+import { STALL_CHECK_MS, type Stall, type StallSettings, StallTracker } from "./stall.js";
 
 /** Where the wrapper's output goes: the owner's chat (or the session's topic in it). */
 export interface TelegramOut extends AskOut {
@@ -54,6 +56,14 @@ export interface ConversionDeps {
    * messages not yet given to claude (kept in the wrapper's state file).
    */
   persist?(state: ConversationState): void;
+  /**
+   * claude's processes, for the stall checks: whether a background command
+   * still runs, and killing a stalled Bash command (with what it started).
+   */
+  processes?: {
+    find(claudePid: number, command: string): Promise<ToolMatch["kind"]>;
+    kill(claudePid: number, command: string): Promise<KillOutcome>;
+  };
 }
 
 /**
@@ -114,6 +124,78 @@ export const MAX_BACKGROUND = 10;
 /** What claude is told when the wrapper goes on after a transient API error. */
 export const CONTINUE_PROMPT =
   "Your previous response was cut off by an API error (the connection to the API failed). Continue where you left off; don't repeat what is already done.";
+
+/** What claude is told when the owner stops a turn that stalled waiting on the API, to go on. */
+export const STALL_CONTINUE_PROMPT =
+  "Your previous response stalled (no output from the API for a while) and was stopped. Continue where you left off; don't repeat what is already done.";
+
+/** The buttons under a stall notice: kill (Bash), stop the turn (and go on), or wait. */
+export function stallButtons(n: number, stall: Stall): AskButton[][] {
+  const wait = { text: "⏳ Keep waiting", label: `stall:${n}:wait` };
+  switch (stall.kind) {
+    case "model":
+      return [[{ text: "⏹ Stop and continue", label: `stall:${n}:cont` }, wait]];
+    case "agent":
+      return [[{ text: "⏹ Stop turn", label: `stall:${n}:stop` }, wait]];
+    case "background":
+      return [[{ text: "🔪 Kill", label: `stall:${n}:kill` }, wait]];
+    case "tool":
+      return [
+        [
+          ...(stall.command !== undefined ? [{ text: "🔪 Kill", label: `stall:${n}:kill` }] : []),
+          { text: "⏹ Stop turn", label: `stall:${n}:stop` },
+          wait,
+        ],
+      ];
+  }
+}
+
+/** What a stall notice says. */
+export function stallText(stall: Stall, now: number): string {
+  const span = formatSpan(now - stall.since);
+  switch (stall.kind) {
+    case "model":
+      return `⏳ No output from Claude's API for ${span}: it may have stalled.`;
+    case "agent":
+      return `⏳ ${stall.line} has shown nothing for ${span}.`;
+    case "background":
+      return `⏳ The background command ${stall.line} has been running for ${span}.`;
+    case "tool":
+      return `⏳ ${stall.line} has been running for ${span}.`;
+  }
+}
+
+/** A stall notice's text with an ending of its own ("; the turn ended."). */
+function stallTextWith(stall: Stall, now: number, ending: string): string {
+  return `${stallText(stall, now).replace(/\.$/, "")}${ending}`;
+}
+
+/** The progress line's head while something stalls: `⏳ ▶️ pnpm test · 14 m`. */
+export function stallHead(stall: Stall, now: number): string {
+  const span = formatSpan(now - stall.since);
+  switch (stall.kind) {
+    case "model":
+      return `⏳ waiting on Claude's API · ${span}`;
+    case "agent":
+      return `⏳ ${stall.line} · quiet ${span}`;
+    default:
+      return `⏳ ${stall.line} · ${span}`;
+  }
+}
+
+/** What a kill came to, for the owner. */
+export function killText(line: string, outcome: KillOutcome): string {
+  switch (outcome.kind) {
+    case "killed":
+      return `🔪 Killed ${line} (${outcome.processes} process${outcome.processes === 1 ? "" : "es"}${outcome.forced ? ", with SIGKILL" : ""}).`;
+    case "none":
+      return `🔪 Nothing to kill: no running process of ${line} was found (it may have just ended).`;
+    case "ambiguous":
+      return `🔪 Not killed: ${outcome.count} running processes match ${line}, so it isn't clear which one.`;
+    case "failed":
+      return `🔪 Couldn't kill ${line}: ${outcome.reason}`;
+  }
+}
 
 /**
  * API errors claude reports on an assistant message (`error`): the ones worth
@@ -428,6 +510,8 @@ interface Turn {
   tools: number;
   /** The latest tool call, as the progress shows it. */
   latest?: string;
+  /** The progress line's head while something stalls. */
+  stallHead?: string | undefined;
   /** The turn's tool list: main-thread calls, and a line for each subagent. */
   entries: ProgressEntry[];
   /** The subagent the latest call came from, if it came from one. */
@@ -506,12 +590,24 @@ export class Conversation {
   #background: string[] = [];
   /** The wrapper is stopping: nothing more goes to claude. */
   #holding = false;
+  /** The stall checks, when on. */
+  readonly #stall: StallTracker | undefined;
+  #stallTimer: Timer | undefined;
+  /** Stall notices out, by their number: the stall, the message, whether it was acted on. */
+  readonly #stallNotices = new Map<number, StallNotice>();
+  #nextStall = 1;
+  /** The claude process's pid, to find (and kill) its commands. */
+  #pid: number | undefined;
+  /** The owner stopped a stalled turn to go on: the note to go on follows its end. */
+  #continueAfterStop = false;
 
   constructor(
     deps: ConversionDeps,
     options: {
       progress: WrapperProgress;
       drafts?: boolean;
+      /** Stall checks' thresholds; none: no stall checks. */
+      stall?: StallSettings;
       /** Something now waits for the owner (a question, a permission), or nothing does. */
       onWaiting?: (waiting: boolean) => void;
     },
@@ -525,6 +621,11 @@ export class Conversation {
       enqueue: (step) => this.#enqueue(step),
       onWaiting: (waiting) => {
         options.onWaiting?.(waiting);
+        if (waiting) {
+          this.#stall?.pause(deps.now());
+        } else {
+          this.#stall?.resume(deps.now());
+        }
         const turn = this.#turn;
         if (!waiting && turn !== undefined && !turn.muted) {
           // The draft (or "typing…") comes back under the answered question.
@@ -537,6 +638,7 @@ export class Conversation {
     // Draft ids differ from a previous run's, so a late Stop press can't hit this one.
     this.#nextDraft = (Math.floor(deps.now() / 1000) % 1_000_000_000) + 1;
     this.#nextOffer = this.#nextDraft;
+    this.#stall = options.stall === undefined ? undefined : new StallTracker(options.stall);
   }
 
   /**
@@ -592,8 +694,9 @@ export class Conversation {
    * wrote the connect command: that turn is the wrapper's own and stays out
    * of Telegram.
    */
-  attach(write: (line: string) => void, options: { connecting: boolean }): void {
+  attach(write: (line: string) => void, options: { connecting: boolean; pid?: number }): void {
     this.#write = write;
+    this.#pid = options.pid;
     if (options.connecting) {
       this.#submitted = true;
       this.#muteNext = true;
@@ -629,6 +732,13 @@ export class Conversation {
     this.#turn = undefined;
     this.#submitted = false;
     this.#muteNext = false;
+    this.#pid = undefined;
+    this.#continueAfterStop = false;
+    // What ran went with claude.
+    this.#stall?.reset();
+    this.#stallTimer?.cancel();
+    this.#stallTimer = undefined;
+    this.#closeStallNotices("claude stopped");
     // A new process starts afresh: no going on after the old one's API errors.
     this.#retryTimer?.cancel();
     this.#retryTimer = undefined;
@@ -656,6 +766,11 @@ export class Conversation {
       return;
     }
     const topLevel = record.parent_tool_use_id === null || record.parent_tool_use_id === undefined;
+    // Anything from claude shows it (or one of its subagents) is alive.
+    this.#stall?.activity(
+      this.#deps.now(),
+      topLevel ? undefined : String(record.parent_tool_use_id),
+    );
     if (type === "stream_event") {
       const turn = this.#startTurn();
       const piece = textDelta(record);
@@ -693,16 +808,20 @@ export class Conversation {
     }
     if (type === "user" || (type === "system" && record.subtype === "init")) {
       const turn = this.#startTurn();
-      if (type === "user" && topLevel) {
-        // A subagent's result came back: it is done.
+      if (type === "user") {
         for (const block of contentBlocks(record)) {
           if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
-            const agent = agentEntry(turn, block.tool_use_id);
-            if (agent !== undefined) {
-              agent.done = true;
+            this.#stall?.toolDone(this.#deps.now(), block.tool_use_id);
+            if (topLevel) {
+              // A subagent's result came back: it is done.
+              const agent = agentEntry(turn, block.tool_use_id);
+              if (agent !== undefined) {
+                agent.done = true;
+              }
             }
           }
         }
+        this.#armStall();
       }
     }
   }
@@ -723,6 +842,11 @@ export class Conversation {
    * a progress line, or one under a question or permission request.
    */
   onButtonPress(event: ButtonPressEvent): void {
+    const stall = /^stall:(\d+):(kill|stop|cont|wait)$/.exec(event.label);
+    if (stall !== null) {
+      this.#onStallPress(Number(stall[1]), stall[2] as StallChoice);
+      return;
+    }
     const recover = /^recover:(\d+):(continue|drop)$/.exec(event.label);
     if (recover !== null) {
       if (this.#cut === undefined || this.#offer !== Number(recover[1])) {
@@ -820,6 +944,8 @@ export class Conversation {
     this.#save();
     this.#deps.debug(`owner message to claude (${this.#queue.length} still queued)`);
     this.#write(userLine(next));
+    this.#stall?.submitted(this.#deps.now());
+    this.#armStall();
   }
 
   /** The running turn as the state file keeps it; undefined when none of the owner's runs. */
@@ -1039,6 +1165,13 @@ export class Conversation {
     this.#submitted = false;
     this.#muteNext = false;
     this.#inflight = undefined;
+    this.#stall?.turnEnded();
+    this.#checkStalls();
+    if (turn?.interrupted === true && this.#continueAfterStop) {
+      // The owner stopped a stalled turn to go on with it.
+      this.#queue.unshift(STALL_CONTINUE_PROMPT);
+    }
+    this.#continueAfterStop = false;
     this.#save();
     if (turn !== undefined && !turn.muted && turn.streamText.trim() !== "") {
       // Text that was being written when the turn ended (stopped): keep it.
@@ -1129,6 +1262,8 @@ export class Conversation {
       this.#submitted = true;
       this.#inflight = { at: this.#deps.now() };
       this.#write(userLine(CONTINUE_PROMPT));
+      this.#stall?.submitted(this.#deps.now());
+      this.#armStall();
     });
   }
 
@@ -1281,6 +1416,16 @@ export class Conversation {
     turn.tools += 1;
     turn.latest = line;
     turn.latestAgent = undefined;
+    if (typeof block.id === "string" && !turn.muted) {
+      this.#stall?.toolStarted(this.#deps.now(), {
+        id: block.id,
+        name,
+        line,
+        ...(parent !== undefined && { parent }),
+        input: block.input,
+      });
+      this.#armStall();
+    }
     if (parent === undefined) {
       if ((name === "Agent" || name === "Task") && typeof block.id === "string") {
         turn.entries.push({ kind: "agent", id: block.id, line, tools: 0, done: false });
@@ -1391,6 +1536,9 @@ export class Conversation {
    * and how many other calls came, over the list of them all.
    */
   #progressText(turn: Turn): string {
+    if (turn.stallHead !== undefined) {
+      return progressHtml(turn.stallHead, turn.entries, turn.tools);
+    }
     let current = turn.latest ?? "working";
     const agent = turn.latestAgent;
     if (agent !== undefined) {
@@ -1442,11 +1590,247 @@ export class Conversation {
     });
   }
 
+  /** Runs the stall checks every STALL_CHECK_MS while anything could stall. */
+  #armStall(): void {
+    if (this.#stall === undefined || this.#stallTimer !== undefined) {
+      return;
+    }
+    if (!this.#stall.watching(this.busy)) {
+      return;
+    }
+    this.#stallTimer = this.#deps.setTimer(STALL_CHECK_MS, () => {
+      this.#stallTimer = undefined;
+      this.#checkStalls();
+      this.#armStall();
+    });
+  }
+
+  /**
+   * Tells the owner about what started to stall, says so of what no longer
+   * does, checks background commands past their time, and marks the progress
+   * line with the oldest stall.
+   */
+  #checkStalls(): void {
+    const tracker = this.#stall;
+    if (tracker === undefined) {
+      return;
+    }
+    const now = this.#deps.now();
+    const turn = this.#turn;
+    const running =
+      (turn !== undefined && !turn.muted) ||
+      (turn === undefined && this.#submitted && !this.#muteNext);
+    const { started, ended } = tracker.check(now, running && !this.#asks.waiting);
+    const over = !running && turn === undefined && !this.#submitted;
+    for (const stall of ended) {
+      this.#endStallNotice(stall, over ? "; the turn ended." : undefined);
+    }
+    for (const stall of started) {
+      this.#deps.log(`stall: ${stall.kind} (${formatSpan(now - stall.since)})`);
+      this.#notifyStall(stall, now);
+    }
+    this.#checkBackground(now);
+    if (turn !== undefined && !turn.muted) {
+      const oldest = tracker.reported.find((stall) => stall.kind !== "background");
+      const head = oldest === undefined ? undefined : stallHead(oldest, now);
+      if (head !== turn.stallHead) {
+        turn.stallHead = head;
+        if (this.#progress === "line" && turn.progressId !== undefined && this.#turn === turn) {
+          this.#schedule(turn);
+        }
+      }
+    }
+  }
+
+  /** Background commands past their time: told about while they still run, forgotten once gone. */
+  #checkBackground(now: number): void {
+    const tracker = this.#stall;
+    const processes = this.#deps.processes;
+    const pid = this.#pid;
+    if (tracker === undefined || processes === undefined || pid === undefined) {
+      return;
+    }
+    for (const bg of tracker.backgroundDue(now)) {
+      // Taken at once, so the next check doesn't look again meanwhile.
+      const stall = tracker.reportBackground(bg.key);
+      if (stall === undefined) {
+        continue;
+      }
+      void processes.find(pid, bg.command).then(
+        (found) => {
+          if (found === "none") {
+            tracker.backgroundGone(bg.key);
+            return;
+          }
+          this.#deps.log(
+            `stall: a background command still runs (${formatSpan(now - bg.startedAt)})`,
+          );
+          this.#notifyStall(stall, this.#deps.now());
+        },
+        (error: unknown) => {
+          this.#deps.log(`stall: ${(error as Error).message}`);
+        },
+      );
+    }
+  }
+
+  #notifyStall(stall: Stall, now: number): void {
+    const n = this.#nextStall++;
+    const notice: StallNotice = { stall, acted: false };
+    this.#stallNotices.set(n, notice);
+    const text = stallText(stall, now);
+    this.#enqueue(async () => {
+      const ids = await this.#deps.out.send(text, {
+        silent: true,
+        buttons: stallButtons(n, stall),
+      });
+      notice.id = ids?.[ids.length - 1];
+    });
+  }
+
+  /** Edits a stall notice (in order with the rest), taking its buttons off. */
+  #editNotice(notice: StallNotice, text: string, buttons?: AskButton[][]): void {
+    this.#enqueue(async () => {
+      if (notice.id !== undefined) {
+        await this.#deps.out.edit(
+          notice.id,
+          text,
+          buttons === undefined ? { removeButtons: true } : { buttons },
+        );
+      }
+    });
+  }
+
+  /**
+   * A stall no longer holds: its notice says how it ended (`ending`: the turn
+   * is over), and its buttons go.
+   */
+  #endStallNotice(stall: Stall, ending: string | undefined): void {
+    for (const [n, notice] of this.#stallNotices) {
+      if (notice.stall.key !== stall.key) {
+        continue;
+      }
+      this.#stallNotices.delete(n);
+      if (notice.acted) {
+        // Its notice already says what the owner chose.
+        return;
+      }
+      const now = this.#deps.now();
+      const span = formatSpan(now - stall.since);
+      const text =
+        ending !== undefined
+          ? stallTextWith(stall, now, ending)
+          : stall.kind === "model"
+            ? `✓ Claude went on after ${span}.`
+            : stall.kind === "agent"
+              ? `✓ ${stall.line} went on after ${span}.`
+              : `✓ ${stall.line} finished after ${span}.`;
+      this.#editNotice(notice, text);
+      return;
+    }
+  }
+
+  /** Every stall notice out loses its buttons (claude stopped). */
+  #closeStallNotices(why: string): void {
+    for (const notice of this.#stallNotices.values()) {
+      if (!notice.acted) {
+        this.#editNotice(notice, stallTextWith(notice.stall, this.#deps.now(), `; ${why}.`));
+      }
+    }
+    this.#stallNotices.clear();
+  }
+
+  /** The owner pressed a button under a stall notice. */
+  #onStallPress(n: number, choice: StallChoice): void {
+    const notice = this.#stallNotices.get(n);
+    const tracker = this.#stall;
+    if (notice === undefined || notice.acted || tracker === undefined) {
+      this.#deps.debug("a press under an earlier stall notice; ignored");
+      return;
+    }
+    const stall = notice.stall;
+    this.#deps.log(`stall: the owner chose ${choice}`);
+    if (choice === "wait") {
+      notice.acted = true;
+      this.#stallNotices.delete(n);
+      tracker.waive(stall.key);
+      this.#editNotice(notice, stallTextWith(stall, this.#deps.now(), ": waiting."));
+      return;
+    }
+    if (choice === "stop" || choice === "cont") {
+      notice.acted = true;
+      this.#stallNotices.delete(n);
+      if (this.#turn === undefined && !this.#submitted) {
+        this.#editNotice(
+          notice,
+          stallTextWith(stall, this.#deps.now(), "; the turn already ended."),
+        );
+        return;
+      }
+      if (choice === "cont") {
+        this.#continueAfterStop = true;
+      }
+      this.#editNotice(
+        notice,
+        choice === "cont" ? "⏹ Stopping the stalled turn, then going on." : "⏹ Stopping the turn.",
+      );
+      this.#stop();
+      return;
+    }
+    const command =
+      stall.kind === "tool" || stall.kind === "background" ? stall.command : undefined;
+    const line = stall.kind === "model" ? "the command" : stall.line;
+    const processes = this.#deps.processes;
+    const pid = this.#pid;
+    if (command === undefined || processes === undefined || pid === undefined) {
+      notice.acted = true;
+      this.#stallNotices.delete(n);
+      this.#editNotice(notice, `🔪 Can't kill ${line} from here.`);
+      return;
+    }
+    notice.acted = true;
+    this.#editNotice(notice, `🔪 Killing ${line}…`);
+    void processes.kill(pid, command).then(
+      (outcome) => {
+        this.#deps.log(`stall: kill: ${outcome.kind}`);
+        if (outcome.kind === "killed") {
+          this.#stallNotices.delete(n);
+          if (stall.kind === "background") {
+            tracker.backgroundGone(stall.key);
+          }
+          this.#editNotice(notice, killText(line, outcome));
+          return;
+        }
+        // Nothing changed: the notice can be acted on again.
+        notice.acted = false;
+        this.#editNotice(notice, killText(line, outcome), stallButtons(n, stall));
+      },
+      (error: unknown) => {
+        notice.acted = false;
+        this.#deps.log(`stall: kill failed: ${(error as Error).message}`);
+        this.#editNotice(
+          notice,
+          killText(line, { kind: "failed", reason: "an error" }),
+          stallButtons(n, stall),
+        );
+      },
+    );
+  }
+
   #enqueue(step: () => Promise<void>): void {
     this.#chain = this.#chain.then(step).catch((error: unknown) => {
       this.#deps.log(`telegram: ${(error as Error).message}`);
     });
   }
+}
+
+type StallChoice = "kill" | "stop" | "cont" | "wait";
+
+/** A stall notice out: the stall, its message, and whether the owner acted on it. */
+interface StallNotice {
+  stall: Stall;
+  id?: number | undefined;
+  acted: boolean;
 }
 
 interface ContentBlock {

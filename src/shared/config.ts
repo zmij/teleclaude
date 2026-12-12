@@ -3362,11 +3362,55 @@ export interface WrapperConfig {
    * turns (default true); false: it keeps running the version it started with.
    */
   updates: boolean;
+  /**
+   * Stall checks (`stall:`): how long a turn may wait on Claude's API with no
+   * output, and a tool call go without a result, before the owner is told and
+   * offered to stop the turn or kill the command; false: no stall checks.
+   */
+  stall: WrapperStall | false;
+}
+
+/** The stall checks' thresholds, in milliseconds (`wrapper: stall:`). */
+export interface WrapperStall {
+  /** No output while waiting on the model (default 2m). */
+  model: number;
+  /** A Bash (or other slow) tool call with no result (default 10m). */
+  tool: number;
+  /** A quick tool's call (reads, searches, edits) with no result (default 2m). */
+  quick: number;
+  /** A background command still running (default 30m). */
+  background: number;
+}
+
+export const DEFAULT_WRAPPER_STALL: WrapperStall = {
+  model: 2 * 60_000,
+  tool: 10 * 60_000,
+  quick: 2 * 60_000,
+  background: 30 * 60_000,
+};
+
+function parseWrapperStall(value: unknown, where: string): WrapperStall | false {
+  if (value === false) {
+    return false;
+  }
+  if (value === true || value === undefined || value === null) {
+    return { ...DEFAULT_WRAPPER_STALL };
+  }
+  const map = expectMap(value, where);
+  const keys = ["model", "tool", "quick", "background"] as const;
+  rejectUnknownKeys(map, [...keys], where);
+  const out = { ...DEFAULT_WRAPPER_STALL };
+  for (const key of keys) {
+    if (map[key] !== undefined) {
+      out[key] = parseShortDuration(map[key], `${where}.${key}`);
+    }
+  }
+  return out;
 }
 
 function parseWrapper(value: unknown, where: string): WrapperConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["progress", "drafts", "updates"], where);
+  rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall"], where);
   const progress = map.progress ?? "line";
   if (typeof progress !== "string" || !(WRAPPER_PROGRESS as readonly string[]).includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
@@ -3379,7 +3423,8 @@ function parseWrapper(value: unknown, where: string): WrapperConfig {
   if (typeof updates !== "boolean") {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
-  return { progress: progress as WrapperProgress, drafts, updates };
+  const stall = parseWrapperStall(map.stall, `${where}.stall`);
+  return { progress: progress as WrapperProgress, drafts, updates, stall };
 }
 
 const SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];

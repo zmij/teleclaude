@@ -10,11 +10,13 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_WRAPPER_STALL, type WrapperStall } from "../shared/config.js";
 import { connectOrStartSidecar, resolveTarget } from "../shared/sidecar.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { SidecarLink } from "./link.js";
+import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
 import {
   type ClaudeProcess,
   type SpawnRequest,
@@ -92,6 +94,52 @@ function spawnClaude(request: SpawnRequest): ClaudeProcess {
     kill: (signal) => {
       child.kill(signal);
     },
+    pid: child.pid,
+  };
+}
+
+/** claude's processes as the stall checks see them: finding and killing a Bash call's command. */
+function claudeProcesses() {
+  const table = systemProcessTable();
+  return {
+    find: async (claudePid: number, command: string) => {
+      const procs = await table.list();
+      const args = new Map<number, string>();
+      for (const proc of descendants(procs, claudePid)) {
+        const line = await table.args(proc.pid);
+        if (line !== undefined) {
+          args.set(proc.pid, line);
+        }
+      }
+      return matchTool(procs, args, claudePid, command).kind;
+    },
+    kill: (claudePid: number, command: string) =>
+      killTool(
+        {
+          table,
+          signal: (pid, signal) => {
+            process.kill(pid, signal);
+          },
+          sleep: (ms) => delay(ms),
+        },
+        claudePid,
+        command,
+      ),
+  };
+}
+
+/** The stall checks' thresholds: the command line's over the bot's config; undefined when off. */
+function stallSettings(
+  run: RunArgs,
+  configured: WrapperStall | false | undefined,
+): WrapperStall | undefined {
+  if (run.stallChecks === false || configured === false) {
+    return undefined;
+  }
+  return {
+    ...(configured ?? DEFAULT_WRAPPER_STALL),
+    ...(run.stallModelMs !== undefined && { model: run.stallModelMs }),
+    ...(run.stallToolMs !== undefined && { tool: run.stallToolMs }),
   };
 }
 
@@ -253,6 +301,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
   const progress = run.progress ?? target.bot.wrapper?.progress ?? "line";
   const drafts = run.drafts ?? target.bot.wrapper?.drafts ?? true;
   const updates = run.updates ?? target.bot.wrapper?.updates ?? true;
+  const stall = stallSettings(run, target.bot.wrapper?.stall);
   const name = run.name ?? (path.basename(cwd) || "session");
   const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
     delay(ms, undefined, { signal }).catch(() => undefined);
@@ -280,8 +329,14 @@ async function runWrapper(run: RunArgs): Promise<number> {
       log,
       debug,
       persist: (value) => void state.update({ conversation: conversationField(value) }),
+      processes: claudeProcesses(),
     },
-    { progress, drafts, onWaiting: (waiting) => link.setWaiting(waiting) },
+    {
+      progress,
+      drafts,
+      ...(stall !== undefined && { stall }),
+      onWaiting: (waiting) => link.setWaiting(waiting),
+    },
   );
   // What the previous run left: messages for claude, a turn it was cut off in.
   conversation.restore(conversationStateOf(saved.conversation));
@@ -363,8 +418,8 @@ async function runWrapper(run: RunArgs): Promise<number> {
       extraArgs: run.extraArgs,
       ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
       appendSystemPrompt: WRAPPED_PROMPT,
-      // The answer's text as it is written, for the draft.
-      partialMessages: drafts,
+      // The answer's text as it is written: for the draft, and to tell a stall from a long answer.
+      partialMessages: true,
       // Questions and permission requests come to the wrapper, which asks the owner.
       promptOnStdio: true,
       signal: controller.signal,

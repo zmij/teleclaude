@@ -75,6 +75,21 @@ describe("parseArgs", () => {
     expect(parsed.kind === "run" && parsed.run.updates).toBeUndefined();
   });
 
+  it("reads the stall checks' switch and thresholds", () => {
+    expect(
+      parseArgs(["run", "--no-stall-checks", "--stall-model=90s", "--stall-tool", "1h"]),
+    ).toMatchObject({
+      kind: "run",
+      run: { stallChecks: false, stallModelMs: 90_000, stallToolMs: 3_600_000 },
+    });
+    const parsed = parseArgs(["run"]);
+    expect(parsed.kind === "run" && parsed.run.stallChecks).toBeUndefined();
+    expect(parseArgs(["run", "--stall-tool=soon"])).toEqual({
+      kind: "error",
+      message: "--stall-tool takes a duration such as 90s, 2m or 1h",
+    });
+  });
+
   it("refuses unknown commands, unknown options and missing values", () => {
     expect(parseArgs(["start"])).toMatchObject({ kind: "error" });
     expect(parseArgs(["run", "--model", "x"])).toMatchObject({

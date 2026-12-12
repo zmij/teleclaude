@@ -17,6 +17,8 @@ export interface ClaudeProcess {
   /** Resolves with the exit code (null when a signal ended it). */
   exited: Promise<number | null>;
   kill(signal: "SIGTERM" | "SIGKILL"): void;
+  /** Its process id, when it started. */
+  pid?: number | undefined;
 }
 
 export interface SpawnRequest {
@@ -47,7 +49,7 @@ export interface SupervisorDeps {
 /** What the conversion layer hears from the supervisor. */
 export interface SupervisorHooks {
   /** A claude process started: its stdin; `connecting` when the connect command went in. */
-  started?(write: (line: string) => void, info: { connecting: boolean }): void;
+  started?(write: (line: string) => void, info: { connecting: boolean; pid?: number }): void;
   /** One record of its stdout (a JSON object). */
   output?(record: Record<string, unknown>): void;
   /** The session id it reported. */
@@ -240,7 +242,10 @@ async function runOnce(
   // connect also brings the init that confirms the session (#216). It is a
   // local command: no model turn.
   child.write(userMessage(connectCommand(options.bot)));
-  deps.hooks?.started?.((line) => child.write(line), { connecting: true });
+  deps.hooks?.started?.((line) => child.write(line), {
+    connecting: true,
+    ...(child.pid !== undefined && { pid: child.pid }),
+  });
   if (resume !== undefined) {
     // Link to the owner's chat at once with the stored id; an init with another
     // id (the resume failed and claude started afresh) links again.

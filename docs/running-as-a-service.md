@@ -225,6 +225,11 @@ Under the wrapper, your private chat with the bot is the session's terminal:
         progress: line # none | line | each
         drafts: true # stream answers as drafts with a Stop button
         updates: true # restart on a newly installed plugin version between turns
+        stall: # when to tell you a turn may be stuck; false: never
+          model: 2m # no output from Claude's API
+          tool: 10m # a command (Bash, or another slow tool) still running
+          quick: 2m # a read, search or edit still running
+          background: 30m # a background command still running
   ```
 
 - **`/stop`**, or the ⏹ Stop button, interrupts the current turn; what it wrote so far stays as a
@@ -243,6 +248,14 @@ Under the wrapper, your private chat with the bot is the session's terminal:
   drops. When Claude Code installs a newer teleclaude, the wrapper restarts itself on it as soon
   as nothing runs, and says so with one silent message; `--no-updates` or `updates: false` keeps
   it on the version it started with.
+- **Stalls.** When a turn gets no output from Claude's API for 2 minutes, or a command runs for
+  10 minutes (a read or search for 2), you get one quiet message about it, and the progress line
+  shows "⏳ ▶️ pnpm test · 14 m". Its buttons: 🔪 Kill ends that command (and what it started),
+  and the session goes on with the turn; ⏹ Stop turn (for an API stall, ⏹ Stop and continue,
+  which stops the turn and tells the session to go on where it left off); ⏳ Keep waiting. A
+  background command still running after 30 minutes gets the same message, with Kill. The
+  message says so when the stall ends by itself. `--stall-model`, `--stall-tool` and
+  `--no-stall-checks` set it for one run, `wrapper: stall:` for the bot.
 - **Questions** the session asks (AskUserQuestion) come as a message with a button per option:
   press one, or just type your own answer (a voice note works too); your next message while a
   question waits is its answer. The message then shows what you answered. `/stop` cancels it.
