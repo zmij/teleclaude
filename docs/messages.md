@@ -62,6 +62,9 @@ fixing…") instead of only "typing…". Claude's answer replaces the draft.
   answer. If the turn ends without an answer, or you interrupt it, the draft disappears by itself
   about 30 seconds later.
 - **Nothing is stored:** drafts are not kept in history; the answer is.
+- **Under `teleclaude run`** the wrapper streams the session's answers as drafts in your chat
+  whatever `stream-drafts` says, with a Stop button that interrupts the turn (see
+  [Running as a service](running-as-a-service.md#the-teleclaude-wrapper)).
 - **Mind what it shows:** working text can contain file paths, code and command names. Turn it
   on only for bots whose private chats are yours (or people you'd show your terminal to).
 - The setting is read when the sidecar starts: after changing it, restart the sidecar

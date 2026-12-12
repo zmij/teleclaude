@@ -145,6 +145,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
   const claude = resolveClaude(run.claude);
   const target = await resolveTarget(cwd, run.bot);
   const progress = run.progress ?? target.bot.wrapper?.progress ?? "line";
+  const drafts = run.drafts ?? target.bot.wrapper?.drafts ?? true;
   const name = run.name ?? (path.basename(cwd) || "session");
   const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
     delay(ms, undefined, { signal }).catch(() => undefined);
@@ -154,7 +155,11 @@ async function runWrapper(run: RunArgs): Promise<number> {
   let conversation: Conversation | undefined;
   const link = new SidecarLink(
     { connect: () => connectOrStartSidecar(target), sleep, log, debug },
-    { name, onMessage: (message) => void conversation?.onOwnerMessage(message) },
+    {
+      name,
+      onMessage: (message) => void conversation?.onOwnerMessage(message),
+      onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
+    },
   );
   conversation = new Conversation(
     {
@@ -167,7 +172,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
       log,
       debug,
     },
-    { progress },
+    { progress, drafts },
   );
   const linking = link.run(controller.signal);
   log(
@@ -198,6 +203,8 @@ async function runWrapper(run: RunArgs): Promise<number> {
       extraArgs: run.extraArgs,
       ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
       appendSystemPrompt: WRAPPED_PROMPT,
+      // The answer's text as it is written, for the draft.
+      partialMessages: drafts,
       signal: controller.signal,
     },
     deps,

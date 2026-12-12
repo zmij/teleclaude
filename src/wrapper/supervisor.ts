@@ -68,6 +68,8 @@ export interface SupervisorOptions {
   shell?: string;
   /** Added to claude's system prompt (`--append-system-prompt`). */
   appendSystemPrompt?: string;
+  /** Stream the text as it is written (`--include-partial-messages`): stream_event records. */
+  partialMessages?: boolean;
   /** More arguments for claude, after the wrapper's own. */
   extraArgs?: string[];
   /** How long a stop waits for the current turn before ending claude. */
@@ -101,6 +103,7 @@ export function claudeArgs(options: SupervisorOptions, resume: string | undefine
     "--allowedTools",
     TELECLAUDE_TOOLS,
     "--verbose",
+    ...(options.partialMessages === true ? ["--include-partial-messages"] : []),
     ...(options.permissionMode !== undefined ? ["--permission-mode", options.permissionMode] : []),
     ...(resume !== undefined ? ["--resume", resume] : []),
     ...(options.appendSystemPrompt !== undefined
@@ -248,7 +251,10 @@ async function runOnce(
       if (event === undefined) {
         continue;
       }
-      deps.debug(`event ${event.type}${event.subtype === undefined ? "" : `/${event.subtype}`}`);
+      if (event.type !== "stream_event") {
+        // Partial messages come by the hundred: not logged one by one.
+        deps.debug(`event ${event.type}${event.subtype === undefined ? "" : `/${event.subtype}`}`);
+      }
       if (event.type === "system" && event.subtype === "init" && event.sessionId !== undefined) {
         if (event.sessionId !== sessionId) {
           sessionId = event.sessionId;

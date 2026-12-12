@@ -17,13 +17,15 @@ Options of run:
   --stop-timeout <seconds>  on SIGTERM/SIGINT, how long the current turn may finish (default 60)
   --progress <none|line|each>  how much tool activity the owner sees
                             (default: the bot's wrapper: progress:, else line)
+  --no-drafts               no live draft (with a Stop button) while an answer is written:
+                            "typing…" only (default: the bot's wrapper: drafts:, else drafts)
   --name <name>             the session's topic in the owner's chat, when it has topics
                             (default: the project folder's name)
   --debug                   log each event type claude emits (never message text)
 
 The owner's private chat with the bot (or the session's topic in it) becomes the
 session's terminal: messages there go to the session, its answers and progress
-come back, and /stop interrupts the current turn.
+come back, and /stop (or Stop under the draft) interrupts the current turn.
 
 Arguments after -- go to claude as they are.`;
 
@@ -42,6 +44,8 @@ export interface RunArgs {
   keepShell: boolean;
   stopTimeoutMs?: number;
   progress?: WrapperProgress;
+  /** --no-drafts: false; unset: the bot's config decides. */
+  drafts?: boolean;
   name?: string;
   debug: boolean;
   extraArgs: string[];
@@ -84,6 +88,10 @@ export function parseArgs(argv: readonly string[]): Parsed {
     }
     if (arg === "--debug") {
       run.debug = true;
+      continue;
+    }
+    if (arg === "--no-drafts") {
+      run.drafts = false;
       continue;
     }
     const eq = arg.indexOf("=");

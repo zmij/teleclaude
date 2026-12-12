@@ -457,6 +457,33 @@ export type PollingEnd =
   | { kind: "error"; message: string };
 
 /** What the sidecar needs from Telegram; faked in tests. */
+/** A Stop press under one of the bot's drafts (Bot API MessageGenerationStopped). */
+export interface GenerationStopped {
+  chatId: number;
+  threadId?: number;
+  draftId: number;
+}
+
+/** Reads a stopped_message_generation update; undefined when it isn't one. */
+export function parseGenerationStopped(raw: unknown): GenerationStopped | undefined {
+  if (raw === null || typeof raw !== "object") {
+    return undefined;
+  }
+  const r = raw as { chat?: { id?: unknown }; message_thread_id?: unknown; draft_id?: unknown };
+  const chatId = r.chat?.id;
+  if (typeof chatId !== "number" || !Number.isSafeInteger(chatId)) {
+    return undefined;
+  }
+  if (typeof r.draft_id !== "number" || !Number.isSafeInteger(r.draft_id)) {
+    return undefined;
+  }
+  return {
+    chatId,
+    ...(typeof r.message_thread_id === "number" && { threadId: r.message_thread_id }),
+    draftId: r.draft_id,
+  };
+}
+
 export interface TelegramPort {
   identify(): Promise<BotIdentity>;
   /**
@@ -528,6 +555,8 @@ export interface TelegramPort {
     onUnrecognised?: (update: UnrecognisedUpdate) => void,
     /** Inline queries and chosen results; given only when inline mode is configured, which asks for them. */
     onInline?: (update: InlineUpdate) => Promise<void>,
+    /** A user pressed Stop under one of the bot's drafts (Bot API 10.3). */
+    onGenerationStopped?: (update: GenerationStopped) => Promise<void>,
   ): void;
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
@@ -1069,6 +1098,7 @@ export class Telegram implements TelegramPort {
     onBoost?: (update: BoostUpdate) => Promise<void>,
     onUnrecognised?: (update: UnrecognisedUpdate) => void,
     onInline?: (update: InlineUpdate) => Promise<void>,
+    onGenerationStopped?: (update: GenerationStopped) => Promise<void>,
   ): void {
     if (this.#bot !== undefined) {
       throw new Error("already polling");
@@ -1109,6 +1139,22 @@ export class Telegram implements TelegramPort {
       bot.use((ctx, next) => {
         const update = (ctx.update as { managed_bot?: TgManagedBotUpdate }).managed_bot;
         return update === undefined ? next() : onManagedBot(update);
+      });
+    }
+    if (onGenerationStopped !== undefined) {
+      // grammY's filters don't know stopped_message_generation (Bot API 10.3): read it off the raw update.
+      bot.use((ctx, next) => {
+        const raw = (ctx.update as { stopped_message_generation?: unknown })
+          .stopped_message_generation;
+        if (raw === undefined) {
+          return next();
+        }
+        const update = parseGenerationStopped(raw);
+        if (update === undefined) {
+          this.#log("a stopped_message_generation update could not be read; ignored");
+          return;
+        }
+        return onGenerationStopped(update);
       });
     }
     if (onBoost !== undefined) {
@@ -1277,6 +1323,8 @@ export class Telegram implements TelegramPort {
           // Group boosts (administrators only, by name).
           "chat_boost",
           "removed_chat_boost",
+          // Stop presses under the bot's drafts (Bot API 10.3).
+          "stopped_message_generation" as "message",
           // Inline mode, only when configured (inline:), so a bot without it gets none.
           ...(onInline === undefined ? [] : (["inline_query", "chosen_inline_result"] as const)),
         ],

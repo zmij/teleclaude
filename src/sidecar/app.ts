@@ -995,11 +995,19 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
    * Nothing is stored: the reply that follows is the record.
    */
   const showDraft = async (request: DraftRequest): Promise<void> => {
+    // Markdown never fails to parse (stray markers stay as they are), so a
+    // half-written answer renders as far as it goes.
+    const formatted =
+      request.markdown === true
+        ? formatText(request.text, "markdown")
+        : { text: request.text, entities: [] };
     await telegram.callApi("sendMessageDraft", {
       chat_id: request.chatId,
       draft_id: request.draftId,
-      text: request.text,
+      text: formatted.text,
+      ...(formatted.entities.length > 0 && { entities: formatted.entities }),
       ...(request.threadId !== undefined && { message_thread_id: request.threadId }),
+      ...(request.canStop === true && { can_stop: true }),
     });
     events.debug("draft.sent", "a draft of the session's working text", {
       chat_id: request.chatId,
@@ -2904,6 +2912,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
               log(`handling an inline query failed: ${(error as Error).message}`);
             }
           },
+      async (stopped) => {
+        // A Stop press under a wrapper's draft: only the owner's, only that wrapper's.
+        if (!server.draftStopped(stopped.chatId, stopped.draftId)) {
+          events.debug("draft.stop.ignored", "a Stop press under a draft no wrapper streams", {
+            chat_id: stopped.chatId,
+            draft_id: stopped.draftId,
+          });
+        }
+      },
     );
 
   const widgets = new WidgetService({
@@ -4159,7 +4176,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       delete: (chatId, request) => deleteOwn(chatId, request),
     },
     forward: (request) => forwardMessages(request),
-    ...(bot.streamDrafts === true && { draft: (request: DraftRequest) => showDraft(request) }),
+    draft: (request: DraftRequest) => showDraft(request),
+    ...(bot.streamDrafts === true && { streamDrafts: true }),
     buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
     meter: (sessionId, attachedLabel, meter, message) => {
       const label = attachedLabel ?? store.sessions.label(sessionId) ?? sessionId.slice(0, 8);

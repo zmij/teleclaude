@@ -896,7 +896,7 @@ describe("formatting and own-message requests", () => {
     );
   });
 
-  it("validates drafts: a positive 32-bit id and non-empty text of at most 4096 characters", () => {
+  it("validates drafts: a positive 32-bit id and text (empty or not blank) of at most 4096 characters", () => {
     expect(
       parseRequest({
         ...base,
@@ -921,8 +921,14 @@ describe("formatting and own-message requests", () => {
       /draftId/,
     );
     expect(() => parseRequest({ ...base, type: "draft", draftId: 1, text: "  " })).toThrow(
-      /non-empty/,
+      /empty or with something in it/,
     );
+    expect(
+      parseRequest({ ...base, type: "draft", draftId: 1, text: "", markdown: true, canStop: true }),
+    ).toMatchObject({ text: "", markdown: true, canStop: true });
+    expect(() =>
+      parseRequest({ ...base, type: "draft", draftId: 1, text: "x", canStop: "yes" }),
+    ).toThrow(/canStop must be true or false/);
     expect(() =>
       parseRequest({ ...base, type: "draft", draftId: 1, text: "x".repeat(4097) }),
     ).toThrow(/at most 4096/);

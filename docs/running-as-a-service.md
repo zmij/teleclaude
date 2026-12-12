@@ -208,8 +208,10 @@ Under the wrapper, your private chat with the bot is the session's terminal:
   while it works wait their turn (up to 20). Voice messages go in as their transcript (when
   [transcription](transcription.md) is set up); photos and files as a note the session can
   download. A slash command, such as `/compact`, runs in the session.
-- **Its answers come back** as messages, Markdown kept, split at Telegram's 4096 characters, with
-  "typing…" while it works.
+- **Its answers come back** live: what it writes shows as a draft while it writes (in a private
+  chat, Telegram's own "Thinking…" bubble filling in), then as messages, Markdown kept (list items
+  as "• "), split at Telegram's 4096 characters. Where drafts don't work it shows "typing…"
+  instead; `--no-drafts` (or `drafts: false` below) always does.
 - **Tool activity** shows as one line per turn, edited in place ("⚙️ ✏️ app.ts · 4 tools") and
   turned into a summary when the turn ends ("✓ 4 tools · 1 m 20 s"). Only tool names and short
   arguments (a file's name, a search pattern, a command's own description), never output or whole
@@ -221,9 +223,11 @@ Under the wrapper, your private chat with the bot is the session's terminal:
     my_bot:
       wrapper:
         progress: line # none | line | each
+        drafts: true # stream answers as drafts with a Stop button
   ```
 
-- **`/stop`** interrupts the current turn.
+- **`/stop`**, or the Stop button under the draft, interrupts the current turn; what it wrote so
+  far stays as a message.
 
 When the bot's private chats have topics (threaded mode), the session gets a topic of its own in
 your chat, named after the project folder (`--name` sets another name), and only that topic is its

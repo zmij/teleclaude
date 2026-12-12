@@ -3844,6 +3844,27 @@ lines.on("line", async (line) => {
         expect(drafts()).toEqual([]);
       });
 
+      it("renders a markdown draft as entities", async () => {
+        await restartWithDrafts();
+        await attachedSession("a");
+        await request({
+          type: "draft",
+          sessionId: "a",
+          draftId: 8,
+          text: "- **bold** start",
+          markdown: true,
+        });
+        expect(drafts().at(-1)).toEqual({
+          method: "sendMessageDraft",
+          params: {
+            chat_id: OWNER,
+            draft_id: 8,
+            text: "• bold start",
+            entities: [{ type: "bold", offset: 2, length: 4 }],
+          },
+        });
+      });
+
       it("reports Telegram's refusal of a draft", async () => {
         await restartWithDrafts();
         await attachedSession("a");

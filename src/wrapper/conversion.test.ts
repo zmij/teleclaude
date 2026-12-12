@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { WrapperProgress } from "../shared/config.js";
 import {
   Conversation,
+  DRAFT_INTERVAL_MS,
+  DRAFT_MAX,
+  DRAFT_REFRESH_MS,
   describeTool,
+  draftTail,
   formatSpan,
   interruptLine,
   MAX_QUEUED,
@@ -38,6 +42,15 @@ class FakeOut implements TelegramOut {
 
   async typing(): Promise<void> {
     this.calls.push("typing");
+  }
+
+  readonly drafts: { id: number; text: string }[] = [];
+  draftOk = true;
+
+  async draft(draftId: number, text: string): Promise<boolean> {
+    this.drafts.push({ id: draftId, text });
+    this.calls.push(`draft ${text}`);
+    return this.draftOk;
   }
 
   async transcribe(messageId: number): Promise<string | undefined> {
@@ -76,7 +89,7 @@ class Clock {
   }
 }
 
-function setup(progress: WrapperProgress = "line") {
+function setup(progress: WrapperProgress = "line", drafts = false) {
   const out = new FakeOut();
   const clock = new Clock();
   const stdin: string[] = [];
@@ -89,7 +102,7 @@ function setup(progress: WrapperProgress = "line") {
       log: (line) => logs.push(line),
       debug: () => {},
     },
-    { progress },
+    { progress, drafts },
   );
   conversation.attach((line) => stdin.push(line), { connecting: false });
   return { out, clock, stdin, logs, conversation };
@@ -113,6 +126,11 @@ const assistant = (...content: unknown[]) => ({
 });
 const text = (value: string) => ({ type: "text", text: value });
 const tool = (name: string, input: unknown = {}) => ({ type: "tool_use", id: "t", name, input });
+const delta = (value: string, parent: string | null = null) => ({
+  type: "stream_event",
+  parent_tool_use_id: parent,
+  event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: value } },
+});
 const result = (extra: Record<string, unknown> = {}) => ({
   type: "result",
   subtype: "success",
@@ -173,7 +191,7 @@ describe("Conversation", () => {
     const stdin: string[] = [];
     const conversation = new Conversation(
       { out, now: () => 0, setTimer: () => ({ cancel() {} }), log: () => {}, debug: () => {} },
-      { progress: "line" },
+      { progress: "line", drafts: true },
     );
     conversation.attach((line) => stdin.push(line), { connecting: true });
     await conversation.onOwnerMessage(owner("early"));
@@ -306,6 +324,100 @@ describe("Conversation", () => {
     const next: string[] = [];
     conversation.attach((line) => next.push(line), { connecting: false });
     expect(next).toEqual([userLine("two")]);
+  });
+});
+
+describe("Conversation with drafts", () => {
+  it("shows a Thinking… draft with Stop at once, then the answer as it is written", async () => {
+    const { out, clock, conversation } = setup("line", true);
+    await conversation.onOwnerMessage(owner("hello"));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    await conversation.settled();
+    expect(out.drafts.map((d) => d.text)).toEqual([""]);
+    expect(out.calls).not.toContain("typing");
+    conversation.onOutput(delta("Hi "));
+    conversation.onOutput(delta("**there**"));
+    await conversation.settled();
+    // Throttled: the next update waits for the interval, with everything since.
+    expect(out.drafts).toHaveLength(1);
+    clock.advance(DRAFT_INTERVAL_MS);
+    await conversation.settled();
+    expect(out.drafts.map((d) => d.text)).toEqual(["", "Hi **there**"]);
+    const id = out.drafts[0]?.id;
+    expect(out.drafts.every((d) => d.id === id)).toBe(true);
+    conversation.onOutput(assistant(text("Hi **there**")));
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toEqual(["Hi **there**"]);
+    clock.advance(DRAFT_REFRESH_MS * 2);
+    await conversation.settled();
+    // The turn is over: no more drafts.
+    expect(out.drafts).toHaveLength(2);
+  });
+
+  it("brings the draft back after a message and keeps it alive while tools run", async () => {
+    const { out, clock, conversation } = setup("none", true);
+    await conversation.onOwnerMessage(owner("work"));
+    conversation.onOutput(assistant(text("Looking.")));
+    await conversation.settled();
+    clock.advance(DRAFT_INTERVAL_MS);
+    await conversation.settled();
+    expect(out.calls).toEqual(["draft ", "send Looking.", "draft "]);
+    conversation.onOutput(assistant(tool("Read", { file_path: "a.ts" })));
+    clock.advance(DRAFT_REFRESH_MS);
+    await conversation.settled();
+    expect(out.calls.at(-1)).toBe("draft ");
+    expect(out.drafts).toHaveLength(3);
+  });
+
+  it("leaves a subagent's text out of the draft", async () => {
+    const { out, clock, conversation } = setup("none", true);
+    await conversation.onOwnerMessage(owner("go"));
+    conversation.onOutput(delta("secret plan", "toolu_1"));
+    clock.advance(DRAFT_INTERVAL_MS);
+    await conversation.settled();
+    expect(out.drafts.map((d) => d.text)).toEqual([""]);
+  });
+
+  it("Stop under the draft interrupts the turn and keeps what was written", async () => {
+    const { out, stdin, clock, conversation } = setup("none", true);
+    await conversation.onOwnerMessage(owner("write a lot"));
+    conversation.onOutput(delta("Part one"));
+    clock.advance(DRAFT_INTERVAL_MS);
+    await conversation.settled();
+    const id = out.drafts[0]?.id as number;
+    conversation.onDraftStopped(id + 1000);
+    expect(stdin).toHaveLength(1);
+    conversation.onDraftStopped(id);
+    expect(stdin[1]).toBe(interruptLine("teleclaude-stop-1"));
+    conversation.onOutput(delta(" and two"));
+    clock.advance(DRAFT_INTERVAL_MS);
+    conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
+    await conversation.settled();
+    // Stop ends the drafts at once.
+    expect(out.drafts).toHaveLength(1);
+    expect(out.sent.map((m) => m.text)).toEqual(["Stopping the current turn.", "Part one and two"]);
+  });
+
+  it("falls back to typing… for the turn when a draft is refused", async () => {
+    const { out, clock, conversation } = setup("none", true);
+    out.draftOk = false;
+    await conversation.onOwnerMessage(owner("hi"));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    await conversation.settled();
+    expect(out.calls).toEqual(["draft ", "typing"]);
+    conversation.onOutput(delta("text"));
+    clock.advance(DRAFT_INTERVAL_MS);
+    conversation.onOutput(assistant(text("text")));
+    await conversation.settled();
+    expect(out.calls).toEqual(["draft ", "typing", "send text", "typing"]);
+  });
+
+  it("shows only the tail of a long answer", () => {
+    const long = "x".repeat(DRAFT_MAX + 50);
+    expect(draftTail(long)).toHaveLength(DRAFT_MAX);
+    expect(draftTail(long).startsWith("…")).toBe(true);
+    expect(draftTail("short  \n")).toBe("short");
   });
 });
 

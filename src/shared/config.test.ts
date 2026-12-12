@@ -287,10 +287,20 @@ ${extra}`);
     );
   });
 
-  it("reads the wrapper's progress setting", () => {
+  it("reads the wrapper's progress and drafts settings", () => {
     expect(bot("")?.wrapper).toBeUndefined();
-    expect(bot("    wrapper:\n      progress: each")?.wrapper).toEqual({ progress: "each" });
-    expect(bot("    wrapper: {}")?.wrapper).toEqual({ progress: "line" });
+    expect(bot("    wrapper:\n      progress: each")?.wrapper).toEqual({
+      progress: "each",
+      drafts: true,
+    });
+    expect(bot("    wrapper: {}")?.wrapper).toEqual({ progress: "line", drafts: true });
+    expect(bot("    wrapper:\n      drafts: false")?.wrapper).toEqual({
+      progress: "line",
+      drafts: false,
+    });
+    expect(() => bot("    wrapper:\n      drafts: maybe")).toThrow(
+      /wrapper.drafts must be true or false/,
+    );
     expect(() => bot("    wrapper:\n      progress: loud")).toThrow(
       /wrapper.progress must be one of none, line, each/,
     );
