@@ -138,11 +138,11 @@ one command list or app, a standing reply keyboard gets in the way of typing, an
 on every message are noise. Routing is implicit instead, and the owner steers by the topic they
 write in, or by replying.
 
-For one-off picks it works differently: nobody types session ids. Where the owner picks a session, group or topic, the sidecar shows a
-reply keyboard, which Telegram binds to the thread it was sent in. Sessions are listed by their
-semantic name (name and project from their metadata), never by id. Long lists page with ⬅️ and ➡️
-buttons. In groups, the prompt and keyboard are ephemeral: only the owner sees them. A keyboard
-goes away once the pick is made.
+One-off picks are different, and nobody types session ids. Where the owner picks a session, group
+or topic (`/bind`, `/pass`), the sidecar shows a reply keyboard, which Telegram binds to the
+thread it was sent in. Sessions are listed by their semantic name (name and project from their
+metadata), never by id. Long lists page with ⬅️ and ➡️ buttons. In groups, the prompt and keyboard
+are ephemeral: only the owner sees them. A keyboard goes away once the pick is made.
 
 **Settings** for a session (routing, offline rule, dispatch, front-desk capability) start as such
 a keyboard, shown on request in that session's topic. The settings app
