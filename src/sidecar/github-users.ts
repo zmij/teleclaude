@@ -22,7 +22,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Secret } from "../shared/config.js";
 import type { GithubUserAuthConfig } from "../shared/github-access.js";
-import type { GithubUserRow, GithubUserStore } from "./github-user-store.js";
+import type { GithubLinkState, GithubUserRow, GithubUserStore } from "./github-user-store.js";
 
 /** GitHub's web origin (sign-in, token exchange) and API origin: the only hosts asked. */
 export const GITHUB_WEB = "https://github.com";
@@ -263,6 +263,17 @@ export class GithubUsers {
   }
 
   /** The person's sign-in as an app may show it, and their write permission on `repo`. */
+  /** Whether the bot lets people approve through it (`user-auth.actions`). */
+  get approves(): boolean {
+    return this.#deps.config.actions.includes("approve");
+  }
+
+  /** A person's link as stored (no token): its login and state; undefined when there is none. */
+  linkOf(userId: number): { login: string; state: GithubLinkState } | undefined {
+    const row = this.#deps.store.get(userId);
+    return row === undefined ? undefined : { login: row.login, state: row.state };
+  }
+
   async me(userId: number, repo: string): Promise<MeAnswer> {
     const row = this.#deps.store.get(userId);
     if (row === undefined || row.state === "pending") {

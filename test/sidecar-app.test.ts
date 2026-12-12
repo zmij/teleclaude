@@ -7870,6 +7870,31 @@ lines.on("line", async (line) => {
       ).rejects.toThrow(/Mini Apps, which aren't set up/);
     });
 
+    it("refuses Approve buttons when apps are not set up, before sending anything", async () => {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+      await attachedSession("s1");
+      const sent = telegram.sent.length;
+      await expect(
+        request({
+          type: "send",
+          sessionId: "s1",
+          text: "PR ready",
+          chatId: OWNER,
+          buttons: [[{ text: "Approve", approve: { repo: "o/r", pr: 3, app: "board" } }]],
+        }),
+      ).rejects.toThrow(/Approve buttons need Mini Apps/);
+      expect(telegram.sent.length).toBe(sent);
+    });
+
     it("with a direct link: shared links and app buttons in groups are t.me buttons", async () => {
       await sidecar.stop();
       sidecar = await startSidecar({

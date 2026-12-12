@@ -3,10 +3,13 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  type ApproveTarget,
+  approveLabel,
   type ButtonPress,
   type ButtonRows,
   type ButtonWho,
   isCallbackButton,
+  parseApproveLabel,
 } from "../shared/buttons.js";
 import type {
   ContactsKind,
@@ -152,7 +155,7 @@ const BUTTONS_SCHEMA = `
     message_id  INTEGER,            -- set once sent: the Telegram id, or the ephemeral id
     ephemeral   INTEGER NOT NULL DEFAULT 0,
     position    INTEGER NOT NULL,   -- row * 100 + column
-    kind        TEXT    NOT NULL,   -- callback | url | copy | app
+    kind        TEXT    NOT NULL,   -- callback | url | copy | app | approve
     text        TEXT    NOT NULL,
     label       TEXT,               -- callback buttons: what the session gets back
     toast       TEXT,
@@ -195,6 +198,8 @@ export interface StoredButton {
    * group): the app's id. Its press sends the presser an entry link.
    */
   app?: string;
+  /** An Approve button: what its press approves, as the presser. */
+  approve?: Required<ApproveTarget>;
 }
 
 /**
@@ -1313,6 +1318,10 @@ export class MessageStore {
     // Resolved before anything is stored, so a refused app leaves no rows behind.
     const targets = new Map<string, AppButtonTarget>();
     for (const button of rows.flat()) {
+      if ("approve" in button && button.approve.sha === undefined) {
+        // The head is read when the message goes out (resolveApproveButtons), never asked for.
+        throw new Error("an Approve button's pull request head wasn't read");
+      }
       if ("app" in button && !targets.has(button.app)) {
         if (appButton === undefined) {
           throw new Error("app buttons need Mini Apps, which aren't set up for this bot");
@@ -1335,12 +1344,16 @@ export class MessageStore {
               ? "copy"
               : "app" in button
                 ? "app"
-                : "callback";
+                : "approve" in button
+                  ? "approve"
+                  : "callback";
         const label = isCallbackButton(button)
           ? (button.label ?? button.text)
           : "app" in button
             ? button.app
-            : null;
+            : "approve" in button
+              ? approveLabel(button.approve as Required<ApproveTarget>)
+              : null;
         const toast = isCallbackButton(button) ? (button.toast ?? null) : null;
         const reply = isCallbackButton(button) ? (button.reply ?? null) : null;
         const buttonWho = isCallbackButton(button) ? (button.who ?? who) : "access";
@@ -1413,7 +1426,7 @@ export class MessageStore {
       .prepare(
         `SELECT id, chat_id, message_id, ephemeral, kind, text, label, toast, private_reply, once,
                 who, removed_at
-         FROM buttons WHERE id = ? AND kind IN ('callback', 'app')`,
+         FROM buttons WHERE id = ? AND kind IN ('callback', 'app', 'approve')`,
       )
       .get(Number(match[1])) as
       | {
@@ -1452,6 +1465,11 @@ export class MessageStore {
       ownerOnly: row.who === "owner",
       removed: row.removed_at !== null,
       ...(row.kind === "app" && row.label !== null && { app: row.label }),
+      ...(row.kind === "approve" &&
+        row.label !== null &&
+        parseApproveLabel(row.label) !== undefined && {
+          approve: parseApproveLabel(row.label) as Required<ApproveTarget>,
+        }),
     };
   }
 

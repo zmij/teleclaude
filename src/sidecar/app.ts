@@ -69,6 +69,7 @@ import {
   pollingStopDetail,
 } from "./alerts.js";
 import { appTokenKey } from "./app-tokens.js";
+import { ApproveButtons, type ApprovePressAnswer } from "./approve-buttons.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { BoostService } from "./boosts.js";
@@ -120,7 +121,13 @@ import {
 } from "./server.js";
 import { StatusBoard } from "./status-message.js";
 import { StickerService } from "./stickers.js";
-import { type AppButtonTarget, dataDir, KEEP_FOREVER, type MessageStore } from "./store.js";
+import {
+  type AppButtonTarget,
+  dataDir,
+  KEEP_FOREVER,
+  type MessageStore,
+  type StoredButton,
+} from "./store.js";
 import { AccessRequests, StrangerGate } from "./strangers.js";
 import { hashtagsOf, matchTags, type TagMatch, tagDelivery, tagRetention } from "./tags.js";
 import {
@@ -522,6 +529,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   // Mini Apps (apps:), created with the webhook listener they are served on.
   let apps: AppsService | undefined;
+  /** Approve buttons: their pull request's head read at send, their presses (approve-buttons.ts). */
+  const approveButtons = new ApproveButtons(() => apps);
   const commands = () => mergeCommands(bot.commands, server.attachedCommands, apps?.commands());
   // Menu updates run one at a time, so the last change wins.
   let menus = Promise.resolve();
@@ -680,9 +689,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (options?.buttons === undefined) {
       return send(undefined);
     }
+    // Approve buttons carry their pull request's head, read now with the bot's token.
+    const rows = await approveButtons.resolve(options.buttons);
     const { keyboard, ids } = store.createButtons(
       chatId,
-      options.buttons,
+      rows,
       options.once === true,
       Date.now(),
       options.who,
@@ -1060,7 +1071,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (request.buttons !== undefined) {
       created = store.createButtons(
         chatId,
-        request.buttons,
+        await approveButtons.resolve(request.buttons),
         false,
         Date.now(),
         request.who,
@@ -2412,6 +2423,59 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
 
   /**
+   * A press of an Approve button: its answer is a toast; a presser who isn't
+   * signed in also gets, privately, a link to the app at that pull request.
+   */
+  const onApprovePress = async (
+    press: CallbackPress,
+    message: NonNullable<CallbackPress["message"]>,
+    button: StoredButton,
+    answer: (text?: string) => Promise<void>,
+  ): Promise<void> => {
+    const target = button.approve;
+    if (target === undefined) {
+      await answer();
+      return;
+    }
+    if (button.removed) {
+      await answer(BUTTON_ALREADY_ANSWERED);
+      return;
+    }
+    let result: ApprovePressAnswer;
+    try {
+      result = await approveButtons.press({
+        userId: press.from.id,
+        buttonId: button.id,
+        target,
+      });
+    } catch (error) {
+      log(`an Approve button press failed: ${(error as Error).message}`);
+      await answer("Something went wrong: try again later.");
+      return;
+    }
+    if (result.signInLink !== undefined) {
+      // Only the presser sees it (Bot API 10.4), sent before the press is answered.
+      const threadOfPress =
+        message.is_topic_message === true ? message.message_thread_id : undefined;
+      try {
+        await telegram.callApi("sendMessage", {
+          chat_id: message.chat.id,
+          text: `${result.toast} Then come back and tap Approve again.`,
+          ...(threadOfPress !== undefined && { message_thread_id: threadOfPress }),
+          reply_markup: {
+            inline_keyboard: [[{ text: `Open #${target.pr} to sign in`, url: result.signInLink }]],
+          },
+          ephemeral_message_parameters: { callback_query_id: press.id },
+        });
+      } catch (error) {
+        log(`sending a sign-in link for an Approve button failed: ${(error as Error).message}`);
+      }
+    }
+    await answer(result.toast);
+    store.recordPress(button, pressUser(press.from), true);
+  };
+
+  /**
    * A button press: always answered at once (the person's spinner stops),
    * recorded, and passed to the session when the presser has access. Presses
    * on removed buttons, or on buttons the sidecar does not know, are only
@@ -2437,6 +2501,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     };
     if (button === undefined || message === undefined || messageId === undefined) {
       await answer();
+      return;
+    }
+    if (button.approve !== undefined) {
+      // Decided by the app's access, not the bot's: whoever may open the app may
+      // approve as themselves. The press never reaches the session.
+      await onApprovePress(press, message, button, answer);
       return;
     }
     const allowed = isAllowed(press.from.id);

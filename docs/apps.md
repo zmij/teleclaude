@@ -698,6 +698,33 @@ refreshed before they run out (8 hours; the refresh token lasts 6 months), one r
 per person; a refused refresh shows `expired: true` until the person signs in again. People who
 lose access to the bot are signed out within ten minutes.
 
+### Approve buttons
+
+A Telegram message can carry an **Approve** button that approves a pull request as whoever
+presses it, with the GitHub sign-in they made in an app. A session adds it to `buttons` on
+`send` (or `edit`), as any other button:
+
+```json
+{ "text": "✅ Approve #12", "approve": { "repo": "zmij/teleclaude", "pr": 12, "app": "board" } }
+```
+
+- `app` names an app with a `github-user` route for `repo`. Its access decides who may press
+  (whoever may open the app, in any chat the message is in), and its route's `notify` hears of
+  approvals. The bot needs `actions: [approve]` and `repo` in `github.repos`.
+- When the message goes out, the sidecar reads the pull request with the bot's token and keeps
+  its head commit with the button; a press approves only that commit (`stale_head` otherwise).
+  Sending fails when the pull request isn't open or something above is missing.
+- **Two taps:** the first press answers "Tap again to approve #12 as @login"; a second press by
+  the same person within 10 seconds approves. Other people's taps never confirm someone else's.
+- The answer is a short notice to the presser: approved, or why not (the same checks and audit
+  row as `pulls/<n>/approve` above). A press never reaches the session.
+- **Not signed in** (or the sign-in ran out): the presser alone gets a private message with a
+  button to the app's direct link at that pull request, `t.me/<bot>?startapp=<app>__pr-<n>`
+  (the app reads `pr-<n>` as its `param`); they sign in there and tap Approve again. Without a
+  direct link (`apps.direct-link`) only the notice is shown.
+- Sign-ins are the bot's, one per person, so signing in through any app's `github-user` route
+  serves every Approve button.
+
 Not yet: sandboxed apps (404), signing in through the system browser where the webview can't
 reach GitHub (Telegram Web; see the design's live tests), and other write actions (request
 changes, comment).

@@ -299,7 +299,11 @@ testing checklist, and two worked examples. The loop in short:
 A message can carry an app button, `{"text":"Open the board","app":"board"}` in `buttons`: in a
 private chat it opens the app inside Telegram; in a group it is the app's direct link when the bot
 has one (anyone may tap it, each person checked as they open it), else a press sends the presser
-their own entry link. `apps` with `action: "menu"` (and `app`) makes a private chat's menu button open an app
+their own entry link. An Approve button, `{"text":"✅ Approve #12","approve":{"repo":"owner/name",
+"pr":12,"app":"board"}}`, approves that pull request as whoever presses it (twice, to confirm),
+through the GitHub sign-in they made in that app; use it on "ready for review" messages when the
+bot has `github.user-auth` with `actions: [approve]` and the app a `github-user` route for the
+repository. Its presses never reach you (docs/apps.md#approve-buttons). `apps` with `action: "menu"` (and `app`) makes a private chat's menu button open an app
 (the owner's chat unless `user`); without `app` the default menu comes back. With `default: true`
 it sets the bot's own menu button for every private chat (`app`, or `list: true` for the list of
 apps, or neither for Telegram's default).

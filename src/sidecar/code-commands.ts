@@ -987,7 +987,7 @@ function buttonsOf(command: string, args: Record<string, unknown>): { buttons?: 
   return {
     buttons: rows.map((row) =>
       row.map((button) =>
-        "url" in button || "copy" in button || "app" in button
+        "url" in button || "copy" in button || "app" in button || "approve" in button
           ? button
           : { ...button, label: codeButtonLabel(command, button.label ?? button.text) },
       ),
