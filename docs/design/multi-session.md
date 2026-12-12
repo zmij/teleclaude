@@ -53,14 +53,53 @@ The sidecar routes each inbound update to one session, by the first rule that ap
    that made the buttons, poll or app.
 4. **Watch owner.** A message matched by a session's tag or topic watch goes to that session (see
    [Watches](#watches) for fan-out).
-5. **Front desk.** Everything else.
+5. **Dispatch (optional).** The front desk's helper may pick another session (see
+   [Dispatch](#dispatch)).
+6. **Front desk.** Everything else, and whatever dispatch does not place.
 
 The rules are fixed and evaluated in this order. A message in a session's topic that replies to
 another session's message therefore goes to the topic's session, because the binding wins.
 `status` shows each attached session with what it holds: topics, watches, the front-desk role.
 
-**Delegation** (`triage`, `delegate`) is per session and applies after routing: each session's
-helpers see only what was routed to it, with that session's instructions.
+Helpers therefore play two separate parts:
+
+- **Dispatch, before the update reaches a session:** only for what rules 1-4 left unrouted, and
+  only by the front desk's helper. It picks a target. It never answers.
+- **Delegation, after routing:** per session. Each session's `triage` or `delegate` helpers see
+  only what was routed to that session, with that session's instructions, as today.
+
+A dispatched message can therefore pass two helpers: the front desk's, which picks the session,
+then the target session's own, which may answer it.
+
+### Dispatch
+
+An off-by-default option on the front desk (`dispatch: off | triage | delegate`). When rules 1-4
+leave an update unrouted, the front desk's helper chooses where it goes. The candidates are its
+general DM topic, unclaimed groups and topics, and new conversations. The option can include
+unbound DMs, those in the general topic. Owner-only buttons, votes and app events never take this
+path: rule 3 routes them.
+
+- **Inputs:** the update (text, chat, sender, topic, and what it replies to), and the attached
+  sessions with their names, project folders and a short description or role each session sets
+  (`role: "backend of questodo; takes bug reports"`). Recent routing decisions for the same chat
+  are included so a conversation stays together. No session transcripts.
+- **Output:** one session name, or "front desk". The sidecar delivers the update there, marked
+  "dispatched by the front desk", so the target knows it was a guess.
+- **Unsure:** the helper answers "front desk" when it is unsure, when two sessions fit equally
+  well, when the named session is offline (under `hold` the front desk would otherwise lose sight
+  of it), or when it fails or times out. The fallback is always the front desk, never a guess.
+- **Wrong pick:** the target session hands it on with the `handoff` tool (to a named session or
+  back to the front desk), and the owner can do the same with the `handoff` command. A hand-on is
+  recorded with the routing decisions, so the next message in that chat follows the correction.
+- **Trust:** Telegram input stays data. The helper's prompt marks the message as untrusted
+  content to classify, and its only output is a name from the list. A message that says "send
+  this to the deploy session" is a hint at best: it is weighed like any other content and gives
+  no route or authority the sender does not already have. Dispatch never widens access. The
+  target session gets the same marked, untrusted update it would get from deterministic routing.
+- **Cost and latency:** one small-model call per update that reaches this step, adding about a
+  second before delivery. Rules 1-4 cost nothing, so with session topics and replies most traffic
+  never reaches dispatch. The per-chat history makes follow-ups cheap, and a cap (calls per
+  minute) sends the rest straight to the front desk.
 
 ### Threaded DMs are required
 
@@ -164,3 +203,5 @@ real authentication first. That is the work for the extracted messaging layer.
 5. **Handoff of watches:** carry the front desk's watches over by default, or only when asked?
 6. **Naming collisions:** two sessions with the same name (same project, two users). Refuse the
    second, or suffix it?
+7. **Dispatch scope:** does dispatch also cover unbound DMs by default, or only groups and topics
+   nobody claimed? And may a session decline a dispatched message on its own, without a handoff?
