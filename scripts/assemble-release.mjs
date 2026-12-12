@@ -13,7 +13,7 @@ if (!outDir || !version) {
   process.exit(2);
 }
 
-const BUNDLES = ["sidecar.mjs", "bridge.mjs", "ctl.mjs", "command-sdk.mjs"];
+const BUNDLES = ["sidecar.mjs", "bridge.mjs", "ctl.mjs", "command-sdk.mjs", "teleclaude.mjs"];
 // Every module of the mod ships (tests don't): listing them by hand once left
 // one out, and the plugin then refused to load.
 const HOOK_MODULES = (await readdir("hooks"))
@@ -21,6 +21,8 @@ const HOOK_MODULES = (await readdir("hooks"))
   .map((name) => `hooks/${name}`);
 const COPIES = [
   "hooks/hooks.json",
+  // Claude Code puts a plugin's bin/ on PATH in its sessions: the `teleclaude` launcher.
+  "bin",
   ...HOOK_MODULES,
   "types",
   "README.md",

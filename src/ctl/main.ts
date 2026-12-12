@@ -102,6 +102,7 @@ import {
   parseButtonWho,
 } from "../shared/buttons.js";
 import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, isChatAction } from "../shared/chat-actions.js";
+import { installLauncher, removeLauncher } from "../shared/cli-launcher.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import { parseCommandAnswer } from "../shared/code-commands.js";
 import {
@@ -1119,6 +1120,23 @@ async function main(): Promise<number> {
   }
   if (verb === "transcription") {
     return transcription(positionals[1] ?? "status");
+  }
+  if (verb === "install-cli") {
+    // Only on request (/teleclaude install-cli): ~/.local/bin/teleclaude.
+    const action = positionals[1] ?? "install";
+    if (action !== "install" && action !== "remove") {
+      throw new Error("install-cli takes install or remove");
+    }
+    const result =
+      action === "remove"
+        ? await removeLauncher({ home: homedir() })
+        : await installLauncher({
+            home: homedir(),
+            nodePath: process.execPath,
+            pathList: process.env.PATH,
+          });
+    print({ ...result, action });
+    return result.ok ? 0 : 1;
   }
   if (verb === "restart") {
     const target = await resolveTarget(values.project, values.bot);

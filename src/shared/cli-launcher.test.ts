@@ -1,0 +1,129 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  installLauncher,
+  LAUNCHER_MARKER,
+  launcherPath,
+  launcherScript,
+  removeLauncher,
+} from "./cli-launcher.js";
+
+const run = promisify(execFile);
+
+describe("the teleclaude launcher", () => {
+  let home: string;
+
+  beforeEach(async () => {
+    home = await mkdtemp(path.join(tmpdir(), "teleclaude-cli-"));
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  /** A fake Claude Code config with teleclaude installed at `version`, holding a stand-in executable. */
+  async function installPlugin(version: string, scope = "user"): Promise<string> {
+    const root = path.join(
+      home,
+      ".claude",
+      "plugins",
+      "cache",
+      "teleclaude",
+      "teleclaude",
+      version,
+    );
+    await mkdir(path.join(root, "dist"), { recursive: true });
+    await writeFile(
+      path.join(root, "dist", "teleclaude.mjs"),
+      `console.log(JSON.stringify({ version: ${JSON.stringify(version)}, args: process.argv.slice(2) }));\n`,
+    );
+    const list = path.join(home, ".claude", "plugins", "installed_plugins.json");
+    await writeFile(
+      list,
+      JSON.stringify({
+        version: 2,
+        plugins: { "teleclaude@teleclaude": [{ scope, installPath: root, version }] },
+      }),
+    );
+    return root;
+  }
+
+  const runLauncher = (args: string[]) =>
+    run("/bin/sh", [launcherPath(home), ...args], {
+      env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: path.join(home, ".claude") },
+    });
+
+  it("runs whichever version Claude Code has installed now, with the arguments", async () => {
+    await installLauncher({ home, nodePath: process.execPath, pathList: "" });
+    await installPlugin("0.1.200");
+    const first = await runLauncher(["run", "--bot", "x y"]);
+    expect(JSON.parse(first.stdout)).toEqual({ version: "0.1.200", args: ["run", "--bot", "x y"] });
+
+    await installPlugin("0.1.201");
+    const second = await runLauncher(["--version"]);
+    expect(JSON.parse(second.stdout).version).toBe("0.1.201");
+  });
+
+  it("falls back to node on PATH when the recorded one is gone", async () => {
+    await installLauncher({ home, nodePath: path.join(home, "no-such-node"), pathList: "" });
+    await installPlugin("0.1.200");
+    const result = await run("/bin/sh", [launcherPath(home), "--help"], {
+      env: {
+        ...process.env,
+        PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+        CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+      },
+    });
+    expect(JSON.parse(result.stdout).args).toEqual(["--help"]);
+  });
+
+  it("says so when the plugin is not installed", async () => {
+    await installLauncher({ home, nodePath: process.execPath, pathList: "" });
+    await expect(runLauncher([])).rejects.toMatchObject({
+      stderr: expect.stringContaining("no teleclaude plugin installed"),
+    });
+  });
+
+  it("is idempotent, executable, and reports whether its folder is on PATH", async () => {
+    const bin = path.join(home, ".local", "bin");
+    const first = await installLauncher({ home, nodePath: "/n/node", pathList: `/usr/bin:${bin}` });
+    expect(first).toEqual({
+      ok: true,
+      path: path.join(bin, "teleclaude"),
+      changed: true,
+      onPath: true,
+    });
+    expect((await stat(launcherPath(home))).mode & 0o777).toBe(0o755);
+    const again = await installLauncher({ home, nodePath: "/n/node", pathList: "/usr/bin" });
+    expect(again).toMatchObject({ ok: true, changed: false, onPath: false });
+    const newNode = await installLauncher({ home, nodePath: "/m/node", pathList: "" });
+    expect(newNode).toMatchObject({ changed: true });
+    expect(await readFile(launcherPath(home), "utf8")).toContain("node='/m/node'");
+  });
+
+  it("leaves a file it did not write alone, on install and on remove", async () => {
+    await mkdir(path.join(home, ".local", "bin"), { recursive: true });
+    await writeFile(launcherPath(home), "#!/bin/sh\necho mine\n");
+    expect(await installLauncher({ home, nodePath: "/n", pathList: "" })).toMatchObject({
+      ok: false,
+      error: "foreign",
+    });
+    expect(await removeLauncher({ home })).toMatchObject({ ok: false, error: "foreign" });
+    expect(await readFile(launcherPath(home), "utf8")).toBe("#!/bin/sh\necho mine\n");
+  });
+
+  it("removes its own launcher, and is fine when there is none", async () => {
+    await installLauncher({ home, nodePath: "/n", pathList: "" });
+    expect(await removeLauncher({ home })).toMatchObject({ ok: true, changed: true });
+    expect(await removeLauncher({ home })).toMatchObject({ ok: true, changed: false });
+  });
+
+  it("quotes the node path for the shell", () => {
+    const text = launcherScript("/opt/it's node/bin/node");
+    expect(text).toContain(`node='/opt/it'\\''s node/bin/node'`);
+    expect(text).toContain(LAUNCHER_MARKER);
+  });
+});

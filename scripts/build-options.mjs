@@ -1,8 +1,17 @@
 // esbuild options for the executable entry points, shared by the build and its tests.
-export const entries = ["sidecar", "bridge", "ctl", "command-sdk"];
+// dist/<name>.mjs from src/<folder>/main.ts; `teleclaude` is the headless wrapper's executable.
+export const entries = {
+  sidecar: "sidecar",
+  bridge: "bridge",
+  ctl: "ctl",
+  "command-sdk": "command-sdk",
+  teleclaude: "wrapper",
+};
 
 export const buildOptions = {
-  entryPoints: Object.fromEntries(entries.map((name) => [name, `src/${name}/main.ts`])),
+  entryPoints: Object.fromEntries(
+    Object.entries(entries).map(([name, folder]) => [name, `src/${folder}/main.ts`]),
+  ),
   outdir: "dist",
   outExtension: { ".js": ".mjs" },
   bundle: true,
