@@ -178,6 +178,22 @@ export function shareDirProblems(facts: ShareDirFacts, uid: number, gid: number)
   return problems;
 }
 
+/**
+ * Whether a socket made in the folder gets the group without the sidecar's
+ * user being in it (in this login): the folder is that user's, the group's,
+ * and setgid, so new files take the group, and the owner of a file may keep
+ * it in its current group.
+ */
+export function folderGivesGroup(facts: ShareDirFacts, uid: number, gid: number): boolean {
+  return (
+    facts.isDirectory &&
+    !facts.isSymbolicLink &&
+    facts.uid === uid &&
+    facts.gid === gid &&
+    (facts.mode & 0o2000) !== 0
+  );
+}
+
 /** The mode a shared folder gets: owner and group rwx, setgid (new files get the group), sticky. */
 export const SHARE_DIR_MODE = 0o3770;
 

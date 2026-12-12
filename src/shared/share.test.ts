@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, parseConfig, resolveBot, withRemoteFromEnv } from "./config.js";
 import { type DoctorDeps, runDoctor } from "./doctor.js";
 import { parseRequest } from "./protocol.js";
-import { shareDirProblems } from "./share.js";
+import { folderGivesGroup, shareDirProblems } from "./share.js";
 
 const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -93,6 +93,18 @@ describe("shareDirProblems", () => {
     expect(shareDirProblems({ ...facts, isSymbolicLink: true }, 10, 20)).toEqual([
       "is not a folder",
     ]);
+  });
+});
+
+describe("folderGivesGroup", () => {
+  const facts = { isDirectory: true, isSymbolicLink: false, uid: 10, gid: 20, mode: 0o3770 };
+
+  it("holds for the owner's folder setgid to the group, and nothing else", () => {
+    expect(folderGivesGroup(facts, 10, 20)).toBe(true);
+    expect(folderGivesGroup({ ...facts, mode: 0o1770 }, 10, 20)).toBe(false);
+    expect(folderGivesGroup({ ...facts, gid: 21 }, 10, 20)).toBe(false);
+    expect(folderGivesGroup({ ...facts, uid: 11 }, 10, 20)).toBe(false);
+    expect(folderGivesGroup({ ...facts, isSymbolicLink: true }, 10, 20)).toBe(false);
   });
 });
 
@@ -200,6 +212,25 @@ describe("doctor on a shared sidecar", () => {
     expect(listening.checks.find((check) => check.name === "share")).toMatchObject({
       status: "pass",
     });
+  });
+
+  it("takes a folder setgid to the group for the membership (a login from before usermod)", async () => {
+    const shared = path.join(dir, "shared");
+    await mkdir(shared);
+    await chmod(shared, 0o3770);
+    const gid = process.getgid?.() ?? 0;
+    const config = `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n    share: { socket: ${shared}/tcl.sock, group: tlc }\n`;
+    const result = await runDoctor(
+      await deps(config, {
+        share: { groupId: async () => gid, ownGroups: async () => [] },
+        ask: async () => ({
+          status: { registered: false, attached: false, sharedSocket: `${shared}/tcl.sock` },
+        }),
+      }),
+    );
+    expect(result.checks.filter((check) => check.name === "share")).toEqual([
+      expect.objectContaining({ status: "pass" }),
+    ]);
   });
 
   it("checks a session user's remote bot: reachable, and answering", async () => {

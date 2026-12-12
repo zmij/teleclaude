@@ -71,8 +71,41 @@ describe("teleclaude share", () => {
     expect(await share({ bot: "tcl" }, deps(config, { groupId: async () => undefined }))).toBe(1);
     expect(lines.join("\n")).toMatch(/sudo groupadd teleclaude/);
     lines = [];
-    expect(await share({ bot: "tcl" }, deps(config, { ownGroups: async () => [] }))).toBe(1);
+    const plain = { isDirectory: true, isSymbolicLink: false, uid, gid, mode: 0o1770 };
+    expect(
+      await share(
+        { bot: "tcl" },
+        deps(config, { ownGroups: async () => [], dirFacts: async () => plain }),
+      ),
+    ).toBe(1);
     expect(lines.join("\n")).toMatch(/sudo usermod -aG teleclaude owner/);
+  });
+
+  it("goes on without the membership when the folder is setgid to the group", async () => {
+    const shared = path.join(dir, "shared");
+    await mkdir(shared, { mode: 0o3770 });
+    const socket = path.join(shared, "tcl.sock");
+    const config = `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n    share: { socket: ${socket}, group: tlc, users: [alice, bob] }\n`;
+    const code = await share(
+      { bot: "tcl" },
+      deps(config, {
+        ownGroups: async () => [],
+        dirFacts: async () => ({
+          isDirectory: true,
+          isSymbolicLink: false,
+          uid,
+          gid,
+          mode: 0o3770,
+        }),
+        status: async () => ({ registered: false, attached: false, sharedSocket: socket }),
+      }),
+    );
+    expect(code).toBe(0);
+    const text = lines.join("\n");
+    expect(text).toMatch(/is setgid to it, so the socket gets the group anyway/);
+    expect(text).not.toMatch(/✗/);
+    // usermod takes one login at a time.
+    expect(text).toMatch(/for u in alice bob; do sudo usermod -aG tlc "\$u"; done/);
   });
 });
 

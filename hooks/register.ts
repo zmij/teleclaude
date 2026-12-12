@@ -3696,193 +3696,206 @@ export const register: Register = (on, options) => {
     return next(e);
   });
 
-  on("command.run", { command: COMMAND }, async ($, e) => {
-    if (startupProblem !== undefined) {
-      return {
-        text:
-          `teleclaude could not start in this session: ${startupProblem}.\n` +
-          `Details: ${STARTUP_LOG} (one line per session start). See docs/troubleshooting.md.`,
-      };
-    }
-    const [verb = "status", named] = e.args.trim().split(/\s+/).filter(Boolean);
-    if (verb === "help") {
-      return { text: HELP };
-    }
-    if (verb === "bots") {
-      return { text: await describeBots($) };
-    }
-    if (verb === "install-cli") {
-      return { text: await installCli($, named) };
-    }
-    if (verb === "doctor") {
-      // Every bot unless one is named; never starts a sidecar.
-      return { text: await runDoctor($, named) };
-    }
-    if (verb === "delegate" || verb === "undelegate") {
-      const rest = e.args.trim().split(/\s+/).slice(1);
-      const mode = rest.find((word): word is Mode => (MODES as readonly string[]).includes(word));
-      const named = rest.find((word) => word !== mode);
-      const bot = named ?? lastChat?.bot ?? (await defaultBot($));
-      if (bot === undefined) {
-        return {
-          text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
-        };
-      }
-      const text =
-        verb === "undelegate" || mode === "off"
-          ? await disableDelegation($, bot)
-          : await enableDelegation($, bot, { mode });
-      updateStatus($);
-      return { text };
-    }
-    if (verb === "offline") {
-      const rest = e.args.trim().split(/\s+/).slice(1);
-      const rule = rest.find((word) => OFFLINE_CHOICES.includes(word));
-      const named = rest.find((word) => word !== rule);
-      const bot = named ?? lastChat?.bot ?? (await defaultBot($));
-      if (bot === undefined) {
-        return {
-          text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
-        };
-      }
-      return { text: await setOffline($, bot, rule) };
-    }
-    if (verb === "frontdesk") {
-      const rest = e.args.trim().split(/\s+/).slice(1);
-      const choice = rest.find((word) => word === "on" || word === "off");
-      const named = rest.find((word) => word !== choice);
-      const bot = named ?? lastChat?.bot ?? (await defaultBot($));
-      if (bot === undefined) {
-        return {
-          text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
-        };
-      }
-      return { text: await setFrontDesk($, bot, choice) };
-    }
-    if (verb === "group") {
-      return { text: await describeGroupCommand($, e.args.trim().split(/\s+/).slice(1)) };
-    }
-    if (verb === "transcription") {
-      const [action = "status", ...rest] = e.args.trim().split(/\s+/).slice(1);
-      const withModel = action === "download" || action === "remove-model";
-      if (
-        !["status", "install", "uninstall", "models", "download", "remove-model"].includes(action)
-      ) {
-        return { text: TRANSCRIPTION_USAGE };
-      }
-      const model = withModel ? rest[0] : undefined;
-      const namedBot = withModel ? rest[1] : rest[0];
-      if (withModel && (model === undefined || !/^[\w.-]{1,64}$/.test(model))) {
-        return { text: TRANSCRIPTION_USAGE };
-      }
-      const bot = namedBot ?? lastChat?.bot ?? (await defaultBot($));
-      if (bot === undefined) {
-        return {
-          text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
-        };
-      }
-      if (action === "install") {
-        // Takes minutes (packages, a model download): runs on, reporting through toasts.
-        void installTranscription($, bot);
-        return {
-          text: `Installing transcription for ${bot} in the background; progress shows as notifications.`,
-        };
-      }
-      if (action === "download" && model !== undefined) {
-        // A model is hundreds of MB to a few GB: runs on, reporting through toasts.
-        void downloadTranscriptionModel($, bot, model);
-        return {
-          text: `Downloading the ${model} model for ${bot} in the background; progress shows as notifications.`,
-        };
-      }
-      const result = await ctl(
-        $,
-        ["transcription", action, ...(model !== undefined ? [`--model=${model}`] : [])],
-        bot,
-      );
-      if (!result.ok) {
-        return { text: failure(result) };
-      }
-      return {
-        text:
-          result.models !== undefined
-            ? describeModels(result.bot ?? bot, result.models)
-            : describeTranscription(result),
-      };
-    }
-    if (verb === "connect" || verb === "forget") {
-      // connect [bot] [takeover]: takeover replaces another live session under this identity.
-      const rest = e.args.trim().split(/\s+/).slice(1);
-      const takeover = verb === "connect" && rest.includes("takeover");
-      const named = rest.find((word) => word !== "takeover");
-      const bot = named ?? (await defaultBot($));
-      if (bot === undefined) {
-        return {
-          text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
-        };
-      }
-      return {
-        text: verb === "connect" ? await connectBot($, bot, takeover) : await forgetBot($, bot),
-      };
-    }
-    if (!["disconnect", "status", "resume", "restart", "info", "logs"].includes(verb)) {
-      return { text: USAGE };
-    }
-    const bot = named ?? (await defaultBot($));
-    if (bot === undefined) {
-      return {
-        text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
-      };
-    }
-    switch (verb) {
-      case "restart":
-        return { text: await restartBot($, bot) };
-      case "disconnect":
-        return { text: await disconnectBot($, bot) };
-      case "resume": {
-        const result = await ctl($, ["resume"], bot);
-        if (!result.ok) {
-          return { text: failure(result) };
+  // Claude Code shows the command's text after "teleclaude: " already.
+  on("command.run", { command: COMMAND }, async ($, e) =>
+    unprefixed(
+      await (async () => {
+        if (startupProblem !== undefined) {
+          return {
+            text:
+              `teleclaude could not start in this session: ${startupProblem}.\n` +
+              `Details: ${STARTUP_LOG} (one line per session start). See docs/troubleshooting.md.`,
+          };
         }
-        const status = await ctl($, ["status"], bot);
-        return {
-          text:
-            status.ok && status.status?.attached === false
-              ? `Telegram polling resumed for ${bot}, but this session isn't attached: run /teleclaude connect ${bot}.`
-              : `Telegram polling resumed for ${bot}.`,
-        };
-      }
-      case "info": {
-        const result = await ctl($, ["info"], bot);
-        return { text: result.ok && result.info ? formatInfo(result.info) : failure(result) };
-      }
-      case "logs": {
-        // The last hour at a glance, then the latest warnings and errors.
-        const summary = await ctl(
-          $,
-          ["logs"],
-          bot,
-          JSON.stringify({ since: "1h", mode: "summary" }),
-        );
-        if (!summary.ok || summary.logs === undefined) {
-          return { text: failure(summary) };
+        const [verb = "status", named] = e.args.trim().split(/\s+/).filter(Boolean);
+        if (verb === "help") {
+          return { text: HELP };
         }
-        const problems = await ctl(
-          $,
-          ["logs"],
-          bot,
-          JSON.stringify({ level: "warn", limit: 10, fields: ["time", "level", "event", "body"] }),
-        );
-        const parts = [formatLogs(bot, summary.logs)];
-        if (problems.ok && problems.logs !== undefined) {
-          parts.push(formatLogs(bot, problems.logs));
+        if (verb === "bots") {
+          return { text: await describeBots($) };
         }
-        return { text: parts.join("\n\n") };
-      }
-      default:
-        return { text: await statusOf($, bot) };
-    }
-  }).catch((_$, e, next) => (next.called ? next(e) : { text: "teleclaude: the command failed" }));
+        if (verb === "install-cli") {
+          return { text: await installCli($, named) };
+        }
+        if (verb === "doctor") {
+          // Every bot unless one is named; never starts a sidecar.
+          return { text: await runDoctor($, named) };
+        }
+        if (verb === "delegate" || verb === "undelegate") {
+          const rest = e.args.trim().split(/\s+/).slice(1);
+          const mode = rest.find((word): word is Mode =>
+            (MODES as readonly string[]).includes(word),
+          );
+          const named = rest.find((word) => word !== mode);
+          const bot = named ?? lastChat?.bot ?? (await defaultBot($));
+          if (bot === undefined) {
+            return {
+              text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
+            };
+          }
+          const text =
+            verb === "undelegate" || mode === "off"
+              ? await disableDelegation($, bot)
+              : await enableDelegation($, bot, { mode });
+          updateStatus($);
+          return { text };
+        }
+        if (verb === "offline") {
+          const rest = e.args.trim().split(/\s+/).slice(1);
+          const rule = rest.find((word) => OFFLINE_CHOICES.includes(word));
+          const named = rest.find((word) => word !== rule);
+          const bot = named ?? lastChat?.bot ?? (await defaultBot($));
+          if (bot === undefined) {
+            return {
+              text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
+            };
+          }
+          return { text: await setOffline($, bot, rule) };
+        }
+        if (verb === "frontdesk") {
+          const rest = e.args.trim().split(/\s+/).slice(1);
+          const choice = rest.find((word) => word === "on" || word === "off");
+          const named = rest.find((word) => word !== choice);
+          const bot = named ?? lastChat?.bot ?? (await defaultBot($));
+          if (bot === undefined) {
+            return {
+              text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
+            };
+          }
+          return { text: await setFrontDesk($, bot, choice) };
+        }
+        if (verb === "group") {
+          return { text: await describeGroupCommand($, e.args.trim().split(/\s+/).slice(1)) };
+        }
+        if (verb === "transcription") {
+          const [action = "status", ...rest] = e.args.trim().split(/\s+/).slice(1);
+          const withModel = action === "download" || action === "remove-model";
+          if (
+            !["status", "install", "uninstall", "models", "download", "remove-model"].includes(
+              action,
+            )
+          ) {
+            return { text: TRANSCRIPTION_USAGE };
+          }
+          const model = withModel ? rest[0] : undefined;
+          const namedBot = withModel ? rest[1] : rest[0];
+          if (withModel && (model === undefined || !/^[\w.-]{1,64}$/.test(model))) {
+            return { text: TRANSCRIPTION_USAGE };
+          }
+          const bot = namedBot ?? lastChat?.bot ?? (await defaultBot($));
+          if (bot === undefined) {
+            return {
+              text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
+            };
+          }
+          if (action === "install") {
+            // Takes minutes (packages, a model download): runs on, reporting through toasts.
+            void installTranscription($, bot);
+            return {
+              text: `Installing transcription for ${bot} in the background; progress shows as notifications.`,
+            };
+          }
+          if (action === "download" && model !== undefined) {
+            // A model is hundreds of MB to a few GB: runs on, reporting through toasts.
+            void downloadTranscriptionModel($, bot, model);
+            return {
+              text: `Downloading the ${model} model for ${bot} in the background; progress shows as notifications.`,
+            };
+          }
+          const result = await ctl(
+            $,
+            ["transcription", action, ...(model !== undefined ? [`--model=${model}`] : [])],
+            bot,
+          );
+          if (!result.ok) {
+            return { text: failure(result) };
+          }
+          return {
+            text:
+              result.models !== undefined
+                ? describeModels(result.bot ?? bot, result.models)
+                : describeTranscription(result),
+          };
+        }
+        if (verb === "connect" || verb === "forget") {
+          // connect [bot] [takeover]: takeover replaces another live session under this identity.
+          const rest = e.args.trim().split(/\s+/).slice(1);
+          const takeover = verb === "connect" && rest.includes("takeover");
+          const named = rest.find((word) => word !== "takeover");
+          const bot = named ?? (await defaultBot($));
+          if (bot === undefined) {
+            return {
+              text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
+            };
+          }
+          return {
+            text: verb === "connect" ? await connectBot($, bot, takeover) : await forgetBot($, bot),
+          };
+        }
+        if (!["disconnect", "status", "resume", "restart", "info", "logs"].includes(verb)) {
+          return { text: USAGE };
+        }
+        const bot = named ?? (await defaultBot($));
+        if (bot === undefined) {
+          return {
+            text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
+          };
+        }
+        switch (verb) {
+          case "restart":
+            return { text: await restartBot($, bot) };
+          case "disconnect":
+            return { text: await disconnectBot($, bot) };
+          case "resume": {
+            const result = await ctl($, ["resume"], bot);
+            if (!result.ok) {
+              return { text: failure(result) };
+            }
+            const status = await ctl($, ["status"], bot);
+            return {
+              text:
+                status.ok && status.status?.attached === false
+                  ? `Telegram polling resumed for ${bot}, but this session isn't attached: run /teleclaude connect ${bot}.`
+                  : `Telegram polling resumed for ${bot}.`,
+            };
+          }
+          case "info": {
+            const result = await ctl($, ["info"], bot);
+            return { text: result.ok && result.info ? formatInfo(result.info) : failure(result) };
+          }
+          case "logs": {
+            // The last hour at a glance, then the latest warnings and errors.
+            const summary = await ctl(
+              $,
+              ["logs"],
+              bot,
+              JSON.stringify({ since: "1h", mode: "summary" }),
+            );
+            if (!summary.ok || summary.logs === undefined) {
+              return { text: failure(summary) };
+            }
+            const problems = await ctl(
+              $,
+              ["logs"],
+              bot,
+              JSON.stringify({
+                level: "warn",
+                limit: 10,
+                fields: ["time", "level", "event", "body"],
+              }),
+            );
+            const parts = [formatLogs(bot, summary.logs)];
+            if (problems.ok && problems.logs !== undefined) {
+              parts.push(formatLogs(bot, problems.logs));
+            }
+            return { text: parts.join("\n\n") };
+          }
+          default:
+            return { text: await statusOf($, bot) };
+        }
+      })(),
+    ),
+  ).catch((_$, e, next) => (next.called ? next(e) : { text: "the command failed" }));
 
   // The same as /teleclaude connect|disconnect|restart|status, for the main
   // session: remote-control clients may not list /teleclaude at all.
@@ -5897,9 +5910,7 @@ async function superviseBridge($: EngineInterface, bot: string): Promise<void> {
         }
       }
     } catch (error) {
-      $.ui.toast(
-        `teleclaude: cannot start the bridge for ${bot} (is Node.js 24 on PATH?): ${(error as Error).message}`,
-      );
+      $.ui.toast(`teleclaude: cannot start the bridge for ${bot}: ${spawnError(error)}`);
       state.bridgeStarted = false;
       updateStatus($);
       return;
@@ -7840,7 +7851,7 @@ async function ctl(
     const line = String(run.stdout).trim().split("\n").pop() ?? "";
     return JSON.parse(line) as CtlResult;
   } catch (error) {
-    return { ok: false, error: "failed", message: (error as Error).message };
+    return { ok: false, error: "failed", message: spawnError(error) };
   }
 }
 
@@ -8177,7 +8188,33 @@ function formatApps(outcome: NonNullable<CtlResult["apps"]>): string {
 }
 
 function failure(result: CtlResult): string {
-  return `teleclaude: ${result.message ?? result.error ?? "request failed"}`;
+  return `teleclaude: ${withoutPrefix(result.message ?? result.error ?? "request failed")}`;
+}
+
+/** A command result without a leading "teleclaude: ", which Claude Code adds itself. */
+function unprefixed<T>(result: T): T {
+  if (typeof result === "object" && result !== null && "text" in result) {
+    const text = (result as { text: unknown }).text;
+    if (typeof text === "string") {
+      return { ...result, text: withoutPrefix(text) };
+    }
+  }
+  return result;
+}
+
+/** What to say when `node` is not on the PATH Claude Code runs with. */
+const NODE_MISSING =
+  "teleclaude needs Node.js 24 or later on the PATH Claude Code runs with, and there is no `node` on it (see Requirements in the README). Install Node.js 24 for this OS user; when Claude Code runs as a service, put Node's bin folder in the unit's PATH, then restart Claude Code.";
+
+/** A message without the "teleclaude: " prefixes the engine and callers put on it. */
+function withoutPrefix(message: string): string {
+  return message.replace(/^(teleclaude: )+/, "");
+}
+
+/** Why starting a Node process failed: the Node hint when `node` is missing, else the error. */
+function spawnError(error: unknown): string {
+  const message = withoutPrefix(error instanceof Error ? error.message : String(error));
+  return /ENOENT/.test(message) && /\bnode\b/.test(message) ? NODE_MISSING : message;
 }
 
 /**
@@ -8288,7 +8325,7 @@ async function runTranscriptionJob(
       }
     }
   } catch (error) {
-    $.ui.toast(`teleclaude: cannot run ctl transcription: ${(error as Error).message}`);
+    $.ui.toast(`teleclaude: cannot run ctl transcription: ${spawnError(error)}`);
     return undefined;
   }
   return last ?? { ok: false, message: "no result" };

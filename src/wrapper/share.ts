@@ -11,6 +11,7 @@ import {
 } from "../shared/config.js";
 import type { StatusResult } from "../shared/protocol.js";
 import {
+  folderGivesGroup,
   SHARE_DIR_MODE,
   type ShareDirFacts,
   shareDirFacts,
@@ -106,17 +107,30 @@ export async function share(args: ShareArgs, deps: ShareDeps): Promise<number> {
     out("  then log in again (or run newgrp) and run this again.");
     return 1;
   }
-  if (!(await deps.ownGroups()).includes(gid)) {
+  // Without the membership (a login, or a systemd user manager, from before
+  // usermod) a folder that already gives the group is enough; see step 2.
+  const member = (await deps.ownGroups()).includes(gid);
+  const notMember = (): void => {
     out(`\n✗ ${deps.userName} is not in ${group} (in this login). As root:`);
     out(`    sudo usermod -aG ${group} ${deps.userName}`);
     out("  then log in again (or run newgrp) and run this again.");
-    return 1;
+  };
+  if (member) {
+    out(`✓ the group ${group} exists and ${deps.userName} is in it`);
   }
-  out(`✓ the group ${group} exists and ${deps.userName} is in it`);
 
   // 2. The folder: this user's and the group's, closed to others, sticky.
   const factsOf = deps.dirFacts ?? shareDirFacts;
   let facts = await factsOf(dir);
+  if (!member && (facts === undefined || !folderGivesGroup(facts, deps.uid, gid))) {
+    notMember();
+    return 1;
+  }
+  if (!member) {
+    out(
+      `✓ the group ${group} exists; ${deps.userName} is not in it in this login, but ${dir} is setgid to it, so the socket gets the group anyway`,
+    );
+  }
   if (facts === undefined) {
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -192,7 +206,12 @@ export async function share(args: ShareArgs, deps: ShareDeps): Promise<number> {
   // 5. The other users' steps.
   const who = users?.join(" ") ?? "<user>";
   out("\nFor each OS user whose sessions should use the bot:");
-  out(`  1. As root: sudo usermod -aG ${group} ${who}  (they log in again afterwards)`);
+  // usermod takes one login at a time.
+  const add =
+    users !== undefined && users.length > 1
+      ? `for u in ${who}; do sudo usermod -aG ${group} "$u"; done`
+      : `sudo usermod -aG ${group} ${who}`;
+  out(`  1. As root: ${add}  (they log in again afterwards)`);
   out("  2. As that user, with the teleclaude plugin installed in their Claude Code:");
   out(`       teleclaude join ${bot.name} --socket ${socket}`);
   out(`  3. In their sessions: /teleclaude connect ${bot.name}`);
