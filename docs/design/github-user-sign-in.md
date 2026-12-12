@@ -100,6 +100,12 @@ On a refused or abandoned sign-in (`error=access_denied`, an expired or unknown 
 that doesn't match), the callback redirects back with `#github=failed:<reason>` and nothing is
 stored.
 
+**Why the callback is ours, not a t.me link.** GitHub returns with `?code=…&state=…` appended to
+the callback URL, while a t.me link passes only its `startapp` value into the Mini App, at most 512
+characters of `A-Z`, `a-z`, `0-9`, `_` and `-` ([Mini Apps](https://core.telegram.org/bots/webapps)).
+So the code exchange always happens on our server. In the in-webview flow no further redirect is
+needed: GitHub returns straight into the app's page in the same webview.
+
 ### What the webview does on the round trip
 
 These are the points the flow depends on, and what the docs say about each:
@@ -143,8 +149,13 @@ externally, a passkey-only account), the same flow runs in the system browser:
 - The browser has no app cookie, so the callback can't check the session. Instead the state alone
   identifies the sign-in. It is random, single-use, 10 minutes, and bound server-side to the
   Telegram user and the app session.
-- The callback stores the link as **pending** and shows a plain page: "Signed in as @login. Go back
-  to Telegram."
+- The callback stores the link as **pending** and then sends the browser **back into Telegram**: a
+  `303` to the app's direct link, whatever `apps.direct-link` resolves to for that app
+  (`t.me/<bot>?startapp=<app>` through the main Mini App, or the app's own `/newapp` link). That
+  reopens Telegram and the app, which finds the pending sign-in. On phones the link opens the
+  Telegram app directly; on desktop it goes through t.me's "Open in Telegram" page first. Without a
+  direct link configured, the callback shows a plain page instead: "Signed in as @login. Return to
+  Telegram."
 - The Mini App hears of it on its live events channel (or by polling `me` every few seconds). It
   must ask the person to confirm the GitHub login it shows, and calls `confirm` only on their tap:
   the link becomes active only then. That confirmation is what stops someone from slipping their own GitHub account into
@@ -259,7 +270,10 @@ schema; and a wrong key dropping links.
    URLs for several apps?
 4. An approval through the app counts for branch protection's required reviews, and approving
    one's own pull request is refused.
-5. The fallback with `openLink`, and returning to the Mini App.
+5. The fallback with `openLink`, and the return through the direct link: on iOS and Android it
+   should reopen Telegram and the app; on macOS, Telegram Desktop and Telegram Web it should go
+   through t.me's "Open in Telegram" page. Does the reopened app find the pending sign-in, and does
+   an app without a direct link show the plain page?
 
 ## 9. Open questions
 
