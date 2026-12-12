@@ -17,7 +17,9 @@ helpers while it works.
    which ones reach Claude: yours, and those of people you grant access.
 2. The plugin keeps each Claude Code session registered with the sidecar; `/teleclaude connect`
    attaches a session. Several sessions can attach to one bot: the oldest is the front desk and
-   gets new messages, and the next oldest takes over when it leaves. A session that restarts
+   gets new messages, and the next oldest takes over when it leaves. With two or more, your DM
+   with the bot gets a topic per session (and a Status topic for the sidecar's notices). A session
+   that restarts
    attaches again by itself, unless it disconnected or another session took its place.
 3. Messages for the session arrive as prompts between turns; Claude answers with the plugin's tools.
 4. Forwarded messages, history, votes and reactions are kept as data for Claude to read when asked,

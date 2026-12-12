@@ -28,7 +28,12 @@ export type StandingRole = "general" | "status";
  * A topic's role: a standing one, or a topic a code command asked for by
  * name in the owner's chat (`topic:Errors`, #165).
  */
-export type DmTopicRole = StandingRole | `topic:${string}`;
+export type DmTopicRole = StandingRole | `topic:${string}` | `session:${string}`;
+
+/** The role of a session's own topic in the owner's chat (#225): by its identity. */
+export function sessionRole(identity: string): `session:${string}` {
+  return `session:${identity}`;
+}
 
 /** The names the standing topics get. */
 export const DM_TOPIC_NAMES: Readonly<Record<StandingRole, string>> = {
@@ -38,9 +43,20 @@ export const DM_TOPIC_NAMES: Readonly<Record<StandingRole, string>> = {
 
 /** The name a topic of this role has. */
 export function topicName(role: DmTopicRole): string {
-  return role.startsWith("topic:")
-    ? role.slice("topic:".length)
-    : DM_TOPIC_NAMES[role as StandingRole];
+  if (role.startsWith("topic:")) {
+    return role.slice("topic:".length);
+  }
+  return role.startsWith("session:") ? "Session" : DM_TOPIC_NAMES[role as StandingRole];
+}
+
+/** A topic name from a session's name: one line, within Telegram's limit; undefined when empty. */
+export function cleanTopicName(name: string): string | undefined {
+  const line = name.replace(/[\r\n]+/g, " ").trim();
+  if (line === "") {
+    return undefined;
+  }
+  const chars = Array.from(line);
+  return chars.length <= TOPIC_NAME_MAX ? line : chars.slice(0, TOPIC_NAME_MAX).join("");
 }
 
 /** The longest name Telegram takes for a topic. */
@@ -52,7 +68,7 @@ export const MAX_NAMED_TOPICS = 20;
 export const DM_TOPICS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS dm_topics (
     chat_id     INTEGER NOT NULL,
-    role        TEXT    NOT NULL,   -- general | status | topic:<name>
+    role        TEXT    NOT NULL,   -- general | status | topic:<name> | session:<identity>
     thread_id   INTEGER NOT NULL,
     created_at  INTEGER NOT NULL,
     PRIMARY KEY (chat_id, role)
@@ -98,6 +114,34 @@ export class DmTopicStore {
       .get(chatId, threadId) as { role: DmTopicRole } | undefined;
     return row?.role;
   }
+
+  /** The identity whose own topic a thread of a chat is, if any (#225). */
+  sessionOf(chatId: number, threadId: number): string | undefined {
+    const row = this.#db
+      .prepare(
+        "SELECT role FROM dm_topics WHERE chat_id = ? AND thread_id = ? AND role LIKE 'session:%'",
+      )
+      .get(chatId, threadId) as { role: string } | undefined;
+    return row?.role.slice("session:".length);
+  }
+
+  /**
+   * Makes a thread an identity's own topic: a wrapped session's named topic
+   * becomes its session topic, so each session has one.
+   */
+  adopt(chatId: number, identity: string, threadId: number, at = Date.now()): void {
+    this.#db
+      .prepare("DELETE FROM dm_topics WHERE chat_id = ? AND thread_id = ? AND role LIKE 'topic:%'")
+      .run(chatId, threadId);
+    this.set(chatId, sessionRole(identity), threadId, at);
+  }
+
+  /** Forgets an identity's own topic (the identity was forgotten). */
+  dropSession(chatId: number, identity: string): void {
+    this.#db
+      .prepare("DELETE FROM dm_topics WHERE chat_id = ? AND role = ?")
+      .run(chatId, sessionRole(identity));
+  }
 }
 
 /** How long whether the bot's private chats have topics is remembered. */
@@ -115,6 +159,8 @@ export interface DmTopicsDeps {
   hasDmAccess: (userId: number) => boolean;
   /** Creates a topic in a private chat; returns its thread id. */
   create: (chatId: number, name: string) => Promise<number>;
+  /** A session identity's name, for making its topic again when it is gone. */
+  sessionName?: (identity: string) => string | undefined;
   store: DmTopicStore;
   now: () => number;
   log: (text: string) => void;
@@ -168,6 +214,67 @@ export class DmTopics {
   /** Whether a private chat has topics: eligible, and the bot's private chats have them. */
   async threaded(chatId: number): Promise<boolean> {
     return this.#eligible(chatId) && (await this.#topicsEnabled());
+  }
+
+  /** Whether standing topics are turned off in the config. */
+  get disabled(): boolean {
+    return this.#deps.disabled === true;
+  }
+
+  /** The sidecar turned the bot's private-chat topics on (setMySettings): remembered as on. */
+  markEnabled(): void {
+    this.#enabled = { value: true, at: this.#deps.now() };
+  }
+
+  /**
+   * A session's own topic in the owner's chat (#225), by its identity, made on
+   * first use and named after the session. With `adoptNamed`, a topic named
+   * `name` from before identities (a wrapped session's) is taken over instead.
+   * Undefined when the owner's chat has no topics or creating failed.
+   */
+  async sessionTopic(
+    identity: string,
+    name: string,
+    adoptNamed = false,
+  ): Promise<number | undefined> {
+    const chatId = this.#deps.ownerId;
+    if (!(await this.threaded(chatId))) {
+      return undefined;
+    }
+    const role = sessionRole(identity);
+    const known = this.known(chatId, role);
+    if (known !== undefined) {
+      return known;
+    }
+    const label = cleanTopicName(name);
+    if (adoptNamed && label !== undefined) {
+      const named = this.known(chatId, `topic:${label}`);
+      if (named !== undefined) {
+        this.adopt(identity, named);
+        return named;
+      }
+    }
+    return this.#create(chatId, role, label ?? topicName(role));
+  }
+
+  /** The identity whose own topic a thread of the owner's chat is. */
+  sessionOf(threadId: number): string | undefined {
+    try {
+      return this.#deps.store.sessionOf(this.#deps.ownerId, threadId);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Makes a thread of the owner's chat an identity's own topic (a wrapped session's). */
+  adopt(identity: string, threadId: number): void {
+    try {
+      this.#deps.store.adopt(this.#deps.ownerId, identity, threadId, this.#deps.now());
+    } catch (error) {
+      this.#deps.log(
+        `keeping the topic of session ${identity} failed: ${(error as Error).message}`,
+      );
+    }
   }
 
   /**
@@ -247,10 +354,13 @@ export class DmTopics {
     }
     this.#deps.log(`the ${topicName(role)} topic in chat ${chatId} is gone; creating it again`);
     this.#failedAt.delete(`${chatId}:${role}`);
-    return this.#create(chatId, role);
+    const identity = role.startsWith("session:") ? role.slice("session:".length) : undefined;
+    const name = identity === undefined ? undefined : this.#deps.sessionName?.(identity);
+    const label = name === undefined ? undefined : cleanTopicName(name);
+    return this.#create(chatId, role, label ?? topicName(role));
   }
 
-  #create(chatId: number, role: DmTopicRole): Promise<number | undefined> {
+  #create(chatId: number, role: DmTopicRole, name = topicName(role)): Promise<number | undefined> {
     const key = `${chatId}:${role}`;
     const failed = this.#failedAt.get(key);
     if (failed !== undefined && this.#deps.now() - failed < CREATE_RETRY_MS) {
@@ -262,14 +372,14 @@ export class DmTopics {
     }
     const creating = (async () => {
       try {
-        const threadId = await this.#deps.create(chatId, topicName(role));
+        const threadId = await this.#deps.create(chatId, name);
         this.#deps.store.set(chatId, role, threadId, this.#deps.now());
         this.#failedAt.delete(key);
         return threadId;
       } catch (error) {
         this.#failedAt.set(key, this.#deps.now());
         this.#deps.log(
-          `creating the ${topicName(role)} topic in chat ${chatId} failed: ${(error as Error).message}`,
+          `creating the ${name} topic in chat ${chatId} failed: ${(error as Error).message}`,
         );
         return undefined;
       } finally {

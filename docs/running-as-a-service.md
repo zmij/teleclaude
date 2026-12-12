@@ -353,7 +353,12 @@ the bot, in the same chat and thread.
 `/teleclaude disconnect` detaches. Several sessions can attach to one bot at once: the first
 attached is the front desk and gets new messages (the next oldest takes over when it leaves), and
 presses, votes, reactions and replies go to the session that made the message or poll (another
-person's DM goes to the front desk whatever it replies to). Watches, delegation
+person's DM goes to the front desk whatever it replies to). When a second session attaches, the
+sidecar turns on topics in the bot's private chats (unless `dm-topics: false`) and gives each
+session its own topic in your DM, named after it: what you write there goes to that session, and
+its messages to you land there; General and Status go to the front desk, and attach and detach
+notices go to Status. A detached session's topic shows 🔴; what you write there is held and
+delivered when it attaches again. Watches, delegation
 and widget handlers still work for the front desk only, so a bot per project is still simplest. If another program starts polling the same bot, teleclaude
 pauses and tells the attached session; `/teleclaude resume` takes the bot back.
 

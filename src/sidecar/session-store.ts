@@ -176,6 +176,26 @@ export const MADE_BY_SCHEMA = `
   CREATE INDEX IF NOT EXISTS made_by_identity ON made_by (identity);
 `;
 
+/**
+ * Messages held for a detached session (schema 44, #225): the owner's
+ * messages in a session's own topic while it is away, delivered when it
+ * attaches again under the same identity. `message` is the message event
+ * as JSON. Kept per identity up to MAX_HELD; dropped with the identity, and
+ * with the bot's message retention.
+ */
+export const HELD_MESSAGES_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS held_messages (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    identity TEXT    NOT NULL,     -- session_identities.id
+    message  TEXT    NOT NULL,     -- the message event, JSON
+    held_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS held_messages_identity ON held_messages (identity, id);
+`;
+
+/** Messages held per identity at most; the oldest go first. */
+export const MAX_HELD = 100;
+
 /** "proj (1a2b3c4d)", the label a session attached with, as a name: "proj". */
 function nameOfLabel(label: string): string {
   return label.replace(/\s*\([0-9a-f]{6,}\)\s*$/i, "").trim() || label;
@@ -353,6 +373,11 @@ export class SessionStore {
   readonly #madeBy;
   readonly #forgetMade;
   readonly #pruneMade;
+  readonly #hold;
+  readonly #trimHeld;
+  readonly #held;
+  readonly #forgetHeld;
+  readonly #pruneHeld;
   readonly #makeId: (at: number) => string;
 
   constructor(db: DatabaseSync, makeId: (at: number) => string) {
@@ -402,6 +427,29 @@ export class SessionStore {
     this.#madeBy = db.prepare("SELECT identity FROM made_by WHERE key = ?");
     this.#forgetMade = db.prepare("DELETE FROM made_by WHERE identity = ?");
     this.#pruneMade = db.prepare("DELETE FROM made_by WHERE made_at < ?");
+    this.#hold = db.prepare(
+      "INSERT INTO held_messages (identity, message, held_at) VALUES (?, ?, ?)",
+    );
+    this.#trimHeld = db.prepare(`
+      DELETE FROM held_messages WHERE identity = ?1 AND id NOT IN
+        (SELECT id FROM held_messages WHERE identity = ?1 ORDER BY id DESC LIMIT ?2)
+    `);
+    this.#held = db.prepare("SELECT message FROM held_messages WHERE identity = ? ORDER BY id");
+    this.#forgetHeld = db.prepare("DELETE FROM held_messages WHERE identity = ?");
+    this.#pruneHeld = db.prepare("DELETE FROM held_messages WHERE held_at < ?");
+  }
+
+  /** Holds a message (JSON) for the detached session under `identity`, the latest MAX_HELD kept. */
+  hold(identity: string, message: string, at = Date.now()): void {
+    this.#hold.run(identity, message, at);
+    this.#trimHeld.run(identity, MAX_HELD);
+  }
+
+  /** The messages held for `identity`, oldest first; they are no longer held. */
+  takeHeld(identity: string): string[] {
+    const rows = this.#held.all(identity) as { message: string }[];
+    this.#forgetHeld.run(identity);
+    return rows.map((row) => row.message);
   }
 
   /** Records that the session under `identity` made these (`chat:message`, `poll:<id>`). */
@@ -419,7 +467,9 @@ export class SessionStore {
 
   /** Forgets what was made before `before` (ms since epoch), with the bot's message retention. */
   pruneMadeBefore(before: number): number {
-    return Number(this.#pruneMade.run(before).changes);
+    return (
+      Number(this.#pruneMade.run(before).changes) + Number(this.#pruneHeld.run(before).changes)
+    );
   }
 
   /**
@@ -484,6 +534,7 @@ export class SessionStore {
   forgetIdentity(id: string): boolean {
     this.#clearSettings.run(id);
     this.#forgetMade.run(id);
+    this.#forgetHeld.run(id);
     this.#unlinkIdentity.run(id);
     return Number(this.#deleteIdentity.run(id).changes) > 0;
   }

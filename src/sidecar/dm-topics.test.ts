@@ -11,6 +11,7 @@ import {
   DmTopics,
   dmTopicPort,
   MAX_NAMED_TOPICS,
+  sessionRole,
   TOPICS_ENABLED_TTL_MS,
 } from "./dm-topics.js";
 import { OwnerTopic } from "./owner-topic.js";
@@ -172,6 +173,47 @@ describe("named topics (code commands)", () => {
   });
 });
 
+describe("session topics (#225)", () => {
+  it("makes a session's own topic once, by identity, named after it", async () => {
+    const t = topics();
+    const thread = await t.dm.sessionTopic("id-a", "alpha\nproject");
+    expect(await t.dm.sessionTopic("id-a", "renamed")).toBe(thread);
+    expect(t.creates).toEqual([{ chatId: OWNER, name: "alpha project" }]);
+    expect(t.dm.known(OWNER, sessionRole("id-a"))).toBe(thread);
+    expect(t.dm.sessionOf(thread as number)).toBe("id-a");
+    expect(t.dm.sessionOf(999)).toBeUndefined();
+
+    const off = topics();
+    off.state.enabled = false;
+    expect(await off.dm.sessionTopic("id-a", "alpha")).toBeUndefined();
+    expect(off.creates).toEqual([]);
+  });
+
+  it("takes over a wrapped session's named topic instead of making another", async () => {
+    const t = topics();
+    const named = (await t.dm.named("alpha")) as number;
+    expect(await t.dm.sessionTopic("id-a", "alpha", true)).toBe(named);
+    expect(t.creates).toHaveLength(1);
+    expect(t.dm.roleOf(OWNER, named)).toBe(sessionRole("id-a"));
+    expect(t.dm.known(OWNER, "topic:alpha")).toBeUndefined();
+  });
+
+  it("turns topics on as known once the sidecar enabled them", async () => {
+    const t = topics();
+    t.state.enabled = false;
+    expect(await t.dm.threaded(OWNER)).toBe(false);
+    t.dm.markEnabled();
+    expect(await t.dm.threaded(OWNER)).toBe(true);
+  });
+
+  it("names a session's topic made again after its identity", async () => {
+    const t = topics({ sessionName: (identity) => (identity === "id-a" ? "alpha" : undefined) });
+    await t.dm.sessionTopic("id-a", "alpha");
+    await t.dm.recreate(OWNER, sessionRole("id-a"));
+    expect(t.creates.map((c) => c.name)).toEqual(["alpha", "alpha"]);
+  });
+});
+
 class Port {
   readonly sends: { chatId: number; text: string; options: SendOptions }[] = [];
   readonly gone = new Set<number>();
@@ -284,7 +326,7 @@ describe("the dm_topics table", () => {
     expect(store.dmTopics.get(OWNER, "status")).toBe(9);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
     check.close();
   });
 });

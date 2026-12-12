@@ -76,7 +76,7 @@ import { BoostService } from "./boosts.js";
 import { CodeCommands } from "./code-commands.js";
 import { CommandTopics } from "./command-topics.js";
 import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
-import { DmThreads, DmTopics, dmTopicPort } from "./dm-topics.js";
+import { DmThreads, DmTopics, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { GithubProxy } from "./github-proxy.js";
 import { GithubUsers } from "./github-users.js";
 import { GuardService } from "./guard.js";
@@ -117,6 +117,7 @@ import {
   type HistoryLookup,
   type IncomingMessage,
   NO_SESSION_REPLY,
+  type SessionTopics,
   SidecarServer,
 } from "./server.js";
 import { StatusBoard } from "./status-message.js";
@@ -333,6 +334,9 @@ export const ADMIN_STATUS_TTL_MS = 60_000;
 /** Margin under Telegram's 15 s window for replying to an ephemeral message. */
 const EPHEMERAL_REPLY_MARGIN_MS = 2_000;
 
+/** How long the sidecar waits before trying again to turn on topics in private chats. */
+const ENABLE_TOPICS_RETRY_MS = 10 * 60_000;
+
 /** How long a backlog of late messages in a chat must be quiet before it is summarised. */
 export const STALE_SETTLE_MS = 2_000;
 
@@ -468,11 +472,45 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       }
       return topic.message_thread_id;
     },
+    sessionName: (identity) => store.sessions.identity(identity)?.name,
     store: store.dmTopics,
     now,
     log,
   });
   const dmThreads = new DmThreads(bot.ownerId, ownerTopic, dmTopics);
+  // Threaded DMs per session (#225, step 3): with a second session attached,
+  // the sidecar turns the bot's private-chat topics on (unless `dm-topics` is
+  // off), once; a failed try waits ENABLE_TOPICS_RETRY_MS.
+  let enableFailedAt: number | undefined;
+  const sessionTopics: SessionTopics = {
+    enable: async () => {
+      if (dmTopics.disabled) {
+        return false;
+      }
+      if (await dmTopics.threaded(bot.ownerId)) {
+        return true;
+      }
+      if (enableFailedAt !== undefined && now() - enableFailedAt < ENABLE_TOPICS_RETRY_MS) {
+        return false;
+      }
+      try {
+        await deps.telegram.callApi("setMySettings", { has_topics_enabled: true });
+      } catch (error) {
+        enableFailedAt = now();
+        log(`turning on topics in private chats failed: ${(error as Error).message}`);
+        return false;
+      }
+      enableFailedAt = undefined;
+      dmTopics.markEnabled();
+      log("several sessions attached: topics in private chats turned on");
+      return true;
+    },
+    ensure: (identity, name, adoptNamed) => dmTopics.sessionTopic(identity, name, adoptNamed),
+    known: (identity) => dmTopics.known(bot.ownerId, sessionRole(identity)),
+    identityOf: (threadId) => dmTopics.sessionOf(threadId),
+    status: () => dmTopics.thread(bot.ownerId, "status"),
+    adopt: (identity, threadId) => dmTopics.adopt(identity, threadId),
+  };
   const telegram = dmTopicPort(deps.telegram, dmThreads);
   // Metrics and spans; tests that don't care get an in-memory one that writes nothing.
   const telemetry = deps.telemetry ?? new SidecarTelemetry();
@@ -4262,6 +4300,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     ownerChatId: bot.ownerId,
     wrapperTopic: (name) => dmTopics.named(name),
+    sessionTopics,
     renameWrapperTopic: async (threadId, name) => {
       await telegram.callApi("editForumTopic", {
         chat_id: bot.ownerId,

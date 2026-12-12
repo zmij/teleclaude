@@ -11,7 +11,9 @@ import {
   type IncomingMessage,
   type Messenger,
   NO_SESSION_REPLY,
+  offlineReply,
   type PollingControl,
+  type SessionTopics,
   SidecarServer,
   statusTopicName,
 } from "../src/sidecar/server.js";
@@ -35,15 +37,15 @@ class FakeOwner implements Messenger {
   /** Texts sent to the owner's private chat. */
   readonly sent: string[] = [];
   /** Everything sent, to any chat. */
-  readonly all: { chatId: number; text: string }[] = [];
+  readonly all: { chatId: number; text: string; threadId?: number }[] = [];
   failNext = false;
 
-  async send(chatId: number, text: string): Promise<number[]> {
+  async send(chatId: number, text: string, threadId?: number): Promise<number[]> {
     if (this.failNext) {
       this.failNext = false;
       throw new Error("telegram is down");
     }
-    this.all.push({ chatId, text });
+    this.all.push({ chatId, text, ...(threadId !== undefined && { threadId }) });
     if (chatId === OWNER_CHAT) {
       this.sent.push(text);
     }
@@ -1313,5 +1315,241 @@ describe("sidecar IPC: session identities (#225)", () => {
     await expect(
       ctl({ type: "forget", sessionId: "b", identity: first.identity?.id ?? "" }),
     ).rejects.toMatchObject({ code: "claimed" });
+  });
+});
+
+/** Sessions' own topics in the owner's chat, in memory (dm-topics.ts in the sidecar). */
+class FakeTopics implements SessionTopics {
+  enabled = false;
+  enables = 0;
+  #next = 500;
+  readonly topics = new Map<string, number>();
+  readonly names = new Map<number, string>();
+  statusThread: number | undefined;
+
+  async enable(): Promise<boolean> {
+    if (!this.enabled) {
+      this.enables++;
+      this.enabled = true;
+    }
+    return true;
+  }
+
+  async ensure(identity: string, name: string): Promise<number | undefined> {
+    if (!this.enabled) {
+      return undefined;
+    }
+    let threadId = this.topics.get(identity);
+    if (threadId === undefined) {
+      threadId = this.#next++;
+      this.topics.set(identity, threadId);
+      this.names.set(threadId, name);
+    }
+    return threadId;
+  }
+
+  known(identity: string): number | undefined {
+    return this.topics.get(identity);
+  }
+
+  identityOf(threadId: number): string | undefined {
+    for (const [identity, thread] of this.topics) {
+      if (thread === threadId) {
+        return identity;
+      }
+    }
+    return undefined;
+  }
+
+  async status(): Promise<number | undefined> {
+    if (!this.enabled) {
+      return undefined;
+    }
+    this.statusThread ??= this.#next++;
+    return this.statusThread;
+  }
+
+  adopt(identity: string, threadId: number): void {
+    this.topics.set(identity, threadId);
+  }
+}
+
+/** The owner's own message in a thread of the owner's chat. */
+function inThread(text: string, threadId?: number): IncomingMessage {
+  return {
+    text,
+    chat: { id: OWNER_CHAT, type: "private", ...(threadId !== undefined && { threadId }) },
+    from: { id: OWNER_CHAT, name: "Owner" },
+  };
+}
+
+describe("sidecar IPC: threaded DMs per session (#225)", () => {
+  let dir: string;
+  let socketPath: string;
+  let store: MessageStore;
+  let owner: FakeOwner;
+  let topics: FakeTopics;
+  let renames: [number | undefined, string][];
+  let server: SidecarServer;
+  const open: SidecarConnection[] = [];
+
+  async function session(id: string): Promise<Session> {
+    const bridge = await SidecarConnection.connect(socketPath);
+    open.push(bridge);
+    const events: SessionEvent[] = [];
+    bridge.onEvent((event) => events.push(event));
+    await bridge.request({ type: "register", sessionId: id, label: `project-${id}` });
+    return { id, bridge, events };
+  }
+
+  async function ctl(body: Parameters<SidecarConnection["request"]>[0]): Promise<Reply> {
+    const connection = await SidecarConnection.connect(socketPath);
+    try {
+      return await connection.request(body);
+    } finally {
+      connection.close();
+    }
+  }
+
+  /** Attaches a session under a name; its identity's id. */
+  async function attach(sessionId: string, name: string, id?: string): Promise<string> {
+    const reply = await ctl({
+      type: "attach",
+      sessionId,
+      identity: { ...(id !== undefined && { id }), name },
+    });
+    return reply.identity?.id ?? "";
+  }
+
+  const texts = (events: SessionEvent[]): string[] =>
+    events.flatMap((event) => (event.type === "message" ? [event.text] : []));
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-dm-topics-"));
+    socketPath = path.join(dir, "bot.sock");
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    owner = new FakeOwner();
+    topics = new FakeTopics();
+    renames = [];
+    server = new SidecarServer({
+      messenger: owner,
+      ownerChatId: OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT,
+      sessionTopics: topics,
+      renameWrapperTopic: async (threadId, name) => {
+        renames.push([threadId, name]);
+      },
+      topicStatusDelayMs: 10,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      sessions: store.sessions,
+    });
+    await server.listen(socketPath);
+  });
+
+  afterEach(async () => {
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("leaves a single session's chat as it was", async () => {
+    const a = await session("a");
+    await attach("a", "alpha");
+    await server.deliverMessage(inThread("hi"));
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["hi"]));
+    expect(topics.enables).toBe(0);
+    expect(topics.topics.size).toBe(0);
+    expect(owner.all.every((sent) => sent.threadId === undefined)).toBe(true);
+    await ctl({ type: "send", sessionId: "a", text: "answer" });
+    expect(owner.all.at(-1)).toEqual({ chatId: OWNER_CHAT, text: "answer" });
+  });
+
+  it("turns topics on for a second session, with a topic each and the notices in Status", async () => {
+    await session("a");
+    await session("b");
+    const alpha = await attach("a", "alpha");
+    const beta = await attach("b", "beta");
+    await vi.waitFor(() => expect(topics.topics.size).toBe(2));
+    expect(topics.enables).toBe(1);
+    expect(topics.names.get(topics.known(alpha) ?? 0)).toBe("alpha");
+    expect(topics.names.get(topics.known(beta) ?? 0)).toBe("beta");
+    expect(topics.statusThread).toBeDefined();
+    const notice = owner.all.find((sent) => sent.text.startsWith("Attached to project-b"));
+    expect(notice?.threadId).toBe(topics.statusThread);
+    await vi.waitFor(() =>
+      expect(renames).toEqual(
+        expect.arrayContaining([
+          [topics.known(alpha), "🟢 alpha"],
+          [topics.known(beta), "🟢 beta"],
+        ]),
+      ),
+    );
+  });
+
+  it("routes the owner's messages by topic; General and Status go to the front desk", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    const alpha = await attach("a", "alpha");
+    const beta = await attach("b", "beta");
+    await vi.waitFor(() => expect(topics.topics.size).toBe(2));
+    await server.deliverMessage(inThread("to beta", topics.known(beta)));
+    await server.deliverMessage(inThread("to alpha", topics.known(alpha)));
+    await server.deliverMessage(inThread("in general"));
+    await server.deliverMessage(inThread("in status", topics.statusThread));
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["to beta"]));
+    await vi.waitFor(() =>
+      expect(texts(a.events)).toEqual(["to alpha", "in general", "in status"]),
+    );
+  });
+
+  it("sends a session's messages to the owner into its own topic unless it names one", async () => {
+    await session("a");
+    await session("b");
+    await attach("a", "alpha");
+    const beta = await attach("b", "beta");
+    await vi.waitFor(() => expect(topics.topics.size).toBe(2));
+    await ctl({ type: "send", sessionId: "b", text: "from beta" });
+    expect(owner.all.at(-1)).toEqual({
+      chatId: OWNER_CHAT,
+      text: "from beta",
+      threadId: topics.known(beta),
+    });
+    await ctl({ type: "send", sessionId: "b", text: "elsewhere", threadId: 9 });
+    expect(owner.all.at(-1)).toEqual({ chatId: OWNER_CHAT, text: "elsewhere", threadId: 9 });
+  });
+
+  it("marks a detached session's topic offline, holds its messages and delivers them on return", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await attach("a", "alpha");
+    const beta = await attach("b", "beta");
+    await vi.waitFor(() => expect(topics.topics.size).toBe(2));
+    const thread = topics.known(beta);
+    await ctl({ type: "detach", sessionId: "b" });
+    await vi.waitFor(() => expect(renames).toContainEqual([thread, "🔴 beta"]));
+    const detached = owner.all.find((sent) => sent.text.startsWith("project-b detached"));
+    expect(detached?.threadId).toBe(topics.statusThread);
+
+    expect(await server.deliverMessage(inThread("first", thread))).toBe(false);
+    expect(await server.deliverMessage(inThread("second", thread))).toBe(false);
+    const replies = owner.all.filter((sent) => sent.text === offlineReply("beta"));
+    expect(replies).toEqual([{ chatId: OWNER_CHAT, text: offlineReply("beta"), threadId: thread }]);
+    expect(texts(a.events)).toEqual([]);
+    expect(texts(b.events)).toEqual([]);
+
+    await attach("b", "beta", beta);
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["first", "second"]));
+    await vi.waitFor(() => expect(renames.at(-1)).toEqual([thread, "🟢 beta"]));
+    expect(texts(a.events)).toEqual([]);
+
+    // Away again: the reply comes once more.
+    await ctl({ type: "detach", sessionId: "b" });
+    await vi.waitFor(() => expect(renames.at(-1)).toEqual([thread, "🔴 beta"]));
+    await server.deliverMessage(inThread("third", thread));
+    expect(owner.all.filter((sent) => sent.text === offlineReply("beta"))).toHaveLength(2);
   });
 });
