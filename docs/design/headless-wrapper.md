@@ -68,6 +68,11 @@ A new entry point, `dist/wrapper.mjs`, run by the service instead of `claude`:
 4. **Supervises:** when `claude` exits, starts it again with `--resume <id>` after a back-off
    (5 s, doubling to 5 min); the plugin reattaches the resumed session by itself. SIGTERM to the
    wrapper closes stdin, waits for the current turn up to a timeout, then stops `claude`.
+5. **Shell:** starts `claude` with `SHELL` set to bash when bash is installed (found on `PATH`,
+   unless configured otherwise), whatever the login shell is. On macOS the login shell is zsh,
+   which doesn't split unquoted variables into words, so the agent often re-runs a command under
+   bash ("zsh didn't split the IDs. Running it under bash."). That costs a turn and tokens each
+   time. A config key can keep the user's shell or name another one.
 
 What the POC must answer, live:
 
