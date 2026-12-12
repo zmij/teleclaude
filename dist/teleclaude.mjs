@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path7) {
-      const ctrl = callVisitor(key, node, visitor, path7);
+    function visit_(key, node, visitor, path9) {
+      const ctrl = callVisitor(key, node, visitor, path9);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path7, ctrl);
-        return visit_(key, ctrl, visitor, path7);
+        replaceNode(key, path9, ctrl);
+        return visit_(key, ctrl, visitor, path9);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path7 = Object.freeze(path7.concat(node));
+          path9 = Object.freeze(path9.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path7);
+            const ci = visit_(i, node.items[i], visitor, path9);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path7 = Object.freeze(path7.concat(node));
-          const ck = visit_("key", node.key, visitor, path7);
+          path9 = Object.freeze(path9.concat(node));
+          const ck = visit_("key", node.key, visitor, path9);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path7);
+          const cv = visit_("value", node.value, visitor, path9);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path7) {
-      const ctrl = await callVisitor(key, node, visitor, path7);
+    async function visitAsync_(key, node, visitor, path9) {
+      const ctrl = await callVisitor(key, node, visitor, path9);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path7, ctrl);
-        return visitAsync_(key, ctrl, visitor, path7);
+        replaceNode(key, path9, ctrl);
+        return visitAsync_(key, ctrl, visitor, path9);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path7 = Object.freeze(path7.concat(node));
+          path9 = Object.freeze(path9.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path7);
+            const ci = await visitAsync_(i, node.items[i], visitor, path9);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path7 = Object.freeze(path7.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path7);
+          path9 = Object.freeze(path9.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path9);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path7);
+          const cv = await visitAsync_("value", node.value, visitor, path9);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path7) {
+    function callVisitor(key, node, visitor, path9) {
       if (typeof visitor === "function")
-        return visitor(key, node, path7);
+        return visitor(key, node, path9);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path7);
+        return visitor.Map?.(key, node, path9);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path7);
+        return visitor.Seq?.(key, node, path9);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path7);
+        return visitor.Pair?.(key, node, path9);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path7);
+        return visitor.Scalar?.(key, node, path9);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path7);
+        return visitor.Alias?.(key, node, path9);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path7, node) {
-      const parent = path7[path7.length - 1];
+    function replaceNode(key, path9, node) {
+      const parent = path9[path9.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path7, value) {
+    function collectionFromPath(schema, path9, value) {
       let v = value;
-      for (let i = path7.length - 1; i >= 0; --i) {
-        const k = path7[i];
+      for (let i = path9.length - 1; i >= 0; --i) {
+        const k = path9[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path7) => path7 == null || typeof path7 === "object" && !!path7[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path9) => path9 == null || typeof path9 === "object" && !!path9[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path7, value) {
-        if (isEmptyPath(path7))
+      addIn(path9, value) {
+        if (isEmptyPath(path9))
           this.add(value);
         else {
-          const [key, ...rest] = path7;
+          const [key, ...rest] = path9;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path7) {
-        const [key, ...rest] = path7;
+      deleteIn(path9) {
+        const [key, ...rest] = path9;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path7, keepScalar) {
-        const [key, ...rest] = path7;
+      getIn(path9, keepScalar) {
+        const [key, ...rest] = path9;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path7) {
-        const [key, ...rest] = path7;
+      hasIn(path9) {
+        const [key, ...rest] = path9;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path7, value) {
-        const [key, ...rest] = path7;
+      setIn(path9, value) {
+        const [key, ...rest] = path9;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -1018,13 +1018,13 @@ var require_stringifyComment = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/stringify/stringifyComment.js"(exports) {
     "use strict";
     var stringifyComment = /* @__PURE__ */ __name((str) => str.replace(/^(?!$)(?: $)?/gm, "#"), "stringifyComment");
-    function indentComment(comment, indent) {
+    function indentComment(comment, indent2) {
       if (/^\n+$/.test(comment))
         return comment.substring(1);
-      return indent ? comment.replace(/^(?! *$)/gm, indent) : comment;
+      return indent2 ? comment.replace(/^(?! *$)/gm, indent2) : comment;
     }
     __name(indentComment, "indentComment");
-    var lineComment = /* @__PURE__ */ __name((str, indent, comment) => str.endsWith("\n") ? indentComment(comment, indent) : comment.includes("\n") ? "\n" + indentComment(comment, indent) : (str.endsWith(" ") ? "" : " ") + comment, "lineComment");
+    var lineComment = /* @__PURE__ */ __name((str, indent2, comment) => str.endsWith("\n") ? indentComment(comment, indent2) : comment.includes("\n") ? "\n" + indentComment(comment, indent2) : (str.endsWith(" ") ? "" : " ") + comment, "lineComment");
     exports.indentComment = indentComment;
     exports.lineComment = lineComment;
     exports.stringifyComment = stringifyComment;
@@ -1038,17 +1038,17 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text2, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text2, indent2, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
         return text2;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
-      const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
+      const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent2.length);
       if (text2.length <= endStep)
         return text2;
       const folds = [];
       const escapedFolds = {};
-      let end = lineWidth - indent.length;
+      let end = lineWidth - indent2.length;
       if (typeof indentAtStart === "number") {
         if (indentAtStart > lineWidth - Math.max(2, minContentWidth))
           folds.push(0);
@@ -1062,7 +1062,7 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text2, i, indent.length);
+        i = consumeMoreIndentedLines(text2, i, indent2.length);
         if (i !== -1)
           end = i + endStep;
       }
@@ -1086,8 +1086,8 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text2, i, indent.length);
-          end = i + indent.length + endStep;
+            i = consumeMoreIndentedLines(text2, i, indent2.length);
+          end = i + indent2.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
@@ -1132,23 +1132,23 @@ var require_foldFlowLines = __commonJS({
         const end2 = folds[i2 + 1] || text2.length;
         if (fold === 0)
           res = `
-${indent}${text2.slice(0, end2)}`;
+${indent2}${text2.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
             res += `${text2[fold]}\\`;
           res += `
-${indent}${text2.slice(fold + 1, end2)}`;
+${indent2}${text2.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
     __name(foldFlowLines, "foldFlowLines");
-    function consumeMoreIndentedLines(text2, i, indent) {
+    function consumeMoreIndentedLines(text2, i, indent2) {
       let end = i;
       let start = i + 1;
       let ch = text2[start];
       while (ch === " " || ch === "	") {
-        if (i < start + indent) {
+        if (i < start + indent2) {
           ch = text2[++i];
         } else {
           do {
@@ -1206,7 +1206,7 @@ var require_stringifyString = __commonJS({
         return json;
       const { implicitKey } = ctx;
       const minMultiLineLength = ctx.options.doubleQuotedMinMultiLineLength;
-      const indent = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
+      const indent2 = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
       let str = "";
       let start = 0;
       for (let i = 0, ch = json[i]; ch; ch = json[++i]) {
@@ -1266,7 +1266,7 @@ var require_stringifyString = __commonJS({
                   str += "\n";
                   i += 2;
                 }
-                str += indent;
+                str += indent2;
                 if (json[i + 2] === " ")
                   str += "\\";
                 i += 1;
@@ -1278,16 +1278,16 @@ var require_stringifyString = __commonJS({
           }
       }
       str = start ? str + json.slice(start) : json;
-      return implicitKey ? str : foldFlowLines.foldFlowLines(str, indent, foldFlowLines.FOLD_QUOTED, getFoldOptions(ctx, false));
+      return implicitKey ? str : foldFlowLines.foldFlowLines(str, indent2, foldFlowLines.FOLD_QUOTED, getFoldOptions(ctx, false));
     }
     __name(doubleQuotedString, "doubleQuotedString");
     function singleQuotedString(value, ctx) {
       if (ctx.options.singleQuote === false || ctx.implicitKey && value.includes("\n") || /[ \t]\n|\n[ \t]/.test(value))
         return doubleQuotedString(value, ctx);
-      const indent = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
+      const indent2 = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
       const res = "'" + value.replace(/'/g, "''").replace(/\n+/g, `$&
-${indent}`) + "'";
-      return ctx.implicitKey ? res : foldFlowLines.foldFlowLines(res, indent, foldFlowLines.FOLD_FLOW, getFoldOptions(ctx, false));
+${indent2}`) + "'";
+      return ctx.implicitKey ? res : foldFlowLines.foldFlowLines(res, indent2, foldFlowLines.FOLD_FLOW, getFoldOptions(ctx, false));
     }
     __name(singleQuotedString, "singleQuotedString");
     function quotedString(value, ctx) {
@@ -1319,8 +1319,8 @@ ${indent}`) + "'";
       if (!blockQuote || /\n[\t ]+$/.test(value)) {
         return quotedString(value, ctx);
       }
-      const indent = ctx.indent || (ctx.forceBlockIndent || containsDocumentMarker(value) ? "  " : "");
-      const literal = blockQuote === "literal" ? true : blockQuote === "folded" || type === Scalar.Scalar.BLOCK_FOLDED ? false : type === Scalar.Scalar.BLOCK_LITERAL ? true : !lineLengthOverLimit(value, lineWidth, indent.length);
+      const indent2 = ctx.indent || (ctx.forceBlockIndent || containsDocumentMarker(value) ? "  " : "");
+      const literal = blockQuote === "literal" ? true : blockQuote === "folded" || type === Scalar.Scalar.BLOCK_FOLDED ? false : type === Scalar.Scalar.BLOCK_LITERAL ? true : !lineLengthOverLimit(value, lineWidth, indent2.length);
       if (!value)
         return literal ? "|\n" : ">\n";
       let chomp;
@@ -1345,7 +1345,7 @@ ${indent}`) + "'";
         value = value.slice(0, -end.length);
         if (end[end.length - 1] === "\n")
           end = end.slice(0, -1);
-        end = end.replace(blockEndNewlines, `$&${indent}`);
+        end = end.replace(blockEndNewlines, `$&${indent2}`);
       }
       let startWithSpace = false;
       let startEnd;
@@ -1362,9 +1362,9 @@ ${indent}`) + "'";
       let start = value.substring(0, startNlPos < startEnd ? startNlPos + 1 : startEnd);
       if (start) {
         value = value.substring(start.length);
-        start = start.replace(/\n+/g, `$&${indent}`);
+        start = start.replace(/\n+/g, `$&${indent2}`);
       }
-      const indentSize = indent ? "2" : "1";
+      const indentSize = indent2 ? "2" : "1";
       let header = (startWithSpace ? indentSize : "") + chomp;
       if (comment) {
         header += " " + commentString(comment.replace(/ ?[\r\n]+/g, " "));
@@ -1372,7 +1372,7 @@ ${indent}`) + "'";
           onComment();
       }
       if (!literal) {
-        const foldedValue = value.replace(/\n+/g, "\n$&").replace(/(?:^|\n)([\t ].*)(?:([\n\t ]*)\n(?![\n\t ]))?/g, "$1$2").replace(/\n+/g, `$&${indent}`);
+        const foldedValue = value.replace(/\n+/g, "\n$&").replace(/(?:^|\n)([\t ].*)(?:([\n\t ]*)\n(?![\n\t ]))?/g, "$1$2").replace(/\n+/g, `$&${indent2}`);
         let literalFallback = false;
         const foldOptions = getFoldOptions(ctx, true);
         if (blockQuote !== "folded" && type !== Scalar.Scalar.BLOCK_FOLDED) {
@@ -1380,19 +1380,19 @@ ${indent}`) + "'";
             literalFallback = true;
           };
         }
-        const body = foldFlowLines.foldFlowLines(`${start}${foldedValue}${end}`, indent, foldFlowLines.FOLD_BLOCK, foldOptions);
+        const body = foldFlowLines.foldFlowLines(`${start}${foldedValue}${end}`, indent2, foldFlowLines.FOLD_BLOCK, foldOptions);
         if (!literalFallback)
           return `>${header}
-${indent}${body}`;
+${indent2}${body}`;
       }
-      value = value.replace(/\n+/g, `$&${indent}`);
+      value = value.replace(/\n+/g, `$&${indent2}`);
       return `|${header}
-${indent}${start}${value}${end}`;
+${indent2}${start}${value}${end}`;
     }
     __name(blockString, "blockString");
     function plainString(item, ctx, onComment, onChompKeep) {
       const { type, value } = item;
-      const { actualString, implicitKey, indent, indentStep, inFlow } = ctx;
+      const { actualString, implicitKey, indent: indent2, indentStep, inFlow } = ctx;
       if (implicitKey && value.includes("\n") || inFlow && /[[\]{},]/.test(value)) {
         return quotedString(value, ctx);
       }
@@ -1403,22 +1403,22 @@ ${indent}${start}${value}${end}`;
         return blockString(item, ctx, onComment, onChompKeep);
       }
       if (containsDocumentMarker(value)) {
-        if (indent === "") {
+        if (indent2 === "") {
           ctx.forceBlockIndent = true;
           return blockString(item, ctx, onComment, onChompKeep);
-        } else if (implicitKey && indent === indentStep) {
+        } else if (implicitKey && indent2 === indentStep) {
           return quotedString(value, ctx);
         }
       }
       const str = value.replace(/\n+/g, `$&
-${indent}`);
+${indent2}`);
       if (actualString) {
         const test = /* @__PURE__ */ __name((tag) => tag.default && tag.tag !== "tag:yaml.org,2002:str" && tag.test?.test(str), "test");
         const { compat, tags } = ctx.doc.schema;
         if (tags.some(test) || compat?.some(test))
           return quotedString(value, ctx);
       }
-      return implicitKey ? str : foldFlowLines.foldFlowLines(str, indent, foldFlowLines.FOLD_FLOW, getFoldOptions(ctx, false));
+      return implicitKey ? str : foldFlowLines.foldFlowLines(str, indent2, foldFlowLines.FOLD_FLOW, getFoldOptions(ctx, false));
     }
     __name(plainString, "plainString");
     function stringifyString(item, ctx, onComment, onChompKeep) {
@@ -1553,7 +1553,7 @@ var require_stringify = __commonJS({
       return props.join(" ");
     }
     __name(stringifyProps, "stringifyProps");
-    function stringify(item, ctx, onComment, onChompKeep) {
+    function stringify2(item, ctx, onComment, onChompKeep) {
       if (identity.isPair(item))
         return item.toString(ctx, onComment, onChompKeep);
       if (identity.isAlias(item)) {
@@ -1581,9 +1581,9 @@ var require_stringify = __commonJS({
       return identity.isScalar(node) || str[0] === "{" || str[0] === "[" ? `${props} ${str}` : `${props}
 ${ctx.indent}${str}`;
     }
-    __name(stringify, "stringify");
+    __name(stringify2, "stringify");
     exports.createStringifyContext = createStringifyContext;
-    exports.stringify = stringify;
+    exports.stringify = stringify2;
   }
 });
 
@@ -1593,10 +1593,10 @@ var require_stringifyPair = __commonJS({
     "use strict";
     var identity = require_identity();
     var Scalar = require_Scalar();
-    var stringify = require_stringify();
+    var stringify2 = require_stringify();
     var stringifyComment = require_stringifyComment();
     function stringifyPair({ key, value }, ctx, onComment, onChompKeep) {
-      const { allNullValues, doc, indent, indentStep, options: { commentString, indentSeq, simpleKeys } } = ctx;
+      const { allNullValues, doc, indent: indent2, indentStep, options: { commentString, indentSeq, simpleKeys } } = ctx;
       let keyComment = identity.isNode(key) && key.comment || null;
       if (simpleKeys) {
         if (keyComment) {
@@ -1611,11 +1611,11 @@ var require_stringifyPair = __commonJS({
       ctx = Object.assign({}, ctx, {
         allNullValues: false,
         implicitKey: !explicitKey && (simpleKeys || !allNullValues),
-        indent: indent + indentStep
+        indent: indent2 + indentStep
       });
       let keyCommentDone = false;
       let chompKeep = false;
-      let str = stringify.stringify(key, ctx, () => keyCommentDone = true, () => chompKeep = true);
+      let str = stringify2.stringify(key, ctx, () => keyCommentDone = true, () => chompKeep = true);
       if (!explicitKey && !ctx.inFlow && str.length > 1024) {
         if (simpleKeys)
           throw new Error("With simple keys, single line scalar must not span more than 1024 characters");
@@ -1641,7 +1641,7 @@ var require_stringifyPair = __commonJS({
         if (keyComment)
           str += stringifyComment.lineComment(str, ctx.indent, commentString(keyComment));
         str = `? ${str}
-${indent}:`;
+${indent2}:`;
       } else {
         str = `${str}:`;
         if (keyComment)
@@ -1667,7 +1667,7 @@ ${indent}:`;
         ctx.indent = ctx.indent.substring(2);
       }
       let valueCommentDone = false;
-      const valueStr = stringify.stringify(value, ctx, () => valueCommentDone = true, () => chompKeep = true);
+      const valueStr = stringify2.stringify(value, ctx, () => valueCommentDone = true, () => chompKeep = true);
       let ws = " ";
       if (keyComment || vsb || vcb) {
         ws = vsb ? "\n" : "";
@@ -1814,7 +1814,7 @@ var require_addPairToJSMap = __commonJS({
     "use strict";
     var log2 = require_log();
     var merge = require_merge();
-    var stringify = require_stringify();
+    var stringify2 = require_stringify();
     var identity = require_identity();
     var toJS = require_toJS();
     function addPairToJSMap(ctx, map, { key, value }) {
@@ -1851,7 +1851,7 @@ var require_addPairToJSMap = __commonJS({
       if (typeof jsKey !== "object")
         return String(jsKey);
       if (identity.isNode(key) && ctx?.doc) {
-        const strCtx = stringify.createStringifyContext(ctx.doc, {});
+        const strCtx = stringify2.createStringifyContext(ctx.doc, {});
         strCtx.anchors = /* @__PURE__ */ new Set();
         for (const node of ctx.anchors.keys())
           strCtx.anchors.add(node.anchor);
@@ -1923,16 +1923,16 @@ var require_stringifyCollection = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/stringify/stringifyCollection.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var stringify = require_stringify();
+    var stringify2 = require_stringify();
     var stringifyComment = require_stringifyComment();
     function stringifyCollection(collection, ctx, options) {
       const flow = ctx.inFlow ?? collection.flow;
-      const stringify2 = flow ? stringifyFlowCollection : stringifyBlockCollection;
-      return stringify2(collection, ctx, options);
+      const stringify3 = flow ? stringifyFlowCollection : stringifyBlockCollection;
+      return stringify3(collection, ctx, options);
     }
     __name(stringifyCollection, "stringifyCollection");
     function stringifyBlockCollection({ comment, items }, ctx, { blockItemPrefix, flowChars, itemIndent, onChompKeep, onComment }) {
-      const { indent, options: { commentString } } = ctx;
+      const { indent: indent2, options: { commentString } } = ctx;
       const itemCtx = Object.assign({}, ctx, { indent: itemIndent, type: null });
       let chompKeep = false;
       const lines = [];
@@ -1954,7 +1954,7 @@ var require_stringifyCollection = __commonJS({
           }
         }
         chompKeep = false;
-        let str2 = stringify.stringify(item, itemCtx, () => comment2 = null, () => chompKeep = true);
+        let str2 = stringify2.stringify(item, itemCtx, () => comment2 = null, () => chompKeep = true);
         if (comment2)
           str2 += stringifyComment.lineComment(str2, itemIndent, commentString(comment2));
         if (chompKeep && comment2)
@@ -1969,11 +1969,11 @@ var require_stringifyCollection = __commonJS({
         for (let i = 1; i < lines.length; ++i) {
           const line = lines[i];
           str += line ? `
-${indent}${line}` : "\n";
+${indent2}${line}` : "\n";
         }
       }
       if (comment) {
-        str += "\n" + stringifyComment.indentComment(commentString(comment), indent);
+        str += "\n" + stringifyComment.indentComment(commentString(comment), indent2);
         if (onComment)
           onComment();
       } else if (chompKeep && onChompKeep)
@@ -1982,7 +1982,7 @@ ${indent}${line}` : "\n";
     }
     __name(stringifyBlockCollection, "stringifyBlockCollection");
     function stringifyFlowCollection({ items }, ctx, { flowChars, itemIndent }) {
-      const { indent, indentStep, flowCollectionPadding: fcPadding, options: { commentString } } = ctx;
+      const { indent: indent2, indentStep, flowCollectionPadding: fcPadding, options: { commentString } } = ctx;
       itemIndent += indentStep;
       const itemCtx = Object.assign({}, ctx, {
         indent: itemIndent,
@@ -2022,7 +2022,7 @@ ${indent}${line}` : "\n";
         }
         if (comment)
           reqNewline = true;
-        let str = stringify.stringify(item, itemCtx, () => comment = null);
+        let str = stringify2.stringify(item, itemCtx, () => comment = null);
         reqNewline || (reqNewline = lines.length > linesAtValue || str.includes("\n"));
         if (i < items.length - 1) {
           str += ",";
@@ -2051,20 +2051,20 @@ ${indent}${line}` : "\n";
           let str = start;
           for (const line of lines)
             str += line ? `
-${indentStep}${indent}${line}` : "\n";
+${indentStep}${indent2}${line}` : "\n";
           return `${str}
-${indent}${end}`;
+${indent2}${end}`;
         } else {
           return `${start}${fcPadding}${lines.join(" ")}${fcPadding}${end}`;
         }
       }
     }
     __name(stringifyFlowCollection, "stringifyFlowCollection");
-    function addCommentBefore({ indent, options: { commentString } }, lines, comment, chompKeep) {
+    function addCommentBefore({ indent: indent2, options: { commentString } }, lines, comment, chompKeep) {
       if (comment && chompKeep)
         comment = comment.replace(/^\n+/, "");
       if (comment) {
-        const ic = stringifyComment.indentComment(commentString(comment), indent);
+        const ic = stringifyComment.indentComment(commentString(comment), indent2);
         lines.push(ic.trimStart());
       }
     }
@@ -3413,7 +3413,7 @@ var require_stringifyDocument = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/stringify/stringifyDocument.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var stringify = require_stringify();
+    var stringify2 = require_stringify();
     var stringifyComment = require_stringifyComment();
     function stringifyDocument(doc, options) {
       const lines = [];
@@ -3428,7 +3428,7 @@ var require_stringifyDocument = __commonJS({
       }
       if (hasDirectives)
         lines.push("---");
-      const ctx = stringify.createStringifyContext(doc, options);
+      const ctx = stringify2.createStringifyContext(doc, options);
       const { commentString } = ctx.options;
       if (doc.commentBefore) {
         if (lines.length !== 1)
@@ -3450,7 +3450,7 @@ var require_stringifyDocument = __commonJS({
           contentComment = doc.contents.comment;
         }
         const onChompKeep = contentComment ? void 0 : () => chompKeep = true;
-        let body = stringify.stringify(doc.contents, ctx, () => contentComment = null, onChompKeep);
+        let body = stringify2.stringify(doc.contents, ctx, () => contentComment = null, onChompKeep);
         if (contentComment)
           body += stringifyComment.lineComment(body, "", commentString(contentComment));
         if ((body[0] === "|" || body[0] === ">") && lines[lines.length - 1] === "---") {
@@ -3458,7 +3458,7 @@ var require_stringifyDocument = __commonJS({
         } else
           lines.push(body);
       } else {
-        lines.push(stringify.stringify(doc.contents, ctx));
+        lines.push(stringify2.stringify(doc.contents, ctx));
       }
       if (doc.directives?.docEnd) {
         if (doc.comment) {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path7, value) {
+      addIn(path9, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path7, value);
+          this.contents.addIn(path9, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path7) {
-        if (Collection.isEmptyPath(path7)) {
+      deleteIn(path9) {
+        if (Collection.isEmptyPath(path9)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path7) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path9) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path7, keepScalar) {
-        if (Collection.isEmptyPath(path7))
+      getIn(path9, keepScalar) {
+        if (Collection.isEmptyPath(path9))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path7, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path9, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path7) {
-        if (Collection.isEmptyPath(path7))
+      hasIn(path9) {
+        if (Collection.isEmptyPath(path9))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path7) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path9) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path7, value) {
-        if (Collection.isEmptyPath(path7)) {
+      setIn(path9, value) {
+        if (Collection.isEmptyPath(path9)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path7), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path9), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path7, value);
+          this.contents.setIn(path9, value);
         }
       }
       /**
@@ -4059,10 +4059,10 @@ var require_util_flow_indent_check = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/util-flow-indent-check.js"(exports) {
     "use strict";
     var utilContainsNewline = require_util_contains_newline();
-    function flowIndentCheck(indent, fc, onError) {
+    function flowIndentCheck(indent2, fc, onError) {
       if (fc?.type === "flow-collection") {
         const end = fc.end[0];
-        if (end.indent === indent && (end.source === "]" || end.source === "}") && utilContainsNewline.containsNewline(fc)) {
+        if (end.indent === indent2 && (end.source === "]" || end.source === "}") && utilContainsNewline.containsNewline(fc)) {
           const msg = "Flow end indicator should be more indented than parent";
           onError(end, "BAD_INDENT", msg, true);
         }
@@ -4588,17 +4588,17 @@ var require_resolve_block_scalar = __commonJS({
       let offset = scalar.offset + header.length;
       let contentStart = 0;
       for (let i = 0; i < chompStart; ++i) {
-        const [indent, content] = lines[i];
+        const [indent2, content] = lines[i];
         if (content === "" || content === "\r") {
-          if (header.indent === 0 && indent.length > trimIndent)
-            trimIndent = indent.length;
+          if (header.indent === 0 && indent2.length > trimIndent)
+            trimIndent = indent2.length;
         } else {
-          if (indent.length < trimIndent) {
+          if (indent2.length < trimIndent) {
             const message = "Block scalars with more-indented leading empty lines must use an explicit indentation indicator";
-            onError(offset + indent.length, "MISSING_CHAR", message);
+            onError(offset + indent2.length, "MISSING_CHAR", message);
           }
           if (header.indent === 0)
-            trimIndent = indent.length;
+            trimIndent = indent2.length;
           contentStart = i;
           if (trimIndent === 0 && !ctx.atRoot) {
             const message = "Block scalar values in collections must be indented";
@@ -4606,7 +4606,7 @@ var require_resolve_block_scalar = __commonJS({
           }
           break;
         }
-        offset += indent.length + content.length + 1;
+        offset += indent2.length + content.length + 1;
       }
       for (let i = lines.length - 1; i >= chompStart; --i) {
         if (lines[i][0].length > trimIndent)
@@ -4618,26 +4618,26 @@ var require_resolve_block_scalar = __commonJS({
       for (let i = 0; i < contentStart; ++i)
         value += lines[i][0].slice(trimIndent) + "\n";
       for (let i = contentStart; i < chompStart; ++i) {
-        let [indent, content] = lines[i];
-        offset += indent.length + content.length + 1;
+        let [indent2, content] = lines[i];
+        offset += indent2.length + content.length + 1;
         const crlf = content[content.length - 1] === "\r";
         if (crlf)
           content = content.slice(0, -1);
-        if (content && indent.length < trimIndent) {
+        if (content && indent2.length < trimIndent) {
           const src = header.indent ? "explicit indentation indicator" : "first line";
           const message = `Block scalar lines must not be less indented than their ${src}`;
           onError(offset - content.length - (crlf ? 2 : 1), "BAD_INDENT", message);
-          indent = "";
+          indent2 = "";
         }
         if (type === Scalar.Scalar.BLOCK_LITERAL) {
-          value += sep + indent.slice(trimIndent) + content;
+          value += sep + indent2.slice(trimIndent) + content;
           sep = "\n";
-        } else if (indent.length > trimIndent || content[0] === "	") {
+        } else if (indent2.length > trimIndent || content[0] === "	") {
           if (sep === " ")
             sep = "\n";
           else if (!prevMoreIndented && sep === "\n")
             sep = "\n\n";
-          value += sep + indent.slice(trimIndent) + content;
+          value += sep + indent2.slice(trimIndent) + content;
           sep = "\n";
           prevMoreIndented = true;
         } else if (content === "") {
@@ -4674,7 +4674,7 @@ var require_resolve_block_scalar = __commonJS({
       }
       const { source } = props[0];
       const mode = source[0];
-      let indent = 0;
+      let indent2 = 0;
       let chomp = "";
       let error = -1;
       for (let i = 1; i < source.length; ++i) {
@@ -4683,8 +4683,8 @@ var require_resolve_block_scalar = __commonJS({
           chomp = ch;
         else {
           const n = Number(ch);
-          if (!indent && n)
-            indent = n;
+          if (!indent2 && n)
+            indent2 = n;
           else if (error === -1)
             error = offset + i;
         }
@@ -4725,7 +4725,7 @@ var require_resolve_block_scalar = __commonJS({
           }
         }
       }
-      return { mode, indent, chomp, comment, length };
+      return { mode, indent: indent2, chomp, comment, length };
     }
     __name(parseBlockScalarHeader, "parseBlockScalarHeader");
     function splitLines(source) {
@@ -5482,15 +5482,15 @@ var require_cst_scalar = __commonJS({
     }
     __name(resolveAsScalar, "resolveAsScalar");
     function createScalarToken(value, context) {
-      const { implicitKey = false, indent, inFlow = false, offset = -1, type = "PLAIN" } = context;
+      const { implicitKey = false, indent: indent2, inFlow = false, offset = -1, type = "PLAIN" } = context;
       const source = stringifyString.stringifyString({ type, value }, {
         implicitKey,
-        indent: indent > 0 ? " ".repeat(indent) : "",
+        indent: indent2 > 0 ? " ".repeat(indent2) : "",
         inFlow,
         options: { blockQuote: true, lineWidth: -1 }
       });
       const end = context.end ?? [
-        { type: "newline", offset: -1, indent, source: "\n" }
+        { type: "newline", offset: -1, indent: indent2, source: "\n" }
       ];
       switch (source[0]) {
         case "|":
@@ -5499,26 +5499,26 @@ var require_cst_scalar = __commonJS({
           const head = source.substring(0, he);
           const body = source.substring(he + 1) + "\n";
           const props = [
-            { type: "block-scalar-header", offset, indent, source: head }
+            { type: "block-scalar-header", offset, indent: indent2, source: head }
           ];
           if (!addEndtoBlockProps(props, end))
-            props.push({ type: "newline", offset: -1, indent, source: "\n" });
-          return { type: "block-scalar", offset, indent, props, source: body };
+            props.push({ type: "newline", offset: -1, indent: indent2, source: "\n" });
+          return { type: "block-scalar", offset, indent: indent2, props, source: body };
         }
         case '"':
-          return { type: "double-quoted-scalar", offset, indent, source, end };
+          return { type: "double-quoted-scalar", offset, indent: indent2, source, end };
         case "'":
-          return { type: "single-quoted-scalar", offset, indent, source, end };
+          return { type: "single-quoted-scalar", offset, indent: indent2, source, end };
         default:
-          return { type: "scalar", offset, indent, source, end };
+          return { type: "scalar", offset, indent: indent2, source, end };
       }
     }
     __name(createScalarToken, "createScalarToken");
     function setScalarValue(token, value, context = {}) {
       let { afterKey = false, implicitKey = false, inFlow = false, type } = context;
-      let indent = "indent" in token ? token.indent : null;
-      if (afterKey && typeof indent === "number")
-        indent += 2;
+      let indent2 = "indent" in token ? token.indent : null;
+      if (afterKey && typeof indent2 === "number")
+        indent2 += 2;
       if (!type)
         switch (token.type) {
           case "single-quoted-scalar":
@@ -5538,8 +5538,8 @@ var require_cst_scalar = __commonJS({
             type = "PLAIN";
         }
       const source = stringifyString.stringifyString({ type, value }, {
-        implicitKey: implicitKey || indent === null,
-        indent: indent !== null && indent > 0 ? " ".repeat(indent) : "",
+        implicitKey: implicitKey || indent2 === null,
+        indent: indent2 !== null && indent2 > 0 ? " ".repeat(indent2) : "",
         inFlow,
         options: { blockQuote: true, lineWidth: -1 }
       });
@@ -5571,16 +5571,16 @@ var require_cst_scalar = __commonJS({
         token.source = body;
       } else {
         const { offset } = token;
-        const indent = "indent" in token ? token.indent : -1;
+        const indent2 = "indent" in token ? token.indent : -1;
         const props = [
-          { type: "block-scalar-header", offset, indent, source: head }
+          { type: "block-scalar-header", offset, indent: indent2, source: head }
         ];
         if (!addEndtoBlockProps(props, "end" in token ? token.end : void 0))
-          props.push({ type: "newline", offset: -1, indent, source: "\n" });
+          props.push({ type: "newline", offset: -1, indent: indent2, source: "\n" });
         for (const key of Object.keys(token))
           if (key !== "type" && key !== "offset")
             delete token[key];
-        Object.assign(token, { type: "block-scalar", indent, props, source: body });
+        Object.assign(token, { type: "block-scalar", indent: indent2, props, source: body });
       }
     }
     __name(setBlockScalarValue, "setBlockScalarValue");
@@ -5627,12 +5627,12 @@ var require_cst_scalar = __commonJS({
           break;
         }
         default: {
-          const indent = "indent" in token ? token.indent : -1;
+          const indent2 = "indent" in token ? token.indent : -1;
           const end = "end" in token && Array.isArray(token.end) ? token.end.filter((st) => st.type === "space" || st.type === "comment" || st.type === "newline") : [];
           for (const key of Object.keys(token))
             if (key !== "type" && key !== "offset")
               delete token[key];
-          Object.assign(token, { type, indent, source, end });
+          Object.assign(token, { type, indent: indent2, source, end });
         }
       }
     }
@@ -5647,7 +5647,7 @@ var require_cst_scalar = __commonJS({
 var require_cst_stringify = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/parse/cst-stringify.js"(exports) {
     "use strict";
-    var stringify = /* @__PURE__ */ __name((cst) => "type" in cst ? stringifyToken(cst) : stringifyItem(cst), "stringify");
+    var stringify2 = /* @__PURE__ */ __name((cst) => "type" in cst ? stringifyToken(cst) : stringifyItem(cst), "stringify");
     function stringifyToken(token) {
       switch (token.type) {
         case "block-scalar": {
@@ -5702,7 +5702,7 @@ var require_cst_stringify = __commonJS({
       return res;
     }
     __name(stringifyItem, "stringifyItem");
-    exports.stringify = stringify;
+    exports.stringify = stringify2;
   }
 });
 
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path7) => {
+    visit.itemAtPath = (cst, path9) => {
       let item = cst;
-      for (const [field, index] of path7) {
+      for (const [field, index] of path9) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path7) => {
-      const parent = visit.itemAtPath(cst, path7.slice(0, -1));
-      const field = path7[path7.length - 1][0];
+    visit.parentCollection = (cst, path9) => {
+      const parent = visit.itemAtPath(cst, path9.slice(0, -1));
+      const field = path9[path9.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path7, item, visitor) {
-      let ctrl = visitor(item, path7);
+    function _visit(path9, item, visitor) {
+      let ctrl = visitor(item, path9);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path7.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path9.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path7);
+            ctrl = ctrl(item, path9);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path7) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path9) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -5949,15 +5949,15 @@ var require_lexer = __commonJS({
       continueScalar(offset) {
         let ch = this.buffer[offset];
         if (this.indentNext > 0) {
-          let indent = 0;
+          let indent2 = 0;
           while (ch === " ")
-            ch = this.buffer[++indent + offset];
+            ch = this.buffer[++indent2 + offset];
           if (ch === "\r") {
-            const next = this.buffer[indent + offset + 1];
+            const next = this.buffer[indent2 + offset + 1];
             if (next === "\n" || !next && !this.atEnd)
-              return offset + indent + 1;
+              return offset + indent2 + 1;
           }
-          return ch === "\n" || indent >= this.indentNext || !ch && !this.atEnd ? offset + indent : -1;
+          return ch === "\n" || indent2 >= this.indentNext || !ch && !this.atEnd ? offset + indent2 : -1;
         }
         if (ch === "-" || ch === ".") {
           const dt = this.buffer.substr(offset, 3);
@@ -6126,12 +6126,12 @@ var require_lexer = __commonJS({
       }
       *parseFlowCollection() {
         let nl, sp;
-        let indent = -1;
+        let indent2 = -1;
         do {
           nl = yield* this.pushNewline();
           if (nl > 0) {
             sp = yield* this.pushSpaces(false);
-            this.indentValue = indent = sp;
+            this.indentValue = indent2 = sp;
           } else {
             sp = 0;
           }
@@ -6140,8 +6140,8 @@ var require_lexer = __commonJS({
         const line = this.getLine();
         if (line === null)
           return this.setNext("flow");
-        if (indent !== -1 && indent < this.indentNext && line[0] !== "#" || indent === 0 && (line.startsWith("---") || line.startsWith("...")) && isEmpty(line[3])) {
-          const atFlowEndMarker = indent === this.indentNext - 1 && this.flowLevel === 1 && (line[0] === "]" || line[0] === "}");
+        if (indent2 !== -1 && indent2 < this.indentNext && line[0] !== "#" || indent2 === 0 && (line.startsWith("---") || line.startsWith("...")) && isEmpty(line[3])) {
+          const atFlowEndMarker = indent2 === this.indentNext - 1 && this.flowLevel === 1 && (line[0] === "]" || line[0] === "}");
           if (!atFlowEndMarker) {
             this.flowLevel = 0;
             yield cst.FLOW_END;
@@ -6249,16 +6249,16 @@ var require_lexer = __commonJS({
       }
       *parseBlockScalar() {
         let nl = this.pos - 1;
-        let indent = 0;
+        let indent2 = 0;
         let ch;
         loop: for (let i2 = this.pos; ch = this.buffer[i2]; ++i2) {
           switch (ch) {
             case " ":
-              indent += 1;
+              indent2 += 1;
               break;
             case "\n":
               nl = i2;
-              indent = 0;
+              indent2 = 0;
               break;
             case "\r": {
               const next = this.buffer[i2 + 1];
@@ -6274,9 +6274,9 @@ var require_lexer = __commonJS({
         }
         if (!ch && !this.atEnd)
           return this.setNext("block-scalar");
-        if (indent >= this.indentNext) {
+        if (indent2 >= this.indentNext) {
           if (this.blockScalarIndent === -1)
-            this.indentNext = indent;
+            this.indentNext = indent2;
           else {
             this.indentNext = this.blockScalarIndent + (this.indentNext === 0 ? 1 : this.indentNext);
           }
@@ -6309,7 +6309,7 @@ var require_lexer = __commonJS({
             const lastChar = i2;
             while (ch2 === " ")
               ch2 = this.buffer[--i2];
-            if (ch2 === "\n" && i2 >= this.pos && i2 + 1 + indent > lastChar)
+            if (ch2 === "\n" && i2 >= this.pos && i2 + 1 + indent2 > lastChar)
               nl = i2;
             else
               break;
@@ -7338,10 +7338,10 @@ var require_parser = __commonJS({
         }
         return null;
       }
-      atIndentedComment(start, indent) {
+      atIndentedComment(start, indent2) {
         if (this.type !== "comment")
           return false;
-        if (this.indent <= indent)
+        if (this.indent <= indent2)
           return false;
         return start.every((st) => st.type === "newline" || st.type === "space");
       }
@@ -7457,7 +7457,7 @@ var require_public_api = __commonJS({
       return doc.toJS(Object.assign({ reviver: _reviver }, options));
     }
     __name(parse3, "parse");
-    function stringify(value, replacer, options) {
+    function stringify2(value, replacer, options) {
       let _replacer = null;
       if (typeof replacer === "function" || Array.isArray(replacer)) {
         _replacer = replacer;
@@ -7467,8 +7467,8 @@ var require_public_api = __commonJS({
       if (typeof options === "string")
         options = options.length;
       if (typeof options === "number") {
-        const indent = Math.round(options);
-        options = indent < 1 ? void 0 : indent > 8 ? { indent: 8 } : { indent };
+        const indent2 = Math.round(options);
+        options = indent2 < 1 ? void 0 : indent2 > 8 ? { indent: 8 } : { indent: indent2 };
       }
       if (value === void 0) {
         const { keepUndefined } = options ?? replacer ?? {};
@@ -7479,11 +7479,11 @@ var require_public_api = __commonJS({
         return value.toString(options);
       return new Document.Document(value, _replacer, options).toString(options);
     }
-    __name(stringify, "stringify");
+    __name(stringify2, "stringify");
     exports.parse = parse3;
     exports.parseAllDocuments = parseAllDocuments;
     exports.parseDocument = parseDocument;
-    exports.stringify = stringify;
+    exports.stringify = stringify2;
   }
 });
 
@@ -7543,12 +7543,76 @@ var require_dist = __commonJS({
 import { spawn } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
 import { accessSync, constants, existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
-import { mkdir as mkdir2, readFile as readFile3, rename, writeFile } from "node:fs/promises";
-import { homedir as homedir2 } from "node:os";
-import path6 from "node:path";
+import { mkdir as mkdir3, readFile as readFile3, rename, stat as stat4, writeFile } from "node:fs/promises";
+import { homedir as homedir2, userInfo } from "node:os";
+import path8 from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
+
+// src/shared/client.ts
+import { connect } from "node:net";
+
+// src/shared/ndjson.ts
+var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
+var NdjsonError = class extends Error {
+  static {
+    __name(this, "NdjsonError");
+  }
+  name = "NdjsonError";
+};
+function encode(message) {
+  return `${JSON.stringify(message)}
+`;
+}
+__name(encode, "encode");
+var NdjsonDecoder = class {
+  static {
+    __name(this, "NdjsonDecoder");
+  }
+  #buffer = "";
+  #maxLineLength;
+  constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
+    this.#maxLineLength = maxLineLength;
+  }
+  /**
+   * Feeds a chunk and returns the values of every line it completes.
+   * Blank lines are skipped. Throws {@link NdjsonError} on a malformed line or
+   * when a line exceeds the length limit; the decoder must then be discarded.
+   */
+  push(chunk) {
+    this.#buffer += chunk;
+    const values = [];
+    let newline = this.#buffer.indexOf("\n");
+    while (newline !== -1) {
+      const line = this.#buffer.slice(0, newline).trim();
+      this.#buffer = this.#buffer.slice(newline + 1);
+      if (line.length > this.#maxLineLength) {
+        throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
+      }
+      if (line !== "") {
+        values.push(parseLine(line));
+      }
+      newline = this.#buffer.indexOf("\n");
+    }
+    if (this.#buffer.length > this.#maxLineLength) {
+      throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
+    }
+    return values;
+  }
+  /** True when a partial line is buffered (the stream ended mid-message). */
+  get hasPartialLine() {
+    return this.#buffer.trim() !== "";
+  }
+};
+function parseLine(line) {
+  try {
+    return JSON.parse(line);
+  } catch (error) {
+    throw new NdjsonError(`malformed JSON line: ${error.message}`);
+  }
+}
+__name(parseLine, "parseLine");
 
 // src/shared/config.ts
 var import_yaml = __toESM(require_dist(), 1);
@@ -8112,17 +8176,17 @@ function parseHtml(source) {
     i = end + 1;
     if (tag.startsWith("/")) {
       const name2 = tag.slice(1).trim().toLowerCase();
-      const open2 = stack.pop();
-      if (open2 === void 0 || open2.name !== name2) {
+      const open4 = stack.pop();
+      if (open4 === void 0 || open4.name !== name2) {
         throw new FormatError(`</${name2}> does not close the open tag`);
       }
-      if (open2.type === "") {
+      if (open4.type === "") {
         continue;
       }
-      if (!(open2.name === "code" && stack.at(-1)?.name === "pre" && open2.extra.language)) {
-        out.add(open2.type, open2.start, open2.extra);
+      if (!(open4.name === "code" && stack.at(-1)?.name === "pre" && open4.extra.language)) {
+        out.add(open4.type, open4.start, open4.extra);
       } else {
-        stack.at(-1).extra.language = open2.extra.language;
+        stack.at(-1).extra.language = open4.extra.language;
       }
       continue;
     }
@@ -8145,7 +8209,7 @@ function parseHtml(source) {
     }
     stack.push(opened);
   }
-  const unclosed = stack.filter((open2) => open2.type !== "");
+  const unclosed = stack.filter((open4) => open4.type !== "");
   if (unclosed.length > 0) {
     throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
   }
@@ -9276,6 +9340,17 @@ async function loadConfig(file = defaultConfigPath()) {
   );
 }
 __name(loadConfig, "loadConfig");
+async function loadClientConfig(file = defaultConfigPath(), env = process.env) {
+  if (env.TELECLAUDE_SOCKET) {
+    try {
+      await stat(file);
+    } catch {
+      return withRemoteFromEnv(void 0, env);
+    }
+  }
+  return withRemoteFromEnv(await loadConfig(file), env);
+}
+__name(loadClientConfig, "loadClientConfig");
 function mergeManaged(root, managed, managedBy) {
   let raw;
   try {
@@ -9382,6 +9457,20 @@ function parseConfigBody(text2, source, managed, options) {
           `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`
         );
       }
+      if (bot.remote !== void 0) {
+        if (bot["api-key"] !== void 0) {
+          throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
+        }
+        rejectUnknownKeys(bot, ["remote", "wrapper"], where);
+        const canonical2 = canonicalBotName(environment, name);
+        bots.set(
+          canonical2,
+          remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
+            ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) }
+          })
+        );
+        continue;
+      }
       rejectUnknownKeys(
         bot,
         [
@@ -9419,10 +9508,12 @@ function parseConfigBody(text2, source, managed, options) {
           "apps",
           "github",
           "inline",
-          "wrapper"
+          "wrapper",
+          "share"
         ],
         where
       );
+      const share2 = bot.share === void 0 || bot.share === null ? void 0 : parseShare(bot.share, `${where}.share`);
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const welcome = bot.welcome === void 0 || bot.welcome === null ? void 0 : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
       const guard = bot.guard === void 0 || bot.guard === null ? void 0 : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
@@ -9619,6 +9710,7 @@ function parseConfigBody(text2, source, managed, options) {
         ...apps !== void 0 && { apps },
         ...github !== void 0 && { github },
         ...inline2 !== void 0 && { inline: inline2 },
+        ...share2 !== void 0 && { share: share2 },
         ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
       });
     }
@@ -9768,7 +9860,7 @@ function parseCommandEntries(value, where, options = {}) {
   return commands;
 }
 __name(parseCommandEntries, "parseCommandEntries");
-function checkHandlerFiles(dir, run2, at) {
+function checkHandlerFiles(dir, run3, at) {
   let info;
   try {
     info = statSync(dir);
@@ -9778,10 +9870,10 @@ function checkHandlerFiles(dir, run2, at) {
   if (!info.isDirectory()) {
     throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
   }
-  if (typeof run2 !== "string" || run2.trim() === "" || path.isAbsolute(run2) || run2.split(/[\\/]/).includes("..")) {
+  if (typeof run3 !== "string" || run3.trim() === "" || path.isAbsolute(run3) || run3.split(/[\\/]/).includes("..")) {
     throw new ConfigError(`${at}.run must be a file in the handler's folder`);
   }
-  const file = path.join(dir, run2.trim());
+  const file = path.join(dir, run3.trim());
   let isFile = false;
   try {
     isFile = statSync(file).isFile();
@@ -9791,7 +9883,7 @@ function checkHandlerFiles(dir, run2, at) {
   if (!isFile) {
     throw new ConfigError(`${at}.run: ${file} is not a file`);
   }
-  return run2.trim();
+  return run3.trim();
 }
 __name(checkHandlerFiles, "checkHandlerFiles");
 function checkHandlerArgs(args, at) {
@@ -9832,7 +9924,7 @@ function parseCodeCommand(map, at, baseDir) {
   } else {
     throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
   }
-  const run2 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
+  const run3 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access = checkCodeAccess(map.access, `${at}.access`);
   const limits = {
@@ -9867,7 +9959,7 @@ function parseCodeCommand(map, at, baseDir) {
       limits.storageBytes = bytes;
     }
   }
-  return { handler: { type: "code", dir, run: run2, args }, access, limits };
+  return { handler: { type: "code", dir, run: run3, args }, access, limits };
 }
 __name(parseCodeCommand, "parseCodeCommand");
 function checkCodeSpec(value, at) {
@@ -9878,7 +9970,7 @@ function checkCodeSpec(value, at) {
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
-  const run2 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
+  const run3 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access = checkCodeAccess(map.access, `${at}.access`);
   const limits = expectMap2(map.limits, `${at}.limits`);
@@ -9888,7 +9980,7 @@ function checkCodeSpec(value, at) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
   return {
-    handler: { type: "code", dir: handler.dir, run: run2, args },
+    handler: { type: "code", dir: handler.dir, run: run3, args },
     access,
     limits: {
       rate: { count: rate.count, windowMs: rate.windowMs },
@@ -9980,6 +10072,97 @@ function expectMap2(value, where) {
   return value;
 }
 __name(expectMap2, "expectMap");
+var OS_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
+var MAX_SHARED_SOCKET = 100;
+function parseSocketPath(value, where) {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new ConfigError(`${where}: socket must be the socket's path`);
+  }
+  const socket = normaliseDir(value.trim(), `${where}.socket`);
+  if (Buffer.byteLength(socket) > MAX_SHARED_SOCKET) {
+    throw new ConfigError(`${where}: the socket path is longer than ${MAX_SHARED_SOCKET} bytes`);
+  }
+  return socket;
+}
+__name(parseSocketPath, "parseSocketPath");
+function parseShare(value, where) {
+  const map = expectMap2(value, where);
+  rejectUnknownKeys(map, ["socket", "group", "users"], where);
+  const socket = parseSocketPath(map.socket, where);
+  if (typeof map.group !== "string" || !OS_NAME.test(map.group)) {
+    throw new ConfigError(`${where}: group must name an OS group`);
+  }
+  let users;
+  if (map.users !== void 0) {
+    if (!Array.isArray(map.users) || map.users.length === 0 || !map.users.every((user) => typeof user === "string" && OS_NAME.test(user))) {
+      throw new ConfigError(`${where}: users must list OS user names`);
+    }
+    users = map.users;
+  }
+  return { socket, group: map.group, ...users !== void 0 && { users } };
+}
+__name(parseShare, "parseShare");
+function parseRemote(value, where) {
+  const map = expectMap2(value, where);
+  rejectUnknownKeys(map, ["socket"], where);
+  return { socket: parseSocketPath(map.socket, where) };
+}
+__name(parseRemote, "parseRemote");
+function remoteBot(environment, name, remote, extra = {}) {
+  return {
+    name: canonicalBotName(environment, name),
+    environment,
+    configName: name,
+    fileKey: botFileKey(environment, name),
+    // No token: the sidecar holds it, and nothing here talks to Telegram.
+    token: new Secret(""),
+    ownerId: 0,
+    setupMode: false,
+    retentionMs: DEFAULT_RETENTION_MS,
+    staleAfterMs: DEFAULT_STALE_AFTER_MS,
+    commands: /* @__PURE__ */ new Map(),
+    confirm: "destructive",
+    telemetry: DEFAULT_TELEMETRY,
+    pinsFrom: parsePinsFrom(void 0, name),
+    quietNotices: true,
+    permissionRelay: false,
+    permissionRelayTimeoutMs: DEFAULT_PERMISSION_RELAY_TIMEOUT_MS,
+    sidecarScope: false,
+    alerts: DEFAULT_ALERTS,
+    tags: [],
+    remote,
+    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper }
+  };
+}
+__name(remoteBot, "remoteBot");
+function withRemoteFromEnv(config, env = process.env) {
+  const socket = env.TELECLAUDE_SOCKET;
+  if (socket === void 0 || socket === "") {
+    if (config === void 0) {
+      throw new ConfigError("no config file, and TELECLAUDE_SOCKET is not set");
+    }
+    return config;
+  }
+  const named = env.TELECLAUDE_BOT;
+  if (named === void 0 || named === "") {
+    throw new ConfigError("TELECLAUDE_SOCKET needs TELECLAUDE_BOT, the bot's name");
+  }
+  const environment = named.startsWith("test:") ? "test" : "production";
+  const name = environment === "test" ? named.slice(5) : named;
+  if (!BOT_NAME.test(name)) {
+    throw new ConfigError("TELECLAUDE_BOT: bot names may contain only letters, digits, _ and -");
+  }
+  const bot = remoteBot(environment, name, {
+    socket: parseSocketPath(socket, "TELECLAUDE_SOCKET")
+  });
+  const bots = new Map(config?.bots ?? []);
+  bots.set(bot.name, bot);
+  return {
+    ...config ?? { projects: /* @__PURE__ */ new Map() },
+    bots
+  };
+}
+__name(withRemoteFromEnv, "withRemoteFromEnv");
 function parseSidecar(value, base, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["scope"], where);
@@ -11367,73 +11550,6 @@ function botList(config) {
 }
 __name(botList, "botList");
 
-// src/shared/sidecar.ts
-import { fileURLToPath } from "node:url";
-
-// src/shared/client.ts
-import { connect } from "node:net";
-
-// src/shared/ndjson.ts
-var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
-var NdjsonError = class extends Error {
-  static {
-    __name(this, "NdjsonError");
-  }
-  name = "NdjsonError";
-};
-function encode(message) {
-  return `${JSON.stringify(message)}
-`;
-}
-__name(encode, "encode");
-var NdjsonDecoder = class {
-  static {
-    __name(this, "NdjsonDecoder");
-  }
-  #buffer = "";
-  #maxLineLength;
-  constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
-    this.#maxLineLength = maxLineLength;
-  }
-  /**
-   * Feeds a chunk and returns the values of every line it completes.
-   * Blank lines are skipped. Throws {@link NdjsonError} on a malformed line or
-   * when a line exceeds the length limit; the decoder must then be discarded.
-   */
-  push(chunk) {
-    this.#buffer += chunk;
-    const values = [];
-    let newline = this.#buffer.indexOf("\n");
-    while (newline !== -1) {
-      const line = this.#buffer.slice(0, newline).trim();
-      this.#buffer = this.#buffer.slice(newline + 1);
-      if (line.length > this.#maxLineLength) {
-        throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
-      }
-      if (line !== "") {
-        values.push(parseLine(line));
-      }
-      newline = this.#buffer.indexOf("\n");
-    }
-    if (this.#buffer.length > this.#maxLineLength) {
-      throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
-    }
-    return values;
-  }
-  /** True when a partial line is buffered (the stream ended mid-message). */
-  get hasPartialLine() {
-    return this.#buffer.trim() !== "";
-  }
-};
-function parseLine(line) {
-  try {
-    return JSON.parse(line);
-  } catch (error) {
-    throw new NdjsonError(`malformed JSON line: ${error.message}`);
-  }
-}
-__name(parseLine, "parseLine");
-
 // src/shared/chat-actions.ts
 var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
@@ -11447,6 +11563,7 @@ var LIMITS = {
   inlinePlaceholder: 256
 };
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
+var TRANSFER_CHUNK_BYTES = 512 * 1024;
 var ProtocolError = class extends Error {
   static {
     __name(this, "ProtocolError");
@@ -11599,7 +11716,12 @@ var SidecarConnection = class _SidecarConnection {
         ...message.apps !== void 0 && { apps: message.apps },
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
-        ...message.wrap !== void 0 && { wrap: message.wrap }
+        ...message.wrap !== void 0 && { wrap: message.wrap },
+        ...message.challenge !== void 0 && { challenge: message.challenge },
+        ...message.principal !== void 0 && { principal: message.principal },
+        ...message.transfer !== void 0 && { transfer: message.transfer },
+        ...message.chunk !== void 0 && { chunk: message.chunk },
+        ...message.botSettings !== void 0 && { botSettings: message.botSettings }
       });
     } else {
       pending.reject(new SidecarError(message.error, message.message));
@@ -11620,13 +11742,107 @@ var SidecarConnection = class _SidecarConnection {
   }
 };
 
+// src/shared/share.ts
+import { execFile } from "node:child_process";
+import { lstat, open, rm } from "node:fs/promises";
+import path2 from "node:path";
+import { promisify } from "node:util";
+var run = promisify(execFile);
+function proofPath(socket, nonce) {
+  return path2.join(path2.dirname(socket), `.proof-${nonce}`);
+}
+__name(proofPath, "proofPath");
+async function writeProof(socket, nonce) {
+  if (!/^[0-9a-f]{32}$/.test(nonce)) {
+    throw new Error("the sidecar sent an invalid challenge");
+  }
+  const file = proofPath(socket, nonce);
+  const handle = await open(file, "wx", 384);
+  await handle.close();
+  return file;
+}
+__name(writeProof, "writeProof");
+async function groupId(name) {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) {
+    return void 0;
+  }
+  try {
+    const { stdout } = await run("getent", ["group", name], { timeout: 5e3 });
+    const gid = Number(stdout.split(":")[2]);
+    return Number.isSafeInteger(gid) ? gid : void 0;
+  } catch {
+  }
+  try {
+    const { stdout } = await run("dscl", [".", "-read", `/Groups/${name}`, "PrimaryGroupID"], {
+      timeout: 5e3
+    });
+    const gid = Number(stdout.split(":")[1]?.trim());
+    return Number.isSafeInteger(gid) ? gid : void 0;
+  } catch {
+    return void 0;
+  }
+}
+__name(groupId, "groupId");
+async function ownGroups() {
+  try {
+    const { stdout } = await run("id", ["-G"], { timeout: 5e3 });
+    return stdout.trim().split(/\s+/).map(Number).filter((gid) => Number.isSafeInteger(gid));
+  } catch {
+    return [];
+  }
+}
+__name(ownGroups, "ownGroups");
+function shareDirProblems(facts, uid, gid) {
+  if (facts.isSymbolicLink || !facts.isDirectory) {
+    return ["is not a folder"];
+  }
+  const problems = [];
+  if (facts.uid !== uid) {
+    problems.push("belongs to another user (the sidecar's user must own it)");
+  }
+  if (facts.gid !== gid) {
+    problems.push("belongs to another group");
+  }
+  if ((facts.mode & 56) !== 56) {
+    problems.push("does not let the group enter it and create files (g+rwx)");
+  }
+  if ((facts.mode & 7) !== 0) {
+    problems.push("is open to users outside the group (o-rwx)");
+  }
+  if ((facts.mode & 512) === 0) {
+    problems.push("is not sticky, so members could remove each other's files (+t)");
+  }
+  return problems;
+}
+__name(shareDirProblems, "shareDirProblems");
+var SHARE_DIR_MODE = 2040;
+async function shareDirFacts(dir) {
+  try {
+    const info = await lstat(dir);
+    return {
+      isDirectory: info.isDirectory(),
+      isSymbolicLink: info.isSymbolicLink(),
+      uid: info.uid,
+      gid: info.gid,
+      mode: info.mode & 4095
+    };
+  } catch {
+    return void 0;
+  }
+}
+__name(shareDirFacts, "shareDirFacts");
+
+// src/shared/sidecar.ts
+import { rm as rm2 } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
 // src/shared/launcher.ts
 import { spawn as nodeSpawn } from "node:child_process";
-import { appendFile, open, stat as stat2 } from "node:fs/promises";
+import { appendFile, open as open2, stat as stat2 } from "node:fs/promises";
 
 // src/shared/scope.ts
 import { existsSync } from "node:fs";
-import path2 from "node:path";
+import path3 from "node:path";
 var SCOPE_PREFIX = "teleclaude-sidecar-";
 function escapeUnitName(text2) {
   let out = "";
@@ -11662,7 +11878,7 @@ function canUseScope(host = realHost()) {
     return true;
   }
   const runtime = host.env.XDG_RUNTIME_DIR;
-  return runtime !== void 0 && runtime !== "" && host.exists(path2.join(runtime, "bus"));
+  return runtime !== void 0 && runtime !== "" && host.exists(path3.join(runtime, "bus"));
 }
 __name(canUseScope, "canUseScope");
 function scopeCommand(unit, command) {
@@ -11704,7 +11920,7 @@ async function connectOrStart(options) {
   const start = /* @__PURE__ */ __name(async (argv) => {
     const [executable, ...args] = argv;
     const state = {};
-    const log2 = await open(options.logPath, "a", 384);
+    const log2 = await open2(options.logPath, "a", 384);
     try {
       const child = spawn2(executable, args, {
         detached: true,
@@ -11788,7 +12004,7 @@ async function logSize(file) {
 __name(logSize, "logSize");
 async function readFrom(file, offset) {
   try {
-    const handle = await open(file, "r");
+    const handle = await open2(file, "r");
     try {
       const buffer = Buffer.alloc(64 * 1024);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
@@ -11804,34 +12020,34 @@ __name(readFrom, "readFrom");
 
 // src/shared/paths.ts
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir } from "node:fs/promises";
+import { chmod, lstat as lstat2, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import path3 from "node:path";
+import path4 from "node:path";
 var MAX_SOCKET_PATH = 100;
 function runtimeDir(env = process.env) {
   if (env.XDG_RUNTIME_DIR) {
-    return path3.join(env.XDG_RUNTIME_DIR, "teleclaude");
+    return path4.join(env.XDG_RUNTIME_DIR, "teleclaude");
   }
   const uid = process.getuid?.() ?? "user";
-  return path3.join(tmpdir(), `teleclaude-${uid}`);
+  return path4.join(tmpdir(), `teleclaude-${uid}`);
 }
 __name(runtimeDir, "runtimeDir");
 function botPaths(bot, dir = runtimeDir()) {
-  let socket = path3.join(dir, `${bot}.sock`);
+  let socket = path4.join(dir, `${bot}.sock`);
   if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
     const digest = createHash("sha256").update(bot).digest("hex").slice(0, 16);
-    socket = path3.join(dir, `${digest}.sock`);
+    socket = path4.join(dir, `${digest}.sock`);
   }
   return {
     socket,
-    lock: path3.join(dir, `${bot}.lock`),
-    log: path3.join(dir, `${bot}.log`)
+    lock: path4.join(dir, `${bot}.lock`),
+    log: path4.join(dir, `${bot}.log`)
   };
 }
 __name(botPaths, "botPaths");
 async function ensureRuntimeDir(dir = runtimeDir()) {
   await mkdir(dir, { recursive: true, mode: 448 });
-  const info = await lstat(dir);
+  const info = await lstat2(dir);
   if (!info.isDirectory() || info.isSymbolicLink()) {
     throw new Error(`${dir} is not a directory`);
   }
@@ -11903,12 +12119,49 @@ __name(sidecarEnv, "sidecarEnv");
 
 // src/shared/sidecar.ts
 async function resolveTarget(projectDir, botName) {
-  const config = await loadConfig();
+  const config = await loadClientConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
   await ensureRuntimeDir();
-  return { bot, paths: botPaths(bot.fileKey), configWarnings: config.warnings ?? [] };
+  return { bot, paths: targetPaths(bot), configWarnings: config.warnings ?? [] };
 }
 __name(resolveTarget, "resolveTarget");
+function targetPaths(bot) {
+  const paths = botPaths(bot.fileKey);
+  return bot.remote === void 0 ? paths : { ...paths, socket: bot.remote.socket };
+}
+__name(targetPaths, "targetPaths");
+async function connectToBot(bot) {
+  const socket = targetPaths(bot).socket;
+  const connection = await SidecarConnection.connect(socket);
+  if (bot.remote !== void 0) {
+    try {
+      await proveUser(connection, socket);
+    } catch (error) {
+      connection.close();
+      throw error;
+    }
+  }
+  return connection;
+}
+__name(connectToBot, "connectToBot");
+async function proveUser(connection, socket) {
+  const sessionId = "auth";
+  const { challenge } = await connection.request({ type: "auth-challenge", sessionId });
+  if (challenge === void 0) {
+    throw new Error("the sidecar sent no challenge");
+  }
+  const file = await writeProof(socket, challenge.nonce);
+  try {
+    const { principal } = await connection.request({ type: "auth-prove", sessionId });
+    if (principal === void 0) {
+      throw new Error("the sidecar did not say who this is");
+    }
+    return principal.user;
+  } finally {
+    await rm2(file, { force: true }).catch(() => void 0);
+  }
+}
+__name(proveUser, "proveUser");
 var MAX_INSTRUCTIONS_BYTES = 64 * 1024;
 function namedBot(config, name) {
   const bot = config.bots.get(name);
@@ -11925,6 +12178,9 @@ function sidecarScript() {
 }
 __name(sidecarScript, "sidecarScript");
 function connectOrStartSidecar(target) {
+  if (target.bot.remote !== void 0) {
+    return connectToBot(target.bot);
+  }
   const useScope = target.bot.sidecarScope && canUseScope();
   return connectOrStart({
     connect: /* @__PURE__ */ __name(() => SidecarConnection.connect(target.paths.socket), "connect"),
@@ -11938,20 +12194,20 @@ __name(connectOrStartSidecar, "connectOrStartSidecar");
 
 // src/shared/version.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import path4 from "node:path";
+import path5 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function readBuild(fromFile = fileURLToPath2(import.meta.url)) {
   const root = pluginRoot(fromFile);
-  return root === void 0 ? { version: "unknown" } : buildIn(root, path4.join(root, ".claude-plugin", "plugin.json"));
+  return root === void 0 ? { version: "unknown" } : buildIn(root, path5.join(root, ".claude-plugin", "plugin.json"));
 }
 __name(readBuild, "readBuild");
 function pluginRoot(fromFile = fileURLToPath2(import.meta.url)) {
-  let dir = path4.dirname(fromFile);
+  let dir = path5.dirname(fromFile);
   for (let level = 0; level < 5; level++) {
-    if (existsSync2(path4.join(dir, ".claude-plugin", "plugin.json"))) {
+    if (existsSync2(path5.join(dir, ".claude-plugin", "plugin.json"))) {
       return dir;
     }
-    dir = path4.dirname(dir);
+    dir = path5.dirname(dir);
   }
   return void 0;
 }
@@ -11966,7 +12222,7 @@ function buildIn(root, manifest) {
   } catch {
   }
   try {
-    const release = readFileSync2(path4.join(root, "RELEASE"), "utf8");
+    const release = readFileSync2(path5.join(root, "RELEASE"), "utf8");
     const match = /built from ([0-9a-f]{7,})/.exec(release);
     if (match !== null) {
       return { version, source: match[1].slice(0, 12) };
@@ -11982,6 +12238,12 @@ var USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
       Run Claude Code headless in the current folder, attached to a Telegram bot,
       and start it again (resuming the session) whenever it exits.
+  teleclaude share <bot> [--socket <path>] [--group <name>] [--users <a,b>]
+      Share the bot's sidecar with sessions of other OS users on this host:
+      check and fix the shared folder, and print what is left to do.
+  teleclaude join <bot> --socket <path>
+      Use another OS user's shared sidecar for the bot: add it to this user's
+      config as a remote bot and check the connection.
   teleclaude --version
   teleclaude --help
 
@@ -12034,41 +12296,44 @@ function parseArgs(argv) {
   if (command === "--version" || command === "-v" || command === "version") {
     return { kind: "version" };
   }
+  if (command === "share" || command === "join") {
+    return parseShareArgs(command, rest);
+  }
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
   }
-  const run2 = { keepShell: false, frontDesk: false, debug: false, extraArgs: [] };
+  const run3 = { keepShell: false, frontDesk: false, debug: false, extraArgs: [] };
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index];
     if (arg === "--") {
-      run2.extraArgs = rest.slice(index + 1);
+      run3.extraArgs = rest.slice(index + 1);
       break;
     }
     if (arg === "--help" || arg === "-h") {
       return { kind: "help" };
     }
     if (arg === "--keep-shell") {
-      run2.keepShell = true;
+      run3.keepShell = true;
       continue;
     }
     if (arg === "--debug") {
-      run2.debug = true;
+      run3.debug = true;
       continue;
     }
     if (arg === "--front-desk") {
-      run2.frontDesk = true;
+      run3.frontDesk = true;
       continue;
     }
     if (arg === "--no-drafts") {
-      run2.drafts = false;
+      run3.drafts = false;
       continue;
     }
     if (arg === "--no-updates") {
-      run2.updates = false;
+      run3.updates = false;
       continue;
     }
     if (arg === "--no-stall-checks") {
-      run2.stallChecks = false;
+      run3.stallChecks = false;
       continue;
     }
     const eq = arg.indexOf("=");
@@ -12088,25 +12353,25 @@ function parseArgs(argv) {
     }
     switch (name) {
       case "--bot":
-        run2.bot = value;
+        run3.bot = value;
         break;
       case "--permission-mode":
-        run2.permissionMode = value;
+        run3.permissionMode = value;
         break;
       case "--claude":
-        run2.claude = value;
+        run3.claude = value;
         break;
       case "--shell":
-        run2.shell = value;
+        run3.shell = value;
         break;
       case "--progress":
         if (!WRAPPER_PROGRESS.includes(value)) {
           return { kind: "error", message: `--progress takes ${WRAPPER_PROGRESS.join(", ")}` };
         }
-        run2.progress = value;
+        run3.progress = value;
         break;
       case "--name":
-        run2.name = value;
+        run3.name = value;
         break;
       case "--stall-model":
       case "--stall-tool": {
@@ -12117,9 +12382,9 @@ function parseArgs(argv) {
           return { kind: "error", message: `${name} takes a duration such as 90s, 2m or 1h` };
         }
         if (name === "--stall-model") {
-          run2.stallModelMs = ms;
+          run3.stallModelMs = ms;
         } else {
-          run2.stallToolMs = ms;
+          run3.stallToolMs = ms;
         }
         break;
       }
@@ -12128,17 +12393,67 @@ function parseArgs(argv) {
         if (!Number.isFinite(seconds) || seconds < 0) {
           return { kind: "error", message: "--stop-timeout takes a number of seconds" };
         }
-        run2.stopTimeoutMs = seconds * 1e3;
+        run3.stopTimeoutMs = seconds * 1e3;
         break;
       }
     }
   }
-  if (run2.keepShell && run2.shell !== void 0) {
+  if (run3.keepShell && run3.shell !== void 0) {
     return { kind: "error", message: "--shell and --keep-shell exclude each other" };
   }
-  return { kind: "run", run: run2 };
+  return { kind: "run", run: run3 };
 }
 __name(parseArgs, "parseArgs");
+function parseShareArgs(command, rest) {
+  let bot;
+  const options = /* @__PURE__ */ new Map();
+  const allowed = command === "share" ? ["--socket", "--group", "--users"] : ["--socket"];
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index];
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    if (!arg.startsWith("--")) {
+      if (bot !== void 0) {
+        return { kind: "error", message: `${command} takes one bot` };
+      }
+      bot = arg;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (!allowed.includes(name)) {
+      return { kind: "error", message: `unknown option "${arg}" of ${command}` };
+    }
+    const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
+    if (value === void 0 || value === "") {
+      return { kind: "error", message: `${name} needs a value` };
+    }
+    options.set(name, value);
+  }
+  if (bot === void 0) {
+    return { kind: "error", message: `${command} needs the bot's name` };
+  }
+  const socket = options.get("--socket");
+  if (command === "join") {
+    if (socket === void 0) {
+      return { kind: "error", message: "join needs --socket, the path teleclaude share printed" };
+    }
+    return { kind: "join", join: { bot, socket } };
+  }
+  const group = options.get("--group");
+  const users = options.get("--users")?.split(",").map((user) => user.trim()).filter(Boolean);
+  return {
+    kind: "share",
+    share: {
+      bot,
+      ...socket !== void 0 && { socket },
+      ...group !== void 0 && { group },
+      ...users !== void 0 && users.length > 0 && { users }
+    }
+  };
+}
+__name(parseShareArgs, "parseShareArgs");
 function findOnPath(name, pathList, isExecutable2) {
   for (const dir of (pathList ?? "").split(":")) {
     if (dir === "") {
@@ -12554,9 +12869,9 @@ var Asks = class {
     let text2;
     if (pending.questions !== void 0) {
       const lines = pending.questions.slice(0, pending.index).map((q) => answered(q, pending.answers));
-      const open2 = pending.questions[pending.index];
-      if (open2 !== void 0) {
-        lines.push(`\u2753 ${plain(open2.question)}`);
+      const open4 = pending.questions[pending.index];
+      if (open4 !== void 0) {
+        lines.push(`\u2753 ${plain(open4.question)}`);
       }
       if (outcome !== void 0) {
         lines.push(outcome);
@@ -14759,9 +15074,9 @@ var SidecarLink = class {
 };
 
 // src/wrapper/processes.ts
-import { execFile } from "node:child_process";
+import { execFile as execFile2 } from "node:child_process";
 import { readdir, readFile as readFile2 } from "node:fs/promises";
-import { promisify } from "node:util";
+import { promisify as promisify2 } from "node:util";
 function shellQuote(text2) {
   return `'${text2.replace(/'/g, `'"'"'`)}'`;
 }
@@ -14928,7 +15243,7 @@ function parsePsList(text2) {
   return out;
 }
 __name(parsePsList, "parsePsList");
-var run = promisify(execFile);
+var run2 = promisify2(execFile2);
 function systemProcessTable() {
   if (process.platform === "linux") {
     return {
@@ -14940,9 +15255,9 @@ function systemProcessTable() {
             continue;
           }
           try {
-            const stat3 = parseProcStat(await readFile2(`/proc/${pid}/stat`, "utf8"));
-            if (stat3 !== void 0) {
-              out.push({ pid, ...stat3 });
+            const stat5 = parseProcStat(await readFile2(`/proc/${pid}/stat`, "utf8"));
+            if (stat5 !== void 0) {
+              out.push({ pid, ...stat5 });
             }
           } catch {
           }
@@ -14961,14 +15276,14 @@ function systemProcessTable() {
   }
   return {
     list: /* @__PURE__ */ __name(async () => {
-      const { stdout } = await run("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
+      const { stdout } = await run2("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
         maxBuffer: 16 * 1024 * 1024
       });
       return parsePsList(stdout);
     }, "list"),
     args: /* @__PURE__ */ __name(async (pid) => {
       try {
-        const { stdout } = await run("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
+        const { stdout } = await run2("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
           maxBuffer: 4 * 1024 * 1024
         });
         const line = stdout.replace(/\n$/, "");
@@ -14980,6 +15295,227 @@ function systemProcessTable() {
   };
 }
 __name(systemProcessTable, "systemProcessTable");
+
+// src/wrapper/share.ts
+var import_yaml3 = __toESM(require_dist(), 1);
+import { chmod as chmod2, chown, mkdir as mkdir2, open as open3, stat as stat3 } from "node:fs/promises";
+import path6 from "node:path";
+var DEFAULT_SHARE_GROUP = "teleclaude";
+var DEFAULT_SHARE_DIR = "/srv/teleclaude";
+function socketName(bot) {
+  return `${bot.fileKey}.sock`;
+}
+__name(socketName, "socketName");
+function snippet(bot, entry) {
+  const section = bot.environment === "test" ? "telegram-test" : "telegram";
+  return (0, import_yaml3.stringify)({ [section]: { [bot.configName]: entry } });
+}
+__name(snippet, "snippet");
+async function share(args, deps) {
+  const { out } = deps;
+  const config = await deps.loadConfig();
+  const bot = config?.bots.get(args.bot);
+  if (bot === void 0) {
+    out(`no bot "${args.bot}" in ${deps.configFile}`);
+    return 1;
+  }
+  if (bot.remote !== void 0) {
+    out(`${bot.name} is a remote bot: only its sidecar's owner shares it`);
+    return 1;
+  }
+  const group = args.group ?? bot.share?.group ?? DEFAULT_SHARE_GROUP;
+  const socket = args.socket ?? bot.share?.socket ?? path6.join(DEFAULT_SHARE_DIR, socketName(bot));
+  if (!path6.isAbsolute(socket)) {
+    out("--socket must be an absolute path");
+    return 1;
+  }
+  if (Buffer.byteLength(socket) > 100) {
+    out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
+    return 1;
+  }
+  const dir = path6.dirname(socket);
+  const users = args.users ?? bot.share?.users;
+  let todo = 0;
+  out(`Sharing ${bot.name} with the group ${group}, on ${socket}.`);
+  const gid = await deps.groupId(group);
+  if (gid === void 0) {
+    out(`
+\u2717 There is no group ${group}. As root:`);
+    out(`    sudo groupadd ${group}`);
+    out(`    sudo usermod -aG ${group} ${deps.userName}`);
+    out("  then log in again (or run newgrp) and run this again.");
+    return 1;
+  }
+  if (!(await deps.ownGroups()).includes(gid)) {
+    out(`
+\u2717 ${deps.userName} is not in ${group} (in this login). As root:`);
+    out(`    sudo usermod -aG ${group} ${deps.userName}`);
+    out("  then log in again (or run newgrp) and run this again.");
+    return 1;
+  }
+  out(`\u2713 the group ${group} exists and ${deps.userName} is in it`);
+  const factsOf = deps.dirFacts ?? shareDirFacts;
+  let facts = await factsOf(dir);
+  if (facts === void 0) {
+    try {
+      await mkdir2(dir, { recursive: true, mode: 448 });
+      facts = await factsOf(dir);
+    } catch {
+      out(`
+\u2717 ${dir} does not exist, and ${deps.userName} may not make it. As root:`);
+      out(
+        `    sudo install -d -o ${deps.userName} -g ${group} -m ${SHARE_DIR_MODE.toString(8)} ${dir}`
+      );
+      out("  then run this again.");
+      return 1;
+    }
+  }
+  if (facts !== void 0 && facts.uid === deps.uid && !facts.isSymbolicLink && facts.isDirectory) {
+    if (facts.gid !== gid) {
+      await chown(dir, deps.uid, gid);
+    }
+    if (facts.mode !== SHARE_DIR_MODE) {
+      await chmod2(dir, SHARE_DIR_MODE);
+    }
+    facts = await factsOf(dir);
+  }
+  const problems = facts === void 0 ? ["does not exist"] : shareDirProblems(facts, deps.uid, gid);
+  if (problems.length > 0) {
+    out(`
+\u2717 ${dir} ${problems.join("; ")}. As root:`);
+    out(`    sudo chown ${deps.userName}:${group} ${dir}`);
+    out(`    sudo chmod ${SHARE_DIR_MODE.toString(8)} ${dir}`);
+    return 1;
+  }
+  out(`\u2713 ${dir} is ${deps.userName}'s and ${group}'s, closed to others, sticky`);
+  const parent = path6.dirname(dir);
+  const parentInfo = await stat3(parent).catch(() => void 0);
+  if (parentInfo !== void 0 && (parentInfo.mode & 1) === 0 && parentInfo.uid !== deps.uid) {
+    out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
+  }
+  const wanted = { socket, group, ...users !== void 0 && { users } };
+  const configured = bot.share !== void 0 && bot.share.socket === socket && bot.share.group === group && (bot.share.users ?? []).join(",") === (users ?? []).join(",");
+  if (!configured) {
+    todo++;
+    out(`
+\u2192 Add share: to ${bot.configName} in ${deps.configFile}:
+`);
+    out(indent(snippet(bot, { share: wanted })));
+    out("  (merge it into the bot's section: teleclaude does not rewrite your config)");
+  } else {
+    out("\u2713 the config shares the bot (share:)");
+  }
+  const status = await deps.status(bot).catch(() => void 0);
+  if (status === void 0) {
+    todo++;
+    out(
+      "\n\u2192 The sidecar is not running. Start a session on the bot (or run it as a service): other users can't start it, and a shared sidecar stays up once started."
+    );
+  } else if (status.sharedSocket !== socket) {
+    todo++;
+    out(
+      `
+\u2192 The running sidecar does not listen on ${socket}: /teleclaude restart ${bot.name} after the config change (then /teleclaude doctor ${bot.name}).`
+    );
+  } else {
+    out(`\u2713 the sidecar listens on ${socket}`);
+  }
+  const who = users?.join(" ") ?? "<user>";
+  out("\nFor each OS user whose sessions should use the bot:");
+  out(`  1. As root: sudo usermod -aG ${group} ${who}  (they log in again afterwards)`);
+  out("  2. As that user, with the teleclaude plugin installed in their Claude Code:");
+  out(`       teleclaude join ${bot.name} --socket ${socket}`);
+  out(`  3. In their sessions: /teleclaude connect ${bot.name}`);
+  return todo === 0 ? 0 : 1;
+}
+__name(share, "share");
+async function join(args, deps) {
+  const { out } = deps;
+  const environment = args.bot.startsWith("test:") ? "test" : "production";
+  const name = environment === "test" ? args.bot.slice(5) : args.bot;
+  if (!BOT_NAME.test(name)) {
+    out("bot names may contain only letters, digits, _ and -");
+    return 1;
+  }
+  if (!path6.isAbsolute(args.socket)) {
+    out("--socket must be an absolute path");
+    return 1;
+  }
+  try {
+    withRemoteFromEnv(void 0, { TELECLAUDE_SOCKET: args.socket, TELECLAUDE_BOT: args.bot });
+  } catch (error) {
+    out(`\u2717 ${error.message}`);
+    return 1;
+  }
+  const bot = remoteBot(environment, name, { socket: args.socket });
+  let config;
+  try {
+    config = await deps.loadConfig();
+  } catch (error) {
+    if (!(error instanceof ConfigError)) {
+      throw error;
+    }
+    out(`\u2717 ${error.message}`);
+    return 1;
+  }
+  const entry = { remote: { socket: args.socket } };
+  if (config === void 0) {
+    await writeNewConfig(deps.configFile, snippet(bot, entry));
+    out(`\u2713 wrote ${deps.configFile} with ${bot.name} as a remote bot`);
+  } else {
+    const existing = config.bots.get(bot.name);
+    if (existing?.remote?.socket === args.socket) {
+      out(`\u2713 ${deps.configFile} has ${bot.name} as a remote bot`);
+    } else {
+      out(
+        `\u2192 Add ${bot.name} to ${deps.configFile}` + (existing === void 0 ? "" : ` (replacing its section there)`) + ":\n"
+      );
+      out(indent(snippet(bot, entry)));
+      out("  (teleclaude does not rewrite your config); then run this again.");
+      return 1;
+    }
+  }
+  let user;
+  try {
+    user = await deps.whoAmI(bot);
+  } catch (error) {
+    out(`\u2717 the sidecar on ${args.socket} refused: ${error.message}`);
+    out("  The sidecar's owner checks share.users in the bot's config.");
+    return 1;
+  }
+  if (user === void 0) {
+    out(`\u2717 nothing answers on ${args.socket}.`);
+    out("  Check you are in the share group in this login (id -Gn), and ask the owner");
+    out("  whether the sidecar runs (teleclaude share on their side says).");
+    return 1;
+  }
+  const status = await deps.status(bot).catch(() => void 0);
+  out(
+    `\u2713 connected as ${user}` + (status?.version === void 0 ? "" : `; the sidecar runs teleclaude ${status.version}`)
+  );
+  out(`
+Now, in a Claude Code session: /teleclaude connect ${bot.name}`);
+  out(`or headless: teleclaude run --bot ${bot.name}`);
+  return 0;
+}
+__name(join, "join");
+async function writeNewConfig(file, text2) {
+  await mkdir2(path6.dirname(file), { recursive: true, mode: 448 });
+  const handle = await open3(file, "wx", 384);
+  try {
+    await handle.writeFile(
+      `# Written by teleclaude join: a bot whose sidecar another OS user runs.
+${text2}`
+    );
+  } finally {
+    await handle.close();
+  }
+}
+__name(writeNewConfig, "writeNewConfig");
+function indent(text2) {
+  return text2.trimEnd().split("\n").map((line) => `    ${line}`).join("\n");
+}
+__name(indent, "indent");
 
 // src/wrapper/supervisor.ts
 var FIRST_BACKOFF_MS = 5e3;
@@ -15054,11 +15590,11 @@ async function supervise(options, deps) {
   while (!options.signal.aborted) {
     const state = await deps.readState();
     const resume = state.sessionId;
-    const run2 = await runOnce(options, deps, resume);
+    const run3 = await runOnce(options, deps, resume);
     if (options.signal.aborted) {
       return;
     }
-    if (resume !== void 0 && run2.sessionId === void 0) {
+    if (resume !== void 0 && run3.sessionId === void 0) {
       failedResumes += 1;
       if (failedResumes >= MAX_FAILED_RESUMES) {
         deps.log(
@@ -15070,9 +15606,9 @@ async function supervise(options, deps) {
     } else {
       failedResumes = 0;
     }
-    backoff = nextBackoff(backoff, run2.ranMs);
+    backoff = nextBackoff(backoff, run3.ranMs);
     deps.log(
-      `claude exited (${run2.code === null ? "by a signal" : `code ${run2.code}`}) after ${Math.round(run2.ranMs / 1e3)} s; starting it again in ${Math.round(backoff / 1e3)} s`
+      `claude exited (${run3.code === null ? "by a signal" : `code ${run3.code}`}) after ${Math.round(run3.ranMs / 1e3)} s; starting it again in ${Math.round(backoff / 1e3)} s`
     );
     await deps.sleep(backoff, options.signal);
   }
@@ -15186,17 +15722,17 @@ async function stopAfterTimeout(child, options, deps) {
 __name(stopAfterTimeout, "stopAfterTimeout");
 
 // src/wrapper/upgrade.ts
-import path5 from "node:path";
+import path7 from "node:path";
 var UPGRADE_CHECK_MS = 6e4;
 var UPDATED_FROM_ENV = "TELECLAUDE_WRAPPER_UPDATED_FROM";
 function entryOf(root) {
-  return path5.join(root, "dist", "teleclaude.mjs");
+  return path7.join(root, "dist", "teleclaude.mjs");
 }
 __name(entryOf, "entryOf");
 function installedRoot(configDir, files) {
   let list;
   try {
-    list = JSON.parse(files.read(path5.join(configDir, "plugins", "installed_plugins.json")));
+    list = JSON.parse(files.read(path7.join(configDir, "plugins", "installed_plugins.json")));
   } catch {
     return void 0;
   }
@@ -15223,8 +15759,8 @@ function installedRoot(configDir, files) {
 }
 __name(installedRoot, "installedRoot");
 function followsUpdates(ownRoot, configDir) {
-  const cache = path5.join(configDir, "plugins", "cache") + path5.sep;
-  return path5.resolve(ownRoot).startsWith(cache);
+  const cache = path7.join(configDir, "plugins", "cache") + path7.sep;
+  return path7.resolve(ownRoot).startsWith(cache);
 }
 __name(followsUpdates, "followsUpdates");
 function upgradeTarget(ownRoot, configDir, files) {
@@ -15232,7 +15768,7 @@ function upgradeTarget(ownRoot, configDir, files) {
     return void 0;
   }
   const installed = installedRoot(configDir, files);
-  if (installed === void 0 || path5.resolve(installed) === path5.resolve(ownRoot)) {
+  if (installed === void 0 || path7.resolve(installed) === path7.resolve(ownRoot)) {
     return void 0;
   }
   return installed;
@@ -15319,20 +15855,20 @@ function claudeProcesses() {
   };
 }
 __name(claudeProcesses, "claudeProcesses");
-function stallSettings(run2, configured) {
-  if (run2.stallChecks === false || configured === false) {
+function stallSettings(run3, configured) {
+  if (run3.stallChecks === false || configured === false) {
     return void 0;
   }
   return {
     ...configured ?? DEFAULT_WRAPPER_STALL,
-    ...run2.stallModelMs !== void 0 && { model: run2.stallModelMs },
-    ...run2.stallToolMs !== void 0 && { tool: run2.stallToolMs }
+    ...run3.stallModelMs !== void 0 && { model: run3.stallModelMs },
+    ...run3.stallToolMs !== void 0 && { tool: run3.stallToolMs }
   };
 }
 __name(stallSettings, "stallSettings");
 function stateFile(cwd) {
   const key = projectKey(cwd, (text2) => createHash2("sha256").update(text2).digest("hex"));
-  return path6.join(homedir2(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
+  return path8.join(homedir2(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
 }
 __name(stateFile, "stateFile");
 var StateFile = class {
@@ -15387,7 +15923,7 @@ var StateFile = class {
     return this.#writing;
   }
   async #write(text2) {
-    await mkdir2(path6.dirname(this.#file), { recursive: true, mode: 448 });
+    await mkdir3(path8.dirname(this.#file), { recursive: true, mode: 448 });
     const temp = `${this.#file}.${process.pid}.tmp`;
     await writeFile(temp, text2, { mode: 384 });
     await rename(temp, this.#file);
@@ -15399,7 +15935,7 @@ function conversationField(state) {
 __name(conversationField, "conversationField");
 function claudeConfigDir() {
   const given = process.env.CLAUDE_CONFIG_DIR;
-  return given !== void 0 && given !== "" ? given : path6.join(homedir2(), ".claude");
+  return given !== void 0 && given !== "" ? given : path8.join(homedir2(), ".claude");
 }
 __name(claudeConfigDir, "claudeConfigDir");
 async function restartOn(root) {
@@ -15430,18 +15966,18 @@ function resolveClaude(given) {
   if (given !== void 0) {
     return given;
   }
-  const local = path6.join(homedir2(), ".local", "bin", "claude");
+  const local = path8.join(homedir2(), ".local", "bin", "claude");
   return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude");
 }
 __name(resolveClaude, "resolveClaude");
-function resolveShell(run2) {
-  if (run2.keepShell) {
+function resolveShell(run3) {
+  if (run3.keepShell) {
     return void 0;
   }
-  return run2.shell ?? findOnPath("bash", process.env.PATH, isExecutable);
+  return run3.shell ?? findOnPath("bash", process.env.PATH, isExecutable);
 }
 __name(resolveShell, "resolveShell");
-async function runWrapper(run2) {
+async function runWrapper(run3) {
   const cwd = process.cwd();
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
@@ -15458,16 +15994,16 @@ async function runWrapper(run2) {
   }, "onSignal");
   process.once("SIGTERM", onSignal("SIGTERM"));
   process.once("SIGINT", onSignal("SIGINT"));
-  const shell = resolveShell(run2);
-  const claude = resolveClaude(run2.claude);
-  const target = await resolveTarget(cwd, run2.bot);
-  const progress = run2.progress ?? target.bot.wrapper?.progress ?? "line";
-  const drafts = run2.drafts ?? target.bot.wrapper?.drafts ?? true;
-  const updates = run2.updates ?? target.bot.wrapper?.updates ?? true;
-  const stall = stallSettings(run2, target.bot.wrapper?.stall);
-  const name = run2.name ?? (path6.basename(cwd) || "session");
+  const shell = resolveShell(run3);
+  const claude = resolveClaude(run3.claude);
+  const target = await resolveTarget(cwd, run3.bot);
+  const progress = run3.progress ?? target.bot.wrapper?.progress ?? "line";
+  const drafts = run3.drafts ?? target.bot.wrapper?.drafts ?? true;
+  const updates = run3.updates ?? target.bot.wrapper?.updates ?? true;
+  const stall = stallSettings(run3, target.bot.wrapper?.stall);
+  const name = run3.name ?? (path8.basename(cwd) || "session");
   const sleep = /* @__PURE__ */ __name((ms, signal) => delay(ms, void 0, { signal }).catch(() => void 0), "sleep");
-  const debug = run2.debug ? log : () => {
+  const debug = run3.debug ? log : () => {
   };
   let conversation;
   const link = new SidecarLink(
@@ -15504,13 +16040,13 @@ async function runWrapper(run2) {
   const linking = link.run(linkController.signal);
   const version = readBuild().version;
   log(
-    `${version}: running ${claude} in ${cwd}${run2.bot === void 0 ? "" : ` for ${run2.bot}`}${shell === void 0 ? "" : ` with SHELL=${shell}`}`
+    `${version}: running ${claude} in ${cwd}${run3.bot === void 0 ? "" : ` for ${run3.bot}`}${shell === void 0 ? "" : ` with SHELL=${shell}`}`
   );
   if (updatedFrom !== void 0 && updatedFrom !== version) {
     log(`updated from ${updatedFrom}`);
     void link.send(`\u21BB The wrapper updated itself: ${updatedFrom} \u2192 ${version}.`, { silent: true });
   }
-  const ownRoot = path6.resolve(path6.dirname(fileURLToPath3(import.meta.url)), "..");
+  const ownRoot = path8.resolve(path8.dirname(fileURLToPath3(import.meta.url)), "..");
   const configDir = claudeConfigDir();
   let upgradeTo;
   let checking;
@@ -15569,13 +16105,13 @@ async function runWrapper(run2) {
     {
       claude,
       cwd,
-      ...run2.bot !== void 0 && { bot: run2.bot },
+      ...run3.bot !== void 0 && { bot: run3.bot },
       name,
-      ...run2.frontDesk && { frontDesk: true },
-      ...run2.permissionMode !== void 0 && { permissionMode: run2.permissionMode },
+      ...run3.frontDesk && { frontDesk: true },
+      ...run3.permissionMode !== void 0 && { permissionMode: run3.permissionMode },
       ...shell !== void 0 && { shell },
-      extraArgs: run2.extraArgs,
-      ...run2.stopTimeoutMs !== void 0 && { stopTimeoutMs: run2.stopTimeoutMs },
+      extraArgs: run3.extraArgs,
+      ...run3.stopTimeoutMs !== void 0 && { stopTimeoutMs: run3.stopTimeoutMs },
       appendSystemPrompt: WRAPPED_PROMPT,
       // The answer's text as it is written: for the draft, and to tell a stall from a long answer.
       partialMessages: true,
@@ -15621,9 +16157,64 @@ ${USAGE}
       return 2;
     case "run":
       return runWrapper(parsed.run);
+    case "share":
+      return share(parsed.share, await shareDeps());
+    case "join": {
+      const deps = await shareDeps();
+      return join(parsed.join, {
+        ...deps,
+        whoAmI: /* @__PURE__ */ __name(async (bot) => {
+          let connection;
+          try {
+            connection = await SidecarConnection.connect(bot.remote?.socket ?? "");
+          } catch {
+            return void 0;
+          }
+          try {
+            return await proveUser(connection, bot.remote?.socket ?? "");
+          } finally {
+            connection.close();
+          }
+        }, "whoAmI")
+      });
+    }
   }
 }
 __name(main, "main");
+async function shareDeps() {
+  const configFile = defaultConfigPath();
+  return {
+    configFile,
+    loadConfig: /* @__PURE__ */ __name(async () => {
+      try {
+        await stat4(configFile);
+      } catch {
+        return void 0;
+      }
+      return loadConfig(configFile);
+    }, "loadConfig"),
+    uid: process.getuid?.() ?? 0,
+    userName: userInfo().username,
+    groupId,
+    ownGroups,
+    status: /* @__PURE__ */ __name(async (bot) => {
+      let connection;
+      try {
+        connection = await connectToBot(bot);
+      } catch {
+        return void 0;
+      }
+      try {
+        return (await connection.request({ type: "status", sessionId: "ctl" })).status;
+      } finally {
+        connection.close();
+      }
+    }, "status"),
+    out: /* @__PURE__ */ __name((line) => process.stdout.write(`${line}
+`), "out")
+  };
+}
+__name(shareDeps, "shareDeps");
 main().then(
   (code) => process.exit(code),
   (error) => {

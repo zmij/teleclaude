@@ -189,6 +189,15 @@ code blocks, links and quotes show; headings and tables don't. Everything else (
 people, the owner's other topics) still arrives as teleclaude events and is answered with the
 tools, as described above. The owner's `/stop` interrupts your current turn.
 
+## On another OS user's sidecar
+
+When `/teleclaude status` says the sidecar is another OS user's (a bot shared with this session's
+user, a "remote" bot), the bot and its sidecar are theirs: you can't restart it, read its logs, or
+use owner-level tools (`access`, `bots`, `manage_group`, `manage_members`, `manage_topics`,
+`welcome_post`, `inline`); they answer `not-shared`. Sending files and downloading work as usual
+(the files travel through the connection); `sticker_create`, `sticker_pack` with files and
+`app_publish` don't yet. Ask the bot's owner for anything owner-level.
+
 ## Forwarded messages and history
 
 Forwards are kept as an **unread inbox**: stored, marked 👀, not passed on. The person forwards

@@ -1,0 +1,163 @@
+# Sharing a sidecar with other OS users
+
+A bot has one sidecar, run by one OS user: the bot's owner (you). Its socket lives in a folder only
+you can enter, so only your own Claude Code sessions can use the bot. This guide lets sessions of
+**other OS users on the same machine** use it too: a service account that runs Claude Code, a
+second login of yours, a colleague's account on a shared box. They show up in `/teleclaude
+sessions` like your own, with their user, and route the same way (their own topic in your chat,
+replies, the front desk).
+
+Sessions on **other machines** are the next step: see [Other hosts](#other-hosts-coming) at the
+end.
+
+## How it works
+
+- Your sidecar listens on a second socket, the **shared socket**, in a folder owned by you and a
+  group (`teleclaude` by default). The folder is closed to everyone outside the group, and sticky,
+  so group members can't remove each other's files or the socket.
+- The socket is readable and writable by the group (`0660`). The filesystem lets only you and the
+  group's members connect.
+- A connection on the shared socket first **proves its OS user**: the sidecar gives it a random
+  nonce, the client creates a file named after it in the shared folder, and the sidecar reads who
+  owns that file. (Node.js has no `SO_PEERCRED`; this works the same on Linux and macOS, needs no
+  native module, and can't be faked by a member: a file belongs to whoever created it.) With
+  `users:` set, only those users get in.
+- The other user's config names the bot as a **remote bot**: where its socket is, nothing else. No
+  token: it stays in your config and in the sidecar. Their sessions never start, restart or stop
+  your sidecar, and they get the bot's delegation and widget defaults from it, not from your config.
+- **Files travel as contents.** Your sidecar can't read their files, and they can't write to yours:
+  `send_media` uploads the file over the connection, and `download` brings the bytes back, written
+  by their session into their folder. Up to Telegram's limits (50 MB to send, 20 MB to download).
+
+### What other users' sessions may do
+
+The same as your own sessions, except:
+
+- nothing owner-level: no `restart`, `resume`, `logs`, `access`, `bots`, group and topic
+  administration (`manage_group`, `manage_members`, `manage_topics`), `welcome_post`, the guard's
+  decisions, or inline mode;
+- no file paths: `sticker_create` and `sticker_pack` with files, and `app_publish` of a folder, are
+  not available to them yet (sending files and downloading are);
+- nothing for another user's sessions: they can't detach, forget or take over a session of yours
+  (or of another user), nor attach under its identity.
+
+The Telegram side doesn't change: your allowlist, owner-only buttons and the untrusted marking of
+Telegram input apply to every session, whoever runs it.
+
+**Trust:** everyone in the group can attach a session to your bot and act through it as your own
+sessions do (send to your chats, read the history the bot keeps). Put only accounts you trust that
+much in the group, or list them under `users:`.
+
+## Setting it up
+
+You need root once, for the group and the shared folder. Everything else is yours and theirs.
+
+### 1. You: the group and the folder
+
+```sh
+sudo groupadd teleclaude
+sudo usermod -aG teleclaude "$USER" alice      # you, and each user whose sessions use the bot
+sudo install -d -o "$USER" -g teleclaude -m 3770 /srv/teleclaude
+```
+
+Log in again (or run `newgrp teleclaude`) so your login is in the group. The folder can be
+anywhere every user of it can reach; `/srv/teleclaude` is the default. Its mode is `3770`: you and
+the group may enter it and create files, nobody else may enter it, new files get the group
+(setgid), and only a file's owner may remove it (sticky). Your home folder usually doesn't work:
+others can't pass through it.
+
+### 2. You: share the bot
+
+```sh
+teleclaude share my_bot                        # or: --group <name> --socket <path> --users alice,bob
+```
+
+It checks the group and your membership, makes the folder the group's with the right mode if it is
+yours, and prints:
+
+- the `share:` lines to add to the bot's section of your config (teleclaude never rewrites your
+  `config.yaml`):
+
+  ```yaml
+  telegram:
+    my_bot:
+      api-key: "..."
+      owner-id: 123456789
+      share: { socket: /srv/teleclaude/my_bot.sock, group: teleclaude, users: [alice] }
+  ```
+
+- whether the running sidecar listens on the shared socket: after changing the config,
+  `/teleclaude restart my_bot` in a session;
+- the other users' steps (below).
+
+Run it again until it says everything is ready (it exits 0). `teleclaude` is on `PATH` inside
+Claude Code sessions; for a terminal, `/teleclaude install-cli` once writes a launcher to
+`~/.local/bin`.
+
+**Keep the sidecar running.** Other users' sessions can't start your sidecar, so a shared sidecar
+doesn't stop when it is idle. Start it with a session of yours, or run Claude Code as a service
+([Running Claude Code as a service](running-as-a-service.md)) so it is there after a reboot.
+
+### 3. Each other user: join
+
+As that user, with the teleclaude plugin installed in their Claude Code:
+
+```sh
+teleclaude join my_bot --socket /srv/teleclaude/my_bot.sock
+```
+
+With no config of their own, it writes `~/.config/teleclaude/config.yaml` (private) with the
+remote bot:
+
+```yaml
+telegram:
+  my_bot:
+    remote: { socket: /srv/teleclaude/my_bot.sock }
+```
+
+With a config already there, it prints those lines to add. Then it connects and says who the
+sidecar takes them for. Then, in their sessions:
+
+```text
+/teleclaude connect my_bot
+```
+
+or headless: `teleclaude run --bot my_bot`. A remote bot may also have `wrapper:` settings for the
+user's own `teleclaude run`; everything else about the bot is your config's.
+
+Instead of a config, the environment can name the bot: `TELECLAUDE_SOCKET=/srv/teleclaude/my_bot.sock`
+with `TELECLAUDE_BOT=my_bot` (for a service, say).
+
+## Checking it
+
+`/teleclaude doctor` checks both sides:
+
+- **yours** (`share`): the group exists and you are in it, the folder is yours and the group's,
+  closed to others and sticky, and the running sidecar listens on the shared socket;
+- **theirs** (`remote sidecar`): the socket is there and they may connect to it, the sidecar
+  answers, and as whom.
+
+`/teleclaude status` says when a bot is shared (yours) or another user's (theirs), and
+`/teleclaude sessions` lists every session with its user and host.
+
+## Troubleshooting
+
+- **`there is no /srv/teleclaude/my_bot.sock`** on their side: your sidecar isn't running, or
+  doesn't listen on the shared socket (`/teleclaude doctor my_bot` on yours says which; the
+  sidecar's log has `share.failed` with the reason).
+- **`may not connect`**: they are not in the group in this login. `id -Gn` lists their groups; a
+  new membership needs a new login.
+- **`is not one of the bot's share.users`**: add them to `users:`, or drop the list.
+- **`files travel as contents`**: an old plugin on their side sent a path; update it.
+- **`... is for the owner's own sessions`**: an owner-level request; do it from one of your
+  sessions.
+
+## Other hosts (coming)
+
+Sessions on other machines will use the same socket, carried over SSH: a dedicated user on your
+machine, in the group, whose key lets the other host forward a local socket to the shared one
+(`ssh -N -L <local socket>:/srv/teleclaude/my_bot.sock tunnel@your-host`). Through the tunnel the
+proof names that tunnel user. `teleclaude join my_bot --ssh tunnel@your-host` will write the remote
+bot and a systemd user unit that keeps the tunnel up. A tunnel set up by hand doesn't work yet:
+the proof of the user needs a file in the shared folder, which a remote session can't create.
+The design is in [the multi-session design](design/multi-session.md#sessions-on-other-hosts).
