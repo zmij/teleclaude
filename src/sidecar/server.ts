@@ -14,6 +14,7 @@ import type { PollSpec, PollState, PollSummary } from "../shared/polls.js";
 import {
   type AccessAsk,
   type AccessOutcome,
+  type AttachedSessionInfo,
   type BotsAsk,
   type BotsOutcome,
   type ButtonsOption,
@@ -77,9 +78,9 @@ import {
 } from "../shared/topic-watch.js";
 import type { WelcomeOutcome } from "../shared/welcome.js";
 import type { WidgetAction, WidgetOutcome } from "../shared/widgets.js";
-import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
+import { Attachments, type ConnectionId, type Effect, type Registration } from "./attachment.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
-import type { IdentityClaim, SessionEnd } from "./session-store.js";
+import type { IdentityClaim, IdentityDetails, SessionEnd } from "./session-store.js";
 import type { SidecarTelemetry } from "./telemetry.js";
 
 /** Which stored messages a history or history-count request asks for. */
@@ -227,6 +228,7 @@ const SETUP_MODE_REQUESTS: ReadonlySet<string> = new Set([
   "register",
   "detach",
   "status",
+  "sessions",
   "health",
   "info",
   "logs",
@@ -403,10 +405,12 @@ export interface SidecarServerOptions {
   /** Called when the attached session's project commands change (on attach, detach, update). */
   onCommandsChange?: (commands: Record<string, CommandConfig>) => void;
   /**
-   * Called when the attached session changes: its label and session id, or
-   * undefined when none is attached.
+   * Called when the front desk (the oldest attached session) changes: its
+   * label and session id, or undefined when none is attached.
    */
   onAttachedChange?: (label: string | undefined, sessionId: string | undefined) => void;
+  /** Called when the set of attached sessions changes: their session ids, oldest first. */
+  onSessionsChange?: (sessionIds: string[]) => void;
   /**
    * Records attachments and how each ended (the store's sessions), so a session
    * whose connection dropped can resume after it restarts; resumes are refused
@@ -426,6 +430,8 @@ export interface SessionRecorder {
   knownIdentity(sessionId: string, presented?: string): { id: string; name: string } | undefined;
   /** Drops an identity and what it holds; false when it was unknown. */
   forgetIdentity(id: string): boolean;
+  /** What a stored identity says about its session (for the sessions list). */
+  identity?(id: string): IdentityDetails | undefined;
   attached(
     sessionId: string,
     label: string,
@@ -446,6 +452,19 @@ export const NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 const MAX_WRAPPER_DRAFTS = 64;
 /** Wrapper messages with buttons remembered for routing a press. */
 const MAX_WRAPPER_BUTTONS = 256;
+/** Messages, polls and the like remembered with the session that made them (creator routing). */
+const MAX_CREATED = 1024;
+/** Events every attached session hears of, not only the front desk. */
+const BROADCAST_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
+  "polling-stopped",
+  "polling-resumed",
+  "degraded",
+]);
+
+/** The creator-routing key of a message the bot sent. */
+function createdKey(chatId: number, messageId: number): string {
+  return `${chatId}:${messageId}`;
+}
 
 /**
  * A wrapped session's coarse status, shown before its topic's name. Every
@@ -487,6 +506,8 @@ export class SidecarServer {
   readonly #connections = new Map<ConnectionId, Socket>();
   /** The outcome of the request being handled, for metrics (ok, or the error code). */
   readonly #requestContext = new AsyncLocalStorage<{ outcome: string }>();
+  /** The harness session whose request is being handled. */
+  readonly #requester = new AsyncLocalStorage<string>();
   /** How each registered session handles messages, when it delegates them. */
   readonly #delegations = new Map<string, Delegation>();
   /** Each registered session's changes to the watched hashtags. */
@@ -506,13 +527,22 @@ export class SidecarServer {
   readonly #wrapperDrafts = new Map<number, ConnectionId>();
   /** Messages with buttons that wrappers sent (`chat:message`), newest last: whose a press is. */
   readonly #wrapperButtons = new Map<string, ConnectionId>();
+  /**
+   * Who made what (creator routing, #225): messages sessions sent with buttons
+   * or a reaction subscription (`chat:message`) and polls (`poll:<id>`), by
+   * harness session id, newest last. Kept in memory only: after a sidecar
+   * restart their presses and votes go to the front desk.
+   */
+  readonly #created = new Map<string, string>();
   /** The coarse status of wrapped sessions' topics, by thread. */
   readonly #topicStatus = new Map<number, TopicStatusState>();
   #closing = false;
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
   #reportedCommands = "{}";
-  /** The attached session {@link SidecarServerOptions.onAttachedChange} last reported. */
+  /** The front desk {@link SidecarServerOptions.onAttachedChange} last reported. */
   #reportedAttached: string | undefined;
+  /** The attached sessions {@link SidecarServerOptions.onSessionsChange} last reported. */
+  #reportedSessions = "";
   readonly #options: SidecarServerOptions;
   readonly #server: Server;
   #nextConnection = 1;
@@ -546,10 +576,9 @@ export class SidecarServer {
       clearTimeout(state.timer);
       state.timer = undefined;
     }
-    // The sidecar stops under the attached session: its attachment dropped, so
-    // it may resume. Recorded now, while the store is still open.
-    const attached = this.#attachments.attached;
-    if (attached !== undefined) {
+    // The sidecar stops under the attached sessions: their attachments dropped,
+    // so they may resume. Recorded now, while the store is still open.
+    for (const attached of this.#attachments.attachedAll()) {
       this.#recordEnd(attached.sessionId, "dropped");
     }
     for (const socket of this.#connections.values()) {
@@ -558,7 +587,12 @@ export class SidecarServer {
     await new Promise<void>((resolve) => this.#server.close(() => resolve()));
   }
 
-  /** Routes a forwarded Telegram message to the attached session, or says nobody is there. */
+  /**
+   * Routes a forwarded Telegram message to a session, or says nobody is
+   * there. Provisional routing (#225, step 2): the owner's message in a
+   * wrapped session's own topic goes to that session's wrapper; everything
+   * else goes to the front desk, the oldest attached session.
+   */
   async deliverMessage(message: IncomingMessage): Promise<boolean> {
     const attached = this.#attachments.attached;
     if (attached === undefined) {
@@ -589,11 +623,34 @@ export class SidecarServer {
     }
     const wrapper = this.#wrappers.get(attached.sessionId);
     const target =
-      wrapper !== undefined && this.#forWrapper(message, wrapper.threadId)
+      this.#topicWrapper(message) ??
+      (wrapper !== undefined && this.#forWrapper(message, wrapper.threadId)
         ? wrapper.connection
-        : attached.connection;
+        : attached.connection);
     this.#write(target, { type: "event", event: { type: "message", ...message } });
     return true;
+  }
+
+  /**
+   * The wrapper whose own topic in the owner's chat a message is in, when its
+   * session is attached: the owner's message there goes to it, whichever
+   * session is the front desk.
+   */
+  #topicWrapper(message: IncomingMessage): ConnectionId | undefined {
+    const threadId = message.chat.threadId;
+    if (threadId === undefined) {
+      return undefined;
+    }
+    for (const [sessionId, wrapper] of this.#wrappers) {
+      if (
+        wrapper.threadId === threadId &&
+        this.#attachments.canSend(sessionId) &&
+        this.#forWrapper(message, threadId)
+      ) {
+        return wrapper.connection;
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -713,13 +770,63 @@ export class SidecarServer {
     }
   }
 
-  /** Tells the attached session (only) about a polling change. */
+  /**
+   * Hands an event to a session. Polling and health changes go to every
+   * attached session. A button press, vote or reaction on something a session
+   * made (a message it sent, a poll it created) goes to that session while it
+   * is attached; anything else, or when it is gone, to the front desk.
+   */
   notifyAttached(event: SessionEvent): void {
-    const attached = this.#attachments.attached;
+    if (BROADCAST_EVENTS.has(event.type)) {
+      const all = this.#attachments.attachedAll();
+      for (const attached of all) {
+        this.#write(attached.connection, { type: "event", event });
+      }
+      if (all.length === 0) {
+        this.#options.telemetry?.sessionEvent(event.type, false);
+      }
+      return;
+    }
+    const creator = this.#creatorOf(event);
+    const attached =
+      (creator === undefined ? undefined : this.#attachments.attachedSession(creator)) ??
+      this.#attachments.attached;
     if (attached !== undefined) {
       this.#write(attached.connection, { type: "event", event });
     } else {
       this.#options.telemetry?.sessionEvent(event.type, false);
+    }
+  }
+
+  /** The session that made what an event is about (creator routing), if remembered. */
+  #creatorOf(event: SessionEvent): string | undefined {
+    switch (event.type) {
+      case "button-press":
+        return event.ephemeral === true
+          ? undefined
+          : this.#created.get(createdKey(event.chatId, event.messageId));
+      case "reaction":
+        return this.#created.get(createdKey(event.chatId, event.messageId));
+      case "poll-vote":
+      case "poll-closed":
+        return this.#created.get(`poll:${event.poll.id}`);
+      default:
+        return undefined;
+    }
+  }
+
+  /** Remembers which session made a message or poll, for creator routing; the oldest go first. */
+  #noteCreated(sessionId: string, keys: string[]): void {
+    for (const key of keys) {
+      this.#created.delete(key);
+      this.#created.set(key, sessionId);
+    }
+    while (this.#created.size > MAX_CREATED) {
+      const oldest = this.#created.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.#created.delete(oldest);
     }
   }
 
@@ -839,6 +946,12 @@ export class SidecarServer {
 
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
   #checkCommands(): void {
+    const all = this.#attachments.attachedAll().map((attached) => attached.sessionId);
+    const allKey = all.join(" ");
+    if (allKey !== this.#reportedSessions) {
+      this.#reportedSessions = allKey;
+      this.#options.onSessionsChange?.(all);
+    }
     const attached = this.#attachments.attached?.sessionId;
     if (attached !== this.#reportedAttached) {
       this.#reportedAttached = attached;
@@ -882,7 +995,10 @@ export class SidecarServer {
     socket.on("close", () => {
       this.#connections.delete(connection);
       const sessionId = this.#attachments.registration(connection)?.sessionId;
-      if (sessionId !== undefined && this.#attachments.attached?.connection === connection) {
+      if (
+        sessionId !== undefined &&
+        this.#attachments.attachedSession(sessionId)?.connection === connection
+      ) {
         this.#recordEnd(sessionId, "dropped");
       }
       void this.#apply(this.#attachments.unregister(connection));
@@ -949,13 +1065,17 @@ export class SidecarServer {
       this.#respond(connection, typeof id === "number" ? id : 0, "bad-request", error as Error);
       return;
     }
+    // Whatever runs for the request knows whose it is (see requesterLabel).
+    await this.#requester.run(request.sessionId, () => this.#serve(connection, request));
+  }
+
+  async #serve(connection: ConnectionId, request: Request): Promise<void> {
     const { id, sessionId } = request;
     if (request.meter !== undefined) {
       // Spent whatever becomes of the request: recorded before it is handled.
-      const attached = this.#attachments.attached;
       this.#options.meter?.(
         sessionId,
-        attached?.sessionId === sessionId ? attached.label : undefined,
+        this.#attachments.attachedSession(sessionId)?.label,
         request.meter,
         request.type !== "meter",
       );
@@ -980,7 +1100,7 @@ export class SidecarServer {
       case "register": {
         let effects: Effect[];
         try {
-          const wasAttached = this.#attachments.attached?.sessionId === sessionId;
+          const wasAttached = this.#attachments.canSend(sessionId);
           effects = this.#attachments.register(connection, sessionId, request.label);
           if (wasAttached) {
             // A new bridge replaced the attached one: that attachment dropped.
@@ -998,26 +1118,32 @@ export class SidecarServer {
       }
       case "attach": {
         const resume = request.resume === true;
-        const already = this.#attachments.attached?.sessionId === sessionId;
+        const already = this.#attachments.canSend(sessionId);
         // The identity it would attach under, if the store knows it (nothing written yet).
         const known = this.#knownIdentity(sessionId, request.identity?.id);
-        const holder = this.#attachments.attached;
-        // An attach that never takes over (if unattached, or a resume) is answered "taken" below.
-        const wouldTakeOver = request.ifUnattached !== true && !resume;
-        if (
-          wouldTakeOver &&
-          known !== undefined &&
-          holder !== undefined &&
-          holder.sessionId !== sessionId &&
-          this.#identities.get(holder.sessionId)?.id === known.id &&
-          request.takeover !== true
-        ) {
+        // Another live harness attached under that identity, if any.
+        const holder = known === undefined ? undefined : this.#attachedUnder(known.id, sessionId);
+        // An attach by itself (if unattached, or a resume) never replaces anyone.
+        const deliberate = request.ifUnattached !== true && !resume;
+        if (holder !== undefined && !deliberate) {
+          if (resume) {
+            this.#log(`resume refused for session ${sessionId}: its identity is attached`);
+          }
+          this.#respond(
+            connection,
+            id,
+            "taken",
+            `${holder.label} is attached under this session's identity`,
+          );
+          return;
+        }
+        if (holder !== undefined && request.takeover !== true) {
           // Two live harnesses claiming one identity: only on purpose (#225).
           this.#respond(
             connection,
             id,
             "claimed",
-            `${holder.label} is attached under this session's identity (${known.name}); take it over on purpose to replace it`,
+            `${holder.label} is attached under this session's identity (${known?.name}); take it over on purpose to replace it`,
           );
           return;
         }
@@ -1031,27 +1157,20 @@ export class SidecarServer {
             connection,
             id,
             "not-resumable",
-            "this bot's latest attachment is not this session's, or it ended on purpose",
+            "this session's latest attachment to this bot did not drop, or it ended on purpose",
           );
           return;
         }
-        const previous = this.#attachments.attached;
+        // Several sessions attach side by side (#225): attaching adds this one.
+        // A takeover on purpose replaces the session under the same identity,
+        // or, when there is none, makes this one the front desk.
+        const takeover = deliberate && request.takeover === true;
         const result = this.#attachments.attach(sessionId, {
-          ...((request.ifUnattached === true || resume) && { ifUnattached: true }),
+          ...(!deliberate && { ifUnattached: true }),
+          ...(takeover && holder !== undefined && { replacing: holder.sessionId }),
+          ...(takeover && holder === undefined && { front: true }),
         });
         if (!result.ok) {
-          if (resume) {
-            this.#log(`resume refused for session ${sessionId}: another session is attached`);
-          }
-          if (result.error === "taken") {
-            this.#respond(
-              connection,
-              id,
-              "taken",
-              `${result.attachedLabel ?? "another session"} is attached to this bot`,
-            );
-            return;
-          }
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }
@@ -1059,9 +1178,13 @@ export class SidecarServer {
         if (identity !== undefined) {
           this.#identities.set(sessionId, { id: identity.id, name: identity.name });
         }
-        if (result.effects.length > 0) {
+        if (holder !== undefined && takeover) {
+          // The replaced harness's attachment ended: it was taken over.
+          this.#identities.delete(holder.sessionId);
+        }
+        if (!already && result.effects.length > 0) {
           const label = this.#attachments.bySession(sessionId)?.label ?? sessionId;
-          this.#recordAttached(sessionId, label, identity?.id, previous?.sessionId);
+          this.#recordAttached(sessionId, label, identity?.id, holder?.sessionId);
           if (resume) {
             this.#log(`session ${sessionId} resumed its attachment`);
           }
@@ -1129,13 +1252,8 @@ export class SidecarServer {
       }
       case "forget": {
         const target = request.identity ?? this.#identities.get(sessionId)?.id;
-        const holder = this.#attachments.attached;
-        if (
-          target !== undefined &&
-          holder !== undefined &&
-          holder.sessionId !== sessionId &&
-          this.#identities.get(holder.sessionId)?.id === target
-        ) {
+        const holder = target === undefined ? undefined : this.#attachedUnder(target, sessionId);
+        if (holder !== undefined) {
           this.#respond(
             connection,
             id,
@@ -1174,6 +1292,15 @@ export class SidecarServer {
         await this.#apply(effects);
         return;
       }
+      case "sessions": {
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          sessions: this.attachedSessions(sessionId),
+        });
+        return;
+      }
       case "status": {
         const polling = this.#options.polling;
         const transcription = await this.#options.transcription?.();
@@ -1185,7 +1312,10 @@ export class SidecarServer {
           status: {
             ...extras,
             ...this.#attachments.status(sessionId),
-            ...this.#attachedIdentityStatus(),
+            ...this.#attachedIdentityStatus(sessionId),
+            ...(this.#attachments.attachedAll().length > 1 && {
+              attachedSessions: this.attachedSessions(sessionId),
+            }),
             pid: process.pid,
             ...(polling !== undefined && { polling: polling.active }),
             ...(this.attachedDelegation !== undefined && { delegation: this.attachedDelegation }),
@@ -1294,12 +1424,12 @@ export class SidecarServer {
         return;
       }
       case "settings": {
-        if (this.#attachments.attached?.sessionId !== sessionId) {
+        if (!this.#attachments.canSend(sessionId)) {
           this.#respond(
             connection,
             id,
             "not-attached",
-            "only the attached session records settings",
+            "only an attached session records settings",
           );
           return;
         }
@@ -1409,6 +1539,10 @@ export class SidecarServer {
               return;
             }
             const poll = await polls.create(request.poll, chatId);
+            this.#noteCreated(sessionId, [
+              `poll:${poll.id}`,
+              createdKey(poll.chatId, poll.messageId),
+            ]);
             if (request.notifyReactions === true) {
               this.#options.reactions?.subscribe(chatId, poll.messageId);
             }
@@ -1728,6 +1862,12 @@ export class SidecarServer {
               this.#options.reactions?.subscribe(chatId, messageId);
             }
           }
+          if (request.buttons !== undefined || request.notifyReactions === true) {
+            this.#noteCreated(
+              sessionId,
+              sent.messageIds.map((messageId) => createdKey(chatId, messageId)),
+            );
+          }
           this.#write(connection, { type: "response", id, ok: true, sent });
         } catch (error) {
           this.#respond(connection, id, "send-failed", error as Error);
@@ -1951,9 +2091,9 @@ export class SidecarServer {
         return;
       }
       case "permission": {
-        const attached = this.#attachments.attached;
-        if (attached === undefined || attached.sessionId !== sessionId) {
-          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+        const attached = this.#attachments.attachedSession(sessionId);
+        if (attached === undefined) {
+          this.#respond(connection, id, "not-attached", "only an attached session can do this");
           return;
         }
         const run = this.#options.permission;
@@ -2060,6 +2200,16 @@ export class SidecarServer {
           for (const messageId of sent.messageIds) {
             this.#options.reactions?.subscribe(chatId, messageId);
           }
+        }
+        if (
+          request.toUserId === undefined &&
+          (request.buttons !== undefined || request.notifyReactions === true)
+        ) {
+          // Its presses and reactions come back to this session (creator routing).
+          this.#noteCreated(
+            sessionId,
+            sent.messageIds.map((messageId) => createdKey(chatId, messageId)),
+          );
         }
         if (
           request.buttons !== undefined &&
@@ -2296,6 +2446,9 @@ export class SidecarServer {
           }
         } else if (request.type === "reactions-subscribe") {
           reactions.subscribe(chatId, request.messageId);
+          if (request.messageId !== undefined) {
+            this.#noteCreated(sessionId, [createdKey(chatId, request.messageId)]);
+          }
         } else {
           reactions.unsubscribe(chatId, request.messageId);
         }
@@ -2305,11 +2458,74 @@ export class SidecarServer {
     }
   }
 
-  /** The identity the attached session is attached under, for status (nothing when none). */
-  #attachedIdentityStatus(): { attachedIdentity?: { id: string; name: string } } {
-    const attached = this.#attachments.attached;
+  /**
+   * The identity a session is attached under, for status: the asking
+   * session's when it is attached, else the front desk's (nothing when none).
+   */
+  #attachedIdentityStatus(sessionId: string): { attachedIdentity?: { id: string; name: string } } {
+    const attached = this.#attachments.attachedSession(sessionId) ?? this.#attachments.attached;
     const identity = attached === undefined ? undefined : this.#identities.get(attached.sessionId);
     return identity === undefined ? {} : { attachedIdentity: identity };
+  }
+
+  /** Another harness session attached under an identity, other than `except`. */
+  #attachedUnder(identity: string, except: string): Registration | undefined {
+    return this.#attachments
+      .attachedAll()
+      .find(
+        (attached) =>
+          attached.sessionId !== except &&
+          this.#identities.get(attached.sessionId)?.id === identity,
+      );
+  }
+
+  /**
+   * Every attached session, oldest first (the first is the front desk), with
+   * what its identity says about it; `self` marks the asking session.
+   */
+  attachedSessions(asking?: string): AttachedSessionInfo[] {
+    const all = this.#attachments.attachedAll();
+    return all.map((attached, index) => {
+      const known = this.#identities.get(attached.sessionId);
+      let details: IdentityDetails | undefined;
+      if (known !== undefined) {
+        try {
+          details = this.#options.sessions?.identity?.(known.id);
+        } catch (error) {
+          this.#log(`reading a session identity failed: ${(error as Error).message}`);
+        }
+      }
+      return {
+        ...(known !== undefined && { identity: known.id }),
+        name: known?.name ?? attached.label,
+        label: attached.label,
+        ...(details?.project !== undefined && { project: details.project }),
+        ...(details?.host !== undefined && { host: details.host }),
+        ...(details?.user !== undefined && { user: details.user }),
+        ...(details?.role !== undefined && { role: details.role }),
+        attachedAt: attached.attachedAt,
+        frontDesk: index === 0,
+        ...(this.#wrappers.has(attached.sessionId) && { wrapped: true }),
+        ...(asking !== undefined && attached.sessionId === asking && { self: true }),
+      };
+    });
+  }
+
+  /**
+   * The label of the attached session whose request is being handled, else
+   * the front desk's: whose name a message the request sends goes out under.
+   */
+  get requesterLabel(): string | undefined {
+    const asking = this.#requester.getStore();
+    return (
+      (asking === undefined ? undefined : this.#attachments.attachedSession(asking)?.label) ??
+      this.#attachments.attached?.label
+    );
+  }
+
+  /** The harness session whose request is being handled, if any. */
+  get requesterSessionId(): string | undefined {
+    return this.#requester.getStore();
   }
 
   /**

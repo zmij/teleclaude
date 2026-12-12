@@ -543,13 +543,14 @@ describe("sidecar with Telegram, store and sessions", () => {
     ]),
   };
 
-  async function attachedSession(id: string): Promise<SessionEvent[]> {
+  /** Registers and attaches a session; with `takeover`, it becomes the front desk. */
+  async function attachedSession(id: string, takeover = false): Promise<SessionEvent[]> {
     const bridge = await SidecarConnection.connect(socketPath);
     connections.push(bridge);
     const events: SessionEvent[] = [];
     bridge.onEvent((event) => events.push(event));
     await bridge.request({ type: "register", sessionId: id, label: id });
-    await bridge.request({ type: "attach", sessionId: id });
+    await bridge.request({ type: "attach", sessionId: id, ...(takeover && { takeover }) });
     return events;
   }
 
@@ -672,11 +673,11 @@ describe("sidecar with Telegram, store and sessions", () => {
       await lifecycle();
       expect(ownerNotices()).toEqual([
         { text: "Attached to a.", silent: true },
-        { text: "Attached to b.", silent: true },
+        { text: "Attached to b. a stays the front desk.", silent: true },
         { text: "b detached.", silent: true },
-        { text: "Attached to b.", silent: true },
+        { text: "Attached to b. a stays the front desk.", silent: true },
         { text: "b disconnected.", silent: true },
-        { text: "Attached to c.", silent: true },
+        { text: "Attached to c. a stays the front desk.", silent: true },
         { text: "Restarting (requested by c).", silent: true },
       ]);
     });
@@ -1980,6 +1981,38 @@ describe("sidecar with Telegram, store and sessions", () => {
       expect(events.filter((event) => event.type === "poll-vote")).toEqual([]);
       const list = await request({ type: "polls", sessionId: "a", open: true });
       expect(list.polls?.map((poll) => poll.question)).toEqual(["Ship on Friday?"]);
+    });
+
+    it("with several sessions: messages to the oldest, votes to the poll's maker", async () => {
+      const a = await attachedSession("a");
+      const b = await attachedSession("b");
+      const c = await attachedSession("c");
+      const messages = (events: SessionEvent[]) => events.filter((e) => e.type === "message");
+
+      await telegram.receive(dm(OWNER, "who is there?"));
+      await vi.waitFor(() => expect(messages(a)).toHaveLength(1));
+      expect(messages(b)).toEqual([]);
+      expect(messages(c)).toEqual([]);
+
+      const reply = await request({
+        type: "poll-create",
+        sessionId: "c",
+        poll: { question: "Tea?", options: ["yes", "no"], notifyVotes: true },
+      });
+      await vote(reply.poll?.id as string, OWNER, [0]);
+      await vi.waitFor(() => expect(c.some((e) => e.type === "poll-vote")).toBe(true));
+      expect(a.some((e) => e.type === "poll-vote")).toBe(false);
+
+      // The front desk moves on to the next oldest when it leaves.
+      await request({ type: "detach", sessionId: "a" });
+      await telegram.receive(dm(OWNER, "and now?"));
+      await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
+      expect(messages(c)).toEqual([]);
+      const status = await request({ type: "status", sessionId: "c" });
+      expect(status.status?.attachedSessions?.map((s) => [s.label, s.frontDesk])).toEqual([
+        ["b", true],
+        ["c", false],
+      ]);
     });
 
     it("tags voters with their access to the bot", async () => {
@@ -6175,15 +6208,29 @@ lines.on("line", async (line) => {
       });
     });
 
-    it("routes requests to whichever session is attached (take-over follows attachment)", async () => {
-      await attachedSession("a");
+    it("routes requests to the front desk (take-over follows it)", async () => {
+      const a = await attachedSession("a");
       await widget({ kind: "create", layoutPath: await layout("w.html") });
+      // A second session beside a leaves the widget with a, the front desk.
       const b = await attachedSession("b");
-      await telegram.widgetQuery(query(7000, OWNER, "to-b"));
+      await telegram.widgetQuery(query(7000, OWNER, "to-a"));
       await vi.waitFor(() =>
-        expect(b.at(-1)).toMatchObject({ type: "widget-query", queryId: "to-b" }),
+        expect(a.at(-1)).toMatchObject({ type: "widget-query", queryId: "to-a" }),
       );
-      await expect(widget({ kind: "list" })).rejects.toThrow(/only the attached session/);
+      const c = await attachedSession("c", true);
+      await telegram.widgetQuery(query(7000, OWNER, "to-c"));
+      await vi.waitFor(() =>
+        expect(c.at(-1)).toMatchObject({ type: "widget-query", queryId: "to-c" }),
+      );
+      expect(b.some((e) => e.type === "widget-query")).toBe(false);
+      await expect(
+        request({
+          type: "widget",
+          sessionId: "z",
+          chatId: OWNER,
+          action: { kind: "list" },
+        } as never),
+      ).rejects.toThrow(/only the attached session/);
     });
 
     it("reports the widgets in flight on attach: owned ones, and those it takes over", async () => {
@@ -6198,7 +6245,7 @@ lines.on("line", async (line) => {
       // Nothing to report when the first session attached.
       expect(a.some((e) => e.type === "widgets-report")).toBe(false);
 
-      const b = await attachedSession("b");
+      const b = await attachedSession("b", true);
       await vi.waitFor(() => expect(b.some((e) => e.type === "widgets-report")).toBe(true));
       const report = b.find((e) => e.type === "widgets-report") as Extract<
         SessionEvent,
@@ -6225,15 +6272,15 @@ lines.on("line", async (line) => {
       ]);
       expect(store.widgets.get(1)).toMatchObject({ owner: "session b", createdBy: "session a" });
 
-      // b owns them now: attaching again reports them as its own.
+      // When b leaves, a is the front desk again and takes them back.
       await request({ type: "detach", sessionId: "b" });
-      const again = await attachedSession("b");
-      await vi.waitFor(() => expect(again.some((e) => e.type === "widgets-report")).toBe(true));
-      const second = again.find((e) => e.type === "widgets-report") as Extract<
+      await vi.waitFor(() => expect(a.some((e) => e.type === "widgets-report")).toBe(true));
+      const back = a.find((e) => e.type === "widgets-report") as Extract<
         SessionEvent,
         { type: "widgets-report" }
       >;
-      expect(second.widgets.every((w) => w.takenOverFrom === undefined)).toBe(true);
+      expect(back.widgets.every((w) => w.takenOverFrom === "session b")).toBe(true);
+      expect(store.widgets.get(1)).toMatchObject({ owner: "session a" });
     });
   });
 

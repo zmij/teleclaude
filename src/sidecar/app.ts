@@ -668,7 +668,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
    * history: the session, after the helper that wrote it (`via`), if any.
    */
   const sessionBy = (via?: string): string => {
-    const session = `session ${server.attachedLabel ?? "(unknown)"}`;
+    const session = `session ${server.requesterLabel ?? "(unknown)"}`;
     return via === undefined ? session : `${via}, ${session}`;
   };
 
@@ -4060,7 +4060,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           }),
           snapshot: async () => {
             const label = server.attachedLabel;
-            const latest = label === undefined ? undefined : store.sessions.latest();
+            const sessions = label === undefined ? [] : server.attachedSessions();
             const delegation = server.attachedDelegation;
             const voice = await transcription.state();
             return {
@@ -4070,11 +4070,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
               polling: telegram.polling,
               ...(label !== undefined && {
                 session: {
-                  label,
-                  since:
-                    latest !== undefined && latest.ended === undefined
-                      ? latest.attachedAt
-                      : undefined,
+                  // The front desk, and how many others are attached beside it.
+                  label: sessions.length > 1 ? `${label} (+${sessions.length - 1} more)` : label,
+                  since: sessions[0]?.attachedAt,
                 },
               }),
               ...(delegation !== undefined &&
@@ -4413,10 +4411,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         };
       },
     },
+    onSessionsChange: (sessionIds) => {
+      // A session that detached or ended no longer waits on its relayed prompts.
+      permissions.sessionsChanged(sessionIds);
+    },
     onAttachedChange: (label, sessionId) => {
       widgets.setDriver(label === undefined ? undefined : `session ${label}`);
-      // A session that detached or ended no longer waits on its relayed prompts.
-      permissions.sessionChanged(sessionId);
       if (sessionId !== undefined) {
         // Watch events queued while none was attached, once the attach is answered.
         setTimeout(() => {
