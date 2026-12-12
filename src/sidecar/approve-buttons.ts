@@ -231,6 +231,22 @@ export class ApproveButtons {
   }
 }
 
+/**
+ * The buttons under a watch's post of a pull request: the double-tap Approve
+ * button, and (when the app has a direct link) a link that opens the app at
+ * the pull request, for looking at it, or signing in, first.
+ */
+export function watchPostButtons(
+  target: { repo: string; pr: number; app: string },
+  link: string | undefined,
+): { approve: ButtonRows; linkOnly: ButtonRows | undefined } {
+  const linkRow: ButtonRows = link === undefined ? [] : [[{ text: "Open in app", url: link }]];
+  return {
+    approve: [[{ text: `✅ Approve #${target.pr}`, approve: { ...target } }], ...linkRow],
+    linkOnly: linkRow.length === 0 ? undefined : linkRow,
+  };
+}
+
 /** The app's `github-user` route for a repository, if it has one. */
 function routeFor(
   app: AppRecord,

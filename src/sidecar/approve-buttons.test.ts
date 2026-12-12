@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { AppRecord } from "./app-store.js";
-import { ApproveButtons, type ApproveButtonsApps, CONFIRM_MS } from "./approve-buttons.js";
+import {
+  ApproveButtons,
+  type ApproveButtonsApps,
+  CONFIRM_MS,
+  watchPostButtons,
+} from "./approve-buttons.js";
 import type { GithubAnswer } from "./github-proxy.js";
 import type { ApproveResult } from "./github-users.js";
 
@@ -144,5 +149,26 @@ describe("ApproveButtons.press", () => {
       /changed since this message/,
     );
     expect(stale.notices).toHaveLength(0);
+  });
+});
+
+describe("watchPostButtons", () => {
+  const target = { repo: "o/r", pr: 3, app: "board" };
+
+  it("puts the Approve button first and the app's link under it", () => {
+    expect(watchPostButtons(target, "https://t.me/bot?startapp=board__pr-3")).toEqual({
+      approve: [
+        [{ text: "✅ Approve #3", approve: target }],
+        [{ text: "Open in app", url: "https://t.me/bot?startapp=board__pr-3" }],
+      ],
+      linkOnly: [[{ text: "Open in app", url: "https://t.me/bot?startapp=board__pr-3" }]],
+    });
+  });
+
+  it("has only the Approve button without a direct link", () => {
+    expect(watchPostButtons(target, undefined)).toEqual({
+      approve: [[{ text: "✅ Approve #3", approve: target }]],
+      linkOnly: undefined,
+    });
   });
 });

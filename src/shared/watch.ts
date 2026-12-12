@@ -15,7 +15,7 @@ import type { TopicWatch } from "./topic-watch.js";
  */
 
 /** What can happen to an issue or a pull request. */
-export type WatchAction = "opened" | "closed" | "reopened" | "merged";
+export type WatchAction = "opened" | "closed" | "reopened" | "merged" | "ready";
 export type WatchItemKind = "issue" | "pr";
 
 /** The event names a repository watch may pick (`events:`). */
@@ -27,12 +27,13 @@ export const GITHUB_EVENTS = [
   "pr-closed",
   "pr-merged",
   "pr-reopened",
+  "pr-ready-for-review",
 ] as const;
 export type GithubEventName = (typeof GITHUB_EVENTS)[number];
 
 /** The name of an event, as `events:` lists it. */
 export function githubEventName(kind: WatchItemKind, action: WatchAction): GithubEventName {
-  return `${kind}-${action}` as GithubEventName;
+  return action === "ready" ? "pr-ready-for-review" : (`${kind}-${action}` as GithubEventName);
 }
 
 /**
@@ -53,6 +54,8 @@ export interface WatchItemEvent {
   state: "open" | "closed" | "merged";
   /** Why an issue was closed: completed, not_planned, duplicate. */
   stateReason?: string;
+  /** A pull request still marked as a draft. */
+  draft?: boolean;
   labels: string[];
   url: string;
   /** When it happened (as GitHub reports it), ms since epoch. */
@@ -100,6 +103,28 @@ export interface RepoWatch extends RouteSpec<Route> {
   /** The deterministic post (placeholders: {@link WATCH_PLACEHOLDERS}). */
   text: string;
   format?: TextFormat;
+  /**
+   * `approve-button: { app }`: a deterministic post of a pull request opened
+   * (not as a draft) or marked ready for review carries a double-tap Approve
+   * button, through the sign-in people made in that app, and a link that opens
+   * the app at the pull request (docs/apps.md#approve-buttons).
+   */
+  approveButton?: { app: string };
+}
+
+/**
+ * Whether a watch's post of this event carries an Approve button: the watch
+ * asks for one, and the event is a pull request that is open, not a draft, and
+ * was just opened or marked ready for review.
+ */
+export function wantsApproveButton(watch: RepoWatch, event: WatchItemEvent): boolean {
+  return (
+    watch.approveButton !== undefined &&
+    event.kind === "pr" &&
+    event.state === "open" &&
+    event.draft !== true &&
+    (event.action === "opened" || event.action === "ready")
+  );
 }
 
 export interface GithubWatchConfig {
@@ -185,6 +210,7 @@ const ICONS: Record<string, string> = {
   "pr-closed": "🚫",
   "pr-merged": "🟣",
   "pr-reopened": "🔄",
+  "pr-ready-for-review": "👀",
 };
 
 /** The values of a deterministic post's placeholders. */
@@ -197,7 +223,7 @@ export function watchValues(event: WatchItemEvent): Record<WatchPlaceholder, str
     repo: event.repo,
     number: String(event.number),
     kind: event.kind === "pr" ? "PR" : "issue",
-    action: event.action,
+    action: event.action === "ready" ? "ready for review" : event.action,
     title: event.title,
     author: event.author ?? "unknown",
     state: event.state,

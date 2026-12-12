@@ -57,6 +57,8 @@ interface GithubItem {
   updated: string;
   closedAt?: number;
   mergedAt?: number;
+  /** A pull request still marked as a draft. */
+  draft?: boolean;
 }
 
 const MAX_TITLE = 300;
@@ -125,7 +127,16 @@ export function parseGithubItem(value: unknown): GithubItem | undefined {
     updated: raw.updated_at as string,
     ...(closedAt !== undefined && { closedAt }),
     ...(mergedAt !== undefined && { mergedAt }),
+    ...(pull !== undefined && raw.draft === true && { draft: true }),
   };
+}
+
+/**
+ * The state the store keeps per item: its state, except that an open draft
+ * pull request is `draft`, so marking it ready for review is a change.
+ */
+export function stateKey(item: Pick<GithubItem, "state" | "draft">): string {
+  return item.state === "open" && item.draft === true ? "draft" : item.state;
 }
 
 /** The state of the repository, as the store keeps it. */
@@ -219,7 +230,7 @@ export async function pollGithubRepo(
     state.setStates(
       items.map((item) => ({
         item: String(item.number),
-        state: item.state,
+        state: stateKey(item),
         updatedAt: item.updatedAt,
       })),
     );
@@ -243,7 +254,7 @@ export async function pollGithubRepo(
   state.setStates(
     items.map((item) => ({
       item: String(item.number),
-      state: item.state,
+      state: stateKey(item),
       updatedAt: item.updatedAt,
     })),
   );
@@ -258,10 +269,12 @@ export async function pollGithubRepo(
 }
 
 /**
- * What changed for one item. An item seen before changed when its state did.
- * An item never seen: opened when created after the first look (and closed or
- * merged too when it already is); an older one closed since the last poll
- * counts as closed; an older open one is not news (it was only updated).
+ * What changed for one item. An item seen before changed when its state did
+ * (a draft pull request marked ready is `ready`; one turned back into a draft
+ * is not news). An item never seen: opened when created after the first look
+ * (and closed or merged too when it already is); an older one closed since the
+ * last poll counts as closed; an older open one is not news (it was only
+ * updated).
  */
 export function changesOf(
   repo: string,
@@ -281,6 +294,7 @@ export function changesOf(
     state: item.state,
     ...(item.state === "closed" &&
       item.stateReason !== undefined && { stateReason: item.stateReason }),
+    ...(item.draft === true && { draft: true }),
     labels: item.labels,
     url: item.url,
     at,
@@ -298,11 +312,16 @@ export function changesOf(
     const endedAt = item.mergedAt ?? item.closedAt;
     return item.state !== "open" && endedAt !== undefined && endedAt >= sinceMs ? [ended()] : [];
   }
-  if (before === item.state) {
+  const now = stateKey(item);
+  if (before === now) {
     return [];
   }
   if (item.state === "open") {
-    return [event("reopened", item.updatedAt)];
+    if (before === "draft") {
+      return [event("ready", item.updatedAt)];
+    }
+    // Turned back into a draft: not news. Anything else was closed or merged before.
+    return before === "open" ? [] : [event("reopened", item.updatedAt)];
   }
   return [ended()];
 }
@@ -335,7 +354,8 @@ const WEBHOOK_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /**
  * A webhook delivery (`X-GitHub-Event` and its JSON body) as a watch event,
  * or undefined when it isn't one a watch routes: issues and pull requests
- * opened, closed (merged, for a pull request that was) and reopened. The
+ * opened, closed (merged, for a pull request that was) and reopened, and pull
+ * requests marked ready for review. The
  * body is external input, checked field by field like a poll's answer.
  */
 export function webhookEvent(name: string, payload: unknown): WatchItemEvent | undefined {
@@ -343,8 +363,9 @@ export function webhookEvent(name: string, payload: unknown): WatchItemEvent | u
     return undefined;
   }
   const body = payload as Record<string, unknown>;
-  const action = body.action;
-  if (action !== "opened" && action !== "closed" && action !== "reopened") {
+  const action =
+    name === "pull_request" && body.action === "ready_for_review" ? "ready" : body.action;
+  if (action !== "opened" && action !== "closed" && action !== "reopened" && action !== "ready") {
     return undefined;
   }
   const repository =
@@ -399,6 +420,7 @@ export function webhookEvent(name: string, payload: unknown): WatchItemEvent | u
     state: item.state,
     ...(item.state === "closed" &&
       item.stateReason !== undefined && { stateReason: item.stateReason }),
+    ...(item.draft === true && { draft: true }),
     labels: item.labels,
     url: item.url,
     at,

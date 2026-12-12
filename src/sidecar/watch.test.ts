@@ -63,6 +63,7 @@ github:
             "pr-closed",
             "pr-merged",
             "pr-reopened",
+            "pr-ready-for-review",
           ],
           text: DEFAULT_WATCH_TEXT,
         },
@@ -89,6 +90,48 @@ github:
       events: ["issue-opened", "pr-merged"],
       text: "{icon} #{number} {title}",
     });
+  });
+
+  it("takes approve-button on a deterministic watch, and refuses it elsewhere", () => {
+    const watch = (route: string) => `
+github:
+  repos:
+    zmij/teleclaude:
+      route: ${route}
+      chat: -100123
+      approve-button: { app: github-board }
+`;
+    // Without apps and github.user-auth the bot can't make the button.
+    expect(() => config(watch("deterministic"))).toThrow(/Approve buttons need apps/);
+    expect(() => config(watch("agent"))).toThrow(/route must be deterministic/);
+    expect(() => config(watch("deterministic").replace("github-board", "B"))).toThrow(
+      /approve-button.app/,
+    );
+    expect(() =>
+      config(watch("deterministic").replace("{ app: github-board }", "{ app: board, x: 1 }")),
+    ).toThrow(/unknown key "x"/);
+    const apps = `    webhooks: { listen: 127.0.0.1:8470, base-path: /tlc }
+    apps: { public-url: https://wip.example.test/tlc }
+`;
+    const github = (auth: string, repos = "zmij/teleclaude") => `    github:
+      token-env: GH
+      repos: [${repos}]
+${auth}`;
+    const userAuth = (actions: string) =>
+      `      user-auth: { client-id: Iv23liFAKEFAKE00, client-secret-file: /a, key-file: /b${actions} }
+`;
+    expect(() => config(watch("deterministic"), apps)).toThrow(/actions: \[approve\]/);
+    expect(() => config(watch("deterministic"), apps + github(userAuth("")))).toThrow(
+      /actions: \[approve\]/,
+    );
+    expect(() =>
+      config(watch("deterministic"), apps + github(userAuth(", actions: [approve]"), "a/b")),
+    ).toThrow(/doesn't list zmij\/teleclaude/);
+    const repo = config(
+      watch("deterministic"),
+      apps + github(userAuth(", actions: [approve]")),
+    ).bots.get("alpha_bot")?.watch?.github?.repos[0];
+    expect(repo?.approveButton).toEqual({ app: "github-board" });
   });
 
   it("parses helper routes with their instructions", () => {
@@ -201,6 +244,7 @@ function issue(
     merged?: number;
     reason?: string;
     title?: string;
+    draft?: boolean;
   } = {},
 ): Record<string, unknown> {
   const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -216,6 +260,7 @@ function issue(
     updated_at: iso(fields.updated ?? fields.created ?? T0),
     closed_at: fields.closed !== undefined ? iso(fields.closed) : null,
     ...(fields.pr === true && {
+      draft: fields.draft === true,
       pull_request: { merged_at: fields.merged !== undefined ? iso(fields.merged) : null },
     }),
   };
@@ -401,6 +446,27 @@ describe("changesOf", () => {
   it("stays quiet when the state is unchanged", () => {
     expect(changesOf("a/b", item({ updated: T0 + MIN }), "open", T0, T0)).toEqual([]);
   });
+
+  it("reports a draft pull request marked ready, and not one turned back into a draft", () => {
+    const draft = item({ pr: true, draft: true, created: T0 + MIN });
+    expect(changesOf("a/b", draft, undefined, T0, T0)).toMatchObject([
+      { kind: "pr", action: "opened", draft: true },
+    ]);
+    const ready = item({ pr: true, created: T0 - MIN, updated: T0 + MIN });
+    expect(changesOf("a/b", ready, "draft", T0, T0)).toMatchObject([
+      { kind: "pr", action: "ready", state: "open" },
+    ]);
+    expect(changesOf("a/b", ready, "draft", T0, T0)[0]).not.toHaveProperty("draft");
+    expect(
+      changesOf("a/b", item({ pr: true, draft: true, created: T0 - MIN }), "open", T0, T0),
+    ).toEqual([]);
+    // A draft that was closed and comes back is reopened, as before.
+    expect(
+      changesOf("a/b", item({ pr: true, draft: true, created: T0 - MIN }), "closed", T0, T0).map(
+        (e) => e.action,
+      ),
+    ).toEqual(["reopened"]);
+  });
 });
 
 describe("retryAt", () => {
@@ -431,7 +497,12 @@ describe("WatchService", () => {
     options: { attached?: () => boolean; now?: () => number; staleAfterMs?: number } = {},
   ) {
     const delivered: (WatchSessionEvent | WatchBacklogEvent)[] = [];
-    const posts: { chatId: number; threadId?: number; text: string }[] = [];
+    const posts: {
+      chatId: number;
+      threadId?: number;
+      text: string;
+      approve?: { repo: string; pr: number; app: string };
+    }[] = [];
     const svc = new WatchService({
       config: () => watch,
       store: store.watch,
@@ -445,8 +516,13 @@ describe("WatchService", () => {
         return true;
       },
       staleAfterMs: () => options.staleAfterMs ?? 0,
-      post: async (chatId, threadId, text) => {
-        posts.push({ chatId, ...(threadId !== undefined && { threadId }), text: text.text });
+      post: async (chatId, threadId, text, approve) => {
+        posts.push({
+          chatId,
+          ...(threadId !== undefined && { threadId }),
+          text: text.text,
+          ...(approve !== undefined && { approve }),
+        });
       },
       now: options.now ?? (() => T0),
     });
@@ -530,6 +606,47 @@ describe("WatchService", () => {
     await svc.pollDue(true);
     expect(posts).toEqual([
       { chatId: -100123, threadId: 57, text: "🆕 #7 **not bold** by someone" },
+    ]);
+  });
+
+  it("puts an Approve button under pull requests opened or marked ready, not drafts or issues", async () => {
+    const { http, queue } = fakeHttp();
+    const watch: WatchConfig = {
+      github: {
+        intervalMs: 5 * MIN,
+        budgetPerHour: 50,
+        repos: [
+          {
+            repo: "a/b",
+            route: "deterministic",
+            events: ["issue-opened", "pr-opened", "pr-ready-for-review"],
+            chat: -100123,
+            text: "{icon} {kind} {action}: #{number}",
+            approveButton: { app: "github-board" },
+          },
+        ],
+      },
+    };
+    const { svc, posts } = service(watch, http);
+    queue.push(response(200, [], { date: new Date(T0).toUTCString() }));
+    await svc.pollDue(true);
+    queue.push(
+      response(200, [
+        issue(1, { created: T0 + MIN }),
+        issue(2, { created: T0 + MIN, pr: true }),
+        issue(3, { created: T0 + MIN, pr: true, draft: true }),
+      ]),
+    );
+    await svc.pollDue(true);
+    // #3 is marked ready later.
+    queue.push(response(200, [issue(3, { created: T0 + MIN, updated: T0 + 2 * MIN, pr: true })]));
+    await svc.pollDue(true);
+    const approve = { repo: "a/b", app: "github-board" };
+    expect(posts).toEqual([
+      { chatId: -100123, text: "🆕 issue opened: #1" },
+      { chatId: -100123, text: "🔀 PR opened: #2", approve: { ...approve, pr: 2 } },
+      { chatId: -100123, text: "🔀 PR opened: #3" },
+      { chatId: -100123, text: "👀 PR ready for review: #3", approve: { ...approve, pr: 3 } },
     ]);
   });
 
