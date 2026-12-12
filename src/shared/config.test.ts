@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type Config,
   ConfigError,
+  DEFAULT_WRAPPER_STALL,
   defaultConfigPath,
   formatDuration,
   loadConfig,
@@ -303,16 +304,19 @@ ${extra}`);
       progress: "each",
       drafts: true,
       updates: true,
+      stall: DEFAULT_WRAPPER_STALL,
     });
     expect(bot("    wrapper: {}")?.wrapper).toEqual({
       progress: "line",
       drafts: true,
       updates: true,
+      stall: DEFAULT_WRAPPER_STALL,
     });
     expect(bot("    wrapper:\n      drafts: false")?.wrapper).toEqual({
       progress: "line",
       drafts: false,
       updates: true,
+      stall: DEFAULT_WRAPPER_STALL,
     });
     expect(bot("    wrapper:\n      updates: false")?.wrapper?.updates).toBe(false);
     expect(() => bot("    wrapper:\n      updates: sometimes")).toThrow(
@@ -320,6 +324,17 @@ ${extra}`);
     );
     expect(() => bot("    wrapper:\n      drafts: maybe")).toThrow(
       /wrapper.drafts must be true or false/,
+    );
+    expect(bot("    wrapper:\n      stall: false")?.wrapper?.stall).toBe(false);
+    expect(
+      bot("    wrapper:\n      stall:\n        model: 90s\n        tool: 1h")?.wrapper?.stall,
+    ).toEqual({
+      ...DEFAULT_WRAPPER_STALL,
+      model: 90_000,
+      tool: 3_600_000,
+    });
+    expect(() => bot("    wrapper:\n      stall:\n        tool: forever")).toThrow(
+      /wrapper.stall.tool must be a duration/,
     );
     expect(() => bot("    wrapper:\n      progress: loud")).toThrow(
       /wrapper.progress must be one of none, line, each/,

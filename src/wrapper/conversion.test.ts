@@ -25,12 +25,15 @@ import {
   PROGRESS_INTERVAL_MS,
   recoverButtons,
   restartPrompt,
+  STALL_CONTINUE_PROMPT,
   stopButtons,
   type TelegramOut,
   type TurnRecord,
   TYPING_REFRESH_MS,
   userLine,
 } from "./conversion.js";
+import type { KillOutcome } from "./processes.js";
+import { STALL_CHECK_MS } from "./stall.js";
 
 /** Telegram, recorded. */
 class FakeOut implements TelegramOut {
@@ -1378,5 +1381,306 @@ describe("conversationStateOf", () => {
       turn: { startedAt: 5, tools: 0, lines: ["x"], total: 1, progressId: 9 },
     });
     expect(conversationStateOf({ turn: { tools: 1 } }).turn).toBeUndefined();
+  });
+});
+
+describe("Conversation stall checks", () => {
+  const SETTINGS = {
+    model: 2 * 60_000,
+    tool: 10 * 60_000,
+    quick: 2 * 60_000,
+    background: 30 * 60_000,
+  };
+
+  function stalled(progress: WrapperProgress = "line") {
+    const out = new FakeOut();
+    const clock = new Clock();
+    const stdin: string[] = [];
+    const kills: string[] = [];
+    const finds: string[] = [];
+    let found: "found" | "none" | "ambiguous" = "found";
+    let killed: KillOutcome = { kind: "killed", processes: 2, forced: false };
+    const conversation = new Conversation(
+      {
+        out,
+        now: () => clock.now,
+        setTimer: clock.setTimer,
+        log: () => {},
+        debug: () => {},
+        processes: {
+          find: async (pid, command) => {
+            finds.push(`${pid} ${command}`);
+            return found;
+          },
+          kill: async (pid, command) => {
+            kills.push(`${pid} ${command}`);
+            return killed;
+          },
+        },
+      },
+      { progress, stall: SETTINGS },
+    );
+    conversation.attach((line) => stdin.push(line), { connecting: false, pid: 4242 });
+    /** Moves the clock by `ms`, in steps the stall checks run at. */
+    const tick = async (ms: number) => {
+      for (let left = ms; left > 0; left -= STALL_CHECK_MS) {
+        clock.advance(Math.min(STALL_CHECK_MS, left));
+        await conversation.settled();
+      }
+      // Kill and find results come back on a later round.
+      await new Promise((resolve) => setImmediate(resolve));
+      await conversation.settled();
+    };
+    return {
+      out,
+      clock,
+      stdin,
+      kills,
+      finds,
+      conversation,
+      tick,
+      setFound: (value: typeof found) => {
+        found = value;
+      },
+      setKilled: (value: KillOutcome) => {
+        killed = value;
+      },
+    };
+  }
+
+  const bash = (command: string, description: string, id: string, extra = {}) =>
+    tool("Bash", { command, description, ...extra }, id);
+  const notices = (out: FakeOut) => out.sent.filter((m) => m.text.startsWith("⏳"));
+
+  it("tells the owner about a long-running command, marks the progress line, and says when it ends", async () => {
+    const { out, conversation, tick } = stalled();
+    await conversation.onOwnerMessage(owner("test it"));
+    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    await tick(SETTINGS.tool - STALL_CHECK_MS);
+    expect(notices(out)).toEqual([]);
+    await tick(2 * STALL_CHECK_MS);
+    const [notice] = notices(out);
+    expect(notice?.text).toBe("⏳ ▶️ Run the tests has been running for 10 m.");
+    expect(notice?.silent).toBe(true);
+    expect(notice?.buttons).toEqual([
+      [
+        { text: "🔪 Kill", label: "stall:1:kill" },
+        { text: "⏹ Stop turn", label: "stall:1:stop" },
+        { text: "⏳ Keep waiting", label: "stall:1:wait" },
+      ],
+    ]);
+    await tick(PROGRESS_INTERVAL_MS);
+    expect(out.edits.some((e) => e.text.startsWith("⏳ ▶️ Run the tests · 10 m"))).toBe(true);
+    conversation.onOutput(toolResult("b1"));
+    await tick(STALL_CHECK_MS);
+    expect(out.edits.find((e) => e.id === notice?.id)).toMatchObject({
+      text: expect.stringMatching(/^✓ ▶️ Run the tests finished after 10 m/),
+      removeButtons: true,
+    });
+    // Told once.
+    expect(notices(out)).toHaveLength(1);
+  });
+
+  it("kills the stalled command on the owner's press", async () => {
+    const { out, kills, conversation, tick } = stalled();
+    await conversation.onOwnerMessage(owner("test it"));
+    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    await tick(SETTINGS.tool + STALL_CHECK_MS);
+    const notice = notices(out)[0];
+    conversation.onButtonPress(press(notice?.id ?? 0, "stall:1:kill"));
+    await tick(1);
+    expect(kills).toEqual(["4242 pnpm test"]);
+    expect(out.edits.filter((e) => e.id === notice?.id).map((e) => e.text)).toEqual([
+      "🔪 Killing ▶️ Run the tests…",
+      "🔪 Killed ▶️ Run the tests (2 processes).",
+    ]);
+    // claude gets the killed command's result: the notice stays as it is.
+    conversation.onOutput(toolResult("b1"));
+    await tick(STALL_CHECK_MS);
+    expect(out.edits.filter((e) => e.id === notice?.id)).toHaveLength(2);
+  });
+
+  it("keeps the buttons when nothing was killed", async () => {
+    const { out, conversation, tick, setKilled } = stalled();
+    setKilled({ kind: "ambiguous", count: 2 });
+    await conversation.onOwnerMessage(owner("test it"));
+    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    await tick(SETTINGS.tool + STALL_CHECK_MS);
+    const notice = notices(out)[0];
+    conversation.onButtonPress(press(notice?.id ?? 0, "stall:1:kill"));
+    await tick(1);
+    const last = out.edits.filter((e) => e.id === notice?.id).at(-1);
+    expect(last?.text).toMatch(/^🔪 Not killed: 2 running processes match/);
+    expect(last?.buttons).toEqual(notice?.buttons);
+  });
+
+  it("waits a stall out when the owner says so, and doesn't tell again", async () => {
+    const { out, stdin, conversation, tick } = stalled();
+    await conversation.onOwnerMessage(owner("test it"));
+    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    await tick(SETTINGS.tool + STALL_CHECK_MS);
+    const notice = notices(out)[0];
+    conversation.onButtonPress(press(notice?.id ?? 0, "stall:1:wait"));
+    await tick(SETTINGS.tool);
+    expect(notices(out)).toHaveLength(1);
+    expect(out.edits.find((e) => e.id === notice?.id)?.text).toMatch(/: waiting\.$/);
+    expect(stdin).toEqual([userLine("test it")]);
+  });
+
+  it("stops the turn on the owner's press", async () => {
+    const { out, stdin, conversation, tick } = stalled();
+    await conversation.onOwnerMessage(owner("test it"));
+    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    await tick(SETTINGS.tool + STALL_CHECK_MS);
+    conversation.onButtonPress(press(notices(out)[0]?.id ?? 0, "stall:1:stop"));
+    expect(JSON.parse(stdin.at(-1) ?? "{}").request).toEqual({ subtype: "interrupt" });
+  });
+
+  it("tells a quick tool's stall sooner", async () => {
+    const { out, conversation, tick } = stalled();
+    await conversation.onOwnerMessage(owner("read it"));
+    conversation.onOutput(assistant(tool("Read", { file_path: "/a/b.ts" }, "r1")));
+    await tick(SETTINGS.quick + STALL_CHECK_MS);
+    expect(notices(out).map((m) => m.text)).toEqual(["⏳ 📖 b.ts has been running for 2 m."]);
+    // No command to kill.
+    expect(notices(out)[0]?.buttons?.[0]?.map((b) => b.text)).toEqual([
+      "⏹ Stop turn",
+      "⏳ Keep waiting",
+    ]);
+  });
+
+  it("tells a stall waiting on the API, and goes on after stopping it", async () => {
+    const { out, stdin, conversation, tick } = stalled();
+    await conversation.onOwnerMessage(owner("hello"));
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    await tick(SETTINGS.model - STALL_CHECK_MS);
+    expect(notices(out)).toEqual([]);
+    await tick(2 * STALL_CHECK_MS);
+    const notice = notices(out)[0];
+    expect(notice?.text).toMatch(/^⏳ No output from Claude's API for 2 m/);
+    conversation.onButtonPress(press(notice?.id ?? 0, "stall:1:cont"));
+    expect(JSON.parse(stdin.at(-1) ?? "{}").request).toEqual({ subtype: "interrupt" });
+    conversation.onOutput(result({ subtype: "error_during_execution", is_error: true }));
+    expect(stdin.at(-1)).toBe(userLine(STALL_CONTINUE_PROMPT));
+  });
+
+  it("takes streamed output as a sign of life", async () => {
+    const { out, conversation, tick } = stalled();
+    await conversation.onOwnerMessage(owner("write a lot"));
+    for (let i = 0; i < 20; i++) {
+      conversation.onOutput(delta("more "));
+      await tick(STALL_CHECK_MS);
+    }
+    expect(notices(out)).toEqual([]);
+  });
+
+  it("says a model stall ended when output comes again", async () => {
+    const { out, conversation, tick } = stalled();
+    await conversation.onOwnerMessage(owner("hello"));
+    await tick(SETTINGS.model + STALL_CHECK_MS);
+    const notice = notices(out)[0];
+    conversation.onOutput(delta("Hi"));
+    await tick(STALL_CHECK_MS);
+    expect(out.edits.find((e) => e.id === notice?.id)?.text).toMatch(/^✓ Claude went on after/);
+  });
+
+  it("closes what is still out when the turn ends", async () => {
+    const { out, conversation, tick } = stalled();
+    await conversation.onOwnerMessage(owner("test it"));
+    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    await tick(SETTINGS.tool + STALL_CHECK_MS);
+    const notice = notices(out)[0];
+    conversation.onOutput(result());
+    await conversation.settled();
+    expect(out.edits.find((e) => e.id === notice?.id)).toMatchObject({
+      text: "⏳ ▶️ Run the tests has been running for 10 m 15 s; the turn ended.",
+      removeButtons: true,
+    });
+  });
+
+  it("doesn't count the time a question waits for the owner", async () => {
+    const { out, conversation, tick } = stalled("none");
+    await conversation.onOwnerMessage(owner("go"));
+    conversation.onOutput(assistant(bash("rm -rf build", "Clean the build", "b1")));
+    conversation.onOutput(canUse("q1", "Bash", { command: "rm -rf build" }));
+    await tick(SETTINGS.tool * 2);
+    expect(notices(out)).toEqual([]);
+  });
+
+  it("looks at a subagent's own activity, not its whole time", async () => {
+    const { out, conversation, tick } = stalled();
+    await conversation.onOwnerMessage(owner("research"));
+    conversation.onOutput(assistant(tool("Agent", { description: "Find it" }, "a1")));
+    for (let i = 0; i < 8; i++) {
+      // A subagent that keeps working, well past the model threshold in all.
+      conversation.onOutput(sub("a1", tool("Read", { file_path: "/x" }, `s${i}`)));
+      conversation.onOutput({
+        type: "user",
+        parent_tool_use_id: "a1",
+        message: { role: "user", content: [{ type: "tool_result", tool_use_id: `s${i}` }] },
+      });
+      await tick(60_000);
+    }
+    expect(notices(out)).toEqual([]);
+    // Then it goes quiet.
+    await tick(SETTINGS.model + STALL_CHECK_MS);
+    expect(notices(out).map((m) => m.text)).toEqual([
+      expect.stringMatching(/^⏳ 🤖 Find it has shown nothing for 2 m/),
+    ]);
+  });
+
+  it("tells a stalled command inside a subagent as that command's stall", async () => {
+    const { out, conversation, tick } = stalled();
+    await conversation.onOwnerMessage(owner("research"));
+    conversation.onOutput(assistant(tool("Agent", { description: "Build it" }, "a1")));
+    conversation.onOutput(sub("a1", bash("make all", "Build everything", "s1")));
+    await tick(SETTINGS.tool + STALL_CHECK_MS);
+    expect(notices(out).map((m) => m.text)).toEqual([
+      "⏳ ▶️ Build everything has been running for 10 m.",
+    ]);
+  });
+
+  it("checks a background command past its time, and tells while it still runs", async () => {
+    const { out, finds, conversation, tick, setFound } = stalled();
+    await conversation.onOwnerMessage(owner("serve"));
+    conversation.onOutput(
+      assistant(bash("pnpm dev", "Start the dev server", "b1", { run_in_background: true })),
+    );
+    conversation.onOutput(toolResult("b1"));
+    conversation.onOutput(result());
+    await tick(SETTINGS.background + STALL_CHECK_MS);
+    expect(finds).toEqual(["4242 pnpm dev"]);
+    const [notice] = notices(out);
+    expect(notice?.text).toBe(
+      "⏳ The background command ▶️ Start the dev server has been running for 30 m.",
+    );
+    expect(notice?.buttons?.[0]?.map((b) => b.text)).toEqual(["🔪 Kill", "⏳ Keep waiting"]);
+    // Not checked again while its notice is out.
+    setFound("none");
+    await tick(SETTINGS.background);
+    expect(finds).toHaveLength(1);
+  });
+
+  it("forgets a background command that ended by itself", async () => {
+    const { out, finds, conversation, tick, setFound } = stalled();
+    setFound("none");
+    await conversation.onOwnerMessage(owner("build"));
+    conversation.onOutput(
+      assistant(bash("pnpm build", "Build", "b1", { run_in_background: true })),
+    );
+    conversation.onOutput(toolResult("b1"));
+    conversation.onOutput(result());
+    await tick(SETTINGS.background * 2);
+    expect(finds).toEqual(["4242 pnpm build"]);
+    expect(notices(out)).toEqual([]);
+  });
+
+  it("does nothing without stall checks", async () => {
+    const { out, clock, conversation } = setup();
+    await conversation.onOwnerMessage(owner("test it"));
+    conversation.onOutput(assistant(bash("pnpm test", "Run the tests", "b1")));
+    clock.advance(SETTINGS.tool * 3);
+    await conversation.settled();
+    expect(notices(out)).toEqual([]);
   });
 });

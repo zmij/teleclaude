@@ -1,5 +1,5 @@
 /** The `teleclaude` command line, parsed without side effects. */
-import { WRAPPER_PROGRESS, type WrapperProgress } from "../shared/config.js";
+import { parseShortDuration, WRAPPER_PROGRESS, type WrapperProgress } from "../shared/config.js";
 
 export const USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
@@ -21,6 +21,12 @@ Options of run:
                             "typing…" only (default: the bot's wrapper: drafts:, else drafts)
   --no-updates              keep running this plugin version: no restart on a newly
                             installed one between turns (default: the bot's wrapper: updates:)
+  --no-stall-checks         don't tell the owner about a turn that stalls (default: the
+                            bot's wrapper: stall:, else on)
+  --stall-model <duration>  how long a turn may wait on Claude's API with no output
+                            before the owner is told (default 2m)
+  --stall-tool <duration>   how long a Bash call may run before the owner is told and
+                            offered to kill it (default 10m)
   --name <name>             the session's topic in the owner's chat, when it has topics
                             (default: the project folder's name)
   --debug                   log each event type claude emits (never message text)
@@ -50,6 +56,11 @@ export interface RunArgs {
   drafts?: boolean;
   /** --no-updates: false; unset: the bot's config decides. */
   updates?: boolean;
+  /** --no-stall-checks: false; unset: the bot's config decides. */
+  stallChecks?: boolean;
+  /** --stall-model, --stall-tool: thresholds in milliseconds. */
+  stallModelMs?: number;
+  stallToolMs?: number;
   name?: string;
   debug: boolean;
   extraArgs: string[];
@@ -63,6 +74,8 @@ const VALUED = new Set([
   "--stop-timeout",
   "--progress",
   "--name",
+  "--stall-model",
+  "--stall-tool",
 ]);
 
 export function parseArgs(argv: readonly string[]): Parsed {
@@ -102,6 +115,10 @@ export function parseArgs(argv: readonly string[]): Parsed {
       run.updates = false;
       continue;
     }
+    if (arg === "--no-stall-checks") {
+      run.stallChecks = false;
+      continue;
+    }
     const eq = arg.indexOf("=");
     const name = eq === -1 ? arg : arg.slice(0, eq);
     if (!VALUED.has(name)) {
@@ -139,6 +156,21 @@ export function parseArgs(argv: readonly string[]): Parsed {
       case "--name":
         run.name = value;
         break;
+      case "--stall-model":
+      case "--stall-tool": {
+        let ms: number;
+        try {
+          ms = parseShortDuration(value, name);
+        } catch {
+          return { kind: "error", message: `${name} takes a duration such as 90s, 2m or 1h` };
+        }
+        if (name === "--stall-model") {
+          run.stallModelMs = ms;
+        } else {
+          run.stallToolMs = ms;
+        }
+        break;
+      }
       case "--stop-timeout": {
         const seconds = Number(value);
         if (!Number.isFinite(seconds) || seconds < 0) {
