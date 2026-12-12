@@ -5,6 +5,7 @@ import { type BotConfig, type Config, loadClientConfig, withRemoteFromEnv } from
 import type { BotSettings, HealthReport, StatusResult } from "./protocol.js";
 import { canUseScope, sidecarScopeUnit } from "./scope.js";
 import {
+  folderGivesGroup,
   groupId,
   ownGroups,
   type ShareDirFacts,
@@ -580,7 +581,13 @@ async function checkShare(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck
   }
   const checks: DoctorCheck[] = [];
   const groups = await (deps.share?.ownGroups ?? ownGroups)();
-  if (!groups.includes(gid)) {
+  const facts = await (deps.share?.dirFacts ?? shareDirFacts)(dir);
+  // A folder setgid to the group gives the socket the group without the
+  // membership (a login or a systemd user manager from before usermod).
+  if (
+    !groups.includes(gid) &&
+    (facts === undefined || !folderGivesGroup(facts, deps.uid ?? -1, gid))
+  ) {
     checks.push({
       name,
       status: "fail",
@@ -589,7 +596,6 @@ async function checkShare(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck
       hint: `sudo usermod -aG ${share.group} $USER, then log in again`,
     });
   }
-  const facts = await (deps.share?.dirFacts ?? shareDirFacts)(dir);
   const problems =
     facts === undefined ? ["does not exist"] : shareDirProblems(facts, deps.uid ?? -1, gid);
   if (problems.length > 0) {
