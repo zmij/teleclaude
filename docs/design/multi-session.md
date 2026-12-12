@@ -8,7 +8,8 @@ wrappers ([`teleclaude run`](headless-wrapper.md)) it is easy to run several ses
 own project, and they all want to talk through the same bot. Wrappers and the sidecar are separate
 processes, so several wrappers can attach to one sidecar. This document describes how a
 bot shared by N sessions decides which session gets each Telegram update, and how those sessions
-reach each other, including sessions that run as other OS users.
+reach each other, including sessions that run as other OS users or on other machines. The bot
+keeps exactly one sidecar, and every session connects to it.
 
 ## Goals and non-goals
 
@@ -17,15 +18,20 @@ Goals:
 - Several sessions attached to one bot at once, each with its own conversation in Telegram.
 - Every update lands in exactly one session by a rule that the owner can predict, with one fallback
   session for everything else.
-- Sessions can message each other through the sidecar.
-- Sessions running as other OS users on the same machine can share the sidecar.
+- Sessions attached to the same bot can message each other through the sidecar, whichever OS user
+  or machine they run on. This is all "inter-harness communication" means here: it is not a
+  general protocol for other harnesses or for sessions of other bots.
+- Sessions running as other OS users, or on other hosts, attach to the one sidecar.
 
 Non-goals:
 
 - Spawning sessions from Telegram. Sessions are started by the owner, by services or by wrappers,
   as today.
-- More than one machine. Polling ties a bot to one sidecar on one machine.
-- A new authentication layer between local sessions (see [Trust](#trust)).
+- More than one sidecar per bot. Polling allows only one instance, and receiving updates by
+  webhook is rejected too: several receivers would need their own dispatch between them, and
+  this is not a high-availability bot handler.
+- A new authentication layer between sessions and the sidecar: the OS and SSH provide it (see
+  [Trust](#trust)).
 
 ## Roles
 
@@ -182,43 +188,62 @@ Sessions reach each other through the sidecar, which already knows every attache
 A message to an offline session follows the offline rule, without the `front-desk` option:
 peer messages are held, or refused if the sender asks for no hold.
 
-This is a small inter-harness messaging layer. If it proves useful, a later step can extract it
-from teleclaude into a standalone service that any harness can use. For now it rides on the
-sidecar.
+This works the same for sessions of other OS users and on other hosts: they reach each other
+through the one sidecar, over the same protocol. It is messaging between the bot's sessions, not
+a protocol for other harnesses.
 
 ## Sessions of other OS users
 
 Today the sidecar's socket lives in a per-user runtime directory that only that user can enter
 (`$XDG_RUNTIME_DIR/teleclaude`, or `$TMPDIR/teleclaude-<uid>`). To let sessions of other OS users
-attach to the same sidecar:
+attach to the same sidecar, it also listens on a shared socket, in a directory owned by a group
+(for example `teleclaude`). The group's members may connect. The sidecar learns the peer's uid
+from the socket (`SO_PEERCRED` on Linux, `getpeereid` on macOS) and records it on the session.
 
-- **Unix socket (first choice):** the sidecar also listens on a shared socket, in a directory
-  owned by a group (for example `teleclaude`). The group's members may connect. The sidecar learns
-  the peer's uid from the socket (`SO_PEERCRED` on Linux, `getpeereid` on macOS) and records it on
-  the session.
-- **Local network:** a TCP listener on `127.0.0.1` only, for setups where a shared socket is
-  awkward (containers, different mount namespaces). Off by default, and it takes a shared secret
-  from the config file.
+## Sessions on other hosts
 
-Sessions of other users get the same tools as the owner's own sessions, but files are a concern.
-`send_media` and `download` take paths, and the sidecar runs as its own user. A session of another
-user sends file contents over the connection, never a path for the sidecar to open, and downloads
-come back as data that the session writes itself.
+One sidecar per bot, on one host. Sessions on other machines connect to it with the same IPC
+protocol, carried over SSH forwarding of the sidecar's Unix socket. No TCP listener and no new
+protocol. A TCP listener with a shared secret stays a "later, if ever".
+
+- **Forwarding:** either the remote host forwards a local socket to the sidecar's
+  (`ssh -L /run/user/1000/teleclaude/tcldbot.sock:<sidecar socket> sidecar-host`, the
+  `LocalForward` form of `StreamLocalForward`), or the sidecar's host pushes it out
+  (`ssh -R <remote path>:<sidecar socket> remote-host`). `StreamLocalBindUnlink yes` replaces a
+  stale socket file when the tunnel comes back. Keeping the tunnel up is the owner's job (a
+  `systemd` unit or `autossh`), the same as the session's service.
+- **Finding it:** the remote session's bridge and `ctl` look for the socket at the usual per-user
+  path, so a tunnel bound there needs no configuration. Elsewhere, a `socket:` key on the bot in
+  the config, or `TELECLAUDE_SOCKET` in the environment, names the path.
+- **Identity:** `SO_PEERCRED` on a forwarded connection shows the user `sshd` runs as, not the
+  remote session. So the session declares its identity when it attaches: host, OS user and
+  session name. The sidecar records it as declared and shows it in `status` with "via ssh". The
+  declaration is a label for routing and display, not an authentication. What authenticates the
+  host is the SSH key that opened the tunnel.
+
+**Files** travel as contents, never paths, for any session the sidecar does not share a
+filesystem with: other OS users and other hosts. `send_media` sends the file's bytes over the
+connection. `download` returns the bytes, and the session writes them itself. The sidecar never
+opens a path a session named, except for sessions of its own user on its own host, as today. The
+size limits are Telegram's (50 MB up, 20 MB down), so contents fit the IPC connection, streamed
+in chunks.
 
 ### Trust
 
-No new security layer for now. The assumptions, stated explicitly:
+No new security layer. The assumptions, stated explicitly:
 
-- Everyone who can connect to the socket is trusted as much as the owner's own sessions. Group
-  membership (or the TCP secret) is the whole gate.
-- The machine is single-tenant in spirit: the OS users are the owner's own accounts or service
-  users, not strangers.
+- Everyone who can connect to the socket is trusted as much as the owner's own sessions. Locally,
+  group membership is the whole gate. Remotely, it is whoever holds an SSH key that can open the
+  tunnel: anyone with that key can attach a session and act as the owner's own.
+- The machines and OS users are the owner's own accounts, hosts and service users, not strangers.
+- A remote session's declared identity is trusted as far as its SSH key is. A key shared between
+  hosts lets them claim each other's names.
 - The Telegram side is unchanged. The allowlist, owner-only buttons and the untrusted marking of
-  Telegram input apply whatever OS user the session runs as.
-- Bot tokens stay in the sidecar. A session of another user never sees them, as today.
+  Telegram input apply whatever user or host the session runs on.
+- Bot tokens stay in the sidecar. A session of another user or host never sees them, as today.
 
-If these assumptions stop holding (other people's sessions, remote hosts), the transport needs
-real authentication first. That is the work for the extracted messaging layer.
+If these assumptions stop holding, for example other people's sessions, the transport needs real
+authentication of each session first, not only of the host.
 
 ## Open questions
 
