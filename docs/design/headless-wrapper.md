@@ -1,7 +1,9 @@
 # The headless wrapper: design
 
 Status: phase 1 built (`teleclaude run`, see
-[Running as a service](../running-as-a-service.md#the-teleclaude-wrapper)). Issues
+[Running as a service](../running-as-a-service.md#the-teleclaude-wrapper)); phase 2 in part (the
+owner's chat as the terminal: DMs in, answers and progress out, `/stop`, the session topic;
+questions as buttons and permissions as Allow/Deny still to come). Issues
 [#202](https://github.com/zmij/teleclaude/issues/202) (wrapper),
 [#203](https://github.com/zmij/teleclaude/issues/203) (conversion layer).
 
@@ -104,6 +106,19 @@ owner's private chat becomes the session's terminal:
 | permission request (the prompt tool) | the existing relay's Allow/Deny message, answered from Telegram                         |
 | turn `result`                        | the draft finalised; errors and cost summary if configured                              |
 | owner's `/stop`                      | interrupt the turn                                                                      |
+
+**How it is built** (phase 2, first part). The wrapper links to the bot's sidecar as a client of
+its own and sends `wrap` with the session's id once claude reports it. From then on, while that
+session is attached, the sidecar routes the owner's own private-chat messages (in the session's
+topic, when the chat has topics) to the wrapper's connection instead of the session's bridge, so
+nothing arrives twice; everything else still goes to the bridge, and when the wrapper's connection
+closes the owner's messages go back to the bridge. The wrapper writes them to claude's stdin one
+turn at a time (a queue of at most 20), and sends claude's text, progress and turn ends back with
+the ordinary `send`, `edit` and `chat-action` requests, as the session. The session is told about
+all this in its system prompt (`--append-system-prompt`), so it answers in its reply and not with
+`send`. `/stop` writes the stream-json control request `{"type":"control_request","request":
+{"subtype":"interrupt"}}`; claude ends the turn with `error_during_execution`. Text goes out as
+whole messages as claude finishes them (no partial-message streaming yet).
 
 **Where the transcript goes.** In a bot without private-chat topics, the owner's main DM: busy
 sessions make that chat noisy, which is the user's choice. In a bot with private-chat topics

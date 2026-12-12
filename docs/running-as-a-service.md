@@ -198,9 +198,38 @@ Restart=on-failure
 ```
 
 Its log goes to the journal (`journalctl --user -u claude-myproject -f`): starts, exits and the
-session id, never message text; `--debug` adds the type of every event `claude` emits. Telegram
-messages reach the session as in any other session, and it answers with the teleclaude tools; DMs
-streamed as a transcript, questions as buttons and approvals from Telegram are the next step
+session id, never message text; `--debug` adds the type of every event `claude` emits.
+
+#### Your private chat as the session's terminal
+
+Under the wrapper, your private chat with the bot is the session's terminal:
+
+- **What you write there goes to the session** as your own input, one turn at a time: messages sent
+  while it works wait their turn (up to 20). Voice messages go in as their transcript (when
+  [transcription](transcription.md) is set up); photos and files as a note the session can
+  download. A slash command, such as `/compact`, runs in the session.
+- **Its answers come back** as messages, Markdown kept, split at Telegram's 4096 characters, with
+  "typing…" while it works.
+- **Tool activity** shows as one line per turn, edited in place ("⚙️ ✏️ app.ts · 4 tools") and
+  turned into a summary when the turn ends ("✓ 4 tools · 1 m 20 s"). Only tool names and short
+  arguments (a file's name, a search pattern, a command's own description), never output or whole
+  command lines. `--progress none` shows only the answers, `--progress each` a line per tool call;
+  the bot's config sets the default:
+
+  ```yaml
+  telegram:
+    my_bot:
+      wrapper:
+        progress: line # none | line | each
+  ```
+
+- **`/stop`** interrupts the current turn.
+
+When the bot's private chats have topics (threaded mode), the session gets a topic of its own in
+your chat, named after the project folder (`--name` sets another name), and only that topic is its
+terminal; your other topics stay as they are. Everything else (groups, other people, your messages
+while the wrapper is down) reaches the session as in any other session, and it answers those with
+the teleclaude tools. Questions as buttons and approvals from Telegram are the next step
 ([#203](https://github.com/zmij/teleclaude/issues/203)).
 
 ## 5. macOS: a launchd agent
