@@ -60,7 +60,8 @@ Requirements: Claude Code with mods (plugin hooks modules) enabled, Node.js 24 o
 
 Then read [Securing your bot](#securing-your-bot). To keep a session reachable around the clock,
 see [Running Claude Code as a service](docs/running-as-a-service.md), with remote control or
-headless (driven only by Telegram).
+headless (driven only by Telegram). For headless, the plugin's `teleclaude run` keeps a `claude -p`
+session running and attached to the bot (`/teleclaude install-cli` puts `teleclaude` on your PATH).
 
 ## Commands
 
@@ -84,6 +85,7 @@ In Claude Code:
 | `/teleclaude transcription download <model> [bot]`           | Download another model (switch with `transcribe.model`)        |
 | `/teleclaude transcription remove-model <model> [bot]`       | Delete a downloaded model other than the configured one        |
 | `/teleclaude bots`                                           | List the configured bots (names only) and the default          |
+| `/teleclaude install-cli [remove]`                           | Put the `teleclaude` wrapper in `~/.local/bin` (or remove it)  |
 | `/teleclaude help`                                           | A short usage summary                                          |
 
 Without a bot name the commands use the project's bot (see `projects` and `default-bot` below). A

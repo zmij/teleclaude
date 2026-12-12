@@ -613,6 +613,10 @@ interface AppView {
 
 interface CtlResult {
   ok: boolean;
+  /** `ctl install-cli`: the launcher's path, whether it changed, and whether its folder is on PATH. */
+  path?: string;
+  changed?: boolean;
+  onPath?: boolean;
   /** `ctl inline`: the bot's inline mode after the request. */
   inline?: {
     username: string;
@@ -974,7 +978,7 @@ const DEFAULT_PROJECT_FILE = ".claude/teleclaude.md";
 const MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
 const USAGE =
-  "Usage: /teleclaude connect|disconnect|status|resume|restart|info|logs|doctor [bot],/teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall|models [bot], /teleclaude transcription download|remove-model <model> [bot], /teleclaude bots, or /teleclaude help";
+  "Usage: /teleclaude connect|disconnect|status|resume|restart|info|logs|doctor [bot],/teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall|models [bot], /teleclaude transcription download|remove-model <model> [bot], /teleclaude bots, /teleclaude install-cli [remove], or /teleclaude help";
 
 const TRANSCRIPTION_USAGE =
   "Usage: /teleclaude transcription status|install|uninstall|models [bot], or /teleclaude transcription download|remove-model <model> [bot]";
@@ -997,6 +1001,7 @@ const HELP = [
   "  /teleclaude transcription models [bot]   the downloaded models and the ones available",
   "  /teleclaude transcription download|remove-model <model> [bot]   fetch another model, or delete one",
   "  /teleclaude bots                the configured bots and the default",
+  "  /teleclaude install-cli [remove]   put the `teleclaude` executable (the headless wrapper) in ~/.local/bin",
   "",
   "Without a bot name the project's default bot is used. Messages from Telegram arrive between",
   "turns; Claude answers with the send tool. Docs: https://github.com/zmij/teleclaude#readme",
@@ -1033,9 +1038,9 @@ async function registerCommand($: EngineInterface): Promise<void> {
   await $.command.register({
     name: COMMAND,
     description:
-      "Telegram bridge: connect, disconnect, status, resume, restart, info, logs, doctor [bot]; group <id|title>; transcription status|install|uninstall|models|download|remove-model; bots; help",
+      "Telegram bridge: connect, disconnect, status, resume, restart, info, logs, doctor [bot]; group <id|title>; transcription status|install|uninstall|models|download|remove-model; bots; install-cli [remove]; help",
     argumentHint:
-      "[connect|disconnect|status|resume|restart|info|logs|doctor|group|transcription|bots|help] [bot]",
+      "[connect|disconnect|status|resume|restart|info|logs|doctor|group|transcription|bots|install-cli|help] [bot]",
   });
 }
 
@@ -3576,6 +3581,9 @@ export const register: Register = (on, options) => {
     }
     if (verb === "bots") {
       return { text: await describeBots($) };
+    }
+    if (verb === "install-cli") {
+      return { text: await installCli($, named) };
     }
     if (verb === "doctor") {
       // Every bot unless one is named; never starts a sidecar.
@@ -7714,6 +7722,33 @@ function formatApps(outcome: NonNullable<CtlResult["apps"]>): string {
 
 function failure(result: CtlResult): string {
   return `teleclaude: ${result.message ?? result.error ?? "request failed"}`;
+}
+
+/**
+ * /teleclaude install-cli [remove]: writes (or deletes) the `teleclaude`
+ * launcher in ~/.local/bin, only when asked. Sessions have `teleclaude` on
+ * PATH without it, through the plugin's bin/.
+ */
+async function installCli($: EngineInterface, action: string | undefined): Promise<string> {
+  if (action !== undefined && action !== "remove") {
+    return "Usage: /teleclaude install-cli [remove]";
+  }
+  const result = await ctl($, ["install-cli", action ?? "install"]);
+  if (!result.ok) {
+    return failure(result);
+  }
+  if (action === "remove") {
+    return result.changed
+      ? `Removed the teleclaude launcher ${result.path}.`
+      : `No teleclaude launcher at ${result.path}; nothing to remove.`;
+  }
+  const done = result.changed
+    ? `Wrote the teleclaude launcher ${result.path}.`
+    : `The teleclaude launcher ${result.path} is already up to date.`;
+  const hint = result.onPath
+    ? ""
+    : `\nIts folder is not on PATH here: add ${result.path?.replace(/\/teleclaude$/, "")} to PATH in your shell's profile.`;
+  return `${done} It runs the teleclaude executable of whichever plugin version Claude Code has installed, so updates need no new install. Try: teleclaude --help${hint}`;
 }
 
 /** /teleclaude doctor and the doctor tool: the setup checks, for every bot or the one named. */

@@ -1,0 +1,276 @@
+/**
+ * The headless wrapper's supervisor: runs `claude -p` with JSON on stdin and
+ * stdout, attaches it to a bot on its first start, keeps its session id, and
+ * starts it again with `--resume` when it exits. Process spawning, time and
+ * the state file sit behind {@link SupervisorDeps}, so the logic is tested with
+ * fakes (see docs/design/headless-wrapper.md).
+ */
+
+/** A running `claude`, as the supervisor needs it. */
+export interface ClaudeProcess {
+  /** Writes one line to its stdin. */
+  write(line: string): void;
+  /** Closes its stdin: claude finishes what it was doing and exits. */
+  endInput(): void;
+  /** Its stdout, line by line, read to the end. */
+  lines: AsyncIterable<string>;
+  /** Resolves with the exit code (null when a signal ended it). */
+  exited: Promise<number | null>;
+  kill(signal: "SIGTERM" | "SIGKILL"): void;
+}
+
+export interface SpawnRequest {
+  argv: string[];
+  cwd: string;
+  /** Variables to add to (or, with undefined, remove from) the wrapper's environment. */
+  env: Record<string, string | undefined>;
+}
+
+/** What the wrapper keeps between runs, per project. */
+export interface WrapperState {
+  sessionId?: string;
+}
+
+export interface SupervisorDeps {
+  spawn(request: SpawnRequest): ClaudeProcess;
+  readState(): Promise<WrapperState>;
+  writeState(state: WrapperState): Promise<void>;
+  now(): number;
+  /** Waits `ms`; resolves early when `signal` aborts. */
+  sleep(ms: number, signal: AbortSignal): Promise<void>;
+  log(line: string): void;
+  debug(line: string): void;
+}
+
+export interface SupervisorOptions {
+  /** The claude executable. */
+  claude: string;
+  /** The project folder the session runs in. */
+  cwd: string;
+  /** The bot to attach to; the project's default bot when absent. */
+  bot?: string;
+  permissionMode?: string;
+  /** SHELL for the session; undefined keeps the wrapper's own. */
+  shell?: string;
+  /** More arguments for claude, after the wrapper's own. */
+  extraArgs?: string[];
+  /** How long a stop waits for the current turn before ending claude. */
+  stopTimeoutMs?: number;
+  /** Aborting it stops the supervisor (SIGTERM, SIGINT). */
+  signal: AbortSignal;
+}
+
+export const FIRST_BACKOFF_MS = 5_000;
+export const MAX_BACKOFF_MS = 5 * 60_000;
+/** A run this long counts as healthy: the next failure starts the back-off over. */
+export const HEALTHY_RUN_MS = 60_000;
+/** Resumes in a row that die before claude starts: then the stored session is dropped. */
+export const MAX_FAILED_RESUMES = 3;
+export const DEFAULT_STOP_TIMEOUT_MS = 60_000;
+/** After SIGTERM, how long claude gets before SIGKILL. */
+export const KILL_GRACE_MS = 10_000;
+
+/** The tools teleclaude registers: allowed, so a headless session can answer through them. */
+export const TELECLAUDE_TOOLS = "mcp__teleclaude__*";
+
+/** The `claude` arguments for one run. */
+export function claudeArgs(options: SupervisorOptions, resume: string | undefined): string[] {
+  return [
+    options.claude,
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--allowedTools",
+    TELECLAUDE_TOOLS,
+    "--verbose",
+    ...(options.permissionMode !== undefined ? ["--permission-mode", options.permissionMode] : []),
+    ...(resume !== undefined ? ["--resume", resume] : []),
+    ...(options.extraArgs ?? []),
+  ];
+}
+
+/** The stdin line of a user message. */
+export function userMessage(text: string): string {
+  return JSON.stringify({ type: "user", message: { role: "user", content: text } });
+}
+
+/** The command that attaches a fresh session to its bot. */
+export function connectCommand(bot: string | undefined): string {
+  return bot === undefined ? "/teleclaude connect" : `/teleclaude connect ${bot}`;
+}
+
+/** What the supervisor reads off one stdout line; never the text people or Claude wrote. */
+export interface OutputEvent {
+  type: string;
+  subtype?: string;
+  sessionId?: string;
+}
+
+export function parseOutputLine(line: string): OutputEvent | undefined {
+  const trimmed = line.trim();
+  if (trimmed === "") {
+    return undefined;
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(trimmed);
+  } catch {
+    return { type: "unparsed" };
+  }
+  if (typeof value !== "object" || value === null) {
+    return { type: "unparsed" };
+  }
+  const record = value as Record<string, unknown>;
+  const type = typeof record.type === "string" ? record.type : "unknown";
+  return {
+    type,
+    ...(typeof record.subtype === "string" && { subtype: record.subtype }),
+    ...(typeof record.session_id === "string" && { sessionId: record.session_id }),
+  };
+}
+
+/** The back-off before the next start, after a run that lasted `ranMs`. */
+export function nextBackoff(previous: number | undefined, ranMs: number): number {
+  if (previous === undefined || ranMs >= HEALTHY_RUN_MS) {
+    return FIRST_BACKOFF_MS;
+  }
+  return Math.min(previous * 2, MAX_BACKOFF_MS);
+}
+
+/**
+ * Runs claude until `options.signal` aborts, starting it again after each
+ * exit. Resolves once claude has stopped for good.
+ */
+export async function supervise(options: SupervisorOptions, deps: SupervisorDeps): Promise<void> {
+  let backoff: number | undefined;
+  let failedResumes = 0;
+  while (!options.signal.aborted) {
+    const state = await deps.readState();
+    const resume = state.sessionId;
+    const run = await runOnce(options, deps, resume);
+    if (options.signal.aborted) {
+      return;
+    }
+    if (resume !== undefined && run.sessionId === undefined) {
+      failedResumes += 1;
+      if (failedResumes >= MAX_FAILED_RESUMES) {
+        deps.log(
+          `session ${resume} did not resume ${failedResumes} times in a row; starting a new session`,
+        );
+        await deps.writeState({});
+        failedResumes = 0;
+      }
+    } else {
+      failedResumes = 0;
+    }
+    backoff = nextBackoff(backoff, run.ranMs);
+    deps.log(
+      `claude exited (${run.code === null ? "by a signal" : `code ${run.code}`}) after ${Math.round(run.ranMs / 1000)} s; starting it again in ${Math.round(backoff / 1000)} s`,
+    );
+    await deps.sleep(backoff, options.signal);
+  }
+}
+
+interface RunOutcome {
+  code: number | null;
+  ranMs: number;
+  /** The session id claude reported in this run, if it got that far. */
+  sessionId?: string;
+}
+
+async function runOnce(
+  options: SupervisorOptions,
+  deps: SupervisorDeps,
+  resume: string | undefined,
+): Promise<RunOutcome> {
+  const startedAt = deps.now();
+  const env: Record<string, string | undefined> = {};
+  if (options.bot !== undefined) {
+    env.TELECLAUDE_BOT = options.bot;
+  }
+  if (options.shell !== undefined) {
+    env.SHELL = options.shell;
+  }
+  const child = deps.spawn({ argv: claudeArgs(options, resume), cwd: options.cwd, env });
+  deps.log(resume === undefined ? "started a new claude session" : `resuming session ${resume}`);
+  if (resume === undefined) {
+    // A fresh session attaches itself to the bot; a resumed one is reattached by the plugin.
+    child.write(userMessage(connectCommand(options.bot)));
+  }
+
+  let stopping = false;
+  const stop = (): void => {
+    if (stopping) {
+      return;
+    }
+    stopping = true;
+    deps.log("stopping: letting claude finish its turn");
+    child.endInput();
+    void stopAfterTimeout(child, options, deps);
+  };
+  if (options.signal.aborted) {
+    stop();
+  } else {
+    options.signal.addEventListener("abort", stop, { once: true });
+  }
+
+  let sessionId: string | undefined;
+  const reading = (async () => {
+    for await (const line of child.lines) {
+      const event = parseOutputLine(line);
+      if (event === undefined) {
+        continue;
+      }
+      deps.debug(`event ${event.type}${event.subtype === undefined ? "" : `/${event.subtype}`}`);
+      if (event.type === "system" && event.subtype === "init" && event.sessionId !== undefined) {
+        if (event.sessionId !== sessionId) {
+          sessionId = event.sessionId;
+          deps.log(`session ${sessionId}`);
+          await deps.writeState({ sessionId });
+        }
+      }
+    }
+  })();
+
+  const code = await child.exited;
+  await reading.catch((error: unknown) => {
+    deps.log(`reading claude's output failed: ${(error as Error).message}`);
+  });
+  options.signal.removeEventListener("abort", stop);
+  return {
+    code,
+    ranMs: deps.now() - startedAt,
+    ...(sessionId !== undefined && { sessionId }),
+  };
+}
+
+/** After stdin closed: ends claude if it is still running once the stop timeout is up. */
+async function stopAfterTimeout(
+  child: ClaudeProcess,
+  options: SupervisorOptions,
+  deps: SupervisorDeps,
+): Promise<void> {
+  const exited = child.exited.then(() => true);
+  const timer = new AbortController();
+  const ended = await Promise.race([
+    exited,
+    deps.sleep(options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS, timer.signal).then(() => false),
+  ]);
+  timer.abort();
+  if (ended) {
+    return;
+  }
+  deps.log("claude did not finish in time; ending it");
+  child.kill("SIGTERM");
+  const killTimer = new AbortController();
+  const gone = await Promise.race([
+    exited,
+    deps.sleep(KILL_GRACE_MS, killTimer.signal).then(() => false),
+  ]);
+  killTimer.abort();
+  if (!gone) {
+    child.kill("SIGKILL");
+  }
+}
