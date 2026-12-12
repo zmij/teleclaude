@@ -6,6 +6,7 @@ import {
   readAttachments,
   withBot,
   withDelegation,
+  withFrontDesk,
   withOffline,
   withoutBot,
   withTagOverrides,
@@ -68,6 +69,15 @@ describe("persisted attachments", () => {
     expect(withOffline(state, "a", undefined).bots.a).toEqual({});
     expect(withOffline(NO_ATTACHMENTS, "a", "hold")).toEqual(NO_ATTACHMENTS);
     expect(readAttachments({ version: 1, bots: { a: { offline: "drop" } } }).bots.a).toEqual({});
+  });
+
+  it("remembers whether the session may be the front desk (#225, step 5)", () => {
+    let state = withBot(NO_ATTACHMENTS, "a");
+    state = withFrontDesk(state, "a", true);
+    expect(readAttachments(state).bots.a).toEqual({ frontDesk: true });
+    expect(withFrontDesk(state, "a", undefined).bots.a).toEqual({});
+    expect(withFrontDesk(NO_ATTACHMENTS, "a", true)).toEqual(NO_ATTACHMENTS);
+    expect(readAttachments({ version: 1, bots: { a: { frontDesk: "yes" } } }).bots.a).toEqual({});
   });
 
   it("records no delegation for a bot the session is not attached to", () => {

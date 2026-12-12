@@ -113,6 +113,9 @@ export async function answerCommand(
       return usageCommand(args, context.store);
     case "inline":
       return inlineCommand(args, context);
+    case "frontdesk":
+      // The sidecar's app answers it in a session's own topic (#225); anywhere else, this.
+      return "Send /frontdesk in a session's own topic to make that session the front desk.";
   }
 }
 

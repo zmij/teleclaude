@@ -67,6 +67,22 @@ describe("MessageStore", () => {
     expect(store.statusMessage(2)).toBeUndefined();
   });
 
+  it("keeps General's intro past retention so the front desk's name can be changed (#225)", () => {
+    expect(store.introMessage(1)).toBeUndefined();
+    store.recordIntroMessage(1, 40, "Front desk: ... (alpha).", 7, 1000);
+    store.recordSent({ chatId: 1, messageIds: [41], text: "other", by: "sidecar" }, 1000);
+    const intro = store.introMessage(1);
+    expect(intro).toEqual({
+      row: expect.any(Number),
+      messageId: 40,
+      text: "Front desk: ... (alpha).",
+    });
+    store.updateStatusText(intro?.row ?? 0, "Front desk: ... (beta).", 2000);
+    store.pruneBefore(10_000, { now: 10_000 });
+    expect(store.introMessage(1)?.text).toBe("Front desk: ... (beta).");
+    expect(store.introMessage(2)).toBeUndefined();
+  });
+
   it("knows whether the status message is pinned, and forgets the pin when it is retired", () => {
     store.recordStatusMessage(1, 50, "status", 1000);
     expect(store.statusMessage(1)?.pinned).toBe(false);

@@ -1248,6 +1248,7 @@ describe("sidecar with Telegram, store and sessions", () => {
           "info",
           "usage",
           "inline",
+          "frontdesk",
         ],
       },
     ]);
@@ -2010,10 +2011,16 @@ describe("sidecar with Telegram, store and sessions", () => {
       await vi.waitFor(() => expect(c.some((e) => e.type === "poll-vote")).toBe(true));
       expect(a.some((e) => e.type === "poll-vote")).toBe(false);
 
-      // The front desk moves on to the next oldest when it leaves.
+      // The front desk moves on to the next oldest when it leaves, with what
+      // it got as the front desk and did not answer (#225, step 5).
       await request({ type: "detach", sessionId: "a" });
       await telegram.receive(dm(OWNER, "and now?"));
-      await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
+      await vi.waitFor(() => expect(messages(b)).toHaveLength(2));
+      expect(messages(b).map((m) => (m.type === "message" ? m.text : ""))).toEqual([
+        "who is there?",
+        "and now?",
+      ]);
+      expect(messages(b)[0]).toMatchObject({ meantFor: { reason: "offline" } });
       expect(messages(c)).toEqual([]);
       const status = await request({ type: "status", sessionId: "c" });
       expect(status.status?.attachedSessions?.map((s) => [s.label, s.frontDesk])).toEqual([
@@ -5253,6 +5260,145 @@ lines.on("line", async (line) => {
       );
       // The owner's message with no thread at all is the front desk's (General).
       await vi.waitFor(() => expect(a.some((e) => e.type === "message")).toBe(true));
+    });
+
+    it("moves the front desk on the owner's /frontdesk in a session's topic (#225, step 5)", async () => {
+      await restartWith();
+      const attachAs = async (id: string) => {
+        const bridge = await SidecarConnection.connect(socketPath);
+        connections.push(bridge);
+        const events: SessionEvent[] = [];
+        bridge.onEvent((event) => events.push(event));
+        await bridge.request({ type: "register", sessionId: id, label: id });
+        const reply = await bridge.request({
+          type: "attach",
+          sessionId: id,
+          identity: { name: id },
+        });
+        return { bridge, events, identity: reply.identity?.id ?? "" };
+      };
+      const a = await attachAs("a");
+      const b = await attachAs("b");
+      const c = await attachAs("c");
+      const topicOf = (identity: string) => store.dmTopics.get(OWNER, `session:${identity}`);
+      await telegram.receive(dm(OWNER, "hello"));
+      await vi.waitFor(() => {
+        expect(topicOf(b.identity)).toBeDefined();
+        expect(topicOf(c.identity)).toBeDefined();
+        expect(store.introMessage(OWNER)).toBeDefined();
+      });
+      await request({
+        type: "tags",
+        sessionId: "a",
+        overrides: [{ tag: "bug", watch: { route: "agent", from: "all" } }] as never,
+      });
+      const command = (threadId: number | undefined): TgMessage => ({
+        ...dm(OWNER, "/frontdesk"),
+        ...(threadId !== undefined && { message_thread_id: threadId, is_topic_message: true }),
+        entities: [{ type: "bot_command", offset: 0, length: 10 }],
+      });
+
+      // Outside a session's topic: how to use it.
+      await telegram.receive(command(undefined));
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)?.text).toBe(
+          "Send /frontdesk in a session's own topic to make that session the front desk. The front desk is a.",
+        ),
+      );
+
+      // In b's topic: b takes the role; a keeps its watches unless the owner carries them over.
+      await telegram.receive(command(topicOf(b.identity)));
+      await vi.waitFor(() =>
+        expect(telegram.sent.some((s) => s.text.startsWith("b is the front desk now."))).toBe(true),
+      );
+      const reply = telegram.sent.findIndex((s) => s.text.startsWith("b is the front desk now."));
+      const sent = telegram.sent[reply];
+      expect(sent?.text).toBe(
+        "b is the front desk now. a keeps its topic, its conversations and its watches.",
+      );
+      expect(sent?.threadId).toBe(topicOf(b.identity));
+      const status = (await request({ type: "status", sessionId: "c" })).status;
+      expect(status?.attachedSessions?.find((s) => s.frontDesk)?.label).toBe("b");
+      // The Status topic has the notice; General's intro names the new front desk.
+      const statusThread = store.dmTopics.get(OWNER, "status");
+      await vi.waitFor(() =>
+        expect(telegram.sent).toContainEqual(
+          expect.objectContaining({
+            text: "Front desk is now b (chosen by the owner).",
+            threadId: statusThread,
+          }),
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(store.introMessage(OWNER)?.text).toBe(
+          "Front desk: messages here, and those outside any topic, go to the front desk (b).",
+        ),
+      );
+      expect(telegram.apiCalls).toContainEqual({
+        method: "editMessageText",
+        params: expect.objectContaining({ message_id: store.introMessage(OWNER)?.messageId }),
+      });
+      await vi.waitFor(() =>
+        expect(b.events).toContainEqual(
+          expect.objectContaining({ type: "front-desk", front: true }),
+        ),
+      );
+      expect(a.events).toContainEqual(
+        expect.objectContaining({ type: "front-desk", front: false }),
+      );
+      // The command never reaches a session.
+      for (const session of [a, b, c]) {
+        expect(
+          session.events.some((e) => e.type === "message" && e.text.startsWith("/frontdesk")),
+        ).toBe(false);
+      }
+
+      // The button carries a's watches over, the owner's press only.
+      const keyboard = [...telegram.keyboards.values()].at(-1);
+      const data = keyboard?.inline_keyboard[0]?.[0]?.callback_data ?? "";
+      expect(keyboard?.inline_keyboard[0]?.[0]?.text).toBe("Carry over a's watches (1)");
+      await telegram.press({
+        id: "fd-stranger",
+        from: { id: STRANGER, first_name: "s" },
+        message: { message_id: 1, chat: { id: OWNER } },
+        data,
+      });
+      expect(telegram.answered.at(-1)).toEqual({
+        id: "fd-stranger",
+        text: "Only the bot's owner can do this.",
+      });
+      await telegram.press({
+        id: "fd-owner",
+        from: { id: OWNER, first_name: "o" },
+        message: { message_id: 1, chat: { id: OWNER } },
+        data,
+      });
+      expect(telegram.answered.at(-1)).toEqual({
+        id: "fd-owner",
+        text: "Carried over 1 watch(es).",
+      });
+      await vi.waitFor(() =>
+        expect(b.events).toContainEqual(
+          expect.objectContaining({
+            type: "watches",
+            tagOverrides: [expect.objectContaining({ tag: "bug" })],
+          }),
+        ),
+      );
+
+      // A session that isn't attached: nothing changes.
+      await c.bridge.request({ type: "detach", sessionId: "c" });
+      await telegram.receive(command(topicOf(c.identity)));
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)?.text).toBe(
+          "c is not attached; the front desk stays where it is.",
+        ),
+      );
+      expect(
+        (await request({ type: "status", sessionId: "a" })).status?.attachedSessions?.find(
+          (s) => s.frontDesk,
+        )?.label,
+      ).toBe("b");
     });
 
     it("moves an older status message into the Status topic", async () => {

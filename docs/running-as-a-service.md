@@ -272,6 +272,12 @@ the teleclaude tools. The topic's name ends with a coarse status: 🟢 while the
 question or permission request waits for you, 🔴 once the wrapper is gone (each rename posts a
 service message, so there are no other states).
 
+With several sessions on one bot, `--front-desk` makes the wrapped session front-desk capable on
+every bot it attaches to: the sidecar gives it General and the messages no session has of its own
+when the role is free, or held by a session that isn't capable. `/teleclaude frontdesk off`, sent
+to the session, overrides it for one bot. `/frontdesk` in a session's topic moves the role by hand.
+See [the design](design/multi-session.md#choosing-the-front-desk).
+
 ## 5. macOS: a launchd agent
 
 Create `~/Library/LaunchAgents/com.example.claude-myproject.plist` (replace `alice` and the

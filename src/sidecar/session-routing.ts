@@ -109,3 +109,19 @@ export function offlineSetting(settings: string | undefined): OfflineRule | unde
     return undefined;
   }
 }
+
+/**
+ * Whether a session's recorded settings (JSON) declare it front-desk capable
+ * (#225, step 5); undefined when they say nothing.
+ */
+export function frontDeskSetting(settings: string | undefined): boolean | undefined {
+  if (settings === undefined) {
+    return undefined;
+  }
+  try {
+    const value = (JSON.parse(settings) as { frontDesk?: unknown }).frontDesk;
+    return typeof value === "boolean" ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}

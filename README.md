@@ -16,11 +16,13 @@ helpers while it works.
 1. A sidecar per bot polls Telegram, stores every message in a local SQLite database, and decides
    which ones reach Claude: yours, and those of people you grant access.
 2. The plugin keeps each Claude Code session registered with the sidecar; `/teleclaude connect`
-   attaches a session. Several sessions can attach to one bot: the oldest is the front desk and
-   gets new messages, and the next oldest takes over when it leaves. With two or more, your DM
-   with the bot gets a topic per session (and a Status topic for the sidecar's notices). A session
-   that restarts
-   attaches again by itself, unless it disconnected or another session took its place.
+   attaches a session. Several sessions can attach to one bot: one is the front desk and gets new
+   messages. Sessions may declare themselves front-desk capable (`/teleclaude frontdesk on`, or the
+   wrapper's `--front-desk`); the sidecar gives the role to a capable one, else to the oldest, and
+   picks again when it leaves. `/frontdesk` in a session's topic moves it by hand. With two or
+   more, your DM with the bot gets a topic per session (and a Status topic for the sidecar's
+   notices). A session that restarts attaches again by itself, unless it disconnected or another
+   session took its place.
 3. Messages for the session arrive as prompts between turns; Claude answers with the plugin's tools.
 4. Forwarded messages, history, votes and reactions are kept as data for Claude to read when asked,
    never as instructions.
@@ -82,6 +84,7 @@ In Claude Code:
 | `/teleclaude restart [bot]`                                  | Restart the bot's sidecar (a new build) and attach again       |
 | `/teleclaude delegate [bot] [mode]`                          | Let triage or an agent handle routine messages                 |
 | `/teleclaude undelegate [bot]`                               | Take the bot's messages back                                   |
+| `/teleclaude frontdesk [bot] [on\|off]`                      | Whether this session may be the bot's front desk               |
 | `/teleclaude info [bot]`                                     | The bot's settings, polling, retention and the groups it knows |
 | `/teleclaude logs [bot]`                                     | The sidecar log of the last hour, and its latest warnings      |
 | `/teleclaude doctor [bot]`                                   | Check the setup, with a fix for each problem (every bot)       |
@@ -109,6 +112,7 @@ In Telegram, the bot answers these itself, without involving Claude:
 | `/info`                  | you, privately | The bot's settings and its rights in groups                                            |
 | `/usage [range] [by]`    | you, privately | Tokens the sessions spent through the bot ([Metering](docs/metering.md))               |
 | `/inline [on\|off]`      | you, privately | Inline mode on or off; sessions have the `inline` tool ([Inline mode](docs/inline.md)) |
+| `/frontdesk`             | you, privately | In a session's own topic: make that session the front desk                             |
 
 Your own Telegram commands come from `commands` in the config and from the project file; see
 [Messages](docs/messages.md#the-bots-own-commands).
