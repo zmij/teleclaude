@@ -22,6 +22,19 @@ export interface OptionReply {
   text: string;
 }
 
+/**
+ * Telegram's answers to stopPoll that no retry can change: the chat is gone
+ * for the bot (removed, blocked, the group moved to a supergroup under a new
+ * id) or the poll message is. Such a poll is closed here with the stored votes.
+ */
+const UNREACHABLE =
+  /bot was kicked|bot is not a member|chat not found|upgraded to a supergroup|migrate_to_chat_id|bot was blocked by the user|user is deactivated|message to stop not found|poll can't be stopped/i;
+
+/** Whether a stopPoll failure means the poll can never be stopped in Telegram. */
+export function isUnreachablePollError(error: unknown): boolean {
+  return error instanceof Error && UNREACHABLE.test(error.message);
+}
+
 /** setTimeout's longest delay; longer waits are chained. */
 const MAX_TIMER_MS = 2_147_483_647;
 
@@ -211,17 +224,32 @@ export class PollManager {
     }
     this.#closing.add(id);
     try {
+      let unreachable: string | undefined;
       try {
         const final = await this.#deps.telegram.stopPoll(poll.chatId, poll.messageId);
         this.#deps.store.updateOptions(id, toOptions(final.options), final.total_voter_count);
       } catch (error) {
-        // Closed on Telegram's side already (its own close_date, or while the
-        // sidecar was away): the stored counts are the result.
-        if (!/already (been )?closed/i.test((error as Error).message)) {
+        if (isUnreachablePollError(error)) {
+          // The chat (or the poll message) is gone for good: a retry would
+          // fail forever, so the stored counts are the result.
+          unreachable = (error as Error).message;
+          const stored = this.#deps.store.get(id);
+          if (stored !== undefined && !stored.anonymous) {
+            // Telegram will send no final counts: keep the tally of the stored votes.
+            const tallied = this.#tallied(stored);
+            this.#deps.store.updateOptions(id, tallied.options, tallied.totalVoters);
+          }
+          this.#deps.log(
+            `poll ${id} closed here: its chat ${poll.chatId} is unreachable (${unreachable})`,
+          );
+        } else if (!/already (been )?closed/i.test((error as Error).message)) {
+          // "Already closed" means Telegram closed it (its own close_date, or
+          // while the sidecar was away): the stored counts are the result.
+          // Anything else (rate limits, network, server errors) is retried.
           throw error;
         }
       }
-      this.#finish(id, reason);
+      this.#finish(id, reason, unreachable);
     } finally {
       this.#closing.delete(id);
     }
@@ -321,14 +349,19 @@ export class PollManager {
   }
 
   /** Marks a poll closed and tells the session, once. */
-  #finish(id: string, reason: PollCloseReason): void {
+  #finish(id: string, reason: PollCloseReason, unreachable?: string): void {
     const timer = this.#timers.get(id);
     if (timer !== undefined) {
       clearTimeout(timer);
       this.#timers.delete(id);
     }
     if (this.#deps.store.close(id, this.#now(), reason)) {
-      this.#deps.notify({ type: "poll-closed", poll: this.results(id), reason });
+      this.#deps.notify({
+        type: "poll-closed",
+        poll: this.results(id),
+        reason,
+        ...(unreachable !== undefined && { unreachable }),
+      });
     }
   }
 

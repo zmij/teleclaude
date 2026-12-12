@@ -92,6 +92,8 @@ class FakeTelegram implements TelegramPort {
   #onPoll: ((update: PollUpdate) => Promise<void>) | undefined;
   readonly polls: SendPollArgs[] = [];
   readonly stopped: { chatId: number; messageId: number }[] = [];
+  /** Errors stopPoll throws next, one per call (as Telegram's would read). */
+  readonly stopPollErrors: string[] = [];
   #nextPoll = 1;
   #pollState = new Map<string, TgPoll>();
   #onEnd: ((end: PollingEnd) => void) | undefined;
@@ -360,6 +362,10 @@ class FakeTelegram implements TelegramPort {
 
   async stopPoll(chatId: number, messageId: number) {
     this.stopped.push({ chatId, messageId });
+    const failure = this.stopPollErrors.shift();
+    if (failure !== undefined) {
+      throw new Error(failure);
+    }
     const poll = [...this.#pollState.values()].at(-1) as TgPoll;
     return { ...poll, is_closed: true, total_voter_count: 2 };
   }
@@ -2144,6 +2150,56 @@ describe("sidecar with Telegram, store and sessions", () => {
       });
       expect(closed.poll).toMatchObject({ closedBy: "session", totalVoters: 2 });
     }, 15_000);
+
+    it("closes a poll here, with the stored votes, when its chat is gone for good", async () => {
+      const events = await attachedSession("a");
+      const created = await request({
+        type: "poll-create",
+        sessionId: "a",
+        poll: { question: "Still there?", options: ["a", "b"] },
+      });
+      const id = created.poll?.id as string;
+      await vote(id, OWNER, [1]);
+      const kicked =
+        "Call to 'stopPoll' failed! (403: Forbidden: bot was kicked from the group chat)";
+      telegram.stopPollErrors.push(kicked);
+      const closed = await request({ type: "poll-close", sessionId: "a", pollId: id });
+      // The stored tally is the result (the fake's Telegram answer would say 2 voters).
+      expect(closed.poll).toMatchObject({ closedBy: "session", totalVoters: 1 });
+      expect(closed.poll?.closedAt).toBeDefined();
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          type: "poll-closed",
+          reason: "session",
+          unreachable: kicked,
+        }),
+      );
+      // Closed for good: closing again doesn't ask Telegram again.
+      const calls = telegram.stopped.length;
+      await request({ type: "poll-close", sessionId: "a", pollId: id });
+      expect(telegram.stopped).toHaveLength(calls);
+    });
+
+    it("keeps a poll open when stopping it fails for a passing reason", async () => {
+      await attachedSession("a");
+      const created = await request({
+        type: "poll-create",
+        sessionId: "a",
+        poll: { question: "Busy?", options: ["a", "b"] },
+      });
+      const id = created.poll?.id as string;
+      telegram.stopPollErrors.push(
+        "Call to 'stopPoll' failed! (429: Too Many Requests: retry after 5)",
+      );
+      await expect(request({ type: "poll-close", sessionId: "a", pollId: id })).rejects.toThrow(
+        /Too Many Requests/,
+      );
+      const results = await request({ type: "poll-results", sessionId: "a", pollId: id });
+      expect(results.poll?.closedAt).toBeUndefined();
+      // The next try reaches Telegram and closes it as usual.
+      const closed = await request({ type: "poll-close", sessionId: "a", pollId: id });
+      expect(closed.poll).toMatchObject({ closedBy: "session", totalVoters: 2 });
+    });
 
     it("lets only the attached session use polls, and only in chats it may send to", async () => {
       await attachedSession("a");

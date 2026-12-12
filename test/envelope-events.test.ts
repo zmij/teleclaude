@@ -499,6 +499,27 @@ describe("every kind on the common path", () => {
     expect(payload.anonymous).toBe(true);
   });
 
+  it("says when a poll was closed here because its chat is unreachable", () => {
+    const reason =
+      "Call to 'stopPoll' failed! (403: Forbidden: bot was kicked from the group chat)";
+    const { attributes, comment, payload } = parts(
+      renderEnvelope(
+        pollClosedEvent("tcldbot", { poll, reason: "timer", unreachable: reason }, TOOLS),
+      ),
+    );
+    expect(attributes).toMatch(/ unreachable="true"/);
+    expect(comment).toMatch(/closed here with the votes recorded so far/);
+    // Telegram's text is data: in the payload, not the guidance.
+    expect(comment).not.toContain("kicked");
+    expect(payload.unreachable).toBe(reason);
+
+    const normal = parts(
+      renderEnvelope(pollClosedEvent("tcldbot", { poll, reason: "timer" }, TOOLS)),
+    );
+    expect(normal.attributes).not.toMatch(/unreachable/);
+    expect(normal.payload.unreachable).toBeUndefined();
+  });
+
   it("marks people without access in votes", () => {
     const vote = KINDS.find(([kind]) => kind === "poll-vote")?.[1];
     if (vote === undefined) {

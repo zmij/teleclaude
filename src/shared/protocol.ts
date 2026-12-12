@@ -300,8 +300,13 @@ export type SessionEvent =
       options: string[];
       totalVoters: number;
     }
-  /** A poll closed, with its final result. */
-  | { type: "poll-closed"; poll: PollState; reason: PollCloseReason }
+  /**
+   * A poll closed, with its final result. `unreachable` is Telegram's answer
+   * when the poll's chat can no longer be reached (the bot was removed, the
+   * group moved to a supergroup): the poll was closed here, with the votes
+   * recorded so far, and may still be open in Telegram.
+   */
+  | { type: "poll-closed"; poll: PollState; reason: PollCloseReason; unreachable?: string }
   /** Someone changed their reaction on a message the session subscribed to. */
   | {
       type: "reaction";
