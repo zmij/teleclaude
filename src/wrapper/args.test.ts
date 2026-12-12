@@ -66,6 +66,15 @@ describe("parseArgs", () => {
     expect(parsed.kind === "run" && parsed.run.drafts).toBeUndefined();
   });
 
+  it("turns plugin updates off with --no-updates, and leaves them to the config otherwise", () => {
+    expect(parseArgs(["run", "--no-updates"])).toMatchObject({
+      kind: "run",
+      run: { updates: false },
+    });
+    const parsed = parseArgs(["run"]);
+    expect(parsed.kind === "run" && parsed.run.updates).toBeUndefined();
+  });
+
   it("refuses unknown commands, unknown options and missing values", () => {
     expect(parseArgs(["start"])).toMatchObject({ kind: "error" });
     expect(parseArgs(["run", "--model", "x"])).toMatchObject({

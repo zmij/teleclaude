@@ -19,6 +19,8 @@ Options of run:
                             (default: the bot's wrapper: progress:, else line)
   --no-drafts               no live draft (with a Stop button) while an answer is written:
                             "typing…" only (default: the bot's wrapper: drafts:, else drafts)
+  --no-updates              keep running this plugin version: no restart on a newly
+                            installed one between turns (default: the bot's wrapper: updates:)
   --name <name>             the session's topic in the owner's chat, when it has topics
                             (default: the project folder's name)
   --debug                   log each event type claude emits (never message text)
@@ -46,6 +48,8 @@ export interface RunArgs {
   progress?: WrapperProgress;
   /** --no-drafts: false; unset: the bot's config decides. */
   drafts?: boolean;
+  /** --no-updates: false; unset: the bot's config decides. */
+  updates?: boolean;
   name?: string;
   debug: boolean;
   extraArgs: string[];
@@ -92,6 +96,10 @@ export function parseArgs(argv: readonly string[]): Parsed {
     }
     if (arg === "--no-drafts") {
       run.drafts = false;
+      continue;
+    }
+    if (arg === "--no-updates") {
+      run.updates = false;
       continue;
     }
     const eq = arg.indexOf("=");
