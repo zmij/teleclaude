@@ -44,13 +44,53 @@ Non-goals:
   the owner's DM: General, which belongs to the role, and a dedicated topic named after the
   session, which belongs to the session like any other session topic.
 
-**Moving the role.** The owner switches the front desk with the `handoff` command. General follows
-the role to the new session. The old front desk keeps its dedicated topic and stays an ordinary
-session. Its watches stay with it unless the owner asks to carry them over (`handoff <session>
---with-watches`); the default is that they stay. If the front desk detaches, the role stays with
-it and its messages follow the [offline rule](#offline-sessions). The role never moves by itself.
-A setting `front-desk: owner | election` may later let sessions agree on it among themselves;
-for now only `owner` exists. A session's `handoff` tool passes messages on, not the role.
+**Moving the role.** The owner switches the front desk with the `/frontdesk <session>` command.
+General, dispatch and the front desk's queue follow the role to the new session. The old front
+desk keeps its dedicated topic and stays an ordinary session. Its watches stay with it unless the
+owner asks to carry them over (`/frontdesk <session> --with-watches`); the default is that they
+stay. If the front desk detaches, the role stays with it and its messages follow the
+[offline rule](#offline-sessions). Apart from the [standby failover](#standby-desk), the role
+never moves by itself. A setting `front-desk: owner | election` may later let sessions agree on it
+among themselves; for now only `owner` exists.
+
+### Passing a message on
+
+**`pass_to`** is a session (usually the front desk) passing a specific message, or a whole
+conversation (a chat or a group forum topic, with what comes next in it), to another session. The
+receiver gets it marked as passed on by that session, and the original sender's input stays
+untrusted data. The sidecar records it with the routing decisions, so follow-ups in that
+conversation go to the receiver. Passing a group forum topic binds it (see [rule 1](#the-rules)).
+The owner does the same by replying to a message with `/pass <session>`. `pass_to` never moves the
+front-desk role; `/frontdesk` and the standby failover do that. (Earlier drafts called it
+`handoff`, which read as moving the role.)
+
+### Standby desk
+
+Sessions on one sidecar may run under different Claude accounts, each with its own usage limits
+and reset times. The owner may designate one or more sessions as **standby desks**, in order
+(`/frontdesk standby <session>...`, or `standby-desk:` in the bot's config). When the front desk
+runs out of its subscription limits, the role moves to the first standby that isn't limited
+itself. A standby on the same account as the front desk is refused, since it would be limited
+too. The owner's `/frontdesk` stays the manual path and overrides the failover at any time.
+
+- **Detecting the limit:** a wrapped session reports it from the stream: a `rate_limit_event`
+  that says the limit is reached, or a turn that ends in an API error of kind `rate_limit`. In the
+  mod, Claude Code gives the same through a `StopFailure` hook (or the turn's API error) with
+  `rate_limit`, and `session.measure` events whose `rateLimits` carry each window's `percentUsed`
+  and `resetsAt`. A session can also report its own limit with a tool. The session reports the
+  limit and its reset time to the sidecar, which decides the switch.
+- **What moves:** General, dispatch, and the front desk's queue of messages not yet answered: the
+  ones queued for it and the ones in the turn that failed on the limit. The front desk's dedicated
+  topic, its watches and its own conversations stay with it.
+- **Switching back:** automatic. Once the reset time has passed, the original front desk is
+  attached and a usage reading shows it below the limit, the role returns at the standby's next
+  turn boundary, with the queue the standby has not answered. A manual `/frontdesk` by the owner
+  during the failover ends it: the owner's choice stands, and nothing switches back by itself.
+- **Telling the owner:** a short note in General on each switch, for example "Front desk is
+  questodo until 18:00 (limit on main)", and another when it returns.
+- **No standby, or all limited:** nothing moves. Messages for the front desk are held, as for an
+  [offline session](#offline-sessions), and delivered when a front desk can work again. General
+  shows one note saying so.
 
 ### Identity
 
@@ -58,7 +98,7 @@ The sidecar assigns each harness a UUIDv7 when it first connects. That id is the
 identity: topics, bindings, watches, held messages and routing decisions all hang off it, not off
 the harness's own session id. Everything else is metadata used to find peers: name (the wrapper's
 `--name`, or the project folder), project path, host, OS user, role description. Names need not be
-unique. Where a name is ambiguous (`handoff`, `session_send`), the tool lists the matches with
+unique. Where a name is ambiguous (`pass_to`, `session_send`), the tool lists the matches with
 their metadata and asks for the id.
 
 - **Keeping it:** the harness stores its id locally, per project and name, as the wrapper's state
@@ -77,7 +117,8 @@ one command list or app, a standing reply keyboard gets in the way of typing, an
 on every message are noise. Routing is implicit instead, and the owner steers by the topic they
 write in, or by replying.
 
-**Settings** for a session (routing, offline rule, dispatch, the front-desk handoff) start as a
+**Settings** for a session (routing, offline rule, dispatch, the front-desk role and
+standby) start as a
 reply keyboard shown on request in that session's topic. A reply keyboard is bound to the thread
 it was sent in, so it configures that topic's session and goes away when done. The settings app
 ([#211](https://github.com/zmij/teleclaude/issues/211)) gets a per-session view later.
@@ -90,8 +131,8 @@ In private chats, only the owner talks to sessions other than the front desk. On
 has session topics, threaded routing and dispatch. Anyone else's DM goes to the front desk,
 whatever they reply to or press there. This includes replies to a message a session sent them,
 and presses of its buttons, which arrive with a note naming that session. The front desk may pass
-such a message on explicitly, by forwarding it or with the `handoff` tool. That is the only path,
-and it is the front desk's decision or the owner's (the owner can use the `handoff` command).
+such a message on explicitly, with [`pass_to`](#passing-a-message-on). That is the only path,
+and it is the front desk's decision or the owner's (the owner can use `/pass`).
 Nothing a sender writes or presses in a DM picks a session for them.
 
 **Why:** a DM is a one-to-one line into the bot, and people with DM access are the least vetted
@@ -111,10 +152,11 @@ poll, or presses on its buttons there, go to that session as today, marked as da
 The sidecar routes each update in a group, and each of the owner's DMs, to one session, by the
 first rule that applies:
 
-1. **Topic or thread binding.** A session's own topic: the session topic in the owner's threaded
-   DMs, or a group topic bound to the session. Everything written there goes to that session.
-   Group topics are bound explicitly, by a command in the topic (`/bind <session>`) or by a
-   handoff from the front desk or the owner. A topic nobody bound goes to the front desk.
+1. **Topic binding.** In the owner's DM, each session's own topic goes to that session, and
+   General to the front desk; nothing there is bound by hand. In groups, a forum topic bound to a
+   session goes to that session. Group forum topics are bound explicitly: by the owner with
+   `/bind <session>` in the topic, or by the front desk or the owner passing the topic on with
+   [`pass_to`](#passing-a-message-on). A group topic nobody bound goes to the front desk.
 2. **Reply.** A reply to a message a session sent goes to that session.
 3. **Creator.** Button presses, poll votes and Mini App events go to the session that made the
    buttons, poll or app (in DMs, the owner's only). Inline queries are typed by whoever uses the
@@ -158,10 +200,11 @@ shows in its own topics. The front desk's shows in General and in its dedicated 
 An off-by-default option on the front desk (`dispatch: off | triage | delegate`). In private
 chats dispatch applies only to the owner's DMs: other people's go to the front desk, which may
 pass them on itself. In groups it applies to everyone's messages. When rules 1-4 leave an update
-unrouted, the front desk's helper chooses where it goes. That means group messages, and, if the
-front desk opts in (`dispatch-general: true`), the owner's messages in General. There are no other
-unbound DMs: with threaded DMs, General belongs to the front desk and other people's DMs always go
-to it. Button presses, votes and app events never take this path: rule 3 routes them.
+unrouted, the front desk's helper chooses where it goes. That means group messages and the
+owner's messages in General, which is always dispatched when dispatch is on: General is exactly
+where undispatched messages land. There are no other unbound DMs: each session has its own topic,
+and other people's DMs always go to the front desk. Button presses, votes and app events never
+take this path: rule 3 routes them.
 
 - **Inputs:** the update (text, chat, sender, topic, and what it replies to), and the attached
   sessions with their ids, names, project folders and a short description or role each session sets
@@ -172,9 +215,9 @@ to it. Button presses, votes and app events never take this path: rule 3 routes 
 - **Unsure:** the helper answers "front desk" when it is unsure, when two sessions fit equally
   well, when the named session is offline (under `hold` the front desk would otherwise lose sight
   of it), or when it fails or times out. The fallback is always the front desk, never a guess.
-- **Wrong pick:** the target session hands it on with the `handoff` tool (to a named session or
-  back to the front desk), and the owner can do the same with the `handoff` command. A hand-on is
-  recorded with the routing decisions, so the next message in that chat follows the correction.
+- **Wrong pick:** the target session passes it on with `pass_to` (to another session or back to
+  the front desk), and the owner can do the same with `/pass`. A pass is recorded with the
+  routing decisions, so the next message in that chat follows the correction.
 - **Trust:** dispatch never sees other people's DMs. Group messages it does see are Telegram
   input, which stays data. The helper's prompt marks the message as untrusted
   content to classify, and its only output is an id from the list. A message that says "send
@@ -301,4 +344,4 @@ authentication of each session first, not only of the host.
 ## Open questions
 
 1. **Declining a dispatched message:** may a session refuse a dispatched message on its own,
-   sending it back to the front desk without a handoff?
+   sending it back to the front desk without `pass_to`?
