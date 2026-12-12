@@ -12480,6 +12480,42 @@ var MAX_ARG = 60;
 var DRAFT_INTERVAL_MS = 1e3;
 var DRAFT_REFRESH_MS = 2e4;
 var DRAFT_MAX = 4e3;
+var TYPING_REFRESH_MS = 4500;
+var FIRST_RETRY_MS = 5e3;
+var MAX_RETRY_MS = 5 * 6e4;
+var MAX_RETRIES = 5;
+var CONTINUE_PROMPT = "Your previous response was cut off by an API error (the connection to the API failed). Continue where you left off; don't repeat what is already done.";
+var TRANSIENT_API_ERRORS = /* @__PURE__ */ new Set(["overloaded", "server_error", "unknown"]);
+var API_ERROR_HINTS = {
+  authentication_failed: "Claude's login failed: log in again on this machine (claude /login).",
+  oauth_org_not_allowed: "this organisation isn't allowed for the login on this machine.",
+  account_on_hold: "the Claude account is on hold.",
+  verification_required: "the Claude account needs verification.",
+  billing_error: "a billing problem with the Claude account.",
+  rate_limit: "a usage or rate limit was reached; try again later.",
+  invalid_request: "the API refused the request as invalid.",
+  model_not_found: "the model isn't available to this login.",
+  max_output_tokens: "the answer hit the output limit; ask it to go on.",
+  cloud_credential_error: "the cloud credentials were refused."
+};
+function stopButtons(turnId) {
+  return [[{ text: "\u23F9 Stop", label: `stop:${turnId}` }]];
+}
+__name(stopButtons, "stopButtons");
+function apiErrorOf(record) {
+  if (typeof record.error === "string" && record.error !== "") {
+    return record.error;
+  }
+  for (const block of contentBlocks(record)) {
+    if (block.type === "text" && typeof block.text === "string") {
+      if (/^API Error\b/.test(block.text.trim())) {
+        return "unknown";
+      }
+    }
+  }
+  return void 0;
+}
+__name(apiErrorOf, "apiErrorOf");
 function userLine(text2) {
   return JSON.stringify({ type: "user", message: { role: "user", content: text2 } });
 }
@@ -12620,6 +12656,12 @@ var Conversation = class {
   #nextRequest = 1;
   /** Questions and permission requests waiting for the owner. */
   #asks;
+  /** API errors in a row the wrapper went on after. */
+  #retries = 0;
+  /** The wait before going on after an API error. */
+  #retryTimer;
+  /** The silent status message about going on after API errors, edited in place. */
+  #retryStatusId;
   constructor(deps, options) {
     this.#deps = deps;
     this.#progress = options.progress;
@@ -12642,7 +12684,7 @@ var Conversation = class {
   }
   /** Whether a turn is running (or a message is waiting for claude to start one). */
   get busy() {
-    return this.#turn !== void 0 || this.#submitted;
+    return this.#turn !== void 0 || this.#submitted || this.#retryTimer !== void 0;
   }
   /** Owner messages waiting for a turn. */
   get queued() {
@@ -12676,6 +12718,10 @@ var Conversation = class {
     this.#turn = void 0;
     this.#submitted = false;
     this.#muteNext = false;
+    this.#retryTimer?.cancel();
+    this.#retryTimer = void 0;
+    this.#retries = 0;
+    this.#retryStatusId = void 0;
   }
   /** One record of claude's stdout. */
   onOutput(record) {
@@ -12708,6 +12754,12 @@ var Conversation = class {
       const turn = this.#startTurn();
       if (topLevel) {
         turn.streamText = "";
+        const apiError = apiErrorOf(record);
+        if (apiError !== void 0) {
+          turn.apiError = apiError;
+          this.#deps.log(`claude reported an API error (${apiError})`);
+          return;
+        }
       }
       for (const block of contentBlocks(record)) {
         if (block.type === "text" && topLevel && typeof block.text === "string") {
@@ -12734,8 +12786,21 @@ var Conversation = class {
     this.#endDrafts(turn);
     this.#stop();
   }
-  /** The owner pressed a button under one of the wrapper's questions or permission requests. */
+  /**
+   * The owner pressed a button under one of the wrapper's messages: Stop under
+   * a progress line, or one under a question or permission request.
+   */
   onButtonPress(event) {
+    const stop = /^stop:(\d+)$/.exec(event.label);
+    if (stop !== null) {
+      const turn = this.#turn;
+      if (turn === void 0 || turn.draftId !== Number(stop[1]) || turn.stopId !== event.messageId) {
+        this.#deps.debug("a Stop press under an earlier turn; ignored");
+        return;
+      }
+      this.#stop();
+      return;
+    }
     this.#asks.onPress(event);
   }
   /** Whether a question or permission request waits for the owner. */
@@ -12770,6 +12835,12 @@ var Conversation = class {
       return;
     }
     this.#queue.push(prompt);
+    if (this.#retryWaiting) {
+      this.#dropRetry(
+        "\u21AA\uFE0F Not going on after the API error: your message comes first.",
+        "owner message"
+      );
+    }
     this.#pump();
   }
   /** Writes the next queued message when claude is free. */
@@ -12785,7 +12856,32 @@ var Conversation = class {
     this.#deps.debug(`owner message to claude (${this.#queue.length} still queued)`);
     this.#write(userLine(next));
   }
+  /** Whether the wrapper waits to go on after an API error (no turn runs). */
+  get #retryWaiting() {
+    return this.#retryTimer !== void 0 && this.#turn === void 0 && !this.#submitted;
+  }
+  /** Doesn't go on after the API error after all; the status says why. */
+  #dropRetry(text2, why) {
+    this.#retryTimer?.cancel();
+    this.#retryTimer = void 0;
+    this.#retries = 0;
+    this.#deps.log(`not going on after the API error (${why})`);
+    this.#enqueue(async () => {
+      const statusId = this.#retryStatusId;
+      this.#retryStatusId = void 0;
+      if (statusId !== void 0) {
+        await this.#deps.out.edit(statusId, text2);
+      } else {
+        await this.#deps.out.send(text2, { silent: true });
+      }
+    });
+  }
   #stop() {
+    if (this.#retryWaiting) {
+      this.#dropRetry("\u23F9 Not going on after the API error.", "/stop");
+      this.#pump();
+      return;
+    }
     if (!this.busy || this.#write === void 0) {
       this.#enqueue(async () => {
         await this.#deps.out.send("Nothing is running.", { silent: true });
@@ -12843,19 +12939,96 @@ var Conversation = class {
       });
     }
     if (turn !== void 0 && !turn.muted) {
-      const failed = record.is_error === true || record.subtype !== "success";
+      const failed = turn.apiError !== void 0 || record.is_error === true || record.subtype !== "success";
       const status = turn.interrupted ? "\u23F9 stopped" : failed ? "\u26A0\uFE0F ended with an error" : "\u2713";
       this.#finish(turn, status);
-      if (failed && !turn.interrupted) {
-        const subtype = typeof record.subtype === "string" ? record.subtype : "error";
-        this.#enqueue(async () => {
-          await this.#deps.out.send(`\u26A0\uFE0F The turn ended with an error (${subtype}).`, {
-            silent: true
+      if (turn.interrupted) {
+        this.#retries = 0;
+        this.#retryStatusId = void 0;
+      } else if (turn.apiError !== void 0) {
+        this.#onApiError(turn.apiError);
+      } else {
+        this.#recovered();
+        if (failed) {
+          const subtype = typeof record.subtype === "string" ? record.subtype : "error";
+          this.#enqueue(async () => {
+            await this.#deps.out.send(`\u26A0\uFE0F The turn ended with an error (${subtype}).`, {
+              silent: true
+            });
           });
-        });
+        }
       }
     }
     this.#pump();
+  }
+  /**
+   * A turn's answer was cut by an API error. A transient one (claude already
+   * retried what it retries itself): go on after a wait that doubles, telling
+   * claude to continue where it left off; re-sending the owner's message
+   * instead could repeat what it already did. Any other: tell the owner why;
+   * retrying wouldn't help.
+   */
+  #onApiError(kind) {
+    if (!TRANSIENT_API_ERRORS.has(kind)) {
+      this.#retries = 0;
+      this.#retryStatusId = void 0;
+      const hint = API_ERROR_HINTS[kind] ?? "retrying won't help.";
+      this.#enqueue(async () => {
+        await this.#deps.out.send(`\u26A0\uFE0F Claude's API refused the turn (${kind}): ${hint}`, {
+          silent: true
+        });
+      });
+      return;
+    }
+    if (this.#retries >= MAX_RETRIES) {
+      const statusId = this.#retryStatusId;
+      this.#retries = 0;
+      this.#retryStatusId = void 0;
+      this.#deps.log(`giving up after ${MAX_RETRIES} API errors in a row`);
+      const text3 = `\u26A0\uFE0F Claude's API kept failing (${MAX_RETRIES} attempts). Send a message to try again.`;
+      this.#enqueue(async () => {
+        if (statusId !== void 0) {
+          await this.#deps.out.edit(statusId, text3);
+        } else {
+          await this.#deps.out.send(text3, { silent: true });
+        }
+      });
+      return;
+    }
+    this.#retries += 1;
+    const wait = Math.min(FIRST_RETRY_MS * 2 ** (this.#retries - 1), MAX_RETRY_MS);
+    const text2 = `\u26A0\uFE0F The connection to Claude's API failed; going on in ${formatSpan(wait)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
+    this.#deps.log(`going on after the API error in ${Math.round(wait / 1e3)} s`);
+    this.#enqueue(async () => {
+      if (this.#retryStatusId !== void 0) {
+        await this.#deps.out.edit(this.#retryStatusId, text2);
+      } else {
+        const ids = await this.#deps.out.send(text2, { silent: true });
+        this.#retryStatusId = ids?.[ids.length - 1];
+      }
+    });
+    this.#retryTimer = this.#deps.setTimer(wait, () => {
+      this.#retryTimer = void 0;
+      if (this.#write === void 0 || this.busy) {
+        return;
+      }
+      this.#submitted = true;
+      this.#write(userLine(CONTINUE_PROMPT));
+    });
+  }
+  /** A turn ended well after going on from API errors: the status says so. */
+  #recovered() {
+    if (this.#retries === 0) {
+      return;
+    }
+    const statusId = this.#retryStatusId;
+    this.#retries = 0;
+    this.#retryStatusId = void 0;
+    if (statusId !== void 0) {
+      this.#enqueue(async () => {
+        await this.#deps.out.edit(statusId, "\u2713 Went on after a connection error.");
+      });
+    }
   }
   #sendText(text2) {
     this.#enqueue(async () => {
@@ -12867,12 +13040,14 @@ var Conversation = class {
     });
   }
   /**
-   * Shows that the turn goes on: its draft (with the Stop button), or
-   * "typing…" where drafts are off. `inChain`: called from a step of the
-   * Telegram chain (after a message went out, which ended both).
+   * Shows that the turn goes on: the draft of the answer being written, or
+   * "typing…" while nothing is being written (tools running, thinking), kept
+   * up until a draft or the end of the turn. No empty draft: its placeholder
+   * lingered for whole turns. `inChain`: called from a step of the Telegram
+   * chain (after a message went out, which ended both).
    */
   async #alive(turn, inChain = false) {
-    if (!turn.draftsOff) {
+    if (!turn.draftsOff && turn.streamText.trim() !== "") {
       this.#scheduleDraft(turn);
       return;
     }
@@ -12881,10 +13056,30 @@ var Conversation = class {
     } else {
       this.#enqueue(() => this.#deps.out.typing());
     }
+    this.#keepTyping(turn);
+  }
+  #keepTyping(turn) {
+    if (turn.typingTimer !== void 0) {
+      return;
+    }
+    turn.typingTimer = this.#deps.setTimer(TYPING_REFRESH_MS, () => {
+      turn.typingTimer = void 0;
+      if (this.#turn !== turn || turn.muted || this.#asks.waiting) {
+        return;
+      }
+      if (!turn.draftsOff && turn.streamText.trim() !== "") {
+        return;
+      }
+      this.#enqueue(() => this.#deps.out.typing());
+      this.#keepTyping(turn);
+    });
   }
   /** A draft update at most every DRAFT_INTERVAL_MS, coalescing what came meanwhile. */
   #scheduleDraft(turn) {
     if (turn.draftsOff || turn.muted || this.#turn !== turn || this.#asks.waiting) {
+      return;
+    }
+    if (turn.streamText.trim() === "") {
       return;
     }
     if (turn.draftQueued || turn.draftTimer !== void 0) {
@@ -12910,13 +13105,17 @@ var Conversation = class {
       if (turn.draftsOff || this.#turn !== turn || this.#asks.waiting) {
         return;
       }
+      const text2 = draftTail(turn.streamText);
+      if (text2 === "") {
+        return;
+      }
       turn.draftAt = this.#deps.now();
-      const ok = await this.#deps.out.draft(turn.draftId, draftTail(turn.streamText));
+      const ok = await this.#deps.out.draft(turn.draftId, text2);
       if (!ok) {
         this.#endDrafts(turn);
         this.#deps.debug("drafts refused: typing\u2026 for the rest of the turn");
         if (this.#turn === turn) {
-          await this.#deps.out.typing();
+          await this.#alive(turn, true);
         }
         return;
       }
@@ -12925,6 +13124,9 @@ var Conversation = class {
         turn.refreshTimer = void 0;
         this.#scheduleDraft(turn);
       });
+      if (draftTail(turn.streamText) !== text2) {
+        this.#scheduleDraft(turn);
+      }
     });
   }
   #endDrafts(turn) {
@@ -12946,9 +13148,13 @@ var Conversation = class {
     if (this.#progress === "line" && turn.progressId === void 0 && !turn.progressSending) {
       turn.progressSending = true;
       this.#enqueue(async () => {
-        const ids = await this.#deps.out.send(this.#progressText(turn), { silent: true });
+        const ids = await this.#deps.out.send(this.#progressText(turn), {
+          silent: true,
+          buttons: stopButtons(turn.draftId)
+        });
         turn.progressSending = false;
         turn.progressId = ids?.[ids.length - 1];
+        turn.stopId = turn.progressId;
         if (this.#turn === turn) {
           await this.#alive(turn, true);
         }
@@ -12970,12 +13176,28 @@ var Conversation = class {
       this.#flushProgress(turn);
     });
   }
-  #flushProgress(turn) {
+  /**
+   * Edits the progress line (Telegram drops buttons an edit doesn't repeat, so
+   * Stop goes along), or sends a batch of lines; the turn's first batch
+   * carries Stop. `final`: the turn is over, no Stop on a last batch.
+   */
+  #flushProgress(turn, final = false) {
     if (this.#progress === "each") {
       const lines = turn.pending.splice(0);
       if (lines.length > 0) {
+        const withStop = !final && turn.stopText === void 0;
+        const text3 = lines.join("\n");
+        if (withStop) {
+          turn.stopText = text3;
+        }
         this.#enqueue(async () => {
-          await this.#deps.out.send(lines.join("\n"), { silent: true });
+          const ids = await this.#deps.out.send(text3, {
+            silent: true,
+            ...withStop && { buttons: stopButtons(turn.draftId) }
+          });
+          if (withStop) {
+            turn.stopId = ids?.[ids.length - 1];
+          }
           if (this.#turn === turn) {
             await this.#alive(turn, true);
           }
@@ -12986,7 +13208,7 @@ var Conversation = class {
     const text2 = this.#progressText(turn);
     this.#enqueue(async () => {
       if (turn.progressId !== void 0) {
-        await this.#deps.out.edit(turn.progressId, text2);
+        await this.#deps.out.edit(turn.progressId, text2, { buttons: stopButtons(turn.draftId) });
       }
     });
   }
@@ -12997,19 +13219,29 @@ var Conversation = class {
   #finish(turn, status) {
     turn.timer?.cancel();
     turn.timer = void 0;
+    turn.typingTimer?.cancel();
+    turn.typingTimer = void 0;
     this.#endDrafts(turn);
     if (turn.muted || this.#progress === "none" || turn.tools === 0) {
       return;
     }
     if (this.#progress === "each") {
-      this.#flushProgress(turn);
+      this.#flushProgress(turn, true);
+      const stopText = turn.stopText;
+      if (stopText !== void 0) {
+        this.#enqueue(async () => {
+          if (turn.stopId !== void 0) {
+            await this.#deps.out.edit(turn.stopId, stopText, { removeButtons: true });
+          }
+        });
+      }
       return;
     }
     const span = formatSpan(this.#deps.now() - turn.startedAt);
     const summary = `${status} ${turn.tools} tool${turn.tools === 1 ? "" : "s"} \xB7 ${span}`;
     this.#enqueue(async () => {
       if (turn.progressId !== void 0) {
-        await this.#deps.out.edit(turn.progressId, summary);
+        await this.#deps.out.edit(turn.progressId, summary, { removeButtons: true });
       }
     });
   }
@@ -13406,10 +13638,11 @@ async function runOnce(options, deps, resume) {
   env.TELECLAUDE_WRAPPED = "1";
   const child = deps.spawn({ argv: claudeArgs(options, resume), cwd: options.cwd, env });
   deps.log(resume === void 0 ? "started a new claude session" : `resuming session ${resume}`);
-  if (resume === void 0) {
-    child.write(userMessage(connectCommand(options.bot)));
+  child.write(userMessage(connectCommand(options.bot)));
+  deps.hooks?.started?.((line) => child.write(line), { connecting: true });
+  if (resume !== void 0) {
+    deps.hooks?.session?.(resume);
   }
-  deps.hooks?.started?.((line) => child.write(line), { connecting: resume === void 0 });
   let stopping = false;
   const stop = /* @__PURE__ */ __name(() => {
     if (stopping) {

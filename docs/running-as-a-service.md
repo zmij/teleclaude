@@ -178,7 +178,7 @@ teleclaude run --bot my_bot --permission-mode acceptEdits
 It runs `claude -p` with JSON on stdin and stdout and the teleclaude tools allowed, attaches a new
 session to the bot (`/teleclaude connect`), and remembers the session in
 `~/.local/state/teleclaude/`. When `claude` exits it starts it again with `--resume` after a
-back-off (5 s, doubling to 5 min), and the session reattaches by itself. SIGTERM or Ctrl-C lets the
+back-off (5 s, doubling to 5 min), and attaches the resumed session again. SIGTERM or Ctrl-C lets the
 current turn finish (`--stop-timeout`, 60 s by default) and then stops. It sets `SHELL` to bash when
 bash is installed (`--shell` or `--keep-shell` change that), because zsh's word splitting often
 makes the agent run a command twice. Arguments after `--` go to `claude`; `teleclaude --help` lists
@@ -208,10 +208,10 @@ Under the wrapper, your private chat with the bot is the session's terminal:
   while it works wait their turn (up to 20). Voice messages go in as their transcript (when
   [transcription](transcription.md) is set up); photos and files as a note the session can
   download. A slash command, such as `/compact`, runs in the session.
-- **Its answers come back** live: what it writes shows as a draft while it writes (in a private
-  chat, Telegram's own "Thinking…" bubble filling in), then as messages, Markdown kept (list items
-  as "• "), split at Telegram's 4096 characters. Where drafts don't work it shows "typing…"
-  instead; `--no-drafts` (or `drafts: false` below) always does.
+- **Its answers come back** live: what it writes shows as a draft while it writes, then as
+  messages, Markdown kept (list items as "• "), split at Telegram's 4096 characters. While it isn't
+  writing (thinking, running tools) the chat shows "typing…"; where drafts don't work it always
+  does, and `--no-drafts` (or `drafts: false` below) turns them off.
 - **Tool activity** shows as one line per turn, edited in place ("⚙️ ✏️ app.ts · 4 tools") and
   turned into a summary when the turn ends ("✓ 4 tools · 1 m 20 s"). Only tool names and short
   arguments (a file's name, a search pattern, a command's own description), never output or whole
@@ -226,8 +226,15 @@ Under the wrapper, your private chat with the bot is the session's terminal:
         drafts: true # stream answers as drafts with a Stop button
   ```
 
-- **`/stop`**, or the Stop button under the draft, interrupts the current turn; what it wrote so
-  far stays as a message.
+- **`/stop`**, or the ⏹ Stop button, interrupts the current turn; what it wrote so far stays as a
+  message. The button sits on the turn's progress line (with `--progress each`, on its first batch
+  of lines) and goes when the turn ends; only your press counts. The draft may carry one of
+  Telegram's own too. With `--progress none` there is no progress line: use `/stop`.
+- **API errors** that are passing (a connection lost mid-answer, an overloaded or failing server)
+  don't end the work: the wrapper tells the session to go on where it left off, after 5 s, then
+  10 s, 20 s and so on (5 attempts), with one silent status message edited in place. `/stop`, or a
+  message of yours, ends the wait. Errors retrying can't fix (sign-in, billing, usage limits) are
+  reported and left to you.
 - **Questions** the session asks (AskUserQuestion) come as a message with a button per option and
   "Other…": press one, or press "Other…" and send your answer as your next message.
 - **Permission requests** (a tool the session may not use on its own, such as reading outside the
