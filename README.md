@@ -232,12 +232,13 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
         budget: 50 # optional: requests an hour all bots' polls may use; default 50, at most 60 (GitHub's limit without a token)
         repos:
           owner/name: # each: route agent (default), delegate, triage or deterministic, as for tags
-            events: [issue-opened, pr-merged] # optional: issue-/pr- opened, closed, reopened; pr-merged; default all
+            events: [issue-opened, pr-merged] # optional: issue-/pr- opened, closed, reopened; pr-merged, pr-ready-for-review; default all
             route: deterministic
             chat: -1001234567890 # where a deterministic post goes (required for it), and where helpers may post
             topic: 57 # optional
             text: "{icon} {repo}#{number} {action}: {title}\n{url}" # optional; placeholders in docs/watch.md
             source: poll # optional: poll (default) or webhook (needs webhooks.github; never polled)
+            approve-button: { app: board } # optional, deterministic only: Approve and "Open in app" under PRs opened or ready (docs/watch.md)
       topics: # forum topics whose every message is routed without an @mention; sessions add their own with topic_watch
         -1001234567890: # a group chat id
           57: # a topic's thread id

@@ -27617,12 +27617,17 @@ var GITHUB_EVENTS = [
   "pr-opened",
   "pr-closed",
   "pr-merged",
-  "pr-reopened"
+  "pr-reopened",
+  "pr-ready-for-review"
 ];
 function githubEventName(kind, action) {
-  return `${kind}-${action}`;
+  return action === "ready" ? "pr-ready-for-review" : `${kind}-${action}`;
 }
 __name(githubEventName, "githubEventName");
+function wantsApproveButton(watch, event) {
+  return watch.approveButton !== void 0 && event.kind === "pr" && event.state === "open" && event.draft !== true && (event.action === "opened" || event.action === "ready");
+}
+__name(wantsApproveButton, "wantsApproveButton");
 var DEFAULT_WATCH_INTERVAL_MS = 5 * 60 * 1e3;
 var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
 var GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
@@ -27657,7 +27662,8 @@ var ICONS = {
   "pr-opened": "\u{1F500}",
   "pr-closed": "\u{1F6AB}",
   "pr-merged": "\u{1F7E3}",
-  "pr-reopened": "\u{1F504}"
+  "pr-reopened": "\u{1F504}",
+  "pr-ready-for-review": "\u{1F440}"
 };
 function watchValues(event) {
   const name = githubEventName(event.kind, event.action);
@@ -27667,7 +27673,7 @@ function watchValues(event) {
     repo: event.repo,
     number: String(event.number),
     kind: event.kind === "pr" ? "PR" : "issue",
-    action: event.action,
+    action: event.action === "ready" ? "ready for review" : event.action,
     title: event.title,
     author: event.author ?? "unknown",
     state: event.state,
@@ -28566,6 +28572,23 @@ function parseConfig(text4, source = "config", managed, options = {}) {
             throw cause;
           }
           throw new ConfigError(cause.message);
+        }
+      }
+      for (const repoWatch of watch?.github?.repos ?? []) {
+        if (repoWatch.approveButton === void 0) {
+          continue;
+        }
+        const at = `${where}.watch.github.repos.${repoWatch.repo}.approve-button`;
+        if (apps === void 0) {
+          throw new ConfigError(`${at}: Approve buttons need apps: configured for this bot`);
+        }
+        if (github?.userAuth?.actions.includes("approve") !== true) {
+          throw new ConfigError(
+            `${at}: Approve buttons need github.user-auth with actions: [approve] in the bot's config`
+          );
+        }
+        if (!github.repos.includes(repoWatch.repo)) {
+          throw new ConfigError(`${at}: the bot's github.repos doesn't list ${repoWatch.repo}`);
         }
       }
       let inline2;
@@ -29759,7 +29782,16 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
 __name(parseGuardAnswer, "parseGuardAnswer");
 var WATCH_KEYS = ["github", "topics"];
 var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
-var REPO_WATCH_KEYS = ["source", "events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
+var REPO_WATCH_KEYS = [
+  "source",
+  "events",
+  "chat",
+  "topic",
+  "text",
+  "format",
+  "approve-button",
+  ...ROUTE_SPEC_KEYS
+];
 var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseWatch(value, where, baseDir) {
   const map = expectMap2(value, where);
@@ -29942,6 +29974,25 @@ function parseRepoWatch(repo, map, where, baseDir) {
   if (source !== void 0 && source !== "poll" && source !== "webhook") {
     throw new ConfigError(`${where}.source must be poll or webhook`);
   }
+  let approveButton;
+  if (map["approve-button"] !== void 0) {
+    const at = `${where}.approve-button`;
+    const button = expectMap2(map["approve-button"], at);
+    rejectUnknownKeys(button, ["app"], at);
+    if (typeof button.app !== "string") {
+      throw new ConfigError(`${at}.app must be the id of the app whose GitHub sign-in approves`);
+    }
+    const refused = checkAppId(button.app);
+    if (refused !== void 0) {
+      throw new ConfigError(`${at}.app: ${refused}`);
+    }
+    if (spec.route !== "deterministic") {
+      throw new ConfigError(
+        `${at}: the button goes under the watch's own post, so the route must be deterministic`
+      );
+    }
+    approveButton = { app: button.app };
+  }
   return {
     ...spec,
     repo,
@@ -29950,7 +30001,8 @@ function parseRepoWatch(repo, map, where, baseDir) {
     ...typeof chat === "number" && { chat },
     ...typeof topic === "number" && { topic },
     text: text4.trim(),
-    ...format !== void 0 && { format }
+    ...format !== void 0 && { format },
+    ...approveButton !== void 0 && { approveButton }
   };
 }
 __name(parseRepoWatch, "parseRepoWatch");
@@ -35917,6 +35969,14 @@ ${result.url}`}`
     }
   }
 };
+function watchPostButtons(target, link) {
+  const linkRow = link === void 0 ? [] : [[{ text: "Open in app", url: link }]];
+  return {
+    approve: [[{ text: `\u2705 Approve #${target.pr}`, approve: { ...target } }], ...linkRow],
+    linkOnly: linkRow.length === 0 ? void 0 : linkRow
+  };
+}
+__name(watchPostButtons, "watchPostButtons");
 function routeFor(app, repo) {
   if (app.spec.isolation === "sandbox") {
     return void 0;
@@ -55200,10 +55260,15 @@ function parseGithubItem(value) {
     updatedAt,
     updated: raw.updated_at,
     ...closedAt !== void 0 && { closedAt },
-    ...mergedAt !== void 0 && { mergedAt }
+    ...mergedAt !== void 0 && { mergedAt },
+    ...pull !== void 0 && raw.draft === true && { draft: true }
   };
 }
 __name(parseGithubItem, "parseGithubItem");
+function stateKey(item) {
+  return item.state === "open" && item.draft === true ? "draft" : item.state;
+}
+__name(stateKey, "stateKey");
 var HEADERS = {
   accept: "application/vnd.github+json",
   "x-github-api-version": "2022-11-28",
@@ -55262,7 +55327,7 @@ async function pollGithubRepo(repo, state, http, now, api = GITHUB_API3) {
     state.setStates(
       items.map((item) => ({
         item: String(item.number),
-        state: item.state,
+        state: stateKey(item),
         updatedAt: item.updatedAt
       }))
     );
@@ -55286,7 +55351,7 @@ async function pollGithubRepo(repo, state, http, now, api = GITHUB_API3) {
   state.setStates(
     items.map((item) => ({
       item: String(item.number),
-      state: item.state,
+      state: stateKey(item),
       updatedAt: item.updatedAt
     }))
   );
@@ -55311,6 +55376,7 @@ function changesOf(repo, item, before, baselineAt, sinceMs) {
     ...item.author !== void 0 && { author: item.author },
     state: item.state,
     ...item.state === "closed" && item.stateReason !== void 0 && { stateReason: item.stateReason },
+    ...item.draft === true && { draft: true },
     labels: item.labels,
     url: item.url,
     at
@@ -55323,11 +55389,15 @@ function changesOf(repo, item, before, baselineAt, sinceMs) {
     const endedAt = item.mergedAt ?? item.closedAt;
     return item.state !== "open" && endedAt !== void 0 && endedAt >= sinceMs ? [ended()] : [];
   }
-  if (before === item.state) {
+  const now = stateKey(item);
+  if (before === now) {
     return [];
   }
   if (item.state === "open") {
-    return [event("reopened", item.updatedAt)];
+    if (before === "draft") {
+      return [event("ready", item.updatedAt)];
+    }
+    return before === "open" ? [] : [event("reopened", item.updatedAt)];
   }
   return [ended()];
 }
@@ -55351,8 +55421,8 @@ function webhookEvent(name, payload) {
     return void 0;
   }
   const body = payload;
-  const action = body.action;
-  if (action !== "opened" && action !== "closed" && action !== "reopened") {
+  const action = name === "pull_request" && body.action === "ready_for_review" ? "ready" : body.action;
+  if (action !== "opened" && action !== "closed" && action !== "reopened" && action !== "ready") {
     return void 0;
   }
   const repository = body.repository !== null && typeof body.repository === "object" ? body.repository : void 0;
@@ -55393,6 +55463,7 @@ function webhookEvent(name, payload) {
     ...item.author !== void 0 && { author: item.author },
     state: item.state,
     ...item.state === "closed" && item.stateReason !== void 0 && { stateReason: item.stateReason },
+    ...item.draft === true && { draft: true },
     labels: item.labels,
     url: item.url,
     at
@@ -55610,8 +55681,9 @@ var WatchService = class {
     const log2 = this.#deps.events;
     const attributes = this.#attributes(watch, event);
     const text4 = renderTemplate(watch.text, watch.format, watchValues(event));
+    const approve = watch.approveButton !== void 0 && wantsApproveButton(watch, event) ? { repo: event.repo, pr: event.number, app: watch.approveButton.app } : void 0;
     try {
-      await this.#deps.post(watch.chat, watch.topic, text4);
+      await this.#deps.post(watch.chat, watch.topic, text4, approve);
       log2.info("watch.posted", "posted a watch event", attributes);
     } catch (error2) {
       log2.warn("watch.post_failed", "posting a watch event failed", {
@@ -58793,12 +58865,37 @@ async function startSidecar(deps) {
       server.notifyAttached(event);
       return true;
     }, "toSession"),
-    post: /* @__PURE__ */ __name(async (chatId, threadId, text4) => {
-      const messageIds = await telegram.send(chatId, text4.text, {
+    post: /* @__PURE__ */ __name(async (chatId, threadId, text4, approve) => {
+      const sendWith = /* @__PURE__ */ __name((keyboard) => telegram.send(chatId, text4.text, {
         threadId,
         entities: text4.entities,
-        silent: true
-      });
+        silent: true,
+        replyMarkup: keyboard
+      }), "sendWith");
+      let messageIds;
+      if (approve === void 0) {
+        messageIds = await sendWith(void 0);
+      } else {
+        const buttons = watchPostButtons(
+          approve,
+          apps?.directLink({ id: approve.app }, `pr-${approve.pr}`)
+        );
+        try {
+          messageIds = await withButtons(chatId, { buttons: buttons.approve }, false, sendWith);
+        } catch (error2) {
+          events.child("watch").warn(
+            "watch.approve_button_failed",
+            "a watch post went out without its Approve button",
+            { repo: approve.repo, number: approve.pr, error: error2.message }
+          );
+          messageIds = await withButtons(
+            chatId,
+            buttons.linkOnly === void 0 ? void 0 : { buttons: buttons.linkOnly },
+            false,
+            sendWith
+          );
+        }
+      }
       recordSent({ chatId, threadId, messageIds, text: text4.text, by: "sidecar" });
     }, "post"),
     now,

@@ -24338,7 +24338,8 @@ var GITHUB_EVENTS = [
   "pr-opened",
   "pr-closed",
   "pr-merged",
-  "pr-reopened"
+  "pr-reopened",
+  "pr-ready-for-review"
 ];
 var DEFAULT_WATCH_INTERVAL_MS = 5 * 60 * 1e3;
 var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
@@ -25146,6 +25147,23 @@ function parseConfig(text4, source = "config", managed, options2 = {}) {
             throw cause;
           }
           throw new ConfigError(cause.message);
+        }
+      }
+      for (const repoWatch of watch?.github?.repos ?? []) {
+        if (repoWatch.approveButton === void 0) {
+          continue;
+        }
+        const at = `${where}.watch.github.repos.${repoWatch.repo}.approve-button`;
+        if (apps === void 0) {
+          throw new ConfigError(`${at}: Approve buttons need apps: configured for this bot`);
+        }
+        if (github?.userAuth?.actions.includes("approve") !== true) {
+          throw new ConfigError(
+            `${at}: Approve buttons need github.user-auth with actions: [approve] in the bot's config`
+          );
+        }
+        if (!github.repos.includes(repoWatch.repo)) {
+          throw new ConfigError(`${at}: the bot's github.repos doesn't list ${repoWatch.repo}`);
         }
       }
       let inline2;
@@ -26375,7 +26393,16 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
 __name(parseGuardAnswer, "parseGuardAnswer");
 var WATCH_KEYS = ["github", "topics"];
 var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
-var REPO_WATCH_KEYS = ["source", "events", "chat", "topic", "text", "format", ...ROUTE_SPEC_KEYS];
+var REPO_WATCH_KEYS = [
+  "source",
+  "events",
+  "chat",
+  "topic",
+  "text",
+  "format",
+  "approve-button",
+  ...ROUTE_SPEC_KEYS
+];
 var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseWatch(value, where, baseDir) {
   const map = expectMap2(value, where);
@@ -26558,6 +26585,25 @@ function parseRepoWatch(repo, map, where, baseDir) {
   if (source !== void 0 && source !== "poll" && source !== "webhook") {
     throw new ConfigError(`${where}.source must be poll or webhook`);
   }
+  let approveButton;
+  if (map["approve-button"] !== void 0) {
+    const at = `${where}.approve-button`;
+    const button = expectMap2(map["approve-button"], at);
+    rejectUnknownKeys(button, ["app"], at);
+    if (typeof button.app !== "string") {
+      throw new ConfigError(`${at}.app must be the id of the app whose GitHub sign-in approves`);
+    }
+    const refused = checkAppId(button.app);
+    if (refused !== void 0) {
+      throw new ConfigError(`${at}.app: ${refused}`);
+    }
+    if (spec.route !== "deterministic") {
+      throw new ConfigError(
+        `${at}: the button goes under the watch's own post, so the route must be deterministic`
+      );
+    }
+    approveButton = { app: button.app };
+  }
   return {
     ...spec,
     repo,
@@ -26566,7 +26612,8 @@ function parseRepoWatch(repo, map, where, baseDir) {
     ...typeof chat === "number" && { chat },
     ...typeof topic === "number" && { topic },
     text: text4.trim(),
-    ...format !== void 0 && { format }
+    ...format !== void 0 && { format },
+    ...approveButton !== void 0 && { approveButton }
   };
 }
 __name(parseRepoWatch, "parseRepoWatch");
