@@ -131,14 +131,14 @@ their metadata and asks for the id.
   watches, the front-desk role, held messages. Only `disconnect` or `forget` clears them;
   `forget` also drops the id, and a harness that comes back without one gets a new id.
 
+### Keyboards
+
 No menu-based session picker. Telegram offers no reliable place for one: the menu button holds
 one command list or app, a standing reply keyboard gets in the way of typing, and inline buttons
 on every message are noise. Routing is implicit instead, and the owner steers by the topic they
 write in, or by replying.
 
-### Keyboards
-
-Nobody types session ids. Where the owner picks a session, group or topic, the sidecar shows a
+For one-off picks it works differently: nobody types session ids. Where the owner picks a session, group or topic, the sidecar shows a
 reply keyboard, which Telegram binds to the thread it was sent in. Sessions are listed by their
 semantic name (name and project from their metadata), never by id. Long lists page with ⬅️ and ➡️
 buttons. In groups, the prompt and keyboard are ephemeral: only the owner sees them. A keyboard
