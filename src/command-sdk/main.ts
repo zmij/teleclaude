@@ -8,15 +8,68 @@
  *     await tc.reply(`Hello, ${tc.invocation.user.name ?? "you"}!`);
  *   });
  *
+ * A command that answers inline (`inline:` on the command, docs/inline.md)
+ * gets a handler per kind of call instead:
+ *
+ *   await run({
+ *     command: async (tc) => { ... },              // /name
+ *     inline: async (tc) => {                      // @bot <keyword> ...
+ *       await tc.inline.answer([{ type: "article", id: "1", title: "Hi", text: "Hi!" }]);
+ *     },
+ *     inlineChosen: async (tc) => { ... },         // someone posted a result
+ *   });
+ *
  * It speaks the wire protocol in docs/commands.md over the process's own
  * standard input and output, so a handler must not print anything else to
  * standard output: log with `tc.log` or to standard error.
  */
 import { createInterface } from "node:readline";
 import type { ChatAction } from "../shared/chat-actions.js";
-import type { CommandAnswer, Invocation, PushTarget } from "../shared/code-commands.js";
+import type {
+  CommandAnswer,
+  InlineInvocation,
+  Invocation,
+  InvocationKind,
+  PushTarget,
+} from "../shared/code-commands.js";
 
-export type { ChatAction, CommandAnswer, Invocation, PushTarget };
+export type { ChatAction, CommandAnswer, InlineInvocation, Invocation, InvocationKind, PushTarget };
+
+/**
+ * A button under a posted inline result: a link, or `switchInline`, which
+ * starts a new inline query in the same chat (e.g. `"cat"` for another one).
+ */
+export type InlineButton = { text: string; url: string } | { text: string; switchInline: string };
+
+/**
+ * One inline result. `id` (1-30 letters, digits, _, - or .; defaults to its
+ * position) comes back in the inline-chosen run when someone posts it.
+ */
+export type InlineResult =
+  | {
+      type: "article";
+      id?: string;
+      title: string;
+      description?: string;
+      /** The message it posts. */
+      text: string;
+      format?: "plain" | "markdown" | "html";
+      buttons?: InlineButton[][];
+    }
+  | {
+      type: "sticker";
+      id?: string;
+      /** A sticker this command stashed (`stickers({kind: "stash", op: "add"})`). */
+      stash: string;
+      buttons?: InlineButton[][];
+    };
+
+export interface InlineAnswerOptions {
+  /** Seconds Telegram (and the sidecar) may keep this answer for the same person and query; default 0. */
+  cacheTime?: number;
+  /** The offset of the next page, which the next run gets as `invocation.inline.offset`. */
+  nextOffset?: string;
+}
 
 /** A button under a message: a callback (its press runs the handler again), a link or a copy button. */
 export type Button =
@@ -130,6 +183,15 @@ export interface Client {
     send(text: string, options?: OwnerSendOptions): Promise<Sent>;
   };
   log(text: string): Promise<void>;
+  /**
+   * Inline runs (kind inline): `answer` answers the query, once, within
+   * 2.5 s of the run's start. The run may go on working after it (until its
+   * timeout), e.g. to refill a cache. Inline runs (and inline-chosen ones)
+   * name no chat: only storage, stickers' stash, log and owner.send work.
+   */
+  inline: {
+    answer(results: InlineResult[], options?: InlineAnswerOptions): Promise<{ results: number }>;
+  };
   /** Any call by name, for what the helpers above do not cover. */
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
   /** Stops listening to the sidecar, so the process can end. */
@@ -243,6 +305,10 @@ export function connect(
       log: async (text) => {
         await call("log", { text });
       },
+      inline: {
+        answer: (results, options = {}) =>
+          call("inline", { op: "answer", results, ...options }) as Promise<{ results: number }>,
+      },
       call,
       close: () => {
         closed = true;
@@ -255,14 +321,53 @@ export function connect(
   }
 }
 
+export type Handler = (client: Client) => Promise<void> | void;
+
+/** A handler per kind of call; a kind without one is left unanswered (an inline query gets no results). */
+export interface Handlers {
+  /** The command itself (`/name`). */
+  command?: Handler;
+  /** A press of a button a run sent. */
+  button?: Handler;
+  /** An inline query under the command's keyword: answer with `tc.inline.answer`. */
+  inline?: Handler;
+  /** Someone posted one of the inline results (`invocation.inline.result` is its id). */
+  inlineChosen?: Handler;
+}
+
+const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
+  command: "command",
+  button: "button",
+  inline: "inline",
+  "inline-chosen": "inlineChosen",
+};
+
 /**
- * Runs a handler: connects, calls it, closes, and sets the exit code (1 when
- * it throws, with the error on standard error).
+ * Calls the handler for the client's call: the one handler, or the one for
+ * its kind. An inline query with no `inline` handler gets an empty answer.
  */
-export async function run(handler: (client: Client) => Promise<void> | void): Promise<void> {
+export async function dispatch(client: Client, handler: Handler | Handlers): Promise<void> {
+  if (typeof handler === "function") {
+    await handler(client);
+    return;
+  }
+  const chosen = handler[HANDLER_OF[client.invocation.kind] ?? "command"];
+  if (chosen !== undefined) {
+    await chosen(client);
+  } else if (client.invocation.kind === "inline") {
+    await client.inline.answer([]);
+  }
+}
+
+/**
+ * Runs a handler: connects, calls it (or the one for the kind of call),
+ * closes, and sets the exit code (1 when it throws, with the error on
+ * standard error).
+ */
+export async function run(handler: Handler | Handlers): Promise<void> {
   const client = await connect();
   try {
-    await handler(client);
+    await dispatch(client, handler);
   } catch (error) {
     process.exitCode = 1;
     process.stderr.write(`${(error as Error).stack ?? String(error)}\n`);

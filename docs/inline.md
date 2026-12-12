@@ -42,8 +42,10 @@ inline:
           thumbnail: https://example.com/logo.png # optional
     app: { type: apps, offer: both } # needs apps:
     cat: { type: stickers, pack: cats, limit: 20 }
+    dice: { type: command, command: dice } # a command handled by code; or `inline:` on the command
     me: { type: static, access: owner, results: [{ title: "My card", text: "…" }] }
   default: none # or a keyword: the handler for queries whose first word is no keyword
+  sticker-stash: upload # or a chat id: how code commands' stashed stickers get file ids
 ```
 
 `placeholder` and `feedback`, when given, are applied when the sidecar starts and win over what
@@ -87,8 +89,57 @@ Answers are always **personal**: Telegram never shows one person's results to an
   emoji that stickers carry, only those stickers (`@your_bot cat 😺`); otherwise the whole set.
   The set's list is read again after five minutes.
 
-Code commands answering inline, `discovery: triage` (a small model mapping unmatched queries to a
-keyword) and model answers are not available yet; their types are refused with a note.
+- **`command`**: a [command handled by code](commands.md) answers, see below.
+
+`discovery: triage` (a small model mapping unmatched queries to a keyword) and model answers are
+not available yet; their types are refused with a note.
+
+## Code commands answering inline
+
+A command handled by code can answer `@your_bot <keyword> …` itself. Declare the keyword on the
+command:
+
+```yaml
+commands:
+  cat:
+    description: "A cat sticker"
+    handler: { type: code, dir: ~/bots/cat, run: main.mjs }
+    inline: true # answer under its own name (@your_bot cat); or a keyword: inline: kitty
+inline: # optional for this: feedback, placeholder, sticker-stash, …
+  feedback: 1 # needed for inline-chosen runs
+```
+
+or as a handler, `handlers: { kitty: { type: command, command: cat } }` (the two are the same;
+a keyword can't be both). Who may use it: the handler's `access` (people with inline access, as
+above), then the command's own `access`.
+
+Each query runs the handler with `kind: "inline"`; it answers with `tc.inline.answer(results)`
+(see [the SDK](commands.md#answering-inline)):
+
+- **within 2.5 s** of the run starting, else the query gets an empty answer. The run may go on
+  after answering (until its `timeout`), e.g. to refill a cache for the next query;
+- **once**; a person's newer query stops their older run that has not answered yet;
+- inline runs **don't count** against the command's `rate` (there is one per keystroke); they are
+  limited to 60 a minute per person, and share the bot's 8 runs at once;
+- they name **no chat**: `send` (but `owner.send`), `media`, `edit`, `react`, `delete`, `history`,
+  `push`, `chatAction` and sticker sends are refused. Storage, the sticker stash, `log` and
+  `owner.send` work;
+- the answer is cached for `cacheTime` seconds (default 0: every query runs the handler).
+
+Results are articles (a text to post) or stickers the command stashed. Each has an `id` of the
+handler's; Telegram shows "via @your_bot" on what is posted. When someone posts one (and
+`feedback` is on, `feedback: 1` for every one), the handler runs again with
+`kind: "inline-chosen"` and the result's id in `invocation.inline.result`: e.g. to drop what was
+posted from a cache. Those runs count against the command's `rate`, and name no chat either.
+
+**Stickers** need a Telegram file id before a query comes, so a command stashes them ahead:
+`tc.stickers({kind: "stash", op: "add", source: {path}})` makes the picture a sticker (as for a
+pack: PNG/JPEG to 512 px, GIF/video to WebM, which needs ffmpeg), hands it to Telegram and returns
+an opaque `id`; the file id stays in the sidecar. Answer with `{type: "sticker", stash: id}`. `op:
+"drop"` forgets one, `op: "list"` lists them; a command keeps up to 50. `sticker-stash` says how
+the file id is got: `upload` (default; `uploadStickerFile` under the owner's id) or a chat id:
+the sticker is posted there, silently, and deleted at once (a private group or channel of yours
+with the bot in it).
 
 ## Mentions in groups
 
@@ -99,7 +150,8 @@ stays empty and typing feels like a mention. The placeholder hints at the keywor
 
 ## Privacy and logs
 
-- The query is untrusted text typed by someone; it never reaches the session or a model.
+- The query is untrusted text typed by someone; it never reaches the session or a model. A
+  `command` handler's code gets it, as data, like a command's arguments.
 - Logs at the default level carry the handler, the person's id, the chat type, the outcome and the
   time taken, never the query; at `debug` its first 32 characters. Queries from people without
   access are only counted.

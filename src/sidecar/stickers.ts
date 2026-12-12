@@ -13,10 +13,12 @@
  * canSendTo; code commands: the invocation's chat).
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { lstat, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { MAX_STASHED_STICKERS } from "../shared/code-commands.js";
+import type { StickerStash } from "../shared/inline.js";
 import {
   fullSetName,
   type StickerCleanup,
@@ -43,7 +45,7 @@ import {
   trim,
 } from "./image.js";
 import type { MediaInfo } from "./media.js";
-import type { StickerSetStore } from "./sticker-store.js";
+import type { StickerSetStore, StickerStashStore } from "./sticker-store.js";
 import type { TelegramPort } from "./telegram.js";
 import {
   encodeVideoSticker,
@@ -79,7 +81,17 @@ export interface StickerServiceOptions {
   defaultChat: () => number;
   /** Encodes video stickers; default ffmpeg on the PATH (tests pass a fake). */
   videoEncoder?: VideoEncoder;
+  /** Code commands' stashed stickers, and how they get file ids (default upload). */
+  stash?: { store: StickerStashStore; via: () => StickerStash };
   now?: () => number;
+}
+
+/** A sticker a command stashed: its opaque id, never the file id. */
+export interface StashOutcome {
+  id: string;
+  format: "static" | "video";
+  /** What was done to the picture to make it a sticker. */
+  notes: string[];
 }
 
 /** A sticker as Telegram's getStickerSet returns it (the parts read here). */
@@ -278,6 +290,99 @@ export class StickerService {
         };
       }
     }
+  }
+
+  /**
+   * Stashes a picture as a sticker for a code command's inline answers: it is
+   * made a sticker as for a pack, handed to Telegram (uploadStickerFile, or
+   * posted to the stash chat and deleted), and kept by its file id under an
+   * opaque id, which is returned. A command keeps at most MAX_STASHED_STICKERS.
+   */
+  async stash(command: string, source: StickerSource): Promise<StashOutcome> {
+    const stash = this.#stash();
+    if (stash.store.count(command) >= MAX_STASHED_STICKERS) {
+      throw new Error(
+        `a command keeps at most ${MAX_STASHED_STICKERS} stashed stickers; drop some first`,
+      );
+    }
+    if (!("path" in source)) {
+      throw new Error("a stashed sticker's source is a file: {path}");
+    }
+    return this.#withTemp(async (temp) => {
+      const notes: string[] = [];
+      const prepared = await this.#prepare(source, temp, notes, "sticker");
+      if (!("localFile" in prepared)) {
+        throw new Error("a stashed sticker's source is a file: {path}");
+      }
+      const fileId = await this.#fileIdOf(prepared.localFile, prepared.format, stash.via());
+      const id = randomBytes(9).toString("base64url");
+      stash.store.add({
+        id,
+        command,
+        fileId,
+        format: prepared.format,
+        createdAt: (this.#o.now ?? Date.now)(),
+      });
+      return { id, format: prepared.format, notes };
+    });
+  }
+
+  /** Drops a command's stashed sticker; false when it had none by that id. */
+  unstash(command: string, id: string): boolean {
+    return this.#stash().store.drop(command, id);
+  }
+
+  /** A command's stashed stickers' ids, oldest first. */
+  stashed(command: string): { id: string; format: "static" | "video" }[] {
+    return this.#stash()
+      .store.list(command)
+      .map((sticker) => ({ id: sticker.id, format: sticker.format }));
+  }
+
+  /** The file id of a command's stashed sticker, for an inline answer; undefined when unknown. */
+  stashedFileId(command: string, id: string): string | undefined {
+    return this.#o.stash?.store.get(command, id)?.fileId;
+  }
+
+  #stash(): NonNullable<StickerServiceOptions["stash"]> {
+    if (this.#o.stash === undefined) {
+      throw new Error("this sidecar keeps no stashed stickers");
+    }
+    return this.#o.stash;
+  }
+
+  /** A sticker file's Telegram file id, by uploading it or posting it to the stash chat. */
+  async #fileIdOf(
+    localFile: string,
+    format: "static" | "video",
+    via: StickerStash,
+  ): Promise<string> {
+    if (via === "upload") {
+      const file = (await this.#call("uploadStickerFile", {
+        user_id: this.#o.ownerId,
+        sticker: { localFile },
+        sticker_format: format,
+      })) as { file_id?: unknown } | undefined;
+      if (typeof file?.file_id !== "string") {
+        throw new Error("Telegram returned no file for the uploaded sticker");
+      }
+      return file.file_id;
+    }
+    const sent = (await this.#call("sendSticker", {
+      chat_id: via.chatId,
+      sticker: { localFile },
+      disable_notification: true,
+    })) as { message_id?: unknown; sticker?: { file_id?: unknown } } | undefined;
+    if (typeof sent?.message_id === "number") {
+      // Only the file id was wanted; the message goes at once (a failure leaves it, harmless).
+      await this.#call("deleteMessage", { chat_id: via.chatId, message_id: sent.message_id }).catch(
+        () => undefined,
+      );
+    }
+    if (typeof sent?.sticker?.file_id !== "string") {
+      throw new Error("Telegram returned no sticker for the stash chat's message");
+    }
+    return sent.sticker.file_id;
   }
 
   /**

@@ -16,7 +16,7 @@ import type { InlineConfig, InlineHandler, InlineHandlerType } from "../shared/i
 import { MAX_INLINE_RESULTS } from "../shared/inline.js";
 import type { SenderAccess } from "../shared/protocol.js";
 import type { Logger } from "../shared/telemetry/logger.js";
-import type { InlineUpdate } from "./telegram.js";
+import type { InlineSender, InlineUpdate } from "./telegram.js";
 
 /** A result list for answerInlineQuery (results are Bot API InlineQueryResult objects). */
 export interface InlineAnswer {
@@ -53,6 +53,27 @@ export interface InlineSticker {
   emoji?: string;
 }
 
+/** An inline query for a `command` handler's run. People's data. */
+export interface InlineCommandQuery {
+  from: InlineSender;
+  /** The query after the keyword. */
+  argument: string;
+  offset: string;
+  chatType?: string;
+}
+
+/** A posted result of a `command` handler, for its inline-chosen run. */
+export interface InlineCommandChosen {
+  from: InlineSender;
+  /** The id the handler gave the result (without the keyword). */
+  result: string;
+  /** The query after the keyword. */
+  argument: string;
+  inlineMessageId?: string;
+}
+
+type CommandHandler = Extract<InlineHandler, { type: "command" }>;
+
 export interface InlineDeps {
   config: InlineConfig;
   ownerId: number;
@@ -64,6 +85,13 @@ export interface InlineDeps {
   apps?: () => InlineApps | undefined;
   /** The stickers of a set the bot made, by its short name (without _by_<bot>). */
   stickerSet?: (pack: string) => Promise<InlineSticker[]>;
+  /**
+   * Runs a `command` handler's code for a query; resolves with its answer
+   * (result ids as it gave them), rejects when it gave none in time.
+   */
+  command?: (handler: CommandHandler, query: InlineCommandQuery) => Promise<InlineAnswer>;
+  /** Runs a `command` handler's code for a posted result (feedback on). */
+  chosen?: (handler: CommandHandler, chosen: InlineCommandChosen) => void;
   events: Logger;
   now?: () => number;
 }
@@ -148,6 +176,7 @@ export class InlineService {
       update.query,
       update.offset,
       update.from.isBot,
+      { from: update.from, ...(update.chatType !== undefined && { chatType: update.chatType }) },
     );
     if (computed.outcome === "no-access") {
       this.#strangers++;
@@ -188,7 +217,13 @@ export class InlineService {
   }
 
   /** The answer to one query; exported for tests. */
-  async compute(userId: number, query: string, offset: string, isBot = false): Promise<Computed> {
+  async compute(
+    userId: number,
+    query: string,
+    offset: string,
+    isBot = false,
+    context?: { from: InlineSender; chatType?: string },
+  ): Promise<Computed> {
     const person = isBot ? "none" : this.#person(userId);
     if (person === "none") {
       return {
@@ -210,7 +245,13 @@ export class InlineService {
         cache: true,
       };
     }
-    const computed = await this.#compute(userId, person, normalized, offset);
+    const computed = await this.#compute(
+      userId,
+      person,
+      normalized,
+      offset,
+      context ?? { from: { id: userId, isBot } },
+    );
     if (computed.cache && computed.answer.cacheTime > 0) {
       if (this.#cache.size >= MAX_CACHED) {
         this.#evict(now);
@@ -256,7 +297,13 @@ export class InlineService {
     };
   }
 
-  async #compute(userId: number, person: Person, query: string, offset: string): Promise<Computed> {
+  async #compute(
+    userId: number,
+    person: Person,
+    query: string,
+    offset: string,
+    context: { from: InlineSender; chatType?: string },
+  ): Promise<Computed> {
     const config = this.#d.config;
     const cacheTime = Math.round(config.cacheMs / 1000);
     const empty = (): Computed => ({
@@ -279,11 +326,13 @@ export class InlineService {
       return empty();
     }
     try {
-      const answer = await this.#run(handler, userId, argument, offset, cacheTime);
+      const answer = await this.#run(handler, userId, argument, offset, cacheTime, context);
       return {
         answer,
         handler: handler.keyword,
         outcome: answer.results.length === 0 && answer.button === undefined ? "empty" : "answered",
+        // Apps answers follow publishes and access changes at once; a command's
+        // is kept only as long as it says.
         cache: handler.type !== "apps",
       };
     } catch (error) {
@@ -293,7 +342,8 @@ export class InlineService {
         error: (error as Error).message,
       });
       return {
-        answer: { results: [], cacheTime: FAILED_CACHE_SECONDS },
+        // A command's next query may well work (it was busy, or slow once).
+        answer: { results: [], cacheTime: handler.type === "command" ? 0 : FAILED_CACHE_SECONDS },
         handler: handler.keyword,
         outcome: "failed",
         cache: false,
@@ -307,8 +357,29 @@ export class InlineService {
     argument: string,
     offset: string,
     cacheTime: number,
+    context: { from: InlineSender; chatType?: string },
   ): Promise<InlineAnswer> {
     switch (handler.type) {
+      case "command": {
+        const run = this.#d.command;
+        if (run === undefined) {
+          throw new Error("this sidecar runs no code commands for inline queries");
+        }
+        const answer = await run(handler, {
+          from: context.from,
+          argument,
+          offset,
+          ...(context.chatType !== undefined && { chatType: context.chatType }),
+        });
+        return {
+          ...answer,
+          // The keyword goes first, so a posted result finds its handler again.
+          results: answer.results.map((result) => ({
+            ...result,
+            id: resultId(handler.keyword, String(result.id)),
+          })),
+        };
+      }
       case "static": {
         const needle = argument.toLowerCase();
         const results = handler.results
@@ -475,6 +546,23 @@ export class InlineService {
     this.#d.events.info("inline.chosen", "someone posted an inline result", {
       handler,
       user_id: update.from.id,
+    });
+    const config = this.#d.config.handlers.get(handler);
+    if (config?.type !== "command" || this.#d.chosen === undefined) {
+      return;
+    }
+    // Only for someone the handler is still open to (access may have changed since).
+    const person = update.from.isBot ? "none" : this.#person(update.from.id);
+    if (!this.#allows(config, update.from.id, person)) {
+      return;
+    }
+    const query = update.query.trim().replace(/\s+/g, " ");
+    const word = (query.split(" ")[0] ?? "").toLowerCase();
+    this.#d.chosen(config, {
+      from: update.from,
+      result: update.resultId.slice(handler.length + 1),
+      argument: word === handler ? query.slice(word.length).trim() : query,
+      ...(update.inlineMessageId !== undefined && { inlineMessageId: update.inlineMessageId }),
     });
   }
 

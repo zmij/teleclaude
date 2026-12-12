@@ -18,8 +18,13 @@ import {
   type CommandAnswer,
   type CommandRequestEvent,
   codeButtonLabel,
+  INLINE_DEADLINE_MS,
+  INLINE_RUNS_PER_MINUTE,
+  type InlineInvocation,
   type Invocation,
   MAX_CODE_RUNS,
+  MAX_INLINE_ANSWER_RESULTS,
+  MAX_INLINE_RESULT_ID,
   MAX_PUSH_DATA,
   MAX_WIRE_LINE,
   OWNER_NOTICE_LIMIT,
@@ -31,7 +36,8 @@ import {
   WIRE_CALLS,
   type WireCall,
 } from "../shared/code-commands.js";
-import type { TextFormat } from "../shared/format.js";
+import { formatText, TEXT_FORMATS, type TextFormat } from "../shared/format.js";
+import { MAX_INLINE_CACHE_MS } from "../shared/inline.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import { runStorage } from "./app-storage.js";
 import type { AppStore } from "./app-store.js";
@@ -56,7 +62,33 @@ export interface RunTarget {
   replyToEphemeral: number | undefined;
   /** For the audit trail: `command /name`. */
   by: string;
+  /** An inline run (kind inline): where its one answer goes. */
+  inline?: InlineSlot;
 }
+
+/** An inline run's answer, as answerInlineQuery takes it (ids as the handler gave them). */
+export interface InlineRunAnswer {
+  results: Record<string, unknown>[];
+  /** Seconds Telegram (and the sidecar) may keep it; default 0. */
+  cacheTime: number;
+  nextOffset?: string;
+}
+
+/** Where an inline run's answer goes, once. */
+interface InlineSlot {
+  /** Set once answered, or once too late to answer. */
+  settled: boolean;
+  deliver(answer: InlineRunAnswer): void;
+}
+
+/** Who sent an inline query or posted a result, for an inline run's invocation. */
+export interface InlineRunCall {
+  user: Invocation["user"];
+  inline: InlineInvocation;
+}
+
+/** The calls an inline run may make: none that write to a chat (a query names none). */
+const INLINE_RUN_CALLS: readonly string[] = ["storage", "log", "stickers", "send", "inline"];
 
 /** What the sidecar does for a run; app.ts wires these to its Telegram and store code. */
 export interface CodeCommandsHost {
@@ -111,6 +143,16 @@ export interface CodeCommandsHost {
    * the topic's thread, made when it may be, or no thread and a note.
    */
   topic?: (chatId: number, name: string, mayCreate: boolean) => Promise<TopicChoice>;
+  /**
+   * Stickers code commands stash for inline answers, when the sidecar keeps
+   * them: kept by an opaque id per command; the file id stays in the sidecar.
+   */
+  stash?: {
+    add(command: string, path: string): Promise<{ id: string; format: string; notes: string[] }>;
+    drop(command: string, id: string): boolean;
+    list(command: string): { id: string; format: string }[];
+    fileId(command: string, id: string): string | undefined;
+  };
 }
 
 export interface CodeCommandsDeps {
@@ -166,6 +208,10 @@ export class CodeCommands {
   readonly #ownerSends = new Map<string, number[]>();
   /** Recent topics created per command, for TOPIC_CREATE_LIMIT. */
   readonly #topicsMade = new Map<string, number[]>();
+  /** Recent inline runs per command and person, for INLINE_RUNS_PER_MINUTE. */
+  readonly #recentInline = new Map<string, number[]>();
+  /** Each person's inline run still to answer, per command: a newer query cancels it. */
+  readonly #unanswered = new Map<string, () => void>();
 
   constructor(deps: CodeCommandsDeps) {
     this.#deps = deps;
@@ -221,6 +267,112 @@ export class CodeCommands {
     } finally {
       this.#running -= 1;
     }
+  }
+
+  /**
+   * Runs the handler for an inline query (kind inline) and resolves with its
+   * answer as soon as it gives one (the `inline` call), so the query is
+   * answered while the run may go on (e.g. refilling a cache) until its
+   * timeout. Rejects with the reason when it is refused, gives no answer
+   * within INLINE_DEADLINE_MS, ends without one, or a newer query from the
+   * same person to the same command comes first (that run is stopped).
+   * Inline runs count apart from the command's `rate` (one per keystroke).
+   */
+  inline(
+    name: string,
+    spec: CodeCommandSpec,
+    call: InlineRunCall,
+    deadlineMs = INLINE_DEADLINE_MS,
+  ): Promise<InlineRunAnswer> {
+    const userId = call.user.id;
+    if (!this.allows(spec, userId)) {
+      return Promise.reject(new Error(`/${name} is not for this person`));
+    }
+    const key = `${name} ${userId}`;
+    const now = this.#now();
+    const recent = (this.#recentInline.get(key) ?? []).filter((at) => now - at < 60_000);
+    if (recent.length >= INLINE_RUNS_PER_MINUTE) {
+      this.#recentInline.set(key, recent);
+      return Promise.reject(new Error("too many inline queries; refused"));
+    }
+    if (this.#running >= MAX_CODE_RUNS) {
+      return Promise.reject(new Error("too much is running"));
+    }
+    recent.push(now);
+    this.#recentInline.set(key, recent);
+    this.#unanswered.get(key)?.();
+    const stateDir = path.join(this.#deps.stateRoot, name);
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const invocation: Invocation = {
+      v: 1,
+      kind: "inline",
+      command: name,
+      args: "",
+      user: call.user,
+      inline: call.inline,
+      stateDir,
+    };
+    return new Promise<InlineRunAnswer>((resolve, reject) => {
+      let kill: (() => void) | undefined;
+      const settle = (): boolean => {
+        if (slot.settled) {
+          return false;
+        }
+        slot.settled = true;
+        clearTimeout(deadline);
+        if (this.#unanswered.get(key) === cancel) {
+          this.#unanswered.delete(key);
+        }
+        return true;
+      };
+      const slot: InlineSlot = {
+        settled: false,
+        deliver: (answer) => {
+          if (settle()) {
+            resolve(answer);
+          }
+        },
+      };
+      const cancel = (): void => {
+        if (settle()) {
+          kill?.();
+          reject(new Error("a newer query came first"));
+        }
+      };
+      const deadline = setTimeout(() => {
+        if (settle()) {
+          reject(new Error(`no answer within ${deadlineMs} ms`));
+        }
+      }, deadlineMs);
+      deadline.unref();
+      this.#unanswered.set(key, cancel);
+      const target: RunTarget = {
+        chatId: 0,
+        threadId: undefined,
+        userId,
+        replyToEphemeral: undefined,
+        by: `inline /${name}`,
+        inline: slot,
+      };
+      this.#running += 1;
+      void this.#runProcess(name, spec, invocation, target, (stop) => {
+        kill = stop;
+      })
+        .then((outcome) => {
+          if (settle()) {
+            reject(
+              new Error(
+                outcome.ok && outcome.error !== undefined
+                  ? outcome.error
+                  : "the run ended without answering",
+              ),
+            );
+          }
+        })
+        .finally(() => {
+          this.#running -= 1;
+        });
+    });
   }
 
   /** Records a model's answer to a push. Throws with why it can't be. */
@@ -287,6 +439,7 @@ export class CodeCommands {
     spec: CodeCommandSpec,
     invocation: Invocation,
     target: RunTarget,
+    started?: (kill: () => void) => void,
   ): Promise<RunOutcome> {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -309,13 +462,14 @@ export class CodeCommands {
         return;
       }
       this.#children.add(child);
+      started?.(() => child.kill("SIGKILL"));
       let ended = false;
       let timedOut = false;
       let calls = 0;
       let stderr = "";
       let buffer = "";
       let spawnError: string | undefined;
-      const started = this.#now();
+      const startedAt = this.#now();
       const write = (value: unknown): void => {
         if (ended || child.stdin.destroyed) {
           return;
@@ -345,7 +499,7 @@ export class CodeCommands {
           if (line !== "") {
             calls += 1;
             void this.#onLine(name, spec, invocation, target, line, write, () => {
-              const left = spec.limits.timeoutMs - (this.#now() - started);
+              const left = spec.limits.timeoutMs - (this.#now() - startedAt);
               return Math.max(0, left);
             });
           }
@@ -362,6 +516,12 @@ export class CodeCommands {
       child.on("close", (exitCode) => {
         ended = true;
         clearTimeout(killTimer);
+        this.#deps.events.info("commands.run_ended", `/${name} ended`, {
+          command: name,
+          kind: invocation.kind,
+          ms: this.#now() - startedAt,
+          calls,
+        });
         this.#children.delete(child);
         if (this.#showing.has(target)) {
           this.#showing.delete(target);
@@ -472,7 +632,23 @@ export class CodeCommands {
     args: Record<string, unknown>,
     timeLeft: () => number,
   ): Promise<unknown> {
+    const inlineRun = invocation.kind === "inline" || invocation.kind === "inline-chosen";
+    if (inlineRun) {
+      // A query names no chat: an inline run may answer it, keep its storage
+      // and stash, log, and tell the owner; nothing that writes to a chat.
+      if (
+        !INLINE_RUN_CALLS.includes(call) ||
+        (call === "send" && args.to !== "owner") ||
+        (call === "stickers" && args.op === "send")
+      ) {
+        throw new CallError(
+          `${call === "send" ? "send (but to the owner)" : call === "stickers" ? "a sticker send" : call} is not for inline runs: a query names no chat`,
+        );
+      }
+    }
     switch (call) {
+      case "inline":
+        return this.#inline(name, invocation, target, args);
       case "send":
         return this.#send(name, invocation, target, args);
       case "edit": {
@@ -844,7 +1020,7 @@ export class CodeCommands {
       ...(typeof args.model === "string" && { model: args.model }),
       task,
       ...(args.data !== undefined && { data: args.data }),
-      chat: invocation.chat,
+      chat: invocation.chat as NonNullable<Invocation["chat"]>,
       ...(invocation.thread !== undefined && { thread: invocation.thread }),
       user: { id: invocation.user.id, access: invocation.user.access },
       wait,
@@ -873,6 +1049,9 @@ export class CodeCommands {
     target: RunTarget,
     args: Record<string, unknown>,
   ): Promise<unknown> {
+    if (args.kind === "stash") {
+      return this.#stash(name, args);
+    }
     const stickers = this.#deps.host.stickers;
     if (stickers === undefined) {
       throw new CallError("this sidecar has no sticker operations yet");
@@ -936,6 +1115,68 @@ export class CodeCommands {
       (replyTo) => stickers({ ...action, ...(replyTo !== undefined && { replyTo }) }, actor),
     );
     return sends ? withWhere(sent.result, choice, sent.note) : sent.result;
+  }
+
+  /**
+   * `stickers` with `kind: "stash"`: stickers kept for inline answers. `add`
+   * makes a picture file a sticker and hands it to Telegram, returning an
+   * opaque id; `drop` forgets one; `list` gives the command's ids.
+   */
+  async #stash(name: string, args: Record<string, unknown>): Promise<unknown> {
+    const stash = this.#deps.host.stash;
+    if (stash === undefined) {
+      throw new CallError("this sidecar keeps no stashed stickers");
+    }
+    switch (args.op) {
+      case "add": {
+        const source = args.source as Record<string, unknown> | undefined;
+        const file = typeof source === "string" ? source : source?.path;
+        if (typeof file !== "string" || !path.isAbsolute(file)) {
+          throw new CallError("source must be a picture file: {path} (absolute)");
+        }
+        try {
+          return await stash.add(name, file);
+        } catch (error) {
+          throw new CallError((error as Error).message);
+        }
+      }
+      case "drop": {
+        if (typeof args.id !== "string") {
+          throw new CallError("id must be a stashed sticker's id");
+        }
+        return { dropped: stash.drop(name, args.id) };
+      }
+      case "list":
+        return { stickers: stash.list(name) };
+      default:
+        throw new CallError("op must be add, drop or list (kind stash)");
+    }
+  }
+
+  /**
+   * `inline`: an inline run's answer, once. Results are articles (a text to
+   * post) or stashed stickers, each with an id of the handler's (the
+   * inline-chosen run gets it back) and optional link or switch-inline
+   * buttons under what is posted.
+   */
+  #inline(
+    name: string,
+    invocation: Invocation,
+    target: RunTarget,
+    args: Record<string, unknown>,
+  ): unknown {
+    if (invocation.kind !== "inline" || target.inline === undefined) {
+      throw new CallError("inline is for inline runs (kind inline)");
+    }
+    if (args.op !== undefined && args.op !== "answer") {
+      throw new CallError("op must be answer");
+    }
+    if (target.inline.settled) {
+      throw new CallError("the query was already answered, or the answer came too late");
+    }
+    const answer = inlineAnswerOf(args, (id) => this.#deps.host.stash?.fileId(name, id));
+    target.inline.deliver(answer);
+    return { results: answer.results.length };
   }
 
   #prunePushes(): void {
@@ -1039,4 +1280,143 @@ function replyOf(args: Record<string, unknown>, invocation: Invocation): { reply
     return {};
   }
   return { replyTo: requireId(args.reply, "reply") };
+}
+
+/** Validates an inline run's answer into answerInlineQuery's shape. */
+export function inlineAnswerOf(
+  args: Record<string, unknown>,
+  stashed: (id: string) => string | undefined,
+): InlineRunAnswer {
+  const results = args.results;
+  if (!Array.isArray(results) || results.length > MAX_INLINE_ANSWER_RESULTS) {
+    throw new CallError(`results must be a list of at most ${MAX_INLINE_ANSWER_RESULTS} results`);
+  }
+  const seen = new Set<string>();
+  const out = results.map((value, index) => {
+    const at = `results[${index}]`;
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      throw new CallError(`${at} must be an object`);
+    }
+    const result = value as Record<string, unknown>;
+    const id = result.id ?? String(index);
+    if (
+      typeof id !== "string" ||
+      id.length > MAX_INLINE_RESULT_ID ||
+      !/^[A-Za-z0-9_.-]+$/.test(id)
+    ) {
+      throw new CallError(`${at}.id must be 1-${MAX_INLINE_RESULT_ID} letters, digits, _, - or .`);
+    }
+    if (seen.has(id)) {
+      throw new CallError(`${at}.id ${id} is given twice`);
+    }
+    seen.add(id);
+    const markup = inlineButtonsOf(result.buttons, `${at}.buttons`);
+    if (result.type === "sticker") {
+      if (typeof result.stash !== "string") {
+        throw new CallError(`${at}.stash must be a stashed sticker's id`);
+      }
+      const fileId = stashed(result.stash);
+      if (fileId === undefined) {
+        throw new CallError(`${at}.stash: no stashed sticker ${result.stash}`);
+      }
+      return { type: "sticker", id, sticker_file_id: fileId, ...markup };
+    }
+    if (result.type !== "article") {
+      throw new CallError(`${at}.type must be article or sticker`);
+    }
+    const title = requireText(result.title, `${at}.title`, 256);
+    const description =
+      result.description === undefined
+        ? undefined
+        : requireText(result.description, `${at}.description`, 256);
+    const text = requireText(result.text, `${at}.text`, 4096);
+    const format = result.format ?? "plain";
+    if (!(TEXT_FORMATS as readonly unknown[]).includes(format)) {
+      throw new CallError(`${at}.format must be one of ${TEXT_FORMATS.join(", ")}`);
+    }
+    let message: { text: string; entities: unknown[] };
+    try {
+      message = formatText(text, format as TextFormat);
+    } catch (error) {
+      throw new CallError(`${at}.text: ${(error as Error).message}`);
+    }
+    return {
+      type: "article",
+      id,
+      title,
+      ...(description !== undefined && { description }),
+      input_message_content: {
+        message_text: message.text,
+        ...(message.entities.length > 0 && { entities: message.entities }),
+      },
+      ...markup,
+    };
+  });
+  const cacheTime = args.cacheTime ?? 0;
+  if (
+    typeof cacheTime !== "number" ||
+    !Number.isInteger(cacheTime) ||
+    cacheTime < 0 ||
+    cacheTime * 1000 > MAX_INLINE_CACHE_MS
+  ) {
+    throw new CallError(`cacheTime must be whole seconds from 0 to ${MAX_INLINE_CACHE_MS / 1000}`);
+  }
+  const nextOffset = args.nextOffset;
+  if (
+    nextOffset !== undefined &&
+    (typeof nextOffset !== "string" || Buffer.byteLength(nextOffset) > 64)
+  ) {
+    throw new CallError("nextOffset must be text of at most 64 bytes");
+  }
+  return {
+    results: out,
+    cacheTime,
+    ...(typeof nextOffset === "string" && { nextOffset }),
+  };
+}
+
+/**
+ * Buttons under a posted inline result: rows of `{text, url}` links or
+ * `{text, switchInline}`, which starts a new query in the same chat.
+ */
+function inlineButtonsOf(
+  value: unknown,
+  where: string,
+): { reply_markup?: { inline_keyboard: Record<string, string>[][] } } {
+  if (value === undefined) {
+    return {};
+  }
+  if (!Array.isArray(value) || value.length === 0 || value.length > 8) {
+    throw new CallError(`${where} must be 1 to 8 rows of buttons`);
+  }
+  const rows = value.map((row, r) => {
+    if (!Array.isArray(row) || row.length === 0 || row.length > 8) {
+      throw new CallError(`${where}[${r}] must be a row of 1 to 8 buttons`);
+    }
+    return row.map((button, b) => {
+      const at = `${where}[${r}][${b}]`;
+      const map = (button ?? {}) as Record<string, unknown>;
+      const text = requireText(map.text, `${at}.text`, 64);
+      if (typeof map.url === "string" && map.switchInline === undefined) {
+        let ok = false;
+        try {
+          ok = ["https:", "http:", "tg:"].includes(new URL(map.url).protocol);
+        } catch {
+          ok = false;
+        }
+        if (!ok) {
+          throw new CallError(`${at}.url must be an http(s) or tg: link`);
+        }
+        return { text, url: map.url };
+      }
+      if (typeof map.switchInline === "string" && map.url === undefined) {
+        if (map.switchInline.length > 256) {
+          throw new CallError(`${at}.switchInline must be at most 256 characters`);
+        }
+        return { text, switch_inline_query_current_chat: map.switchInline };
+      }
+      throw new CallError(`${at} needs url or switchInline`);
+    });
+  });
+  return { reply_markup: { inline_keyboard: rows } };
 }

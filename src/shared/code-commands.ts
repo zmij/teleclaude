@@ -63,8 +63,36 @@ export const PUSH_ANSWER_TTL_MS = 10 * 60_000;
 /** Bytes of a push's data a model is shown; the rest is cut. */
 export const MAX_PUSH_DATA = 32 * 1024;
 
-/** What started a run: the command itself, or a press of a button a run sent. */
-export type InvocationKind = "command" | "button";
+/** How long an inline run has to answer (Telegram allows a query about 10 s; people less). */
+export const INLINE_DEADLINE_MS = 2500;
+/** Inline runs per person and command a minute (one per keystroke, so counted apart from `rate`). */
+export const INLINE_RUNS_PER_MINUTE = 60;
+/** Results in one inline answer, and the longest result id a handler may give. */
+export const MAX_INLINE_ANSWER_RESULTS = 50;
+export const MAX_INLINE_RESULT_ID = 30; // with a keyword (32) and ":", within Telegram's 64 bytes
+/** Stickers one command may keep stashed for inline answers. */
+export const MAX_STASHED_STICKERS = 50;
+
+/**
+ * What started a run: the command itself, a press of a button a run sent, an
+ * inline query (`@bot <keyword> ...`, answered with the `inline` call) or a
+ * person posting one of the run's inline results (`inline-chosen`).
+ */
+export type InvocationKind = "command" | "button" | "inline" | "inline-chosen";
+
+/** The inline query of an `inline` or `inline-chosen` run. People's data. */
+export interface InlineInvocation {
+  /** The query after the keyword. */
+  query: string;
+  /** kind inline: the page asked for ("" for the first). */
+  offset?: string;
+  /** kind inline: the kind of chat it is typed in (private, group, supergroup, channel, sender), when Telegram says. */
+  chatType?: string;
+  /** kind inline-chosen: the id the handler gave the posted result. */
+  result?: string;
+  /** kind inline-chosen: the posted message, when the result had buttons. */
+  inlineMessageId?: string;
+}
 
 /** The first line a handler reads. Names and texts in it are people's data. */
 export interface Invocation {
@@ -73,7 +101,10 @@ export interface Invocation {
   command: string;
   /** What followed the command (kind command). */
   args: string;
-  chat: { id: number; type: string; title?: string };
+  /** The chat it was run in; absent for inline runs (a query names no chat). */
+  chat?: { id: number; type: string; title?: string };
+  /** Inline runs: the query, and for inline-chosen the posted result. */
+  inline?: InlineInvocation;
   thread?: number;
   /** The message that ran the command, or the message whose button was pressed. */
   message?: number;
@@ -101,6 +132,7 @@ export const WIRE_CALLS = [
   "stickers",
   "chatAction",
   "log",
+  "inline",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];
 

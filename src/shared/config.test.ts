@@ -33,6 +33,53 @@ telegram:
 `;
 
 describe("parseConfig", () => {
+  describe("commands answering inline", () => {
+    let dir: string;
+    beforeEach(async () => {
+      dir = await mkdtemp(path.join(tmpdir(), "teleclaude-inline-cmd-"));
+      await writeFile(path.join(dir, "cat.mjs"), "");
+    });
+    afterEach(async () => {
+      await rm(dir, { recursive: true, force: true });
+    });
+    const bot = (extra: string) =>
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n${extra}`;
+    const cat = (inline: string) =>
+      `    commands:\n      cat:\n        description: A cat\n        handler: { type: code, dir: "${dir}", run: cat.mjs }\n${inline}`;
+
+    it("makes a command's inline keyword a handler, with or without inline:", () => {
+      const alone = parseConfig(bot(cat("        inline: true\n"))).bots.get("a")?.inline;
+      expect(alone?.handlers.get("cat")).toMatchObject({ type: "command", command: "cat" });
+      expect(alone?.stickerStash).toBe("upload");
+      const merged = parseConfig(
+        bot(
+          `${cat("        inline: kitty\n")}    inline:\n      feedback: 1\n      sticker-stash: -1001\n`,
+        ),
+      ).bots.get("a")?.inline;
+      expect(merged?.feedback).toBe(1);
+      expect(merged?.stickerStash).toEqual({ chatId: -1001 });
+      expect(merged?.handlers.get("kitty")).toMatchObject({ type: "command", command: "cat" });
+    });
+
+    it("refuses a keyword taken by another handler, and command handlers of no code command", () => {
+      expect(() =>
+        parseConfig(
+          bot(
+            `${cat("        inline: true\n")}    inline:\n      handlers:\n        cat: { type: static, results: [{ title: t, text: t }] }\n`,
+          ),
+        ),
+      ).toThrow(/keyword cat is already a handler/);
+      expect(() =>
+        parseConfig(
+          bot("    inline:\n      handlers:\n        x: { type: command, command: dog }\n"),
+        ),
+      ).toThrow(/dog is not a command handled by code/);
+      expect(() => parseConfig(bot("    inline:\n      feedback: 1\n"))).toThrow(
+        /handlers must name at least one handler/,
+      );
+    });
+  });
+
   it("reads a bot's inline block", () => {
     const config = parseConfig(
       `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    inline:\n      placeholder: hi\n      handlers:\n        x: { type: static, results: [{ title: t, text: t }] }`,

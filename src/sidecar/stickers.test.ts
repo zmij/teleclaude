@@ -232,6 +232,7 @@ describe("StickerService", () => {
   let media: Map<string, MediaInfo>;
   let encoded: { input: string; bitrate: number }[];
   let service: StickerService;
+  let stashVia: "upload" | { chatId: number };
 
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "stickers-test-"));
@@ -240,6 +241,7 @@ describe("StickerService", () => {
     encoded = [];
     set = { name: "cats_by_tbot", title: "Cats", stickers: [] };
     media = new Map();
+    stashVia = "upload";
     service = new StickerService({
       telegram: {
         callApiWithFiles: async (method, params) => {
@@ -260,7 +262,10 @@ describe("StickerService", () => {
             return set;
           }
           if (method === "sendSticker") {
-            return { message_id: 77 };
+            return { message_id: 77, sticker: { file_id: "posted-file" } };
+          }
+          if (method === "uploadStickerFile") {
+            return { file_id: "uploaded-file" };
           }
           return true;
         },
@@ -274,6 +279,7 @@ describe("StickerService", () => {
       ownerId: OWNER,
       mediaFor: (chatId, messageId) => media.get(`${chatId}:${messageId}`),
       defaultChat: () => OWNER,
+      stash: { store: store.stickerStash, via: () => stashVia },
       videoEncoder: async (input, output, bitrate) => {
         encoded.push({ input, bitrate });
         await writeFile(
@@ -436,6 +442,53 @@ describe("StickerService", () => {
     expect(store.stickers.all()).toEqual([]);
   });
 
+  it("stashes stickers for a command's inline answers, by upload or through a chat", async () => {
+    const picture = path.join(dir, "cat.png");
+    await writeFile(picture, encodePng(disc(200)));
+    const first = await service.stash("cat", { path: picture });
+    expect(first).toMatchObject({ format: "static", notes: [expect.stringMatching(/converted/)] });
+    expect(JSON.stringify(first)).not.toMatch(/uploaded-file/);
+    expect(calls.map((call) => call.method)).toEqual(["uploadStickerFile"]);
+    expect(calls[0]?.params).toMatchObject({ user_id: OWNER, sticker_format: "static" });
+    stashVia = { chatId: -100 };
+    const second = await service.stash("cat", { path: picture });
+    expect(calls.slice(1).map((call) => [call.method, call.params.chat_id])).toEqual([
+      ["sendSticker", -100],
+      ["deleteMessage", -100],
+    ]);
+    expect(service.stashedFileId("cat", first.id)).toBe("uploaded-file");
+    expect(service.stashedFileId("cat", second.id)).toBe("posted-file");
+    // Each command sees its own.
+    expect(service.stashedFileId("dog", first.id)).toBeUndefined();
+    expect(
+      service
+        .stashed("cat")
+        .map((one) => one.id)
+        .sort(),
+    ).toEqual([first.id, second.id].sort());
+    expect(service.unstash("dog", first.id)).toBe(false);
+    expect(service.unstash("cat", first.id)).toBe(true);
+    expect(service.stashed("cat").map((one) => one.id)).toEqual([second.id]);
+    await expect(service.stash("cat", { messageId: 3 })).rejects.toThrow(/source is a file/);
+  });
+
+  it("upgrades a schema 39 store with the sticker stash", async () => {
+    const file = path.join(dir, "old.sqlite");
+    MessageStore.open(file).close();
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE sticker_stash; PRAGMA user_version = 39;");
+    db.close();
+    const old = MessageStore.open(file);
+    old.stickerStash.add({ id: "a", command: "cat", fileId: "F", format: "video", createdAt: 1 });
+    expect(old.stickerStash.list("cat")).toEqual([
+      { id: "a", command: "cat", fileId: "F", format: "video", createdAt: 1 },
+    ]);
+    old.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 40 });
+    check.close();
+  });
+
   it("makes sticker files from a message's photo into the session's directory", async () => {
     media.set(`${OWNER}:9`, {
       kind: "photo",
@@ -494,7 +547,7 @@ describe("the sticker sets table", () => {
     });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 39 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 40 });
     check.close();
     await rm(dir, { recursive: true, force: true });
   });

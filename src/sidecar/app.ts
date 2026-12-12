@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { AppsAction } from "../shared/apps.js";
-import { parseCodeButtonLabel } from "../shared/code-commands.js";
+import { type Invocation, parseCodeButtonLabel } from "../shared/code-commands.js";
 import {
   type BotConfig,
   botFileKey,
@@ -136,6 +136,7 @@ import {
   EPHEMERAL_REPLY_WINDOW_MS,
   type EphemeralSend,
   type InlineKeyboard,
+  type InlineSender,
   type MenuCommand,
   type PollingEnd,
   type ReactionUpdate,
@@ -525,6 +526,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     ownerId: bot.ownerId,
     mediaFor: (chatId, messageId) => store.mediaFor(chatId, messageId),
     defaultChat: () => bot.ownerId,
+    // Code commands' stickers for inline answers (inline.sticker-stash: how they get file ids).
+    stash: { store: store.stickerStash, via: () => bot.inline?.stickerStash ?? "upload" },
   });
 
   // Mini Apps (apps:), created with the webhook listener they are served on.
@@ -3367,9 +3370,79 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
                 : [],
             );
           },
+          // A `command` handler runs its code command: kind inline for each
+          // query, kind inline-chosen for each posted result (feedback on).
+          command: async (handler, query) => {
+            const spec = commands().get(handler.command)?.code;
+            if (spec === undefined) {
+              throw new Error(`${handler.command} is not a command handled by code`);
+            }
+            return codeCommands.inline(handler.command, spec, {
+              user: inlineUser(query.from),
+              inline: {
+                query: query.argument,
+                offset: query.offset,
+                ...(query.chatType !== undefined && { chatType: query.chatType }),
+              },
+            });
+          },
+          chosen: (handler, chosen) => {
+            const spec = commands().get(handler.command)?.code;
+            if (spec === undefined) {
+              return;
+            }
+            void codeCommands
+              .run(
+                handler.command,
+                spec,
+                {
+                  kind: "inline-chosen",
+                  args: "",
+                  user: inlineUser(chosen.from),
+                  inline: {
+                    query: chosen.argument,
+                    result: chosen.result,
+                    ...(chosen.inlineMessageId !== undefined && {
+                      inlineMessageId: chosen.inlineMessageId,
+                    }),
+                  },
+                },
+                {
+                  chatId: 0,
+                  threadId: undefined,
+                  userId: chosen.from.id,
+                  replyToEphemeral: undefined,
+                },
+              )
+              .then((outcome) => {
+                if (!outcome.ok) {
+                  events.info("inline.chosen_refused", "a posted result's run was refused", {
+                    command: handler.command,
+                    user_id: chosen.from.id,
+                    reason: outcome.refused,
+                  });
+                }
+              })
+              .catch((error: unknown) =>
+                events.warn("inline.chosen_failed", "a posted result's run failed", {
+                  command: handler.command,
+                  error: (error as Error).message,
+                }),
+              );
+          },
           events: events.child("inline"),
           now,
         });
+  /** Who sent an inline query or posted a result, as a code command's invocation names them. */
+  const inlineUser = (from: InlineSender): Invocation["user"] => {
+    const name = [from.firstName, from.lastName].filter((part) => part !== undefined).join(" ");
+    return {
+      id: from.id,
+      ...(name !== "" && { name }),
+      ...(from.username !== undefined && { username: from.username }),
+      access: accessOf(from.id),
+    };
+  };
   // Commands handled by code (#165): a process per call, scoped to its chat.
   // Topics by name for code commands: the owner's DM topics, forum topics in groups.
   const commandTopics = new CommandTopics({
@@ -3507,6 +3580,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         await sendText(target.chatId, text, target.threadId, target.by);
       },
       stickers: (action, actor) => stickers.run(parseStickersAction(action), actor),
+      stash: {
+        add: (command, file) => stickers.stash(command, { path: file }),
+        drop: (command, id) => stickers.unstash(command, id),
+        list: (command) => stickers.stashed(command),
+        fileId: (command, id) => stickers.stashedFileId(command, id),
+      },
       topic: (chatId, name, mayCreate) => commandTopics.choose(chatId, name, mayCreate),
       chatAction: (target, action, ms) => {
         if (action === undefined) {

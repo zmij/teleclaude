@@ -368,11 +368,20 @@ export type ReactionUpdate =
  * chose from one (`chosen_inline_result`, only with inline feedback on),
  * parsed at the boundary. The query is untrusted text; there is no chat id.
  */
+/** Who sent an inline query or chose a result (names are people's data). */
+export interface InlineSender {
+  id: number;
+  isBot: boolean;
+  firstName?: string;
+  lastName?: string;
+  username?: string;
+}
+
 export type InlineUpdate =
   | {
       kind: "query";
       id: string;
-      from: { id: number; isBot: boolean };
+      from: InlineSender;
       query: string;
       offset: string;
       /** sender, private, group, supergroup or channel; absent in secret chats. */
@@ -381,7 +390,9 @@ export type InlineUpdate =
   | {
       kind: "chosen";
       resultId: string;
-      from: { id: number; isBot: boolean };
+      from: InlineSender;
+      /** The query the result was chosen for. */
+      query: string;
       inlineMessageId?: string;
     };
 
@@ -394,11 +405,25 @@ export function parseInlineUpdate(
     return undefined;
   }
   const u = raw as Record<string, unknown>;
-  const from = u.from as { id?: unknown; is_bot?: unknown } | undefined;
+  const from = u.from as
+    | {
+        id?: unknown;
+        is_bot?: unknown;
+        first_name?: unknown;
+        last_name?: unknown;
+        username?: unknown;
+      }
+    | undefined;
   if (from === undefined || typeof from.id !== "number") {
     return undefined;
   }
-  const sender = { id: from.id, isBot: from.is_bot === true };
+  const sender: InlineSender = {
+    id: from.id,
+    isBot: from.is_bot === true,
+    ...(typeof from.first_name === "string" && { firstName: from.first_name }),
+    ...(typeof from.last_name === "string" && { lastName: from.last_name }),
+    ...(typeof from.username === "string" && { username: from.username }),
+  };
   if (kind === "query") {
     if (typeof u.id !== "string" || typeof u.query !== "string") {
       return undefined;
@@ -419,6 +444,7 @@ export function parseInlineUpdate(
     kind,
     resultId: u.result_id,
     from: sender,
+    query: typeof u.query === "string" ? u.query : "",
     ...(typeof u.inline_message_id === "string" && { inlineMessageId: u.inline_message_id }),
   };
 }

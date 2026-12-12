@@ -1,6 +1,6 @@
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { CallFailed, connect } from "./main.js";
+import { CallFailed, connect, dispatch } from "./main.js";
 
 /** The sidecar's side of the pipes: what the handler wrote, and a way to answer. */
 function pipes() {
@@ -88,6 +88,71 @@ describe("the command SDK", () => {
     await expect(here).resolves.toEqual({ messages: [4], note: "the chat has no topics" });
     await expect(owner).resolves.toEqual({ messages: [5], thread: 77 });
     client.close();
+  });
+
+  it("calls the handler for the kind of call, answering inline queries it has none for", async () => {
+    const ran: string[] = [];
+    const handlers = {
+      command: () => {
+        ran.push("command");
+      },
+      inline: async (tc: Awaited<ReturnType<typeof connect>>) => {
+        ran.push(`inline ${tc.invocation.inline?.query}`);
+        await tc.inline.answer(
+          [
+            {
+              type: "sticker",
+              id: "s1",
+              stash: "s1",
+              buttons: [[{ text: "More", switchInline: "cat" }]],
+            },
+          ],
+          { cacheTime: 5 },
+        );
+      },
+    };
+    const inline = { ...invocation, kind: "inline", chat: undefined, inline: { query: "fluffy" } };
+    const first = pipes();
+    first.answer(inline);
+    const client = await connect(first.toHandler, first.fromHandler);
+    const done = dispatch(client, handlers);
+    await expect.poll(() => first.written.length).toBe(1);
+    expect(first.written[0]).toEqual({
+      id: 1,
+      call: "inline",
+      args: {
+        op: "answer",
+        results: [
+          {
+            type: "sticker",
+            id: "s1",
+            stash: "s1",
+            buttons: [[{ text: "More", switchInline: "cat" }]],
+          },
+        ],
+        cacheTime: 5,
+      },
+    });
+    first.answer({ id: 1, ok: true, result: { results: 1 } });
+    await done;
+    client.close();
+
+    const second = pipes();
+    second.answer({ ...inline, kind: "inline" });
+    const bare = await connect(second.toHandler, second.fromHandler);
+    const empty = dispatch(bare, { command: handlers.command });
+    await expect.poll(() => second.written.length).toBe(1);
+    expect(second.written[0]).toMatchObject({ call: "inline", args: { results: [] } });
+    second.answer({ id: 1, ok: true, result: { results: 0 } });
+    await empty;
+    bare.close();
+
+    const third = pipes();
+    third.answer(invocation);
+    const plain = await connect(third.toHandler, third.fromHandler);
+    await dispatch(plain, handlers);
+    plain.close();
+    expect(ran).toEqual(["inline fluffy", "command"]);
   });
 
   it("rejects a failed call with the sidecar's reason", async () => {

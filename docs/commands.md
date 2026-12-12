@@ -26,6 +26,7 @@ commands:
     handler: { type: code, dir: ~/bots/dice, run: main.mjs } # args: [--fast] (optional)
     access: access # optional: access (default), owner, or a list of Telegram user ids
     limits: { rate: 6/min, timeout: 30s, storage-bytes: 1MiB } # optional
+    inline: true # optional: also answer @your_bot dice (or a keyword), see Answering inline
 ```
 
 Or in a project's [project file](delegation.md#the-project-file) (`.claude/teleclaude.md`), where
@@ -86,12 +87,15 @@ of standard error go to the sidecar's log when a run fails.
 
 `tc.invocation`:
 
-- `kind`: `command`, or `button` when someone pressed a button a run of this command sent;
+- `kind`: `command`, or `button` when someone pressed a button a run of this command sent, or
+  `inline` / `inline-chosen` (see [Answering inline](#answering-inline));
 - `command`, and `args` (the text after the command);
-- `chat` (`id`, `type`, `title`), `thread`, `message` (the command's message, or the message
+- `chat` (`id`, `type`, `title`; absent for inline runs), `thread`, `message` (the command's message, or the message
   under which the button was pressed), `ephemeral`, `replyTo` (the message the command replied to);
 - `user`: `id`, `name`, `username` and `access` (`owner`, `dm`, `group`, `both`);
 - `button`: `label` and `text`, for a press;
+- `inline`, for inline runs: `query` (after the keyword), `offset` and `chatType` (kind
+  `inline`), `result` and `inlineMessageId` (kind `inline-chosen`);
 - `stateDir`: a folder of the command's own (mode 0700) for files such as caches. It is also in
   `TELECLAUDE_STATE_DIR`, and the command's name in `TELECLAUDE_COMMAND`.
 
@@ -130,6 +134,53 @@ A failed call rejects with `CallFailed` and the sidecar's reason; the run goes o
 **Buttons.** A callback button a run sends belongs to its command: a press by someone with access
 runs the command again with `kind: "button"`, and never reaches the session. The press is answered
 (its `toast` shown) before the run starts. Link and copy buttons work as anywhere else.
+
+### Answering inline
+
+A command with `inline:` (or an inline `command` handler, see [Inline mode](inline.md#code-commands-answering-inline))
+also runs for `@your_bot <keyword> …`. Give `run` a handler per kind of call:
+
+```js
+await run({
+  command: async (tc) => {
+    /* /cat */
+  },
+  inline: async (tc) => {
+    // @your_bot cat …: answer within 2.5 s, once; then the run may go on.
+    const { result } = await tc.storage.get("stash");
+    await tc.inline.answer(
+      (result?.value ?? []).slice(0, 6).map((id) => ({
+        type: "sticker",
+        id,
+        stash: id,
+        buttons: [[{ text: "🐱 Another", switchInline: "cat" }]],
+      })),
+      { cacheTime: 0 },
+    );
+  },
+  inlineChosen: async (tc) => {
+    // Someone posted result tc.invocation.inline.result.
+    await tc.stickers({ kind: "stash", op: "drop", id: tc.invocation.inline.result });
+  },
+});
+```
+
+A kind without a handler does nothing (an inline query then gets no results); a plain function
+still gets every kind. `tc.inline.answer(results, {cacheTime, nextOffset})`:
+
+- results (up to 50), each with an `id` (1-30 letters, digits, `_`, `-`, `.`; default its
+  position), which an `inline-chosen` run gets back:
+  - `{type: "article", title, description?, text, format?}`: posts `text`;
+  - `{type: "sticker", stash}`: posts a sticker the command stashed with
+    `tc.stickers({kind: "stash", op: "add", source: {path}})` (it returns the `id`; `op: "drop"`
+    and `op: "list"` too);
+  - `buttons` on either: rows of `{text, url}` or `{text, switchInline}` (starts another inline
+    query in that chat, such as `"cat"`);
+- `cacheTime`: seconds this answer may be reused for the same person and query (default 0);
+- `nextOffset`: the next page, which the next run gets as `invocation.inline.offset`.
+
+Inline runs name no chat: only storage, the sticker stash, `log`, `owner.send` and the answer
+work. Their limits and the stash are in [Inline mode](inline.md#code-commands-answering-inline).
 
 ### Handing tasks to a model
 
@@ -362,7 +413,8 @@ can be written in any language:
 1. The first line the program reads is the invocation (above, with `v: 1`).
 2. It writes calls, one JSON object a line: `{"id": 1, "call": "send", "args": {"text": "Hi"}}`.
    Calls are `send`, `edit`, `react`, `media`, `delete`, `push`, `storage`, `history`, `stickers`,
-   `chatAction` (`{action, durationMs}` or `{stop: true}`) and `log`; `owner.send` is `send` with
+   `chatAction` (`{action, durationMs}` or `{stop: true}`), `log` and `inline`
+   (`{op: "answer", results, cacheTime, nextOffset}`); `owner.send` is `send` with
    `to: "owner"`. Their arguments are the SDK's, with the message id as `message` (`messages` for
    several) and the storage operation as `op`.
 3. The sidecar answers each, possibly out of order: `{"id": 1, "ok": true, "result": {...}}` or
