@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Reply, SidecarConnection, SidecarError } from "../src/shared/client.js";
+import { isUuid } from "../src/shared/identity.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import {
   type DraftRequest,
@@ -862,24 +863,183 @@ describe("sidecar IPC: resuming after a session restarts", () => {
 
   it("forgets the settings on a deliberate detach", async () => {
     const a = await session("a");
-    await ctl({ type: "attach", sessionId: "a" });
+    const attached = await ctl({ type: "attach", sessionId: "a" });
+    const identity = attached.identity?.id ?? "";
     await ctl({ type: "settings", sessionId: "a", settings: SETTINGS });
+    expect(store.sessions.settings(identity)).toBe(JSON.stringify(SETTINGS));
     await ctl({ type: "detach", sessionId: "a" });
     a.close();
     await vi.waitFor(() => expect(server.sessions).toBe(0));
-    expect(store.sessions.settings("a")).toBeUndefined();
+    expect(store.sessions.settings(identity)).toBeUndefined();
 
     // A fresh attach afterwards starts with none.
     await session("a");
     expect((await ctl({ type: "attach", sessionId: "a" })).settings).toBeUndefined();
   });
 
-  it("forgets the settings of a session another one took over from", async () => {
+  it("keeps the settings of a session another one took over from, for when it comes back", async () => {
     await session("a");
     await session("b");
-    await ctl({ type: "attach", sessionId: "a" });
+    const first = await ctl({ type: "attach", sessionId: "a" });
     await ctl({ type: "settings", sessionId: "a", settings: SETTINGS });
     await ctl({ type: "attach", sessionId: "b" });
-    expect(store.sessions.settings("a")).toBeUndefined();
+    // Its harness restarted under a new session id, and presents its identity.
+    await session("a2");
+    const back = await ctl({
+      type: "attach",
+      sessionId: "a2",
+      identity: { id: first.identity?.id ?? "" },
+    });
+    expect(back.identity).toEqual({ ...first.identity, fresh: false });
+    expect(back.settings).toEqual(SETTINGS);
+  });
+});
+
+describe("sidecar IPC: session identities (#225)", () => {
+  let dir: string;
+  let socketPath: string;
+  let store: MessageStore;
+  let server: SidecarServer;
+  const open: SidecarConnection[] = [];
+
+  async function session(id: string): Promise<SidecarConnection> {
+    const bridge = await SidecarConnection.connect(socketPath);
+    open.push(bridge);
+    await bridge.request({ type: "register", sessionId: id, label: `project-${id}` });
+    return bridge;
+  }
+
+  async function ctl(body: Parameters<SidecarConnection["request"]>[0]): Promise<Reply> {
+    const connection = await SidecarConnection.connect(socketPath);
+    try {
+      return await connection.request(body);
+    } finally {
+      connection.close();
+    }
+  }
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-identity-"));
+    socketPath = path.join(dir, "bot.sock");
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    server = new SidecarServer({
+      messenger: new FakeOwner(),
+      ownerChatId: OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      sessions: store.sessions,
+    });
+    await server.listen(socketPath);
+  });
+
+  afterEach(async () => {
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("gives a harness an identity on its first attach, and the same one when it comes back", async () => {
+    const a = await session("a");
+    const first = await ctl({
+      type: "attach",
+      sessionId: "a",
+      identity: { name: "proj", project: "/work/proj", host: "box", user: "me" },
+    });
+    expect(first.identity).toMatchObject({ name: "proj", fresh: true });
+    const id = first.identity?.id ?? "";
+    expect(isUuid(id)).toBe(true);
+    expect(store.sessions.identity(id)).toMatchObject({
+      project: "/work/proj",
+      host: "box",
+      user: "me",
+    });
+    expect((await ctl({ type: "status", sessionId: "a" })).status?.attachedIdentity).toEqual({
+      id,
+      name: "proj",
+    });
+    await ctl({ type: "settings", sessionId: "a", settings: { delegation: { mode: "triage" } } });
+    a.close();
+    await vi.waitFor(() => expect(server.sessions).toBe(0));
+
+    // The harness restarted (or `/clear`ed into a new session id) and presents it: it resumes.
+    await session("b");
+    const back = await ctl({
+      type: "attach",
+      sessionId: "b",
+      resume: true,
+      identity: { id, name: "proj" },
+    });
+    expect(back.identity).toEqual({ id, name: "proj", fresh: false });
+    expect(back.settings).toEqual({ delegation: { mode: "triage" } });
+  });
+
+  it("gives an old plugin (no identity) the one its session attached under", async () => {
+    const a = await session("a");
+    const first = await ctl({ type: "attach", sessionId: "a" });
+    a.close();
+    await vi.waitFor(() => expect(server.sessions).toBe(0));
+    await session("a");
+    const again = await ctl({ type: "attach", sessionId: "a", resume: true });
+    expect(again.identity).toEqual({ ...first.identity, fresh: false });
+  });
+
+  it("refuses a second live claim of an identity unless it takes over on purpose", async () => {
+    await session("a");
+    await session("b");
+    const first = await ctl({ type: "attach", sessionId: "a", identity: { name: "proj" } });
+    const id = first.identity?.id ?? "";
+    await expect(
+      ctl({ type: "attach", sessionId: "b", identity: { id, name: "proj" } }),
+    ).rejects.toMatchObject({ code: "claimed" });
+    expect((await ctl({ type: "status", sessionId: "a" })).status?.attached).toBe(true);
+
+    const taken = await ctl({
+      type: "attach",
+      sessionId: "b",
+      identity: { id, name: "proj" },
+      takeover: true,
+    });
+    expect(taken.identity).toEqual({ id, name: "proj", fresh: false });
+    expect((await ctl({ type: "status", sessionId: "b" })).status?.attached).toBe(true);
+  });
+
+  it("lets a different identity take over as before", async () => {
+    await session("a");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "a", identity: { name: "one" } });
+    const other = await ctl({ type: "attach", sessionId: "b", identity: { name: "two" } });
+    expect(other.identity?.fresh).toBe(true);
+    expect((await ctl({ type: "status", sessionId: "b" })).status?.attached).toBe(true);
+  });
+
+  it("forgets an identity: detaches the session and drops what it held", async () => {
+    await session("a");
+    const first = await ctl({ type: "attach", sessionId: "a", identity: { name: "proj" } });
+    const id = first.identity?.id ?? "";
+    await ctl({ type: "settings", sessionId: "a", settings: { delegation: { mode: "triage" } } });
+    const forgot = await ctl({ type: "forget", sessionId: "a", identity: id });
+    expect(forgot.forgotten).toBe(true);
+    expect((await ctl({ type: "status", sessionId: "a" })).status?.attached).toBe(false);
+    expect(store.sessions.identity(id)).toBeUndefined();
+    expect(store.sessions.settings(id)).toBeUndefined();
+
+    // Presenting the forgotten id gets a new identity, with nothing held.
+    const again = await ctl({ type: "attach", sessionId: "a", identity: { id, name: "proj" } });
+    expect(again.identity?.fresh).toBe(true);
+    expect(again.identity?.id).not.toBe(id);
+    expect(again.settings).toBeUndefined();
+  });
+
+  it("refuses to forget an identity another live harness is attached under", async () => {
+    await session("a");
+    await session("b");
+    const first = await ctl({ type: "attach", sessionId: "a", identity: { name: "proj" } });
+    await expect(
+      ctl({ type: "forget", sessionId: "b", identity: first.identity?.id ?? "" }),
+    ).rejects.toMatchObject({ code: "claimed" });
   });
 });

@@ -63,6 +63,8 @@ export interface SupervisorOptions {
   cwd: string;
   /** The bot to attach to; the project's default bot when absent. */
   bot?: string;
+  /** The session's name: its identity with the bot is kept per project and name (#225). */
+  name?: string;
   permissionMode?: string;
   /** SHELL for the session; undefined keeps the wrapper's own. */
   shell?: string;
@@ -220,6 +222,9 @@ async function runOnce(
   const env: Record<string, string | undefined> = {};
   if (options.bot !== undefined) {
     env.TELECLAUDE_BOT = options.bot;
+  }
+  if (options.name !== undefined) {
+    env.TELECLAUDE_NAME = options.name;
   }
   if (options.shell !== undefined) {
     env.SHELL = options.shell;

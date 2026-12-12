@@ -79,7 +79,7 @@ import type { WelcomeOutcome } from "../shared/welcome.js";
 import type { WidgetAction, WidgetOutcome } from "../shared/widgets.js";
 import { Attachments, type ConnectionId, type Effect } from "./attachment.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
-import type { SessionEnd } from "./session-store.js";
+import type { IdentityClaim, SessionEnd } from "./session-store.js";
 import type { SidecarTelemetry } from "./telemetry.js";
 
 /** Which stored messages a history or history-count request asks for. */
@@ -417,12 +417,26 @@ export interface SidecarServerOptions {
 
 /** Where the server records attachments (see src/sidecar/session-store.ts). */
 export interface SessionRecorder {
-  attached(sessionId: string, label: string, takenOverFrom?: string): void;
+  /** The identity a harness attaches under: the one it presented, its session's, or a new one. */
+  resolveIdentity(
+    sessionId: string,
+    claim: IdentityClaim,
+  ): { identity: { id: string; name: string }; fresh: boolean };
+  /** The identity a harness would attach under, if known (the presented one, else its session's). */
+  knownIdentity(sessionId: string, presented?: string): { id: string; name: string } | undefined;
+  /** Drops an identity and what it holds; false when it was unknown. */
+  forgetIdentity(id: string): boolean;
+  attached(
+    sessionId: string,
+    label: string,
+    identity: string | undefined,
+    takenOverFrom?: string,
+  ): void;
   ended(sessionId: string, end: SessionEnd): void;
-  resumable(sessionId: string): boolean;
-  /** Records the session's runtime settings (JSON), kept while it may resume. */
-  saveSettings(sessionId: string, settings: string): void;
-  settings(sessionId: string): string | undefined;
+  resumable(sessionId: string, identity?: string): boolean;
+  /** Records an identity's runtime settings (JSON), kept until it detaches on purpose. */
+  saveSettings(identity: string, settings: string): void;
+  settings(identity: string): string | undefined;
 }
 
 /** Reply when nobody can receive a forwarded message. */
@@ -481,6 +495,8 @@ export class SidecarServer {
   readonly #topicWatches = new Map<string, TopicWatch[]>();
   /** The Telegram commands each registered session's project adds. */
   readonly #commands = new Map<string, Record<string, CommandConfig>>();
+  /** The identity each attached harness session is attached under (#225), by harness session id. */
+  readonly #identities = new Map<string, { id: string; name: string }>();
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   readonly #wrappers = new Map<
     string,
@@ -983,7 +999,33 @@ export class SidecarServer {
       case "attach": {
         const resume = request.resume === true;
         const already = this.#attachments.attached?.sessionId === sessionId;
-        if (resume && !already && this.#options.sessions?.resumable(sessionId) !== true) {
+        // The identity it would attach under, if the store knows it (nothing written yet).
+        const known = this.#knownIdentity(sessionId, request.identity?.id);
+        const holder = this.#attachments.attached;
+        // An attach that never takes over (if unattached, or a resume) is answered "taken" below.
+        const wouldTakeOver = request.ifUnattached !== true && !resume;
+        if (
+          wouldTakeOver &&
+          known !== undefined &&
+          holder !== undefined &&
+          holder.sessionId !== sessionId &&
+          this.#identities.get(holder.sessionId)?.id === known.id &&
+          request.takeover !== true
+        ) {
+          // Two live harnesses claiming one identity: only on purpose (#225).
+          this.#respond(
+            connection,
+            id,
+            "claimed",
+            `${holder.label} is attached under this session's identity (${known.name}); take it over on purpose to replace it`,
+          );
+          return;
+        }
+        if (
+          resume &&
+          !already &&
+          this.#options.sessions?.resumable(sessionId, known?.id) !== true
+        ) {
           this.#log(`resume refused for session ${sessionId}: not its dropped attachment`);
           this.#respond(
             connection,
@@ -1013,20 +1055,28 @@ export class SidecarServer {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }
+        const identity = this.#resolveIdentity(sessionId, request.identity);
+        if (identity !== undefined) {
+          this.#identities.set(sessionId, { id: identity.id, name: identity.name });
+        }
         if (result.effects.length > 0) {
           const label = this.#attachments.bySession(sessionId)?.label ?? sessionId;
-          this.#recordAttached(sessionId, label, previous?.sessionId);
+          this.#recordAttached(sessionId, label, identity?.id, previous?.sessionId);
           if (resume) {
             this.#log(`session ${sessionId} resumed its attachment`);
           }
         }
-        // A resumed attachment gets back what the session had changed.
-        const settings = resume ? this.#recordedSettings(sessionId) : undefined;
+        // A session attaching under a known identity gets back what it held.
+        const settings =
+          identity !== undefined && !identity.fresh
+            ? this.#recordedSettings(identity.id)
+            : undefined;
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
           ...(settings !== undefined && { settings }),
+          ...(identity !== undefined && { identity }),
         });
         await this.#apply(result.effects);
         return;
@@ -1077,6 +1127,44 @@ export class SidecarServer {
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
+      case "forget": {
+        const target = request.identity ?? this.#identities.get(sessionId)?.id;
+        const holder = this.#attachments.attached;
+        if (
+          target !== undefined &&
+          holder !== undefined &&
+          holder.sessionId !== sessionId &&
+          this.#identities.get(holder.sessionId)?.id === target
+        ) {
+          this.#respond(
+            connection,
+            id,
+            "claimed",
+            `${holder.label} is attached under that identity; it can forget it itself`,
+          );
+          return;
+        }
+        // Forgetting ends this session's attachment first, as a deliberate detach.
+        const effects = this.#attachments.detach(sessionId);
+        if (effects.length > 0) {
+          this.#recordEnd(sessionId, "disconnected");
+        }
+        let forgotten = false;
+        if (target !== undefined) {
+          try {
+            forgotten = this.#options.sessions?.forgetIdentity(target) ?? false;
+          } catch (error) {
+            this.#log(`forgetting a session identity failed: ${(error as Error).message}`);
+            this.#respond(connection, id, "forget-failed", "could not forget the identity");
+            await this.#apply(effects);
+            return;
+          }
+          this.#log(`session identity ${target} forgotten`);
+        }
+        this.#write(connection, { type: "response", id, ok: true, forgotten });
+        await this.#apply(effects);
+        return;
+      }
       case "detach": {
         const effects = this.#attachments.detach(sessionId);
         if (effects.length > 0) {
@@ -1097,6 +1185,7 @@ export class SidecarServer {
           status: {
             ...extras,
             ...this.#attachments.status(sessionId),
+            ...this.#attachedIdentityStatus(),
             pid: process.pid,
             ...(polling !== undefined && { polling: polling.active }),
             ...(this.attachedDelegation !== undefined && { delegation: this.attachedDelegation }),
@@ -1215,7 +1304,10 @@ export class SidecarServer {
           return;
         }
         try {
-          this.#options.sessions?.saveSettings(sessionId, JSON.stringify(request.settings));
+          const identity = this.#identities.get(sessionId);
+          if (identity !== undefined) {
+            this.#options.sessions?.saveSettings(identity.id, JSON.stringify(request.settings));
+          }
         } catch (error) {
           this.#log(`recording a session's settings failed: ${(error as Error).message}`);
           this.#respond(connection, id, "settings-failed", "could not record the settings");
@@ -2213,19 +2305,68 @@ export class SidecarServer {
     }
   }
 
-  /** Records an attachment; a store that fails is logged, never fails the attach. */
-  #recordAttached(sessionId: string, label: string, takenOverFrom?: string): void {
+  /** The identity the attached session is attached under, for status (nothing when none). */
+  #attachedIdentityStatus(): { attachedIdentity?: { id: string; name: string } } {
+    const attached = this.#attachments.attached;
+    const identity = attached === undefined ? undefined : this.#identities.get(attached.sessionId);
+    return identity === undefined ? {} : { attachedIdentity: identity };
+  }
+
+  /**
+   * The identity a harness would attach under, when the store knows it: the
+   * presented one, else the one its session last attached under. Writes nothing.
+   */
+  #knownIdentity(sessionId: string, presented?: string): { id: string; name: string } | undefined {
+    const live = this.#identities.get(sessionId);
+    if (presented === undefined && live !== undefined) {
+      return live;
+    }
+    const store = this.#options.sessions;
+    if (store === undefined) {
+      return undefined;
+    }
     try {
-      this.#options.sessions?.attached(sessionId, label, takenOverFrom);
+      return store.knownIdentity(sessionId, presented);
+    } catch (error) {
+      this.#log(`reading a session identity failed: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+
+  /** Resolves (and records) the identity an attaching harness gets; undefined without a store. */
+  #resolveIdentity(
+    sessionId: string,
+    claim: IdentityClaim | undefined,
+  ): { id: string; name: string; fresh: boolean } | undefined {
+    try {
+      const resolved = this.#options.sessions?.resolveIdentity(sessionId, claim ?? {});
+      return resolved === undefined
+        ? undefined
+        : { id: resolved.identity.id, name: resolved.identity.name, fresh: resolved.fresh };
+    } catch (error) {
+      this.#log(`recording a session identity failed: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+
+  /** Records an attachment; a store that fails is logged, never fails the attach. */
+  #recordAttached(
+    sessionId: string,
+    label: string,
+    identity: string | undefined,
+    takenOverFrom?: string,
+  ): void {
+    try {
+      this.#options.sessions?.attached(sessionId, label, identity, takenOverFrom);
     } catch (error) {
       this.#log(`recording an attachment failed: ${(error as Error).message}`);
     }
   }
 
-  /** The session's recorded settings, if any and readable; a store that fails is logged. */
-  #recordedSettings(sessionId: string): Record<string, unknown> | undefined {
+  /** An identity's recorded settings, if any and readable; a store that fails is logged. */
+  #recordedSettings(identity: string): Record<string, unknown> | undefined {
     try {
-      const text = this.#options.sessions?.settings(sessionId);
+      const text = this.#options.sessions?.settings(identity);
       if (text === undefined) {
         return undefined;
       }
@@ -2241,6 +2382,7 @@ export class SidecarServer {
 
   /** Records how an attachment ended; a store that fails is logged. */
   #recordEnd(sessionId: string, end: SessionEnd): void {
+    this.#identities.delete(sessionId);
     try {
       this.#options.sessions?.ended(sessionId, end);
     } catch (error) {

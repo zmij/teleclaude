@@ -1,6 +1,7 @@
 # Several sessions on one bot: design
 
-Status: proposal, nothing built. Follows the design decisions on
+Status: proposal; step 1 built (session identity,
+[#225](https://github.com/zmij/teleclaude/issues/225)). Follows the design decisions on
 [#2](https://github.com/zmij/teleclaude/issues/2) and the [headless wrapper](headless-wrapper.md).
 
 Today a bot has one attached session at a time, and attaching another takes over. With headless
@@ -134,6 +135,18 @@ their metadata and asks for the id.
   id. After it, and after any reattach, the sidecar tells the model what it still holds: topics,
   watches, the front-desk role, held messages. Only `disconnect` or `forget` clears them;
   `forget` also drops the id, and a harness that comes back without one gets a new id.
+
+As built (step 1): `ctl` keeps the id, so the plugin and the wrapper (whose plugin attaches through
+`ctl`) share one place, a file per bot, project and name under
+`$XDG_STATE_HOME/teleclaude/identities/`. The wrapper passes its `--name` to the plugin as
+`TELECLAUDE_NAME`. The store keeps the identities in `session_identities` and what each one set in
+`identity_settings` (schema 42; the upgrade gives each recorded attachment an identity and moves
+its settings over). An attach that presents no id, as an older plugin's, is matched through the
+harness session id it last attached with, so it keeps its settings. `/clear` keeps the harness
+session id in the plugin, so the attachment never ended there; what is new is the `teleclaude`
+context block that tells the model, at every fresh conversation, what the session holds.
+Disconnecting clears the settings (as before); a takeover or a dropped connection keeps them for
+the identity's return.
 
 ### Keyboards
 

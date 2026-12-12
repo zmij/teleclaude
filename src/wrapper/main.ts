@@ -201,6 +201,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
       claude,
       cwd,
       ...(run.bot !== undefined && { bot: run.bot }),
+      name,
       ...(run.permissionMode !== undefined && { permissionMode: run.permissionMode }),
       ...(shell !== undefined && { shell }),
       extraArgs: run.extraArgs,

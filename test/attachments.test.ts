@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_WIDGET_TYPE,
+  describeHoldings,
   NO_ATTACHMENTS,
   readAttachments,
   withBot,
@@ -157,5 +158,34 @@ describe("persisted attachments", () => {
         },
       },
     });
+  });
+});
+
+describe("what a session holds (#225)", () => {
+  it("says nothing without an attached bot", () => {
+    expect(describeHoldings([])).toBeUndefined();
+  });
+
+  it("lists each bot's identity and subscriptions", () => {
+    const text = describeHoldings([
+      {
+        bot: "my_bot",
+        identity: { id: "0190a0b0-0000-7000-8000-000000000001", name: "api" },
+        entry: {
+          tagOverrides: [{ tag: "bug", watch: { route: "delegate" } }, { tag: "idea" }],
+          topicWatches: [{ chat: -100, topic: 7 }],
+          delegation: { mode: "triage" },
+          widgetHandlers: { [DEFAULT_WIDGET_TYPE]: { route: "agent" } },
+        },
+      },
+      { bot: "other_bot", entry: {} },
+    ]);
+    expect(text).toContain('- my_bot as "api" (identity 0190a0b0-0000-7000-8000-000000000001):');
+    expect(text).toContain("  watches #bug (to delegate)");
+    expect(text).toContain("  stopped watching #idea");
+    expect(text).toContain("  watches topic 7 in chat -100");
+    expect(text).toContain("  delegates routine messages (triage)");
+    expect(text).toContain("  widget requests go to agent");
+    expect(text).toContain("- other_bot:\n  nothing beyond the attachment");
   });
 });

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { isUuid } from "../shared/identity.js";
 import { isResumable, readResumable, renameRouteSettings } from "./session-store.js";
 import { MessageStore } from "./store.js";
 
@@ -22,12 +23,26 @@ describe("SessionStore", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  /** Attaches a harness session the way the server does: resolve its identity, record it. */
+  function attach(
+    sessionId: string,
+    label: string,
+    at: number,
+    takenOverFrom?: string,
+    claim: { id?: string; name?: string } = {},
+  ): string {
+    const { identity } = store.sessions.resolveIdentity(sessionId, claim, at);
+    store.sessions.attached(sessionId, label, identity.id, takenOverFrom, at);
+    return identity.id;
+  }
+
   it("keeps an attachment open until it ends, and lets a dropped one resume", () => {
-    store.sessions.attached("s1", "proj (s1)", undefined, 1000);
+    const id = attach("s1", "proj (s1)", 1000);
     expect(store.sessions.latest()).toEqual({
       sessionId: "s1",
       label: "proj (s1)",
       attachedAt: 1000,
+      identity: id,
     });
     expect(store.sessions.resumable("s1")).toBe(false);
 
@@ -36,17 +51,18 @@ describe("SessionStore", () => {
     expect(store.sessions.resumable("s1")).toBe(true);
     expect(store.sessions.resumable("s2")).toBe(false);
 
-    // Resuming opens the same row again.
-    store.sessions.attached("s1", "proj (s1)", undefined, 3000);
+    // Resuming opens the same row again, under the same identity.
+    expect(attach("s1", "proj (s1)", 3000)).toBe(id);
     expect(store.sessions.latest()).toEqual({
       sessionId: "s1",
       label: "proj (s1)",
       attachedAt: 3000,
+      identity: id,
     });
   });
 
   it("never resumes a deliberate detach", () => {
-    store.sessions.attached("s1", "a", undefined, 1000);
+    attach("s1", "a", 1000);
     store.sessions.ended("s1", "disconnected", 2000);
     // A later drop does not rewrite how it ended.
     store.sessions.ended("s1", "dropped", 3000);
@@ -55,8 +71,8 @@ describe("SessionStore", () => {
   });
 
   it("ends a taken-over attachment, and only the latest session may resume", () => {
-    store.sessions.attached("s1", "a", undefined, 1000);
-    store.sessions.attached("s2", "b", "s1", 2000);
+    attach("s1", "a", 1000);
+    attach("s2", "b", 2000, "s1");
     expect(store.sessions.resumable("s1")).toBe(false);
     store.sessions.ended("s2", "dropped", 3000);
     expect(store.sessions.resumable("s2")).toBe(true);
@@ -69,7 +85,7 @@ describe("SessionStore", () => {
   });
 
   it("drops an attachment left open by a sidecar that died", () => {
-    store.sessions.attached("s1", "a", undefined, 1000);
+    attach("s1", "a", 1000);
     store.close();
     store = MessageStore.open(file);
     store.sessions.dropOpen(5000);
@@ -79,11 +95,13 @@ describe("SessionStore", () => {
 
   it("reads a store read-only for the sessions ctl may resume", () => {
     expect(readResumable(path.join(dir, "missing.sqlite"), "s1")).toBeUndefined();
-    store.sessions.attached("s1", "proj (s1)", undefined, 1000);
+    const id = attach("s1", "proj (s1)", 1000);
     expect(readResumable(file, "s1")).toBeUndefined();
     store.sessions.ended("s1", "dropped", 2000);
     expect(readResumable(file, "s1")).toMatchObject({ sessionId: "s1", label: "proj (s1)" });
     expect(readResumable(file, "s2")).toBeUndefined();
+    // A harness that restarted under a new session id is the same session by its identity.
+    expect(readResumable(file, "s2", id)).toMatchObject({ sessionId: "s1", identity: id });
   });
 
   it("upgrades a schema 17 store with the sessions table", () => {
@@ -95,66 +113,139 @@ describe("SessionStore", () => {
     expect(readResumable(file, "s1")).toBeUndefined();
 
     store = MessageStore.open(file);
-    store.sessions.attached("s1", "a", undefined, 1000);
+    attach("s1", "a", 1000);
     expect(store.sessions.latest()).toMatchObject({ sessionId: "s1" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 41 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
     check.close();
   });
 
-  it("keeps a session's settings while it may resume them", () => {
-    store.sessions.attached("s1", "a", undefined, 1000);
-    store.sessions.saveSettings("s1", '{"tagOverrides":[{"tag":"bug"}]}');
-    store.sessions.saveSettings("s1", '{"delegation":{"mode":"triage"}}');
-    expect(store.sessions.settings("s1")).toBe('{"delegation":{"mode":"triage"}}');
+  it("keeps an identity's settings when its session drops, and gives them back", () => {
+    const id = attach("s1", "a", 1000);
+    store.sessions.saveSettings(id, '{"tagOverrides":[{"tag":"bug"}]}');
+    store.sessions.saveSettings(id, '{"delegation":{"mode":"triage"}}');
+    expect(store.sessions.settings(id)).toBe('{"delegation":{"mode":"triage"}}');
     store.close();
     store = MessageStore.open(file);
     store.sessions.dropOpen(2500);
-    expect(store.sessions.settings("s1")).toBe('{"delegation":{"mode":"triage"}}');
-    // Resuming keeps them.
-    store.sessions.attached("s1", "a", undefined, 3000);
-    expect(store.sessions.settings("s1")).toBe('{"delegation":{"mode":"triage"}}');
+    expect(store.sessions.settings(id)).toBe('{"delegation":{"mode":"triage"}}');
+    // Coming back under the same identity keeps them.
+    expect(attach("s1", "a", 3000)).toBe(id);
+    expect(store.sessions.settings(id)).toBe('{"delegation":{"mode":"triage"}}');
   });
 
-  it("clears a session's settings on a deliberate detach", () => {
-    store.sessions.attached("s1", "a", undefined, 1000);
-    store.sessions.saveSettings("s1", "{}");
+  it("clears an identity's settings on a deliberate detach", () => {
+    const id = attach("s1", "a", 1000);
+    store.sessions.saveSettings(id, "{}");
     store.sessions.ended("s1", "disconnected", 2000);
-    expect(store.sessions.settings("s1")).toBeUndefined();
+    expect(store.sessions.settings(id)).toBeUndefined();
   });
 
-  it("clears the settings of the other sessions when one attaches", () => {
-    store.sessions.attached("s1", "a", undefined, 1000);
-    store.sessions.saveSettings("s1", "{}");
-    store.sessions.attached("s2", "b", "s1", 2000);
-    expect(store.sessions.settings("s1")).toBeUndefined();
-    // A dropped attachment that another session attached after cannot resume either.
-    store.sessions.saveSettings("s2", "{}");
-    store.sessions.ended("s2", "dropped", 3000);
-    store.sessions.attached("s3", "c", undefined, 4000);
-    expect(store.sessions.settings("s2")).toBeUndefined();
+  it("keeps the settings of a session another one took over from", () => {
+    const first = attach("s1", "a", 1000);
+    store.sessions.saveSettings(first, '{"delegation":{"mode":"triage"}}');
+    attach("s2", "b", 2000, "s1");
+    expect(store.sessions.settings(first)).toBe('{"delegation":{"mode":"triage"}}');
   });
 
-  it("upgrades a schema 19 store with the session settings table", () => {
-    store.sessions.attached("s1", "a", undefined, 1000);
-    store.sessions.ended("s1", "dropped", 2000);
+  it("gives a harness a new identity, or the one it presents, or its session's", () => {
+    const made = store.sessions.resolveIdentity("s1", { name: "proj", project: "/p" }, 1000);
+    expect(made.fresh).toBe(true);
+    expect(isUuid(made.identity.id)).toBe(true);
+    expect(made.identity).toMatchObject({ name: "proj", project: "/p", createdAt: 1000 });
+
+    // Presented by another harness session (a restart): the same identity, metadata updated.
+    const again = store.sessions.resolveIdentity(
+      "s2",
+      { id: made.identity.id, name: "proj2", host: "box", user: "me" },
+      2000,
+    );
+    expect(again.fresh).toBe(false);
+    expect(again.identity).toMatchObject({
+      id: made.identity.id,
+      name: "proj2",
+      project: "/p",
+      host: "box",
+      user: "me",
+      lastSeenAt: 2000,
+    });
+
+    // An unknown presented id gets a fresh one.
+    const unknown = store.sessions.resolveIdentity(
+      "s3",
+      { id: "00000000-0000-7000-8000-000000000000" },
+      3000,
+    );
+    expect(unknown.fresh).toBe(true);
+    expect(unknown.identity.id).not.toBe("00000000-0000-7000-8000-000000000000");
+
+    // Without a presented id, the identity the harness session last attached under.
+    store.sessions.attached("s4", "x", made.identity.id, undefined, 4000);
+    expect(store.sessions.knownIdentity("s4")?.id).toBe(made.identity.id);
+    expect(store.sessions.resolveIdentity("s4", {}, 5000)).toMatchObject({
+      fresh: false,
+      identity: { id: made.identity.id },
+    });
+  });
+
+  it("forgets an identity and what it held", () => {
+    const id = attach("s1", "a", 1000);
+    store.sessions.saveSettings(id, "{}");
+    expect(store.sessions.forgetIdentity(id)).toBe(true);
+    expect(store.sessions.identity(id)).toBeUndefined();
+    expect(store.sessions.settings(id)).toBeUndefined();
+    expect(store.sessions.knownIdentity("s1")).toBeUndefined();
+    expect(store.sessions.forgetIdentity(id)).toBe(false);
+    // The same harness session attaching again gets a new one.
+    expect(store.sessions.resolveIdentity("s1", { id }, 2000).fresh).toBe(true);
+  });
+
+  it("upgrades a schema 41 store: each attachment gets an identity, settings move to it", () => {
     store.close();
+    // A schema 41 store: settings by harness session id, no identities.
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE session_settings; PRAGMA user_version = 19;");
+    db.exec(`
+      DROP TABLE identity_settings;
+      DROP TABLE session_identities;
+      DELETE FROM sessions;
+      CREATE TABLE session_settings (
+        session_id TEXT PRIMARY KEY, settings TEXT NOT NULL, updated_at INTEGER NOT NULL
+      );
+      ALTER TABLE sessions DROP COLUMN identity;
+      INSERT INTO sessions (session_id, label, attached_at, ended, ended_at)
+        VALUES ('old', 'proj (0123abcd)', 1000, 'dropped', 2000),
+               ('older', 'other (99887766)', 500, 'taken-over', 1000);
+      INSERT INTO session_settings VALUES ('old', '{"delegation":{"mode":"triage"}}', 1500);
+      PRAGMA user_version = 41;
+    `);
     db.close();
+    // A sidecar from before still runs: ctl reads the old store without identities.
+    expect(readResumable(file, "old")).toMatchObject({
+      sessionId: "old",
+      label: "proj (0123abcd)",
+    });
 
     store = MessageStore.open(file);
-    expect(store.sessions.resumable("s1")).toBe(true);
-    expect(store.sessions.settings("s1")).toBeUndefined();
-    store.sessions.saveSettings("s1", "{}");
-    expect(store.sessions.settings("s1")).toBe("{}");
+    const known = store.sessions.knownIdentity("old");
+    expect(known).toMatchObject({ name: "proj", createdAt: 1000 });
+    expect(isUuid(known?.id)).toBe(true);
+    expect(store.sessions.knownIdentity("older")).toMatchObject({ name: "other" });
+    expect(store.sessions.settings(known?.id ?? "")).toBe('{"delegation":{"mode":"triage"}}');
+    // The session that dropped still resumes, now by its identity too.
+    expect(store.sessions.resumable("old")).toBe(true);
+    expect(store.sessions.resumable("restarted", known?.id)).toBe(true);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 41 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
+    expect(
+      check
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_settings'")
+        .get(),
+    ).toBeUndefined();
     check.close();
   });
 
   it("upgrades a schema 25 store, renaming stored settings to the shared route names", () => {
-    store.sessions.attached("s1", "a", undefined, 1000);
+    store.close();
     const old = {
       delegation: { mode: "agent+triage", model: "haiku", escalation: "tool" },
       widgetHandlers: {
@@ -168,16 +259,26 @@ describe("SessionStore", () => {
         { tag: "log" },
       ],
     };
-    store.sessions.saveSettings("s1", JSON.stringify(old));
-    store.sessions.ended("s1", "dropped", 2000);
-    store.close();
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE moved_messages; PRAGMA user_version = 25;");
+    db.exec(`
+      DROP TABLE identity_settings;
+      DROP TABLE session_identities;
+      DROP TABLE moved_messages;
+      ALTER TABLE sessions DROP COLUMN identity;
+      CREATE TABLE session_settings (
+        session_id TEXT PRIMARY KEY, settings TEXT NOT NULL, updated_at INTEGER NOT NULL
+      );
+      INSERT INTO sessions (session_id, label, attached_at, ended, ended_at)
+        VALUES ('s1', 'a', 1000, 'dropped', 2000);
+      PRAGMA user_version = 25;
+    `);
+    db.prepare("INSERT INTO session_settings VALUES ('s1', ?, 1500)").run(JSON.stringify(old));
     db.close();
 
     store = MessageStore.open(file);
     expect(store.sessions.resumable("s1")).toBe(true);
-    expect(JSON.parse(store.sessions.settings("s1") ?? "null")).toEqual({
+    const id = store.sessions.knownIdentity("s1")?.id ?? "";
+    expect(JSON.parse(store.sessions.settings(id) ?? "null")).toEqual({
       delegation: { mode: "delegate+triage", model: "haiku", escalation: "tool" },
       widgetHandlers: {
         "*": { route: "agent" },
@@ -191,7 +292,7 @@ describe("SessionStore", () => {
       ],
     });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 41 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
     expect(check.prepare("SELECT count(*) AS n FROM moved_messages").get()).toEqual({ n: 0 });
     check.close();
     // Settings already in the new names stay as they are.
@@ -203,7 +304,7 @@ describe("SessionStore", () => {
 
   it("keeps only the latest attachments", () => {
     for (let i = 0; i < 60; i++) {
-      store.sessions.attached(`s${i}`, `l${i}`, i > 0 ? `s${i - 1}` : undefined, 1000 + i);
+      attach(`s${i}`, `l${i}`, 1000 + i, i > 0 ? `s${i - 1}` : undefined);
     }
     const db = new DatabaseSync(file, { readOnly: true });
     expect(db.prepare("SELECT count(*) AS n FROM sessions").get()).toEqual({ n: 50 });
@@ -212,7 +313,7 @@ describe("SessionStore", () => {
 });
 
 describe("isResumable", () => {
-  it("needs the latest attachment to be this session's and dropped", () => {
+  it("needs the latest attachment to be this session's (or identity's) and dropped", () => {
     expect(isResumable(undefined, "s1")).toBe(false);
     expect(isResumable({ sessionId: "s1", label: "a", attachedAt: 1 }, "s1")).toBe(false);
     expect(
@@ -221,5 +322,9 @@ describe("isResumable", () => {
     expect(
       isResumable({ sessionId: "s1", label: "a", attachedAt: 1, ended: "taken-over" }, "s1"),
     ).toBe(false);
+    const dropped = { sessionId: "s1", label: "a", attachedAt: 1, ended: "dropped" as const };
+    expect(isResumable({ ...dropped, identity: "i1" }, "s2", "i1")).toBe(true);
+    expect(isResumable({ ...dropped, identity: "i1" }, "s2", "i2")).toBe(false);
+    expect(isResumable(dropped, "s2", "i1")).toBe(false);
   });
 });

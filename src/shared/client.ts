@@ -3,6 +3,7 @@ import type { AdminOutcome } from "./admin.js";
 import type { AppsOutcome } from "./apps.js";
 import type { ButtonPress } from "./buttons.js";
 import type { GuardOutcome } from "./guard.js";
+import type { AttachIdentity } from "./identity.js";
 import { encode, NdjsonDecoder } from "./ndjson.js";
 import type { PermissionOutcome } from "./permission.js";
 import type { PollState, PollSummary } from "./polls.js";
@@ -57,6 +58,8 @@ export interface Reply {
   tags?: TagsResult;
   topicWatches?: TopicWatchesResult;
   settings?: Record<string, unknown>;
+  identity?: AttachIdentity;
+  forgotten?: boolean;
   info?: InfoResult;
   history?: HistoryResult;
   count?: HistoryCount;
@@ -178,6 +181,8 @@ export class SidecarConnection {
         ...(message.tags !== undefined && { tags: message.tags }),
         ...(message.topicWatches !== undefined && { topicWatches: message.topicWatches }),
         ...(message.settings !== undefined && { settings: message.settings }),
+        ...(message.identity !== undefined && { identity: message.identity }),
+        ...(message.forgotten !== undefined && { forgotten: message.forgotten }),
         ...(message.info !== undefined && { info: message.info }),
         ...(message.history !== undefined && { history: message.history }),
         ...(message.count !== undefined && { count: message.count }),

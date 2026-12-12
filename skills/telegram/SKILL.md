@@ -513,6 +513,12 @@ the file in parts, then delete it.
   the `connect`, `disconnect`, `restart` and `status` tools do what the `/teleclaude` subcommands
   do. In remote-control sessions the app may not list `/teleclaude` at all, so the tools are the
   way to connect there.
+- The session has an identity with each bot, kept per project and name, and what it set there
+  (watched tags and topics, delegation, widget handlers) belongs to that identity. A `teleclaude`
+  block at the start of the conversation lists what the session still holds, also after `/clear`
+  or a compaction; don't set those again. If `connect` says another live session holds this
+  identity, tell the person: `/teleclaude connect <bot> takeover` replaces it, on purpose only.
+  `/teleclaude forget` drops the identity and all it held; it is the person's call, never yours.
 - "Polling stopped": another program polls the same bot. `/teleclaude resume` takes it back once
   the other program has stopped.
 - `/teleclaude status` shows the bot, polling, the attached session and transcription.

@@ -28,7 +28,9 @@ export const SESSIONS_SCHEMA = `
  * plugin keeps them, so they come back when the session resumes its
  * attachment after a restart. Only the latest attachment can resume, so only
  * its session's settings are kept: another session attaching clears the rest,
- * and a deliberate detach clears the session's own.
+ * and a deliberate detach clears the session's own. Schema 42 moved them to
+ * `identity_settings` and dropped this table; it is only created on the way
+ * up from an older store.
  */
 export const SESSION_SETTINGS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS session_settings (
@@ -122,6 +124,82 @@ export function upgradeSessionSettings(db: DatabaseSync): void {
   }
 }
 
+/**
+ * Session identities (schema 42, #225): the id the sidecar gave each harness
+ * when it first attached, and what the harness last said about itself. The
+ * id is what a session holds things under (its settings below; topics,
+ * bindings and watches in later steps), so a harness that comes back with it
+ * after a restart or `/clear` is the same session. Names need not be unique.
+ */
+export const SESSION_IDENTITIES_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS session_identities (
+    id           TEXT    PRIMARY KEY,  -- UUIDv7
+    name         TEXT    NOT NULL,
+    project      TEXT,
+    host         TEXT,
+    os_user      TEXT,
+    role         TEXT,
+    created_at   INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL
+  );
+`;
+
+/**
+ * A session's runtime settings (schema 42; `session_settings` by harness
+ * session id before): what it changed while attached (watched hashtags,
+ * watched topics, delegation, widget handlers), as the plugin keeps them, so
+ * they come back when the same session attaches again. Kept until the session
+ * disconnects on purpose or forgets its identity.
+ */
+export const IDENTITY_SETTINGS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS identity_settings (
+    identity   TEXT    PRIMARY KEY,   -- session_identities.id
+    settings   TEXT    NOT NULL,      -- JSON object, opaque to the sidecar
+    updated_at INTEGER NOT NULL
+  );
+`;
+
+/** "proj (1a2b3c4d)", the label a session attached with, as a name: "proj". */
+function nameOfLabel(label: string): string {
+  return label.replace(/\s*\([0-9a-f]{6,}\)\s*$/i, "").trim() || label;
+}
+
+/**
+ * 41 → 42: every recorded attachment gets an identity of its own (so the
+ * session that left it can still resume it, and learns its id then), and the
+ * settings kept by harness session id move to that identity.
+ */
+export function upgradeToIdentities(db: DatabaseSync, makeId: (at: number) => string): void {
+  const columns = db.prepare("PRAGMA table_info(sessions)").all() as { name: string }[];
+  if (!columns.some((column) => column.name === "identity")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN identity TEXT");
+  }
+  const rows = db
+    .prepare("SELECT session_id, label, attached_at FROM sessions WHERE identity IS NULL")
+    .all() as { session_id: string; label: string; attached_at: number }[];
+  const insert = db.prepare(`
+    INSERT INTO session_identities (id, name, created_at, last_seen_at) VALUES (?, ?, ?, ?)
+  `);
+  const link = db.prepare("UPDATE sessions SET identity = ? WHERE session_id = ?");
+  for (const row of rows) {
+    const id = makeId(row.attached_at);
+    insert.run(id, nameOfLabel(row.label), row.attached_at, row.attached_at);
+    link.run(id, row.session_id);
+  }
+  const old = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_settings'")
+    .get();
+  if (old !== undefined) {
+    db.exec(`
+      INSERT OR REPLACE INTO identity_settings (identity, settings, updated_at)
+        SELECT sessions.identity, session_settings.settings, session_settings.updated_at
+        FROM session_settings JOIN sessions ON sessions.session_id = session_settings.session_id
+        WHERE sessions.identity IS NOT NULL;
+      DROP TABLE session_settings;
+    `);
+  }
+}
+
 /** How an attachment ended. */
 export type SessionEnd = "disconnected" | "taken-over" | "dropped";
 
@@ -131,6 +209,30 @@ export interface SessionRecord {
   attachedAt: number;
   ended?: SessionEnd;
   endedAt?: number;
+  /** The identity it attached under (schema 42 on). */
+  identity?: string;
+}
+
+/** A session identity as stored. */
+export interface SessionIdentity {
+  id: string;
+  name: string;
+  project?: string;
+  host?: string;
+  user?: string;
+  role?: string;
+  createdAt: number;
+  lastSeenAt: number;
+}
+
+/** What a harness presents and says about itself when it attaches. */
+export interface IdentityClaim {
+  /** The identity it stored, if any. */
+  id?: string;
+  name?: string;
+  project?: string;
+  host?: string;
+  user?: string;
 }
 
 /** Rows kept: the latest attachments, the older ones pruned on each attach. */
@@ -142,6 +244,7 @@ interface SessionRow {
   attached_at: number;
   ended: string | null;
   ended_at: number | null;
+  identity?: string | null;
 }
 
 function toRecord(row: SessionRow): SessionRecord {
@@ -151,15 +254,53 @@ function toRecord(row: SessionRow): SessionRecord {
     attachedAt: row.attached_at,
     ...(row.ended !== null && { ended: row.ended as SessionEnd }),
     ...(row.ended_at !== null && { endedAt: row.ended_at }),
+    ...(typeof row.identity === "string" && { identity: row.identity }),
   };
 }
 
-const LATEST = `SELECT session_id, label, attached_at, ended, ended_at FROM sessions
-                ORDER BY attached_at DESC, rowid DESC LIMIT 1`;
+interface IdentityRow {
+  id: string;
+  name: string;
+  project: string | null;
+  host: string | null;
+  os_user: string | null;
+  role: string | null;
+  created_at: number;
+  last_seen_at: number;
+}
 
-/** Whether the latest attachment is this session's, and it dropped (so it may resume). */
-export function isResumable(latest: SessionRecord | undefined, sessionId: string): boolean {
-  return latest !== undefined && latest.sessionId === sessionId && latest.ended === "dropped";
+function toIdentity(row: IdentityRow): SessionIdentity {
+  return {
+    id: row.id,
+    name: row.name,
+    ...(row.project !== null && { project: row.project }),
+    ...(row.host !== null && { host: row.host }),
+    ...(row.os_user !== null && { user: row.os_user }),
+    ...(row.role !== null && { role: row.role }),
+    createdAt: row.created_at,
+    lastSeenAt: row.last_seen_at,
+  };
+}
+
+const LATEST_COLUMNS = "session_id, label, attached_at, ended, ended_at";
+const latestQuery = (withIdentity: boolean) =>
+  `SELECT ${LATEST_COLUMNS}${withIdentity ? ", identity" : ""} FROM sessions
+   ORDER BY attached_at DESC, rowid DESC LIMIT 1`;
+
+/**
+ * Whether the latest attachment is this session's, and it dropped (so it may
+ * resume). This session's: the same harness session id, or (schema 42 on) the
+ * same identity, so a harness that restarted under a new session id resumes.
+ */
+export function isResumable(
+  latest: SessionRecord | undefined,
+  sessionId: string,
+  identity?: string,
+): boolean {
+  if (latest === undefined || latest.ended !== "dropped") {
+    return false;
+  }
+  return latest.sessionId === sessionId || (identity !== undefined && latest.identity === identity);
 }
 
 export class SessionStore {
@@ -171,70 +312,164 @@ export class SessionStore {
   readonly #saveSettings;
   readonly #settings;
   readonly #clearSettings;
-  readonly #clearOthersSettings;
   readonly #label;
+  readonly #identityOf;
+  readonly #identity;
+  readonly #insertIdentity;
+  readonly #touchIdentity;
+  readonly #deleteIdentity;
+  readonly #unlinkIdentity;
+  readonly #makeId: (at: number) => string;
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, makeId: (at: number) => string) {
+    this.#makeId = makeId;
     this.#label = db.prepare("SELECT label FROM sessions WHERE session_id = ?");
+    this.#identityOf = db.prepare("SELECT identity FROM sessions WHERE session_id = ?");
     this.#upsert = db.prepare(`
-      INSERT INTO sessions (session_id, label, attached_at, ended, ended_at)
-      VALUES (?, ?, ?, NULL, NULL)
+      INSERT INTO sessions (session_id, label, attached_at, ended, ended_at, identity)
+      VALUES (?, ?, ?, NULL, NULL, ?)
       ON CONFLICT (session_id) DO UPDATE SET
-        label = excluded.label, attached_at = excluded.attached_at, ended = NULL, ended_at = NULL
+        label = excluded.label, attached_at = excluded.attached_at, ended = NULL, ended_at = NULL,
+        identity = excluded.identity
     `);
     this.#end = db.prepare(
       "UPDATE sessions SET ended = ?, ended_at = ? WHERE session_id = ? AND ended IS NULL",
     );
     this.#endOpen = db.prepare("UPDATE sessions SET ended = ?, ended_at = ? WHERE ended IS NULL");
-    this.#latest = db.prepare(LATEST);
+    this.#latest = db.prepare(latestQuery(true));
     this.#prune = db.prepare(`
       DELETE FROM sessions WHERE session_id NOT IN
         (SELECT session_id FROM sessions ORDER BY attached_at DESC, rowid DESC LIMIT ?)
     `);
     this.#saveSettings = db.prepare(`
-      INSERT INTO session_settings (session_id, settings, updated_at) VALUES (?, ?, ?)
-      ON CONFLICT (session_id) DO UPDATE SET
+      INSERT INTO identity_settings (identity, settings, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT (identity) DO UPDATE SET
         settings = excluded.settings, updated_at = excluded.updated_at
     `);
-    this.#settings = db.prepare("SELECT settings FROM session_settings WHERE session_id = ?");
-    this.#clearSettings = db.prepare("DELETE FROM session_settings WHERE session_id = ?");
-    this.#clearOthersSettings = db.prepare("DELETE FROM session_settings WHERE session_id != ?");
+    this.#settings = db.prepare("SELECT settings FROM identity_settings WHERE identity = ?");
+    this.#clearSettings = db.prepare("DELETE FROM identity_settings WHERE identity = ?");
+    this.#identity = db.prepare("SELECT * FROM session_identities WHERE id = ?");
+    this.#insertIdentity = db.prepare(`
+      INSERT INTO session_identities (id, name, project, host, os_user, created_at, last_seen_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    this.#touchIdentity = db.prepare(`
+      UPDATE session_identities SET name = ?, project = COALESCE(?, project),
+        host = COALESCE(?, host), os_user = COALESCE(?, os_user), last_seen_at = ?
+      WHERE id = ?
+    `);
+    this.#deleteIdentity = db.prepare("DELETE FROM session_identities WHERE id = ?");
+    this.#unlinkIdentity = db.prepare("UPDATE sessions SET identity = NULL WHERE identity = ?");
   }
 
   /**
-   * A session attached: its row opens (again), and any other open row ends
-   * `taken-over` (a takeover) or `dropped` (left open by a sidecar that died).
-   * No other session can resume after this, so their settings go.
+   * The identity a harness attaches under: the one it presented, when this
+   * store knows it; else the one its harness session last attached under (a
+   * plugin from before identities, or a harness that lost its file); else a
+   * new one. What it says about itself (name, project, host, user) is kept,
+   * as a label only.
    */
-  attached(sessionId: string, label: string, takenOverFrom?: string, at = Date.now()): void {
+  resolveIdentity(
+    sessionId: string,
+    claim: IdentityClaim,
+    at = Date.now(),
+  ): { identity: SessionIdentity; fresh: boolean } {
+    const known = this.knownIdentity(sessionId, claim.id);
+    if (known !== undefined) {
+      this.#touchIdentity.run(
+        claim.name ?? known.name,
+        claim.project ?? null,
+        claim.host ?? null,
+        claim.user ?? null,
+        at,
+        known.id,
+      );
+      return { identity: this.identity(known.id) ?? known, fresh: false };
+    }
+    const id = this.#makeId(at);
+    this.#insertIdentity.run(
+      id,
+      claim.name ?? "session",
+      claim.project ?? null,
+      claim.host ?? null,
+      claim.user ?? null,
+      at,
+      at,
+    );
+    return { identity: this.identity(id) as SessionIdentity, fresh: true };
+  }
+
+  /**
+   * The identity a harness would attach under, without recording anything:
+   * the presented one when known, else the one its session last attached under.
+   */
+  knownIdentity(sessionId: string, presented?: string): SessionIdentity | undefined {
+    return (
+      (presented !== undefined ? this.identity(presented) : undefined) ?? this.#ofSession(sessionId)
+    );
+  }
+
+  /** A stored identity, by id. */
+  identity(id: string): SessionIdentity | undefined {
+    const row = this.#identity.get(id) as IdentityRow | undefined;
+    return row === undefined ? undefined : toIdentity(row);
+  }
+
+  #ofSession(sessionId: string): SessionIdentity | undefined {
+    const row = this.#identityOf.get(sessionId) as { identity: string | null } | undefined;
+    return row?.identity == null ? undefined : this.identity(row.identity);
+  }
+
+  /** Drops an identity and everything kept under it (`forget`); false when it was unknown. */
+  forgetIdentity(id: string): boolean {
+    this.#clearSettings.run(id);
+    this.#unlinkIdentity.run(id);
+    return Number(this.#deleteIdentity.run(id).changes) > 0;
+  }
+
+  /**
+   * A session attached under an identity: its row opens (again), and any
+   * other open row ends `taken-over` (a takeover) or `dropped` (left open by
+   * a sidecar that died). Settings stay with their identities.
+   */
+  attached(
+    sessionId: string,
+    label: string,
+    identity: string | undefined,
+    takenOverFrom?: string,
+    at = Date.now(),
+  ): void {
     if (takenOverFrom !== undefined && takenOverFrom !== sessionId) {
       this.#end.run("taken-over", at, takenOverFrom);
     }
     this.#endOpen.run("dropped", at);
-    this.#upsert.run(sessionId, label, at);
+    this.#upsert.run(sessionId, label, at, identity ?? null);
     this.#prune.run(KEPT_SESSIONS);
-    this.#clearOthersSettings.run(sessionId);
   }
 
   /**
    * A session's attachment ended (only an open one; a later end never rewrites
-   * it). Its settings are kept only if it dropped, for it to resume them.
+   * it). A deliberate detach clears what its identity kept; a drop or a
+   * takeover keeps it, for the same session to have back when it attaches again.
    */
   ended(sessionId: string, end: SessionEnd, at = Date.now()): void {
     this.#end.run(end, at, sessionId);
-    if (end !== "dropped") {
-      this.#clearSettings.run(sessionId);
+    if (end === "disconnected") {
+      const identity = this.#ofSession(sessionId);
+      if (identity !== undefined) {
+        this.#clearSettings.run(identity.id);
+      }
     }
   }
 
-  /** Records the session's runtime settings (a JSON object), replacing what it had. */
-  saveSettings(sessionId: string, settings: string, at = Date.now()): void {
-    this.#saveSettings.run(sessionId, settings, at);
+  /** Records an identity's runtime settings (a JSON object), replacing what it had. */
+  saveSettings(identity: string, settings: string, at = Date.now()): void {
+    this.#saveSettings.run(identity, settings, at);
   }
 
-  /** The session's recorded runtime settings (JSON), if any. */
-  settings(sessionId: string): string | undefined {
-    const row = this.#settings.get(sessionId) as { settings: string } | undefined;
+  /** An identity's recorded runtime settings (JSON), if any. */
+  settings(identity: string): string | undefined {
+    const row = this.#settings.get(identity) as { settings: string } | undefined;
     return row?.settings;
   }
 
@@ -256,17 +491,22 @@ export class SessionStore {
   }
 
   /** Whether this session may attach again by itself (see {@link isResumable}). */
-  resumable(sessionId: string): boolean {
-    return isResumable(this.latest(), sessionId);
+  resumable(sessionId: string, identity?: string): boolean {
+    return isResumable(this.latest(), sessionId, identity);
   }
 }
 
 /**
  * Reads a bot's store, read-only and without its sidecar, for whether this
- * session's attachment dropped and is still the latest. A missing store, or
- * one from before schema 18, has nothing to resume.
+ * session's attachment dropped and is still the latest (by its harness session
+ * id, or by its identity when given). A missing store, or one from before
+ * schema 18, has nothing to resume.
  */
-export function readResumable(file: string, sessionId: string): SessionRecord | undefined {
+export function readResumable(
+  file: string,
+  sessionId: string,
+  identity?: string,
+): SessionRecord | undefined {
   let db: DatabaseSync;
   try {
     db = new DatabaseSync(file, { readOnly: true });
@@ -281,9 +521,12 @@ export function readResumable(file: string, sessionId: string): SessionRecord | 
     if (table === undefined) {
       return undefined;
     }
-    const row = db.prepare(LATEST).get() as SessionRow | undefined;
+    // A store a sidecar from before schema 42 still runs has no identities.
+    const columns = db.prepare("PRAGMA table_info(sessions)").all() as { name: string }[];
+    const withIdentity = columns.some((column) => column.name === "identity");
+    const row = db.prepare(latestQuery(withIdentity)).get() as SessionRow | undefined;
     const latest = row === undefined ? undefined : toRecord(row);
-    return isResumable(latest, sessionId) ? latest : undefined;
+    return isResumable(latest, sessionId, identity) ? latest : undefined;
   } finally {
     db.close();
   }

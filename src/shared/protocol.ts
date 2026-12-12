@@ -37,6 +37,7 @@ import {
   type GuardRequestEvent,
   type GuardVerdict,
 } from "./guard.js";
+import { type AttachIdentity, isUuid, MAX_IDENTITY_NAME } from "./identity.js";
 import {
   type PermissionAction,
   PermissionActionError,
@@ -467,8 +468,29 @@ type RequestKind =
    * `resume`: a re-attach after the session itself restarted, refused unless the bot's latest
    * attachment is this session's and it dropped (no deliberate detach, no takeover since).
    */
-  | { id: number; type: "attach"; sessionId: string; ifUnattached?: boolean; resume?: boolean }
+  | {
+      id: number;
+      type: "attach";
+      sessionId: string;
+      ifUnattached?: boolean;
+      resume?: boolean;
+      /**
+       * The session's identity claim (#225): the id it stored, if any, and what it says about
+       * itself. Without one (a plugin from before identities) the sidecar picks or makes one.
+       */
+      identity?: IdentityClaimInput;
+      /**
+       * Take the attachment over even from a live harness attached under the same identity.
+       * Without it, a second live claim of an attached identity is refused (`claimed`).
+       */
+      takeover?: boolean;
+    }
   | { id: number; type: "detach"; sessionId: string }
+  /**
+   * Drops a session identity and what it holds (#225): the given one, else the
+   * one this session is attached under. Detaches the session when it is attached.
+   */
+  | { id: number; type: "forget"; sessionId: string; identity?: string }
   | { id: number; type: "status"; sessionId: string }
   /** The sidecar's health: named checks and the worst of them (ok, degraded, down). */
   | { id: number; type: "health"; sessionId: string }
@@ -1298,6 +1320,10 @@ export type ErrorCode =
   | "taken"
   /** A resume was refused: the bot's latest attachment is not this session's dropped one. */
   | "not-resumable"
+  /** Another live harness is attached under that session identity (#225); take over on purpose. */
+  | "claimed"
+  /** Forgetting a session identity failed in the store. */
+  | "forget-failed"
   /** The session may not send to that chat. */
   | "chat-not-allowed"
   /** Telegram did not accept the message. */
@@ -1363,6 +1389,8 @@ export interface StatusResult {
   pid?: number;
   /** Label of the session attached to this bot, if any. */
   attachedLabel?: string;
+  /** The identity the attached session is attached under (#225). */
+  attachedIdentity?: { id: string; name: string };
   /** Whether the sidecar is receiving Telegram messages. */
   polling?: boolean;
   /** How the attached session handles messages, when it delegates them. */
@@ -1543,8 +1571,15 @@ export type Response =
       metrics?: MetricData[];
       tags?: TagsResult;
       topicWatches?: TopicWatchesResult;
-      /** On a resumed attach: the runtime settings the session recorded, if any. */
+      /**
+       * On an attach under a known identity: the runtime settings that identity
+       * recorded, if any (what the session still holds).
+       */
       settings?: Record<string, unknown>;
+      /** On an attach: the identity the session is attached under (#225). */
+      identity?: AttachIdentity;
+      /** On a forget: whether the identity was known. */
+      forgotten?: boolean;
       info?: InfoResult;
       history?: HistoryResult;
       count?: HistoryCount;
@@ -1917,20 +1952,34 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       return { id, type, sessionId, range: range as UsageRange, by: by as UsageBy };
     }
     case "attach": {
-      const { ifUnattached, resume } = record;
+      const { ifUnattached, resume, takeover } = record;
       if (ifUnattached !== undefined && typeof ifUnattached !== "boolean") {
         throw new ProtocolError("ifUnattached must be a boolean");
       }
       if (resume !== undefined && typeof resume !== "boolean") {
         throw new ProtocolError("resume must be a boolean");
       }
+      if (takeover !== undefined && typeof takeover !== "boolean") {
+        throw new ProtocolError("takeover must be a boolean");
+      }
+      const identity =
+        record.identity === undefined ? undefined : parseIdentityClaim(record.identity);
       return {
         id,
         type,
         sessionId,
         ...(ifUnattached === true && { ifUnattached }),
         ...(resume === true && { resume }),
+        ...(takeover === true && { takeover }),
+        ...(identity !== undefined && { identity }),
       };
+    }
+    case "forget": {
+      const identity = record.identity;
+      if (identity !== undefined && !isUuid(identity)) {
+        throw new ProtocolError("identity must be a session identity (a UUID)");
+      }
+      return { id, type, sessionId, ...(identity !== undefined && { identity }) };
     }
     case "detach":
     case "status":
@@ -3007,6 +3056,43 @@ function optionalInteger(record: Record<string, unknown>, name: string): number 
     throw new ProtocolError(`${name} must be an integer`);
   }
   return value;
+}
+
+/** What a session says about itself when it attaches (#225); metadata, never authentication. */
+export interface IdentityClaimInput {
+  id?: string;
+  name?: string;
+  project?: string;
+  host?: string;
+  user?: string;
+}
+
+const IDENTITY_TEXT = 512;
+
+function parseIdentityClaim(value: unknown): IdentityClaimInput {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError("identity must be an object");
+  }
+  const record = value as Record<string, unknown>;
+  const claim: IdentityClaimInput = {};
+  if (record.id !== undefined) {
+    if (!isUuid(record.id)) {
+      throw new ProtocolError("identity.id must be a session identity (a UUID)");
+    }
+    claim.id = record.id;
+  }
+  for (const name of ["name", "project", "host", "user"] as const) {
+    const text = record[name];
+    if (text === undefined) {
+      continue;
+    }
+    const max = name === "name" ? MAX_IDENTITY_NAME : IDENTITY_TEXT;
+    if (typeof text !== "string" || text.trim() === "" || text.length > max) {
+      throw new ProtocolError(`identity.${name} must be 1-${max} characters`);
+    }
+    claim[name] = text;
+  }
+  return claim;
 }
 
 function field(record: Record<string, unknown>, name: string, maxLength: number): string {
