@@ -29620,7 +29620,7 @@ __name(renderPrometheus, "renderPrometheus");
 // src/shared/transcription-env.ts
 import { execFile } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir3, readdir as readdir2, readFile as readFile6, rm as rm2, stat as stat4, writeFile as writeFile2 } from "node:fs/promises";
+import { mkdir as mkdir3, readdir as readdir2, readFile as readFile6, realpath, rm as rm2, stat as stat4, writeFile as writeFile2 } from "node:fs/promises";
 import path8 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -29742,6 +29742,35 @@ __name(delay, "delay");
 
 // src/shared/transcription-env.ts
 var MARKER = ".teleclaude-whisper";
+var WHISPER_MODELS = {
+  "tiny.en": "Systran/faster-whisper-tiny.en",
+  tiny: "Systran/faster-whisper-tiny",
+  "base.en": "Systran/faster-whisper-base.en",
+  base: "Systran/faster-whisper-base",
+  "small.en": "Systran/faster-whisper-small.en",
+  small: "Systran/faster-whisper-small",
+  "medium.en": "Systran/faster-whisper-medium.en",
+  medium: "Systran/faster-whisper-medium",
+  "large-v1": "Systran/faster-whisper-large-v1",
+  "large-v2": "Systran/faster-whisper-large-v2",
+  "large-v3": "Systran/faster-whisper-large-v3",
+  large: "Systran/faster-whisper-large-v3",
+  "distil-large-v2": "Systran/faster-distil-whisper-large-v2",
+  "distil-medium.en": "Systran/faster-distil-whisper-medium.en",
+  "distil-small.en": "Systran/faster-distil-whisper-small.en",
+  "distil-large-v3": "Systran/faster-distil-whisper-large-v3",
+  "distil-large-v3.5": "distil-whisper/distil-large-v3.5-ct2",
+  "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+  turbo: "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+};
+function modelRepo(model) {
+  return WHISPER_MODELS[model] ?? (/^\w[\w.-]*\/\w[\w.-]*$/.test(model) ? model : void 0);
+}
+__name(modelRepo, "modelRepo");
+function repoFolder(modelsDir, repo) {
+  return path8.join(modelsDir, `models--${repo.replace("/", "--")}`);
+}
+__name(repoFolder, "repoFolder");
 var PACKAGES = ["faster-whisper==1.2.1", "av<16"];
 var GPU_PACKAGES = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"];
 var runProgram = /* @__PURE__ */ __name((program, args) => new Promise((resolve) => {
@@ -29891,6 +29920,158 @@ async function installEnv(config, deps = {}) {
   }
 }
 __name(installEnv, "installEnv");
+async function listModels(config) {
+  const modelsDir = path8.join(config.venv, "models");
+  const configuredRepo = modelRepo(config.model);
+  const entries = await readdir2(modelsDir, { withFileTypes: true }).catch(() => []);
+  const downloaded = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith("models--")) {
+      continue;
+    }
+    const repo = entry.name.slice("models--".length).replace("--", "/");
+    const names = Object.keys(WHISPER_MODELS).filter((name) => WHISPER_MODELS[name] === repo);
+    downloaded.push({
+      names: names.length > 0 ? names : [repo],
+      repo,
+      bytes: await modelSize(path8.join(modelsDir, entry.name)),
+      configured: repo === configuredRepo
+    });
+  }
+  downloaded.sort((a, b) => a.repo.localeCompare(b.repo, "en"));
+  return {
+    venv: config.venv,
+    configured: config.model,
+    downloaded,
+    known: Object.keys(WHISPER_MODELS)
+  };
+}
+__name(listModels, "listModels");
+function knownModel(model) {
+  const repo = WHISPER_MODELS[model];
+  if (repo === void 0) {
+    throw new TranscriptionEnvError(
+      `unknown model "${model}"; use one of ${Object.keys(WHISPER_MODELS).join(", ")}`
+    );
+  }
+  return repo;
+}
+__name(knownModel, "knownModel");
+async function readyEnv(dir) {
+  const state = await envState(dir);
+  if (state.state === "foreign") {
+    throw new TranscriptionEnvError(`${dir} was not created by teleclaude (no ${MARKER} marker)`);
+  }
+  if (state.state !== "managed" || state.marker.status !== "ready") {
+    throw new TranscriptionEnvError(
+      `transcription is not installed in ${dir}; run /teleclaude transcription install first`
+    );
+  }
+}
+__name(readyEnv, "readyEnv");
+var BUSY = "an install, download or removal is running there; try again when it ends";
+async function downloadModel(config, model, deps = {}) {
+  knownModel(model);
+  const dir = config.venv;
+  await readyEnv(dir);
+  const lock = await acquireLock(`${dir}.lock`, { isServing: /* @__PURE__ */ __name(async () => true, "isServing") });
+  if (lock === void 0) {
+    throw new TranscriptionEnvError(`${dir}: ${BUSY}`);
+  }
+  try {
+    (deps.progress ?? (() => {
+    }))(`downloading the ${model} model`);
+    const result = await (deps.run ?? runProgram)(path8.join(dir, "bin", "python"), [
+      deps.script ?? transcriberScript(),
+      "--download-only",
+      "--model",
+      model,
+      "--model-dir",
+      path8.join(dir, "models")
+    ]);
+    if (result.code !== 0) {
+      throw new TranscriptionEnvError(
+        `downloading ${model} failed: ${lastLines(result.stderr || result.stdout)}`
+      );
+    }
+  } finally {
+    await lock.release();
+  }
+}
+__name(downloadModel, "downloadModel");
+async function removeModel(config, model) {
+  const repo = knownModel(model);
+  if (repo === modelRepo(config.model)) {
+    throw new TranscriptionEnvError(
+      `${model} is the configured model (transcribe.model: ${config.model}); switch the config to another model first`
+    );
+  }
+  const dir = config.venv;
+  await readyEnv(dir);
+  const folder = repoFolder(path8.join(dir, "models"), repo);
+  if (!existsSync3(folder)) {
+    return false;
+  }
+  const lock = await acquireLock(`${dir}.lock`, { isServing: /* @__PURE__ */ __name(async () => true, "isServing") });
+  if (lock === void 0) {
+    throw new TranscriptionEnvError(`${dir}: ${BUSY}`);
+  }
+  try {
+    const modelsDir = path8.join(dir, "models");
+    const used = await linkTargets(folder, modelsDir);
+    await rm2(folder, { recursive: true, force: true });
+    const kept = /* @__PURE__ */ new Set();
+    for (const entry of await readdir2(modelsDir, { withFileTypes: true }).catch(() => [])) {
+      if (entry.isDirectory() && entry.name.startsWith("models--")) {
+        for (const target of await linkTargets(path8.join(modelsDir, entry.name), modelsDir)) {
+          kept.add(target);
+        }
+      }
+    }
+    for (const target of used) {
+      if (!kept.has(target)) {
+        await rm2(target, { force: true });
+      }
+    }
+  } finally {
+    await lock.release();
+  }
+  return true;
+}
+__name(removeModel, "removeModel");
+async function linkTargets(folder, within) {
+  const targets = /* @__PURE__ */ new Set();
+  const base = await realpath(within).catch(() => within);
+  const entries = await readdir2(folder, { withFileTypes: true, recursive: true }).catch(() => []);
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) {
+      const target = await realpath(path8.join(entry.parentPath, entry.name)).catch(() => void 0);
+      if (target !== void 0 && target.startsWith(`${base}${path8.sep}`)) {
+        targets.add(target);
+      }
+    }
+  }
+  return targets;
+}
+__name(linkTargets, "linkTargets");
+async function modelSize(folder) {
+  let total = 0;
+  const seen = /* @__PURE__ */ new Set();
+  const entries = await readdir2(folder, { withFileTypes: true, recursive: true }).catch(() => []);
+  for (const entry of entries) {
+    if (entry.isFile() || entry.isSymbolicLink()) {
+      const file = await realpath(path8.join(entry.parentPath, entry.name)).catch(() => void 0);
+      if (file === void 0 || seen.has(file)) {
+        continue;
+      }
+      seen.add(file);
+      const info = await stat4(file).catch(() => void 0);
+      total += info?.isFile() ? info.size : 0;
+    }
+  }
+  return total;
+}
+__name(modelSize, "modelSize");
 async function uninstallEnv(dir) {
   const state = await envState(dir);
   if (state.state === "missing") {
@@ -30904,6 +31085,14 @@ async function request(verb, sessionId) {
   }
 }
 __name(request, "request");
+var TRANSCRIPTION_ACTIONS = [
+  "status",
+  "install",
+  "uninstall",
+  "models",
+  "download",
+  "remove-model"
+];
 async function transcription(action) {
   const config = await loadConfig();
   const bot = values.bot ? config.bots.get(values.bot) : resolveBot(config, { projectDir: values.project });
@@ -30915,8 +31104,10 @@ async function transcription(action) {
     print({ ok: true, bot: bot.name, transcription: await envStatus(settings) });
     return 0;
   }
-  if (action !== "install" && action !== "uninstall") {
-    throw new Error(`unknown transcription action "${action}"; use status, install or uninstall`);
+  if (!TRANSCRIPTION_ACTIONS.includes(action)) {
+    throw new Error(
+      `unknown transcription action "${action}"; use ${TRANSCRIPTION_ACTIONS.join(", ")}`
+    );
   }
   if (settings === void 0) {
     throw new Error(
@@ -30927,6 +31118,25 @@ async function transcription(action) {
     throw new Error(
       `${bot.name} uses its own transcribe command; teleclaude only installs its managed environment`
     );
+  }
+  if (action === "models") {
+    print({ ok: true, bot: bot.name, models: await listModels(settings) });
+    return 0;
+  }
+  if (action === "download" || action === "remove-model") {
+    const model = values.model;
+    if (model === void 0 || model === "") {
+      throw new Error(`transcription ${action} needs --model=<name>`);
+    }
+    if (action === "download") {
+      await downloadModel(settings, model, { progress: /* @__PURE__ */ __name((line) => print({ progress: line }), "progress") });
+      print({ progress: `${model} is downloaded` });
+    } else {
+      const removed = await removeModel(settings, model);
+      print({ progress: removed ? `removed ${model}` : `${model} was not downloaded` });
+    }
+    print({ ok: true, bot: bot.name, models: await listModels(settings) });
+    return 0;
   }
   if (action === "install") {
     await installEnv(settings, { progress: /* @__PURE__ */ __name((line) => print({ progress: line }), "progress") });

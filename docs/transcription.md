@@ -75,6 +75,24 @@ about 4.5 GB for `large-v3-turbo` with the GPU libraries.
 
 `/status` in Telegram and `/teleclaude status` show whether transcription is ready.
 
+### Other models
+
+The install downloads the configured model only. To try another one, download it next to it, then
+switch the config:
+
+```text
+/teleclaude transcription models                # downloaded models with sizes, and the names available
+/teleclaude transcription download small        # in the background; progress shows as notifications
+/teleclaude transcription remove-model small    # delete one you no longer use
+```
+
+A download only fetches the model: set `transcribe.model` in the config to use it, and restart the
+bot's sidecar (`/teleclaude restart`). The names are the ones faster-whisper knows (`tiny`, `base`,
+`small`, `medium`, `large-v1`, `large-v2`, `large-v3` and `large`, `large-v3-turbo` and `turbo`,
+the `.en` and `distil-` variants). `remove-model` never deletes the configured model; aliases
+(`turbo` and `large-v3-turbo`) share one download. Both need the environment installed. While an
+install or download runs, another one is refused until it ends.
+
 **Safety:** teleclaude only installs into a missing or empty folder, and marks the folders it
 creates with a `.teleclaude-whisper` file. It refuses to install into or remove a folder without
 that marker, so pointing `venv` at an existing folder by mistake cannot delete anything. Programs

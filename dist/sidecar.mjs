@@ -55198,7 +55198,7 @@ import path17 from "node:path";
 // src/shared/transcription-env.ts
 import { execFile as execFile3 } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir5, readdir as readdir3, readFile as readFile10, rm as rm6, stat as stat8, writeFile as writeFile3 } from "node:fs/promises";
+import { mkdir as mkdir5, readdir as readdir3, readFile as readFile10, realpath, rm as rm6, stat as stat8, writeFile as writeFile3 } from "node:fs/promises";
 import path16 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
