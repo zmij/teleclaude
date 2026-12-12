@@ -107,9 +107,12 @@ github:
     expect(() => config(watch("deterministic").replace("github-board", "B"))).toThrow(
       /approve-button.app/,
     );
+    // An unknown key is ignored: it is the missing apps that stop it.
     expect(() =>
-      config(watch("deterministic").replace("{ app: github-board }", "{ app: board, x: 1 }")),
-    ).toThrow(/unknown key "x"/);
+      config(
+        watch("deterministic").replace("{ app: github-board }", "{ app: github-board, x: 1 }"),
+      ),
+    ).toThrow(/Approve buttons need apps/);
     const apps = `    webhooks: { listen: 127.0.0.1:8470, base-path: /tlc }
     apps: { public-url: https://wip.example.test/tlc }
 `;
@@ -164,9 +167,14 @@ github:
       "github:\n  repos:\n    a/b:\n      route: deterministic\n      chat: -1\n      text: '{body}'",
       /unknown placeholder \{body\}/,
     ],
-    ["gitlab: {}", /unknown key/],
   ])("refuses %s", (watch, error) => {
     expect(() => config(watch)).toThrow(error);
+  });
+
+  it("ignores gitlab: {} with a warning", () => {
+    expect(config("gitlab: {}").warnings).toEqual([
+      expect.stringMatching(/watch: ignored unknown key "gitlab"/),
+    ]);
   });
 
   it("refuses polls beyond GitHub's anonymous budget, across bots", () => {

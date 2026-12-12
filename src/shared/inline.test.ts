@@ -98,7 +98,7 @@ describe("parseInlineConfig", () => {
     [{ handlers: { a: { type: "apps" } }, discovery: "triage" }, /triage is not supported yet/],
     [{ handlers: { a: { type: "apps" } }, discovery: "model" }, /discovery must be keywords/],
     [{ handlers: { a: { type: "command" } } }, /command must name a command handled by code/],
-    [{ handlers: { a: { type: "command", command: "cat", pack: "p" } } }, /unknown key pack/],
+    [{ handlers: { a: { type: "command", command: "cat", pack: "p" } } }, /unknown key "pack"/],
     [
       { handlers: { a: { type: "apps" } }, "sticker-stash": "chat" },
       /sticker-stash must be upload/,
@@ -107,7 +107,7 @@ describe("parseInlineConfig", () => {
     [{ handlers: { a: { type: "weather" } } }, /type must be one of static, apps, stickers/],
     [{ handlers: { Cat: { type: "apps" } } }, /keywords are 1-32 lower-case/],
     [{ handlers: { a: { type: "apps", offer: "all" } } }, /offer must be one of open, share, both/],
-    [{ handlers: { a: { type: "apps", pack: "x" } } }, /unknown key pack/],
+    [{ handlers: { a: { type: "apps", pack: "x" } } }, /unknown key "pack"/],
     [{ handlers: { a: { type: "apps" } }, default: "b" }, /default must be none or the keyword/],
     [
       { handlers: { a: { type: "apps" } }, feedback: 5 },
@@ -115,7 +115,7 @@ describe("parseInlineConfig", () => {
     ],
     [{ handlers: { a: { type: "apps" } }, cache: "2h" }, /cache must be a duration/],
     [{ handlers: { a: { type: "apps" } }, menu: "yes" }, /menu must be true or false/],
-    [{ handlers: { a: { type: "apps" } }, extra: 1 }, /unknown key extra/],
+    [{ handlers: { a: { type: "apps" } }, extra: 1 }, /unknown key "extra"/],
     [{ handlers: { a: { type: "apps", access: "everyone" } } }, /access must be owner, access/],
     [{ handlers: { a: { type: "stickers" } } }, /pack must be the name/],
     [

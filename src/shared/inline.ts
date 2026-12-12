@@ -8,6 +8,7 @@
  */
 
 import { type Formatted, formatText, TEXT_FORMATS, type TextFormat } from "./format.js";
+import { checkUnknownKeys } from "./unknown-keys.js";
 
 /** Who may use a handler: the owner, everyone with access (default), or listed people with access. */
 export type InlineHandlerAccess = "owner" | "access" | { users: number[] };
@@ -350,9 +351,5 @@ function expectMap(value: unknown, where: string): Record<string, unknown> {
 }
 
 function rejectUnknown(map: Record<string, unknown>, keys: readonly string[], where: string): void {
-  for (const key of Object.keys(map)) {
-    if (!keys.includes(key)) {
-      throw new Error(`${where}: unknown key ${key} (known: ${keys.join(", ")})`);
-    }
-  }
+  checkUnknownKeys(map, keys, where, (message) => new Error(message));
 }

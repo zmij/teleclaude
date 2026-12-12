@@ -7,6 +7,7 @@ import {
   ROUTE_SPEC_KEYS,
   RouteError,
 } from "./routes.js";
+import { checkUnknownKeys } from "./unknown-keys.js";
 
 /**
  * Session-driven widgets (Bot API 10.4): a session writes an HTML layout to a
@@ -476,10 +477,7 @@ function parseHandlerConfig(
         : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`,
     );
   }
-  const extra = Object.keys(record).filter((key) => !HANDLER_KEYS.includes(key));
-  if (extra.length > 0) {
-    throw new WidgetError(`${where}: unknown key(s): ${extra.join(", ")}`);
-  }
+  checkUnknownKeys(record, HANDLER_KEYS, where, (message) => new WidgetError(message));
   let spec: LooseRouteSpec<WidgetRoute>;
   try {
     spec = parseLooseRouteSpec(record, where, {
@@ -522,15 +520,13 @@ export function parseWidgetsConfig(
   if (!isMap(value)) {
     throw new WidgetError(`${where} must be a map (default, types)`);
   }
-  const unknown = Object.keys(value).filter((key) => !["default", "types"].includes(key));
-  if (unknown.length > 0) {
-    const old = unknown.find((key) => ["handler", "model", "instructions"].includes(key));
+  const old = Object.keys(value).find((key) => ["handler", "model", "instructions"].includes(key));
+  if (old !== undefined) {
     throw new WidgetError(
-      old !== undefined
-        ? `${where}.${old}: the default handler's settings go under default: (with route: instead of handler:)`
-        : `${where}: unknown key(s): ${unknown.join(", ")}`,
+      `${where}.${old}: the default handler's settings go under default: (with route: instead of handler:)`,
     );
   }
+  checkUnknownKeys(value, ["default", "types"], where, (message) => new WidgetError(message));
   let base: WidgetHandlerConfig = DEFAULT_WIDGETS_CONFIG.default;
   if (value.default !== undefined) {
     if (!isMap(value.default)) {

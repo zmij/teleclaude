@@ -18,6 +18,8 @@
  * welcomes, and the strangers' routes (which never allow `agent`).
  */
 
+import { checkUnknownKeys } from "./unknown-keys.js";
+
 export type Route = "agent" | "delegate" | "triage" | "deterministic";
 export const ROUTES: readonly Route[] = ["agent", "delegate", "triage", "deterministic"];
 
@@ -137,14 +139,12 @@ function parseDefinition(
     );
   }
   const map = value as Record<string, unknown>;
-  const unknown = Object.keys(map).filter(
-    (key) => !["instructions", "instructions-file", "model"].includes(key),
+  checkUnknownKeys(
+    map,
+    ["instructions", "instructions-file", "model"],
+    where,
+    (message) => new RouteError(message),
   );
-  if (unknown.length > 0) {
-    throw new RouteError(
-      `${where}: unknown key ${unknown[0]}; known: instructions, instructions-file, model`,
-    );
-  }
   const definition = parseFlatDefinition(map, where, options);
   if (definition === undefined) {
     throw new RouteError(`${where} needs instructions or instructions-file`);

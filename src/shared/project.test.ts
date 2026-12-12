@@ -56,10 +56,15 @@ describe("parseProjectFile", () => {
     expect(parseProjectFile("---\n---\nHi\n", "f")).toEqual({ commands: {}, instructions: "Hi" });
   });
 
+  it("ignores unknown frontmatter keys with a warning", () => {
+    expect(parseProjectFile("---\nmodel: haiku\n---\nHi\n", "f")).toEqual({
+      commands: {},
+      instructions: "Hi",
+      warnings: ['f frontmatter: ignored unknown key "model" (written for a newer teleclaude?)'],
+    });
+  });
+
   it("refuses bad frontmatter with the file named", () => {
-    expect(() => parseProjectFile("---\nmodel: haiku\n---\n", "f")).toThrow(
-      /f: unknown frontmatter key\(s\): model/,
-    );
     expect(() =>
       parseProjectFile("---\ncommands:\n  status:\n    description: x\n---\n", "f"),
     ).toThrow(/\/status is one of teleclaude's own commands/);

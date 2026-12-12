@@ -487,6 +487,9 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     case "commands": {
       const project = parseProjectFile(await readStdin(), projectFileName(), values.project);
+      for (const warning of project.warnings ?? []) {
+        process.stderr.write(`teleclaude: ${warning}\n`);
+      }
       return { type: "commands", sessionId, commands: project.commands };
     }
     case "history":
@@ -1225,7 +1228,7 @@ async function main(): Promise<number> {
     connection = await SidecarConnection.connect(target.paths.socket);
   } catch {
     if (verb === "status") {
-      print({ ok: true, bot: target.bot.name, running: false });
+      print({ ok: true, bot: target.bot.name, running: false, ...configWarnings(target) });
       return 0;
     }
     if (verb === "health") {
@@ -1260,6 +1263,7 @@ async function main(): Promise<number> {
       running: true,
       ...reply,
       ...(body.type === "commands" && { commands: Object.keys(body.commands) }),
+      ...(body.type === "status" && configWarnings(target)),
       ...(reply.usage !== undefined && { usageText: formatUsage(reply.usage) }),
     });
     // health exits 0 ok, 1 degraded, 2 down, for scripts.
@@ -1273,6 +1277,13 @@ async function main(): Promise<number> {
   } finally {
     connection.close();
   }
+}
+
+/** The config's ignored unknown keys, for a status result (nothing when there are none). */
+function configWarnings(target: { configWarnings: readonly string[] }): {
+  configWarnings?: readonly string[];
+} {
+  return target.configWarnings.length === 0 ? {} : { configWarnings: target.configWarnings };
 }
 
 main().then(

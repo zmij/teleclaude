@@ -135,6 +135,9 @@ async function main(): Promise<number> {
   }).child("sidecar");
   log = logger.line;
   logger.info("sidecar.start", "sidecar starting", { version: pluginVersion() });
+  for (const warning of config.warnings ?? []) {
+    logger.warn("config.unknown-key", warning);
+  }
 
   // Metrics snapshots and (when enabled) spans, each to its own OTLP file.
   const tracesFile = telemetry.traces ? otlpFile(tracesFilePath(dir, bot.fileKey)) : undefined;

@@ -70,7 +70,7 @@ describe("parseRouteSpec", () => {
       [{ route: "shout" }, /route must be one of agent, delegate, triage, deterministic/],
       [{ route: "triage" }, /route triage needs instructions/],
       [{ route: "delegate", delegate: { model: "haiku" } }, /needs instructions/],
-      [{ route: "triage", triage: { instructions: "a", tone: "warm" } }, /unknown key tone/],
+      [{ route: "triage", triage: { instructions: "a", tone: "warm" } }, /unknown key "tone"/],
       [{ route: "triage", triage: "be nice" }, /must be a map/],
       [{ route: "agent", instructions: "x" }, /apply only to route delegate or triage/],
       [{ route: "triage", instructions: "a", "instructions-file": "/i/delegate.md" }, /not both/],

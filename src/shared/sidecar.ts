@@ -25,6 +25,8 @@ import { DEFAULT_WIDGETS_CONFIG, type WidgetsConfig } from "./widgets.js";
 export interface SidecarTarget {
   bot: BotConfig;
   paths: BotPaths;
+  /** Unknown keys the config files had, ignored (paths only). */
+  configWarnings: readonly string[];
 }
 
 export async function resolveTarget(
@@ -34,7 +36,7 @@ export async function resolveTarget(
   const config = await loadConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
   await ensureRuntimeDir();
-  return { bot, paths: botPaths(bot.fileKey) };
+  return { bot, paths: botPaths(bot.fileKey), configWarnings: config.warnings ?? [] };
 }
 
 /** The configured bot names and the project's default, without anything secret. */

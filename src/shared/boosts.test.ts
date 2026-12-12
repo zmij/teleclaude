@@ -83,6 +83,10 @@ describe("boosts config", () => {
     expect(() => bot("    boosts:\n      groups:\n        42:\n          thanks: Hi")).toThrow(
       /negative/,
     );
-    expect(() => bot("    boosts:\n      colour: red")).toThrow(/colour/);
+    expect(
+      parseConfig(
+        `telegram:\n  a:\n    api-key: "${TOKEN}"\n    owner-id: 1\n    boosts:\n      colour: red\n`,
+      ).warnings,
+    ).toEqual([expect.stringMatching(/boosts: ignored unknown key "colour"/)]);
   });
 });

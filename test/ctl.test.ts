@@ -211,9 +211,16 @@ describe("ctl command line", () => {
       run(["commands", "--session=s", where], "---\ncommands:\n  deploy: {description: Go}\n---\n")
         .out,
     ).toMatchObject({ ok: false, error: "not-running" });
+    // An unknown frontmatter key is ignored with a warning on stderr; no sidecar runs here.
     expect(run(["commands", "--session=s", where], "---\nmodel: x\n---\n").out).toMatchObject({
       ok: false,
-      message: "/p/.claude/teleclaude.md: unknown frontmatter key(s): model",
+      error: "not-running",
+    });
+    expect(
+      run(["commands", "--session=s", where], "---\ncommands:\n  deploy: {}\n---\n").out,
+    ).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/^\/p\/\.claude\/teleclaude\.md commands/),
     });
     expect(run(["delegate-settings", where], "Be brief.\n").out).toMatchObject({
       ok: true,
