@@ -1,7 +1,14 @@
 import { chmod, chown, mkdir, open, stat } from "node:fs/promises";
 import path from "node:path";
 import { stringify } from "yaml";
-import { BOT_NAME, type BotConfig, type Config, ConfigError, remoteBot } from "../shared/config.js";
+import {
+  BOT_NAME,
+  type BotConfig,
+  type Config,
+  ConfigError,
+  remoteBot,
+  withRemoteFromEnv,
+} from "../shared/config.js";
 import type { StatusResult } from "../shared/protocol.js";
 import {
   SHARE_DIR_MODE,
@@ -79,6 +86,10 @@ export async function share(args: ShareArgs, deps: ShareDeps): Promise<number> {
   const socket = args.socket ?? bot.share?.socket ?? path.join(DEFAULT_SHARE_DIR, socketName(bot));
   if (!path.isAbsolute(socket)) {
     out("--socket must be an absolute path");
+    return 1;
+  }
+  if (Buffer.byteLength(socket) > 100) {
+    out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
     return 1;
   }
   const dir = path.dirname(socket);
@@ -205,6 +216,13 @@ export async function join(
   }
   if (!path.isAbsolute(args.socket)) {
     out("--socket must be an absolute path");
+    return 1;
+  }
+  try {
+    // The checks the config makes of a remote bot (such as the socket path's length).
+    withRemoteFromEnv(undefined, { TELECLAUDE_SOCKET: args.socket, TELECLAUDE_BOT: args.bot });
+  } catch (error) {
+    out(`✗ ${(error as Error).message}`);
     return 1;
   }
   const bot = remoteBot(environment, name, { socket: args.socket });

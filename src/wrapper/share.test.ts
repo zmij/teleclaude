@@ -105,6 +105,15 @@ describe("teleclaude join", () => {
     expect(lines.join("\n")).toMatch(/telegram-test:\n\s+tcl:\n\s+remote:/);
   });
 
+  it("refuses a socket path too long for a Unix socket", async () => {
+    const code = await join(
+      { bot: "tcl", socket: `/srv/${"x".repeat(120)}.sock` },
+      { ...deps(undefined), whoAmI: async () => "alice" },
+    );
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toMatch(/longer than 100 bytes/);
+  });
+
   it("says when nothing answers, or the sidecar refuses", async () => {
     const config = "telegram:\n  tcl:\n    remote: { socket: /srv/t.sock }\n";
     expect(
