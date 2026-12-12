@@ -480,7 +480,7 @@ telegram:
   my_bot:
     github:
       token-file: ~/.config/teleclaude/github-token # chmod 600; or token-env: GITHUB_TOKEN
-      # token-command: [~/bin/github-app-token] # or a program printing a token (no shell, no PATH lookup)
+      # token-command: [/path/to/node, /path/to/github-app-token.mjs, ...] # or a program printing a token (no shell, no PATH lookup)
       # token-ttl-minutes: 50 # with token-command: how long its token is kept; default 50
       repos: [zmij/teleclaude] # required: the only repositories apps may read
 ```
@@ -488,9 +488,61 @@ telegram:
 - Use a **fine-grained personal access token**, limited to those repositories, read-only:
   _Metadata_, _Contents_, _Issues_ and _Pull requests_. Or a GitHub App's installation token
   through `token-command` (installation tokens last an hour, so keep `token-ttl-minutes` under
-  60). A file or variable is read again after a minute; a command's token is kept for its
-  lifetime, and read again early if GitHub refuses it.
+  60): see [A GitHub App instead of a personal token](#a-github-app-instead-of-a-personal-token).
+  A file or variable is read again after a minute; a command's token is kept for its lifetime,
+  and read again early if GitHub refuses it.
 - Restart the sidecar after changing it.
+
+### A GitHub App instead of a personal token
+
+A personal token is tied to your account and expires. A GitHub App's installation token isn't
+tied to anyone and is minted fresh each hour from the app's private key. teleclaude ships a small
+script for that, `scripts/github-app-token.mjs` (no dependencies), which prints a token limited
+to one repository and to read-only permissions.
+
+1. **Create the app**, or reuse the one for [GitHub sign-in](#github-sign-in): GitHub → Settings
+   → Developer settings → GitHub Apps → New GitHub App. For reads it needs _Metadata_, _Issues_
+   and _Pull requests_ (read is enough; _Contents_ only if a route reads files). Note its numeric
+   **App ID** on the app's page.
+2. **Install it** on the repositories in `repos` (the app's page → Install App → only select
+   repositories). Without an installation GitHub answers 404, and the script says the app is not
+   installed there.
+3. **Generate a private key** (the app's page → Private keys) and keep the `.pem` file where only
+   you can read it: `chmod 600 ~/.config/teleclaude/github-app.pem`. The script refuses a key
+   others may read.
+4. **Copy the script** somewhere stable. The installed plugin's folder changes with every update,
+   so don't point the config into it:
+
+   ```sh
+   mkdir -p ~/.config/teleclaude/bin
+   # from the newest installed version of the plugin (or from a checkout: scripts/…)
+   cp "$(ls -d ~/.claude/plugins/cache/teleclaude/teleclaude/*/ | sort -V | tail -1)scripts/github-app-token.mjs" \
+     ~/.config/teleclaude/bin/
+   ```
+
+5. **Check it** by hand (it prints a token, so don't paste the output anywhere):
+   `node ~/.config/teleclaude/bin/github-app-token.mjs 123456 ~/.config/teleclaude/github-app.pem owner/name >/dev/null && echo ok`.
+6. **Point the config at it.** `token-command` runs without a shell and without a `PATH` lookup,
+   so give Node's absolute path (`command -v node`) and absolute paths for the script and the key:
+
+   ```yaml
+   github:
+     token-command:
+       - /usr/local/bin/node
+       - /home/me/.config/teleclaude/bin/github-app-token.mjs
+       - "123456" # the App ID
+       - /home/me/.config/teleclaude/github-app.pem
+       - owner/name # one repository from repos
+     token-ttl-minutes: 50
+     repos: [owner/name]
+   ```
+
+   `--permissions=metadata,issues,pull_requests,contents` after the repository asks for other
+   permissions (always read-only; the app must have them, or GitHub answers 422). The script
+   prints the token and nothing else; its errors never include the key or a token.
+
+The same app can also serve [GitHub sign-in](#github-sign-in) (`user-auth`), with its client id
+and client secret; the private key is only for these reads.
 
 The route names one repository, which must also be in the bot's `repos`:
 
