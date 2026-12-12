@@ -235,8 +235,9 @@ Under the wrapper, your private chat with the bot is the session's terminal:
   10 s, 20 s and so on (5 attempts), with one silent status message edited in place. `/stop`, or a
   message of yours, ends the wait. Errors retrying can't fix (sign-in, billing, usage limits) are
   reported and left to you.
-- **Questions** the session asks (AskUserQuestion) come as a message with a button per option and
-  "Other…": press one, or press "Other…" and send your answer as your next message.
+- **Questions** the session asks (AskUserQuestion) come as a message with a button per option:
+  press one, or just type your own answer (a voice note works too); your next message while a
+  question waits is its answer. The message then shows what you answered. `/stop` cancels it.
 - **Permission requests** (a tool the session may not use on its own, such as reading outside the
   project) come as a message showing the tool and what it would run or touch, with Allow and Deny.
   Only your press of that message's button answers it, never a text message; nobody else's press

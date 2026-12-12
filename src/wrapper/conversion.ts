@@ -520,7 +520,7 @@ export class Conversation {
       return;
     }
     if (this.#asks.takeText(prompt)) {
-      // The answer to a question the owner chose "Other…" for.
+      // The answer to the question waiting for the owner.
       return;
     }
     if (this.#queue.length >= MAX_QUEUED) {
