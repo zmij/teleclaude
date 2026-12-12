@@ -3,6 +3,7 @@ import {
   accessLabel,
   isSenderAccess,
   LIMITS,
+  MAX_SESSION_MESSAGE,
   ProtocolError,
   parseMeter,
   parseRequest,
@@ -55,6 +56,33 @@ describe("parseRequest", () => {
       windows: [],
       limited: false,
     });
+  });
+
+  it("checks a message to another session (#225, step 11)", () => {
+    const send = (fields: Record<string, unknown>) => () =>
+      parseRequest({
+        id: 1,
+        type: "session-send",
+        sessionId: "s",
+        to: "poc",
+        text: "hi",
+        ...fields,
+      });
+    expect(send({})()).toEqual({
+      id: 1,
+      type: "session-send",
+      sessionId: "s",
+      to: "poc",
+      text: "hi",
+    });
+    expect(send({ to: " poc ", hold: false })()).toMatchObject({ to: "poc", hold: false });
+    // hold: true is the default, so it is left out.
+    expect(send({ hold: true })()).not.toHaveProperty("hold");
+    expect(send({ to: "" })).toThrow(/to must name a session/);
+    expect(send({ to: "x".repeat(129) })).toThrow(/to must name a session/);
+    expect(send({ text: " " })).toThrow(/text is required/);
+    expect(send({ text: "x".repeat(MAX_SESSION_MESSAGE + 1) })).toThrow(/too long/);
+    expect(send({ hold: "no" })).toThrow(/hold must be a boolean/);
   });
 
   it("wants a name on wrap", () => {

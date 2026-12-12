@@ -42,6 +42,7 @@ import {
   type Meter,
   type OfflineRule,
   type OwnMessageOutcome,
+  type PeerSender,
   type PinInfo,
   type PinsAction,
   parseRequest,
@@ -103,6 +104,13 @@ import {
 } from "./attachment.js";
 import { readingOf } from "./limits.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
+import {
+  describeCandidates,
+  resolvePeer,
+  SESSION_MESSAGE_LIMIT,
+  SESSION_MESSAGE_WINDOW_MS,
+  SendWindow,
+} from "./session-messages.js";
 import {
   decideRoute,
   frontDeskSetting,
@@ -730,6 +738,8 @@ export class SidecarServer {
   readonly #ownTopics = new Map<string, { threadId: number; name: string; online: boolean }>();
   /** Identities whose topic got the "offline, held" reply since they went away. */
   readonly #offlineTold = new Set<string>();
+  /** How many messages each session sent others lately (#225, step 11), by identity. */
+  readonly #peerWindow = new SendWindow();
   /** Messages held for detached sessions, by identity, when there is no store. */
   readonly #heldInMemory = new Map<string, string[]>();
   /**
@@ -2364,6 +2374,17 @@ export class SidecarServer {
           ...(identity !== undefined && { identity }),
         });
         await this.#apply(result.effects);
+        if (
+          identity !== undefined &&
+          this.#options.sessionTopics?.known(identity.id) === undefined
+        ) {
+          // A session with no topic of its own gets what was held for it now
+          // (other sessions' messages, events); the topic sync covers the rest.
+          const session = this.#attachments.attachedSession(sessionId);
+          if (session !== undefined && this.#identities.get(sessionId)?.id === identity.id) {
+            this.#deliverHeld(identity.id, session);
+          }
+        }
         return;
       }
       case "wrap": {
@@ -2431,6 +2452,9 @@ export class SidecarServer {
         await this.#apply(effects);
         return;
       }
+      case "session-send":
+        this.#sessionSend(connection, request);
+        return;
       case "forget": {
         const target = request.identity ?? this.#identities.get(sessionId)?.id;
         const holder = target === undefined ? undefined : this.#attachedUnder(target, sessionId);
@@ -3681,6 +3705,144 @@ export class SidecarServer {
         return;
       }
     }
+  }
+
+  /**
+   * A message from one of the bot's sessions to another (#225, step 11). The
+   * sender must be attached; the target is named by identity or name. An
+   * attached target gets it as an event now; one that is away gets it when it
+   * attaches again (held like the owner's messages), unless the sender asked
+   * for no hold. Every sender has a small sliding window, so two sessions
+   * answering each other can't loop for long.
+   */
+  #sessionSend(
+    connection: ConnectionId,
+    request: Extract<Request, { type: "session-send" }>,
+  ): void {
+    const { id, sessionId } = request;
+    if (!this.#attachments.canSend(sessionId)) {
+      this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+      return;
+    }
+    const fail = (message: string): void =>
+      this.#respond(connection, id, "session-send-failed", message);
+    const attached = this.#attachments.attachedAll().map((session) => {
+      const known = this.#identities.get(session.sessionId);
+      return {
+        ...(known !== undefined && { identity: known.id }),
+        name: known?.name ?? session.label,
+        sessionId: session.sessionId,
+      };
+    });
+    const liveIdentities = new Set(attached.flatMap((session) => session.identity ?? []));
+    const away = [...this.#ownTopics.entries()]
+      .filter(([identity]) => !liveIdentities.has(identity))
+      .map(([identity, topic]) => ({ identity, name: this.#identityName(identity) ?? topic.name }));
+    const found = resolvePeer(request.to, attached, away, (identity) =>
+      this.#identityName(identity),
+    );
+    if (found.kind === "unknown") {
+      fail(
+        `no session ${JSON.stringify(request.to)} on this bot; known: ${describeCandidates(found.candidates.filter((c) => c.sessionId !== sessionId))}`,
+      );
+      return;
+    }
+    if (found.kind === "ambiguous") {
+      fail(
+        `more than one session is called ${JSON.stringify(request.to)}; name it by identity: ${describeCandidates(found.candidates)}`,
+      );
+      return;
+    }
+    const self = this.#identities.get(sessionId);
+    if (
+      (found.kind === "attached" && found.target.sessionId === sessionId) ||
+      (found.target.identity !== undefined && found.target.identity === self?.id)
+    ) {
+      fail("that is this session itself");
+      return;
+    }
+    if (found.kind === "away" && request.hold === false) {
+      fail(`${found.target.name} is away, and the message was not to be held`);
+      return;
+    }
+    const wait = this.#peerWindow.admit(self?.id ?? sessionId, Date.now());
+    if (wait !== undefined) {
+      this.#log(`session ${sessionId}: too many messages to other sessions; refused`);
+      this.#respond(
+        connection,
+        id,
+        "rate-limited",
+        `this session sent ${SESSION_MESSAGE_LIMIT} messages to other sessions in the last ${SESSION_MESSAGE_WINDOW_MS / 60_000} minutes; ` +
+          `wait ${Math.ceil(wait / 1000)} s. If two sessions are answering each other, stop and ask the owner.`,
+      );
+      return;
+    }
+    const event: SessionEvent = {
+      type: "session-message",
+      from: this.#peerSender(sessionId, connection),
+      text: request.text,
+      sentAt: Date.now(),
+    };
+    const to = {
+      ...(found.target.identity !== undefined && { identity: found.target.identity }),
+      name: found.target.name,
+    };
+    if (found.kind === "attached") {
+      const target = this.#attachments.attachedSession(found.target.sessionId);
+      if (target !== undefined) {
+        this.#write(target.connection, { type: "event", event });
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          sessionSend: { status: "delivered", to },
+        });
+        return;
+      }
+      if (found.target.identity === undefined) {
+        fail(`${found.target.name} is no longer attached`);
+        return;
+      }
+    }
+    const identity = found.target.identity;
+    if (identity === undefined) {
+      fail(`${found.target.name} is no longer attached`);
+      return;
+    }
+    if (request.hold === false) {
+      fail(`${found.target.name} is away, and the message was not to be held`);
+      return;
+    }
+    this.#hold(identity, { heldEvent: { ...event, held: true } });
+    this.#write(connection, {
+      type: "response",
+      id,
+      ok: true,
+      sessionSend: { status: "held", to },
+    });
+  }
+
+  /** Who a session-send comes from: the sending session's identity and what it says of itself. */
+  #peerSender(sessionId: string, connection: ConnectionId): PeerSender {
+    const known = this.#identities.get(sessionId);
+    let details: IdentityDetails | undefined;
+    if (known !== undefined) {
+      try {
+        details = this.#options.sessions?.identity?.(known.id);
+      } catch (error) {
+        this.#log(`reading a session identity failed: ${(error as Error).message}`);
+      }
+    }
+    const principal = this.#principalOf(connection);
+    const user = principal.kind === "shared" ? principal.user : details?.user;
+    return {
+      ...(known !== undefined && { identity: known.id }),
+      name: known?.name ?? this.#attachments.bySession(sessionId)?.label ?? sessionId,
+      ...(details?.project !== undefined && { project: details.project }),
+      ...(details?.host !== undefined && { host: details.host }),
+      ...(user !== undefined && { user }),
+      ...(principal.kind === "shared" && { otherUser: true }),
+    };
   }
 
   /**

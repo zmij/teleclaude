@@ -259,6 +259,8 @@ const options = {
   name: { type: "string" },
   takeover: { type: "boolean" },
   "front-desk": { type: "string" },
+  // session-send: hold the message for a session that is away (default yes).
+  hold: { type: "boolean" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -835,6 +837,20 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...formatOptions(),
         ...(values.silent === true && { silent: true }),
         ...(values.via !== undefined && { via: values.via }),
+      };
+    }
+    case "session-send": {
+      // A message to another of the bot's sessions (#225, step 11); the text on stdin.
+      const text = await readStdin();
+      if (values.target === undefined || values.target.trim() === "") {
+        throw new Error("--target is required: the session's identity or name");
+      }
+      return {
+        type: "session-send",
+        sessionId,
+        to: values.target,
+        text,
+        ...(values.hold === false && { hold: false }),
       };
     }
     case "welcome-post": {
