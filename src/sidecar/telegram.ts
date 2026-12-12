@@ -1025,15 +1025,7 @@ export class Telegram implements TelegramPort {
 
   async callApi(method: string, params: Record<string, unknown>): Promise<unknown> {
     // The method name comes from the admin action table, never from Telegram or a session.
-    const raw = this.#api.raw as unknown as Record<
-      string,
-      (params: Record<string, unknown>) => Promise<unknown>
-    >;
-    const call = raw[method];
-    if (typeof call !== "function") {
-      throw new Error(`unknown Bot API method ${method}`);
-    }
-    return call.call(this.#api.raw, params);
+    return callRaw(this.#api, method, params);
   }
 
   async callApiWithFiles(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -1438,11 +1430,53 @@ export async function callApiAs(
   params: Record<string, unknown>,
 ): Promise<unknown> {
   const api = new Api(token.reveal(), clientOptions(environment).client);
+  return callRaw(api, method, params);
+}
+
+/**
+ * The Bot API methods that grammY's raw API calls without a payload: it binds
+ * an empty payload itself, so their first argument is the abort signal, and a
+ * params object there fails with "Incorrect abort signal instance found!".
+ * Mirrors `methodsWithoutPayload` in grammY's core/client.js (not exported);
+ * telegram.test.ts checks the two agree.
+ */
+export const PAYLOADLESS_METHODS: ReadonlySet<string> = new Set([
+  "getMe",
+  "getWebhookInfo",
+  "getForumTopicIconStickers",
+  "getAvailableGifts",
+  "logOut",
+  "close",
+  "getMyStarBalance",
+  "removeMyProfilePhoto",
+  "getChatShareThemeBackdrops",
+]);
+
+/**
+ * Calls a Bot API method by name through grammY's raw API, passing params only
+ * to methods that take a payload. The method name comes from teleclaude's own
+ * tables, never from Telegram or a session.
+ */
+export async function callRaw(
+  api: Api,
+  method: string,
+  params: Record<string, unknown>,
+): Promise<unknown> {
   const raw = api.raw as unknown as Record<
     string,
-    (params: Record<string, unknown>) => Promise<unknown>
+    (params?: Record<string, unknown>) => Promise<unknown>
   >;
-  return raw[method]?.call(api.raw, params);
+  const call = raw[method];
+  if (typeof call !== "function") {
+    throw new Error(`unknown Bot API method ${method}`);
+  }
+  if (PAYLOADLESS_METHODS.has(method)) {
+    if (Object.keys(params).length > 0) {
+      throw new Error(`Bot API method ${method} takes no parameters`);
+    }
+    return call.call(api.raw);
+  }
+  return call.call(api.raw, params);
 }
 
 export function clientOptions(

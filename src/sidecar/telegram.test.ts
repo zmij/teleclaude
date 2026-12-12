@@ -1,16 +1,18 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { GrammyError, HttpError } from "grammy";
+import { Api, GrammyError, HttpError } from "grammy";
 import { describe, expect, it } from "vitest";
 import { Secret } from "../shared/config.js";
 import {
+  callRaw,
   classifyPollingError,
   clientOptions,
   customEmojiInfo,
   fileDownloadUrl,
   isMissingThread,
   MAX_MESSAGE_LENGTH,
+  PAYLOADLESS_METHODS,
   parseInviteLink,
   reactionTypes,
   splitMessage,
@@ -253,5 +255,58 @@ describe("parseInviteLink", () => {
       link: "https://t.me/+x",
     });
     expect(parseInviteLink(undefined)).toBeUndefined();
+  });
+});
+
+describe("callRaw", () => {
+  const recordingFetch = (calls: { url: string; body: string }[]) =>
+    (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: String(input instanceof Request ? input.url : input),
+        body: typeof init?.body === "string" ? init.body : "",
+      });
+      return new Response(JSON.stringify({ ok: true, result: [] }), {
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+  it("calls payload-less methods without a payload (manage_topics icons)", async () => {
+    const calls: { url: string; body: string }[] = [];
+    const telegram = new Telegram(new Secret("1:fake"), () => {}, {
+      fetch: recordingFetch(calls),
+    });
+    // Passing {} through used to land in grammY's abort-signal slot and throw.
+    await expect(telegram.callApi("getForumTopicIconStickers", {})).resolves.toEqual([]);
+    await telegram.callApi("editForumTopic", {
+      chat_id: -100,
+      message_thread_id: 7,
+      icon_custom_emoji_id: "5312536423851630001",
+    });
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://api.telegram.org/bot1:fake/getForumTopicIconStickers",
+      "https://api.telegram.org/bot1:fake/editForumTopic",
+    ]);
+    expect(JSON.parse(calls[1]?.body ?? "{}")).toEqual({
+      chat_id: -100,
+      message_thread_id: 7,
+      icon_custom_emoji_id: "5312536423851630001",
+    });
+  });
+
+  it("refuses params for a payload-less method", async () => {
+    const api = new Api("1:fake", { fetch: recordingFetch([]) });
+    await expect(callRaw(api, "getMe", { x: 1 })).rejects.toThrow("takes no parameters");
+  });
+
+  it("agrees with grammY on which methods take no payload", () => {
+    // grammY binds (method, {}) for payload-less methods and (method) for the
+    // rest, so its bound callApi(method, payload, signal) has 1 or 2 parameters left.
+    const raw = new Api("1:fake").raw as unknown as Record<string, (...args: unknown[]) => unknown>;
+    for (const method of PAYLOADLESS_METHODS) {
+      expect(raw[method]?.length, method).toBe(1);
+    }
+    for (const method of ["getMyCommands", "editForumTopic", "setMySettings", "getChat"]) {
+      expect(raw[method]?.length, method).toBe(2);
+    }
   });
 });
