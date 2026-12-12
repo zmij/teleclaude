@@ -54,6 +54,7 @@ import {
   versionDigest,
 } from "./apps-snapshot.js";
 import type { GithubProxy } from "./github-proxy.js";
+import type { GithubUsers } from "./github-users.js";
 import { type InitDataCheck, splitStartParam, startParamOf } from "./init-data.js";
 import type { AppButtonTarget } from "./store.js";
 
@@ -152,6 +153,8 @@ export interface AppsDeps {
   tokenKey?: Buffer;
   /** The read-only GitHub proxy behind `github` routes (#186); without it they answer 503. */
   github?: GithubProxy;
+  /** People's GitHub sign-ins behind `github-user` routes; without it they answer 503. */
+  githubUsers?: GithubUsers;
   events: Logger;
   now?: () => number;
   /** The home directory, which is never an app folder (tests set it). */
@@ -241,6 +244,11 @@ export class AppsService {
   /** The GitHub proxy for `github` routes, when the bot has one. */
   get github(): GithubProxy | undefined {
     return this.#deps.github;
+  }
+
+  /** People's GitHub sign-ins for `github-user` routes, when the bot has `github.user-auth`. */
+  get githubUsers(): GithubUsers | undefined {
+    return this.#deps.githubUsers;
   }
 
   get basePath(): string {
@@ -1080,6 +1088,10 @@ export class AppsService {
   async sweep(): Promise<void> {
     const now = this.#now();
     this.#deps.store.prune(now, SESSION_IDLE_MS, SESSION_MAX_MS);
+    // People who lost access to the bot lose their GitHub sign-in (revoked on GitHub too).
+    await this.#deps.githubUsers?.forgetWithoutAccess(
+      (userId) => this.#deps.accessOf(userId) !== "none",
+    );
     const unusedAfter = this.#unusedAfter();
     for (const app of [...this.#apps.values()]) {
       if (app.discardedAt !== undefined) {

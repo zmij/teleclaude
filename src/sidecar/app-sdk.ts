@@ -372,6 +372,24 @@ export async function connect(options = {}) {
         return listen(channels, onEvent, onState);
       },
     },
+    // GitHub sign-in as the person, through a github-user route (docs/apps.md).
+    github(route) {
+      const base = mount + "_tc/api/" + encodeURIComponent(route) + "/";
+      const failed = /[#&]github=failed:([a-z]+)/.exec(location.hash);
+      return {
+        lastError: failed ? failed[1] : undefined,
+        me() {
+          return request(base + "me");
+        },
+        async signIn(signInOptions = {}) {
+          const { url } = await request(base + "start", jsonBody("POST", signInOptions.returnTo ? { return: signInOptions.returnTo } : {}));
+          location.assign(url);
+        },
+        async signOut() {
+          await request(base + "signout", { method: "POST" });
+        },
+      };
+    },
     ui: {
       ready() {
         const tg = globalThis.Telegram && globalThis.Telegram.WebApp;
@@ -503,11 +521,36 @@ export interface TeleclaudeApp extends AppContext {
       onState?: (state: "open" | "reconnecting" | "reset" | "closed") => void,
     ): () => void;
   };
+  /**
+   * GitHub sign-in as the person through a github-user route of the app
+   * (its name in app.json). The person's tokens stay in the sidecar.
+   * "github.signed-in" and "github.signed-out" arrive on the "user" channel.
+   */
+  github(route: string): GithubSignIn;
   ui: {
     ready(): void;
     theme(): Record<string, string>;
     onTheme(callback: () => void): () => void;
   };
+}
+
+export interface GithubMe {
+  signedIn: boolean;
+  login?: string;
+  avatar?: string;
+  /** The person may push to the route's repository (signed in only). */
+  canWrite?: boolean;
+  /** The sign-in ran out: sign in again. */
+  expired?: boolean;
+}
+
+export interface GithubSignIn {
+  /** Why the last sign-in failed, from the address after the return: denied, expired, mismatch, github, unavailable. */
+  readonly lastError?: string;
+  me(): Promise<GithubMe>;
+  /** Navigates the page to GitHub's sign-in; it comes back to returnTo (default: the app's start page). */
+  signIn(options?: { returnTo?: string }): Promise<void>;
+  signOut(): Promise<void>;
 }
 
 export declare function connect(options?: {

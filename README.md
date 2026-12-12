@@ -264,6 +264,11 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
       token-file: ~/.config/teleclaude/github-token # one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/helper, args]
       token-ttl-minutes: 50 # optional, with token-command: how long its token is kept; default 50
       repos: [owner/repo] # required: the only repositories apps may read
+      user-auth: # optional: people sign in to GitHub as themselves in Mini Apps (github-user routes); see docs/apps.md#github-sign-in
+        client-id: Iv23li0123456789abcd # the GitHub App's client id
+        client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
+        key-file: ~/.config/teleclaude/github-user-key # encrypts people's tokens; created on first sign-in
+        actions: [approve] # optional: write actions apps may offer
     inline: # optional: what @bot <query> answers in any chat (turn inline mode on with /inline on); see docs/inline.md
       placeholder: "link · app · cat" # optional: the input field's hint, applied at start-up
       feedback: 1 # optional: share of chosen results reported back (1, 10, 100, 1000; 0 off), applied at start-up

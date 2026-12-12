@@ -1,7 +1,7 @@
 # GitHub user sign-in for Mini Apps: design
 
-Status: proposed. Issue [#158](https://github.com/zmij/teleclaude/issues/158). Nothing here is built
-yet.
+Status: phase 1 (sign-in) built; approve next. Issue [#158](https://github.com/zmij/teleclaude/issues/158).
+How to use what is built: [GitHub sign-in](../apps.md#github-sign-in).
 
 Apps can already read a repository through the bot's token (the `github` route,
 [GitHub routes](../apps.md#github-routes)). This document adds a sidecar feature any app of the bot
@@ -61,7 +61,6 @@ telegram:
         client-id: Iv23li0123456789abcd
         client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
         key-file: ~/.config/teleclaude/github-user-key # chmod 600; created on first use
-        who: access # access (default), owner, or a list of Telegram user ids
         actions: [approve] # the write actions apps may offer; nothing else is allowed
 ```
 
@@ -80,7 +79,7 @@ refused. Public apps can't have one, as with `github` routes.
 
 1. The page (signed in to the app with Telegram's launch data, as today) calls `start` on its
    `github-user` route (`X-Teleclaude: 1`, the app session), on a tap of its own sign-in control.
-2. The sidecar checks `who`, creates a **sign-in state**: 32 random bytes, a PKCE verifier, the
+2. The sidecar creates a **sign-in state**: 32 random bytes, a PKCE verifier, the
    Telegram user id, the app, the app session's id and the page's return path (inside the mount).
    It lives 10 minutes, in memory, and is used once. The answer is GitHub's authorize URL with
    `client_id`, `redirect_uri`, `state`, `code_challenge` and `code_challenge_method=S256`
@@ -88,13 +87,15 @@ refused. Public apps can't have one, as with `github` routes.
 3. The page navigates the webview there (`location.assign`). The person signs in to GitHub if the
    webview has no GitHub session (password and 2FA), then taps **Authorize**. GitHub shows the
    authorize page only the first time; later sign-ins pass straight through.
-4. GitHub redirects to `<mount>_tc/github/callback?code=…&state=…`. The callback lives under the
-   app's mount, so the browser sends the app's session cookie with it. The sidecar takes the state
-   (once), checks that the cookie's session is the one that started it, redeems the code with the
-   client secret and the verifier, reads `GET /user` (id, login, avatar), and stores the link
-   (section 5).
-5. It answers `303` to the saved return path. The page loads again, on its own origin, with its
-   cookie, and `whoami` now carries `github: { login, avatar }`.
+4. GitHub redirects to `<mount>_tc/github/callback?code=…&state=…`. The callback answers a small
+   page of ours (no session check, `Referrer-Policy: no-referrer`) that takes the code out of the
+   address and posts the code and state to `<mount>_tc/github/finish` from our origin, with
+   `X-Teleclaude: 1`. That request carries the app's session cookie, even a `SameSite=Strict` one
+   from an entry link, which a cross-site redirect wouldn't. The sidecar takes the state (once),
+   checks that the session is the one that started it, redeems the code with the client secret
+   and the verifier, reads `GET /user` (id, login, avatar), and stores the link (section 5).
+5. The page goes on to the saved return path, on its own origin, with its cookie; `me` now
+   answers `signedIn: true` with the login and avatar.
 
 On a refused or abandoned sign-in (`error=access_denied`, an expired or unknown state, a session
 that doesn't match), the callback redirects back with `#github=failed:<reason>` and nothing is
@@ -179,7 +180,7 @@ Sub-paths, all with the app session; writes need `X-Teleclaude: 1`:
 
 `canWrite` is the person's own `permissions.push` on the repository, read with their token and
 cached for 5 minutes, so an app can offer actions only to people who may take them. The client
-library wraps the route (`app.github.me()`, `.signIn()`, `.signOut()`, `.confirm()`,
+library wraps the route (`app.github(route)` with `.me()`, `.signIn()`, `.signOut()`, `.confirm()`,
 `.approve(n, sha)`), and the app's live events carry `github.signed-in` and `github.signed-out`.
 
 ## 5. Storage
@@ -227,7 +228,7 @@ A person's link is deleted when they lose access to the bot, and when they sign 
 
 `POST pulls/<n>/approve` with `{ sha }`, the head commit the page showed. The sidecar:
 
-1. checks the person's link is active (refreshing it if due), `who`, and `approve` in `actions`;
+1. checks the person's link is active (refreshing it if due) and `approve` in `actions`;
 2. limits it to 10 writes a minute per person;
 3. reads the pull request **with the person's token**: it must be open, its head must be `sha`
    (else 409 `changed`: the page reloads it), and its author must not be the person (GitHub
@@ -240,7 +241,7 @@ An app should ask the person first (Telegram's `showConfirm`, naming the pull re
 login). The sidecar can't see that dialog; what protects the write server-side is the app session, `X-Teleclaude: 1` (which a
 cross-site page can't send without a preflight our origin refuses), and the checks above.
 
-Whether the bot or the session is told of approvals is open (section 9).
+Whether anyone is told of approvals is an app setting (section 9).
 
 ## 8. Phases and tests
 
@@ -275,12 +276,20 @@ schema; and a wrong key dropping links.
    through t.me's "Open in Telegram" page. Does the reopened app find the pending sign-in, and does
    an app without a direct link show the plain page?
 
-## 9. Open questions
+## 9. Decisions
 
-1. **Who may sign in:** everyone with access to the app (`who: access`), or only listed people?
-2. **Telling someone:** should an action through an app notify the owner, the session, or nobody
-   (the audit table only)?
-3. **More actions:** Request changes and Comment in phase 2 too, or Approve alone first?
-4. **The GitHub App:** one per bot (shared by its apps) is assumed; its name and owner.
-5. **The fallback:** build it only for the clients the live tests rule out, or offer "Use the
-   browser" everywhere from the start?
+From the owner's review (December 2026):
+
+1. **Who may sign in:** everyone who may open the app; no extra list (`who` is dropped).
+2. **Telling someone of an action:** an app setting, off by default (phase 2): in `app.json`,
+   `"github": { "notify": "owner" | "session" | <chat id> }`; the audit table is kept either way.
+3. **Actions:** Approve alone first; Request changes and Comment later, on request.
+4. **The GitHub App:** one per bot, shared by its apps. For tcldbot it is "teleclaude github app",
+   with the callback `https://wip.bandf.team/tlc/board/_tc/github/callback`.
+5. **The fallback:** build the in-webview flow first; decide on the system-browser fallback after
+   the live tests (section 8).
+
+Built in phase 1: the `user-auth` config, the key file, the tables (schema 39), `start`, the
+callback and `finish`, `me` (with `canWrite`), `signout` with revocation, refresh under a lock,
+signing out people who lose access, `app.github(route)` in the client library and the
+`github.signed-in` / `github.signed-out` events. Not yet: sandboxed apps, the fallback, approve.

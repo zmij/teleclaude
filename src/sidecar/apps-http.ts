@@ -511,6 +511,10 @@ export class AppsHttp {
       await this.#auth(req, res, app, headers);
       return;
     }
+    if (rest === `${TC_SEGMENT}/github/callback`) {
+      this.#githubCallback(req, res, app);
+      return;
+    }
     if (sandbox && rest.startsWith(`${TC_SEGMENT}/s/`)) {
       await this.#sandboxFile(req, res, app, rest.slice(TC_SEGMENT.length + 3), headers);
       return;
@@ -755,6 +759,10 @@ export class AppsHttp {
       await this.#storageApi(req, res, app, sub.slice("storage/".length), person, headers);
       return;
     }
+    if (sub === "github/finish") {
+      await this.#githubFinish(req, res, app, person, headers);
+      return;
+    }
     if (sub.startsWith("api/")) {
       const [name = "", ...restPath] = sub.slice("api/".length).split("/");
       const route = app.spec.routes[name];
@@ -763,7 +771,7 @@ export class AppsHttp {
         return;
       }
       const asked = method === "HEAD" ? "GET" : method;
-      if (asked !== route.method) {
+      if (asked !== route.method && route.handler.type !== "github-user") {
         json(res, 405, headers, error("bad_request", `${name} answers ${route.method}`));
         return;
       }
@@ -803,6 +811,9 @@ export class AppsHttp {
           return;
         case "github":
           await this.#githubRoute(req, res, route.handler.repo, restPath, headers);
+          return;
+        case "github-user":
+          await this.#githubUserRoute(req, res, app, route.handler.repo, restPath, person, headers);
           return;
         default:
           await this.#modelRoute(req, res, app, name, route, restPath, person, headers);
@@ -861,6 +872,216 @@ export class AppsHttp {
       return;
     }
     json(res, answer.status, headers, error(answer.code, answer.message), answer.headers);
+  }
+
+  /**
+   * A `github-user` route (docs/design/github-user-sign-in.md):
+   * `GET me` (the person's sign-in and write permission on the route's
+   * repository), `POST start` (`{ "return"?: a path inside the mount }`:
+   * GitHub's authorize URL, to navigate to) and `POST signout`. The person's
+   * tokens stay in the sidecar. Write actions (approve) come in a later phase.
+   */
+  async #githubUserRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    repo: string,
+    restPath: string[],
+    person: Person,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    const users = this.#apps.githubUsers;
+    if (users === undefined) {
+      json(res, 503, headers, error("unavailable", "the bot has no GitHub sign-in configured"));
+      return;
+    }
+    if (app.spec.isolation === "sandbox") {
+      json(
+        res,
+        404,
+        headers,
+        error("not_found", "GitHub sign-in isn't available to sandboxed apps yet"),
+      );
+      return;
+    }
+    if (person.userId === undefined || person.hash === undefined) {
+      json(res, 403, headers, error("forbidden", "sign in to the app first"));
+      return;
+    }
+    if (!(this.#apps.github?.allows(repo) ?? false)) {
+      json(res, 403, headers, error("forbidden", "the bot doesn't allow apps that repository"));
+      return;
+    }
+    const method = req.method === "HEAD" ? "GET" : (req.method ?? "GET");
+    const action = restPath.join("/");
+    if (action === "me") {
+      if (method !== "GET") {
+        json(res, 405, headers, error("bad_request", "me answers GET"));
+        return;
+      }
+      json(res, 200, headers, await users.me(person.userId, repo));
+      return;
+    }
+    if (action === "start" || action === "signout") {
+      if (method !== "POST") {
+        json(res, 405, headers, error("bad_request", `${action} answers POST`));
+        return;
+      }
+    }
+    if (action === "start") {
+      const body = await readJson(req, 4096);
+      if (!body.ok) {
+        json(res, body.status, headers, error(body.code, body.message));
+        return;
+      }
+      const mountPath = `${this.#apps.basePath}${app.mount}`;
+      const asked = (body.value as { return?: unknown } | null | undefined)?.return;
+      const returnTo = asked === undefined ? mountPath : returnPathOf(asked, mountPath);
+      if (returnTo === undefined) {
+        json(
+          res,
+          400,
+          headers,
+          error("bad_request", `return must be a path inside ${mountPath}, without a fragment`),
+        );
+        return;
+      }
+      const started = users.start({
+        userId: person.userId,
+        app: app.id,
+        sessionHash: person.hash,
+        redirectUri: `${this.#publicUrl}${app.mount}${TC_SEGMENT}/github/callback`,
+        returnTo,
+      });
+      json(res, 200, headers, { url: started.url });
+      return;
+    }
+    if (action === "signout") {
+      await users.signOut(person.userId);
+      this.#apps.channels.push(app.id, {
+        channel: "user",
+        type: "github.signed-out",
+        data: {},
+        audience: { userId: person.userId },
+      });
+      json(res, 200, headers, { signedIn: false });
+      return;
+    }
+    json(res, 404, headers, error("not_found", "github-user routes answer me, start and signout"));
+  }
+
+  /**
+   * `<mount>_tc/github/callback?code=&state=`: where GitHub sends the person
+   * back. Answered without a session check by a small page that posts the
+   * code and state to `_tc/github/finish` from the app's own origin, so the
+   * app's session cookie (even a SameSite=Strict one, which a cross-site
+   * redirect wouldn't carry) goes along, and the sign-in is checked against
+   * the session that started it. The code is taken out of the address first.
+   */
+  #githubCallback(req: IncomingMessage, res: ServerResponse, app: AppRecord): void {
+    if (req.method !== "GET") {
+      plain(res, 405, "GET only");
+      return;
+    }
+    const mountPath = `${this.#apps.basePath}${app.mount}`;
+    const finish = `${mountPath}${TC_SEGMENT}/github/finish`;
+    const nonce = randomBytes(16).toString("base64");
+    const script =
+      `<script nonce="${nonce}">(function(){` +
+      `var p=document.getElementById("m"),q=new URLSearchParams(location.search);` +
+      `var body={state:q.get("state")||""};` +
+      `if(q.get("code"))body.code=q.get("code");if(q.get("error"))body.error=q.get("error");` +
+      `try{history.replaceState(null,"",location.pathname);}catch(e){}` +
+      `var home=${JSON.stringify(mountPath)};` +
+      `function back(to,reason){location.replace((to||home)+(reason?"#github=failed:"+reason:""));}` +
+      `if(!body.state){back(home,"expired");return;}` +
+      `fetch(${JSON.stringify(finish)},{method:"POST",credentials:"same-origin",` +
+      `headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(body)})` +
+      `.then(function(r){return r.json().then(function(b){` +
+      `if(r.ok&&b&&b.return){back(b.return);}` +
+      `else if(r.status===401){p.textContent="The app's session ended. Open the app again from Telegram and sign in to GitHub once more.";}` +
+      `else{back(b&&b.return,(b&&b.reason)||"github");}});})` +
+      `.catch(function(){p.textContent="Signing in failed; go back to the app and try again.";});})();</script>`;
+    const body =
+      `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
+      `<meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title>` +
+      `<p id="m" style="font:16px system-ui;margin:2em">Signing in to GitHub…</p>${script}`;
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#origin}${finish}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+    });
+    res.end(body);
+  }
+
+  /** `_tc/github/finish`: the callback page's POST, with the app session. */
+  async #githubFinish(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    person: Person,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    const users = this.#apps.githubUsers;
+    if (req.method !== "POST") {
+      json(res, 405, headers, error("bad_request", "POST only"));
+      return;
+    }
+    if (users === undefined || person.userId === undefined || person.hash === undefined) {
+      json(res, 404, headers, error("not_found", "no GitHub sign-in here"));
+      return;
+    }
+    const wait = this.#limit(`${app.id}:github-finish`, req, person, AUTH_RATE);
+    if (wait !== undefined) {
+      json(res, 429, headers, error("rate_limited", "too many sign-ins"), {
+        "retry-after": String(wait),
+      });
+      return;
+    }
+    const body = await readJson(req, 4096);
+    if (!body.ok) {
+      json(res, body.status, headers, error(body.code, body.message));
+      return;
+    }
+    const value = (body.value ?? {}) as { state?: unknown; code?: unknown; error?: unknown };
+    const text = (field: unknown): string | undefined =>
+      typeof field === "string" && /^[A-Za-z0-9._~-]{1,512}$/.test(field) ? field : undefined;
+    const state = text(value.state);
+    if (state === undefined) {
+      json(res, 400, headers, { reason: "expired" });
+      return;
+    }
+    const code = text(value.code);
+    const refused = value.error === undefined ? undefined : (text(value.error) ?? "error");
+    const outcome = await users.finish({
+      state,
+      ...(code !== undefined && { code }),
+      ...(refused !== undefined && { error: refused }),
+      userId: person.userId,
+      app: app.id,
+      sessionHash: person.hash,
+    });
+    if (!outcome.ok) {
+      json(
+        res,
+        outcome.reason === "unavailable" || outcome.reason === "github" ? 502 : 400,
+        headers,
+        {
+          reason: outcome.reason,
+          ...(outcome.returnTo !== undefined && { return: outcome.returnTo }),
+        },
+      );
+      return;
+    }
+    this.#apps.channels.push(app.id, {
+      channel: "user",
+      type: "github.signed-in",
+      data: { login: outcome.login },
+      audience: { userId: person.userId },
+    });
+    json(res, 200, headers, { return: outcome.returnTo, login: outcome.login });
   }
 
   /**
@@ -1365,6 +1586,26 @@ function rightAllows(right: StorageRight, person: Person): boolean {
     return false;
   }
   return right === "access" || person.access === "owner";
+}
+
+/**
+ * A page's return path after a GitHub sign-in: inside the app's mount, a
+ * plain path with an optional query, no fragment (the outcome goes there).
+ */
+function returnPathOf(value: unknown, mountPath: string): string | undefined {
+  if (typeof value !== "string" || value.length > 1024 || !value.startsWith(mountPath)) {
+    return undefined;
+  }
+  const [pathPart = "", query, ...more] = value.split("?");
+  if (
+    more.length > 0 ||
+    !REQUEST_PATH.test(pathPart) ||
+    pathPart.split("/").some((part) => part === "." || part === "..") ||
+    (query !== undefined && !/^[A-Za-z0-9._~=&%+-]*$/.test(query))
+  ) {
+    return undefined;
+  }
+  return value;
 }
 
 function queryOf(req: IncomingMessage): URLSearchParams {

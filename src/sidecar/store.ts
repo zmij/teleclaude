@@ -62,6 +62,7 @@ function replyId(message: TgMessage): number | null {
   return target !== undefined && !isEphemeral(target) ? target.message_id : null;
 }
 
+import { GITHUB_USERS_SCHEMA, GithubUserStore } from "./github-user-store.js";
 import type { InlineKeyboard } from "./telegram.js";
 import { USAGE_SCHEMA, UsageStore } from "./usage-store.js";
 import { WELCOME_SCHEMA, WelcomeStore } from "./welcome-store.js";
@@ -85,7 +86,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 38;
+const SCHEMA_VERSION = 39;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -671,6 +672,8 @@ export class MessageStore {
   readonly apps: AppStore;
   /** The sticker sets the bot created. */
   readonly stickers: StickerSetStore;
+  /** People's GitHub sign-ins (tokens encrypted) and the actions taken in their name. */
+  readonly githubUsers: GithubUserStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -690,6 +693,7 @@ export class MessageStore {
     this.dmTopics = new DmTopicStore(db);
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
+    this.githubUsers = new GithubUserStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -878,6 +882,7 @@ export class MessageStore {
       db.exec("ALTER TABLE app_sessions ADD COLUMN via TEXT");
     }
     db.exec(APP_DIRECT_LINKS_SCHEMA); // 37 → 38: the bot's /newapp direct links
+    db.exec(GITHUB_USERS_SCHEMA); // 38 → 39: people's GitHub sign-ins and the actions taken in their name
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }
